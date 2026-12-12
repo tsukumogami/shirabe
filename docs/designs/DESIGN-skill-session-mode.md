@@ -102,7 +102,9 @@ with `#` and the first 11 hex digits of the SHA-256 of its identity, and
   places drifts.
 - **Builds on drafts.** koto#926 and niwa's workspace answers
   (tsukumogami/niwa#783) are drafts; the build has to work on shipped niwa
-  and pick up koto's fact when it lands, without a second rewrite.
+  and pick up koto's fact when it lands, without a second rewrite. koto's
+  fact reaches shirabe through niwa's pre-record command, and its
+  per-session question read reaches the guard.
 - **Public repo conventions.** The CLI authors no artifact; mechanical reads
   and writes belong in scripts the skills call.
 
@@ -116,7 +118,14 @@ All six questions were resolved inline under `/scope` (standard level).
 `get` prints one line, `mode=<auto|interactive> by=<who> source=<source>
 at=<time>`; `set <mode>` writes and prints the same line or a refusal. Every
 skill, open script and template gate calls it. It is the only code that runs
-`niwa sessions`, `niwa mode set` or `koto session mode get`.
+`niwa sessions` or `niwa mode set`.
+
+It reads niwa's record only. koto's fact is never read by shirabe: where a
+workspace turns on koto's final say, niwa's pre-record command writes koto
+on every change and niwa refuses the change when that command fails, so the
+two hold the same value. A koto value newer than niwa's could only come from
+a direct `koto session mode set`, whose `--by person` is the caller's claim,
+and preferring it would let an agent route around niwa's check.
 
 Alternatives:
 - *A `shirabe mode` subcommand in the binary.* Rejected: the binary's CLI is
@@ -138,11 +147,19 @@ record. Where niwa has no record for the session (not dispatched by niwa,
 `unbound-session` or `not-dispatched`), `set` writes nothing and says so, and
 `get` falls back as Decision 1's read order says.
 
+A flag never overrides a person. `set auto` coming from an `--auto` flag
+(`session-mode.sh set auto --from flag`) writes nothing when the record
+shows `interactive` set by a person: a person's interactive stands until a
+person says otherwise, and the skill prints the refusal line with
+`refused=person-set`. Only `--from words`, a person's own words in a typed
+turn, switches such a session back to auto. The two `--from` values change
+what shirabe is willing to ask for; neither is passed to niwa.
+
 Alternatives:
 - *koto first: `koto session mode set --by person|agent`.* koto checks the
   transcript too, but `--by person` is a claim the skill makes, and koto
   writes nothing niwa's observer reads unless final say is on. Rejected for
-  the write; koto is still read.
+  the write and, for the same reason, for the read (Decision 1).
 - *Write both.* Rejected: two writers can disagree, and niwa's pre-record
   command already keeps koto in step where a workspace wants it.
 
@@ -151,9 +168,9 @@ Alternatives:
 **Chosen: a command gate at each mode-dependent state.** Each state in
 `koto-templates/scope.md`, `deliver.md` and `execute.md` that branches on
 `EXEC_MODE`, `MODE` or `PAUSE_BEFORE_FINALIZE` gets a gate that runs
-`session-mode.sh get` and routes on its `mode=` value. The variable stays as
-the starting value the open script recorded (the flag, written through
-`set`), so a session with no record still has one.
+`session-mode.sh get --gate interactive` and routes on its exit code. The
+variable stays as the flag the run was opened with and is passed to the gate
+as `--flag`, so a session with no record still has a starting value.
 
 Alternatives:
 - *Rebind the variable on every tick.* Rejected: koto variables are fixed at
@@ -186,11 +203,15 @@ Alternatives:
 successor with it.** The handover step (`references/handoff-brief.md`) and
 `skills/coordinate/scripts/dispatch-worker.sh` run `session-mode.sh get`; on
 `interactive` they add `--interactive` to `niwa dispatch`, otherwise they
-launch with niwa's default, auto. niwa records the successor's mode as
-`dispatch`. The successor's first `get` prints `by=handover` when its
-record's setter is `dispatch` and its brief is a handoff brief. When the
-predecessor's read fails, the handover launches with the default and its
-output says the mode came from the default, not the record.
+launch with niwa's dispatch mode, auto. niwa records the successor's mode
+as `dispatch`. The successor's first `get`, made with `--handover` as the
+handoff brief's re-anchoring step says, prints `by=handover`. When the
+predecessor's read fails, its `get` already answers from its last read
+(`source=last-read`), and the handover uses that. Only a predecessor that
+never read its record launches the successor in niwa's dispatch mode, and
+its output says so. That is the auto direction, chosen over interactive
+because a successor nobody is watching would otherwise stop on a prompt,
+which is the failure this feature exists to remove.
 
 This reads R11's "starts with no record" for the unreadable case as "starts
 with niwa's default record": every niwa-dispatched session has a record, so
@@ -208,12 +229,14 @@ Alternatives:
 **Chosen: tags from the tool input, matched against this session's questions
 that wait on a person.** When the turn-origin rule would deny, the guard reads
 each `questions[].header` from the hook's `tool_input` and extracts koto
-tags. It allows the dialog only when every question carries a tag and every
-tag matches a question raised in this session that waits on a person. It
-reads that set with koto#926's `koto decisions waiting <runner-id>`; on a
-koto without it, with `koto decisions open --person` filtered to this
-session's chain. The lookup has 3 seconds; when it runs out, errors or is
-cut by the watchdog, the dialog is refused with the R12 text. `shirabe
+tags. It allows the dialog only when every question carries a tag, every
+tag matches a question raised in this session that waits on a person, and
+each question's text is that recorded question's text as `shirabe question
+render` writes it. Binding the text stops an agent from putting a real tag
+on a question it wrote itself. It reads that set with koto#926's `koto
+decisions waiting <runner-id>`; on a koto without it, with `koto decisions
+open --person` filtered to this session's chain. The lookup has 3 seconds;
+when it runs out or errors, the dialog is refused with the R12 text. `shirabe
 question render` and `answer` accept an unattended turn under the same test.
 
 Alternatives:
@@ -225,7 +248,7 @@ Alternatives:
 ## Decision Outcome
 
 The mode moves out of each invocation and into the session. One script reads
-it from niwa's record (and koto's fact, when that is newer) at every decision
+it from niwa's record at every decision
 point and writes it only through `niwa mode set`, which is where the
 person-turn rule is checked. Skills record `--auto`, ask for `--interactive`,
 and follow whatever the record says; the three bound templates route on a
@@ -243,29 +266,52 @@ koto about it.
 
 ### `scripts/session-mode.sh`
 
-`get` runs, each under a 2-second timeout:
+```text
+skill / template gate / guard-free callers
+        |
+  session-mode.sh get|set ---- set ----> niwa mode set <mode>
+        |                                   | (person-turn check)
+        |                                   +--> pre-record command --> koto (final say only)
+        +-- get --> niwa sessions <id> --json  (.mode)
+        +-- on failure --> last-read cache --> flag --> header --> interactive
+```
 
-1. `niwa sessions "$CLAUDE_CODE_SESSION_ID" --json`, taking `.mode`. A record
-   with `unreadable` set counts as a failed read.
-2. `koto session mode get "$CLAUDE_CODE_SESSION_ID"` when koto lists the
-   command. When it returns a recorded value newer than niwa's `set_at`, that
-   value wins (`source=koto-mode-fact`); this is the final-say case, where
-   koto may hold a change niwa's record doesn't.
-3. Neither read worked but an earlier `get` in this session did: the last
-   value, from `${TMPDIR:-/tmp}/shirabe-mode/<session-id>`, written by each
-   successful `get` (`source=last-read`). That file is only read when steps 1
-   and 2 fail.
+`get` runs the read under one 2-second deadline for the whole call:
+
+1. `niwa sessions "$CLAUDE_CODE_SESSION_ID" --json`, taking `.mode.value`,
+   `.mode.set_by`, `.mode.via`, `.mode.set_at` and `.mode.reason`. A record
+   with `.mode.unreadable` set counts as a failed read.
+2. When niwa answers, its value is the answer (`source=niwa-record`).
+3. niwa didn't answer in time but an earlier `get` in this session did:
+   the last value, from `${TMPDIR:-/tmp}/shirabe-mode-$UID/<session-id>`
+   (`source=last-read`). Each successful read overwrites it; it is only read
+   when step 1 fails.
 4. Nothing has ever been read: the caller's flag (`--flag auto|interactive`),
-   then the CLAUDE.md header, then `interactive` (`source=flag|header|default`).
+   then the CLAUDE.md header, then interactive
+   (`source=flag|header|default`; this interactive default applies only to
+   a session nobody dispatched, since niwa records auto for every dispatch it
+   doesn't mark). In a session niwa has no record for, the
+   first such answer is written to the same cache file with its source, so a
+   flag given once at invocation still holds after compaction.
 
 Output is one line: `mode=<m> by=<dispatch|person|agent|handover> source=<s>
-at=<rfc3339>`, with `reason=<text>` added on a fallback. It exits 0 for every
-answer and non-zero only for a usage error, so a caller never has to decide
-what a failed read means.
+at=<rfc3339>`, with `reason=<text>` added on a fallback. `get --handover`
+prints `by=handover` in place of `by=dispatch`: the handoff brief's
+re-anchoring step tells a successor to make its first read with that flag.
+`get` exits 0 for every answer and 2 only for a usage error, so a caller
+never has to decide what a failed read means. `get --gate interactive`
+prints the same line and exits 0 when the mode is interactive and 1 when it
+is auto, for template gates.
 
 `set <auto|interactive>` runs `niwa mode set <mode> --json` and prints the
-resulting `get` line, or `refused=<code> reason=<niwa's reason>` and the mode
-the record still holds. It passes nothing but the mode.
+resulting `get` line. When niwa refuses, it prints `refused=<code>
+reason=<niwa's reason>` followed by the `get` line for the mode the record
+still holds, and exits 0. niwa's codes are passed through unchanged:
+`person-turn-required`, `session-context`, `unbound-session`,
+`not-dispatched`, `concurrency`, `unknown-target`. On `unbound-session` and
+`not-dispatched` there is no record to write, and the skill follows step 4.
+A niwa without the `mode` command counts as `not-dispatched`. `set` passes
+nothing but the mode.
 
 ### `references/session-mode.md`
 
@@ -283,9 +329,18 @@ The set R4 covers is: every point where `references/decision-protocol.md` or
 `/scope` states that read `EXEC_MODE` (chain proposal, the per-hop verdict,
 plan-filing approval and publish); the `/deliver` states that pass `MODE` to
 `/scope` and `/execute` and its review pause; and the `/execute` states that
-read `PAUSE_BEFORE_FINALIZE`. The plan's first issue enumerates them by file
-and state in a check that fails when a new mode read bypasses
-`session-mode.sh`.
+read `PAUSE_BEFORE_FINALIZE`. A script check enumerates them by file and
+state and reports any mode read that bypasses `session-mode.sh`; it lands
+first in report-only mode and is made to fail the build in the last step.
+
+### Template gates
+
+Each mode-dependent state gets a command gate `mode`, running
+`session-mode.sh get --gate interactive --flag {{EXEC_MODE}}` (or `MODE`,
+or the mode `/execute` derives `PAUSE_BEFORE_FINALIZE` from). The state's
+routes read `gates.mode.exit_code`: 0 takes the interactive branch, 1 the
+auto branch. The variable is passed only as `--flag`, so it matters only
+when the session has no record and nothing has been read.
 
 ### Children
 
@@ -309,7 +364,11 @@ changes with it. Added after "end your turn when none is left.":
 
 `question_guard.rs` gains a `tool_input` read and a `recorded_ask` check that
 runs only after `turn_allows_prompt` denies, under a 3-second deadline inside
-the hook's 4-second watchdog. The hook's existing fail-open on its own crash
+the hook's 4-second watchdog. Its inputs are the hook's `session_id` (the
+runner id koto keys the session's chain by) and each
+`tool_input.questions[].header`; a header counts only when it is exactly a
+koto tag (`#` and 11 lowercase hex digits). Its output is allow or deny,
+and every failure is deny. The hook's existing fail-open on its own crash
 is unchanged. `question/session.rs` applies the same check before refusing
 `render` or `answer` in an unattended session.
 
@@ -327,26 +386,31 @@ between. The build waits on the roadmap's verdicts for the observer's
 question rule and koto's mode fact; nothing here starts before they are
 recorded.
 
-1. **`session-mode.sh` and its tests.** Read order, fallbacks, the output
-   line, fault injection (unreadable record, a hanging read, a removed
-   record), the 5,000-session timing fixture. Works on shipped niwa; the koto
-   step is skipped when koto lacks the command.
-2. **`references/session-mode.md` and `decision-protocol.md`.** The eleven
+1. **The decision-point check, report-only.** It lists today's mode reads,
+   so each later step can show its own disappear.
+2. **`session-mode.sh` and its tests.** Read order, fallbacks, the output
+   line, the person-set rule, the cache's ownership and value checks, fault
+   injection (unreadable record, a hanging read, a removed record), and the
+   5,000-session timing fixture. Works on shipped niwa; a niwa without the
+   `mode` command reads as no record.
+3. **`references/session-mode.md` and `decision-protocol.md`.** The eleven
    prose skills change through the shared reference; each SKILL.md's
    "Execution mode" paragraph is replaced by a pointer. `/brief` and children
    under a parent follow the record, not the parent's flag.
-3. **The bound skills: `/scope`, then `/deliver`, then `/execute`.** Each open
-   script records the flag through `set`; each template gets the gate at its
-   mode-dependent states. `/scope` first because `/deliver` runs it.
-4. **Successor and coordinator.** Handoff brief step, `dispatch-worker.sh`,
+4. **The bound skills: `/scope`, then `/deliver`, then `/execute`.** Each open
+   script records the flag through `set --from flag`; each template gets the
+   gate at its mode-dependent states. `/scope` first because `/deliver` runs
+   it.
+5. **Successor and coordinator.** Handoff brief step, `dispatch-worker.sh`,
    `render-brief.sh`.
-5. **Guard text.** `REASON` and `README.md`, with a baseline diff test.
-6. **Second ask.** `tool_input` read, `recorded_ask`, the `render`/`answer`
-   change, the deadline tests, and the cross-repo check with niwa's observer
-   in a koto-connected workspace.
-7. **The decision-point check.** A script check over templates, skills and
-   scripts that fails on a mode read that doesn't go through
-   `session-mode.sh`, and on a new store of the mode.
+6. **Guard text and second ask, together.** `REASON` and `README.md` with a
+   baseline diff test, the `tool_input` read, `recorded_ask`, the
+   `render`/`answer` change, the deadline tests, and the cross-repo check with
+   niwa's observer in a koto-connected workspace. The new text says a
+   recorded second ask is allowed, so it ships with the check that allows it.
+7. **The decision-point check, enforcing.** The step-1 check now fails the
+   build on a mode read that doesn't go through `session-mode.sh` and on a
+   new store of the mode.
 
 ## Security Considerations
 
@@ -354,28 +418,57 @@ recorded.
 checks the transcript's turn labels, not anything shirabe passes. A prompt
 injected through another session's message, a task notification or niwa's own
 wake lands in a turn niwa refuses. A skill that misreads the turn gets a
-refusal, not a change.
+refusal, not a change. This rests on an assumption the design states rather
+than proves: an agent can't write its own transcript's turn labels, so it
+can't make an injected turn look typed.
 
-**Who can make a session auto.** Any turn can, as niwa already allows. The
-worst case is an injected "carry on without me" that the agent acts on: the
-session then decides cheap questions on its own and raises costly ones, and
-the record shows `agent`, not `person`. That is the existing niwa rule; this
-design doesn't widen it, and it never answers or dismisses a dialog.
+**Who can make a session auto, and what that unlocks.** niwa accepts auto
+from any turn, as it does today. This design makes that switch last longer:
+it now holds through compaction, handover and children. In auto, `/scope`
+decides plan filing under its CLAUDE.md header and publishes, `/deliver` can
+merge where the repository's rules allow, and `/execute` skips its pause
+before finalizing. So an injected "carry on without me" the agent acts on is
+worth more than it was. Three things bound it. The agent acts on mode words
+only in a typed turn, by the shared rule. A flag never overrides a person's
+interactive (Decision 2), so a retask carrying `--auto` can't undo a
+person's choice. And the record names `agent`, not `person`, for a switch
+nobody typed, so the transcript shows it. What remains is an agent that
+disobeys the shared rule in an untyped turn. Closing that needs niwa to check
+the auto direction after dispatch too, which is niwa's rule to change; it is
+raised with niwa's owner rather than worked around here.
 
-**The second ask.** A dialog is allowed only when every question's tag
-matches a question this session raised to a person and that still waits. A
-tag copied into an unrelated dialog matches only if that same question is
-open, so the worst a decoy gets is one more prompt showing a real recorded
-question. The lookup's failure grants nothing.
+**The second ask.** A dialog is allowed only when every question carries the
+tag of a question this session raised to a person that still waits, and its
+text is that question's recorded text. A tag on a question the agent wrote
+itself fails the text check. An agent can still raise a question with any
+text and then ask it; that is the same question the person would see in
+`/shirabe:pending`, so the dialog shows nothing the record doesn't. Every
+failure inside the check (a parse error, a lookup error, the 3-second
+deadline) denies. The hook's own fail-open when the binary crashes or
+overruns its 4-second watchdog is unchanged, as R19 requires; the check's
+deadline sits a second inside it so the deny is reached first.
+
+**The handover's failure direction.** A predecessor that can't read its
+record uses its last read; one that never read launches the successor in
+niwa's dispatch mode, auto. That is the less cautious direction, taken
+because the alternative strands a successor nobody is watching.
 
 **Inputs.** `session-mode.sh` takes the session id from
 `CLAUDE_CODE_SESSION_ID` and checks it against koto's session-id grammar
-before it reaches a command line or a path. niwa's and koto's output is
-parsed with `jq` and never evaluated. The last-read cache holds only the
-mode line, under a per-user temporary directory created with mode 0700.
+before it reaches a command line or a path. niwa's output is parsed with
+`jq` and never evaluated, and only enumerated values are printed or cached:
+`mode` and `by` must be one of their listed values and `at` must parse as a
+time, or the read counts as failed. niwa's free-text reason is printed only
+on a refusal, cut to one line of at most 200 characters with control
+characters removed. The cache lives in `${TMPDIR:-/tmp}/shirabe-mode-$UID`,
+created with mode 0700; a directory not owned by the user, or a symlink in
+its place, is refused and the read falls through to the flag. The CLAUDE.md
+header fallback reads repository content, as every skill does today.
+`niwa`, `jq` and `koto` are taken from `PATH`, as every shirabe script
+already takes them.
 
 **Exposure.** Nothing printed carries credentials: the output line names a
-mode, a setter, a source and a time.
+mode, a setter, a source, a time and, on a refusal, niwa's reason.
 
 ## Consequences
 
@@ -394,12 +487,15 @@ mode, a setter, a source and a time.
   templates, not prose.
 - Without niwa's `mode` command (an older niwa on the host), every read falls
   back, and the session behaves as it does today.
+- An auto switch now lasts for the session and its successors, so one
+  acted on in a turn nobody typed costs more than it did (Security
+  Considerations).
 - The person's handle doesn't reach the record: niwa takes no label, and the
   pre-record command sets koto's label from the route. Naming the person
   needs a niwa change.
 
 **Mitigations.**
-- The read stops at the first answer and caches nothing ahead of the record.
+- The read has one source and caches nothing ahead of the record.
 - Each fallback prints its source, so a transcript shows when the record
   wasn't used.
 - The handle gap is proposed to niwa's owner rather than worked around with a
