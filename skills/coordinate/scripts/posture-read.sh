@@ -92,7 +92,10 @@
 #                    reads as below, as it did before the grant existed.
 # The grant never lifts a deny or an ask rule: Claude Code's own permissions
 # still apply to a command the gate allows. It does lift defaultMode's
-# confirm. This reading answers whose step it is, the coordinator's or a
+# confirm: shirabe#2622 expects that "with the grant read as bound, merge
+# reads as the grant table says", and capping a held merge-pr at the default
+# mode's confirm would make every bound coordinator without an allow rule
+# hand its own merge to a person, the failure the issue reports. This reading answers whose step it is, the coordinator's or a
 # person's, not whether Claude Code shows a prompt before running a command:
 # a step read as confirm is handed to a person and never attempted. A default
 # mode is settings saying nothing about the step, and a session acts on its

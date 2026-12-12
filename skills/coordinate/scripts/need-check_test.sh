@@ -120,8 +120,8 @@ SKIPPED='{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not
 checkr "$SKIPPED" "director at director-a" "reserved-step merge acme/widgets#12"
 eq "lookup skipped, a reports-to row: the step goes to the coordinator it names" \
     "0 merge acme/widgets#12, for director (reports-to)" "$RC $(cell)"
-eq "  ... and the stored need says the addressee came from reports-to" "reports-to" \
-    "$(koto context get "$S" coord/need.json | jq -r '.addressee // ""')"
+eq "  ... and the stored need says it was routed by reports-to" "reports-to" \
+    "$(koto context get "$S" coord/need.json | jq -r '.routed_by // ""')"
 checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' "director at director-a" "reserved-step release #40"
 eq "lookup failed, a reports-to row: the release goes there too" "release #40, for director (reports-to)" "$(cell)"
 checkr - "director at director-a" "reserved-step close #34"

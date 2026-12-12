@@ -31,7 +31,7 @@
 # grant_check or coord/posture.json at all), the record's Run `reports-to` row
 # says whom the coordinator reports to: the step goes to the name it holds
 # (`<step> <link>, for <name> (reports-to)`), and the stored need carries
-# `addressee: reports-to` to say the fallback was taken. A lookup that
+# `routed_by: reports-to` to say the fallback was taken. A lookup that
 # answered anything but bound (not dispatched), or no reports-to row with a
 # name, is a root coordinator, and the step is reserved for a person as
 # before; when the lookup was skipped or failed with niwa present, the cell
@@ -111,6 +111,10 @@ case "$KIND" in
                 else
                     # Still a person's, but say the grant was never read, so a
                     # reservation can be told from a lookup that didn't run.
+                    # niwa absent means no grant to miss: posture-read.sh marks
+                    # it `niwa: absent`; a posture sealed by an older reader
+                    # has only its "no niwa ..." why, so both are read (the
+                    # same test as land-check.sh's posture_lookup).
                     case "$(printf '%s' "$GC" | jq -r 'if .niwa == "absent" or ((.why // "") | tostring | startswith("no niwa")) then "" else (.lookup // "" | strings) end' 2>/dev/null)" in
                         skipped) CELL="$CELL (the grant lookup was skipped)" ;;
                         failed) CELL="$CELL (the grant lookup failed)" ;;
@@ -131,7 +135,7 @@ phrase_match decision "$(printf '%s' "$ARG" | tr '_.-' '   ')"
 case $? in 0) refuse "the need reads as a decision; raise it instead" ;; 1) ;; *) die2 "the phrasing list can't be read" ;; esac
 
 jq -nc --arg k "$KIND" --arg a "$ARG" --arg c "$CELL" --arg r "${ADDRESSEE:-}" \
-    '{kind: $k, argument: $a, cell: $c} + (if $r == "" then {} else {addressee: $r} end)' > "$T/need.json" || die2 "cannot build the need"
+    '{kind: $k, argument: $a, cell: $c} + (if $r == "" then {} else {routed_by: $r} end)' > "$T/need.json" || die2 "cannot build the need"
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state surface_check --file "$T/need.json" --key coord/need.json) || die2 "cannot store the need"
 [[ $KS =~ ^sealed:[0-9]+:[0-9a-f]{64}$ ]] || die2 "the need's seal is malformed"
 seal "accepted $KIND keyseal:${KS#sealed:}"

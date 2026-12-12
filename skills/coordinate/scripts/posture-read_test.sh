@@ -386,6 +386,8 @@ eq "an ask rule on gh issue close still confirms the close" \
 # explicit deny or ask rule narrows it. This replaces the case that read the
 # default mode's confirm as Claude Code's own and kept it over the grant: the
 # posture says whose step it is, and a default mode says nothing about that.
+# shirabe#2622 expects merge, with the grant read as bound, to read "as the
+# grant table says", which the old cap at confirm contradicted.
 # The cases below keep what still narrows a grant (an ask rule, a deny rule,
 # an unparseable settings file) and the grant's own deny.
 gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"

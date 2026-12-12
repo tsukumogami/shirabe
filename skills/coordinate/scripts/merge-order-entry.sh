@@ -13,6 +13,11 @@
 #
 #   **[#<pr>](https://github.com/<repo>/pull/<pr>)**, <why it is handed over>
 #
+#   (for a deny or confirm whose detail carries posture_lookup, the why ends
+#   "; the coordinator's grant lookup was skipped|failed, so this may not be a
+#   real reservation": land-check.sh sets it when niwa is present and the
+#   lookup didn't run)
+#
 #   - Review: <passes> of <seats> seats pass (<seat>, ...) at <reviewed
 #     head>, recorded in the worker's run session <session> | carried in
 #     the worker's report from its run session <session> (whichever the
