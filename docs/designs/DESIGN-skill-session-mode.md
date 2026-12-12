@@ -135,7 +135,7 @@ All six questions were resolved inline under `/scope` (standard level).
 
 ### Decision 1: Where skills read and write the mode
 
-**Chosen: one plugin script, `scripts/session-mode.sh`, with `get` and `set`.**
+Resolved inline. **Chosen: one plugin script, `scripts/session-mode.sh`, with `get` and `set`.**
 `get` prints one line, `mode=<auto|interactive> by=<who> source=<source>
 at=<time>`; `set <mode>` writes and prints the same line or a refusal. Every
 skill, open script and template gate calls it. It is the only code that runs
@@ -158,7 +158,7 @@ Alternatives:
 
 ### Decision 2: Which writer enforces the person-turn rule
 
-**Chosen: shirabe writes only through `niwa mode set`.** niwa checks the
+Resolved inline. **Chosen: shirabe writes only through `niwa mode set`.** niwa checks the
 transcript and refuses `interactive` with `person-turn-required` unless the
 latest labelled main-chain turn is a person's, not the opening turn, and not
 a niwa delivery. In a workspace with koto's final say on, niwa's pre-record
@@ -186,7 +186,7 @@ Alternatives:
 
 ### Decision 3: How the bound templates follow the record
 
-**Chosen: a command gate at each mode-dependent state.** Each state in
+Resolved inline. **Chosen: a command gate at each mode-dependent state.** Each state in
 `koto-templates/scope.md`, `deliver.md` and `execute.md` that branches on
 `EXEC_MODE`, `MODE` or `PAUSE_BEFORE_FINALIZE` gets a gate that runs
 `session-mode.sh get --gate interactive` and routes on its exit code. The
@@ -201,7 +201,7 @@ Alternatives:
 
 ### Decision 4: How plain words become a change
 
-**Chosen: a shared rule in `references/session-mode.md`, applied by the agent,
+Resolved inline. **Chosen: a shared rule in `references/session-mode.md`, applied by the agent,
 with the writer as the check.** In any turn, when the person's own typed
 message says the session should wait for them or carry on without them, the
 agent calls `session-mode.sh set interactive|auto` in that turn. A phrase
@@ -220,7 +220,7 @@ Alternatives:
 
 ### Decision 5: How a successor learns its predecessor's mode
 
-**Chosen: the predecessor reads its own record at handover and launches the
+Resolved inline. **Chosen: the predecessor reads its own record at handover and launches the
 successor with it.** The handover step (`references/handoff-brief.md`) and
 `skills/coordinate/scripts/dispatch-worker.sh` run `session-mode.sh get`; on
 `interactive` they add `--interactive` to `niwa dispatch`, otherwise they
@@ -247,7 +247,7 @@ Alternatives:
 
 ### Decision 6: How the guard recognises a recorded second ask
 
-**Chosen: tags from the tool input, matched against this session's questions
+Resolved inline. **Chosen: tags from the tool input, matched against this session's questions
 that wait on a person.** When the turn-origin rule would deny, the guard reads
 each `questions[].header` from the hook's `tool_input` and extracts koto
 tags. It allows the dialog only when every question carries a tag, every
