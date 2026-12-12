@@ -37,9 +37,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 . "$HERE/testdata/test-lib.sh"
 PRD="$HERE/posture-read.sh"
-# Every read below runs with no session id and no NIWA_BIN unless a case sets
-# them, so no niwa on this host is ever asked; the grant cases use a stub.
-unset CLAUDE_CODE_SESSION_ID NIWA_BIN
+# Every read below runs with no session id, no koto anchor and no NIWA_BIN
+# unless a case sets them, so no niwa on this host is ever asked and no real
+# transcript is read; the grant cases use a stub.
+unset CLAUDE_CODE_SESSION_ID KOTO_ANCHOR NIWA_BIN
 
 WS="$T/ws"
 IN="$WS/inst"
@@ -380,9 +381,12 @@ eq "a deny rule on gh pr merge still wins over a bound merge-pr" \
 ws_settings "$(perm ask 'Bash(gh issue close *)')"
 eq "an ask rule on gh issue close still confirms the close" \
     "readable merge:permit close:confirm teardown:permit release:permit" "$(read_grant)"
+# Settings silent on a step (no rule naming it, a default mode that isn't
+# bypassPermissions) leave a step the grant covers to the session: only an
+# explicit deny or ask rule narrows it.
 gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
-eq "under the default mode the grant can't lift Claude Code's own confirmation" \
-    "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_grant)"
+eq "under the default mode with no rule, a bound grant decides merge, close and release" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_grant)"
 fresh; in_settings "$(hook Bash 'merge-guard-hook' bypassPermissions)"
 eq "with an unreadable hook the grant still decides merge, close and release" \
     "unread merge:permit close:permit teardown:unread release:permit" "$(read_grant)"
@@ -420,6 +424,80 @@ start=$(date +%s)
 eq "a niwa that hangs reads as today" "$TODAY" "$(read_grant)"
 took=$(( $(date +%s) - start ))
 [ "$took" -lt 5 ] && ok "a hanging niwa is cut off in under 5 seconds" || bad "a hanging niwa is cut off in under 5 seconds" "took ${took}s"
+
+echo "== the session id under koto =="
+# koto runs start_posture's action and the land gate in a cleared
+# environment, so CLAUDE_CODE_SESSION_ID may be missing there. The agent
+# session's koto anchor, anchor-<session id>, names the same session.
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+read_anchor() { # read_anchor <anchor>: a read with no session id, under the anchor
+    seen "$(KOTO_ANCHOR=$1 PATH="$STUB:$PATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal 2>"$T/err")"
+}
+eq "with only the koto anchor, a bound grant still decides merge, close and release" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_anchor "anchor-$SID")"
+eq "  ... and the lookup asks for the anchor's session" "--session $SID" \
+    "$(grep -o -- "--session [^ ]*" "$T/niwa.calls" 2>/dev/null)"
+eq "a successor anchor names the same session" "--session $SID" \
+    "$(read_anchor "anchor-$SID-s2" >/dev/null; grep -o -- "--session [^ ]*" "$T/niwa.calls" 2>/dev/null)"
+eq "an anchor of another shape gives no lookup" "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_anchor "not-an-anchor")"
+S=coordinate-plugin-system-20260926T080200Z
+log_new "$S" "$(roadmap_vars plugin-system)"
+log_to "$S" start start_posture
+KOTO_ANCHOR="anchor-$SID" PATH="$STUB:$PATH" bash "$PRD" --session "$S" --instance-root "$IN" --workspace-root "$WS" > /dev/null 2>"$T/err"
+D="$KOTO_STORE/context/$S/coord/posture.json"
+eq "the sealed start read under koto makes the lookup" "answered: bound" \
+    "$(jq -r '.grant_check | "\(.lookup): \(.state // .why)"' "$D")"
+eq "  ... and records where the session id came from" "koto-anchor" "$(jq -r '.grant_check.session_from // ""' "$D")"
+
+echo "== an explicit rule narrows a bound grant =="
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+in_local "$(perm ask 'Bash(gh pr merge:*)')"
+S=coordinate-plugin-system-20260926T080300Z
+log_new "$S" "$(roadmap_vars plugin-system)"
+log_to "$S" start start_posture
+CLAUDE_CODE_SESSION_ID=$SID PATH="$STUB:$PATH" bash "$PRD" --session "$S" --instance-root "$IN" --workspace-root "$WS" > /dev/null 2>"$T/err"
+D="$KOTO_STORE/context/$S/coord/posture.json"
+eq "an ask rule on the merge confirms it and names the rule" "confirm workspace ask Bash(gh pr merge:*)" \
+    "$(jq -r '.steps.merge | "\(.verdict) \(.source) \(.why)"' "$D")"
+eq "  ... while the steps it doesn't name stay the grant's" "permit grant permit grant" \
+    "$(jq -r '"\(.steps.close.verdict) \(.steps.close.source) \(.steps.release.verdict) \(.steps.release.source)"' "$D")"
+in_local "$(perm allow 'Bash(gh pr merge:*)')"
+answer "$(bound_doc close-issue,cut-release autonomous)"
+eq "an allow rule doesn't lift a grant that lacks merge-pr" "readable merge:deny close:permit teardown:confirm release:permit" "$(read_grant)"
+in_local 'not json'
+answer "$(bound_doc "$ALL3" autonomous)"
+eq "an unparseable settings file still leaves the bound steps unread" "unread merge:unread close:unread teardown:unread release:unread" "$(read_grant)"
+
+echo "== the launch's permission mode =="
+# A session launched with --permission-mode bypassPermissions carries no
+# defaultMode in its settings; Claude Code records the mode in the session's
+# transcript. Only teardown reads it.
+THOME="$T/thome"
+transcript() { # transcript <mode>...: the session's transcript, one permission-mode entry per mode
+    rm -rf "$THOME"; mkdir -p "$THOME/.claude/projects/-inst"
+    for m in "$@"; do
+        jq -nc --arg m "$m" '{type: "permission-mode", permissionMode: $m, sessionId: "x"}'
+        jq -nc '{type: "user", message: {role: "user", content: "secret words stay unread"}}'
+    done > "$THOME/.claude/projects/-inst/$SID.jsonl"
+}
+read_launch() { # read_launch [env assignment]: niwa absent, the transcript's HOME
+    seen "$(env HOME="$THOME" "$@" PATH="$NOPATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal 2>"$T/err")"
+}
+fresh; transcript bypassPermissions
+eq "a launch in bypass mode lets the coordinator tear down its own worker" \
+    "readable merge:confirm close:confirm teardown:permit release:confirm" "$(read_launch CLAUDE_CODE_SESSION_ID=$SID)"
+eq "  ... found through the koto anchor too" \
+    "readable merge:confirm close:confirm teardown:permit release:confirm" "$(read_launch KOTO_ANCHOR="anchor-$SID")"
+transcript bypassPermissions default
+eq "the latest mode the transcript records is the one read" \
+    "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_launch CLAUDE_CODE_SESSION_ID=$SID)"
+transcript bypassPermissions
+in_settings "$(perm ask 'Bash(niwa destroy:*)')"
+eq "an ask rule on teardown still confirms it in a bypass launch" \
+    "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_launch CLAUDE_CODE_SESSION_ID=$SID)"
+fresh
+eq "with no session id the settings' defaultMode stands" \
+    "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_launch)"
 
 echo "== sealing =="
 fresh
