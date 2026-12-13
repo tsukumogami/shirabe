@@ -210,7 +210,10 @@ bl_human_holds_merge() {
 # fresh value stands, since the grant is the dispatch's own answer and a start
 # value sealed from settings silent on the merge is no decision against it;
 # an explicit deny or ask rule keeps the step the workspace's, so it still
-# narrows. A start deny is never lifted this way. With a second argument, the
+# narrows. A start deny is never lifted this way. Known limit: the start
+# capture records only whether the grant or the workspace decided a step, not
+# why, so a start confirm an ask rule caused is lifted too once that rule is
+# gone at land. With a second argument, the
 # fresh read's detail is also copied to that file, for a caller that reports
 # its grant lookup. Returns 0 printed; 2 the fresh read failed.
 bl_merge_posture() {

@@ -27,8 +27,9 @@
 # the step to the coordinator that dispatched it: the cell names that
 # dispatcher's instance (grant_check.parent.instance, `<step> <link>, for
 # dispatcher <instance>`), or `for the dispatcher` when the answer names no
-# instance. When the lookup didn't answer (skipped, failed, or no
-# grant_check or coord/posture.json at all), the record's Run `reports-to` row
+# instance. When the lookup didn't answer (skipped, niwa absent included,
+# failed, or no grant_check or coord/posture.json at all; shirabe#1744), the
+# record's Run `reports-to` row
 # says whom the coordinator reports to: the step goes to the name it holds
 # (`<step> <link>, for <name> (reports-to)`), and the stored need carries
 # `routed_by: reports-to` to say the fallback was taken. A lookup that
@@ -111,7 +112,9 @@ case "$KIND" in
                 else
                     # Still a person's, but say the grant was never read, so a
                     # reservation can be told from a lookup that didn't run.
-                    # niwa absent means no grant to miss: posture-read.sh marks
+                    # niwa absent took the reports-to fallback above when a row
+                    # names one; here, with none, there is no grant to miss, so
+                    # the cell adds nothing. posture-read.sh marks
                     # it `niwa: absent`; a posture sealed by an older reader
                     # has only its "no niwa ..." why, so both are read (the
                     # same test as land-check.sh's posture_lookup).

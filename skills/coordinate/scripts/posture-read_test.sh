@@ -447,6 +447,21 @@ eq "  ... and the lookup asks for the anchor's session" "--session $SID" \
 eq "a successor anchor names the same session" "--session $SID" \
     "$(rm -f "$T/niwa.calls"; read_anchor "anchor-$SID-s2" >/dev/null; grep -o -- "--session [^ ]*" "$T/niwa.calls" 2>/dev/null)"
 eq "an anchor of another shape gives no lookup" "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_anchor "not-an-anchor")"
+# Whichever source the id comes from, it must be a well-formed session id
+# before it reaches niwa's argv; a malformed one skips the lookup.
+rm -f "$T/niwa.calls"
+eq "an anchor- value with bad characters gives no lookup" "readable merge:confirm close:confirm teardown:confirm release:confirm" \
+    "$(seen "$(KOTO_ANCHOR='anchor-../x;--y' PATH="$STUB:$PATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/d.json" 2>"$T/err")")"
+[ -e "$T/niwa.calls" ] && bad "  ... and niwa isn't run for it" || ok "  ... and niwa isn't run for it"
+eq "  ... and the detail says the anchor named no well-formed id" "skipped: KOTO_ANCHOR names no well-formed session id" \
+    "$(jq -r '.grant_check | "\(.lookup): \(.why)"' "$T/d.json")"
+rm -f "$T/niwa.calls"
+eq "a CLAUDE_CODE_SESSION_ID with bad characters gives no lookup, and the anchor isn't tried" \
+    "readable merge:confirm close:confirm teardown:confirm release:confirm" \
+    "$(seen "$(CLAUDE_CODE_SESSION_ID='--help' KOTO_ANCHOR="anchor-$SID" PATH="$STUB:$PATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/d.json" 2>"$T/err")")"
+[ -e "$T/niwa.calls" ] && bad "  ... and niwa isn't run for it" || ok "  ... and niwa isn't run for it"
+eq "  ... and the detail names the variable" "skipped: CLAUDE_CODE_SESSION_ID names no well-formed session id" \
+    "$(jq -r '.grant_check | "\(.lookup): \(.why)"' "$T/d.json")"
 S=coordinate-plugin-system-20260926T080200Z
 log_new "$S" "$(roadmap_vars plugin-system)"
 log_to "$S" start start_posture

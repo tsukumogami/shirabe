@@ -116,6 +116,11 @@
 # launched in bypass mode tears down the workers it dispatched itself. A rule
 # or hook naming a teardown command still reads as above. The other steps keep
 # defaultMode: who merges, closes or releases is the grant's or a person's.
+# Known limit: the transcript is under the agent's own CLAUDE_CONFIG_DIR, so a
+# session that can write it could add a permission-mode entry and widen its
+# own teardown. That is the trust a session already has over its own settings
+# files; a line embedded in tool output can't do it, since only a top-level
+# `type: permission-mode` object counts and its value must be a mode name.
 #
 # Verdict token: `readable merge:<v> close:<v> teardown:<v> release:<v>` when
 # none of merge, close and teardown is unread, else `unread ...` with the same
@@ -488,18 +493,34 @@ IROOT_P=$(canon_root "$IROOT")
 # runs this script as an action and a gate in a cleared environment, and the
 # template's pass_env deliberately leaves CLAUDE_CODE_SESSION_ID out (gate
 # writes must carry no caller id), so under koto the id arrives only as the
-# anchor, which pass_env does name.
-RE_SID='^[A-Za-z0-9_-]{1,128}$'
-HSID='' HSID_FROM=''
+# anchor, which pass_env does name. Whichever source it came from, the id must
+# match RE_SID before it reaches niwa's argv or the transcript glob; a
+# malformed one skips the lookup rather than falling through to the other
+# source. Neither source is checked against a koto anchor that exists on the
+# host: the id is the caller's word, as CLAUDE_CODE_SESSION_ID always was, and
+# niwa decides the binding from the session together with the instance root.
+# No leading dash: niwa would read a value starting with - as a flag.
+RE_SID='^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$'
+HSID='' HSID_FROM='' HSID_BAD=''
 if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
-    HSID=$CLAUDE_CODE_SESSION_ID HSID_FROM=environment
+    if [[ $CLAUDE_CODE_SESSION_ID =~ $RE_SID ]]; then
+        HSID=$CLAUDE_CODE_SESSION_ID HSID_FROM=environment
+    else
+        HSID_BAD=CLAUDE_CODE_SESSION_ID
+    fi
 elif [ -n "${KOTO_ANCHOR:-}" ] && [ "${KOTO_ANCHOR#anchor-}" != "$KOTO_ANCHOR" ]; then
     a=${KOTO_ANCHOR#anchor-}
     [[ $a =~ ^(.+)-s[0-9]+$ ]] && a=${BASH_REMATCH[1]}
-    [[ $a =~ $RE_SID ]] && HSID=$a HSID_FROM=koto-anchor
+    if [[ $a =~ $RE_SID ]]; then
+        HSID=$a HSID_FROM=koto-anchor
+    else
+        HSID_BAD=KOTO_ANCHOR
+    fi
 fi
 if [ -z "$NIWA" ]; then
     :
+elif [ -n "$HSID_BAD" ]; then
+    CHECK_JSON=$(jq -nc --arg v "$HSID_BAD" '{lookup: "skipped", why: "\($v) names no well-formed session id"}')
 elif [ -z "$HSID" ]; then
     CHECK_JSON='{"lookup": "skipped", "why": "CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}'
 elif [ -z "$IROOT_P" ]; then
