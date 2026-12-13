@@ -32,6 +32,7 @@
 #
 # Usage: bash skills/coordinate/scripts/posture-read_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
@@ -431,7 +432,7 @@ eq "a niwa that hangs reads as today" "$TODAY" "$(read_grant)"
 took=$(( $(date +%s) - start ))
 [ "$took" -lt 5 ] && ok "a hanging niwa is cut off in under 5 seconds" || bad "a hanging niwa is cut off in under 5 seconds" "took ${took}s"
 
-echo "== the session id under koto =="
+echo "== the session id from the anchor =="
 # koto runs start_posture's action and the land gate in a cleared
 # environment, so CLAUDE_CODE_SESSION_ID may be missing there. The agent
 # session's koto anchor, anchor-<session id>, names the same session.

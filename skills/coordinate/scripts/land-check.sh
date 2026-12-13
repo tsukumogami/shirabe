@@ -404,7 +404,7 @@ P=$(bl_merge_posture "$SESSION" "$MS.posture") || exit 2
 # it for the person, who can then tell a reservation from a missing lookup.
 # niwa absent means no grant to miss: posture-read.sh marks it `niwa: absent`,
 # and a posture from an older reader has only its "no niwa ..." why, so both
-# are read (the same test as need-check.sh's).
+# are read (the need check reads it the same way).
 case "$P" in
     confirm|deny)
         LK=$(jq -r 'if (.grant_check | type) == "object" and .grant_check.niwa != "absent" and (((.grant_check.why // "") | tostring | startswith("no niwa")) | not)

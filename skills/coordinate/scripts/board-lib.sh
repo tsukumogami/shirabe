@@ -220,7 +220,7 @@ bl_merge_posture() {
     case "$start_v" in permit|deny|confirm|unread) ;; *) start_v=unread; start_known=0 ;; esac
     d=$(mktemp -d "${TMPDIR:-/tmp}/board-posture.XXXXXX") || return 2
     now=$(bash "$HERE/posture-read.sh" --session "$s" --no-seal --detail "$d/detail.json") || { rm -rf "$d"; echo "$PROG: the posture re-read failed" >&2; return 2; }
-    src=$(jq -r '.steps.merge.source // "" | strings' "$d/detail.json" 2>/dev/null)
+    src=$(jq -r '.steps.merge.source // "" | strings' "$d/detail.json")
     [ -z "$out" ] || cp "$d/detail.json" "$out" 2>/dev/null || : > "$out"
     rm -rf "$d"
     now_v=$(bl_posture_merge "$now")

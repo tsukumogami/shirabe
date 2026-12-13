@@ -109,7 +109,8 @@
 #
 # The launch mode. A session launched with --permission-mode carries its mode
 # on the command line, not in a settings file. Claude Code records the mode in
-# the session's transcript (<CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<id>.jsonl)
+# the session's transcript (projects/*/<id>.jsonl under CLAUDE_CONFIG_DIR, else
+# under .claude in the home directory)
 # as `permission-mode` entries; the reader reads only those entries, takes the
 # latest, and uses it for teardown in place of defaultMode, so a coordinator
 # launched in bypass mode tears down the workers it dispatched itself. A rule

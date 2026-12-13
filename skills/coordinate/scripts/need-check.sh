@@ -104,7 +104,7 @@ case "$KIND" in
                 else
                     CELL="$2 $3, for the dispatcher"
                 fi
-            elif [ "$(printf '%s' "$GC" | jq -r '.lookup // "" | strings' 2>/dev/null)" != answered ]; then
+            elif [ "$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')" != answered ]; then
                 RT=$(reports_to_name) || RT=""
                 if [[ $RT =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
                     CELL="$2 $3, for $RT (reports-to)" ADDRESSEE=reports-to
@@ -115,7 +115,7 @@ case "$KIND" in
                     # it `niwa: absent`; a posture sealed by an older reader
                     # has only its "no niwa ..." why, so both are read (the
                     # same test as land-check.sh's posture_lookup).
-                    case "$(printf '%s' "$GC" | jq -r 'if .niwa == "absent" or ((.why // "") | tostring | startswith("no niwa")) then "" else (.lookup // "" | strings) end' 2>/dev/null)" in
+                    case "$(printf '%s' "$GC" | jq -r 'if .niwa == "absent" or ((.why // "") | tostring | startswith("no niwa")) then "" else (.lookup // "" | strings) end')" in
                         skipped) CELL="$CELL (the grant lookup was skipped)" ;;
                         failed) CELL="$CELL (the grant lookup failed)" ;;
                     esac
