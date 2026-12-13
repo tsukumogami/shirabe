@@ -5331,6 +5331,7 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    ```
    Verdict: <tag> -- <changes needed|verified with follow-ups|verified>
    Checked by: {{SESSION_NAME}}
+   Authority: <owner | dispatcher:<dispatch id>>
    Checked on: <YYYY-MM-DD, UTC>
    Source: {{ROADMAP}} at <the 40-character commit from step 1>
    Work checked: <owner/repo#n, owner/repo#n | none>
@@ -5347,7 +5348,11 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    no follow-up and no change; verified with follow-ups the same with at
    least one follow-up; changes needed a clause not held or `does not fit`,
    and the change named. `Checked by` is never the worker that did the work;
-   when a person gave the verdict, name the person. On a public host the
+   when a person gave the verdict, name the person. `Authority` says what
+   the verdict was given under: `owner` when the person the workspace runs
+   for gave it, `dispatcher:<dispatch id>` when you decided as the
+   dispatcher of the work, naming that dispatch. Leave the line out when
+   neither applies. On a public host the
    entry is public: no tokens, host paths or private repositories.
 4. Check it: `"$S/milestone.sh" check-verdict <roadmap file> "<tag>" <entry file> --worker <the Who of the milestone's verdict-owed row>`
    (`state-stored-set.sh --session {{SESSION_NAME}} --list` shows the row; leave

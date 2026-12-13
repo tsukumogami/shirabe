@@ -55,6 +55,7 @@
 #
 #   Verdict: <tag> -- <changes needed|verified with follow-ups|verified>
 #   Checked by: <a login, a session name or a plain name, 60 characters at most>
+#   Authority: <owner | dispatcher:<dispatch id>>     (optional)
 #   Checked on: <YYYY-MM-DD, no later than today>
 #   Source: <docs/roadmaps/.../ROADMAP-<name>.md> at <40-character commit>
 #   Work checked: <owner/repo#n, owner/repo#n | none>
@@ -71,9 +72,17 @@
 # fits, no follow-up and no change; verified with follow-ups the same with at
 # least one follow-up; changes needed a clause not held or `does not fit`,
 # and a change named. A Checked by containing --worker's topic, in any letter
-# case, is refused: the session that did the work never checks it. A refusal
+# case, is refused: the session that did the work never checks it. The
+# Authority line, when the entry has one, names the basis the verdict was
+# given on: `owner`, the person the workspace runs for, or
+# `dispatcher:<dispatch id>`, a coordinator acting as the dispatcher of the
+# work, naming that dispatch (a lowercase UUID). It may be left out, and an
+# entry without it reads as stating none; any other value is refused, and so
+# is the line anywhere but right after Checked by. With it, every later line
+# is one further down. A refusal
 # names the line (`line 3: ...`) on stderr. On success it prints the entry as
-# JSON: {tag, verdict, checked_by, checked_on, source: {path, commit},
+# JSON: {tag, verdict, checked_by, authority (null when the entry states
+# none), checked_on, source: {path, commit},
 # work_checked, clauses: [{n, held, why}], strategy_fit, follow_ups,
 # changes_needed}.
 #
@@ -400,39 +409,49 @@ if [ -n "$WORKER" ]; then
     LBY=$(printf '%s' "$BY" | tr 'A-Z' 'a-z'); LW=$(printf '%s' "$WORKER" | tr 'A-Z' 'a-z')
     case "$LBY" in *"$LW"*) fail "line 2: Checked by names $WORKER, the worker that holds $TAG; the session that did the work never checks it" ;; esac
 fi
-shape 3 "Checked on: <YYYY-MM-DD>" '^Checked on: ([0-9]{4})-([0-9]{2})-([0-9]{2})$'
+# The optional Authority line: the basis the verdict was given on, `owner`
+# or `dispatcher:<dispatch id>`. When it is there every later line moves
+# down one (O).
+O=0 AUTH=
+L3=$(line 3)
+if [[ $L3 == Authority:* ]]; then
+    RE_AUTH='^Authority: (owner|dispatcher:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+    [[ $L3 =~ $RE_AUTH ]] || fail "line 3: Authority is \`owner\` or \`dispatcher:<dispatch id>\`, the dispatch id a lowercase UUID; read [${L3:0:80}]"
+    AUTH=${BASH_REMATCH[1]} O=1
+fi
+shape $((3 + O)) "Checked on: <YYYY-MM-DD>" '^Checked on: ([0-9]{4})-([0-9]{2})-([0-9]{2})$'
 ON="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
 M=${BASH_REMATCH[2]#0} D=${BASH_REMATCH[3]#0}
-[ "$M" -ge 1 ] && [ "$M" -le 12 ] && [ "$D" -ge 1 ] && [ "$D" -le 31 ] || fail "line 3: $ON is not a date"
-[[ $ON > $TODAY ]] && fail "line 3: Checked on $ON is later than today, $TODAY"
-shape 4 "Source: <roadmap path> at <40-character commit>" '^Source: ([^ ]+) at ([0-9a-f]{40})$'
+[ "$M" -ge 1 ] && [ "$M" -le 12 ] && [ "$D" -ge 1 ] && [ "$D" -le 31 ] || fail "line $((3 + O)): $ON is not a date"
+[[ $ON > $TODAY ]] && fail "line $((3 + O)): Checked on $ON is later than today, $TODAY"
+shape $((4 + O)) "Source: <roadmap path> at <40-character commit>" '^Source: ([^ ]+) at ([0-9a-f]{40})$'
 SRC_PATH=${BASH_REMATCH[1]} SRC_COMMIT=${BASH_REMATCH[2]}
-[[ $SRC_PATH =~ $RE_ROADMAP_PATH ]] || fail "line 4: $SRC_PATH is not docs/roadmaps/.../ROADMAP-<name>.md"
-case "$SRC_PATH" in *..*) fail "line 4: the Source path holds .." ;; esac
-shape 5 "Work checked: <owner/repo#n, ... | none>" '^Work checked: (.+)$'
+[[ $SRC_PATH =~ $RE_ROADMAP_PATH ]] || fail "line $((4 + O)): $SRC_PATH is not docs/roadmaps/.../ROADMAP-<name>.md"
+case "$SRC_PATH" in *..*) fail "line $((4 + O)): the Source path holds .." ;; esac
+shape $((5 + O)) "Work checked: <owner/repo#n, ... | none>" '^Work checked: (.+)$'
 WORK=${BASH_REMATCH[1]}
 WORK_JSON='[]'
 if [ "$WORK" != none ]; then
     WORK_JSON=$(printf '%s' "$WORK" | jq -R -c 'split(", ")') || die2 "jq failed"
     printf '%s' "$WORK_JSON" | jq -e 'all(.[]; test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$")) and (unique | length) == length' > /dev/null \
-        || fail "line 5: Work checked is \`none\` or pull requests as owner/repo#n, each once, separated by \", \""
+        || fail "line $((5 + O)): Work checked is \`none\` or pull requests as owner/repo#n, each once, separated by \", \""
 fi
-shape 6 "(a blank line)" '^$'
-shape 7 "Evidence:" '^Evidence:$'
+shape $((6 + O)) "(a blank line)" '^$'
+shape $((7 + O)) "Evidence:" '^Evidence:$'
 CLAUSES=
 RE_CLAUSE='^([0-9]+)\. (held|not held) -- (.+)$'
 i=1
 while :; do
-    l=$(line $((7 + i)))
+    l=$(line $((7 + O + i)))
     [[ $l =~ $RE_CLAUSE ]] || break
-    [ "${BASH_REMATCH[1]}" = "$i" ] || fail "line $((7 + i)): clause ${BASH_REMATCH[1]} where clause $i belongs; number the clauses in the roadmap's order"
+    [ "${BASH_REMATCH[1]}" = "$i" ] || fail "line $((7 + O + i)): clause ${BASH_REMATCH[1]} where clause $i belongs; number the clauses in the roadmap's order"
     CLAUSES="$CLAUSES${BASH_REMATCH[2]}"$'\t'"${BASH_REMATCH[3]}"$'\n'
     i=$((i + 1))
 done
 NC=$((i - 1))
-[ "$NC" -gt 0 ] || fail "line 8: expected \`1. <held|not held> -- <what showed it>\`, read [$(line 8 | cut -c1-80)]"
-[ "$NC" = "$NCLAUSES" ] || fail "line 8: the entry judges $NC clause(s); $TAG's Evidence at Source has $NCLAUSES"
-P=$((8 + NC))
+[ "$NC" -gt 0 ] || fail "line $((8 + O)): expected \`1. <held|not held> -- <what showed it>\`, read [$(line $((8 + O)) | cut -c1-80)]"
+[ "$NC" = "$NCLAUSES" ] || fail "line $((8 + O)): the entry judges $NC clause(s); $TAG's Evidence at Source has $NCLAUSES"
+P=$((8 + O + NC))
 shape "$P" "(a blank line)" '^$'
 shape $((P + 1)) "Strategy fit: <fits|does not fit> -- <why>" '^Strategy fit: (fits|does not fit) -- (.+)$'
 FIT=${BASH_REMATCH[1]} FIT_WHY=${BASH_REMATCH[2]}
@@ -485,10 +504,10 @@ case "$VERDICT" in
 esac
 
 printf '%s' "$CLAUSES" | jq -R -s -c --arg tag "$TAG" --arg v "$VERDICT" --arg by "$BY" --arg on "$ON" \
-    --arg sp "$SRC_PATH" --arg sc "$SRC_COMMIT" --argjson work "$WORK_JSON" --arg fit "$FIT" --arg why "$FIT_WHY" \
+    --arg auth "$AUTH" --arg sp "$SRC_PATH" --arg sc "$SRC_COMMIT" --argjson work "$WORK_JSON" --arg fit "$FIT" --arg why "$FIT_WHY" \
     --argjson fu "$FU_JSON" --arg ch "$CHANGES" '
     split("\n") | map(select(. != "") | (index("\t")) as $i | {held: (.[0:$i] == "held"), why: .[$i + 1:]})
     | to_entries | map({n: (.key + 1)} + .value) as $c
-    | {tag: $tag, verdict: $v, checked_by: $by, checked_on: $on, source: {path: $sp, commit: $sc},
+    | {tag: $tag, verdict: $v, checked_by: $by, authority: (if $auth == "" then null else $auth end), checked_on: $on, source: {path: $sp, commit: $sc},
        work_checked: $work, clauses: $c, strategy_fit: $fit, strategy_why: $why,
        follow_ups: $fu, changes_needed: $ch}' || die2 "jq failed"
