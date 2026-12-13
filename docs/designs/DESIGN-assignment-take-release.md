@@ -314,11 +314,285 @@ design writes anything other than the session's own login as an assignee.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+A unit's claim is computed in one library and read in two ways. Writes are
+always an agent-run `gh issue edit` naming the session's own login, followed
+by a gate that reads the issue back. The manager, `/work-on` and `/execute`
+each gain states placed on existing edges; no state, verdict word, evidence
+field, pick-facts field or output line is removed or renamed.
+
+```
+            +-----------------------------+
+            | scripts/lib/claim-state.sh  |  classify(), own_of()
+            +-------------+---------------+
+                          |
+       +------------------+-------------------+
+       |                                      |
+ pick-facts.sh (batched GraphQL)       scripts/unit-claim.sh
+   -> coord/pick.json claim fields       read | verify-take | verify-release
+   -> pick-slice.jq held list            (one issue, read-only)
+   -> progress-view.sh "Held elsewhere:"        |
+                                    +-----------+------------+
+                                    |           |            |
+                           coordinate.md   work-on.md    execute.md
+                           take_/release_  take_issue,   claim_check
+                           states          release_issue
+```
+
+### Components
+
+**`scripts/lib/claim-state.sh`** (new). Sourced, no I/O. `classify` takes a
+JSON object (issue `state`, `assignees` logins, `closing` pull requests with
+`state`, `merged`, `author`, `updatedAt`, `referencing` open pull requests
+with `updatedAt`, issue `updatedAt`) and the login, and prints one JSON
+object: `claim` (`done|contested|own|held|free`), `holders` (logins other
+than the session's, in assignee order, or the closing pull request's
+author), `claim_via` (`assignee|pr|closed|merged-pr|none`),
+`last_activity` (the latest of the issue's and each open referencing pull
+request's `updatedAt`), `age_hours` and `silent` (`true` only for `held`
+with `age_hours >= 168`). The rules run in the PRD's order: closed or a
+merged closing pull request is `done`; then the assignee list decides through
+`own_of`; only an empty assignee list consults open closing pull requests,
+where another author is `held` and the session's own login is `free`; closed
+unmerged pull requests are ignored. `own_of` is the one function that
+compares an assignee list with the login, and it is the seam the later
+per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
+`skills/coordinate/scripts/state-common.sh`, which keeps sourcing them.
+
+**`scripts/unit-claim.sh`** (new). Read-only. Three modes over one issue:
+
+```
+unit-claim.sh read           --issue <owner/repo#n> [--login L]
+unit-claim.sh verify-take    --issue <owner/repo#n> [--login L]
+unit-claim.sh verify-release --issue <owner/repo#n> [--login L]
+```
+
+`--login` defaults to `gh api user --jq .login`, checked against `RE_LOGIN`.
+Every mode prints `key=value` lines on stdout: `issue=`, `login=`, `claim=`,
+`holders=` (comma-separated), `via=`, `last_activity=`, `age_hours=`,
+`silent=`, and on a refusal or failure `reason=` and `next=`, the way
+forward. Exit codes:
+
+| Mode | 0 | 10 | 11 | 12 | 13 | 2 | 64 |
+|------|---|----|----|----|----|---|----|
+| `read` | `free` or `own` | `held` | `contested` | `done` | | read failed | usage |
+| `verify-take` | `own` confirmed | another account beside the login | | | login missing | read failed | usage |
+| `verify-release` | login absent | | | | login still present | read failed | usage |
+
+Exit 2 covers a network error, a rate limit, a permission error and an
+unreadable login, each with its own `reason=` and `next=`. A failed read
+never prints `claim=free`.
+
+**`skills/coordinate/scripts/pick-facts.sh`** (changed). Its GraphQL query
+for each unit's issue gains `assignees`, `state`, `updatedAt`,
+`closedByPullRequestsReferences(includeClosedPrs: true)` and the open
+pull requests among its cross-referenced timeline items. It calls `classify`
+per unit and adds the six claim fields to each unit in `coord/pick.json`.
+Only the read failing for a unit sets that unit's `claim` to `unreadable`,
+which the slice treats like `held` (left alone, with the reason).
+
+**`skills/coordinate/scripts/pick-slice.jq`** (changed). Units whose `claim`
+is `held`, `contested` or `unreadable` leave the choosable list and go to a
+new `held` array with holder, issue, age and `silent`.
+
+**`skills/coordinate/scripts/progress-view.sh`** (changed). One line above
+the table, beside `Paused:`:
+`Held elsewhere: #12 by @alice (3d); #14 by @bob, silent (9d); #15 contested by @me and @carol`.
+
+**`skills/coordinate/scripts/coord-verdict.sh`** (changed). New verdict
+words on unused codes:
+
+| Word | Code | State | Routes to |
+|------|------|-------|-----------|
+| `take-free` | 23 | `take_roadmap`, `take_milestone` | the write state |
+| `take-own` | 24 | both | `start_posture` or `dispatch`, no write |
+| `take-held` | 27 | both | `done_declined` (roadmap) or `pick_facts` (milestone) |
+| `take-done` | 28 | both | `start_posture` (roadmap: its close path runs as today) or `pick_facts` |
+| `nothing-free` | 33 | `pick_facts` | `wait` |
+| `take-confirmed` | 55 | the write states | `start_posture` or `dispatch` |
+| `take-crowded` | 56 | the write states | the release state, then decline |
+| `take-dropped` | 57 | the write states | `done_declined` (roadmap) or `failure` (milestone) |
+| `released` | 58 | the release states | the original target |
+| `release-pending` | 59 | the release states | itself, after a re-run |
+
+**`skills/coordinate/koto-templates/coordinate.md`** (changed). New states:
+
+- `take_roadmap`: `default_action` runs `unit-claim.sh read` on the roadmap's
+  issue; reached from `start` on `active` (20). `discipline` (21) still goes
+  straight to `start_posture`: a discipline has no roadmap issue.
+- `take_roadmap_write`: the directive names the `--add-assignee` command; the
+  gate runs `verify-take`.
+- `take_milestone`, `take_milestone_write`: the same pair for the unit
+  `dispatch_check` passed, reached on `ok` (40), leading to `dispatch`. The
+  milestone read is a fresh read of the one issue: the pick's listing can be
+  minutes old, and the take is what makes a stale pick safe.
+- `release_roadmap`: the directive names `--remove-assignee`; the gate runs
+  `verify-release`. The edges into `done_stopped` and the `handed_over` edge
+  into `done_handed_over` target it, and it goes on to the same terminal with
+  the same `context_assignments`. The `closed` edges into `done` don't.
+- `release_milestone`: the same pair for a dispatched milestone the manager
+  drops without redispatching: the `failure` state's `escalate` arm and a
+  holding retired with its work not landed.
+- `done_declined`: a failure terminal, like `done_not_active`, with outcome
+  `held` and the holder and way forward in `failure_reason`.
+
+The bullet at the template's "Before dispatching an issue" line and the
+"Before Dispatching an Issue" section of `references/loop.md` are rewritten
+to say the take states and the claim fields do this read.
+
+**`skills/work-on/scripts/work-on-open.sh`** (changed). For an issue input
+(not a plan-backed child), before `koto init`, it runs `unit-claim.sh read`.
+`held` and `contested` print `refused=held`, `holder=`, `issue=` and
+`next=` and exit 2, its existing refusal code; `done` prints
+`refused=done`. Nothing is created. A read failure prints `refused=unreadable`
+with `reason=` and `next=`.
+
+**`skills/work-on/koto-templates/work-on.md`** (changed). `take_issue` sits on
+the edge into `setup_issue_backed`, before the branch: its directive names
+the `--add-assignee` command and its gate runs `verify-take`; `own` routes
+past it with no write. `release_issue` sits on the edges into `done_blocked`
+and the abandon terminal, taken only when no pull request exists for the
+issue (`owned-pr.sh` finds none), and its gate runs `verify-release`. Edges
+into `done` and `done_waiting` are untouched.
+
+**`skills/execute/koto-templates/execute.md`** (changed). `claim_check`
+before `spawn_and_await` runs `unit-claim.sh read` for each issue the next
+spawn would start and writes `exec/claims.json`; issues that read `held`,
+`contested` or `done` are left out of the spawn and named in the run's
+report. It makes no write.
+
+### Key Interfaces
+
+The claim fields in `coord/pick.json`, per unit, all new:
+
+```json
+{"claim": "held", "holders": ["alice"], "claim_via": "assignee",
+ "last_activity": "2026-12-01T10:00:00Z", "age_hours": 290, "silent": true}
+```
+
+The way-forward lines every refusal and failure prints, as `next=`:
+
+| Case | `next=` |
+|------|---------|
+| held | `ask @<holder> to unassign <issue>, or reassign it on GitHub, then re-run` |
+| contested | `unassign one of @<a>, @<b> on <issue>, then re-run` |
+| done | `<issue> is closed or merged; pick another unit` |
+| login missing after take | `add @<login> as a collaborator with write access to <repo>, then re-run` |
+| network | `re-run once GitHub is reachable: <the same command>` |
+| rate limit | `re-run after <reset time>: <the same command>` |
+| permission | `run gh auth status and grant repo scope, then re-run` |
+| unreadable login | `run gh auth login, then re-run` |
+| release still present | `re-run the release; if it persists, unassign @<login> on <issue> by hand` |
+
+### Data Flow
+
+A manager starting on a roadmap: `start` (active) reads nothing new;
+`take_roadmap` reads the roadmap's issue. `free` goes to the write, the
+agent runs `gh issue edit --add-assignee`, the gate reads back, and
+`take-confirmed` goes to `start_posture`. `own` skips the write. `held` ends
+at `done_declined` naming the holder. Each pick then reads every milestone
+in one query; held ones are listed, never chosen. A chosen unit passes
+`dispatch_check`, then `take_milestone` reads that one issue again, writes,
+verifies, and only then `dispatch-worker.sh` writes the holding and launches
+the worker. A race shows up at `verify-take` as `take-crowded`: the manager
+removes its own login through `release_milestone` and goes back to
+`pick_facts`, where the unit now reads `held`.
+
+A crash leaves both assignments. The next manager on the same login finds
+the record, `take_roadmap` reads `own` and makes no write, reconcile finds
+the stranded holding as it does today, and the pick facts list each unit
+that reads `own` with no live holding as the coordinator's own to
+redispatch; its `take_milestone` reads `own` and writes nothing.
+
+`/work-on 42` on an issue assigned to another account stops in
+`work-on-open.sh` with `refused=held` and the holder, before any session,
+branch or commit. On a free issue the run goes through `take_issue` before
+its branch.
+
+### How each outcome is seen
+
+| Outcome | Seen as | Test |
+|---------|---------|------|
+| A manager takes a roadmap and dispatches one milestone; both issues end assigned | stubbed `gh` records two `--add-assignee <login>` writes, the read-backs show one assignee each, the holding is written after the second | coordinate engine test, two-account stub |
+| A milestone a second account assigned by hand is passed over however long it sits | `pick.json` shows `claim: held`, the slice's `held` list names it, repeated picks never reach `take_milestone` for it, including at `age_hours: 720` | `pick-facts_test.sh`, `pick-slice` test |
+| A session asked to work another account's issue declines and names the assignee | `work-on-open.sh` prints `refused=held`, `holder=<account>`, `next=`; no session exists afterwards; `gh` stub records no write | `work-on-open_test.sh` |
+| A clean hand-back leaves the issue unassigned and another session can take it | `release_roadmap` (stop) and `release_issue` (blocked, no PR) leave the read-back without the login; a second run's `read` returns `free` and its take confirms | coordinate and work-on engine tests |
+| A milestone assigned elsewhere, untouched past 168 hours, is named silent without being touched | `progress-view.sh` prints `silent` for it at 168 hours and not at 167; the stub records no write of any kind | `claim-state` and `progress-view` tests |
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The work lands in four steps, each its own pull request in shirabe, in this
+order. Each step names the files it edits.
+
+### Step 1: The reading
+
+Adds `scripts/lib/claim-state.sh` and `scripts/unit-claim.sh` with their
+tests (`scripts/lib/claim-state_test.sh`, `scripts/unit-claim_test.sh`),
+moves `RE_LOGIN` and the scrubber from
+`skills/coordinate/scripts/state-common.sh` to the library (coordinate keeps
+sourcing them), declares the new scripts in `requires.tsv` and lists the
+tests in `scripts/ci/static-checks.list`. Teaches
+`scripts/lib/gh-issue-testlib.sh` to answer the assignee and closing-pull-
+request reads and the assignee writes, and to log each `gh` call, so later
+steps' suites can assert "no write but the session's own login". No skill
+calls the script yet. Depends on nothing.
+
+### Step 2: The manager
+
+Edits `skills/coordinate/scripts/pick-facts.sh`, `pick-slice.jq`,
+`progress-view.sh`, `coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`
+(new take, release and `done_declined` states and the rewritten
+before-dispatch bullet), `skills/coordinate/references/loop.md` (the
+"Before Dispatching an Issue" section) and their tests
+(`pick-facts_test.sh`, `progress-view_test.sh`, a new
+`take-release_engine_test.sh`), with script cases in
+`skills/coordinate/evals/evals.json`. It sits on the earlier milestone's
+change to `pick-facts.sh` (the unit's issue reference) and to the template;
+`roadmap-status.sh` is not edited by this design. Depends on Step 1.
+
+### Step 3: `/work-on`
+
+Edits `skills/work-on/scripts/work-on-open.sh` (the decline),
+`skills/work-on/koto-templates/work-on.md` (`take_issue`, `release_issue`),
+`skills/work-on/SKILL.md` (Input Resolution names the decline and the take)
+and their tests (`work-on-open_test.sh` and the engine suite), plus
+`skills/work-on/evals/evals.json`. It sits on the earlier milestone's change
+that has `/work-on` create an issue for a free-form task: that issue is taken
+here like any other. Depends on Step 1.
+
+### Step 4: `/execute`
+
+Edits `skills/execute/koto-templates/execute.md` (`claim_check`), adds
+`skills/execute/scripts/claim-check.sh` (the per-issue loop over
+`unit-claim.sh read`, writing `exec/claims.json`) with its test, and
+`skills/execute/evals/evals.json`. Depends on Step 1.
+
+Steps 2, 3 and 4 are independent of each other once Step 1 lands.
+
+### Assumptions about earlier work
+
+- The roadmap records its own issue and each milestone's issue, and each unit
+  in `coord/pick.json` carries its issue as `owner/repo#n`. A unit with no
+  issue isn't dispatched, so `take_milestone` always has an issue to read.
+- A milestone's pull request references its issue in a form that doesn't
+  close it; the silence clock reads such a pull request through the
+  cross-referenced timeline items, not the closing references.
+- `/work-on` handed a free-form task creates an issue for it first, so every
+  `/work-on` run has an issue to take.
+- Earlier work assigns nothing: every assignee write in the product is this
+  design's.
+
+If an earlier milestone lands one of these differently, Step 2 or Step 3
+reads its actual shape; the classifier does not change.
+
+### The seam for the later per-user rule
+
+`own_of` in `scripts/lib/claim-state.sh` takes the assignee list and the
+login and returns whether the unit is the session's own. The later rule,
+which counts a claim on one login only while a pull request that closes the
+issue is open, refines `own_of` behind a setting; with the setting off,
+`own_of` is exactly this design's. No caller compares logins itself.
 
 ## Security Considerations
 
@@ -326,4 +600,32 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- Anyone on GitHub sees who holds a roadmap or a milestone, with nothing to
+  install.
+- The before-dispatch check becomes a script with a test instead of a prose
+  instruction, and it runs on every pick.
+- A teammate's hand claim is honoured indefinitely; a quiet one is visible.
+
+### Negative
+
+- Two sessions on one login still look identical until the later per-user
+  rule.
+- A take adds two GitHub calls (write and read-back) and one fresh read per
+  dispatch.
+- Several new states in two long templates raise their structure-test and
+  mermaid maintenance.
+- A unit that is slow by nature is named silent after a week while its holder
+  is still on it.
+
+### Mitigations
+
+- The one-login limitation is stated in the PRD and the status names
+  `contested` units, so a person sees a collision rather than duplicate work.
+- The extra calls are per take, not per pick; the pick's listing stays one
+  query.
+- New states sit on existing edges and keep every old target reachable, and
+  each gets an engine test.
+- Naming a unit silent writes nothing, so the cost of a false silent is a
+  status line.
