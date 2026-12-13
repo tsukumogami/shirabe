@@ -227,10 +227,11 @@ In the manager: a `take_roadmap` read and a `take_roadmap_write` between
 `take_milestone_write` between `dispatch_check` (verdict `ok`) and
 `dispatch`; a `release_roadmap` state on the edges into `done_stopped` and
 the reviewer hand-over into `done_handed_over`; a `release_milestone` state
-on the edges where a dispatched milestone is dropped without a redispatch.
+the pick facts route to when a milestone the run took is put on hold with no
+live worker.
 In `/work-on`: `work-on-open.sh` reads the issue and refuses a held one
-before any session exists; a `take_issue` state precedes
-`setup_issue_backed`; a `release_issue` state precedes `done_blocked` when
+before any session exists; a `take_issue` read and a `take_issue_write`
+precede `setup_issue_backed`; a `release_issue` state precedes `done_blocked` when
 no pull request exists. In `/execute`: a `claim_check` state reads the plan's
 issues before `spawn_and_await` starts any.
 
@@ -264,7 +265,7 @@ Key assumptions:
 
 `pick-facts.sh` adds `claim`, `holders`, `claim_via`, `last_activity`,
 `age_hours` and `silent` to each unit in `coord/pick.json`. `pick-slice.jq`
-leaves `held` and `contested` units out of the units the pick may choose and
+leaves `held`, `contested` and unreadable units out of the units the pick may choose and
 carries them in a new `held` list. When the slice has no unit left that is
 `free` or `own` with its dependencies landed and no live holding, the pick
 facts verdict is the new `nothing-free`. `progress-view.sh` prints a
@@ -354,7 +355,7 @@ request's `updatedAt`), `age_hours` and `silent` (`true` only for `held`
 with `age_hours >= 168`). The rules run in the PRD's order: closed or a
 merged closing pull request is `done`; then the assignee list decides through
 `own_of`; only an empty assignee list consults open closing pull requests,
-where another author is `held` and the session's own login is `free`; closed
+where another author with a collaborator association is `held` and the session's own login is `free`; closed
 unmerged pull requests are ignored. `own_of` is the one function that
 compares an assignee list with the login, and it is the seam the later
 per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
@@ -371,8 +372,9 @@ unit-claim.sh verify-release --issue <owner/repo#n> [--login L]
 `--login` defaults to `gh api user --jq .login`, checked against `RE_LOGIN`.
 Every mode prints `key=value` lines on stdout: `issue=`, `login=`, `claim=`,
 `holders=` (comma-separated), `via=`, `last_activity=`, `age_hours=`,
-`silent=`, and on a refusal or failure `reason=` and `next=`, the way
-forward. Exit codes:
+`silent=`, `verdict=` (the word the manager's verdict table routes on,
+below), and on a refusal or failure `reason=` and `next=`, the way forward.
+Exit codes, which `/work-on`'s and `/execute`'s gates route on directly:
 
 | Mode | 0 | 10 | 11 | 12 | 13 | 2 | 64 |
 |------|---|----|----|----|----|---|----|
@@ -380,17 +382,37 @@ forward. Exit codes:
 | `verify-take` | `own` confirmed | another account beside the login | | | login missing | read failed | usage |
 | `verify-release` | login absent | | | | login still present | read failed | usage |
 
-Exit 2 covers a network error, a rate limit, a permission error and an
-unreadable login, each with its own `reason=` and `next=`. A failed read
-never prints `claim=free`.
+Exit 2 covers a network error, a rate limit, a permission error, an
+unreadable login, a truncated list (a `pageInfo.hasNextPage` on assignees or
+pull requests) and an issue outside the repositories the caller allows (for
+the manager, the roadmap's own repository and the repositories its units
+already name), each with its own `reason=` and `next=`. A failed read never
+prints `claim=free`, and `unreadable` is never one of the five claims: it is
+the marker for "no reading", printed as `claim=unreadable`, and every caller
+leaves such a unit alone.
+
+Two rules narrow what counts. A closing pull request makes an unassigned
+issue `held` only when GitHub's `authorAssociation` for its author is
+`OWNER`, `MEMBER` or `COLLABORATOR`; a stranger's pull request from a fork
+that says "Fixes #n" can't block a unit, and it doesn't reset the silence
+clock either. A pull request whose author is a deleted account (a null
+author) counts as held by `ghost`, so the unit is left alone and a person
+sees why.
+
+The verify modes absorb GitHub's read-after-write lag: they read up to three
+times, two seconds apart, and decide only on a read that shows the write or
+on the third read. `verify-take` reports another account (exit 10) as soon as
+any read shows one.
 
 **`skills/coordinate/scripts/pick-facts.sh`** (changed). Its GraphQL query
 for each unit's issue gains `assignees`, `state`, `updatedAt`,
 `closedByPullRequestsReferences(includeClosedPrs: true)` and the open
 pull requests among its cross-referenced timeline items. It calls `classify`
 per unit and adds the six claim fields to each unit in `coord/pick.json`.
-Only the read failing for a unit sets that unit's `claim` to `unreadable`,
-which the slice treats like `held` (left alone, with the reason).
+A read failing for a unit sets that unit's `claim` to `unreadable`, with
+the reason, and the slice leaves it alone like `held`. The pick facts also
+read the session key `coord/takes.json` (below): a unit this run saw crowded
+twice is listed as `raced` and not offered again in this run.
 
 **`skills/coordinate/scripts/pick-slice.jq`** (changed). Units whose `claim`
 is `held`, `contested` or `unreadable` leave the choosable list and go to a
@@ -412,9 +434,17 @@ words on unused codes:
 | `nothing-free` | 33 | `pick_facts` | `wait` |
 | `take-confirmed` | 55 | the write states | `start_posture` or `dispatch` |
 | `take-crowded` | 56 | the write states | the release state, then decline |
-| `take-dropped` | 57 | the write states | `done_declined` (roadmap) or `failure` (milestone) |
+| `take-dropped` | 57 | the write states | `done_declined` (roadmap) or `wait` (milestone), with the `next=` line in the capture |
+| `release-owed` | 34 | `pick_facts` | `release_milestone`, then `pick_facts` |
 | `released` | 58 | the release states | the original target |
 | `release-pending` | 59 | the release states | itself, after a re-run |
+
+Every manager state routes through `coord-verdict.sh` like every existing
+gate: `unit-claim.sh` prints `verdict=<word>`, and the gate maps it. A read
+that fails (`unit-claim.sh` exit 2) makes `coord-verdict.sh` exit 2, the
+existing "the read failed, fix the cause and tick again" fallback every
+manager read state already carries, with the `next=` line in the captured
+output. No state treats a failed read as any claim.
 
 **`skills/coordinate/koto-templates/coordinate.md`** (changed). New states:
 
@@ -431,9 +461,18 @@ words on unused codes:
   `verify-release`. The edges into `done_stopped` and the `handed_over` edge
   into `done_handed_over` target it, and it goes on to the same terminal with
   the same `context_assignments`. The `closed` edges into `done` don't.
-- `release_milestone`: the same pair for a dispatched milestone the manager
-  drops without redispatching: the `failure` state's `escalate` arm and a
-  holding retired with its work not landed.
+- `release_milestone`: the same pair for a milestone the manager drops.
+  `pick-facts.sh` emits `release-owed` when a unit this run took (it is in
+  `coord/takes.json`) reads `own`, has no live holding, and stands paused in
+  the record's Standing section. The `failure` state is not a hand-back: its
+  `redispatch` arm keeps the assignment for the new worker and its
+  `escalate` arm raises a decision while the unit stays held. A unit that
+  reads `own` with no holding and no pause, which is what a crash leaves, is
+  not released either: it is listed for redispatch.
+- Each take and release appends to the session key `coord/takes.json`
+  (issue, `took|adopted|crowded|released`, time). The release states act
+  only on an issue this run took or adopted as `own` at a take state, so a
+  run that never reached a take releases nothing.
 - `done_declined`: a failure terminal, like `done_not_active`, with outcome
   `held` and the holder and way forward in `failure_reason`.
 
@@ -449,18 +488,30 @@ to say the take states and the claim fields do this read.
 with `reason=` and `next=`.
 
 **`skills/work-on/koto-templates/work-on.md`** (changed). `take_issue` sits on
-the edge into `setup_issue_backed`, before the branch: its directive names
-the `--add-assignee` command and its gate runs `verify-take`; `own` routes
-past it with no write. `release_issue` sits on the edges into `done_blocked`
+the edge into `setup_issue_backed`, before the branch. Its `default_action`
+runs `unit-claim.sh read` again (the issue may have changed since
+`work-on-open.sh` read it): exit 0 with `claim=own` goes on to
+`setup_issue_backed` with no write; exit 0 with `claim=free` goes to
+`take_issue_write`; exits 10 to 12 go to `done_blocked` with the holder and
+`next=` in its reason, which is safe because nothing exists yet; exit 2 is the
+fallback that re-runs the read. `take_issue_write`'s directive names the
+`--add-assignee` command and its gate runs `verify-take`: 0 goes on, 10 goes
+to `release_issue` and then `done_blocked` naming the other account, 13 goes
+to `done_blocked` with the permission `next=`. `release_issue` sits on the edges into `done_blocked`
 and the abandon terminal, taken only when no pull request exists for the
 issue (`owned-pr.sh` finds none), and its gate runs `verify-release`. Edges
 into `done` and `done_waiting` are untouched.
 
+**`skills/execute/scripts/claim-check.sh`** (new). Runs `unit-claim.sh
+read` for each issue in a list and writes the session key
+`exec/claims.json`: one entry per issue with its claim, holders and `next=`.
+Exit 0 when every read decided, 2 when any failed. It makes no write.
+
 **`skills/execute/koto-templates/execute.md`** (changed). `claim_check`
-before `spawn_and_await` runs `unit-claim.sh read` for each issue the next
-spawn would start and writes `exec/claims.json`; issues that read `held`,
-`contested` or `done` are left out of the spawn and named in the run's
-report. It makes no write.
+before `spawn_and_await` runs `claim-check.sh` over the issues the next spawn
+would start. `spawn_and_await` reads `exec/claims.json` and leaves out any
+issue that reads `held`, `contested`, `done` or `unreadable`; the run's
+report names each one with its holder and `next=`. Nothing is assigned.
 
 ### Key Interfaces
 
@@ -478,7 +529,7 @@ The way-forward lines every refusal and failure prints, as `next=`:
 | held | `ask @<holder> to unassign <issue>, or reassign it on GitHub, then re-run` |
 | contested | `unassign one of @<a>, @<b> on <issue>, then re-run` |
 | done | `<issue> is closed or merged; pick another unit` |
-| login missing after take | `add @<login> as a collaborator with write access to <repo>, then re-run` |
+| login missing after take | `@<login> lacks access or the token lacks Issues write on <repo>: add @<login> as a collaborator, or grant the token Issues read and write, then re-run` |
 | network | `re-run once GitHub is reachable: <the same command>` |
 | rate limit | `re-run after <reset time>: <the same command>` |
 | permission | `run gh auth status and grant repo scope, then re-run` |
@@ -606,9 +657,11 @@ issue number, each matched against a fixed pattern first. A pull-request title
 or issue body is never read.
 
 **Permission scope.** The only write is `gh issue edit --add-assignee` or
-`--remove-assignee` with the session's own login, which needs the triage or
-write permission the session's token already holds to push branches. No new
-scope, token or identity is introduced. The session never adds or removes
+`--remove-assignee` with the session's own login. It needs triage or write
+access on the repository and, for a fine-grained token, Issues write, which a
+token scoped to contents alone lacks; the read-back catches that case as a
+missing login and the `next=` line names both causes. No new scope, token or
+identity is introduced. The session never adds or removes
 another account: `verify-take` reacting to a crowded issue removes only its
 own login, and a release does the same, so a bug in this feature can't
 unassign a teammate.
@@ -621,10 +674,31 @@ shows. No tool name, run id, session id, fleet name, comment, label or marker
 is written. Status lines naming holders repeat what the issue shows. Command
 output prints no token or settings content.
 
+**Denial of work.** Only an assignee or a collaborator's closing pull
+request makes a unit `held`, so an outsider can't block a roadmap with a fork
+pull request, and only a collaborator's activity resets the silence clock.
+The issue repository is checked against the repositories the roadmap already
+names, so a roadmap edit can't point a take at an unrelated repository.
+Truncated lists and missing fields read as unreadable, never as `free`.
+
+**Racing takers.** Two managers on different logins that race both back off.
+The run records each crowded take in `coord/takes.json`; a unit crowded twice
+in one run isn't offered again by it and is listed as raced for a person, so
+two managers can't cycle assignments on one issue.
+
+**Releasing on a shared login.** A release removes the session's login, and
+two sessions on one login look identical. Releases run only on an issue the
+run took or adopted at its own take state, which keeps a run from releasing
+units it never touched, but two concurrent runs on one login on the same
+roadmap can still release each other's claim. That is the one-login
+limitation the PRD states and the later per-user rule addresses.
+
 **Residual risk.** An assignee is a convention: a person or tool that ignores
 it can still start a held unit, and anyone with triage permission can unassign
-the session. Both are stated limits, not defects; the read-back makes a
-silent drop visible rather than trusted.
+the session. A collaborator's open closing pull request blocks a unit until a
+person acts, with no timeout, by design. Bot and app logins (ending in
+`[bot]`) match `RE_LOGIN`; if one doesn't, the read fails closed and the
+feature is unavailable rather than wrong.
 
 ## Consequences
 
