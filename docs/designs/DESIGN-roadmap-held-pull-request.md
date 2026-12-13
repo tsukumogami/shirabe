@@ -302,8 +302,17 @@ reads the setting first. Subcommands:
   request to draft and prints `held=back-to-draft`; that is a success, and
   the run keeps going. Otherwise it prints `held=ok`.
 - `refresh`: calls update-branch with the expected head and waits, bounded,
-  for the head to move. Prints `refreshed=<sha>`, or exits 11 on a timeout,
-  which the template treats as a note, not a stop.
+  for the head to move. Prints `refreshed=<sha>`. Each failure has its own
+  way forward and none stops the roadmap's progress edits, which land on the
+  default branch through their own pull requests either way: a timeout
+  exits 11 (`next=` re-run refresh on the next confirm); a head that moved
+  (422) exits 6 or 8 after `check` reads why, since only someone else
+  pushes to the held branch; a merge conflict, which an empty diff can't
+  produce and so means someone else changed the branch, exits 6 with
+  `next=` naming the pull request for a person to restore; a permission
+  refusal (403 or 404) exits 2 with `next=` naming the access the login
+  needs. No failure is retried by rebasing or force-pushing, and close-out
+  refuses until a refresh lands.
 - `close-out [--merge-grant]`: refuses while any milestone at the default
   branch's head doesn't close, an edit is pending, or the last refresh
   didn't land (it runs one and needs it to succeed). Then it writes the Done
@@ -312,7 +321,15 @@ reads the setting first. Subcommands:
   per-unit merge-last step pinned to the head it checked; the roadmap has no
   other pull requests in that step's merge-after set, so the milestone check
   run just before it is the roadmap's whole merge-last condition. Without
-  the grant it exits 10 (`held=ready-waiting`).
+  the grant, or when the coordinator can't merge on the roadmap's
+  repository (a merge refused for permission, a repository that allows only
+  rebase merges, a branch rule it can't satisfy), it exits 10
+  (`held=ready-waiting`) and leaves the pull request ready for a person,
+  naming the reason in `next=`. The roadmap issue still agrees: it stays
+  open and assigned while the pull request is open, and the person's merge
+  closes it; until then the roadmap file reads Done only on the held
+  branch, so the default branch, the issue and the pull request all say the
+  roadmap is finishing, not finished.
 - `hand-back`: refuses while a verdict is owed or an edit is pending;
   otherwise calls the per-unit release (close without comment, mark
   released) and the assignment release, skipping any step already done, and
@@ -350,6 +367,13 @@ each a state or gate that routes on the exits above with no catch-all:
 `roadmap_close`, `roadmap_close_step`, `dispatch_check` and the others keep
 every state, evidence field and exit they have; the new routes are
 additions.
+
+**What the held pull request carries on GitHub.** Its title, body, head
+branch and commit messages come from the per-unit opener's early content,
+and this design adds no line of its own to any of them: no declaration, no
+`key=value` line, no index, no marker. Whatever the per-unit work puts in
+place of the coordination pull request's rendered body, and however it
+names branches, the roadmap's held pull request takes unchanged.
 
 **Reference updates.** `references/landing-milestone-roadmap.md` says the
 verdict edits keep landing while the held pull request is open;
