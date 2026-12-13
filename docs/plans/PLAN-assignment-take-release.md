@@ -54,6 +54,7 @@ first caller, and each part's file list carries over to the steps that use it.
 - [ ] `unit-claim.sh read --issue owner/repo#7 --login me` on a stubbed issue assigned to `someone-else` prints `verdict=`, `claim=held`, `holders=someone-else` and a `next=` line as key=value lines, and exits 10.
 - [ ] `read` exits 0 for a free issue (no assignees, no open closing pull request) and for an issue assigned to the session's own login, printing `claim=free` and `claim=own` respectively; it exits 12 with `claim=done` for a closed issue or one with a merged closing pull request.
 - [ ] An unassigned issue with an open closing pull request by an `OWNER`, `MEMBER` or `COLLABORATOR` author reads `claim=held` with that author as holder (exit 10); the same issue with a pull request by a non-collaborator, or by a deleted account (null author), reads `claim=contested` (exit 11, holder `ghost` for the deleted account).
+- [ ] `read --parent owner/repo#1` on an unassigned issue with no open closing pull request reads `claim=held`, `via=roadmap`, `holders=someone-else` (exit 10) when the stubbed parent issue is assigned to `someone-else`; `claim=own`, `via=roadmap` (exit 0) when it is assigned to the login; `claim=contested` (exit 11) when assigned to both; and `claim=free` when the parent is unassigned or closed. The same issue assigned to the login, or with an open closing pull request by a collaborator, reads as it does without `--parent`, and a roadmap-held reading prints `silent=false` at any age. The gh call log shows one read call and no write.
 - [ ] An unassigned issue whose only closing pull request is closed without merging reads `claim=free`, and an issue whose closing pull request is the session's own login reads `claim=free`.
 - [ ] `read` exits 2 and prints `reason=` and `next=` (never `claim=free`; `claim=unreadable` is the marker) when the stubbed `gh` reports a rate limit, when the assignee or pull request list is truncated (`hasNextPage` true), and when the issue sits in a repository outside the allowed set; a missing `--issue` or an unknown flag exits 64.
 - [ ] `--login` defaults to the account `gh api user` reports, and a login that does not match the login pattern makes `read` exit 2 with a reason instead of passing it into any output line; the login pattern and output scrubber are now defined in `scripts/lib/` and `skills/coordinate/scripts/state-common.sh` still sources them, so the coordinate suites pass unchanged.
@@ -101,7 +102,7 @@ first caller, and each part's file list carries over to the steps that use it.
 
 **Dependencies**: Step 1
 
-**Files**: `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/SKILL.md`, `skills/work-on/scripts/take-release_engine_test.sh` (new), `skills/work-on/evals/evals.json`
+**Files**: `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `scripts/lib/gh-issue-testlib.sh`, `scripts/ci/static-checks.list`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/SKILL.md`, `skills/work-on/scripts/take-release_engine_test.sh` (new), `skills/work-on/evals/evals.json`
 
 **Type**: code
 
@@ -109,11 +110,11 @@ first caller, and each part's file list carries over to the steps that use it.
 
 ### Step 3: the manager shows held, contested and silent milestones on a Held elsewhere line and never picks them
 
-`pick.json` carries each unit's claim, holders and silence, the slice lists held units apart, and `progress-view.sh` prints them after `Paused:` (edits `pick-facts.sh`, `pick-slice.jq`, `progress-view.sh` and their tests).
+`pick.json` carries each unit's claim, holders and silence with the roadmap's issue read once as every milestone's parent, the slice lists held units apart (a milestone held through its roadmap shown with no pull request of its own), and `progress-view.sh` prints them after `Paused:` (edits `pick-facts.sh`, `pick-slice.jq`, `progress-view.sh` and their tests).
 
 ### Step 4: the manager takes the roadmap issue at start and a milestone issue before dispatch, and unassigns both on a clean stop
 
-New take and release states and `done_declined` in `coordinate.md`, the new `coord-verdict.sh` words, and the folded-in `loop.md` section, with an engine test and eval cases.
+New take and release states and `done_declined` in `coordinate.md` (the milestone take reads with `--parent` and writes a visible assignment, since the roadmap's carries the claim), the new `coord-verdict.sh` words, and the folded-in `loop.md` section, with an engine test and eval cases.
 
 ### Step 5: /execute leaves issues held elsewhere out of the spawn
 

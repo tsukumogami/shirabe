@@ -114,12 +114,14 @@ against the session's own GitHub login, in this order:
 3. `own`: it is assigned to that login and no one else.
 4. `held`: it is assigned to one or more other accounts and not to that
    login.
-5. `free`: it has no assignee.
+5. `free`: it has no assignee, and nothing below the assignee (R2) claims it.
 
-Every skill in this PRD uses this one reading. No skill starts work on a
+Below the assignee, R2 can make an unassigned issue read `held`, `contested`
+or `own` through an open closing pull request or through its roadmap. Every
+skill in this PRD uses this one reading. No skill starts work on a
 `done` unit.
 
-**R2. The pull-request read stays, below the assignee.** For an open issue
+**R2. Below the assignee: the pull request, then the roadmap.** For an open issue
 with no assignee, an open pull request that closes it keeps the unit from
 being taken whenever its author is another account: it reads `held` by that
 author when GitHub reports the author as the repository's owner, a member or
@@ -132,6 +134,20 @@ assigned to the session's login reads `own` even when another account has an
 open pull request that closes it. Today's before-dispatch timeline read
 becomes part of this one reading, so a manager makes one read per unit, not
 two.
+
+Holding a roadmap holds every milestone in it that has no claim of its own.
+A milestone issue with no assignee and no open closing pull request takes
+the claim of its roadmap's issue: `own` when that issue is assigned to the
+session's login alone, `held` by its assignees when it is assigned to other
+accounts only, and `contested` when it is assigned to the session's login
+and another account. A closed or unassigned roadmap issue passes nothing
+down. The milestone's roadmap is the one whose file names its issue; the
+read takes it from there, and this is a reading rule only, with no GitHub
+write of its own. A milestone already claimed when its roadmap is taken,
+by an assignee or an open closing pull request, keeps its own claim. So a
+milestone held through its roadmap has no pull request of its own, and a
+milestone handed to someone or in work does; the manager's status tells the
+two apart that way.
 
 **R3. Never start a unit held elsewhere.** No skill starts, dispatches,
 scopes ahead or resumes work on a unit that reads `held` or `contested`. This
@@ -147,8 +163,9 @@ issue.
 
 **R5. Taking assigns, before work starts.** A session that takes a `free`
 unit assigns its issue to its own login before any branch, file, dispatch or
-pull request exists for that unit. A unit already `own` is taken with no
-GitHub write.
+pull request exists for that unit. A unit already assigned to the session's
+login is taken with no GitHub write. A milestone that reads `own` only
+through its roadmap is assigned as R7 says, so the work shows on its issue.
 
 **R6. A take is confirmed by reading it back.** After assigning, the session
 reads the issue again. If its login is missing (GitHub drops an assignee who
@@ -158,10 +175,13 @@ assignment and declines as R4 says, so two takers that race both back off
 rather than both proceed.
 
 **R7. Who takes what.** A manager taking a roadmap assigns the roadmap's
-issue. A manager dispatching a worker to a milestone, for execution or for
-scoping ahead, assigns the milestone's issue before the worker is launched;
-the worker runs under the manager's login, so the assignment names the
-account the work runs under. `/work-on` handed an issue directly takes that
+issue, and that assignment is the claim on every unclaimed milestone in it
+(R2). A manager dispatching a worker to a milestone, for execution or for
+scoping ahead, still assigns the milestone's issue before the worker is
+launched, so a person opening the issue sees who is working it; that
+assignment shows the work, and the roadmap's carries the claim. The worker
+runs under the manager's login, so the assignment names the account the work
+runs under. `/work-on` handed an issue directly takes that
 issue. `/execute` running a plan reads each of the plan's issues before that
 issue's work starts, skips and reports any that reads `held`, `contested` or
 `done`, and assigns none of them: the milestone the plan delivers is already
@@ -192,14 +212,15 @@ merged, the assignment is left as it is.
 unclean and leaves the assignment in place: a crash, a lost machine, a worker
 that reports it can't continue, and a worker the manager redispatches. The
 next session on the same login reads the unit as `own` and carries on with
-it; a manager's reconcile lists each milestone that reads `own` with no live
+it; a manager's reconcile lists each milestone assigned to its login with no live
 worker in its record as its own to redispatch. Nothing releases another
 account's unit after it stops.
 
 **R11. What a manager shows about units it doesn't hold.** A manager's pick
 facts and the status it reports to a person list each milestone of its
 roadmap that reads `held` or `contested`, with each other assignee (or the
-holding pull request's author), the issue, and the time since its last
+holding pull request's author, or the roadmap's assignee for a milestone
+held through its roadmap), the issue, and the time since its last
 activity. The pick never chooses one. When no milestone is left that reads
 `free` or `own` with its roadmap dependencies landed, the manager reports
 that nothing is free and names the held ones.
@@ -208,7 +229,9 @@ that nothing is free and names the held ones.
 manager's status once seven days (168 hours) or more have passed since its
 last activity. Its last activity is the latest of the issue's update time and
 the update time of each open pull request that references the issue, both as
-GitHub stamps them. A `contested` unit is never named silent: it is listed as
+GitHub stamps them. A milestone held only through its roadmap is never named
+silent: it is waiting its turn in a roadmap someone holds, and nothing was
+started on it. A `contested` unit is never named silent: it is listed as
 contested for a person to resolve. Naming a unit silent writes nothing to
 GitHub: no assignment, comment, label or dispatch.
 
@@ -259,7 +282,7 @@ Reading:
   closed by a merged pull request reads `done`; neither is ever started.
 - [ ] An open issue assigned to the session's login and the second account
   reads `contested`; to the session's login alone, `own`; to the second
-  account alone, `held`; to no one, `free`.
+  account alone, `held`; to no one, read with no roadmap above it, `free`.
 - [ ] An unassigned issue with an open closing pull request by the second
   account, a collaborator, reads `held` by that account; with one by an
   author who isn't a collaborator, or by a deleted account, `contested`, and
@@ -267,6 +290,15 @@ Reading:
   `free`; with only a closed unmerged one, `free`.
 - [ ] An issue assigned to the session's login with an open closing pull
   request by the second account reads `own`.
+- [ ] An unassigned milestone with no open closing pull request, read with
+  its roadmap's issue assigned to the second account, reads `held` by that
+  account through the roadmap; with the roadmap's issue assigned to the
+  session's login, `own` through the roadmap; with both, `contested`; with
+  the roadmap's issue unassigned or closed, `free`. The read makes no GitHub
+  write.
+- [ ] A milestone assigned to the session's login, or with an open closing
+  pull request by a collaborator, reads the same with its roadmap's issue
+  assigned to the second account as without it.
 - [ ] The manager makes one read per unit: its pick facts show the state for
   every milestone, and no separate timeline read remains in its dispatch
   steps.
@@ -298,6 +330,10 @@ Declining:
   holder.
 - [ ] An unassigned milestone with an open closing pull request by the second
   account is listed as held by that account and never picked.
+- [ ] With the roadmap's issue assigned to the second account, the manager's
+  pick never chooses any unassigned milestone in it, lists each as held
+  through the roadmap with no pull request of its own, and never names one
+  silent.
 - [ ] With every unfinished milestone held by the second account, the
   manager's pick reports that nothing is free and names them.
 - [ ] A manager asked to drive a roadmap whose issue is assigned to the
@@ -381,6 +417,12 @@ Failures and constraints:
 - A pull request from outside the repository's collaborators that says it
   closes an issue holds that unit back until a person closes the pull
   request or assigns the issue.
+- A milestone's roadmap is known only from the roadmap's file. A public
+  milestone issue whose roadmap lives in a private repository isn't linked
+  to the roadmap's issue on GitHub, so a session given only the milestone's
+  issue number (`/work-on` handed it, or `/execute`) can't see a hold it
+  inherits and reads it `free` when nothing else claims it. The manager reads
+  its milestones from the roadmap's file and sees the hold.
 - Seven days is a fixed period. A unit that is slow by nature will be named
   silent while its holder is still on it; naming it changes nothing, so the
   cost is a line in a status report.

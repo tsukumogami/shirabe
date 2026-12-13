@@ -13,8 +13,10 @@ problem: |
 decision: |
   One classifier library (scripts/lib/claim-state.sh) reduces an issue to
   done, contested, own, held or free against the session's login, with its
-  own_of function the only place an assignee list meets the login. The
-  manager's pick facts call it for every milestone from their existing
+  own_of function the only place an assignee list meets the login. A
+  milestone with no assignee and no open closing pull request takes its
+  roadmap issue's claim, so holding a roadmap holds its unclaimed milestones
+  with no write on them. The manager's pick facts call it for every milestone from their existing
   GraphQL query; scripts/unit-claim.sh calls it for one issue. Every take is
   a fresh read, an agent-run gh issue edit naming the session's own login,
   and a read-only gate that reads the issue back. New states on existing
@@ -369,17 +371,28 @@ field, pick-facts field or output line is removed or renamed.
 **`scripts/lib/claim-state.sh`** (new). Sourced, no I/O. `classify` takes a
 JSON object (issue `state`, `assignees` logins, `closing` pull requests with
 `state`, `merged`, `author`, `updatedAt`, `referencing` open pull requests
-with `updatedAt`, issue `updatedAt`) and the login, and prints one JSON
+with `updatedAt`, issue `updatedAt`, and `parent`, the milestone's roadmap
+issue as `{state, assignees}` or `null`) and the login, and prints one JSON
 object: `claim` (`done|contested|own|held|free`), `holders` (logins other
 than the session's, in assignee order, or the closing pull request's
-author), `claim_via` (`assignee|pr|closed|merged-pr|none`),
+author, or the roadmap issue's assignees), `claim_via`
+(`assignee|pr|roadmap|closed|merged-pr|none`), `pr_open` (`true` when an
+open pull request closes the issue),
 `last_activity` (the latest of the issue's and each open referencing pull
 request's `updatedAt`), `age_hours` and `silent` (`true` only for `held`
-with `age_hours >= 168`). The rules run in the PRD's order: closed or a
+through an assignee or a pull request, with `age_hours >= 168`; a milestone
+held through its roadmap is waiting its turn and is never silent). The rules run in the PRD's order: closed or a
 merged closing pull request is `done`; then the assignee list decides through
 `own_of`; only an empty assignee list consults open closing pull requests,
 where another author is `held` (or `contested`, below) and the session's own login is `free`; closed
-unmerged pull requests are ignored. `own_of` is the one function that
+unmerged pull requests are ignored. Only an issue with neither an assignee
+nor an open closing pull request consults `parent`: an open parent's
+assignee list goes through the same `own_of`, so the milestone reads `own`,
+`held` or `contested` with `claim_via: roadmap`; a closed or unassigned
+parent, or none, leaves it `free`. This is how holding a roadmap holds every
+milestone in it that has no claim of its own, with no write on the
+milestone, and why a milestone claimed before its roadmap was taken keeps
+its own claim. `own_of` is the one function that
 compares an assignee list with the login, and it is the seam the later
 per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
 `skills/coordinate/scripts/state-common.sh`, which keeps sourcing them.
@@ -387,8 +400,8 @@ per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
 **`scripts/unit-claim.sh`** (new). Read-only. Three modes over one issue:
 
 ```
-unit-claim.sh read           --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
-unit-claim.sh verify-take    --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
+unit-claim.sh read           --issue <owner/repo#n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]
+unit-claim.sh verify-take    --issue <owner/repo#n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]
 unit-claim.sh verify-release --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
 ```
 
@@ -398,9 +411,17 @@ it exits 2. The manager passes the roadmap's own repository and the
 repositories its units already name. `/work-on` and `/execute` pass nothing:
 the issue they were handed is the one they read. Without the flag no
 repository check runs.
+`--parent` names the milestone's roadmap issue, which the manager takes from
+the roadmap's file; the same GraphQL query reads its `state` and
+`assignees` under a second alias, so the read stays one call. `/work-on` and
+`/execute` pass no `--parent`: given only an issue number they have no
+roadmap file to read it from, and GitHub doesn't link a public milestone
+issue to a private roadmap's issue, so they can't see an inherited hold (a
+stated gap, below). `verify-release` takes no parent: it asks only whether
+the login is still an assignee.
 Every mode prints `key=value` lines on stdout: `issue=`, `login=`, `claim=`,
 `holders=` (comma-separated), `via=`, `last_activity=`, `age_hours=`,
-`silent=`, `verdict=` (the word the manager's verdict table routes on,
+`silent=`, `pr_open=`, `parent=`, `verdict=` (the word the manager's verdict table routes on,
 below), and on a refusal or failure `reason=` and `next=`, the way forward.
 Exit codes, which `/work-on`'s and `/execute`'s gates route on directly:
 
@@ -434,11 +455,13 @@ times, two seconds apart, and decide only on a read that shows the write or
 on the third read. `verify-take` reports another account (exit 10) as soon as
 any read shows one.
 
-**`skills/coordinate/scripts/pick-facts.sh`** (changed). Its GraphQL query
+**`skills/coordinate/scripts/pick-facts.sh`** (changed). Its query reads the
+roadmap's own issue (`state`, `assignees`) once and passes it as every
+milestone's `parent`. Its GraphQL query
 for each unit's issue gains `assignees`, `state`, `updatedAt`,
 `closedByPullRequestsReferences(includeClosedPrs: true)` and the open
 pull requests among its cross-referenced timeline items. It calls `classify`
-per unit and adds the six claim fields to each unit in `coord/pick.json`.
+per unit and adds the claim fields to each unit in `coord/pick.json`.
 A read failing for a unit sets that unit's `claim` to `unreadable`, with
 the reason, and the slice leaves it alone like `held`. The pick facts also
 read the session key `coord/takes.json` (below): a unit this run saw crowded
@@ -446,19 +469,24 @@ twice is listed as `raced` and not offered again in this run.
 
 **`skills/coordinate/scripts/pick-slice.jq`** (changed). Units whose `claim`
 is `held`, `contested` or `unreadable` leave the choosable list and go to a
-new `held` array with holder, issue, age and `silent`.
+new `held` array with holder, issue, age, `silent`, `claim_via` and
+`pr_open`. A unit that reads `own` through the roadmap stays choosable, like
+`free`.
 
 **`skills/coordinate/scripts/progress-view.sh`** (changed). One line above
 the table, beside `Paused:`:
-`Held elsewhere: #12 by @alice (3d); #14 by @bob, silent (9d); #15 contested by @me and @carol`.
+`Held elsewhere: #12 by @alice (3d); #14 by @bob, silent (9d); #15 contested by @me and @carol; #16 by @dave with the roadmap, no pull request`.
+A milestone held through its roadmap is shown that way; one with an open
+closing pull request of its own is in work or handed to someone, and is
+shown by its assignee or author as before.
 
 **`skills/coordinate/scripts/coord-verdict.sh`** (changed). New verdict
 words on unused codes:
 
 | Word | Code | State | Routes to |
 |------|------|-------|-----------|
-| `take-free` | 23 | `take_roadmap`, `take_milestone` | the write state |
-| `take-own` | 24 | both | `start_posture` or `dispatch`, no write |
+| `take-free` | 23 | `take_roadmap`, `take_milestone` | the write state; also a milestone that reads `own` only through its roadmap, whose assignment is written to show the work |
+| `take-own` | 24 | both | `start_posture` or `dispatch`, no write; only an issue already assigned to the login |
 | `take-held` | 27 | both | `done_declined` (roadmap) or `pick_facts` (milestone) |
 | `take-done` | 28 | both | `start_posture` (roadmap: the close path runs as today and starts no unit's work) or `pick_facts` |
 | `nothing-free` | 33 | `pick_facts` | `wait` |
@@ -488,8 +516,13 @@ output. No state treats a failed read as any claim.
   gate runs `verify-take`.
 - `take_milestone`, `take_milestone_write`: the same pair for the unit
   `dispatch_check` passed, reached on `ok` (40), leading to `dispatch`. The
-  milestone read is a fresh read of the one issue: the pick's listing can be
-  minutes old, and the take is what makes a stale pick safe.
+  milestone read is a fresh read of the one issue with `--parent` set to the
+  roadmap's issue: the pick's listing can be minutes old, and the take is
+  what makes a stale pick safe. The milestone's assignment is a visible one:
+  the roadmap's assignment already carries the claim on the milestone, and
+  this one shows a person opening the issue that it is in work. Its write
+  and read-back still run, and fail the same way, so the dispatch never runs
+  on a milestone the read-back shows crowded.
 - `release_roadmap_stopped` and `release_roadmap_handed_over`: one release
   state per terminal, so each routes `released` to exactly one target. The
   directive names `--remove-assignee`; the gate runs `verify-release`. The
@@ -500,12 +533,15 @@ output. No state treats a failed read as any claim.
   goes to `done_declined` naming the other account. The `closed` edges into `done` don't.
 - `release_milestone`: the same pair for a milestone the manager drops.
   `pick-facts.sh` emits `release-owed` when a unit this run took (it is in
-  `coord/takes.json`) reads `own`, has no live holding, and stands paused in
+  `coord/takes.json`) is still assigned to the login, has no live holding, and stands paused in
   the record's Standing section. The `failure` state is not a hand-back: its
   `redispatch` arm keeps the assignment for the new worker and its
-  `escalate` arm raises a decision while the unit stays held. A unit that
-  reads `own` with no holding and no pause, which is what a crash leaves, is
-  not released either: it is listed for redispatch.
+  `escalate` arm raises a decision while the unit stays held. A unit
+  assigned to the login with no holding and no pause, which is what a crash
+  leaves, is not released either: it is listed for redispatch. Once released,
+  the milestone reads `own` through the roadmap again, which is choosable
+  and not owed: the run's claim on it goes on through the roadmap until the
+  roadmap's own release.
 - Each take and release appends to the session key `coord/takes.json`
   (issue, `took|adopted|crowded|released`, time). The release states act
   only on an issue this run took or adopted as `own` at a take state, so a
@@ -600,8 +636,15 @@ removes its own login through `release_milestone` and goes back to
 A crash leaves both assignments. The next manager on the same login finds
 the record, `take_roadmap` reads `own` and makes no write, reconcile finds
 the stranded holding as it does today, and the pick facts list each unit
-that reads `own` with no live holding as the coordinator's own to
-redispatch; its `take_milestone` reads `own` and writes nothing.
+assigned to its login (`claim_via: assignee`) with no live holding as the
+coordinator's own to redispatch; its `take_milestone` reads `own` and writes
+nothing. The roadmap's other unassigned milestones read `own` through the
+roadmap and wait for their pick as before.
+
+A second account's manager on the same roadmap reads the roadmap's issue
+`held` and declines. A second account's `/work-on` handed a milestone issue
+directly reads no parent and sees `free` unless the milestone is assigned or
+has an open closing pull request; that is the stated gap.
 
 `/work-on 42` on an issue assigned to another account stops in
 `work-on-open.sh` with `refused=held` and the holder, before any session,
@@ -616,6 +659,7 @@ its branch.
 | A milestone a second account assigned by hand is passed over however long it sits | `pick.json` shows `claim: held`, the slice's `held` list names it, repeated picks never reach `take_milestone` for it, including at `age_hours: 720` | `pick-facts_test.sh`, `pick-slice` test |
 | A session asked to work another account's issue declines and names the assignee | `work-on-open.sh` prints `refused=held`, `holder=<account>`, `next=`; no session exists afterwards; `gh` stub records no write | `work-on-open_test.sh` |
 | A clean hand-back leaves the issue unassigned and another session can take it | `release_roadmap_stopped` and `release_issue` (blocked, no PR) leave the read-back without the login; a second run's `read` returns `free` and its take confirms | coordinate and work-on engine tests |
+| A roadmap held by a second account holds its unassigned milestones | `pick.json` shows `claim: held`, `claim_via: roadmap`, `pr_open: false` for each; none is picked; none is named silent at `age_hours: 720`; the stub records no write | `claim-state` and `pick-facts` tests |
 | A milestone assigned elsewhere, untouched past 168 hours, is named silent without being touched | `progress-view.sh` prints `silent` for it at 168 hours and not at 167; the stub records no write of any kind | `claim-state` and `progress-view` tests |
 
 ## Implementation Approach
@@ -628,7 +672,8 @@ reading lands with its first caller rather than on its own.
 
 Adds `scripts/lib/claim-state.sh` and `scripts/unit-claim.sh` with their
 tests (`scripts/lib/claim-state_test.sh`, `scripts/unit-claim_test.sh`),
-moves `RE_LOGIN` and the scrubber from
+gives `classify` its `parent` input and `unit-claim.sh` its `--parent`
+flag, moves `RE_LOGIN` and the scrubber from
 `skills/coordinate/scripts/state-common.sh` to the library (coordinate keeps
 sourcing them), declares `unit-claim.sh` in the `requires.tsv` of each skill that calls it
 (`skills/work-on/`, `skills/coordinate/`, `skills/execute/`) and lists the
@@ -640,7 +685,8 @@ calls the script yet. Depends on nothing.
 
 ### Step 2: The manager
 
-Edits `skills/coordinate/scripts/pick-facts.sh`, `pick-slice.jq`,
+Edits `skills/coordinate/scripts/pick-facts.sh` (which reads the
+roadmap's issue once and passes it as each milestone's parent), `pick-slice.jq`,
 `progress-view.sh`, `coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`
 (new take, release and `done_declined` states and the rewritten
 before-dispatch bullet), `skills/coordinate/references/loop.md` (the
@@ -684,6 +730,12 @@ Steps 2, 3 and 4 are independent of each other once Step 1 is in place.
   classifier reads closing references; if milestone pull requests turn out to
   close their issues, an open one by the session's own login on an unassigned
   issue already reads `free`, and nothing else changes.
+- A public milestone issue whose roadmap lives in a private repository is
+  not linked to the roadmap's issue on GitHub, as the earlier
+  roadmap-milestone-issues work leaves it. So the parent comes from the
+  roadmap's file, which only the manager reads, and a session given only a
+  milestone's issue number can't see a hold it inherits. This design
+  accepts that gap rather than reading a link that isn't there.
 - `/work-on` handed a free-form task creates an issue for it first, so every
   `/work-on` run has an issue to take.
 - Earlier work assigns nothing: every assignee write in the product is this
@@ -778,6 +830,9 @@ feature is unavailable rather than wrong.
   mermaid maintenance.
 - A unit that is slow by nature is named silent after a week while its holder
   is still on it.
+- A session given only a milestone's issue number can't see a hold the
+  milestone inherits from its roadmap, since the parent comes from the
+  roadmap's file; only the manager sees it.
 
 ### Mitigations
 
