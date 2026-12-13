@@ -136,7 +136,10 @@ Terms used below:
   closing (`skills/roadmap/references/milestone-statuses.json`, its
   `closes` field). Today the closing statuses are Done, Shipped and Closed
   on `roadmap/v1`-`v3`, Verified on `roadmap/v4`, and Dropped on both. Not
-  started, In progress and `roadmap/v4`'s Completed are open.
+  started, In progress and `roadmap/v4`'s Completed are open. This decides
+  which milestones count as unfinished; the table below, not the `closes`
+  field, decides each issue's state, so a Completed milestone's issue is
+  closed while the roadmap still waits for its verification.
 - **A term matches** text when it appears as a whole token: bounded on
   each side by the start or end of the text or by a character that is not
   a letter, digit, `-` or `_`. Matching ignores case. So the tag `M1`
@@ -467,8 +470,8 @@ Issue state:
   disagreement; after a confirmed verified verdict it stays closed as
   completed and the check reports nothing. (R13, R14)
 - [ ] After a confirmed reopen the issue is open; after a confirmed
-  changes-needed verdict it stays open; a dispatch of the unit leaves it
-  open; a `roadmap/v4` milestone reading Completed has a closed issue, and
+  changes-needed verdict it is open (reopened if the merge closed it); a
+  dispatch of the unit leaves it open; a `roadmap/v4` milestone reading Completed has a closed issue, and
   the agreement check reports nothing for it. (R13, R14)
 - [ ] A milestone that reads Dropped on the default branch has its issue
   closed as not planned after confirmation. (R13)

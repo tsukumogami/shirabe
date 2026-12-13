@@ -7,8 +7,8 @@ problem: |
   in the working directory's repository and writes the roadmap path into
   every body; the coordinator keys every unit on a heading tag and reads no
   issue; the verdict confirmation moves Status but touches nothing on
-  GitHub; and the completion cascade treats any referenced issue as a
-  blocker. Making a roadmap and its milestones into paired, visibility-safe
+  GitHub; and the completion cascade counts only issue URLs, so it can't
+  see `owner/repo#n` pointers at all. Making a roadmap and its milestones into paired, visibility-safe
   issues needs one owner for creating, finding, checking and syncing them,
   and narrow hooks into the existing flows that activate, pick,
   confirm and close roadmap work.
@@ -20,9 +20,9 @@ decision: |
   resolve), creates, adopts, links as sub-issues where both sides share a
   visibility, records, checks and syncs.
   `/roadmap` activation and the coordinator's reconcile run `ensure`; the
-  coordinator's pick carries `issue` beside each tag and refuses unpaired
-  units through the existing unknown-topic verdict; `roadmap-status.sh
-  --confirm` calls `sync` so the checked verdict decides every reopen and
+  coordinator's pick carries `issue` beside each tag and `dispatch-worker.sh`
+  refuses an unpaired unit through its existing brief-refused exit;
+  `roadmap-status.sh --confirm` calls `sync --confirmed` so the checked verdict decides every reopen and
   every final close reason; a milestone's pull request closes its issue
   when it carries the milestone's work; the cascade leaves the roadmap's
   issue to the pull request that closes it. Private roadmaps publish to public
@@ -83,19 +83,27 @@ dependencies by position (`F1`) because `feature_aliases` and
 
 The work-on completion cascade (`skills/work-on/scripts/run-cascade.sh`,
 `handle_roadmap` and `handle_roadmap_deletion`) deletes a feature roadmap
-once every GitHub issue URL in the file is closed. A roadmap's own issue,
-recorded in the file, would block that deletion forever.
+once every GitHub issue URL (`https://github.com/<o>/<r>/issues/<n>`) in
+the file is closed (`run-cascade.sh:939`). It reads no `owner/repo#n`
+reference, so the pointers this design records would be invisible to it,
+and a roadmap's own issue written into the file as a URL would block the
+deletion until the roadmap itself is done.
 
 `/work-on` has no issue write at all, and a free-form run can't become an
 issue-backed run after `koto init` because `ISSUE_NUMBER` is fixed then.
-Its pull request gate (`check-closing-keyword.sh`) requires `Fixes #N` for
-a full delivery and `Part of #N` only for `--delivery=partial`.
+Its pull request gate (`check-closing-keyword.sh`) requires a closing
+keyword naming the issue for a full delivery (any of GitHub's keywords,
+`Closes` and `Fixes` alike, qualified `owner/repo#N` for an issue in
+another repository; its refusal message suggests `Fixes`) and `Part of #N`
+only for `--delivery=partial`.
 
 The technical problem is to add one owner for the roadmap-to-issue pairing
 and to hook it into activation, the coordinator's reconcile and pick, the
 verdict confirmation, the cascade, `/work-on`'s mode detection and the
 populate command, without restructuring the three coordinator files later
-work on assignment and held pull requests will also change.
+work on assignment and held pull requests will also change. Assignment,
+review between fleets, and release, deploy or merge ordering are out of
+scope; this design builds none of them.
 
 What the requirements ask, carried here so this design stands on its own:
 
@@ -142,8 +150,8 @@ What the requirements ask, carried here so this design stands on its own:
 - A read-only agreement check and a repair that only moves issues toward
   the roadmap (R14). The roadmap's issue is open while Active and closed at
   Done (R15).
-- The cascade doesn't count the roadmap's own issue and counts milestone
-  issues; it closes the roadmap's issue only when no open pull request
+- The cascade gains a scan of milestone `**Issue:**` pointers and never
+  reads the roadmap's own `issue:`; it closes the roadmap's issue only when no open pull request
   closes it (R16).
 - `/work-on` with no issue creates one first or declines (R17).
 - Older Active roadmaps get issues on first run, adopting older populate
@@ -277,9 +285,13 @@ The coordinator's reconcile runs `roadmap-issues.sh ensure` as an agent step
 in `references/loop.md`'s "read the scope" step. Pointers count only once
 they read on the default branch. `pick-facts.sh` adds `issue` (or null) to
 each roadmap unit and an `unpaired` list; an unpaired unit isn't a pick
-candidate. `deferral-check.sh` refuses a named unpaired unit with the
-existing `unknown-topic` verdict (code 46, back to `pick_facts`) and a reason
-naming the ensure command. `render-brief.sh` gains an optional `issue` field
+candidate. `dispatch-worker.sh`, which already reads `coord/pick.json` and
+matches the brief's unit against it with `dc_unit_forms`' rule, refuses a
+unit whose pick entry carries `"issue": null` with its existing exit 1
+(brief refused), printing `unit <TAG> has no issue; run roadmap-issues.sh
+ensure <roadmap>`; a unit with no `issue` key (a discipline unit) is not
+affected. Exit 1 already routes back to the pick, so the template gains no
+transition. `render-brief.sh` gains an optional `issue` field
 and `dispatch-worker.sh` passes it from the pick. Unit identity and holding
 matching stay tag-keyed.
 
@@ -291,9 +303,11 @@ matching stay tag-keyed.
   path, and a read script trusting an unmerged branch; rejected.
 - **A record row holding pending pointers.** Changes the coordinator's
   record schema, which the later milestones also change; rejected.
-- **A new deferral verdict code.** Codes 40 to 49 are taken, so a new code
-  needs a new template transition that routes exactly where 46 already does;
-  rejected.
+- **Refusing in `deferral-check.sh` as `unknown-topic` (46).** That script
+  never reads `coord/pick.json`, and its unit field is the dispatch topic,
+  never a tag, so it can't tell which unit is unpaired; rejected.
+- **A new refusal code in `dispatch-worker.sh`.** Needs a new template
+  transition that routes exactly where exit 1 already does; rejected.
 
 ### Decision 4: Where issue state follows the roadmap
 
@@ -313,18 +327,42 @@ Key assumptions:
 #### Chosen: Sync inside `--confirm`, at `/roadmap done`, and in the cascade
 
 `--confirm TAG`, after its existing row removal succeeds, calls
-`roadmap-issues.sh sync --tag TAG` and prints its result. A sync failure
-prints `issue-sync-failed TAG <reason>` with the continuing command and
-leaves the confirm's exit code unchanged. `/roadmap done` runs `sync` for
-the roadmap's issue. The cascade excludes the frontmatter `issue:` from its
-all-closed scan and counts `**Issue:**` pointers. When it deletes the
-roadmap it closes the roadmap's issue only if no open pull request closes
-that issue; when one does (the roadmap's held pull request, which a later
-milestone opens and merges last), merging that pull request closes it. The
-status-to-state table comes from `milestone-statuses.json`'s `closes`
-field, with one addition: a milestone reading In progress or Completed
-whose issue a merged pull request closed is in agreement, reported by
-`check` as `awaiting-verdict TAG` rather than as a disagreement.
+`roadmap-issues.sh sync --tag TAG --confirmed` and prints its result. A
+sync failure prints `issue-sync-failed <TAG> <reason> -- roadmap-issues.sh
+sync <roadmap> --tag <TAG> --confirmed` and leaves the confirm's exit code
+unchanged; a re-run of `--confirm` finds no row and won't sync again, so
+that printed command is the recovery. `/roadmap done` runs `sync` for the
+roadmap's issue.
+
+The cascade gains a pointer scan: it reads each milestone's `**Issue:**`
+pointer, builds the issue URL from it and checks it with the existing
+`check_issue_closed`. The existing URL scan still runs for issue URLs
+written into the prose by hand, and a URL naming the same issue as a
+pointer counts once. The frontmatter `issue:` is never scanned. When the
+cascade deletes the roadmap it closes the roadmap's issue only if no open
+pull request closes that issue; when one does (the roadmap's held pull
+request, which a later milestone opens and merges last), merging that pull
+request closes it.
+
+The status-to-state table is the fixed one under Key Interfaces. It does
+not derive from `milestone-statuses.json`'s `closes`, because `roadmap/v4`'s
+Completed has `closes: false` (the roadmap keeps it until verified) while
+the milestone's work is finished and its issue is closed. A milestone
+reading In progress whose issue a merged pull request closed is in
+agreement, reported by `check` as `awaiting-verdict` rather than as a
+disagreement. An issue counts as closed by a merge when its last
+`ClosedEvent` names a merged pull request as its closer, read with one
+query per issue:
+`gh api graphql` over `repository(owner,name){issue(number){state
+stateReason timelineItems(last: 20, itemTypes: CLOSED_EVENT){nodes{... on
+ClosedEvent{closer{... on PullRequest{merged}}}}}}}`.
+
+`sync` tells a merge awaiting its verdict from a confirmed verdict by one
+flag. Without `--confirmed`, an In progress milestone whose issue a merge
+closed is left closed. With `--confirmed`, which only `--confirm` passes,
+the verdict has landed: a milestone still reading In progress after a
+confirmed verdict is a changes-needed or reopen, and its closed issue is
+reopened.
 
 A milestone's work closes its issue on merge, through the pull request's
 closing keyword (Decision 6), so the close itself comes from the merge.
@@ -424,8 +462,9 @@ Key assumptions:
 the text as body, then opens issue-backed; on failure it prints the reason
 and the continuing command and stops. `create-issue.sh` gains `--repo`. A
 coordinator brief for a milestone unit runs `/work-on owner/repo#n` with
-full delivery, so the pull request carries `Closes owner/repo#n` and the
-existing gate requires it; the worker's pull request lands in the
+full delivery, so the pull request carries `Closes owner/repo#n`, which
+the existing gate accepts as a closing keyword (it refuses a pull request
+with none); the worker's pull request lands in the
 milestone's landing repository, where its issue lives. A brief that hands
 out only part of a milestone sets `--delivery=partial` and the gate
 requires `Part of owner/repo#n` instead. `populate --issues` exits 2 naming
@@ -459,13 +498,13 @@ roadmaps and milestones added later; and by hand.
 
 The coordinator reads `issue` beside each unit's tag from the default
 branch, hides unpaired units from the pick and refuses them at dispatch
-through the existing unknown-topic path, and passes the issue into the
+through the existing brief-refused exit, and passes the issue into the
 worker's brief, where the pull request that carries the milestone's work
 closes it. The verdict confirmation that already moves a milestone's
 Status calls `sync` for that milestone in the same run, so the checked
 verdict decides whether a merged milestone's issue stays closed, and why,
-or reopens. The cascade stops counting the roadmap's own issue, counts
-milestone issues, and leaves the roadmap's issue to the pull request that
+or reopens. The cascade scans milestone pointers, never the roadmap's own
+issue, and leaves the roadmap's issue to the pull request that
 closes it, closing it itself only when none does.
 
 Visibility is read live from GitHub each run. A private roadmap's public
@@ -525,15 +564,15 @@ crates/shirabe/src/populate.rs                  --issues refuses; label aliases
 skills/coordinate/scripts/state-common.sh       lib_roadmap_features emits issue
 skills/coordinate/scripts/pick-facts.sh         issue per unit, unpaired list
 skills/coordinate/scripts/pick-slice.jq         carries issue
-skills/coordinate/scripts/deferral-check.sh     unpaired unit -> unknown-topic + reason
 skills/coordinate/scripts/render-brief.sh       optional issue field
-skills/coordinate/scripts/dispatch-worker.sh    passes issue into the brief input
+skills/coordinate/scripts/dispatch-worker.sh    refuses an unpaired unit (exit 1);
+                                                 passes issue into the brief input
 skills/coordinate/scripts/roadmap-status.sh     --confirm calls sync
 skills/coordinate/scripts/progress-view.sh      shows the issue in the Unit cell
 skills/coordinate/references/loop.md            reconcile step runs ensure
 skills/coordinate/references/landing-milestone-roadmap.md
                                                  issue state follows --confirm
-skills/work-on/scripts/run-cascade.sh           roadmap issue excluded, closed on delete
+skills/work-on/scripts/run-cascade.sh           pointer scan; roadmap issue closed on delete
 skills/work-on/SKILL.md                         free-form creates the issue first
 skills/plan/scripts/create-issue.sh             --repo
 koto-templates/coordinate.md                    record and milestone_verdict text
@@ -573,9 +612,12 @@ issue: acme/plans#40            # added by ensure
 roadmap-issues.sh plan    <roadmap>                 dry run: the lines ensure would print
 roadmap-issues.sh ensure  <roadmap> [--no-pr]       create, adopt, link, record
 roadmap-issues.sh check   <roadmap> [--ref <ref>]   read-only agreement
-roadmap-issues.sh sync    <roadmap> [--tag TAG]     move issue states to the table;
+roadmap-issues.sh sync    <roadmap> [--tag TAG] [--confirmed]
+                                                    move issue states to the table;
                                                     without --tag, every milestone
-                                                    issue and the roadmap's own
+                                                    issue and the roadmap's own;
+                                                    --confirmed reopens an In
+                                                    progress milestone's issue
 roadmap-issues.sh resolve <roadmap> TAG             print owner/repo#n or exit 3
 ```
 
@@ -584,8 +626,23 @@ Output lines, one per item, each a fixed prefix then fields:
 `linked <TAG> <owner/repo#n>`, `recorded <path>`, `pending <pr-url>`,
 `refused <TAG> <reason> -- <command or edit>`, `disagree <TAG|roadmap>
 <issue> <want> <have>`, `missing <TAG>`, `closed <issue> <reason>`,
-`reopened <issue>`, `unchanged <issue>`, `failed <operation> <detail> --
-<command>`.
+`reopened <issue>`, `unchanged <issue>`, `awaiting-verdict <TAG> <issue>`,
+`leak-drift <TAG> <rule>`, `failed <operation> <detail> -- <command>`.
+`roadmap-status.sh --confirm` adds one line of its own,
+`issue-sync-failed <TAG> <reason> -- <command>`.
+
+Refusal reasons are a closed set: `owner` (another owner's repository),
+`visibility` (a public roadmap naming a private repository, an internal
+repository, or unreadable visibility), `public-field-missing` (private to
+public with no `**Public title:**` or `**Public text:**`),
+`leak:path|repo-name|issue-ref|tag|mention|link`, and `ambiguous` (two
+adoption matches). Each reason prints one fixed way forward, so a test
+asserts the full line: `owner` and `visibility` print `edit the **Issue:**
+line of <TAG> to name a repository this roadmap may record`;
+`public-field-missing` prints `add **Public title:** and **Public text:**
+under <TAG>`; a `leak:` rule prints `rewrite the public fields of <TAG>`;
+`ambiguous` prints `record the right issue on the **Issue:** line of
+<TAG>`.
 
 Exit codes: 0 all done (or, for `check`, agreement); 1 `check` found
 disagreement; 2 refusal on at least one milestone, others done; 3 `resolve`
@@ -606,13 +663,16 @@ prints `pending <url>` and creates nothing new.
 "owner/repo#n"`, checked with the `owner/repo#n` pattern it already uses for
 `read_first`, rendered under Goal as the issue the work closes. When `issue` is
 present the brief's work command reads `/work-on <owner/repo#n>`, and the
-existing pull request gate requires `Closes owner/repo#n`; the brief
-input needs no second field.
+existing pull request gate requires a closing keyword for it; the brief
+tells the worker to write `Closes owner/repo#n`, which the gate accepts.
+The brief input needs no second field.
 
-**Status to issue state.** From `milestone-statuses.json`: a status whose
-`closes` is false keeps the issue open; Dropped closes it as not planned;
-any other closing status closes it as completed. The roadmap's issue is open
-at Active and closed at Done.
+**Status to issue state.** A fixed table, keyed on the status spellings in
+`milestone-statuses.json`: Not started is open; In progress is open, or
+closed by a merged pull request while its verdict is owed (`awaiting-verdict`);
+Completed, Done (and its spellings Shipped and Closed) and Verified are
+closed as completed; Dropped is closed as not planned. The roadmap's issue
+is open at Active and closed at Done.
 
 ### Data Flow
 
@@ -626,7 +686,7 @@ at Active and closed at Done.
    `pick-facts.sh` then reads the default branch: units with a pointer carry
    `issue`; units without one are listed in `unpaired`.
 3. **Pick and dispatch.** The agent picks among paired units only. A named
-   unpaired unit gets `unknown-topic` with the reason
+   unpaired unit is refused by `dispatch-worker.sh` with exit 1 and
    `unit <TAG> has no issue; run roadmap-issues.sh ensure <roadmap>`.
    `dispatch-worker.sh` copies the unit's `issue` into the brief input.
 4. **Work.** The worker's PR body carries `Closes owner/repo#n`, so the
@@ -634,7 +694,7 @@ at Active and closed at Done.
    closes the issue. A free-form `/work-on` with no issue creates one first.
 5. **Verdict.** `roadmap-status.sh --verdict` opens the Status edit as today.
    Once the edit merges, `--confirm TAG` removes the row, then calls `sync
-   --tag TAG`, which keeps the issue closed, sets its reason, or reopens it
+   --tag TAG --confirmed`, which keeps the issue closed, sets its reason, or reopens it
    per the table.
 6. **Done.** The author's `/roadmap done` runs `sync` without `--tag`,
    which closes the roadmap's issue. The cascade, deleting a finished
@@ -703,7 +763,7 @@ milestones also edit, so its changes stay additive.
 Deliverables:
 
 - `state-common.sh` (`lib_roadmap_features` emits `issue`), `pick-facts.sh`,
-  `pick-slice.jq`, `deferral-check.sh`, `render-brief.sh`,
+  `pick-slice.jq`, `render-brief.sh`,
   `dispatch-worker.sh`, `progress-view.sh`, with added test cases in their
   existing test files.
 - `references/loop.md`: the ensure step in reconcile.
@@ -716,7 +776,7 @@ later milestones; the change is one call and one output line in `--confirm`.
 
 Deliverables:
 
-- `roadmap-status.sh --confirm` calls `sync --tag`; `issue-sync-failed`
+- `roadmap-status.sh --confirm` calls `sync --tag --confirmed`; `issue-sync-failed`
   line; added test cases.
 - `references/landing-milestone-roadmap.md`: issue state follows the
   confirmation.
@@ -729,8 +789,10 @@ Depends on Phase 2.
 
 Deliverables:
 
-- `skills/work-on/scripts/run-cascade.sh`: roadmap issue excluded from the
-  scan, closed on deletion only when no open pull request closes it; `**Issue:**` pointers counted; tests.
+- `skills/work-on/scripts/run-cascade.sh`: a scan of `**Issue:**` pointers
+  beside the existing URL scan (one issue counted once), the roadmap's
+  `issue:` never scanned, and the roadmap's issue closed on deletion only
+  when no open pull request closes it; tests.
 - `skills/plan/scripts/create-issue.sh`: `--repo`.
 - `skills/work-on/SKILL.md` and `koto-templates/work-on.md`: free-form
   creates the issue first or declines.

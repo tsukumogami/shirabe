@@ -47,7 +47,7 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 - [ ] The roadmap afterwards reads `issue: owner/repo#n` in its frontmatter and `**Issue:** owner/repo#m` under M1, and `shirabe validate` on it exits 0.
 - [ ] The roadmap issue's title is the roadmap's title and its body is the `theme` text; the milestone issue's title is the milestone title without its tag and its body is the Outcome and Evidence text, with no `<!--`, tool name, run id or label.
 - [ ] The recorded sub-issue call names the roadmap issue as the parent and the milestone issue as the child, and no other issue.
-- [ ] On a second fixture that adds a milestone M2 whose target repository reads a visibility different from the roadmap repository's is not created: `ensure` prints `refused M2 visibility -- <continuing command>`, exits 2, and still creates M1 (the private-to-public path arrives in Step 4).
+- [ ] On a second fixture, a public roadmap whose added milestone M2 lands in a repository the stubbed `gh` reports as private, `ensure` creates no issue for M2, prints `refused M2 visibility -- edit the **Issue:** line of M2 to name a repository this roadmap may record`, still creates M1's issue, and exits 2 (the private-to-public path arrives in Step 4).
 - [ ] A second `ensure --no-pr` on the result prints only `unchanged` lines, makes no `gh` write and leaves the file byte-for-byte the same.
 - [ ] `pick-facts.sh` over the result reports `"issue": "owner/repo#m"` for unit M1, and every existing `pick-facts` test passes with its assertions unchanged.
 - [ ] `shirabe validate` rejects `**Issue:** owner/repo/extra` and `**Issue:** owner/..`, naming the field and the line.
@@ -63,14 +63,14 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 **Goal**: The verdict confirmation that already removes a verdict's pending row also moves the milestone's issue to the state its new status calls for, in the same run. A merge of the pull request that carries the milestone's work closes the issue; from then on the confirmed verdict decides whether it stays closed as completed, becomes closed as not planned, or reopens, and `check` reads a merge-closed milestone still In progress as awaiting its verdict.
 
 **Acceptance Criteria**:
-- [ ] With the milestone's issue closed by a merged pull request and the roadmap edit to Done (or Verified on `roadmap/v4`) on the default branch, `roadmap-status.sh --confirm M1` removes the row, prints `unchanged owner/repo#m`, and the issue stays closed as completed.
+- [ ] With the milestone's issue closed by a merged pull request (the stub's last `ClosedEvent` names a merged pull request) and the roadmap edit to Done, Completed or Verified on the default branch, `roadmap-status.sh --confirm M1` removes the row, prints `unchanged owner/repo#m`, and the issue stays closed as completed.
 - [ ] With the edit to Dropped, the same command prints `closed owner/repo#m not-planned` and the issue's state reason is not planned.
-- [ ] With a confirmed changes-needed verdict (status stays In progress) or a reopen to In progress, it prints `reopened owner/repo#m` and the issue is open.
-- [ ] Between the merge and the confirmation, `roadmap-issues.sh check` prints `awaiting-verdict M1` and exits 0; after the confirmation it prints nothing for M1.
-- [ ] An In progress milestone whose issue was closed by hand, with no merged pull request closing it, makes `check` print `disagree M1 open closed` and exit 1, and `sync` reopens it.
-- [ ] With `gh` failing during the confirmation's sync, `--confirm` prints `issue-sync-failed M1 <reason> -- roadmap-issues.sh sync <roadmap> --tag M1`, its exit code is the same as with no failure, and every existing `roadmap-status` test passes with its assertions unchanged.
+- [ ] With a confirmed changes-needed verdict (status stays In progress) or a reopen to In progress, `--confirm M1` runs `sync --tag M1 --confirmed`, prints `reopened owner/repo#m`, and the issue is open.
+- [ ] Between the merge and the confirmation, the milestone still reading In progress, `roadmap-issues.sh check` prints `awaiting-verdict M1 owner/repo#m` and exits 0, and `sync --tag M1` without `--confirmed` prints `unchanged owner/repo#m` and leaves the issue closed; after the confirmation `check` prints nothing for M1.
+- [ ] An In progress milestone whose issue was closed by hand (the stub's last `ClosedEvent` has no pull request closer) makes `check` print `disagree M1 owner/repo#m open closed` and exit 1, and `sync` reopens it.
+- [ ] With `gh` failing during the confirmation's sync, `--confirm` prints `issue-sync-failed M1 <reason> -- roadmap-issues.sh sync <roadmap> --tag M1 --confirmed`, its exit code is the same as with no failure, and every existing `roadmap-status` test passes with its assertions unchanged.
 
-**Check**: New cases in `skills/coordinate/scripts/roadmap-status_test.sh` and `skills/roadmap/scripts/roadmap-issues_test.sh` drive each status through `--confirm` with a stubbed `gh` whose issue state and closing-PR answers are fixtures, and assert the printed lines, the exit codes and the recorded `gh issue close`/`reopen` calls; both suites pass.
+**Check**: New cases in `skills/coordinate/scripts/roadmap-status_test.sh` and `skills/roadmap/scripts/roadmap-issues_test.sh` drive each status through `--confirm` with a stubbed `gh` whose issue state and `gh api graphql` closed-event answers are fixtures, and assert the printed lines, the exit codes and the recorded `gh issue close`/`reopen` calls; both suites pass.
 
 **Dependencies**: Step 1
 
@@ -78,7 +78,7 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 3: An unpaired unit is never picked or dispatched, and the brief carries its issue
 
-Pick-facts `unpaired`, deferral-check unknown-topic with the ensure reason, render-brief names the issue the work closes so the PR carries `Closes owner/repo#n`, dispatch-worker and progress-view (files: pick-facts.sh, pick-slice.jq, deferral-check.sh, render-brief.sh, dispatch-worker.sh, progress-view.sh, coordinate evals).
+Pick-facts `unpaired`, dispatch-worker refuses an unpaired unit with exit 1 and the ensure command, render-brief names the issue the work closes so the PR carries `Closes owner/repo#n`, progress-view shows it (files: pick-facts.sh, pick-slice.jq, dispatch-worker.sh, render-brief.sh, progress-view.sh, their tests, coordinate evals).
 
 ### Step 4: A private roadmap's public milestone issue uses only checked author text
 
@@ -94,7 +94,7 @@ Caller-authored exact-title adoption, two-match refusal, check and repair, leak-
 
 ### Step 7: The cascade closes the roadmap's issue and free-form work creates or declines an issue
 
-Run-cascade excludes the roadmap issue and closes it only when no open PR closes it, create-issue.sh --repo, /work-on free-form mode (files: run-cascade.sh, create-issue.sh, work-on SKILL.md, koto-templates/work-on.md, work-on and plan evals).
+Run-cascade scans `**Issue:**` pointers beside its URL scan, never the roadmap's `issue:`, and closes the roadmap issue only when no open PR closes it, create-issue.sh --repo, /work-on free-form mode (files: run-cascade.sh, create-issue.sh, work-on SKILL.md, koto-templates/work-on.md, work-on and plan evals).
 
 ### Step 8: populate stops filing and renders prefixed labels
 
@@ -103,9 +103,9 @@ Run-cascade excludes the roadmap issue and closes it only when no open PR closes
 ## Implementation Sequence
 
 The steps run in order. Step 8 depends on nothing and can run beside any
-other step. Steps 3, 4 and 5 each need only Step 1, and Steps 6 and 7 need
-only Step 2, so either group can run in any order once its dependency has
-landed.
+other step. Steps 3 and 4 need only Step 1, and Steps 5, 6 and 7 need
+Step 2 (Step 5's `/roadmap done` runs the sync Step 2 adds), so each group
+can run in any order once its dependency has landed.
 
 Three files are shared with two later milestones: `pick-facts.sh`,
 `koto-templates/coordinate.md` and `roadmap-status.sh`. Steps 1, 2 and 3
