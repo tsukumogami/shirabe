@@ -13,7 +13,8 @@ goals: |
   assigned to a different account; taking a unit assigns it, a clean hand-back
   unassigns it, and a claim held elsewhere that has gone quiet is named in a
   manager's status for a person to act on, never taken.
-upstream: docs/briefs/BRIEF-assignment-take-release.md
+absorbed:
+  - docs/briefs/BRIEF-assignment-take-release.md
 ---
 
 # PRD: Taking and releasing a unit by assignment
@@ -21,6 +22,28 @@ upstream: docs/briefs/BRIEF-assignment-take-release.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-assignment-take-release](docs/briefs/BRIEF-assignment-take-release.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because sessions that can't message each other, and
+people who don't run shirabe, have no way to see on GitHub who is working a
+roadmap or a milestone. A teammate who assigns themselves a milestone is
+passed over by nothing: the next session that asks for work picks it, and a
+session that finishes or stops leaves no sign of whether the unit is free.
+
+The outcome a person should experience: open a roadmap's or a milestone's
+issue and see who holds it, with nothing to install. A manager holds the
+roadmap's issue and a worker or a person holds a milestone's. A session asked
+to start a unit held by a different account declines and names the holder,
+however long the unit has sat. A clean hand-back unassigns, so the next taker
+can start. A claim held elsewhere that has gone quiet is named as silent in a
+manager's status for a person to act on, and no session takes it, comments on
+it or reassigns it. The journeys this covers (a manager taking a roadmap and
+dispatching a milestone, a teammate taking a milestone by hand, a session
+asked to work someone else's issue, a clean hand-back, and a claim going
+quiet) are the User Stories below.
 
 ## Problem Statement
 
