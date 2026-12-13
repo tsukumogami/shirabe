@@ -99,5 +99,57 @@ eq "no posture key: a person's, as before" "close #34, reserved for a person" "$
 checkp 'not json' "reserved-step close #34"
 eq "an unreadable posture key: a person's, as before" "0 close #34, reserved for a person" "$RC $(cell)"
 
+# When the grant lookup couldn't run, the record's Run reports-to row names
+# whom the step goes to. checkr <posture.json or -> <reports-to value or -> <need>
+checkr() {
+    N=$((N + 1))
+    S="coordinate-roadmap-feat-n$N-20260926T080000Z"
+    found_session "$S" "$(roadmap_vars feat)"
+    [ "$1" = - ] || printf '%s' "$1" | koto context add "$S" coord/posture.json
+    if [ "$2" = - ]; then
+        seed_session "$S" "$(record_json roadmap feat)"
+    else
+        seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$2" '.run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
+    fi
+    log_to "$S" reconcile surface
+    log_evidence "$S" surface "$(jq -nc --arg n "$3" '{surfaced: "blocker", need: $n}')"
+    log_to "$S" surface surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+}
+SKIPPED='{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set"}}'
+checkr "$SKIPPED" "director at director-a" "reserved-step merge acme/widgets#12"
+eq "lookup skipped, a reports-to row: the step goes to the coordinator it names" \
+    "0 merge acme/widgets#12, for director (reports-to)" "$RC $(cell)"
+eq "  ... and the stored need says it was routed by reports-to" "reports-to" \
+    "$(koto context get "$S" coord/need.json | jq -r '.routed_by // ""')"
+checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' "director at director-a" "reserved-step release #40"
+eq "lookup failed, a reports-to row: the release goes there too" "release #40, for director (reports-to)" "$(cell)"
+checkr - "director at director-a" "reserved-step close #34"
+eq "no posture key, a reports-to row: the close goes there" "close #34, for director (reports-to)" "$(cell)"
+checkr "$SKIPPED" - "reserved-step merge #12"
+eq "lookup skipped, no reports-to row: a person's, saying the lookup was skipped" \
+    "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
+checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' - "reserved-step close #34"
+eq "lookup failed, no reports-to row: a person's, saying the lookup failed" \
+    "close #34, reserved for a person (the grant lookup failed)" "$(cell)"
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' - "reserved-step close #34"
+eq "niwa absent, no reports-to row: a person's, with nothing about a lookup" "close #34, reserved for a person" "$(cell)"
+# niwa absent is a lookup that can't run (#1744): with a reports-to row the
+# step goes to the session it names, as for any other skipped lookup.
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' "director at director-a" "reserved-step merge acme/widgets#12"
+eq "niwa absent, a reports-to row: the merge goes to the coordinator it names" \
+    "0 merge acme/widgets#12, for director (reports-to)" "$RC $(cell)"
+eq "  ... and the stored need says it was routed by reports-to" "reports-to" \
+    "$(koto context get "$S" coord/need.json | jq -r '.routed_by // ""')"
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN"}}' "director at director-a" "reserved-step close #34"
+eq "niwa absent under an older reader (its why alone), a reports-to row: the close goes there" \
+    "close #34, for director (reports-to)" "$(cell)"
+checkr "$SKIPPED" "director at director-a" "reserved-step teardown #12"
+eq "lookup skipped: a teardown stays a person's" "teardown #12, reserved for a person" "$(cell)"
+checkr '{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}' "director at director-a" "reserved-step merge #12"
+eq "an answered not-dispatched lookup is a root coordinator: a person's" "merge #12, reserved for a person" "$(cell)"
+checkr "$SKIPPED" "../x; rm at y" "reserved-step merge #12"
+eq "a reports-to name that isn't one: a person's" "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
+
 tokens_ok need-check
 done_tests need-check

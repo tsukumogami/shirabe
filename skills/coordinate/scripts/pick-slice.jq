@@ -19,6 +19,8 @@
 #              full list, done units included. pick-facts.sh only writes
 #              positions inside that list; one outside it (never written)
 #              is left as its number rather than dropped.
+#              A roadmap unit's `issue` stays when it names one and goes,
+#              with the other nulls, when the roadmap records none.
 #   holdings   every holding, with the same fields left out.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
 #   go_aheads, decisions

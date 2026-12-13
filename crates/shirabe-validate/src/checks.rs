@@ -971,6 +971,29 @@ pub fn check_roadmap_reserved_sections(doc: &Doc, spec: &FormatSpec) -> Vec<Vali
 static CROSS_REPO_ISSUE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$").unwrap());
 
+/// A repository a milestone's `**Issue:**` line may name, `<owner>/<repo>`,
+/// optionally followed by the recorded issue, `#<n>`. The owner is GitHub's
+/// login alphabet; `.` and `..` as the repository are refused separately
+/// ([`issue_value_ok`]).
+static ROADMAP_ISSUE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9_.-]+)(#[1-9][0-9]*)?$").unwrap()
+});
+
+/// Whether `value` is a roadmap issue pointer of the allowed shape:
+/// `owner/repo` or `owner/repo#n` when `pointer_only` is false, and only
+/// `owner/repo#n` when it is true (the frontmatter `issue:`). A repository
+/// named `.` or `..` is no repository.
+fn issue_value_ok(value: &str, pointer_only: bool) -> bool {
+    let Some(caps) = ROADMAP_ISSUE_RE.captures(value) else {
+        return false;
+    };
+    let repo = caps.get(1).map_or("", |m| m.as_str());
+    if repo == "." || repo == ".." {
+        return false;
+    }
+    !pointer_only || caps.get(2).is_some()
+}
+
 /// FC21 -- the milestone shape on a `roadmap/v2` or `roadmap/v3` roadmap.
 ///
 /// A `roadmap/v2` or `roadmap/v3` roadmap is a milestone roadmap
@@ -1017,6 +1040,21 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
             errs.push(finding(
                 line,
                 format!("section '## Features' is the roadmap/v2 items section; a {schema} roadmap lists its milestones under '## Milestones', and nothing under '## Features' is read as a milestone -- see skills/roadmap/references/roadmap-format.md"),
+            ));
+        }
+    }
+
+    // The roadmap's own issue, frontmatter `issue: owner/repo#n`, written
+    // by roadmap-issues.sh ensure.
+    if let Some(fv) = doc.fields.get("issue") {
+        if !issue_value_ok(fv.value.trim(), true) {
+            errs.push(finding(
+                fv.line,
+                format!(
+                    "frontmatter 'issue: {}' at line {} is not owner/repo#n, the roadmap's recorded issue -- see skills/roadmap/references/roadmap-format.md",
+                    fv.value.trim(),
+                    fv.line
+                ),
             ));
         }
     }
@@ -1129,6 +1167,17 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
                     statuses.canonical_words(family).join(", ")
                 ),
             ));
+        }
+        if let Some(value) = f.issue.as_deref() {
+            if !issue_value_ok(value, false) {
+                errs.push(finding(
+                    f.issue_line,
+                    format!(
+                        "{name} has '**Issue:** {value}' at line {}, which is neither owner/repo (where its issue lands) nor owner/repo#n (its recorded issue)",
+                        f.issue_line
+                    ),
+                ));
+            }
         }
         if let Some(first) = features.iter().find(|g| g.tag == f.tag && g.id < f.id) {
             errs.push(finding(

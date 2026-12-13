@@ -176,6 +176,13 @@ pub struct Feature {
     pub description: String,
     /// 1-indexed absolute line number of the item's heading.
     pub heading_line: usize,
+    /// The `**Issue:**` value, trimmed: the repository the milestone's issue
+    /// lands in (`owner/repo`) or its recorded issue (`owner/repo#n`), as
+    /// written. `None` when the item has no Issue line.
+    pub issue: Option<String>,
+    /// 1-indexed absolute line number of the `**Issue:**` line; 0 when the
+    /// item has none.
+    pub issue_line: usize,
 }
 
 /// The field a line inside an item belongs to, while its extent runs.
@@ -188,6 +195,7 @@ enum Field {
     Evidence,
     LeftOpen,
     Delivered,
+    Issue,
     Other,
 }
 
@@ -255,6 +263,7 @@ pub fn parse_features(doc: &Doc) -> Vec<Feature> {
                 "Evidence" => Field::Evidence,
                 "Left open" => Field::LeftOpen,
                 "Delivered" => Field::Delivered,
+                "Issue" => Field::Issue,
                 _ => Field::Other,
             };
             match kind {
@@ -265,6 +274,10 @@ pub fn parse_features(doc: &Doc) -> Vec<Feature> {
                 Field::Evidence => f.evidence = Some(Vec::new()),
                 Field::LeftOpen => f.left_open = Some(rest.to_string()),
                 Field::Delivered => f.delivered = Some(rest.to_string()),
+                Field::Issue => {
+                    f.issue = Some(rest.trim_end().to_string());
+                    f.issue_line = absolute_line(doc, i, version);
+                }
                 Field::Other => {}
             }
             field = Some(kind);

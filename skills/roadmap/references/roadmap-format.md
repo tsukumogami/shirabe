@@ -62,7 +62,9 @@ upstream: docs/strategies/STRATEGY-<name>.md  # optional
 ---
 ```
 
-Required fields: `schema`, `status`, `theme`, `scope`. `schema` is
+Required fields: `schema`, `status`, `theme`, `scope`. A milestone roadmap
+may also carry `issue: <owner>/<repo>#<n>`, the roadmap's own GitHub issue
+(see [Issue pointers](#issue-pointers)). `schema` is
 `roadmap/v3` for a milestone roadmap, which is what `/roadmap` writes (see
 [Milestones](#milestones)); `roadmap/v2` for a milestone roadmap written
 before v3, whose items keep the feature words; `roadmap/v4` for a milestone
@@ -320,6 +322,43 @@ the next field line or the next heading. Write the fields in this order:
 Other field lines (a `**Downstream:**` line, for example) and prose after a
 blank line are allowed; they belong to no milestone field.
 
+### Issue pointers
+
+A milestone roadmap and each of its unfinished milestones are paired with a
+GitHub issue, and the roadmap records the pairing itself:
+
+```markdown
+---
+schema: roadmap/v4
+status: Active
+issue: acme/plans#40
+---
+
+### Milestone 2: Search index
+
+**Issue:** acme/search#118
+```
+
+- **frontmatter `issue:`** -- the roadmap's own issue, `<owner>/<repo>#<n>`,
+  in the roadmap's repository. Its title is the roadmap's `# ` heading and
+  its body the `theme`.
+- **Issue** -- optional, one line. Before an issue exists it names the
+  repository the milestone's work lands in, `<owner>/<repo>`; with no line
+  the issue lands in the roadmap's own repository. Once the issue exists the
+  same line names it, `<owner>/<repo>#<n>`, so the target and the pointer
+  are one value and can't disagree. The issue's title is the milestone's
+  title without its tag, and its body the Outcome and the Evidence clauses.
+
+Neither is written by hand: `skills/roadmap/scripts/roadmap-issues.sh
+ensure <roadmap> --no-pr` creates the missing issues, links each milestone's
+issue as a sub-issue of the roadmap's, and records both pointers. A
+milestone in another owner's repository, or in a repository whose
+visibility the roadmap can't publish to (a private repository from a public
+roadmap, an internal one, or one whose visibility can't be read), is
+refused by name and gets no issue; the others still do. A run on a roadmap
+that already records every pointer changes nothing. The coordinator's pick
+reads each milestone's recorded issue beside its tag.
+
 A Dependencies entry is matched against the other milestones' tags
 exactly: `Milestone 2` names the milestone tagged `Milestone 2`, `AB1` the
 one tagged `AB1`. `F2` and a bare position are not tags here. The populated
@@ -509,6 +548,9 @@ check that names the milestone it fires on (`[FC21] milestone 'Milestone
   that is neither another milestone's tag nor `<owner>/<repo>#<n>`;
 - a Status other than `Not started`, `In progress`, `Done` or `Dropped`;
 - a tag that repeats an earlier milestone's;
+- an Issue line that is neither `<owner>/<repo>` nor `<owner>/<repo>#<n>`
+  (a repository named `.` or `..` is neither), or a frontmatter `issue:` that
+  isn't `<owner>/<repo>#<n>`, naming the field and its line;
 - a `###` heading in the items section that isn't a milestone heading,
   including one with no title or no space after the colon (`### AB2:Lister`).
 

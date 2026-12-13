@@ -153,6 +153,16 @@ description: >
   including a write that didn't land.
 initial_state: start
 
+# koto runs gates and actions in a cleared environment. posture-read.sh (at
+# start_posture, and inside land-check.sh's re-read at land) needs the agent
+# session's id to ask niwa for the coordinator's grant and to read the
+# session's launch mode: the koto anchor named for the session, and
+# CLAUDE_CONFIG_DIR when Claude Code keeps its files elsewhere.
+# CLAUDE_CODE_SESSION_ID is deliberately not passed: the record's driver
+# check treats a write that carries no caller id as today's, and a write a
+# gate or action makes must stay one (driver-check_engine_test.sh, D9).
+pass_env: [KOTO_ANCHOR, CLAUDE_CONFIG_DIR]
+
 variables:
   SCOPE:
     description: The scope kind, roadmap or discipline, set by coordinate-open.sh from the invocation.
@@ -2751,9 +2761,13 @@ re-read it before acting, so a posture tightened during the run applies at once.
 
 Where niwa reports this session bound to the dispatch that launched it, the
 merge, close and release steps come from your own grant instead of the hooks'
-text, as the workspace's gate decides them for that grant, and never wider than
-the permission lists allow. The same answer, kept in `coord/posture.json`, is
-the grant a successor gets and the dispatcher a need names.
+text, as the workspace's gate decides them for that grant. Settings silent on a
+step leave it to the grant; only a deny or ask rule naming the step narrows it,
+and the posture names that rule. Teardown reads the mode this session was
+launched in, when Claude Code records it, ahead of the settings' default mode,
+so a session launched in bypass mode tears down the workers it dispatched. The
+same answer, kept in `coord/posture.json`, is the grant a successor gets and the
+dispatcher a need names.
 
 Read a settings file for the keys you need (its permission lists and hooks) and
 never print one whole: its `env` block can hold credentials, and whatever a
@@ -4361,9 +4375,10 @@ Never ask the human for a step the workspace already permits once its review is 
 Where niwa dispatched you and `niwa authority check` reports your session
 bound to that dispatch, the merge posture comes from your own grant, not from
 the hooks' text: each step reads as the workspace's gate would decide it for
-that grant, never wider than the permission lists allow. Anywhere else (no
-niwa, a failed lookup, a session niwa didn't dispatch) it is read from the
-settings. Read a settings file for the keys you need and never print one
+that grant. Settings silent on the step leave it to the grant; only a deny or
+ask rule naming the step narrows it. Anywhere else (no niwa, a failed lookup,
+a session niwa didn't dispatch) it is read from the settings, and a merge or
+need handed to a person while the lookup didn't run says so. Read a settings file for the keys you need and never print one
 whole: its env block can hold credentials.
 
 **Review comes before every merge.** Work is reviewed by whoever dispatched
