@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   shirabe has no component that owns the link between a roadmap document
   and GitHub issues. The only issue filer is a Rust populate path that files
@@ -12,14 +12,37 @@ problem: |
   issues needs one owner for creating, finding, checking and syncing them,
   and narrow hooks into the existing flows that activate, pick,
   confirm and close roadmap work.
+decision: |
+  The roadmap document stays the only record: frontmatter `issue:` names
+  the roadmap's issue and each milestone's `**Issue:**` line names where
+  its work lands and, once created, its issue. One new script,
+  `skills/roadmap/scripts/roadmap-issues.sh` (plan, ensure, check, sync,
+  resolve), creates, adopts, links as sub-issues, records, checks and syncs.
+  `/roadmap` activation and the coordinator's reconcile run `ensure`; the
+  coordinator's pick carries `issue` beside each tag and refuses unpaired
+  units through the existing unknown-topic verdict; `roadmap-status.sh
+  --confirm` calls `sync` so an issue moves only on the checked verdict;
+  the cascade closes the roadmap's issue. Private roadmaps publish to public
+  repositories only through author-written public fields that pass a
+  normalized, deterministic leak check against live visibility.
+rationale: |
+  Every hook adds one call to one script and one field or output line, so
+  the shared coordinator files change only by addition and the unit stays
+  tag-keyed for the assignment work that follows. Keeping the record in the
+  roadmap avoids a second source of truth, and closing on the confirmed
+  verdict rather than a merge keeps issue state honest. A compiled
+  subcommand, an extended populate, issue-keyed units, generated redaction
+  and declared visibility were each rejected for widening shared surfaces
+  or risking a silent leak.
 upstream: docs/prds/PRD-roadmap-milestone-issues.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Roadmap and milestone issues
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
