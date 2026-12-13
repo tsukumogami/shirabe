@@ -1164,13 +1164,18 @@ held_dependents() {
 # --confirm finds no row, and leaves the exit code as it was.
 issue_sync() {
     local ri="$HERE/../../roadmap/scripts/roadmap-issues.sh" out rc why
-    bash "$ri" resolve "$WD/roadmap.md" "$TAG" > /dev/null 2>&1 || return 0
-    out=$(bash "$ri" sync "$WD/roadmap.md" --tag "$TAG" --confirmed 2> /dev/null)
+    # resolve exits 3 for a milestone with no recorded issue: nothing to sync.
+    # Any other failure is a sync that didn't happen, and says so below.
+    bash "$ri" resolve "$WD/roadmap.md" "$TAG" > /dev/null 2>&1
     rc=$?
-    if [ "$rc" = 0 ]; then
-        [ -z "$out" ] || printf '%s\n' "$out"
-        return 0
-    fi
+    case $rc in
+    0) out=$(bash "$ri" sync "$WD/roadmap.md" --tag "$TAG" --confirmed 2> /dev/null); rc=$? ;;
+    3) return 0 ;;
+    *) out="failed resolve $TAG" ;;
+    esac
+    # The lines the sync printed before it failed stand: those writes landed.
+    [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^failed ' || true
+    [ "$rc" = 0 ] && return 0
     why=$(printf '%s\n' "$out" | sed -n 's/^failed \([a-z-]*\) .*/\1/p' | head -n 1)
     printf 'issue-sync-failed %s %s -- roadmap-issues.sh sync %s --tag %s --confirmed\n' \
         "$TAG" "${why:-exit-$rc}" "$ROADMAP_READ" "$(case "$TAG" in *' '*) printf '"%s"' "$TAG" ;; *) printf '%s' "$TAG" ;; esac)"
