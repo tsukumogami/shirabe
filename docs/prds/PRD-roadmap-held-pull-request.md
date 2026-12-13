@@ -14,7 +14,8 @@ goals: |
   it. Milestone progress keeps reaching the default branch and the milestone
   issues while it is open, and every step either works without judgement or
   says what to do next.
-upstream: docs/briefs/BRIEF-roadmap-held-pull-request.md
+absorbed:
+  - docs/briefs/BRIEF-roadmap-held-pull-request.md
 ---
 
 # PRD: a manager holds its roadmap through one pull request
@@ -22,6 +23,43 @@ upstream: docs/briefs/BRIEF-roadmap-held-pull-request.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-roadmap-held-pull-request](docs/briefs/BRIEF-roadmap-held-pull-request.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because, with the one-login setting on, a claim counts
+only while a pull request closing the unit's issue is open, and a manager
+driving a roadmap opens none. A second manager on the same login, on another
+machine, then reads the roadmap as free and drives it too, since a manager
+looks for a competing run only among its own host's sessions. The brief
+framed that gap from the contributor's side, and noted that the pull
+requests a manager already opens (one per roadmap edit) close nothing and
+merge as they go. This document's Problem Statement states that in full.
+
+The outcome it asked for: from the moment a manager takes a roadmap, a
+draft pull request closing the roadmap's issue is open, reads as a person
+would write it, and stays open as long as that manager drives the roadmap.
+A second manager declines and points at it. Milestones keep landing as they
+always have, each verdict reaching the default branch on its own while the
+held pull request sits open and mergeable beside them, and when the last
+milestone closes it merges and the roadmap's issue closes. A clean hand-back
+closes it and unassigns the issue, so another manager can start from what
+GitHub shows, and every failure stops short of guessing and says what to do
+next. With the setting off nothing changes. That is this document's Goals.
+Its six journeys (taking a roadmap, a second manager, progress while held,
+the roadmap finishing, handing back, and a manager that lost its record) are
+the User Stories.
+
+Its boundary kept the feature to opening, holding, refreshing, merging and
+handing back the roadmap's held pull request, and how it coexists with the
+verdict edits. It left out the setting, the fleet's record, the reading and
+race rules and the per-unit opener (the per-unit held pull request work),
+issue creation and assignment rules (earlier work), behaviour with the
+setting off, review between fleets, taking over silent claims, handing
+milestones to people, release, deployment, merge ordering and freezes, and
+any GitHub App, per-fleet identity, label, bot comment, marker, tracker or
+web surface. Requirements and Out of Scope carry that boundary.
 
 ## Problem Statement
 
