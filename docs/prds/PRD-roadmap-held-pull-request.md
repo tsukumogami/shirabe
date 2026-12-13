@@ -267,6 +267,19 @@ on its own; its own writes are limited to keeping the held branch current,
 the Done and revert commits, and moving the held pull request between
 draft and ready.
 
+**R19. The held pull request claims the roadmap's unclaimed milestones.**
+Holding a roadmap holds every milestone in it that has no claim of its own.
+A milestone issue with no assignee and no open closing pull request takes
+the claim of its roadmap's issue, and the held pull request is that claim:
+a manager of another fleet that reads such a milestone while the roadmap's
+held pull request is open treats it as held elsewhere and declines it,
+exactly as R3 declines the roadmap. A milestone already claimed when the
+roadmap is taken keeps its own claim; taking the roadmap writes nothing to
+it. On hand-back, delegated milestones keep their own pull requests and
+assignees and stay with their delegates; only the inherited claims lapse,
+because the held pull request they read through is closed. This is a
+reading rule only: it adds no GitHub write to any milestone issue.
+
 ### Non-functional
 
 **R16. Fail toward not working.** When a script can't tell whether a pull
@@ -380,6 +393,16 @@ record file.
   naming the call and a `next=` line, and makes no GitHub write.
 - [ ] Changing the setting between two dispatches makes the manager stop
   dispatching and print a `next=` line.
+- [ ] While a roadmap's held pull request is open, a manager of another
+  fleet reading one of its milestones that has no assignee and no open
+  closing pull request declines it with a `next=` line naming the held pull
+  request, and makes no GitHub write.
+- [ ] A milestone that had an assignee or an open closing pull request when
+  the roadmap was taken is unchanged by the take, and is read by its own
+  claim, not the roadmap's.
+- [ ] After a clean hand-back, a milestone delegated to a worker keeps its
+  assignee and its open pull request, and a milestone that had no claim of
+  its own reads as free.
 
 ## Out of Scope
 

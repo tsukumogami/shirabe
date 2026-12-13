@@ -335,6 +335,15 @@ reads the setting first. Subcommands:
   closes it; until then the roadmap file reads Done only on the held
   branch, so the default branch, the issue and the pull request all say the
   roadmap is finishing, not finished.
+- `covers --issue <owner/repo#N>`: the reading rule for milestones. It
+  reads the milestone issue, and when it has no assignee and no open
+  closing pull request, reads the closing pull requests of its roadmap's
+  issue (the roadmap that lists it, through the milestone issues work).
+  An open one the record doesn't list prints `covered=elsewhere pr=<url>`
+  and exits 3; a milestone with a claim of its own, a roadmap with no open
+  held pull request, or one this fleet holds prints `covered=no` and exits
+  0. It writes nothing. A milestone already claimed when the roadmap is
+  taken keeps that claim, since `take` writes nothing to milestone issues.
 - `hand-back`: refuses while a verdict is owed or an edit is pending;
   otherwise calls the per-unit release (close without comment, mark
   released) and the assignment release, skipping any step already done, and
@@ -342,7 +351,11 @@ reads the setting first. Subcommands:
   `in_flight=<n>`. With the setting off it still closes and releases any
   held pull request the record lists, then runs the assignment release. A
   pull request already closed, merged or no longer closing the issue counts
-  as released, so `hand-back` never exits 3 or 6 to 9.
+  as released, so `hand-back` never exits 3 or 6 to 9. It touches no
+  milestone issue: delegated milestones keep their own pull requests and
+  assignees and stay with their delegates, and the claims milestones
+  inherited from the roadmap lapse because the held pull request they read
+  through is closed.
 
 Exit codes, shared by every subcommand: 0 success; 2 a read failed, nothing
 written, and the unit is treated as not this fleet's until a read succeeds;
@@ -375,6 +388,11 @@ each a state or gate that routes on the exits above with no catch-all:
   `close-out` never exits 3.
 - In `teardown_handoff`, a gate running `hand-back`: 0 goes on; 4 stays in
   the state with the blockers; 2 and 5 retry.
+- In the assignment work's milestone take, with the setting on, a gate
+  running `covers` before the take: 0 goes on to the take; 3 declines the
+  milestone as held elsewhere, the way a foreign closing pull request
+  does; 2 holds the take and retries. The manager's own dispatches pass,
+  since its own held pull request reads as `covered=no`.
 
 `roadmap_close`, `roadmap_close_step`, `dispatch_check` and the others keep
 every state, evidence field and exit they have; the new routes are
@@ -444,6 +462,10 @@ tests for the update-branch call and its timeout, the Done commit, the merge
 with and without a grant, and the revert. These run against the gh stub;
 the return to draft is exercised end to end only once Phase 3 wires the
 template.
+
+Add `covers` with tests for an unclaimed milestone under another fleet's
+held roadmap, a milestone with its own claim, a roadmap this fleet holds,
+and the state after a hand-back.
 
 ### Phase 3: template wiring and references
 

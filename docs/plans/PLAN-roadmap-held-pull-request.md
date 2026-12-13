@@ -6,7 +6,7 @@ split_mode_source: none
 tracking_level: none
 upstream: docs/designs/DESIGN-roadmap-held-pull-request.md
 milestone: "Roadmap held pull request"
-step_count: 6
+step_count: 7
 ---
 
 # PLAN: Roadmap held pull request
@@ -50,18 +50,19 @@ fixed.
 
 Shared files and the earlier work each step sits on:
 
-- Steps 1 to 5 edit only the new script and its new test. They sit on the
+- Steps 1 to 6 edit only the new script and its new test. They sit on the
   per-unit held pull request work (opener, record, withdraw, release,
   setting reader) and the assignment take and release scripts, calling them
   unchanged.
-- Step 6 edits `skills/coordinate/koto-templates/coordinate.md`, the one
+- Step 7 edits `skills/coordinate/koto-templates/coordinate.md`, the one
   shared file in this plan. It adds a `roadmap_take` state and a
   `done_declined` terminal after `record_find`, a `check` gate in
   `dispatch_check`, `check` and `refresh` after `roadmap_status`'s confirm,
   a `roadmap_held_close` state before `roadmap_close_step`, and a
-  `hand-back` gate in `teardown_handoff`. It sits on the assignment work's
-  take and hand-back states in that template, and touches no line those
-  states own. It also adds an engine test for the new routes and edits
+  `hand-back` gate in `teardown_handoff`, and a `covers` gate in front of
+  the assignment work's milestone take. It sits on the assignment work's
+  take and hand-back states in that template and adds routes to them
+  without changing any route they already have. It also adds an engine test for the new routes and edits
   `skills/coordinate/references/landing-milestone-roadmap.md`,
   `skills/coordinate/references/loop.md` (its "Handing over" section) and
   `skills/roadmap/references/roadmap-format.md` (the roadmap's own Done).
@@ -146,9 +147,13 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 `check` writes the revert commit (`Return the roadmap to active`) and returns the pull request to draft when the roadmap at the default branch's head no longer has every milestone closed or a required check failed on the Done commit, and reports a closed, merged-early or unlinked pull request or a changed setting with exits 6, 7, 8 and 9 and a `next=` each (script and test only).
 
-### Step 6: the coordinate run takes, checks, refreshes, closes out and hands back the roadmap at the right states
+### Step 6: a held roadmap claims its unclaimed milestones, and hand-back lets only those claims lapse
 
-The template gains the take state and declined terminal, the dispatch check gate, check and refresh after each confirmed edit, the held close state and the hand-back gate, with an engine test, and the three references describe the held pull request.
+`covers` reads a milestone with no assignee and no open closing pull request as held by its roadmap's open held pull request (exit 3, `covered=elsewhere`), leaves a milestone with its own claim to that claim, and after a hand-back reads inherited claims as lapsed while delegated milestones keep theirs, with no GitHub write (script and test only).
+
+### Step 7: the coordinate run takes, checks, refreshes, closes out and hands back the roadmap at the right states
+
+The template gains the take state and declined terminal, the dispatch check gate, check and refresh after each confirmed edit, the held close state, the hand-back gate and the covers gate before a milestone take, with an engine test, and the three references describe the held pull request.
 
 ## Implementation Sequence
 
@@ -166,14 +171,15 @@ mimics the GitHub calls they make.
 | 3 | same two files | Step 2 | GitHub's update-branch API only |
 | 4 | same two files | Step 3 | per-unit merge-last step |
 | 5 | same two files | Step 4 | nothing new |
-| 6 | `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh` (new), the template's registries where the new states need entries (`directive-ceiling.tsv`, `entry-ceiling.tsv`, the template fingerprint, `coordinate-template-structure_engine_test.sh`, `skill-states_test.sh`), and the three references | Steps 2 to 5 | the assignment work's take and hand-back states |
+| 6 | same two files | Step 5 | the milestone issues work's roadmap reader |
+| 7 | `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh` (new), the template's registries where the new states need entries (`directive-ceiling.tsv`, `entry-ceiling.tsv`, the template fingerprint, `coordinate-template-structure_engine_test.sh`, `skill-states_test.sh`), and the three references | Steps 2 to 6 | the assignment work's take and hand-back states |
 
-Steps 3 to 6 stay one-line outlines here on purpose: this plan details only
+Steps 3 to 7 stay one-line outlines here on purpose: this plan details only
 its first two steps, and each later step is detailed, with its criteria and
 check, after the step before it is done.
 
-The steps run in order in one pull request. Steps 3, 4 and 5 touch only the
+The steps run in order in one pull request. Steps 3 to 6 touch only the
 script and its test, so their work can overlap once step 2 lands, but each
 adds cases to the same test file, so running them one after another avoids
-conflicts there. Step 6 waits for all of them: it is the only step that
+conflicts there. Step 7 waits for all of them: it is the only step that
 edits `coordinate.md`, and it edits it once.
