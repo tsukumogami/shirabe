@@ -200,6 +200,15 @@ One script, `scripts/held-setting.sh`, is the only reader: unset, empty or
 `next=set SHIRABE_HELD_PR to on or off in your personal niwa overlay under
 [workspaces.<scope>.env.vars]`. No niwa change is needed.
 
+When the personal layer is missing, or niwa can't reach its source and applies
+a cached copy without the key, the key is absent from the session and the
+setting reads as off. `held-setting.sh` prints `held=off reason=unset` in that
+case (and `reason=off` for an explicit `off`), and each skill's entry prints
+one line when the reason is `unset`: "Held pull requests are off: SHIRABE_HELD_PR
+isn't set in this session." A stale cached copy that still carries `on` after
+the contributor turned it off is read as `on`; niwa's drift warning is the
+signal for that, and the design doesn't try to detect it.
+
 #### Alternatives Considered
 
 - **A CLAUDE.md header.** Rejected: it applies to every contributor of the
@@ -464,6 +473,28 @@ release, for that adoption only. The validator and the reusable
    `lifecycle.yml`, the `--coordination-body` and `--merge-gate` modes from
    the validator, and the codec.
 
+What replaces each piece of tool content, where its data lives now, and what
+reads it instead:
+
+| Today, on GitHub | Data now lives in | Read instead by |
+|---|---|---|
+| Coordination declaration line | the record's `plan` entry, which names the held pull request as the plan's coordination pull request | `coord-common.sh` (`coord_view_pr` checks the `plan` entry, not the body); `record-coord-setup.sh` |
+| `store=` line | gone: the record is always the fleet's koto session, so there is no store to name | `coord-common.sh`; a recovering run opens the fleet's session |
+| `run=` line | the fleet id, kept in the fleet root's session and passed with `--fleet` | `record-coord-setup.sh`, recovery |
+| `## PR Index` with `head=` per node | the `plan` entry's node list: repository, number and head branch per node | `held-plan.sh list`; recovery (with `--store github` today it rebuilds from the body; now it reads the `plan` entry, and with no record it falls under the "can't tell" rule) |
+| `## Merge Order` block | the `plan` entry (node order) and the held pull request's draft state | `coord-merge.sh` through `held-plan.sh merge-ready` |
+| `topic= exit= outcome= intent= mode=` on a scoping pull request | the `scope-<topic>` session's `work/state.md` and `published_intent` key, which already hold them | `publish-scoping-pr.sh`, `print-scope-exit.sh` |
+| `<!-- shirabe-run: <id> -->` marker | the record's `held/` entries | `held-own.sh` for every former `owned-pr.sh --run-id` caller |
+
+The validator and the workflow read nothing new. In stage one,
+`shirabe validate --coordination-body` passes a body with no declaration and
+`--merge-gate` passes a pull request with no declaration, and `lifecycle.yml`'s
+gate step already does nothing on such a body; old-shape pull requests still
+open are checked as before. A repository calling `lifecycle.yml@main` sees no
+change in stage one, because its bodies either carry the declaration (old,
+checked as today) or don't (skipped, as a non-coordination pull request is
+today). Stage two only removes a step that has nothing left to fire on.
+
 #### Alternatives Considered
 
 - **Two body shapes, switched by the setting.** Rejected: the old readers would
@@ -473,9 +504,80 @@ release, for that adoption only. The validator and the reusable
 - **Removing the gate in the same change that stops writing.** Rejected: an
   old-shape pull request still open would lose its merge-last check.
 
+### Decision 6: How branches are named
+
+Resolved inline.
+
+A head branch is visible on GitHub, so it is tool content too when it carries a
+session id, a run id, a fleet id or a tool name. Sessions in a niwa worktree
+sit on `session/<hex>`, and `/scope` publishes whatever branch the session is
+on. `/execute` uses `impl/<slug>` and node branches `impl/<slug>-<node>`, which
+carry only the topic and the plan's node names.
+
+#### Chosen: branches named from the work, and found through the record
+
+Every branch the toolkit pushes is named from the work alone: `docs/<topic>`
+for scoping, `impl/<topic>` for a plan's implementation, `impl/<topic>-<node>`
+for a node, and `/work-on`'s existing `feature/`, `fix/` or `chore/` branch
+named from the issue.
+`held-lib.sh` checks a branch name before any push: it refuses a name that
+starts with `session/` or holds a run of eight or more hexadecimal characters,
+with `next=` naming the branch it would use instead. `held-open.sh` never pushes
+the session's own branch name: on `session/<hex>` it pushes
+`HEAD:refs/heads/docs/<topic>` and works from then on through that remote
+branch, so the local worktree branch stays as niwa made it. The publish step in
+`publish-scoping-pr.sh` does the same with the setting off. A fleet finds its
+own branches through the `branch` field of its record's entries, never by
+matching a branch pattern.
+
+#### Alternatives Considered
+
+- **Keep publishing the session's branch.** Rejected: `session/<hex>` is a
+  session id on GitHub.
+- **Rename the local worktree branch.** Rejected: niwa owns the worktree's
+  branch, and renaming it breaks niwa's own bookkeeping for the worktree.
+- **A random branch name.** Rejected: it says nothing to a person reading the
+  pull request, and a slug from the topic does.
+
+### Decision 7: The coordinator's own content on GitHub
+
+Resolved inline.
+
+`/coordinate` writes to GitHub in two places this design has to cover. Its
+outward record entries are comments that begin with
+`<!-- coordinator-record-entry v1 kind=<kind> -->` (`state-entry.sh`,
+`state-common.sh`), and `roadmap-status.sh` opens status pull requests whose
+bodies say "Opened by the coordinator for ...", quote "the verdict entry, as
+the coordinator recorded it", and name the entry by number and hash. Both are
+tool content, and the status pull requests are among the pull requests a fleet
+creates.
+
+#### Chosen: plain comments and plain status bodies, recognized from the session
+
+An outward entry is posted as a plain comment: the timestamp, the kind as a
+word a person would write ("Status", "Verdict", "Assignment"), and the text,
+with no HTML comment. The coordinator already records each posted comment's id
+in its session (`record/posted`), and every reader that recognized its own
+comments by the marker (`--confirm` and the entry checks) reads the id from
+there instead. The legacy importer keeps reading the old marker on records
+written before this change, read-only. A `roadmap-status.sh` body states what
+the pull request changes and what a reviewer checks ("This sets the
+milestone's Status from its verdict; someone other than its author approves it
+before it merges"), quotes the verdict text without naming an entry number or
+hash, and doesn't name the coordinator. This lands as its own step in the plan,
+on top of the issue work's changes to `roadmap-status.sh`.
+
+#### Alternatives Considered
+
+- **Leave the coordinator's content for a later milestone.** Rejected: its
+  status pull requests are pull requests a fleet creates, and the rule covers
+  all of them.
+- **Keep the marker and hide it in a collapsed section.** Rejected: a hidden
+  marker is the thing the rule forbids.
+
 ## Decision Outcome
 
-The five choices fit as one mechanism. A contributor turns on
+The seven choices fit as one mechanism. A contributor turns on
 `SHIRABE_HELD_PR` in their personal niwa overlay, and dot-niwa's promotion
 carries it into every session they run in that workspace. A fleet's root mints
 a fleet id and hands it down; the fleet's koto session holds one key per pull
@@ -490,7 +592,9 @@ Ownership everywhere comes from the record, with today's login-and-branch match
 as the fallback only when the setting is off. Nothing on GitHub names a tool, a
 fleet or a run, with the setting on or off: the marker, the coordination body
 and the record lines all stop being written, and their readers move to the
-record. The CI gate and validator checks that read the old body go in a second
+record. The coordinator's comments and status pull requests lose their marker
+and their self-naming, and every pushed branch is named from the work, never
+from a session. The CI gate and validator checks that read the old body go in a second
 stage, after nothing open still carries it.
 
 The design answers the open questions this way. The setting is declared in
@@ -635,14 +739,13 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
 - With the setting off, no pull request opens at pickup: `held-setting.sh`
   prints `held=off` and no `gh pr create` runs before work.
 
-### Tool content this design leaves for later
-
-`/coordinate` writes `<!-- coordinator-record-entry v1 kind=... -->` comments
-when its record is kept on GitHub, and `roadmap-status.sh` writes "Opened by
-the coordinator for ..." into the pull requests it opens. Both are tool content
-on GitHub. They belong to the coordinator's record and its status pull
-requests, which the earlier milestones are changing, so this design leaves
-them alone and proposes a follow-up to move them.
+- No branch carries a session, run or fleet id: every pushed head branch is
+  `docs/<topic>`, `impl/<topic>`, `impl/<topic>-<node>` or `/work-on`'s
+  `feature/`, `fix/` or `chore/` branch named from the issue, and the branch
+  check refuses a `session/` name or a long hexadecimal run.
+- The coordinator's comments and status pull requests carry no marker and don't
+  name the coordinator: a fixture test greps what `state-entry.sh` and
+  `roadmap-status.sh` post.
 
 ## Implementation Approach
 
@@ -716,7 +819,17 @@ Deliverables:
   request through `held-read.sh`, a narrow change on top of the issue work's
   status read
 
-### Phase 6: Remove the old readers (CI stage two)
+### Phase 6: The coordinator's content and branch names
+
+Deliverables:
+- `skills/coordinate/scripts/state-entry.sh` and `state-common.sh` (plain
+  comments; readers use `record/posted`), with their tests
+- `skills/coordinate/scripts/roadmap-status.sh` (plain status bodies): a
+  narrow change on top of the issue work's changes there
+- the branch check in `held-lib.sh`, and `publish-scoping-pr.sh` pushing
+  `docs/<topic>` from a `session/` branch
+
+### Phase 7: Remove the old readers (CI stage two)
 
 Lands only once a search of shirabe's repositories finds no open pull request
 carrying the coordination declaration or a run marker.
