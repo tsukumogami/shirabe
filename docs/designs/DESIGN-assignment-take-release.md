@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   No shirabe skill reads or writes an issue's assignee. The manager's only
   take-check is a prose instruction to read an issue's timeline for closing
@@ -40,7 +40,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
@@ -599,8 +599,9 @@ its branch.
 
 ## Implementation Approach
 
-The work lands in four steps, each its own pull request in shirabe, in this
-order. Each step names the files it edits.
+The work is four parts by component, landed in shirabe in one pull request.
+Each part names the files it edits; the PLAN orders them by behaviour, so the
+reading lands with its first caller rather than on its own.
 
 ### Step 1: The reading
 
@@ -645,7 +646,7 @@ Edits `skills/execute/koto-templates/execute.md` (`claim_check`), adds
 `unit-claim.sh read`, writing `exec/claims.json`) with its test, and
 `skills/execute/evals/evals.json`. Depends on Step 1.
 
-Steps 2, 3 and 4 are independent of each other once Step 1 lands.
+Steps 2, 3 and 4 are independent of each other once Step 1 is in place.
 
 ### Assumptions about earlier work
 

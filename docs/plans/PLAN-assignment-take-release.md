@@ -1,0 +1,133 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-assignment-take-release.md
+milestone: "Assignment take and release"
+step_count: 5
+---
+
+# PLAN: Assignment take and release
+
+## Status
+
+Active
+
+## Scope Summary
+
+Every skill that picks work reads a unit's GitHub assignee and its open
+closing pull requests through one classifier before starting it. A free unit
+is taken by assigning the session's own login and reading the assignment back;
+a unit held by another account, or contested by a pull request a person has to
+judge, is declined with a way forward; a unit the session took is handed back
+unassigned when the session stops cleanly; and a unit assigned elsewhere and
+idle past 168 hours is named silent without being touched. The skills are
+`/work-on`, the `/coordinate` manager and `/execute`.
+
+This PLAN covers all of the design. It builds nothing for the later per-user
+setting that counts a claim only while a closing pull request is open, and
+depends on nothing from it: that setting plugs in at the classifier's
+`own_of` seam.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 runs `/work-on` on an issue assigned to another
+account and watches it decline before any session exists, which crosses
+GitHub's assignee read, the shared classifier, `unit-claim.sh read` and the
+refusal in `work-on-open.sh` on one real case. Step 2 adds the write half on
+the same skill: take, verify by read-back, hand back. Steps 3 and 4 bring the
+manager onto the same reading, first showing and passing over units held
+elsewhere, then taking and releasing its own. Step 5 brings `/execute`. The
+design's four parts are by component; this cut lands the reading with its
+first caller, and each part's file list carries over to the steps that use it.
+
+## Steps
+
+### Step 1: /work-on declines an issue assigned to another account
+
+**Goal**: GitHub's assignee and closing-pull-request read reaches the shared classifier (`scripts/lib/claim-state.sh`) and the read script (`scripts/unit-claim.sh read`), and `skills/work-on/scripts/work-on-open.sh` refuses before koto init, run on a stubbed issue assigned to another login. This walking skeleton crosses the whole read path end to end through a skill a person runs.
+
+**Acceptance Criteria**:
+
+- [ ] `unit-claim.sh read --issue owner/repo#7 --login me` on a stubbed issue assigned to `someone-else` prints `verdict=`, `claim=held`, `holders=someone-else` and a `next=` line as key=value lines, and exits 10.
+- [ ] `read` exits 0 for a free issue (no assignees, no open closing pull request) and for an issue assigned to the session's own login, printing `claim=free` and `claim=own` respectively; it exits 12 with `claim=done` for a closed issue or one with a merged closing pull request.
+- [ ] An unassigned issue with an open closing pull request by an `OWNER`, `MEMBER` or `COLLABORATOR` author reads `claim=held` with that author as holder (exit 10); the same issue with a pull request by a non-collaborator, or by a deleted account (null author), reads `claim=contested` (exit 11, holder `ghost` for the deleted account).
+- [ ] An unassigned issue whose only closing pull request is closed without merging reads `claim=free`, and an issue whose closing pull request is the session's own login reads `claim=free`.
+- [ ] `read` exits 2 and prints `reason=` and `next=` (never `claim=free`; `claim=unreadable` is the marker) when the stubbed `gh` reports a rate limit, when the assignee or pull request list is truncated (`hasNextPage` true), and when the issue sits in a repository outside the allowed set; a missing `--issue` or an unknown flag exits 64.
+- [ ] `--login` defaults to the account `gh api user` reports, and a login that does not match the login pattern makes `read` exit 2 with a reason instead of passing it into any output line; the login pattern and output scrubber are now defined in `scripts/lib/` and `skills/coordinate/scripts/state-common.sh` still sources them, so the coordinate suites pass unchanged.
+- [ ] `work-on-open.sh` on an issue held by another account prints `refused=held`, `holder=<login>`, `issue=` and a `next=` way forward, exits 2, and leaves no koto session behind; the stubbed `gh` call log shows reads only and no write (no assignee edit, comment or label change).
+- [ ] `work-on-open.sh` on a contested issue prints `refused=held` with the author as `holder=`, on a done issue prints `refused=done`, and on an unreadable issue (rate limit) prints `refused=unreadable` with `reason=` and `next=`; each exits 2 and creates no session and no write.
+- [ ] `work-on-open.sh` on a free issue, or one assigned to the session's own login, behaves as it did before this change: the same output, a koto session is created, and the `gh` call log shows the one claim read and nothing written.
+- [ ] `skills/work-on/SKILL.md` Input Resolution tells a reader that an issue held by another account is declined before any session starts, and `skills/work-on/evals/evals.json` carries a script case for the declined run.
+- [ ] The new scripts are declared in `requires.tsv` and their tests are listed in `scripts/ci/static-checks.list`, so `scripts/check-skill-requires.sh` and the static-check coverage check both pass.
+
+**Check**: From the worktree root, run `bash scripts/lib/claim-state_test.sh`, `bash scripts/unit-claim_test.sh` and `bash skills/work-on/scripts/work-on-open_test.sh`, and see each end with its all-passed line and no FAIL lines (the work-on-open run includes the held, contested, unreadable and free cases against the stubbed `gh`). Then run `bash skills/coordinate/scripts/board-verdict_test.sh` and `bash scripts/check-skill.sh --changed work-on`, and see both pass, which shows the moved login pattern still serves coordinate and the declared scripts and evals are in place.
+
+**Dependencies**: None
+
+**Type**: code
+
+**Complexity**: testable
+
+**Files**: `scripts/lib/claim-state.sh`, `scripts/lib/claim-state_test.sh`, `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `skills/coordinate/scripts/state-common.sh`, `scripts/lib/gh-issue-testlib.sh`, `requires.tsv`, `scripts/ci/static-checks.list`, `skills/work-on/scripts/work-on-open.sh`, `skills/work-on/scripts/work-on-open_test.sh`, `skills/work-on/SKILL.md`, `skills/work-on/evals/evals.json`
+
+### Step 2: /work-on takes a free issue and hands it back when it stops without a pull request
+
+**Goal**: `/work-on` on a free issue assigns the session's own login in an agent-run `gh issue edit --add-assignee` (state `take_issue_write`, after a read in `take_issue`), proves the write by `unit-claim.sh verify-take` read-back before `setup_issue_backed`, and on a stop at `done_blocked` or abandon with no pull request removes its login (`release_issue`) and proves it with `verify-release`. Step 1 already landed the classifier, `unit-claim.sh read` and the decline.
+
+**Acceptance Criteria**:
+
+- [ ] `unit-claim.sh verify-take` on an issue whose only assignee is the session's login prints `claim=own` and `verdict=` lines and exits 0.
+- [ ] `unit-claim.sh verify-take` on an issue where another account is assigned beside the login exits 10 and prints `reason=` and a `next=` way forward naming that account.
+- [ ] `unit-claim.sh verify-take` on an issue where the login is missing after the third read exits 13 and prints a `next=` that points at collaborator access on the repository or the token's Issues write permission.
+- [ ] The verify modes read up to 3 times, 2 seconds apart: a read that lags behind the write is retried and then confirms, `verify-take` reports another account on the first read that shows one, and `verify-release` exits 13 only after the third read still shows the login.
+- [ ] `unit-claim.sh verify-release` on an issue without the login exits 0, and on an issue that still lists the login exits 13 with a `next=` way forward; a failed read exits 2 and never prints `claim=free`.
+- [ ] `/work-on` on a free issue runs one `gh issue edit <n> --repo <owner/repo> --add-assignee <login>`, and the run does not reach `setup_issue_backed` until `verify-take` exits 0.
+- [ ] `/work-on` on an issue already assigned to the session's own login goes on to `setup_issue_backed` with no write: the gh call log holds no `gh issue edit`.
+- [ ] When `verify-take` exits 10 (a second account appeared during the take), the run removes only its own login, proves it with `verify-release`, and stops at `done_blocked` naming the other account.
+- [ ] When `verify-take` exits 13, the run stops at `done_blocked` with the permission `next=` shown in its reason.
+- [ ] A run that stops at `done_blocked` or abandons with no pull request for the issue removes its login in `release_issue`; `verify-release` exits 0 and the issue shows no assignee from this run.
+- [ ] A run that has opened a pull request for the issue keeps the assignment when it stops or finishes, and the gh call log holds no `--remove-assignee`.
+- [ ] A second run's `unit-claim.sh read` on the issue after the hand-back prints `claim=free`, and its take confirms with `verify-take` exit 0.
+- [ ] Across every case the gh call log shows only issue edits that name the session's own login; no other account is added or removed.
+- [ ] Nothing written to the issue identifies a tool, run, session or fleet: the gh call log holds no comment, label or marker write.
+- [ ] Every refusal the take and release states print (held, crowded, login missing, read failed) includes a `next=` line saying what to do.
+
+**Check**: Run `bash scripts/unit-claim_test.sh` and look for the `verify-take` cases passing at exit 0, 10 and 13, the retry case showing 3 reads, and the `verify-release` cases at exit 0 and 13. Run the work-on engine suite for take and release (`bash skills/work-on/scripts/take-release_engine_test.sh`) and look for these passes: a free issue yields exactly one `--add-assignee <login>` and then reaches `setup_issue_backed`; an issue already `own` yields no `gh issue edit` line; a crowded take ends at `done_blocked` with only the session's login removed; a blocked run with no pull request ends with `verify-release` exit 0; a run with a pull request leaves no `--remove-assignee` in the log. In the same suite, look for the pass line where a second run's `unit-claim.sh read` prints `claim=free` after the hand-back. Then run `scripts/check-skill.sh --changed work-on` and see it exit 0 with the updated `skills/work-on/evals/evals.json` scenarios checked.
+
+**Dependencies**: Step 1
+
+**Files**: `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/SKILL.md`, `skills/work-on/scripts/take-release_engine_test.sh` (new), `skills/work-on/evals/evals.json`
+
+**Type**: code
+
+**Complexity**: testable
+
+### Step 3: the manager shows held, contested and silent milestones on a Held elsewhere line and never picks them
+
+`pick.json` carries each unit's claim, holders and silence, the slice lists held units apart, and `progress-view.sh` prints them after `Paused:` (edits `pick-facts.sh`, `pick-slice.jq`, `progress-view.sh` and their tests).
+
+### Step 4: the manager takes the roadmap issue at start and a milestone issue before dispatch, and unassigns both on a clean stop
+
+New take and release states and `done_declined` in `coordinate.md`, the new `coord-verdict.sh` words, and the folded-in `loop.md` section, with an engine test and eval cases.
+
+### Step 5: /execute leaves issues held elsewhere out of the spawn
+
+`claim-check.sh` writes `exec/claims.json` at a `claim_check` state before `spawn_and_await`, and the run names each issue it left out and who holds it.
+
+## Implementation Sequence
+
+The steps run in order in one pull request. Steps 2, 3 and 5 need only
+Step 1 and could run beside each other; Step 4 needs Step 3.
+
+Shared files stay narrow. `pick-facts.sh` gains only the claim fields and
+their GraphQL reads (Step 3), and `coordinate.md` gains only the take and
+release states, `done_declined` and the rewritten before-dispatch bullet
+(Step 4). `roadmap-status.sh` is not edited. Steps 3 and 4 sit on the earlier
+roadmap-milestone-issues work's change to `pick-facts.sh` (each unit's issue
+reference) and to the coordinate template; Steps 1 and 2 sit on its change
+that has `/work-on` create an issue for a free-form task, which is then
+declined or taken like any other issue. The build pull request records its
+review rounds with `review-round.sh record`.
