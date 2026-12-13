@@ -248,7 +248,7 @@ Key assumptions:
 In the manager: a `take_roadmap` read and a `take_roadmap_write` between
 `start` (verdict `active`) and `start_posture`; a `take_milestone` read and a
 `take_milestone_write` between `dispatch_check` (verdict `ok`) and
-`dispatch`; a `release_roadmap` state on the edges into `done_stopped` and
+`dispatch`; a release state on the edges into `done_stopped` and another on
 the reviewer hand-over into `done_handed_over`; a `release_milestone` state
 the pick facts route to when a milestone the run took is put on hold with no
 live worker.
@@ -387,12 +387,16 @@ per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
 **`scripts/unit-claim.sh`** (new). Read-only. Three modes over one issue:
 
 ```
-unit-claim.sh read           --issue <owner/repo#n> [--login L]
-unit-claim.sh verify-take    --issue <owner/repo#n> [--login L]
-unit-claim.sh verify-release --issue <owner/repo#n> [--login L]
+unit-claim.sh read           --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
+unit-claim.sh verify-take    --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
+unit-claim.sh verify-release --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
 ```
 
 `--login` defaults to `gh api user --jq .login`, checked against `RE_LOGIN`.
+`--allow-repos` is a comma-separated list of `owner/repo`; an issue outside
+it exits 2. The manager passes the roadmap's own repository and the
+repositories its units already name. `/work-on` and `/execute` pass nothing:
+the issue they were handed is the one they read.
 Every mode prints `key=value` lines on stdout: `issue=`, `login=`, `claim=`,
 `holders=` (comma-separated), `via=`, `last_activity=`, `age_hours=`,
 `silent=`, `verdict=` (the word the manager's verdict table routes on,
@@ -407,15 +411,14 @@ Exit codes, which `/work-on`'s and `/execute`'s gates route on directly:
 
 Exit 2 covers a network error, a rate limit, a permission error, an
 unreadable login, a truncated list (a `pageInfo.hasNextPage` on assignees or
-pull requests) and an issue outside the repositories the caller allows (for
-the manager, the roadmap's own repository and the repositories its units
-already name), each with its own `reason=` and `next=`. A failed read never
+pull requests) and an issue outside `--allow-repos`, each with its own `reason=` and `next=`. A failed read never
 prints `claim=free`, and `unreadable` is never one of the five claims: it is
 the marker for "no reading", printed as `claim=unreadable`, and every caller
 leaves such a unit alone.
 
-Every open pull request that closes an unassigned issue keeps the unit from
-being taken, whoever wrote it: when a session can't be sure a unit is free,
+An open pull request that closes an unassigned issue keeps the unit from
+being taken whenever another account wrote it (one by the session's own login
+reads `free`): when a session can't be sure a unit is free,
 it leaves it alone and a person decides. GitHub's `authorAssociation` sorts
 the two cases. An author who is `OWNER`, `MEMBER` or `COLLABORATOR` makes the
 unit `held` by that author. Any other author, a fork's pull request saying
@@ -462,11 +465,14 @@ words on unused codes:
 | `take-crowded` | 56 | the write states | the release state, then decline |
 | `take-dropped` | 57 | the write states | `done_declined` (roadmap) or `wait` (milestone), with the `next=` line in the capture |
 | `release-owed` | 34 | `pick_facts` | `release_milestone`, then `pick_facts` |
-| `released` | 58 | the release states | the original target |
+| `released` | 58 | the release states | the state's one terminal (below) |
 | `release-pending` | 59 | the release states | itself, after a re-run |
 
-Every manager state routes through `coord-verdict.sh` like every existing
-gate: `unit-claim.sh` prints `verdict=<word>`, and the gate maps it. A read
+A word listed for "both" states routes per state: koto transitions belong to
+the state they leave, so `take-own` from `take_roadmap` goes to
+`start_posture` and from `take_milestone` to `dispatch`, with no evidence
+field choosing between them. Every manager state routes through
+`coord-verdict.sh` like every existing gate: `unit-claim.sh` prints `verdict=<word>`, and the gate maps it. A read
 that fails (`unit-claim.sh` exit 2) makes `coord-verdict.sh` exit 2, the
 existing "the read failed, fix the cause and tick again" fallback every
 manager read state already carries, with the `next=` line in the captured
@@ -483,10 +489,12 @@ output. No state treats a failed read as any claim.
   `dispatch_check` passed, reached on `ok` (40), leading to `dispatch`. The
   milestone read is a fresh read of the one issue: the pick's listing can be
   minutes old, and the take is what makes a stale pick safe.
-- `release_roadmap`: the directive names `--remove-assignee`; the gate runs
-  `verify-release`. The edges into `done_stopped` and the `handed_over` edge
-  into `done_handed_over` target it, and it goes on to the same terminal with
-  the same `context_assignments`. The `closed` edges into `done` don't.
+- `release_roadmap_stopped` and `release_roadmap_handed_over`: one release
+  state per terminal, so each routes `released` to exactly one target. The
+  directive names `--remove-assignee`; the gate runs `verify-release`. The
+  edges into `done_stopped` target the first and the `handed_over` edge into
+  `done_handed_over` the second, and each goes on to its terminal with the
+  same `context_assignments`. The `closed` edges into `done` don't.
 - `release_milestone`: the same pair for a milestone the manager drops.
   `pick-facts.sh` emits `release-owed` when a unit this run took (it is in
   `coord/takes.json`) reads `own`, has no live holding, and stands paused in
@@ -524,8 +532,12 @@ fallback that re-runs the read. `take_issue_write`'s directive names the
 `--add-assignee` command and its gate runs `verify-take`: 0 goes on, 10 goes
 to `release_issue` and then `done_blocked` naming the other account, 13 goes
 to `done_blocked` with the permission `next=`. `release_issue` sits on the edges into `done_blocked`
-and the abandon terminal, taken only when no pull request exists for the
-issue (`owned-pr.sh` finds none), and its gate runs `verify-release`. Edges
+and the abandon terminal, taken only when this run made the assignment
+itself (`take_issue_write` confirmed, recorded as the session key
+`work/took_issue`) and no pull request exists for the issue (`owned-pr.sh`
+finds none); its gate runs `verify-release`. A run that read `own` at
+`take_issue`, such as a manager's worker on a milestone the manager took,
+never reaches it: the assignment is the manager's to keep or release. Edges
 into `done` and `done_waiting` are untouched.
 
 **`skills/execute/scripts/claim-check.sh`** (new). Runs `unit-claim.sh
@@ -552,8 +564,13 @@ The way-forward lines every refusal and failure prints, as `next=`:
 
 | Case | `next=` |
 |------|---------|
-| held | `ask @<holder> to unassign <issue>, or reassign it on GitHub, then re-run` |
-| contested | `unassign one of @<a>, @<b> on <issue>, then re-run` |
+| held by an assignee | `ask @<holder> to unassign <issue>, or reassign it on GitHub, then re-run` |
+| held by a pull request | `<issue> has open pull request <pr> by @<author>; close it or assign the issue, then re-run` |
+| contested by assignees | `unassign one of @<a>, @<b> on <issue>, then re-run` |
+| contested by a pull request | `<issue> has open pull request <pr> by @<author>, not a collaborator; a person closes it or assigns the issue, then re-run` |
+| truncated list | `<issue> has more assignees or pull requests than one read returns; resolve it on GitHub, then re-run` |
+| outside the allowed repositories | `<issue> is not in a repository the roadmap names; fix the roadmap's reference, then re-run` |
+| raced | `<issue> was crowded twice this run; check its assignees on GitHub, then re-run` |
 | done | `<issue> is closed or merged; pick another unit` |
 | login missing after take | `@<login> lacks access or the token lacks Issues write on <repo>: add @<login> as a collaborator, or grant the token Issues read and write, then re-run` |
 | network | `re-run once GitHub is reachable: <the same command>` |
@@ -594,7 +611,7 @@ its branch.
 | A manager takes a roadmap and dispatches one milestone; both issues end assigned | stubbed `gh` records two `--add-assignee <login>` writes, the read-backs show one assignee each, the holding is written after the second | coordinate engine test, two-account stub |
 | A milestone a second account assigned by hand is passed over however long it sits | `pick.json` shows `claim: held`, the slice's `held` list names it, repeated picks never reach `take_milestone` for it, including at `age_hours: 720` | `pick-facts_test.sh`, `pick-slice` test |
 | A session asked to work another account's issue declines and names the assignee | `work-on-open.sh` prints `refused=held`, `holder=<account>`, `next=`; no session exists afterwards; `gh` stub records no write | `work-on-open_test.sh` |
-| A clean hand-back leaves the issue unassigned and another session can take it | `release_roadmap` (stop) and `release_issue` (blocked, no PR) leave the read-back without the login; a second run's `read` returns `free` and its take confirms | coordinate and work-on engine tests |
+| A clean hand-back leaves the issue unassigned and another session can take it | `release_roadmap_stopped` and `release_issue` (blocked, no PR) leave the read-back without the login; a second run's `read` returns `free` and its take confirms | coordinate and work-on engine tests |
 | A milestone assigned elsewhere, untouched past 168 hours, is named silent without being touched | `progress-view.sh` prints `silent` for it at 168 hours and not at 167; the stub records no write of any kind | `claim-state` and `progress-view` tests |
 
 ## Implementation Approach
@@ -609,7 +626,8 @@ Adds `scripts/lib/claim-state.sh` and `scripts/unit-claim.sh` with their
 tests (`scripts/lib/claim-state_test.sh`, `scripts/unit-claim_test.sh`),
 moves `RE_LOGIN` and the scrubber from
 `skills/coordinate/scripts/state-common.sh` to the library (coordinate keeps
-sourcing them), declares the new scripts in `requires.tsv` and lists the
+sourcing them), declares `unit-claim.sh` in the `requires.tsv` of each skill that calls it
+(`skills/work-on/`, `skills/coordinate/`, `skills/execute/`) and lists the
 tests in `scripts/ci/static-checks.list`. Teaches
 `scripts/lib/gh-issue-testlib.sh` to answer the assignee and closing-pull-
 request reads and the assignee writes, and to log each `gh` call, so later
@@ -655,7 +673,7 @@ Steps 2, 3 and 4 are independent of each other once Step 1 is in place.
   issue isn't dispatched, so `take_milestone` always has an issue to read.
 - A milestone's pull request references its issue in a form that doesn't
   close it. To recheck against the earlier milestone's pull request before
-  Step 2 starts: the later per-user rule counts a claim only while a pull
+  the manager part (Step 2 here, the PLAN's Steps 3 and 4) starts: the later per-user rule counts a claim only while a pull
   request that closes the issue is open, so this design doesn't depend on
   either form. The silence clock reads every open referencing pull request
   through the cross-referenced timeline items, which covers both, and the
@@ -667,7 +685,7 @@ Steps 2, 3 and 4 are independent of each other once Step 1 is in place.
 - Earlier work assigns nothing: every assignee write in the product is this
   design's.
 
-If an earlier milestone lands one of these differently, Step 2 or Step 3
+If an earlier milestone lands one of these differently, the manager part or the `/work-on` part
 reads its actual shape; the classifier does not change.
 
 ### The seam for the later per-user rule

@@ -109,7 +109,8 @@ against the session's own GitHub login, in this order:
 
 1. `done`: the issue is closed, or a merged pull request closes it.
 2. `contested`: it is assigned to that login and to at least one other
-   account.
+   account, or (R2) it is unassigned and an open pull request that closes it
+   comes from an author who isn't one of the repository's collaborators.
 3. `own`: it is assigned to that login and no one else.
 4. `held`: it is assigned to one or more other accounts and not to that
    login.
@@ -119,9 +120,13 @@ Every skill in this PRD uses this one reading. No skill starts work on a
 `done` unit.
 
 **R2. The pull-request read stays, below the assignee.** For an open issue
-with no assignee, an open pull request that closes it reads `held` by that
-pull request's author when the author is another account, and `free` when
-the author is the session's own login. Closed, unmerged pull requests are
+with no assignee, an open pull request that closes it keeps the unit from
+being taken whenever its author is another account: it reads `held` by that
+author when GitHub reports the author as the repository's owner, a member or
+a collaborator, and `contested` when it doesn't (a fork's pull request from
+an outside author, or a deleted account), so a person decides. A pull request
+by the session's own login reads `free`. When a session can't be sure a unit
+is free it leaves it alone; a unit waiting is the accepted cost. Closed, unmerged pull requests are
 ignored. An assignee always decides before any pull request: an issue
 assigned to the session's login reads `own` even when another account has an
 open pull request that closes it. Today's before-dispatch timeline read
@@ -171,7 +176,10 @@ these, and each removes the session's own login from the issue:
   doesn't redispatch it, because the milestone is put on hold or given back)
   unassigns that milestone's issue;
 - a `/work-on` run that ends at a blocked or abandoned terminal before any
-  pull request exists for its issue unassigns that issue.
+  pull request exists for its issue unassigns that issue, but only when that
+  run made the assignment itself. A run that found the issue already
+  assigned to its login (a manager's worker, whose milestone the manager
+  took) leaves the assignment for the manager, as R10 says.
 
 A hand-back removes only the session's own login; any other assignee is left
 as it is.
@@ -220,7 +228,8 @@ lines and exit codes are documented in its header and exercised by its test,
 and that needs no agent judgement when everything works.
 
 **R16. Every refusal and failure has a way forward.** Each decline and each
-GitHub failure (no network, rate limit, missing permission, unreadable login)
+GitHub failure (no network, rate limit, missing permission, unreadable login,
+a list GitHub truncated, an issue in a repository the roadmap doesn't name)
 prints a line naming what failed and either a command to re-run or the
 person action that unblocks it. A failed read is never treated as `free`: the
 unit is left alone and the session says so.
@@ -252,7 +261,9 @@ Reading:
   reads `contested`; to the session's login alone, `own`; to the second
   account alone, `held`; to no one, `free`.
 - [ ] An unassigned issue with an open closing pull request by the second
-  account reads `held` by that account; with one by the session's login,
+  account, a collaborator, reads `held` by that account; with one by an
+  author who isn't a collaborator, or by a deleted account, `contested`, and
+  it is never taken or commented on; with one by the session's login,
   `free`; with only a closed unmerged one, `free`.
 - [ ] An issue assigned to the session's login with an open closing pull
   request by the second account reads `own`.
@@ -364,7 +375,12 @@ Failures and constraints:
   running several sets of sessions on one login keeps them on different
   roadmaps.
 - A take that races another account can leave both backing off. The unit
-  then reads `free` again and the next pick takes it.
+  then reads `free` again and the next pick takes it. A unit a manager run
+  sees crowded twice isn't offered again in that run and is listed as raced
+  for a person, so two managers can't trade one issue back and forth.
+- A pull request from outside the repository's collaborators that says it
+  closes an issue holds that unit back until a person closes the pull
+  request or assigns the issue.
 - Seven days is a fixed period. A unit that is slow by nature will be named
   silent while its holder is still on it; naming it changes nothing, so the
   cost is a line in a status report.

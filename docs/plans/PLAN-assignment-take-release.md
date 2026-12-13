@@ -61,7 +61,7 @@ first caller, and each part's file list carries over to the steps that use it.
 - [ ] `work-on-open.sh` on a contested issue prints `refused=held` with the author as `holder=`, on a done issue prints `refused=done`, and on an unreadable issue (rate limit) prints `refused=unreadable` with `reason=` and `next=`; each exits 2 and creates no session and no write.
 - [ ] `work-on-open.sh` on a free issue, or one assigned to the session's own login, behaves as it did before this change: the same output, a koto session is created, and the `gh` call log shows the one claim read and nothing written.
 - [ ] `skills/work-on/SKILL.md` Input Resolution tells a reader that an issue held by another account is declined before any session starts, and `skills/work-on/evals/evals.json` carries a script case for the declined run.
-- [ ] The new scripts are declared in `requires.tsv` and their tests are listed in `scripts/ci/static-checks.list`, so `scripts/check-skill-requires.sh` and the static-check coverage check both pass.
+- [ ] `unit-claim.sh` is declared in `skills/work-on/requires.tsv` and their tests are listed in `scripts/ci/static-checks.list`, so `scripts/check-skill-requires.sh` and the static-check coverage check both pass.
 
 **Check**: From the worktree root, run `bash scripts/lib/claim-state_test.sh`, `bash scripts/unit-claim_test.sh` and `bash skills/work-on/scripts/work-on-open_test.sh`, and see each end with its all-passed line and no FAIL lines (the work-on-open run includes the held, contested, unreadable and free cases against the stubbed `gh`). Then run `bash skills/coordinate/scripts/board-verdict_test.sh` and `bash scripts/check-skill.sh --changed work-on`, and see both pass, which shows the moved login pattern still serves coordinate and the declared scripts and evals are in place.
 
@@ -71,7 +71,7 @@ first caller, and each part's file list carries over to the steps that use it.
 
 **Complexity**: testable
 
-**Files**: `scripts/lib/claim-state.sh`, `scripts/lib/claim-state_test.sh`, `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `skills/coordinate/scripts/state-common.sh`, `scripts/lib/gh-issue-testlib.sh`, `requires.tsv`, `scripts/ci/static-checks.list`, `skills/work-on/scripts/work-on-open.sh`, `skills/work-on/scripts/work-on-open_test.sh`, `skills/work-on/SKILL.md`, `skills/work-on/evals/evals.json`
+**Files**: `scripts/lib/claim-state.sh`, `scripts/lib/claim-state_test.sh`, `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `skills/coordinate/scripts/state-common.sh`, `scripts/lib/gh-issue-testlib.sh`, `skills/work-on/requires.tsv`, `scripts/ci/static-checks.list`, `skills/work-on/scripts/work-on-open.sh`, `skills/work-on/scripts/work-on-open_test.sh`, `skills/work-on/SKILL.md`, `skills/work-on/evals/evals.json`
 
 ### Step 2: /work-on takes a free issue and hands it back when it stops without a pull request
 
@@ -88,7 +88,8 @@ first caller, and each part's file list carries over to the steps that use it.
 - [ ] `/work-on` on an issue already assigned to the session's own login goes on to `setup_issue_backed` with no write: the gh call log holds no `gh issue edit`.
 - [ ] When `verify-take` exits 10 (a second account appeared during the take), the run removes only its own login, proves it with `verify-release`, and stops at `done_blocked` naming the other account.
 - [ ] When `verify-take` exits 13, the run stops at `done_blocked` with the permission `next=` shown in its reason.
-- [ ] A run that stops at `done_blocked` or abandons with no pull request for the issue removes its login in `release_issue`; `verify-release` exits 0 and the issue shows no assignee from this run.
+- [ ] A run that found the issue already assigned to its own login (as a manager's worker does) and stops at `done_blocked` leaves the assignment in place: the gh call log holds no `--remove-assignee`.
+- [ ] A run that took the issue itself and stops at `done_blocked` or abandons with no pull request for the issue removes its login in `release_issue`; `verify-release` exits 0 and the issue shows no assignee from this run.
 - [ ] A run that has opened a pull request for the issue keeps the assignment when it stops or finishes, and the gh call log holds no `--remove-assignee`.
 - [ ] A second run's `unit-claim.sh read` on the issue after the hand-back prints `claim=free`, and its take confirms with `verify-take` exit 0.
 - [ ] Across every case the gh call log shows only issue edits that name the session's own login; no other account is added or removed.
@@ -131,3 +132,16 @@ reference) and to the coordinate template; Steps 1 and 2 sit on its change
 that has `/work-on` create an issue for a free-form task, which is then
 declined or taken like any other issue. The build pull request records its
 review rounds with `review-round.sh record`.
+
+The outline steps are detailed by the plan's owner when their turn comes;
+this is what each must cover when it is. Step 3 covers the PRD's reading
+criterion for the manager's one read per unit and its silence criteria, and
+edits `pick-facts.sh`, `pick-slice.jq`, `progress-view.sh` and their tests.
+Step 4 covers the PRD's taking, declining and handing-back criteria for the
+manager and the manager's stopping-uncleanly criteria, and edits
+`coord-verdict.sh`, `coordinate.md`, `references/loop.md`,
+`skills/coordinate/requires.tsv`, a new `take-release_engine_test.sh` and
+`skills/coordinate/evals/evals.json`, passing `--allow-repos` on every read.
+Step 5 covers the PRD's `/execute` criterion, and edits `execute.md`, a new
+`claim-check.sh` with its test, `skills/execute/requires.tsv` and
+`skills/execute/evals/evals.json`.
