@@ -637,7 +637,41 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The design takes author text from a roadmap and turns it into GitHub issue
+titles and bodies, and it can publish into a public repository from a
+private one. Three dimensions apply; one doesn't.
+
+**Input handling.** Titles, Outcome, Evidence, the public fields and every
+`owner/repo` value come from the roadmap. Bodies go to `gh` with
+`--body-file`, titles and repositories as separate arguments, never through
+`eval` or an interpolated command string. `owner/repo` and `owner/repo#n`
+values are checked against a fixed pattern by the validator and again by
+the script, and a target must share the roadmap's owner.
+
+**Permissions.** The script uses the caller's existing `gh` login and needs
+Issues write on the roadmap's repository and each landing repository. It
+reads no settings file, token or environment block and changes none. A
+permission failure prints `failed` with the operation and a continuing
+command and exits 4; the next run adopts whatever was already created.
+
+**Data exposure.** The main risk is a public issue naming something private.
+Public text comes only from the author's `**Public title:**` and
+`**Public text:**`, which must pass the deterministic leak check, with test
+fixtures for each pattern. A public roadmap can't target a private
+repository, and internal or unreadable visibility is refused. Visibility is
+read live on every run, so a stale value can't send private text out. The
+toolkit writes no reference to a private issue into public text. Running
+`ensure` twice at once can create duplicates; exact-title adoption, the
+two-match refusal and the fixed pointer branch per roadmap recover from it.
+
+**Dependencies.** Not applicable: nothing new is added. The script uses
+`gh`, `jq` and `git`, which the coordinator and populate already require.
+
+**Residual risk.** No pattern can judge private ideas in plain author text;
+the author owns what the public text says. GitHub's own rendering of a
+private parent on a public sub-issue was found hidden by a third-party probe
+but hasn't been checked on the page itself, so the plan includes that
+check as an outsider before the first private-to-public issue is created.
 
 ## Consequences
 
