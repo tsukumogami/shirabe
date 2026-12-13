@@ -33,7 +33,10 @@ another source, and niwa then only warns. The plugin check after it reads
 `claude plugin list --json` and stops the release unless every shirabe install
 a session in this workspace can load reports the released version, naming
 each one that didn't move. It reads and writes nothing else; to retry, fix the
-cause niwa warned about and run `niwa apply` and the check again.
+cause niwa warned about and run `niwa apply` and the check again. niwa moves
+local-scope installs only, so a user-scope install that lagged is updated by
+whoever owns it. Each command runs from the repository root, which is what the
+check's relative path assumes.
 
 - `tsuku update shirabe`: update the installed shirabe to the newest release.
   An `@v<version>` install would pin the recipe source's ref, leaving a second

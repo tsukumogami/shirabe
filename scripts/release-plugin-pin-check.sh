@@ -100,6 +100,7 @@ fi
 
 found=0
 lagging=0
+user_lagging=0
 US=$(printf '\037')
 while IFS="$US" read -r scope version project; do
     case "$scope" in
@@ -116,11 +117,17 @@ while IFS="$US" read -r scope version project; do
     if [ "$version" != "$VERSION" ]; then
         echo "release-plugin-pin-check: $PLUGIN at ${version:-no version} ($where), not $VERSION" >&2
         lagging=$((lagging + 1))
+        [ "$scope" = user ] && user_lagging=$((user_lagging + 1))
     fi
 done <"$TMP/installs"
 
 if [ "$found" -eq 0 ]; then
     die "no $PLUGIN install at user scope or under $ROOT: the marketplace pin to v$VERSION can't be confirmed"
+fi
+if [ "$user_lagging" -gt 0 ]; then
+    # niwa apply pins and updates local-scope installs only, so it can't move
+    # a user-scope one; whoever owns that install updates it themselves.
+    echo "release-plugin-pin-check: niwa apply doesn't move a user-scope install; its owner updates it to $VERSION" >&2
 fi
 if [ "$lagging" -gt 0 ]; then
     die "$lagging of $found $PLUGIN installs didn't move to $VERSION: the marketplace wasn't re-added at v$VERSION for them. Read niwa apply's warnings, fix the cause, and run niwa apply and this check again"
