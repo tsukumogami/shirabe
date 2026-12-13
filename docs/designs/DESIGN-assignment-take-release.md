@@ -378,7 +378,7 @@ request's `updatedAt`), `age_hours` and `silent` (`true` only for `held`
 with `age_hours >= 168`). The rules run in the PRD's order: closed or a
 merged closing pull request is `done`; then the assignee list decides through
 `own_of`; only an empty assignee list consults open closing pull requests,
-where another author with a collaborator association is `held` and the session's own login is `free`; closed
+where another author is `held` (or `contested`, below) and the session's own login is `free`; closed
 unmerged pull requests are ignored. `own_of` is the one function that
 compares an assignee list with the login, and it is the seam the later
 per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
@@ -414,13 +414,16 @@ prints `claim=free`, and `unreadable` is never one of the five claims: it is
 the marker for "no reading", printed as `claim=unreadable`, and every caller
 leaves such a unit alone.
 
-Two rules narrow what counts. A closing pull request makes an unassigned
-issue `held` only when GitHub's `authorAssociation` for its author is
-`OWNER`, `MEMBER` or `COLLABORATOR`; a stranger's pull request from a fork
-that says "Fixes #n" can't block a unit, and it doesn't reset the silence
-clock either. A pull request whose author is a deleted account (a null
-author) counts as held by `ghost`, so the unit is left alone and a person
-sees why.
+Every open pull request that closes an unassigned issue keeps the unit from
+being taken, whoever wrote it: when a session can't be sure a unit is free,
+it leaves it alone and a person decides. GitHub's `authorAssociation` sorts
+the two cases. An author who is `OWNER`, `MEMBER` or `COLLABORATOR` makes the
+unit `held` by that author. Any other author, a fork's pull request saying
+"Fixes #n" included, makes it `contested`, shown on the `Held elsewhere:`
+line with the author so a person decides; it is never taken, never
+commented on, and, like every `contested` unit, never named silent. A pull
+request whose author is a deleted account (a null author) reads the same
+way, as `contested` by `ghost`.
 
 The verify modes absorb GitHub's read-after-write lag: they read up to three
 times, two seconds apart, and decide only on a read that shows the write or
@@ -650,8 +653,14 @@ Steps 2, 3 and 4 are independent of each other once Step 1 lands.
   in `coord/pick.json` carries its issue as `owner/repo#n`. A unit with no
   issue isn't dispatched, so `take_milestone` always has an issue to read.
 - A milestone's pull request references its issue in a form that doesn't
-  close it; the silence clock reads such a pull request through the
-  cross-referenced timeline items, not the closing references.
+  close it. To recheck against the earlier milestone's pull request before
+  Step 2 starts: the later per-user rule counts a claim only while a pull
+  request that closes the issue is open, so this design doesn't depend on
+  either form. The silence clock reads every open referencing pull request
+  through the cross-referenced timeline items, which covers both, and the
+  classifier reads closing references; if milestone pull requests turn out to
+  close their issues, an open one by the session's own login on an unassigned
+  issue already reads `free`, and nothing else changes.
 - `/work-on` handed a free-form task creates an issue for it first, so every
   `/work-on` run has an issue to take.
 - Earlier work assigns nothing: every assignee write in the product is this
@@ -697,9 +706,12 @@ shows. No tool name, run id, session id, fleet name, comment, label or marker
 is written. Status lines naming holders repeat what the issue shows. Command
 output prints no token or settings content.
 
-**Denial of work.** Only an assignee or a collaborator's closing pull
-request makes a unit `held`, so an outsider can't block a roadmap with a fork
-pull request, and only a collaborator's activity resets the silence clock.
+**Denial of work.** Any open pull request that closes an unassigned issue
+keeps a unit from being taken, so an outsider's fork pull request saying
+"Fixes #n" can hold a milestone or a roadmap back. That is the accepted cost
+of failing toward not working: the unit is shown as `contested` with the
+author's login for a person to resolve (close the pull request, or assign the
+issue), and the session never takes it or comments on it.
 The issue repository is checked against the repositories the roadmap already
 names, so a roadmap edit can't point a take at an unrelated repository.
 Truncated lists and missing fields read as unreadable, never as `free`.
@@ -718,8 +730,8 @@ limitation the PRD states and the later per-user rule addresses.
 
 **Residual risk.** An assignee is a convention: a person or tool that ignores
 it can still start a held unit, and anyone with triage permission can unassign
-the session. A collaborator's open closing pull request blocks a unit until a
-person acts, with no timeout, by design. Bot and app logins (ending in
+the session. An open closing pull request, from anyone, holds a unit back
+until a person acts, with no timeout, by design. Bot and app logins (ending in
 `[bot]`) match `RE_LOGIN`; if one doesn't, the read fails closed and the
 feature is unavailable rather than wrong.
 
