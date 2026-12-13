@@ -388,6 +388,8 @@ Once nothing old-shape is open, those readers have nothing left to fire on. Remo
 
 This item lands only after the gate that follows Issue 3 is satisfied: a search finds no open pull request carrying the coordination declaration or a run marker.
 
+Gate `no-old-shape-prs` (declared above) must pass before this item starts.
+
 **Acceptance Criteria**:
 
 - [ ] Files edited: `.github/workflows/lifecycle.yml`, `crates/shirabe-validate/src/coordination.rs`, `crates/shirabe-validate/src/merge_gate.rs`, `crates/shirabe-validate/src/lib.rs`, `crates/shirabe/src/main.rs`, `skills/execute/scripts/run-id.sh` and `skills/execute/scripts/run-id_test.sh`, the path filters in `.github/workflows/check-execute-scripts.yml`, `check-scope-scripts.yml` and `check-deliver-scripts.yml`, the script that calls `held-adopt.sh` at a run's entry (added in the ownership-on-the-record work), and the prose that documents the removed modes: `CLAUDE.md` (CLI Surface section), `README.md`, `references/coordination-strategy.md`, `docs/guides/coordinated-multi-repo.md`, `skills/execute/SKILL.md`, `skills/execute/evals/evals.json` and `skills/scope/evals/evals.json`. Files removed: `scripts/coordination-gate-refs.sh`, `scripts/coordination-gate-refs_test.sh`, `scripts/lib/coordination-body.sh`, `skills/execute/scripts/coordination-body_test.sh`, `skills/execute/scripts/owned-pr.sh`, `skills/execute/scripts/owned-pr_test.sh`, `skills/execute/scripts/owned-pr-callers_test.sh`, `skills/execute/scripts/held/held-adopt.sh` and its test.
@@ -404,7 +406,7 @@ This item lands only after the gate that follows Issue 3 is satisfied: a search 
 - [ ] `CLAUDE.md`'s CLI Surface section, `README.md`, `references/coordination-strategy.md` and `docs/guides/coordinated-multi-repo.md` no longer describe `--coordination-body`, `--merge-gate` or the merge-last gate as current behaviour. Where the coordination pull request is described, they say it is a plain draft held from pickup and merged last by `held-plan.sh merge-ready`.
 - [ ] Nothing this change writes to GitHub (the pull request title, body, commits and branch name) carries a tool name, run id, session id or fleet id.
 
-**Dependencies**: Gate no-old-shape-prs (which waits on Issues 3 and 4)
+**Dependencies**: Issue 3, Issue 4
 
 ## Dependency Graph
 
