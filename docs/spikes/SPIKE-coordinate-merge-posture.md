@@ -34,6 +34,32 @@ niwa's grant. A skill that calls a script which runs `gh pr merge` isn't
 obliged to predict whether Claude Code would have allowed `gh pr merge`; by
 that logic shirabe would have to vet every command every script runs.
 
+### Update: #2688 landed after this investigation
+
+The findings below describe shirabe at 5f3dbce77. #2688 merged right after
+that commit, and it changes several of them:
+
+- `posture-read.sh` now takes the session id from the koto anchor's name
+  when `CLAUDE_CODE_SESSION_ID` isn't set, so the start read and the `land`
+  gate ask niwa too, and `grant_check` is recorded.
+- For a bound session, settings that say nothing about a step leave it to
+  the grant. The `defaultMode` fallback that produced `confirm` in #2707 no
+  longer applies on that path. Only a deny or ask rule naming the step
+  narrows it.
+- At land, `bl_merge_posture` lets a fresh grant reading stand over a
+  `confirm` sealed at start (never over a sealed `deny`).
+- `need-check.sh` hands a reserved step to the record's reports-to row when
+  the lookup can't run.
+- Teardown reads the session's launch mode from its own transcript.
+
+So the refusal this spike traces should stop once #2688 ships in a release.
+The owner's decision is to keep #2688 as it is if it works in practice. The
+broader direction in the Recommendation, removing the prediction of Claude
+Code's decisions altogether, is kept for future consideration. #2688 keeps
+that prediction and extends it: the settings parse, hook-text reading, deny
+and ask rules narrowing the grant, the `defaultMode` fallback for unbound
+sessions, and now a transcript read for teardown.
+
 ## Approach
 
 One round of three parallel investigations:
@@ -208,7 +234,9 @@ missing session id in koto actions.
 
 ## Recommendation
 
-Go, as a shirabe change scoped narrower than the planned design:
+Written before #2688 landed. Items 2 and part of 1 are now covered by it
+(it passes the session id through the koto anchor rather than `pass_env`).
+The rest is kept for future consideration in #2711, not scheduled:
 
 1. Stop predicting Claude Code. Remove the settings parse, rule matching,
    hook-text reading and `defaultMode` fallback from `posture-read.sh`, the
@@ -230,7 +258,6 @@ Go, as a shirabe change scoped narrower than the planned design:
    to match. Note the narrowing in the planned design so the two don't
    diverge.
 
-The work has connected choices (the token's new shape, `reconcile`'s
-routing, close/teardown/release wording, how far the planned design is
-absorbed), so it starts at `/scope coordinate-merge-posture`, run through
-`/deliver`.
+The owner's decision is to keep #2688 as it is while it works in practice.
+If the remaining direction is taken up, it starts from #2711 at
+`/scope coordinate-merge-posture`.
