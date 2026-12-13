@@ -596,7 +596,35 @@ issue is open, refines `own_of` behind a setting; with the setting off,
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Data read from GitHub.** Logins, issue states, timestamps and pull-request
+fields come from GitHub and can be set by anyone who can open a pull request
+or edit an issue. The classifier reads them as data only: logins are checked
+against `RE_LOGIN` before they reach an output line or a directive, other
+strings pass through the existing scrubber, and no field is evaluated or
+interpolated into a shell command except the login, the repository and the
+issue number, each matched against a fixed pattern first. A pull-request title
+or issue body is never read.
+
+**Permission scope.** The only write is `gh issue edit --add-assignee` or
+`--remove-assignee` with the session's own login, which needs the triage or
+write permission the session's token already holds to push branches. No new
+scope, token or identity is introduced. The session never adds or removes
+another account: `verify-take` reacting to a crowded issue removes only its
+own login, and a release does the same, so a bug in this feature can't
+unassign a teammate.
+
+**Supply chain.** No new dependency: `gh`, `jq` and bash, already declared.
+
+**Data exposure.** The write puts the session's login on a public issue,
+which is the purpose of the feature and what any GitHub user's self-assignment
+shows. No tool name, run id, session id, fleet name, comment, label or marker
+is written. Status lines naming holders repeat what the issue shows. Command
+output prints no token or settings content.
+
+**Residual risk.** An assignee is a convention: a person or tool that ignores
+it can still start a held unit, and anyone with triage permission can unassign
+the session. Both are stated limits, not defects; the read-back makes a
+silent drop visible rather than trusted.
 
 ## Consequences
 
