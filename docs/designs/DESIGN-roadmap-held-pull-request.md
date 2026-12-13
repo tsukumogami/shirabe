@@ -305,8 +305,9 @@ reads the setting first. Subcommands:
   `held=taken pr=<url>`.
 - `check`: reads the held pull request and the setting. When the run has
   recorded no dispatch yet, it repeats the race read first (the second race
-  read). When the held branch carries the Done commit (the pull request
-  ready, or a draft left by an interrupted return) and the roadmap at the
+  read). When the held branch carries the Done move (the roadmap file at
+  the held branch's head reads Done, which a completed revert undoes; the
+  pull request ready, or a draft left by an interrupted return) and the roadmap at the
   default branch's head no longer has every milestone closed, or a required
   check failed on the Done commit, it returns the pull request to draft first and
   then writes the revert commit, and prints `held=back-to-draft`; a failure
@@ -333,7 +334,8 @@ reads the setting first. Subcommands:
 - `close-out [--merge-grant]`: refuses while any milestone at the default
   branch's head doesn't close, an edit is pending, or the last refresh
   didn't land (it runs one and needs it to succeed). Then it writes the Done
-  move, skipping the write when the held branch already carries it, checks the diff is exactly that move, marks the pull request ready,
+  move, skipping the write when the roadmap file at the held branch's head
+  already reads Done, checks the diff is exactly that move, marks the pull request ready,
   and with the grant re-checks the milestones and the diff and calls the
   per-unit merge-last step pinned to the head it checked; the roadmap has no
   other pull requests in that step's merge-after set, so the milestone check
