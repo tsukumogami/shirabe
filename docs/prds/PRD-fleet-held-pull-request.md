@@ -163,18 +163,22 @@ without finishing.
   issue or that pull request.
 - **R6.** An issue with no closing pull request is free when it is unassigned or
   assigned to the fleet's own login, except that an unassigned milestone reads
-  through its roadmap as R21 says. An issue assigned to a different account
+  through its roadmap as R24 says. An issue assigned to a different account
   is never taken, whatever its pull requests show.
 - **R7.** When a closing pull request authored by the fleet's own login isn't in
   the fleet's record, the fleet reports it as a pull request it can't tell is
   its own, naming its repository and number, and treats the issue as R5 says.
-- **R21.** Holding a roadmap holds every milestone in it that has no claim of
+- **R24.** Holding a roadmap holds every milestone in it that has no claim of
   its own. A milestone issue with no assignee and no open closing pull request
-  takes the claim of its roadmap's issue: when an open pull request closing the
-  roadmap's issue is in this fleet's record, the milestone reads as held by this
-  fleet; when the roadmap's issue has an open closing pull request that isn't in
-  this fleet's record, the milestone reads as held by someone else, as R5 says;
-  when the roadmap's issue has none, the milestone reads as R6 says. A milestone
+  that holds (a fork's or another owner's holds nothing, as at issue level)
+  takes the claim of its roadmap's issue, read with the same exclusions: when an
+  open pull request closing the roadmap's issue is in this fleet's record, the
+  milestone reads as held by this fleet; otherwise, when the roadmap's issue has
+  an open closing pull request that holds and isn't in this fleet's record, the
+  milestone reads as held by someone else, as R5 says; when it has none, the
+  milestone reads as R6 says. A roadmap issue under a different owner than the
+  milestone's, or a milestone with no roadmap link, reads by its own issue
+  alone. A milestone
   with an assignee or its own open closing pull request, such as one delegated
   to a worker, reads by its own issue alone. This is a reading rule only: it
   writes nothing to GitHub, and the roadmap's held pull request itself is the

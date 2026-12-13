@@ -317,12 +317,17 @@ closing pull request and no assignee or only the fleet's login.
 
 A milestone with no claim of its own inherits its roadmap's. The caller passes
 the milestone's roadmap issue as `--roadmap owner/repo#R`, read from the link
-the issue work (roadmap-milestone-issues) keeps between them. When the
-milestone issue has no assignee and no open closing pull request, the same
-query reads the roadmap issue's open closing pull requests and classes them
-the same way: one in this fleet's record makes the milestone `holder=mine`,
-one that isn't makes it `holder=other`, and none leaves it `free`. Each
-inherited line is printed as `pr=<owner/repo#n> class=<class> via=roadmap`.
+the issue work (roadmap-milestone-issues) keeps between them; a caller with
+no link omits the flag, and the output is then unchanged. A `--roadmap` under
+a different owner than the milestone's is ignored. When the milestone issue
+has no assignee and no open closing pull request of class `mine`, `other` or
+`cant-tell`, the same query reads the roadmap issue's open closing pull
+requests and classes them the same way, fork and foreign-owner ones holding
+nothing: any of class `mine` makes the milestone `holder=mine`, as at issue
+level; otherwise any of class `other` or `cant-tell` makes it `holder=other`;
+none leaves it `free`. Each inherited line keeps the issue-level shape with a
+suffix, `pr=<owner/repo#n> class=<class> silent=<yes|no> via=roadmap`, and a
+silent inherited claim is reported like any other, never taken.
 A milestone with an assignee or its own open closing pull request, such as one
 delegated to a worker, is read by its own issue and the roadmap isn't
 consulted. This is a read only: nothing is written to GitHub, and opening the
