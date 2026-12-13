@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   With the one-login setting on, a unit counts as held only while an open
   pull request closes its issue. A manager driving a roadmap opens no such
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -138,12 +138,3 @@ a roadmap.
 - Release, deployment, merge ordering across roadmaps, and freezes.
 - Any GitHub App, per-fleet identity, label scheme, bot comment or marker
   used as a protocol, and any tracker or web surface.
-
-## Open Questions
-
-- What the held pull request contains before the roadmap is finished, given
-  GitHub needs a commit to open one.
-- How it is kept mergeable while verdict edits land on the default branch
-  for weeks.
-- What the next manager inherits from the one before, both after a clean
-  hand-back and after a successor takes over inside the same fleet.
