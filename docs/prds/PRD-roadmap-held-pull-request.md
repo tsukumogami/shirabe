@@ -83,54 +83,81 @@ finishing, on the default branch and on its issue.
 - As the contributor handing a roadmap back, I want its pull request closed
   and the roadmap's issue unassigned, so that another manager can take the
   roadmap from where the default branch and the issues say it stands.
+- As the person who reviews roadmap edits, I want the roadmap's move to Done
+  to reach me as the held pull request turning ready, with nothing else in
+  its diff, so that I approve the roadmap's end the way I approve any other
+  roadmap edit.
 - As the contributor whose manager restarted without its record, I want it to
-  leave a pull request it can't prove is its own alone and tell me, so that
+  leave alone a pull request it can't tell is its own and tell me, so that
   it never takes over work another fleet may hold.
 
 ## Requirements
+
+Terms used below. The **fleet's record** is the per-fleet record of pull
+requests the per-unit held pull request work defines; it is **unreadable**
+when it is absent or fails to parse. A **closing pull request** of an issue
+is an open pull request, draft or ready, that targets its repository's
+default branch and that GitHub links to the issue as closing it. A **pending
+roadmap edit** is a roadmap edit pull request the manager opened that hasn't
+merged and been confirmed, which the coordinator shows today as a pending
+Side effects row. A **verdict owed** is a milestone whose work landed and
+whose checked verdict hasn't yet merged to the default branch. **Mergeable**
+means GitHub reports no conflicts with the default branch and no failing
+required check. A **way-forward line** is a `next=` line naming a command to
+run or the person's action that unblocks the step.
 
 ### Functional
 
 **R1. The setting gates everything here.** Every behaviour in this document
 applies only while the one-login setting is on for the contributor's login in
-the workspace. With it off, a manager takes, holds and releases a roadmap by
-assignment alone, exactly as before this work, and opens no held pull
-request.
+the workspace. With it off, a manager takes, holds, hands back and closes a
+roadmap by assignment alone, exactly as before this work, and opens no held
+pull request. The setting is read at each take, refresh, close-out and
+hand-back; a manager that finds it changed mid-roadmap stops dispatching and
+reports it with a way-forward line.
 
 **R2. Taking a roadmap opens its held pull request.** When a manager takes a
 roadmap whose issue is free, it takes the issue by assignment and opens one
 draft pull request, in the roadmap's repository against its default branch,
-that closes the roadmap's issue. It records that pull request in the fleet's
-record. Both happen before the manager dispatches any milestone; if either
-fails, the manager dispatches nothing.
+that closes the roadmap's issue, and lists it in the fleet's record as held.
+All three happen before the manager dispatches any milestone; if any fails,
+the manager dispatches nothing and prints a way-forward line. Running the
+take again after a failure finishes it: an issue assigned to the login with
+no closing pull request reads as free to this fleet, and a closing pull
+request the take opened is listed in the record before the take reports
+success.
 
-**R3. A roadmap held elsewhere is declined.** When an open pull request
-closes the roadmap's issue and the fleet's record doesn't list it, the
-manager declines the roadmap, prints the pull request's URL, and drives
-nothing: it assigns nothing, opens nothing, and dispatches nothing.
+**R3. A roadmap held elsewhere is declined.** When a closing pull request of
+the roadmap's issue isn't listed as held in the fleet's record, the manager
+declines the roadmap, prints the pull request's URL, and drives nothing: it
+assigns nothing, opens nothing, and dispatches nothing. A closed, unmerged
+pull request doesn't hold the roadmap.
 
 **R4. A roadmap held by this fleet is resumed.** When the fleet's record
-lists an open pull request that closes the roadmap's issue, a manager of that
-fleet keeps holding it and opens no second one. A successor that takes over
-the run inside the same fleet inherits the held pull request this way.
+lists a closing pull request of the roadmap's issue as held, a manager of
+that fleet keeps holding it and opens no second one. A successor that takes
+over the run inside the same fleet inherits the held pull request this way.
 
-**R5. Two managers that take a roadmap at once settle it.** When a manager
-finds, right after opening its held pull request, another open pull request
-that closes the same issue and isn't in its record, the one whose pull
-request has the higher number closes it, marks it withdrawn in its record,
-and declines as in R3, naming the pull request it yielded to.
+**R5. Two managers that take a roadmap at once settle it.** The manager
+reads the issue's closing pull requests again right after opening its own
+and once more before its first dispatch. If either read shows another
+closing pull request with a lower number that isn't in its record, it closes
+its own, marks it withdrawn in the record, and declines as in R3, naming the
+pull request it yielded to. The lower number keeps the roadmap.
 
-**R6. A lost record leaves earlier pull requests alone.** A manager whose
-fleet's record is gone or unreadable treats every open pull request closing
-the roadmap's issue as not its own (R3), and says it can't tell whether the
-pull request was its own.
+**R6. A lost record leaves earlier pull requests alone.** R6 is R16 applied
+to the record: a manager whose fleet's record is unreadable treats every
+closing pull request of the roadmap's issue as not its own (R3), and says it
+can't tell whether the pull request was its own.
 
-**R7. The held pull request carries nothing of the toolkit's.** Its title,
-body, branch name and commit messages read as a person would write them and
-name no tool, fleet, run or session. It takes the per-unit held pull request's
-early content: a title from the roadmap issue's title, a body saying it
-closes that issue, and a branch whose only commit beyond the default branch
-changes no file. Until R10 it changes no file.
+**R7. The held pull request carries nothing of the toolkit's.** It takes the
+per-unit held pull request's early content: a title from the roadmap issue's
+title, a body saying it closes that issue and nothing else, and a branch
+opened from one commit that changes no file. Its title, body, branch name
+and commit messages contain none of the content the per-unit work forbids:
+no HTML comment, none of the words shirabe, koto or niwa, no run, session or
+fleet identifier, and no `key=value` line. Until R10 its diff against the
+default branch is empty.
 
 **R8. Progress lands while the roadmap is held.** A milestone's status on the
 default branch changes only through a checked verdict's roadmap edit (or a
@@ -139,121 +166,166 @@ and merging as their own pull requests while the held pull request is open.
 The held pull request never carries a milestone's status, Delivered line,
 Progress row or any other milestone edit.
 
-**R9. The held pull request stays mergeable.** After each roadmap edit the
-manager confirms on the default branch, and before R10, the manager brings
-the held pull request's branch up to date with the default branch without
-force-pushing. Through the whole roadmap the held pull request has no
-conflicts with the default branch.
+**R9. The held pull request stays mergeable.** Each time a roadmap edit is
+confirmed on the default branch, and again just before R10's commit, the
+manager merges the default branch into the held pull request's branch, never
+by rebasing or force-pushing. With an empty diff the update can't conflict.
+When an update fails, the manager prints the reason and a way-forward line,
+keeps driving the roadmap, and doesn't run R10 until an update succeeds.
 
 **R10. It merges last.** Only when every milestone on the roadmap at the
 default branch's head closes (Done or Dropped on a roadmap/v2 or v3, Verified
-or Dropped on a roadmap/v4) and no roadmap edit is pending does the manager
-commit the roadmap's own move to Done onto the held pull request's branch and
-mark the pull request ready. It then merges through the same merge-last step
-the capstone pull request takes, when the run holds merge authority for
-roadmap edits; otherwise the manager hands it, ready, to whoever merges
-roadmap changes and says so. Its merge closes the roadmap's issue.
+or Dropped on a roadmap/v4; a roadmap whose milestones are all Dropped
+qualifies) and no roadmap edit is pending does the manager commit the
+roadmap's own move to Done onto the held pull request's branch and mark the
+pull request ready. Its diff is then that move and nothing else. It merges
+through the same merge-last step the capstone pull request takes: merged
+only at the head it was checked at, by a merge commit or a squash, never a
+rebase. The manager merges it only when the run holds a recorded merge grant
+for roadmap edits; otherwise it leaves it ready and unmerged and prints that
+it waits for whoever merges roadmap changes. Its merge closes the roadmap's
+issue.
 
-**R11. A held pull request closed by someone else stops the manager.** When
-the manager finds its held pull request closed or merged before R10, or no
-longer closing the roadmap's issue, it stops dispatching, reports which, and
-neither reopens it nor opens another on its own.
+**R11. A held pull request closed by someone else stops the manager.** Before
+each dispatch, after each confirmed roadmap edit and at close-out, the
+manager reads its held pull request. When it finds it closed, merged before
+R10, or no longer closing the roadmap's issue, it stops dispatching, prints
+which of the three it found with a way-forward line, and neither reopens it
+nor opens another.
 
-**R12. A clean hand-back closes the pull request and unassigns the issue.**
+**R12. A ready pull request that stops qualifying goes back.** When, after
+R10 marks it ready and before it merges, a milestone stops closing (a reopen
+lands) or a required check fails on the Done commit, the manager adds a
+commit that undoes the move to Done, returns the pull request to draft, and
+keeps driving the roadmap; R10 runs again once its condition holds.
+
+**R13. A clean hand-back closes the pull request and unassigns the issue.**
 A manager's clean hand-back of a roadmap (its run ends without closing the
-roadmap, as the assignment work defines it) closes the held pull request
-without a comment, marks it released in the fleet's record, and unassigns the
-roadmap's issue, in that order. It is taken only when no verdict is owed and
-no roadmap edit is pending, since those live only in the manager's own
-record; while either is unmet it refuses and lists each blocker with the step
-that clears it. Milestones still in flight stay with the workers that hold
-them, and the hand-back lists each one.
+roadmap) closes the held pull request without a comment, marks it released
+in the fleet's record, and removes the login from the roadmap's issue, in
+that order. It runs only when no verdict is owed and no roadmap edit is
+pending, since those live only in the manager's own record; while either is
+unmet it refuses, changes nothing, and lists each blocker with the step that
+clears it. Milestones still in flight stay with the workers that hold them,
+and the hand-back lists each one. A held pull request already marked ready
+is closed the same way, Done commit included. Running the hand-back again
+after a failure skips the steps already done and finishes the rest; a held
+pull request already closed counts as done.
 
-**R13. The next manager starts from GitHub.** After a clean hand-back, a
+**R14. The next manager starts from GitHub.** After a clean hand-back, a
 manager from any fleet that takes the roadmap starts from the roadmap on the
 default branch and from the issues and pull requests on GitHub, and needs
 nothing from the previous manager's record.
 
-**R14. One mechanism.** The roadmap's held pull request is the per-unit held
-pull request at roadmap level: the same opener, record, reading rule, race
-rule and merge-last step the capstone pull request uses, with the roadmap's
+**R15. One mechanism.** The roadmap's held pull request is the per-unit held
+pull request at roadmap level: opened, read, withdrawn, released and merged
+by the same scripts the capstone pull request uses, with the roadmap's
 milestone statuses as the condition that must hold before it merges. No
-second mechanism exists beside it.
+script this work adds calls GitHub to open, close, edit or merge a pull
+request on its own.
 
 ### Non-functional
 
-**R15. Deterministic steps with a way forward.** Reading the setting, reading
-the fleet's record, reading or setting an assignee, finding or opening a pull
-request, refreshing it, and closing or merging it each run as a script whose
-happy path needs no agent judgement. Every refusal and every tool failure
-prints one line naming the reason and a next step the calling agent can take,
-and leaves GitHub and the record as they were or in a state the same script
-can resume from.
-
 **R16. Fail toward not working.** When a script can't tell whether a pull
-request or an assignment is the fleet's own, it treats it as not its own,
-leaves it alone, and says so.
+request or an assignment is the fleet's own (the record is unreadable, a
+GitHub read fails, or the issue is assigned to another account), it treats
+it as not its own, leaves it alone, prints a way-forward line, and makes no
+GitHub write.
 
-**R17. Plain GitHub objects only.** The work adds one pull request per held
+**R17. Deterministic steps with a way forward.** Reading the setting, reading
+the fleet's record, reading or setting an assignee, finding or opening a pull
+request, refreshing it, and closing or merging it each run as a script with
+documented exit codes that prints `key=value` lines on success. Every
+non-zero exit prints one line naming the call that failed and a way-forward
+line. A read that fails changes nothing; a write that fails leaves a state
+the same script finishes when run again.
+
+**R18. Plain GitHub objects only.** The work adds one pull request per held
 roadmap and nothing else on GitHub: no comment, label, marker, App, or
 per-fleet identity.
 
 ## Acceptance Criteria
 
-- [ ] With the setting on, a manager that takes a roadmap with a free issue
-  leaves the issue assigned to the contributor's login and one open draft
-  pull request in the roadmap's repository whose closing reference names the
-  roadmap's issue, before its first dispatch.
-- [ ] With the setting off, the same start opens no pull request and leaves
-  only the assignment.
-- [ ] A second manager on the same login, started on that roadmap from
-  another fleet, prints the held pull request's URL, exits without
-  dispatching, and leaves the issue's assignees and every pull request
-  unchanged.
-- [ ] A manager restarted in the first fleet with its record intact resumes
-  the roadmap and opens no second pull request.
-- [ ] A manager whose record is removed declines the roadmap, names the pull
-  request, and says it can't tell whether it was its own.
-- [ ] When two managers each open a held pull request for one roadmap, the
-  one with the higher number is closed by its own manager, which then
-  declines; the lower-numbered one stays open.
-- [ ] The raw title, body, branch name and commit messages of a held pull
-  request contain no tool name, fleet name, run or session id, or hidden
-  comment, and its diff against the default branch is empty until the last
-  milestone closes.
-- [ ] After two milestones' verdict edits merge, the roadmap on the default
-  branch reads both milestones finished, both milestone issues read closed,
-  and the held pull request is open, has no conflicts, and its checks pass.
-- [ ] Each confirmed roadmap edit is followed by the held pull request's
-  branch containing the default branch's head, with no force push in its
-  history.
-- [ ] While any milestone doesn't close, the close-out step refuses, names
-  the milestones that don't, and changes nothing.
-- [ ] When the last milestone closes, the held pull request's diff is the
-  roadmap's move to Done and nothing else; it is marked ready; once merged,
-  the roadmap on the default branch reads Done and the roadmap's issue is
-  closed.
-- [ ] Without merge authority for roadmap edits, the close-out leaves the
-  held pull request ready and unmerged and prints that it waits for whoever
-  merges roadmap changes.
-- [ ] A held pull request closed by hand mid-roadmap makes the manager stop
-  dispatching and report it, and no new pull request is opened.
-- [ ] A clean hand-back with no verdict owed and no roadmap edit pending
-  leaves the held pull request closed with no comment added, the roadmap's
-  issue without the contributor's login as assignee, and the pull request
-  marked released in the fleet's record; a manager in another fleet can then take the
-  roadmap under R2.
-- [ ] A hand-back with a verdict owed or a roadmap edit pending refuses,
-  lists each blocker and its clearing step, and changes nothing on GitHub.
-- [ ] A hand-back with a milestone still in flight closes and unassigns as
-  above, lists that milestone, and leaves the milestone's issue and pull
-  request unchanged.
-- [ ] Each script this work adds, given a GitHub read or write failure,
-  exits non-zero with one line naming the failed call and the next step, and
-  leaves GitHub and the record unchanged or resumable by running it again.
-- [ ] No file this work adds opens a pull request, posts a comment, or edits
-  an issue except through the per-unit held pull request's own steps and the
-  assignment steps of the earlier work.
+Each criterion runs against a test repository and a stubbed or real GitHub,
+with the setting on unless it says otherwise; "the record" is the fleet's
+record file.
+
+- [ ] Take on a roadmap whose issue has no assignee and no closing pull
+  request leaves the issue assigned to the login, exactly one draft closing
+  pull request whose base is the default branch, and that pull request listed
+  as held in the record, before the first dispatch is recorded.
+- [ ] With the setting off, the same take leaves only the assignment and
+  opens no pull request; the hand-back with the setting off only unassigns.
+- [ ] A take whose pull request open is made to fail leaves no dispatch,
+  prints a `next=` line, and run again ends with exactly one closing pull
+  request listed as held; a take made to fail after the open but before the
+  record write ends, run again, with that same pull request listed and no
+  second one.
+- [ ] Given an issue with a closing pull request not in the record (draft or
+  ready, assigned or not), take prints that pull request's URL, exits
+  non-zero, and leaves assignees, pull requests and the record unchanged.
+- [ ] Given an issue whose only other pull request is closed and unmerged,
+  take proceeds as for a free issue.
+- [ ] Given a record listing the closing pull request as held, take resumes,
+  opens no pull request and prints the existing one's URL.
+- [ ] Given an unreadable record (file removed, or file holding invalid
+  JSON) and a closing pull request by the same login, take declines, names
+  the pull request, prints that it can't tell whether it was its own, and
+  dispatches nothing.
+- [ ] Given two closing pull requests, numbers N and N+1, where the record
+  lists N+1 and not N, the take's second read closes N+1, marks it withdrawn
+  in the record, prints N's URL, and leaves N open.
+- [ ] The held pull request's title, body, branch name and commit messages
+  match none of `<!--`, `shirabe`, `koto`, `niwa`, the run's id, the
+  session's name, or `^[a-z_]+=` on any line, and `git diff` between the
+  default branch and its head is empty until close-out.
+- [ ] After two milestones' verdict edits merge, the roadmap file on the
+  default branch shows both at Done (or Verified), both milestone issues are
+  closed, and the held pull request is open with GitHub's merge state not
+  `DIRTY` and no failing required check.
+- [ ] After each confirmed roadmap edit, the default branch's head is an
+  ancestor of the held branch's head, and the pull request's timeline has no
+  force-push event.
+- [ ] An update made to fail prints the reason and a `next=` line, the
+  manager's next dispatch still runs, and close-out refuses until an update
+  succeeds.
+- [ ] Close-out with any milestone not closed, or with a pending roadmap
+  edit, refuses, names each milestone or edit, and changes nothing; with all
+  milestones Dropped it proceeds.
+- [ ] When every milestone closes, close-out leaves the held pull request
+  ready with a diff that is only the roadmap's status move to Done; once it
+  merges, the roadmap on the default branch reads Done and the roadmap's
+  issue is closed.
+- [ ] Without a recorded merge grant, close-out leaves the pull request ready
+  and unmerged and prints that it waits for whoever merges roadmap changes.
+- [ ] A reopen that lands while the held pull request is ready leaves it in
+  draft with an empty diff, and the manager's next dispatch still runs.
+- [ ] A held pull request closed by hand, merged by hand, or edited so it no
+  longer closes the issue makes the next check print which of the three it
+  found, stop dispatching, and open or reopen no pull request.
+- [ ] A hand-back with no verdict owed and no pending edit leaves the held
+  pull request closed with no comment added, the pull request marked released
+  in the record, and the login removed from the roadmap issue's assignees,
+  each step observed after the one before it.
+- [ ] A hand-back with a verdict owed or a pending edit refuses, lists each
+  blocker and its clearing step, and changes nothing on GitHub or in the
+  record.
+- [ ] A hand-back with a milestone in flight lists it and leaves that
+  milestone's issue assignees and pull request unchanged.
+- [ ] A hand-back made to fail after closing the pull request and before
+  unassigning, run again, ends with the issue unassigned and no other change.
+- [ ] After a hand-back, a take from a second fleet with an empty record of
+  its own succeeds, and its first pick offers no milestone the default
+  branch's roadmap shows finished.
+- [ ] Run against a GitHub stub that records every call, the scripts this
+  work adds make no mutating call except assignment, and pull request open,
+  close, update, ready and merge made through the per-unit held pull
+  request's scripts; no comment, label or issue body edit appears.
+- [ ] Given each GitHub read (assignee, closing pull requests, pull request
+  state) made to fail, the calling script exits non-zero, prints a line
+  naming the call and a `next=` line, and makes no GitHub write.
+- [ ] Changing the setting between two dispatches makes the manager stop
+  dispatching and print a `next=` line.
 
 ## Out of Scope
 
@@ -262,7 +334,7 @@ per-fleet identity.
   settles them, and this work uses them at roadmap level.
 - Creating roadmap and milestone issues, and the take and release rules by
   assignment: earlier work settles them.
-- Behaviour with the setting off.
+- Changes to behaviour with the setting off; R1 only keeps it as it is.
 - Review or approval between fleets, a fleet taking over a claim that went
   silent, and a manager handing milestones to people.
 - Release, deployment, merge ordering across roadmaps, and freezes.
@@ -320,5 +392,8 @@ must end.
   open. Another fleet declines the roadmap until a person closes that pull
   request; this is the silent-claim case, which is reported, never taken.
 - Each refresh runs the repository's checks on the held pull request once.
+- A repository that allows only rebase merges can't merge the held pull
+  request, since its opening commit changes nothing; R10 reports that and
+  hands it to a person.
 - The roadmap's issue must be one a pull request in the roadmap's repository
   can close; the earlier work that places roadmap issues settles that.
