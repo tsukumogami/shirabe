@@ -300,16 +300,21 @@ reads the setting first. Subcommands:
   branch's head no longer has every milestone closed, or a required check
   failed on the Done commit, it writes the revert commit, returns the pull
   request to draft and prints `held=back-to-draft`; that is a success, and
-  the run keeps going. Otherwise it prints `held=ok`.
+  the run keeps going. When the second race read finds a lower-numbered
+  foreign closing pull request, it withdraws its own through the per-unit
+  withdraw and exits 3. Otherwise it prints `held=ok`. `check` is not a pure
+  read: the revert, the return to draft and the withdraw are its only
+  writes, and each is one the run would otherwise make on the next tick.
 - `refresh`: calls update-branch with the expected head and waits, bounded,
   for the head to move. Prints `refreshed=<sha>`. Each failure has its own
   way forward and none stops the roadmap's progress edits, which land on the
   default branch through their own pull requests either way: a timeout
   exits 11 (`next=` re-run refresh on the next confirm); a head that moved
-  (422) exits 6 or 8 after `check` reads why, since only someone else
-  pushes to the held branch; a merge conflict, which an empty diff can't
-  produce and so means someone else changed the branch, exits 6 with
-  `next=` naming the pull request for a person to restore; a permission
+  (422), which only someone else's push to the held branch causes, and a
+  merge conflict, which an empty diff can't produce, both exit 4 with
+  `next=` naming the pull request for a person to restore, and the
+  template runs `check` next, which reports a closed or unlinked pull
+  request as 6 or 8; a permission
   refusal (403 or 404) exits 2 with `next=` naming the access the login
   needs. No failure is retried by rebasing or force-pushing, and close-out
   refuses until a refresh lands.
@@ -324,7 +329,7 @@ reads the setting first. Subcommands:
   the grant, or when the coordinator can't merge on the roadmap's
   repository (a merge refused for permission, a repository that allows only
   rebase merges, a branch rule it can't satisfy), it exits 10
-  (`held=ready-waiting`) and leaves the pull request ready for a person,
+  (`held=ready-waiting`; a merge prints `held=merged`) and leaves the pull request ready for a person,
   naming the reason in `next=`. The roadmap issue still agrees: it stays
   open and assigned while the pull request is open, and the person's merge
   closes it; until then the roadmap file reads Done only on the held
@@ -333,8 +338,11 @@ reads the setting first. Subcommands:
 - `hand-back`: refuses while a verdict is owed or an edit is pending;
   otherwise calls the per-unit release (close without comment, mark
   released) and the assignment release, skipping any step already done, and
-  lists milestones still in flight. With the setting off it runs the
-  assignment release alone.
+  lists milestones still in flight, printing `held=released` and
+  `in_flight=<n>`. With the setting off it still closes and releases any
+  held pull request the record lists, then runs the assignment release. A
+  pull request already closed, merged or no longer closing the issue counts
+  as released, so `hand-back` never exits 3 or 6 to 9.
 
 Exit codes, shared by every subcommand: 0 success; 2 a read failed, nothing
 written, and the unit is treated as not this fleet's until a read succeeds;
@@ -352,17 +360,20 @@ each a state or gate that routes on the exits above with no catch-all:
   `reconcile_pass`, entered at roadmap scope only, sitting on the
   assignment work's take state. Its default action runs `take`; 0 goes on,
   3 goes to a new `done_declined` terminal, 2 and 5 retry with the action's
-  `next=`.
-- A gate in `dispatch_check` running `check`: 0 goes on; 6, 7, 8 and 9 go
-  to `roadmap_blocked` with the exit named; 2 holds the dispatch.
-- After `roadmap_status`'s confirm, `check` then `refresh`; 11 notes and
-  goes on.
+  `next=`, and 4 and 9 go to `roadmap_blocked`.
+- A gate in `dispatch_check` running `check`: 0 goes on; 3 goes to
+  `done_declined`; 4 and 6 to 9 go to `roadmap_blocked` with the exit
+  named; 2 and 5 hold the dispatch and retry.
+- After `roadmap_status`'s confirm, `check` with the same routes, then
+  `refresh`: 0 and 11 go on (11 with a note); 2 and 4 go to
+  `roadmap_blocked`, while the next edit still lands on the default branch.
 - `roadmap_held_close`, a new state between `roadmap_close`'s ready route
   and `roadmap_close_step`. Its default action runs `close-out` with the
   merge grant when the run holds one; 0 and 10 go to `roadmap_close_step`;
-  4 and 6-9 go to `roadmap_blocked`.
+  2, 5 and 11 retry the state; 4 and 6 to 9 go to `roadmap_blocked`.
+  `close-out` never exits 3.
 - In `teardown_handoff`, a gate running `hand-back`: 0 goes on; 4 stays in
-  the state with the blockers.
+  the state with the blockers; 2 and 5 retry.
 
 `roadmap_close`, `roadmap_close_step`, `dispatch_check` and the others keep
 every state, evidence field and exit they have; the new routes are
@@ -371,7 +382,9 @@ additions.
 **What the held pull request carries on GitHub.** Its title, body, head
 branch and commit messages come from the per-unit opener's early content,
 and this design adds no line of its own to any of them: no declaration, no
-`key=value` line, no index, no marker. Whatever the per-unit work puts in
+`key=value` line, no index, no marker. The two commits this design writes
+itself carry fixed plain messages: `Mark the roadmap done` for the Done move
+and `Return the roadmap to active` for the revert. Whatever the per-unit work puts in
 place of the coordination pull request's rendered body, and however it
 names branches, the roadmap's held pull request takes unchanged.
 
@@ -394,7 +407,16 @@ roadmap path) and GitHub. It relies on these interfaces from earlier work:
   (assignment work);
 - the setting read, the record read and write keyed by issue, the opener,
   the closing-pull-request read, the withdraw and release steps, and the
-  merge-last step (per-unit held pull request work).
+  merge-last step (per-unit held pull request work), which that work names
+  `held-setting.sh`, `held-read.sh`, `held-open.sh`, `held-withdraw.sh`,
+  `held-release.sh` and `held-own.sh`; the assignment work's take and
+  release run through `unit-claim.sh`.
+
+Opening, withdrawing, releasing and merging go only through those scripts.
+`roadmap-held.sh`'s own GitHub writes are the narrow roadmap additions: the
+update-branch call, the Done and revert contents writes, and marking the
+held pull request ready or back to draft. None of them opens, closes or
+merges a pull request.
 
 ### Data Flow
 
@@ -458,7 +480,7 @@ that can't be shown is treated as someone else's. Anyone with write access can
 push to the held branch, so close-out checks the diff against the default
 branch is exactly the Done move before it marks the pull request ready and
 again before it merges; a stale `expected_head_sha` on refresh or on the
-revert ends in exit 6, not a retry that could overwrite. The merge grant is
+revert ends in exit 4, not a retry that could overwrite. The merge grant is
 the only authority for the manager to merge.
 
 **Accepted residual risk.** Anyone who can open a pull request in the

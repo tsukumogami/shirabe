@@ -262,8 +262,10 @@ nothing from the previous manager's record.
 pull request at roadmap level: opened, read, withdrawn, released and merged
 by the same scripts the capstone pull request uses, with the roadmap's
 milestone statuses as the condition that must hold before it merges. No
-script this work adds calls GitHub to open, close, edit or merge a pull
-request on its own.
+script this work adds calls GitHub to open, close or merge a pull request
+on its own; its own writes are limited to keeping the held branch current,
+the Done and revert commits, and moving the held pull request between
+draft and ready.
 
 ### Non-functional
 

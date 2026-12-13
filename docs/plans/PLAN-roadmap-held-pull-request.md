@@ -89,7 +89,8 @@ records each call.
 - [ ] With the setting off, `take` prints `held=off`, assigns the issue,
   and the call log shows no pull request opened.
 - [ ] No title, body, branch name or commit message in the call log holds
-  a tool name, a fleet name, a run or session id, or a marker.
+  an HTML comment, any of the words shirabe, koto or niwa, the test's run
+  or session id, or a line matching `^[a-z_]+=`.
 
 **Check**: Run `bash skills/coordinate/scripts/roadmap-held_test.sh` and see
 the cases named `take opens the held pull request`, `take resumes`,
@@ -115,7 +116,7 @@ withdraws; every decline prints a way forward.
   nothing.
 - [ ] When the race read finds a lower-numbered foreign closing pull
   request after this manager opened its own, `take` withdraws its own
-  through the per-unit withdraw, removes its assignment, and exits 3.
+  through the per-unit withdraw and exits 3.
 - [ ] When the race read finds only a higher-numbered foreign closing pull
   request, `take` keeps its own and prints `held=taken`.
 - [ ] A failed GitHub read exits 2, writes nothing and prints `next=`.
@@ -135,21 +136,41 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 ### Step 3: refresh keeps the held pull request current without rebasing or forcing
 
-`refresh` calls update-branch pinned to the expected head, prints `refreshed=<sha>`, and maps a timeout, a moved head, a conflict and a permission refusal to exits 11, 6 or 8, 6 and 2, each with `next=` (script and test only).
+`refresh` calls update-branch pinned to the expected head, prints `refreshed=<sha>`, and maps a timeout to 11, a moved head or a conflict to 4 and a permission refusal to 2, each with `next=` (script and test only).
 
 ### Step 4: close-out writes Done on the held pull request and merges it last, or leaves it ready for a person
 
-`close-out` refuses until every milestone is closed and a refresh landed, writes the Done move pinned to the blob sha, checks the diff is only that move, marks it ready, and merges with the grant or exits 10 naming why (script and test only).
+`close-out` refuses until every milestone is closed and a refresh landed, writes the Done move as `Mark the roadmap done` pinned to the blob sha, checks the diff is only that move, marks it ready, and merges with the grant or exits 10 naming why (script and test only).
 
 ### Step 5: check returns a ready held pull request to draft when a milestone reopens
 
-`check` writes the revert commit and returns the pull request to draft when the roadmap at the default branch's head no longer has every milestone closed or a required check failed on the Done commit, and reports a closed, merged-early or unlinked pull request or a changed setting with exits 6, 7, 8 and 9 and a `next=` each (script and test only).
+`check` writes the revert commit (`Return the roadmap to active`) and returns the pull request to draft when the roadmap at the default branch's head no longer has every milestone closed or a required check failed on the Done commit, and reports a closed, merged-early or unlinked pull request or a changed setting with exits 6, 7, 8 and 9 and a `next=` each (script and test only).
 
 ### Step 6: the coordinate run takes, checks, refreshes, closes out and hands back the roadmap at the right states
 
 The template gains the take state and declined terminal, the dispatch check gate, check and refresh after each confirmed edit, the held close state and the hand-back gate, with an engine test, and the three references describe the held pull request.
 
 ## Implementation Sequence
+
+Step 1 can't start until the per-unit held pull request work
+(`held-setting.sh`, `held-read.sh`, `held-open.sh`, `held-withdraw.sh`,
+`held-release.sh`, `held-own.sh`) and the assignment work (`unit-claim.sh`
+and its take and hand-back states in `coordinate.md`) have landed on the
+default branch; this plan calls them unchanged, and the gh stub in step 1
+mimics the GitHub calls they make.
+
+| Step | Files | Depends on | Sits on |
+|------|-------|------------|---------|
+| 1 | `skills/coordinate/scripts/roadmap-held.sh`, `skills/coordinate/scripts/roadmap-held_test.sh` | none in this plan | per-unit opener, record, setting reader; `unit-claim.sh` |
+| 2 | same two files | Step 1 | per-unit withdraw and closing-pull-request read |
+| 3 | same two files | Step 2 | GitHub's update-branch API only |
+| 4 | same two files | Step 3 | per-unit merge-last step |
+| 5 | same two files | Step 4 | nothing new |
+| 6 | `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh` (new), the template's registries where the new states need entries (`directive-ceiling.tsv`, `entry-ceiling.tsv`, the template fingerprint, `coordinate-template-structure_engine_test.sh`, `skill-states_test.sh`), and the three references | Steps 2 to 5 | the assignment work's take and hand-back states |
+
+Steps 3 to 6 stay one-line outlines here on purpose: this plan details only
+its first two steps, and each later step is detailed, with its criteria and
+check, after the step before it is done.
 
 The steps run in order in one pull request. Steps 3, 4 and 5 touch only the
 script and its test, so their work can overlap once step 2 lands, but each
