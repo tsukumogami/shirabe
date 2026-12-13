@@ -201,6 +201,8 @@ authed "Authority: dispatcher:$DID" "verified with follow-ups" held held fits "n
 eq "Authority: dispatcher:<dispatch id> passes" 0 $?
 eq "  ... printed as authority" "dispatcher:$DID" "$(jq -r .authority "$T/out")"
 # arefuse <label> <stderr phrase> <authority line> [entry args...]
+# With the Authority line every line below Checked by is one further down, so
+# the line numbers these cases expect are the ones above plus one.
 arefuse() {
     local l=$1 p=$2 a=$3; shift 3
     authed "$a" "$@" > "$T/e.txt"; check > /dev/null; local rc=$?

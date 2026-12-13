@@ -72,15 +72,18 @@
 # fits, no follow-up and no change; verified with follow-ups the same with at
 # least one follow-up; changes needed a clause not held or `does not fit`,
 # and a change named. A Checked by containing --worker's topic, in any letter
-# case, is refused: the session that did the work never checks it. The
-# Authority line, when the entry has one, names the basis the verdict was
+# case, is refused: the session that did the work never checks it. A refusal
+# names the line (`line 3: ...`) on stderr.
+#
+# The Authority line, when the entry has one, names the basis the verdict was
 # given on: `owner`, the person the workspace runs for, or
 # `dispatcher:<dispatch id>`, a coordinator acting as the dispatcher of the
-# work, naming that dispatch (a lowercase UUID). It may be left out, and an
-# entry without it reads as stating none; any other value is refused, and so
-# is the line anywhere but right after Checked by. With it, every later line
-# is one further down. A refusal
-# names the line (`line 3: ...`) on stderr. On success it prints the entry as
+# work, naming that dispatch (a lowercase UUID, niwa's dispatch id). It may be
+# left out, and an entry without it reads as stating none; any other value is
+# refused, and so is the line anywhere but right after Checked by. With it,
+# every later line is one further down.
+#
+# On success it prints the entry as
 # JSON: {tag, verdict, checked_by, authority (null when the entry states
 # none), checked_on, source: {path, commit},
 # work_checked, clauses: [{n, held, why}], strategy_fit, follow_ups,
@@ -410,8 +413,9 @@ if [ -n "$WORKER" ]; then
     case "$LBY" in *"$LW"*) fail "line 2: Checked by names $WORKER, the worker that holds $TAG; the session that did the work never checks it" ;; esac
 fi
 # The optional Authority line: the basis the verdict was given on, `owner`
-# or `dispatcher:<dispatch id>`. When it is there every later line moves
-# down one (O).
+# or `dispatcher:<dispatch id>`. It can only be line 3, so its own refusal
+# names line 3; when it is there every later line moves down one, and O, the
+# offset, is added to each later line number below.
 O=0 AUTH=
 L3=$(line 3)
 if [[ $L3 == Authority:* ]]; then
