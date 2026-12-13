@@ -698,7 +698,10 @@ def main(argv):
                              % (", ".join(label(n) for n in unknown), target))
             return 2
 
-    resolve_shirabe()
+    if any(isinstance(c, dict) and c.get("grader") == "script"
+           and (scenario is None or c.get("name") in scenario)
+           for _skill, evals in loaded for c in evals):
+        resolve_shirabe()
     summary = {"schema": SCHEMA, "skills": {}}
     passed = run = 0
     for skill, evals in loaded:

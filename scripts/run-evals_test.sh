@@ -619,9 +619,19 @@ printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/caller-shirabe"
 chmod +x "$T/caller-shirabe"
 run_src SHIRABE_BIN="$T/caller-shirabe"
 if [ "$RC" -eq 0 ] && has "/caller-shirabe (SHIRABE_BIN)" && [ ! -s "$CARGO_RECORD" ]; then
-  pass "shirabe: the caller's SHIRABE_BIN is used as given"
+  pass "shirabe: the caller's SHIRABE_BIN is used, not the tree's build"
 else
   fail "shirabe, caller SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+# A relative SHIRABE_BIN names a file from the caller's directory ($T), not
+# from the repository root the cases run in, so it is made absolute first.
+run_src SHIRABE_BIN=caller-shirabe
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "/caller-shirabe (SHIRABE_BIN)" \
+  && ! has "shirabe for the cases: caller-shirabe"; then
+  pass "shirabe: a relative SHIRABE_BIN is made absolute from the caller's directory and reaches the case"
+else
+  fail "shirabe, relative SHIRABE_BIN (rc=$RC): $OUT"
 fi
 
 rm -rf "$SRC/target"
