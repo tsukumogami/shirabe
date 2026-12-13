@@ -383,7 +383,9 @@ crit "D8. state-holding.sh as X_ID exits 10 with D1's message, and handover-clas
 # gates (shirabe#2622), so coordinate.md now has a pass_env; what D9 guards
 # is that no gate or action receives the caller's id, so a write one makes
 # still carries none.
-grep -E '^pass_env:' "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" | grep -q 'CLAUDE_CODE_SESSION_ID' \
+# The pass_env key with its list, inline or as the `- NAME` lines under it.
+awk '/^pass_env:/ { p = 1; print; next } p && /^[[:space:]]+-/ { print; next } { p = 0 }' \
+    "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" | grep -q 'CLAUDE_CODE_SESSION_ID' \
     && needf "D9: coordinate.md's pass_env names CLAUDE_CODE_SESSION_ID"
 PRINTED=$(bash "$REPO_ROOT/scripts/check-template-compat.sh" --template "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" --print 2>/dev/null)
 FP=$(printf '%s' "$PRINTED" | jq -r '.fingerprint // empty')
