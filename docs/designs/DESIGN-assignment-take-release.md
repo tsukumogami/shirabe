@@ -853,3 +853,14 @@ feature is unavailable rather than wrong.
   each gets an engine test.
 - Naming a unit silent writes nothing, so the cost of a false silent is a
   status line.
+
+### Left open
+
+- A manager's own worker that holds a milestone and reports nothing. The
+  silence rule covers units held by other accounts; a milestone assigned to
+  the manager's own login reads `own`, is never named silent, and this
+  design adds nothing that tells the manager its live worker has gone quiet
+  (for example, one waiting on a helper that never reports). What the
+  manager sees then is whatever its existing holding and reconcile show.
+  Taking over a silent claim stays out of scope, and no mechanism is added
+  here.

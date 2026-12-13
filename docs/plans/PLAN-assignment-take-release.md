@@ -133,8 +133,10 @@ release states, `done_declined` and the rewritten before-dispatch bullet
 roadmap-milestone-issues work's change to `pick-facts.sh` (each unit's issue
 reference) and to the coordinate template; Steps 1 and 2 sit on its change
 that has `/work-on` create an issue for a free-form task, which is then
-declined or taken like any other issue. The build pull request records its
-review rounds with `review-round.sh record`.
+declined or taken like any other issue. The plan is
+single-pr: its steps land in the same pull request as the PRD, design and
+plan, which don't merge ahead of the build, and that pull request records
+its review rounds with `review-round.sh record`.
 
 The outline steps are detailed by the plan's owner when their turn comes;
 this is what each must cover when it is. Step 3 covers the PRD's reading
