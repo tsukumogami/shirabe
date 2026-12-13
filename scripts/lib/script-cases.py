@@ -53,13 +53,12 @@ The words are executed directly, never through a shell, from the
 repository root, with this closed environment and nothing else from the
 caller: PATH, LANG, TMPDIR (a fresh directory), HOME (a fresh directory) and
 KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN, the shirabe the
-cases run. resolve_shirabe() picks it once, before the first case: the
-caller's SHIRABE_BIN, else, in a tree that is shirabe's source, its
-target/release/shirabe, built first (cargo build --release --locked -p
-shirabe) when it is missing or older than its sources. The runner names it on
-stderr. A SHIRABE_BIN that isn't an executable file, or a source tree whose
-build can't be had, stops the runner with exit 2 before any case runs. A tree
-that isn't shirabe's source gets no SHIRABE_BIN. Each case runs in its own process
+cases run, which resolve_shirabe() picks before any case runs (its docstring
+has the order). A SHIRABE_BIN that isn't an executable file, or shirabe's
+source tree with no build it can make, stops the runner with exit 2. A tree
+that isn't shirabe's source gets no SHIRABE_BIN.
+
+Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
 seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
 the runner kills the running case's group the same way before the runner
@@ -255,9 +254,10 @@ def case_timeout(case):
 SHIRABE_BUILD = ["cargo", "build", "--release", "--locked", "-p", "shirabe"]
 BUILD_LINES = 40
 
-# The shirabe the cases run, resolved once before the first case: a path, or
-# None in a tree that isn't shirabe's source, where a case finds shirabe on
-# PATH.
+# The shirabe the cases run, memoised by resolve_shirabe(): empty until it
+# runs, then one item, the path, or None for a tree that isn't shirabe's
+# source, where a case finds shirabe on PATH. [None] is truthy, so a resolved
+# None is not resolved again.
 SHIRABE = []
 
 
@@ -291,8 +291,10 @@ def resolve_shirabe():
     checkout with no build ran the installed release and judged code the
     tree no longer ships (shirabe#2709), so the runner resolves it here, in
     scripts/check-skill.sh's order:
-      1. SHIRABE_BIN, when set; one that isn't an executable file is refused
-         rather than dropped, since dropping it would test another shirabe;
+      1. SHIRABE_BIN, when set and non-empty, made absolute (the cases run
+         from the repository root); one that isn't an executable file is
+         refused rather than dropped, since dropping it would test another
+         shirabe. An empty SHIRABE_BIN counts as unset;
       2. in a tree that is shirabe's source (crates/shirabe/Cargo.toml), its
          target/release/shirabe when nothing under crates/ and no Cargo.toml
          or Cargo.lock is newer than it;
@@ -311,6 +313,7 @@ def resolve_shirabe():
     binary = os.path.join(ROOT, "target", "release", "shirabe")
     sources = [os.path.join(ROOT, p) for p in ("crates", "Cargo.toml", "Cargo.lock")]
     if given:
+        given = os.path.abspath(given)
         if not (os.path.isfile(given) and os.access(given, os.X_OK)):
             raise ShirabeUnavailable("SHIRABE_BIN is set to %s, which is not an executable file"
                                      % label(given))
@@ -337,8 +340,8 @@ def resolve_shirabe():
                 for line in tail_lines(strip_controls(text), BUILD_LINES):
                     sys.stderr.write("    %s\n" % line)
                 raise ShirabeUnavailable(
-                    "the build of shirabe from this tree failed; the cases would run "
-                    "another shirabe")
+                    "the build of shirabe from this tree failed or left no "
+                    "target/release/shirabe; the cases would run another shirabe")
             chosen, source = binary, "a build of the tree"
     if chosen is not None:
         sys.stderr.write("script-cases: shirabe for the cases: %s (%s)\n" % (chosen, source))
@@ -544,6 +547,8 @@ def run_for(skill, listing):
         except UsageError as exc:
             sys.stderr.write("script-cases: %s\n" % exc.args[0])
             return 2
+    if selected:
+        resolve_shirabe()
     passed = run = 0
     for name, cases in selected:
         print("== %s" % name)
@@ -693,6 +698,7 @@ def main(argv):
                              % (", ".join(label(n) for n in unknown), target))
             return 2
 
+    resolve_shirabe()
     summary = {"schema": SCHEMA, "skills": {}}
     passed = run = 0
     for skill, evals in loaded:

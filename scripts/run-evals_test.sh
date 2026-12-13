@@ -618,7 +618,7 @@ fi
 printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/caller-shirabe"
 chmod +x "$T/caller-shirabe"
 run_src SHIRABE_BIN="$T/caller-shirabe"
-if [ "$RC" -eq 0 ] && has "shirabe for the cases: $T/caller-shirabe (SHIRABE_BIN)" && [ ! -s "$CARGO_RECORD" ]; then
+if [ "$RC" -eq 0 ] && has "/caller-shirabe (SHIRABE_BIN)" && [ ! -s "$CARGO_RECORD" ]; then
   pass "shirabe: the caller's SHIRABE_BIN is used as given"
 else
   fail "shirabe, caller SHIRABE_BIN (rc=$RC): $OUT"
@@ -639,6 +639,7 @@ mkdir -p "$NOCARGO"
 ln -s "$(command -v python3)" "$NOCARGO/python3"
 ln -s "$(command -v git)" "$NOCARGO/git"
 ln -s "$SB/shirabe" "$NOCARGO/shirabe"
+rm -rf "$SRC/target"
 run_src PATH="$NOCARGO"
 if [ "$RC" -eq 2 ] && has "refused: this tree is shirabe's source" && has "cargo is not on PATH" \
   && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
@@ -649,11 +650,21 @@ fi
 
 tree_build
 run_src SHIRABE_BIN="$T/no-such-shirabe"
-if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to $T/no-such-shirabe, which is not an executable file" \
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to " && has "/no-such-shirabe, which is not an executable file" \
   && ! has "which-shirabe"; then
   pass "shirabe: a SHIRABE_BIN that isn't an executable file is refused with exit 2, not dropped for the tree's build"
 else
   fail "shirabe, bad SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/noexec-shirabe"
+chmod -x "$T/noexec-shirabe"
+run_src SHIRABE_BIN="$T/noexec-shirabe"
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to " && has "/noexec-shirabe, which is not an executable file" \
+  && ! has "which-shirabe"; then
+  pass "shirabe: a SHIRABE_BIN naming a file without the execute bit is refused with exit 2"
+else
+  fail "shirabe, non-executable SHIRABE_BIN (rc=$RC): $OUT"
 fi
 
 # A tree that isn't shirabe's source gets no SHIRABE_BIN: its case finds
