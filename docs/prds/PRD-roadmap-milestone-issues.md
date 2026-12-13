@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A roadmap's milestones exist only as headings in a markdown file. Anyone
   who can't read that file, or can't reach the session driving it, finds
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-roadmap-milestone-issues](docs/briefs/BRIEF-roadmap-milestone-issues.md); carried in Absorbed Brief.
 
