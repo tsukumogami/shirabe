@@ -430,8 +430,8 @@ every character that isn't a letter or digit. It refuses any `@`, any
 then applies the terms: no `docs/` substring, no token ending `.md`, no whole-token,
 case-insensitive match for the roadmap repository's name (as `owner/repo`
 or bare) or for any other private repository the roadmap records, also
-matched with its own separators removed so `ops-tools` catches `opstools`
-and `ops tools`, no URL into those repositories, no `#n`, and no match for any of the roadmap's
+matched with its own separators removed so `build-kit` catches `buildkit`
+and `build kit`, no URL into those repositories, no `#n`, and no match for any of the roadmap's
 milestone tags. A public roadmap with a private target, an internal
 repository, and unreadable visibility are refused. Each refusal names the
 milestone tag, the rule that fired (`leak:path`, `leak:repo-name`,

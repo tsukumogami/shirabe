@@ -143,8 +143,8 @@ Terms used below:
 - **A term matches** text when it appears as a whole token: bounded on
   each side by the start or end of the text or by a character that is not
   a letter, digit, `-` or `_`. Matching ignores case. So the tag `M1`
-  matches `see M1.` but not `M10`, and the repository name `vision`
-  matches `the vision repo` but not `envisioned`.
+  matches `see M1.` but not `M10`, and the repository name `atlas`
+  matches `the atlas repo` but not `atlases`.
 - **A finished milestone** is one whose status is a closing status.
 
 **Issue state for each milestone status:**
@@ -413,7 +413,7 @@ Visibility:
   (a `docs/` path, a `.md` name, `owner/repo`, the bare repository name in
   another case, a URL into the repository, `#12`, the milestone's own tag,
   a sibling's tag) and passes text containing `M10` when the tag is `M1`
-  and `envisioned` when the repository is `vision`. (R6)
+  and `atlases` when the repository is `atlas`. (R6)
 - [ ] A milestone landing in an internal repository is refused with the
   way forward. (R6)
 - [ ] For a public roadmap with a milestone naming a private repository,
