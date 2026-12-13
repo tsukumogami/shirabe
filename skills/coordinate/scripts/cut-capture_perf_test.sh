@@ -27,10 +27,16 @@ PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1${2:+: $2}"; }
 
+# now_ms: milliseconds. Bash before 5.0 (macOS's 3.2) has no EPOCHREALTIME,
+# and `date +%s` counts whole seconds, which turns a 1.4 s then 2.6 s pair
+# into 1000 ms then 3000 ms; perl's Time::HiRes keeps the milliseconds there,
+# as coordinate-takeover-load_engine_test.sh does.
 now_ms() {
     if [ -n "${EPOCHREALTIME:-}" ]; then
         local u=${EPOCHREALTIME//[!0-9]/}
         echo $((10#$u / 1000))
+    elif command -v perl >/dev/null 2>&1; then
+        perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000'
     else
         echo $(($(date +%s) * 1000))
     fi
