@@ -236,9 +236,9 @@ nor opens another.
 
 **R12. A ready pull request that stops qualifying goes back.** When, after
 R10 marks it ready and before it merges, a milestone stops closing (a reopen
-lands) or a required check fails on the Done commit, the manager adds a
-commit that undoes the move to Done, returns the pull request to draft, and
-keeps driving the roadmap; R10 runs again once its condition holds.
+lands) or a required check fails on the Done commit, the manager returns
+the pull request to draft, then adds a commit that undoes the move to Done,
+and keeps driving the roadmap; R10 runs again once its condition holds.
 
 **R13. A clean hand-back closes the pull request and unassigns the issue.**
 A manager's clean hand-back of a roadmap (its run ends without closing the
