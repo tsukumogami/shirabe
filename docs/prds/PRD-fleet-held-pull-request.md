@@ -15,7 +15,8 @@ goals: |
   its own pull requests from a local record, and nothing the toolkit writes to
   GitHub names a tool, a fleet or a run. With the setting off, behavior is what
   assignment alone gives.
-upstream: docs/briefs/BRIEF-fleet-held-pull-request.md
+absorbed:
+  - docs/briefs/BRIEF-fleet-held-pull-request.md
 ---
 
 # PRD: one held pull request per unit, for several fleets on one login
@@ -23,6 +24,29 @@ upstream: docs/briefs/BRIEF-fleet-held-pull-request.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-fleet-held-pull-request](docs/briefs/BRIEF-fleet-held-pull-request.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because assignment, which is becoming the way separate
+actors say who holds a roadmap or a milestone, can't tell one person's fleets
+apart when they all act as one GitHub login, and the toolkit's own way of
+telling its pull requests apart writes tool content to GitHub and says nothing
+before a first push. This document's Problem Statement states that in full.
+
+The outcome it asked for is one setting, for one login in one workspace, after
+which no two of that person's fleets work the same unit, each held unit shows
+one plain pull request closing its issue for its whole life, and the person can
+still take or hold a unit by hand. Those are this document's Goals, and the
+journeys it walked (taking a unit, a second fleet asking for work, a person
+acting by hand, a race, a whole milestone, a plan across two repositories, a
+fleet that lost its record) are its User Stories.
+
+Its boundary kept the setting-off behavior, the earlier issue and assignment
+work, a manager's roadmap-level pull request, any GitHub identity or marker,
+review between fleets, takeover of silent claims, and release and merge
+ordering out. Those are this document's Out of Scope.
 
 ## Problem Statement
 
