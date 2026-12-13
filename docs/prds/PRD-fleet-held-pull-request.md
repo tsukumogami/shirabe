@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A contributor who runs several agent fleets under one GitHub login can't keep
   them off each other's work once ownership is read from issue assignment: an
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-fleet-held-pull-request.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
