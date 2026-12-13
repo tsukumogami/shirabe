@@ -14,7 +14,8 @@
 #   installs outside the root, or at a removed path -> ignored
 #   another plugin at another version               -> ignored
 #   no install at user scope or under the root      -> exit 1
-#   a prerelease version                            -> compared exactly
+#   a prerelease release                            -> skipped, claude never runs
+#   a projectPath that isn't absolute               -> ignored
 #   claude failing, or printing something not a list -> exit 1
 #   RELEASE_DRY_RUN=1                               -> exit 0, claude never runs
 #   only `plugin list --json` is ever run           -> no write command
@@ -146,11 +147,30 @@ mkdir -p "$T/workspace-two"
 check
 assert_eq "a sibling directory sharing the root's prefix isn't under it: exit 1" "1" "$RC"
 
-list "$(entry local 1.4.0-rc.1 "$WS/inst-a")"
+echo "== a prerelease =="
+# niwa pins the newest stable tag, so a prerelease cut leaves every install on
+# the previous stable release: the check has nothing to confirm and skips.
+list "$(entry local 1.3.2 "$WS/inst-a")"
 V=1.4.0-rc.1 check
-assert_eq "a prerelease version matches exactly: exit 0" "0" "$RC"
+assert_eq "a prerelease release with installs on the last stable: exit 0" "0" "$RC"
+assert_eq "it says why it skipped" "shirabe plugin: 1.4.0-rc.1 is a prerelease; niwa pins the newest stable tag, so there is nothing to check" "$OUT"
+assert_eq "and claude never runs" "" "$(cat "$LOG")"
+list "$(entry local 1.4.0-rc.1 "$WS/inst-a")"
 V=1.4.0 check
 assert_eq "a prerelease install isn't the release: exit 1" "1" "$RC"
+
+echo "== a projectPath that isn't absolute =="
+# Only an absolute path names an instance. `cd -` goes to OLDPWD, not to a
+# directory, and fails when OLDPWD is unset; a relative path resolves against
+# wherever the check happens to run.
+mkdir -p "$WS/-" "$WS/rel"
+list "$(entry local 1.3.2 "-")" "$(entry local 1.4.0 "$WS/inst-a")"
+RC=$(cd "$WS" && check >/dev/null 2>&1; echo "$RC")
+assert_eq "a projectPath of - is skipped, even beside a directory named -: exit 0" "0" "$RC"
+list "$(entry local 1.3.2 "rel")" "$(entry local 1.4.0 "$WS/inst-a")"
+RC=$(cd "$WS" && check >/dev/null 2>&1; echo "$RC")
+assert_eq "a relative projectPath is skipped, even run from the root: exit 0" "0" "$RC"
+rmdir "$WS/-" "$WS/rel"
 
 echo "== claude's list can't be read =="
 list "$(entry local 1.4.0 "$WS/inst-a")"

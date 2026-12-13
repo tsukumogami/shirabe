@@ -12,11 +12,18 @@
 # (a user-level declaration of the marketplace with another source, a failed
 # clone), niwa only warns and the apply still succeeds, so the release would
 # finish with sessions on the previous version. This check is what stops it.
+# niwa's side lives in its internal/cli/dispatch_plugins.go (the local-scope
+# pin and update) and internal/workspace/workspace_context.go (the newest
+# stable tag).
+#
+# niwa never pins a prerelease, so a prerelease cut leaves every install on
+# the last stable release by design: for a prerelease RELEASE_VERSION the
+# check prints why and passes without reading anything.
 #
 # It reads `claude plugin list --json`, which writes nothing, and looks at
 # every shirabe@shirabe install that a session in this workspace can load:
-# one at user scope, and one at local or project scope whose projectPath is a
-# directory under RELEASE_WORKSPACE_ROOT. A projectPath that no longer exists
+# one at user scope, and one at local or project scope whose projectPath is an
+# absolute directory under RELEASE_WORKSPACE_ROOT. A projectPath that no longer exists
 # (a removed instance) is skipped. It passes only when at least one install
 # is found and every one reports RELEASE_VERSION, and prints one line:
 #
@@ -70,7 +77,15 @@ grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' <<<"$VERSION" ||
 [ -n "$ROOT" ] || usage "RELEASE_WORKSPACE_ROOT is empty: not in a niwa workspace"
 [ -d "$ROOT" ] || usage "RELEASE_WORKSPACE_ROOT [$ROOT] isn't a directory"
 case "$DRY_RUN" in 0|1) ;; *) usage "RELEASE_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
-ROOT=$(cd "$ROOT" && pwd -P)
+ROOT=$(cd -- "$ROOT" && pwd -P)
+
+case "$VERSION" in
+    *-*)
+        printf '%s plugin: %s is a prerelease; niwa pins the newest stable tag, so there is nothing to check\n' \
+            shirabe "$VERSION"
+        exit 0
+        ;;
+esac
 
 if [ "$DRY_RUN" = 1 ]; then
     printf 'dry run: would read `%s plugin list --json` and require every %s install under %s at %s\n' \
@@ -106,8 +121,11 @@ while IFS="$US" read -r scope version project; do
     case "$scope" in
         user) where="user scope" ;;
         local|project)
-            [ -n "$project" ] && [ -d "$project" ] || continue
-            real=$(cd "$project" && pwd -P)
+            # Only an absolute path names an instance: `cd -` would go to
+            # OLDPWD and a relative path depends on where the check runs.
+            case "$project" in /*) ;; *) continue ;; esac
+            [ -d "$project" ] || continue
+            real=$(cd -- "$project" && pwd -P)
             case "$real/" in "$ROOT"/*) ;; *) continue ;; esac
             where="$scope scope in $real"
             ;;
@@ -117,7 +135,9 @@ while IFS="$US" read -r scope version project; do
     if [ "$version" != "$VERSION" ]; then
         echo "release-plugin-pin-check: $PLUGIN at ${version:-no version} ($where), not $VERSION" >&2
         lagging=$((lagging + 1))
-        [ "$scope" = user ] && user_lagging=$((user_lagging + 1))
+        if [ "$scope" = user ]; then
+            user_lagging=$((user_lagging + 1))
+        fi
     fi
 done <"$TMP/installs"
 
@@ -127,6 +147,7 @@ fi
 if [ "$lagging" -gt 0 ]; then
     # niwa apply pins and updates local-scope installs only, so it can't move
     # a user-scope one: the retry names whoever can move each kind that lagged.
+    # lagging > 0, so at least one of the two branches below sets retry.
     retry=
     if [ "$user_lagging" -lt "$lagging" ]; then
         retry="Read niwa apply's warnings, fix the cause, and run niwa apply and this check again"

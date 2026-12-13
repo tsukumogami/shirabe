@@ -24,19 +24,25 @@ old one.
 `niwa apply` also re-adds the shirabe plugin marketplace at the new tag.
 Sessions load shirabe from a marketplace pinned to a release tag, so they stay
 on reviewed, released code, and a pinned ref doesn't move on a refresh: each
-instance has to be registered at `tsukumogami/shirabe#v<version>` again and
-its install updated, which niwa does for every instance it applies. The pin
-stays on a release tag; never point the marketplace at a moving ref, which
-would pull unreleased main into every session. Claude Code can refuse the
-pin, for example when the user's settings already declare the marketplace with
-another source, and niwa then only warns. The plugin check after it reads
-`claude plugin list --json` and stops the release unless every shirabe install
-a session in this workspace can load reports the released version, naming
-each one that didn't move. It reads and writes nothing else; to retry, fix the
-cause niwa warned about and run `niwa apply` and the check again. niwa moves
-local-scope installs only, so a user-scope install that lagged is updated by
-whoever owns it. Each command runs from the repository root, which is what the
-check's relative path assumes.
+instance has to be registered at the newest stable tag again (niwa's form is
+`tsukumogami/shirabe#v<version>`) and its install updated, which niwa does at
+local scope for every instance it applies. The pin stays on a release tag;
+never point the marketplace at a moving ref, which would pull unreleased main
+into every session. The release deliberately runs no `claude plugin
+marketplace add --scope user` of its own: a user-level declaration with
+another source makes Claude Code refuse niwa's per-instance pins.
+
+Claude Code can still refuse the pin, and niwa then only warns. The plugin
+check after it reads `claude plugin list --json` and stops the release unless
+every shirabe install a session in this workspace can load reports the
+released version, naming each one that didn't move. It reads and writes
+nothing else; to retry, fix the cause niwa warned about and run `niwa apply`
+and the check again. niwa moves local-scope installs only, so a user-scope
+install that lagged is updated by whoever owns it. A prerelease is never
+pinned, so for one the check says so and passes without reading anything.
+
+Each command starts in its own shell at the repository root, which is what
+the check's relative path assumes.
 
 - `tsuku update shirabe`: update the installed shirabe to the newest release.
   An `@v<version>` install would pin the recipe source's ref, leaving a second
