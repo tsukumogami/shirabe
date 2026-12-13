@@ -13,6 +13,11 @@
 #
 #   **[#<pr>](https://github.com/<repo>/pull/<pr>)**, <why it is handed over>
 #
+#   (for a deny or confirm whose detail carries posture_lookup, the why ends
+#   "; the coordinator's grant lookup was skipped|failed, so this may not be a
+#   real reservation": land-check.sh sets it when niwa is present and the
+#   lookup didn't run)
+#
 #   - Review: <passes> of <seats> seats pass (<seat>, ...) at <reviewed
 #     head>, recorded in the worker's run session <session> | carried in
 #     the worker's report from its run session <session> (whichever the
@@ -103,6 +108,13 @@ if [ "$DV" != "$1" ]; then
 fi
 printf '%s' "$DETAIL" | jq -e '.evidence.status == "ok" and (.message | type) == "string"' >/dev/null \
     || { echo "$PROG: coord/land.json carries no evidence or message; the land check didn't reach them; $RECOVER" >&2; exit 2; }
+
+# A reservation read while the grant lookup didn't run is worded as that, not
+# as the workspace's decision alone (land-check.sh's posture_lookup).
+case "$1:$(printf '%s' "$DETAIL" | jq -r '.posture_lookup // "" | strings')" in
+    confirm:skipped|deny:skipped) WHY="$WHY; the coordinator's grant lookup was skipped, so this may not be a real reservation" ;;
+    confirm:failed|deny:failed) WHY="$WHY; the coordinator's grant lookup failed, so this may not be a real reservation" ;;
+esac
 
 printf '%s' "$DETAIL" | jq -r --arg pr "$PR" --arg repo "$REPO" --arg why "$WHY" '
     "**[#\($pr)](https://github.com/\($repo)/pull/\($pr))**, \($why)\n",

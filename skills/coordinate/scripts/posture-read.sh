@@ -27,7 +27,9 @@
 #
 # Per step: a matching deny rule gives `deny`; else a matching ask gives
 # `confirm`; else a matching allow, or defaultMode bypassPermissions with no
-# matching rule, gives `permit`; any other defaultMode gives `confirm`.
+# matching rule, gives `permit`; any other defaultMode gives `confirm`. For
+# teardown alone the session's launch mode stands in for defaultMode when it
+# can be read (see below).
 # Permission rules look like Bash(gh pr merge:*) or Bash(gh pr merge *); a
 # deny or ask rule also matches when its text names a step's command. Then
 # PreToolUse hooks whose matcher covers Bash: a hook whose command or script
@@ -44,19 +46,41 @@
 # worktree builds and git; any other niwa call is a PATH command like the
 # rest. With no root found, every step is `unread`.
 #
+# The session id is CLAUDE_CODE_SESSION_ID, else the one KOTO_ANCHOR names
+# (anchor-<id>, or anchor-<id>-s<n>): koto runs this script as an action and
+# a gate in a cleared environment, and the coordinate template passes only
+# KOTO_ANCHOR through (pass_env), since a gate's record writes must carry no
+# caller id for the driver check. grant_check.session_from records which it
+# was.
+# The anchor's name is used rather than the harness value koto's question
+# records carry because it is present from the run's first tick, in the
+# environment koto already hands the script; a question record exists only
+# once the run has raised a question, and reading one costs a koto call.
+# shirabe's question commands don't consult KOTO_ANCHOR because a stale value
+# can name a replaced anchor; that doesn't apply here, since every anchor of a
+# harness session (anchor-<id> and each -s<n> successor) names the same <id>.
+# A lookup that didn't run for any reason but niwa's absence leaves
+# grant_check.lookup `skipped` or `failed`; land-check and need-check carry
+# that to whoever is shown the step, so a person can tell a reservation from
+# a lookup that never ran. With niwa absent (grant_check.niwa `absent`) there
+# is no grant to miss.
+#
 # The coordinator's own grant. When niwa is found (on PATH, else an
-# executable $NIWA_BIN), CLAUDE_CODE_SESSION_ID is set and an instance root
-# was found, the reader asks niwa once, bounded at NIWA_LOOKUP_SECONDS (3):
+# executable $NIWA_BIN), a session id is found and an instance root was
+# found, the reader asks niwa once, bounded at NIWA_LOOKUP_SECONDS (3):
 #   niwa authority check --json --session <id> -C <instance root>
 #        --point merge-pr --point close-issue --point cut-release
 # The answer counts only when it exits 0 with schema niwa.authority.check/v1
 # and every state, authority, level, decider and author_exclusion inside
 # niwa's vocabularies; anything else is a failed lookup, the gate's own rule,
 # so this reading never trusts an answer the gate would have refused. Then:
-#   bound            merge, close and release skip the hook reading: each is
-#                    the stricter of its permission reading (rules, else an
-#                    unparseable file's unread, else defaultMode) and the
-#                    grant's answer, by the table the workspace gate uses:
+#   bound            merge, close and release skip the hook reading and read
+#                    the grant's answer, by the table the workspace gate uses,
+#                    unless a deny or ask rule names the step (the stricter of
+#                    the rule and the answer, the rule its reason) or a
+#                    settings file is unparseable (unread). Settings silent on
+#                    the step, with no rule or an allow rule and any
+#                    defaultMode, leave it to the grant:
 #                      held, decider session, author exclusion off  permit
 #                      not held                                       deny
 #                      held, decider dispatcher                       deny
@@ -69,7 +93,34 @@
 #   anything else    (not-dispatched, a failed lookup, no lookup) every step
 #                    reads as below, as it did before the grant existed.
 # The grant never lifts a deny or an ask rule: Claude Code's own permissions
-# still apply to a command the gate allows.
+# still apply to a command the gate allows. It does lift defaultMode's
+# confirm: shirabe#2622 expects that "with the grant read as bound, merge
+# reads as the grant table says", and capping a held merge-pr at the default
+# mode's confirm would make every bound coordinator without an allow rule
+# hand its own merge to a person, the failure the issue reports. This reading answers whose step it is, the coordinator's or a
+# person's, not whether Claude Code shows a prompt before running a command:
+# a step read as confirm is handed to a person and never attempted. A default
+# mode is settings saying nothing about the step, and a session acts on its
+# grant unless something narrows it by saying so; the grant's own deny (not
+# held, a person or dispatcher decides) still reads as deny. If Claude Code
+# does prompt for the command in an attended session, that prompt is its own
+# safeguard and still applies when the step runs. Without niwa nothing here
+# changes: niwa is asked only where it is found.
+#
+# The launch mode. A session launched with --permission-mode carries its mode
+# on the command line, not in a settings file. Claude Code records the mode in
+# the session's transcript (projects/*/<id>.jsonl under CLAUDE_CONFIG_DIR, else
+# under .claude in the home directory)
+# as `permission-mode` entries; the reader reads only those entries, takes the
+# latest, and uses it for teardown in place of defaultMode, so a coordinator
+# launched in bypass mode tears down the workers it dispatched itself. A rule
+# or hook naming a teardown command still reads as above. The other steps keep
+# defaultMode: who merges, closes or releases is the grant's or a person's.
+# Known limit: the transcript is under the agent's own CLAUDE_CONFIG_DIR, so a
+# session that can write it could add a permission-mode entry and widen its
+# own teardown. That is the trust a session already has over its own settings
+# files; a line embedded in tool output can't do it, since only a top-level
+# `type: permission-mode` object counts and its value must be a mode name.
 #
 # Verdict token: `readable merge:<v> close:<v> teardown:<v> release:<v>` when
 # none of merge, close and teardown is unread, else `unread ...` with the same
@@ -81,13 +132,16 @@
 # Usage:
 #   posture-read.sh --session S
 #   posture-read.sh [--session S] [--instance-root DIR] [--workspace-root DIR]
-#                   [--no-seal]                                          (tests)
+#                   [--no-seal] [--detail FILE]
+# --no-seal prints the token and writes nothing to the session (the re-read
+# at land); --detail also writes the detail JSON to FILE.
 #
 # The detail goes to context key coord/posture.json as data (roots, files
-# read, default mode, each step's verdict, the rules, hooks or grant behind it
-# and its source, `grant` for a step the grant decided and `workspace`
-# otherwise, and the lookup's answer under `grant_check`). It never carries a
-# settings file's env block.
+# read, default mode, the launch mode when read, each step's verdict, the
+# rules, hooks or grant behind it and its source, `grant` for a step the grant
+# decided and `workspace` otherwise, and the lookup's answer under
+# `grant_check`). It never carries a settings file's env block or any other
+# transcript content.
 #
 # Exit codes: 0 a verdict was printed; 2 the seal or context write failed; 64 usage.
 set -uo pipefail
@@ -95,6 +149,7 @@ set -uo pipefail
 PROG=posture-read
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= IROOT= WROOT=
+DETAIL_OUT=
 NO_SEAL=0 GIVEN=0
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -104,6 +159,7 @@ while [ $# -gt 0 ]; do
         --instance-root) [ $# -ge 2 ] || usage; IROOT=$2; GIVEN=1; shift 2 ;;
         --workspace-root) [ $# -ge 2 ] || usage; WROOT=$2; GIVEN=1; shift 2 ;;
         --no-seal) NO_SEAL=1; shift ;;
+        --detail) [ $# -ge 2 ] || usage; DETAIL_OUT=$2; shift 2 ;;
         *) usage ;;
     esac
 done
@@ -421,7 +477,7 @@ sed -e 's/\\ / /g' -e 's/\\s[+*]\{0,1\}/ /g' -e 's/\[\[:space:\]\][+*]\{0,1\}/ /
 # empty when there was no usable answer; $T/grant holds "step<TAB>verdict<TAB>why"
 # for the steps a bound answer decides.
 GRANT_STATE=
-CHECK_JSON='{"lookup": "skipped", "why": "no niwa on PATH or in NIWA_BIN"}'
+CHECK_JSON='{"lookup": "skipped", "why": "no niwa on PATH or in NIWA_BIN", "niwa": "absent"}'
 : > "$T/grant"
 find_niwa() {
     local p
@@ -431,14 +487,46 @@ find_niwa() {
 }
 NIWA=$(find_niwa)
 IROOT_P=$(canon_root "$IROOT")
+# The agent session's id: CLAUDE_CODE_SESSION_ID, else the koto anchor koto's
+# start hook opened for it (anchor-<id>, or anchor-<id>-s<n> for a successor).
+# The environment form is for a direct run from the agent's own shell. koto
+# runs this script as an action and a gate in a cleared environment, and the
+# template's pass_env deliberately leaves CLAUDE_CODE_SESSION_ID out (gate
+# writes must carry no caller id), so under koto the id arrives only as the
+# anchor, which pass_env does name. Whichever source it came from, the id must
+# match RE_SID before it reaches niwa's argv or the transcript glob; a
+# malformed one skips the lookup rather than falling through to the other
+# source. Neither source is checked against a koto anchor that exists on the
+# host: the id is the caller's word, as CLAUDE_CODE_SESSION_ID always was, and
+# niwa decides the binding from the session together with the instance root.
+# No leading dash: niwa would read a value starting with - as a flag.
+RE_SID='^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$'
+HSID='' HSID_FROM='' HSID_BAD=''
+if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+    if [[ $CLAUDE_CODE_SESSION_ID =~ $RE_SID ]]; then
+        HSID=$CLAUDE_CODE_SESSION_ID HSID_FROM=environment
+    else
+        HSID_BAD=CLAUDE_CODE_SESSION_ID
+    fi
+elif [ -n "${KOTO_ANCHOR:-}" ] && [ "${KOTO_ANCHOR#anchor-}" != "$KOTO_ANCHOR" ]; then
+    a=${KOTO_ANCHOR#anchor-}
+    [[ $a =~ ^(.+)-s[0-9]+$ ]] && a=${BASH_REMATCH[1]}
+    if [[ $a =~ $RE_SID ]]; then
+        HSID=$a HSID_FROM=koto-anchor
+    else
+        HSID_BAD=KOTO_ANCHOR
+    fi
+fi
 if [ -z "$NIWA" ]; then
     :
-elif [ -z "${CLAUDE_CODE_SESSION_ID:-}" ]; then
-    CHECK_JSON='{"lookup": "skipped", "why": "CLAUDE_CODE_SESSION_ID is not set"}'
+elif [ -n "$HSID_BAD" ]; then
+    CHECK_JSON=$(jq -nc --arg v "$HSID_BAD" '{lookup: "skipped", why: "\($v) names no well-formed session id"}')
+elif [ -z "$HSID" ]; then
+    CHECK_JSON='{"lookup": "skipped", "why": "CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}'
 elif [ -z "$IROOT_P" ]; then
     CHECK_JSON='{"lookup": "skipped", "why": "no niwa instance root found"}'
 elif ! dc_with_deadline "${NIWA_LOOKUP_SECONDS:-3}" dc_tree "$NIWA" authority check --json \
-        --session "$CLAUDE_CODE_SESSION_ID" -C "$IROOT_P" --point merge-pr --point close-issue --point cut-release \
+        --session "$HSID" -C "$IROOT_P" --point merge-pr --point close-issue --point cut-release \
         < /dev/null > "$T/check.json" 2> /dev/null; then
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check exited non-zero or ran past its bound"}'
 elif ! jq -e '
@@ -478,6 +566,25 @@ else
                   ["permit", "the grant holds \($a) at level \($d.level)"]
                end) as [$v, $why]
             | "\($s)\t\($v)\t\($why)"' "$T/check.json" > "$T/grant"
+    fi
+fi
+
+[ -z "$HSID_FROM" ] || CHECK_JSON=$(printf '%s' "$CHECK_JSON" | jq -c --arg f "$HSID_FROM" '. + {session_from: $f}')
+
+# The session's launch mode, for teardown: Claude Code records the permission
+# mode a session runs in, a --permission-mode launch included, as
+# `permission-mode` entries in the session's transcript, which the settings
+# files never carry. Only those entries are read, by key; the latest wins. No
+# id, no single transcript, or no entry leaves the settings' defaultMode.
+LAUNCH_MODE=
+CC_DIR=${CLAUDE_CONFIG_DIR:-${HOME:+$HOME/.claude}}
+if [ -n "$HSID" ] && [[ $HSID =~ $RE_SID ]] && [ -n "$CC_DIR" ]; then
+    set -- "$CC_DIR"/projects/*/"$HSID.jsonl"
+    if [ $# -eq 1 ] && [ -f "$1" ] && [ -r "$1" ]; then
+        LAUNCH_MODE=$(grep -F '"permission-mode"' "$1" 2> /dev/null \
+            | jq -rR 'fromjson? | select(type == "object" and .type == "permission-mode") | .permissionMode | strings' 2> /dev/null \
+            | tail -1)
+        [[ $LAUNCH_MODE =~ ^[A-Za-z]{1,32}$ ]] || LAUNCH_MODE=
     fi
 fi
 
@@ -529,9 +636,18 @@ $(step_patterns "$step")
 PATS
             fi
         fi
+        # A bound grant that decides the step stands where the settings are
+        # silent on it: no rule names it, or an allow rule does (the grant may
+        # still deny). Only a deny or ask rule naming the step, or a settings
+        # file the reader can't parse, narrows it, below.
+        if [ -n "$gv" ] && [ "$ALL_UNREAD" != 1 ] && { [ -z "$v" ] || [ "$v" = permit ]; }; then
+            v=$gv; why=$gwhy; src=grant
+        fi
         if [ -z "$v" ]; then
-            if [ "$MODE" = bypassPermissions ]; then v=permit; why="defaultMode bypassPermissions"
-            else v=confirm; why="no rule; defaultMode ${MODE:-default}"; fi
+            m=$MODE msrc=defaultMode
+            if [ "$step" = teardown ] && [ -n "$LAUNCH_MODE" ]; then m=$LAUNCH_MODE msrc="the session's launch mode"; fi
+            if [ "$m" = bypassPermissions ]; then v=permit; why="$msrc bypassPermissions"
+            else v=confirm; why="no rule; $msrc ${m:-default}"; fi
         fi
         # The stricter of the permission reading and the grant's answer. The
         # grant is the step's source when its answer stands (a tie included);
@@ -548,6 +664,8 @@ done
 TOKEN="$TOKEN_WORD$TOKEN"
 
 jq -n --arg t "$TOKEN" --arg i "$IROOT" --arg w "$WROOT" --arg m "$MODE" --argjson f "$FILES_JSON" --argjson s "$STEPS_JSON" \
-    --argjson g "$CHECK_JSON" \
-    '{token: $t, instance_root: $i, workspace_root: $w, default_mode: $m, files: $f, steps: $s, grant_check: $g}' > "$T/detail.json"
+    --argjson g "$CHECK_JSON" --arg l "$LAUNCH_MODE" \
+    '{token: $t, instance_root: $i, workspace_root: $w, default_mode: $m, files: $f, steps: $s, grant_check: $g}
+     + (if $l == "" then {} else {launch_mode: $l} end)' > "$T/detail.json"
+if [ -n "$DETAIL_OUT" ]; then cp "$T/detail.json" "$DETAIL_OUT" || lib_die2 "cannot write the detail to $DETAIL_OUT"; fi
 lib_emit start_posture "$TOKEN" coord/posture.json "$T/detail.json"

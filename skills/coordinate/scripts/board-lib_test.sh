@@ -131,5 +131,49 @@ eq "the merge step of a four-step token" deny "$(bl_posture_merge 'readable merg
 eq "the merge step beside an unread release" permit "$(bl_posture_merge 'unread merge:permit close:unread teardown:unread release:unread')"
 eq "the merge step with = as the separator" confirm "$(bl_posture_merge 'readable merge=confirm close=permit teardown=permit release=confirm')"
 
+# --- the merge posture at land ----------------------------------------------------------
+
+# bl_merge_posture over a stand-in posture-read.sh and a stand-in start
+# capture. The stand-in prints $T/now and, given --detail FILE, writes
+# $T/now.json there, as posture-read.sh writes its detail.
+mkdir -p "$T/pr"
+cat > "$T/pr/posture-read.sh" <<EOF
+#!/usr/bin/env bash
+while [ \$# -gt 0 ]; do
+    case "\$1" in --detail) cp "$T/now.json" "\$2"; shift 2 ;; *) shift ;; esac
+done
+cat "$T/now"
+EOF
+# merge_posture <start token> <fresh token> <fresh merge source>
+merge_posture() {
+    printf '%s\n' "$2" > "$T/now"
+    jq -nc --arg s "$3" '{steps: {merge: {source: $s}}}' > "$T/now.json"
+    (
+        HERE="$T/pr"
+        bl_capture() { printf '%s\n' "$START_TOKEN"; }
+        bl_human_holds_merge() { return 1; }
+        START_TOKEN=$1 bl_merge_posture s
+    )
+}
+eq "a confirm sealed at start doesn't pin a merge the grant now permits" permit \
+    "$(merge_posture 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x' \
+        'readable merge:permit close:permit teardown:confirm release:permit' grant)"
+eq "a merge the grant denies now is denied" deny \
+    "$(merge_posture 'readable merge:permit close:permit teardown:permit release:permit sealed:1:x' \
+        'readable merge:deny close:permit teardown:permit release:permit' grant)"
+eq "a workspace reading still takes the stricter of start and now" confirm \
+    "$(merge_posture 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x' \
+        'readable merge:permit close:permit teardown:permit release:permit' workspace)"
+eq "a deny sealed at start isn't lifted by a grant reading now" deny \
+    "$(merge_posture 'readable merge:deny close:confirm teardown:confirm release:confirm sealed:1:x' \
+        'readable merge:permit close:permit teardown:confirm release:permit' grant)"
+# With a second argument the fresh read's detail is handed back.
+eq "the fresh detail is copied to the file given" grant \
+    "$( (HERE="$T/pr"; bl_capture() { printf 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x\n'; }
+        bl_human_holds_merge() { return 1; }
+        printf 'readable merge:permit close:permit teardown:confirm release:permit\n' > "$T/now"
+        jq -nc '{steps: {merge: {source: "grant"}}}' > "$T/now.json"
+        bl_merge_posture s "$T/out.json" >/dev/null; jq -r .steps.merge.source "$T/out.json") )"
+
 printf '\nboard-lib: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
