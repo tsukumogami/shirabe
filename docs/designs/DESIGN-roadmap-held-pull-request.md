@@ -86,7 +86,12 @@ What's missing is the roadmap level. The requirements this design answers:
   roadmap's own move to Done on the held branch, marks it ready, and merges
   it through the capstone's merge-last step under a recorded merge grant,
   else leaves it ready for whoever merges roadmap changes (R10). A ready
-  pull request that stops qualifying goes back to draft (R12).
+  pull request that stops qualifying goes back to draft (R12). The held pull
+  request is never ready without the Done commit on its branch: it stays a
+  draft from the take until close-out has committed the move to Done, and
+  the revert of that commit returns it to draft. A ready held pull request
+  is therefore always a finished one, so a check that reads ready pull
+  requests as complete work never sees one that is still in flight.
 - The manager reads the held pull request before each dispatch, after each
   confirmed edit and at close-out, and stops if it was closed, merged early
   or no longer closes the issue (R11).
