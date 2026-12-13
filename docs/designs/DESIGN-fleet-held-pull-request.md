@@ -145,19 +145,507 @@ The PRD's requirements this design answers, restated where they bind:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where the setting lives and how it reaches a session
+
+Resolved inline.
+
+The setting has to apply to one user in one workspace, on every machine that
+user runs a fleet on, and to nobody else. niwa feeds an environment key from
+four layers: the team configuration (`dot-niwa`), the workspace overlay
+applied by every contributor's hosts, the contributor's personal overlay (a
+repository each of their hosts applies, with `[global]` and
+`[workspaces.<scope>]` tables), and a host-local file that applies to every
+workspace on one machine. Only the personal overlay's workspace table is both
+per user and per workspace.
+
+Key assumptions:
+
+- A key the team configuration lists in `[claude.env].promote`, whose value
+  comes from the personal overlay's `[workspaces.<scope>.env.vars]`, reaches the
+  `env` block of `.claude/settings.local.json` in every repository clone and
+  worktree of every instance, dispatched ones included. Team-promoted keys
+  already reach this worktree's settings; the personal-overlay source is the
+  path dot-niwa's own comment prescribes for optional keys.
+- dot-niwa's `tests/config-load.test.sh` and `tests/session-config.test.sh`
+  compare configuration byte for byte, so the declaration lands with their
+  expected output updated.
+
+#### Chosen: `SHIRABE_HELD_PR`, set in the personal overlay and promoted by dot-niwa
+
+The contributor adds `SHIRABE_HELD_PR = "on"` under
+`[workspaces.<scope>.env.vars]` in their personal niwa overlay. dot-niwa
+declares the key in `[env.vars.optional]` with a one-line description and adds
+it to `[claude.env].promote`, as it does for `SHIRABE_FLOOR_REQUIRE_ROOTLESS`.
+One script, `scripts/held-setting.sh`, is the only reader: unset, empty or
+`off` prints `held=off`; `on` prints `held=on`; any other value exits 2 with
+`next=set SHIRABE_HELD_PR to on or off in your personal niwa overlay under
+[workspaces.<scope>.env.vars]`. No niwa change is needed.
+
+#### Alternatives Considered
+
+- **A CLAUDE.md header.** Rejected: it applies to every contributor of the
+  repository, not to one user.
+- **The host-local niwa file.** Rejected: it applies to every workspace on the
+  machine and doesn't follow the user to their other hosts.
+- **koto's global configuration.** Rejected: per host and per user, not per
+  workspace.
+- **A new shirabe configuration file.** Rejected: a new surface that is per host
+  and has to be kept in step by hand.
+
+### Decision 2: What the record holds, where it lives, and how a session knows its fleet
+
+Resolved inline.
+
+The record has to follow a fleet across machines, outlive any run, stay off
+GitHub, and be the only thing that makes a pull request "ours" with the setting
+on. The existing `run_id` is per run, so a second run of the same fleet forgets
+what the first opened.
+
+Key assumptions:
+
+- A fleet spread over several machines runs with koto's cloud session backend.
+  Without it each machine keeps its own copy; a session on the other machine
+  then sees the first machine's pull requests as ones it can't tell are its own
+  and leaves them alone, which is the safe failure.
+- `koto context add` of one key replaces that key atomically.
+
+#### Chosen: a koto session per fleet, one key per held pull request
+
+The record is koto session `fleet-<fleet_id>`. Each held pull request is one
+key, `held/<owner>/<repo>/<number>.json`:
+
+```json
+{"repo": "owner/repo", "number": 123, "issue": "owner/repo#45",
+ "branch": "docs/topic", "state": "held", "plan": null}
+```
+
+`state` is `pending`, `held`, `withdrawn`, `released` or `merged`. A `pending`
+entry is keyed by branch instead (`pending/<owner>/<repo>/<branch>.json`) and
+is written before `gh pr create`, so a session that dies between creating the
+pull request and recording it completes its own entry from local evidence on
+the next run. A plan held across repositories adds
+`plan/<owner>/<repo>/<number>.json`, naming the held pull request and listing
+the plan's other pull requests by repository and number; it replaces the PR
+index a recovering coordinated run used to read from the body.
+
+The fleet id is 32 hex characters, minted by `scripts/fleet-id.sh mint` in the
+fleet's root session: the coordinator's own session for a coordinated fleet,
+or the workflow session (`scope-`, `deliver-`, `execute-`, `work-on`) of a
+session working on its own. The root keeps it as context key `fleet_id` and
+carries it across a replace of a finished session, as `scope-open.sh` already
+carries `review_round.json`. A coordinator hands it to every session it
+dispatches as `--fleet=<id>` on the invocation line, beside `--koto-leg`; each
+skill's entry script records it. One key per pull request means two sessions of
+a fleet never rewrite the same key.
+
+#### Alternatives Considered
+
+- **A file under the workspace's `.niwa` directory.** Rejected: per host and not
+  synced, so a fleet on two machines splits.
+- **The per-run `run_id` key.** Rejected: a later run of the same fleet forgets
+  what an earlier one opened.
+- **The coordinator's workflow session.** Rejected: a lone session has no
+  coordinator, and it would mix the fleet's record into one workflow's state.
+- **One JSON document for the whole record.** Rejected: every write becomes a
+  read-modify-write two sessions can race on.
+
+### Decision 3: Reading a holder, opening early, settling a race
+
+Resolved inline.
+
+A session needs a deterministic answer to "who holds this issue?" from GitHub's
+own links and its record, and a way to take a unit that two fleets can both
+attempt without talking. GitHub links a closing pull request to its issue only
+when the pull request targets the default branch;
+`Issue.closedByPullRequestsReferences` returns those links, cross-repository
+ones included.
+
+Key assumptions:
+
+- The issue and assignment work hands the taking session the unit's issue as
+  `owner/repo#N`, assigns it to the taker at take time, unassigns it at
+  release, and defines the silence period after which a claim counts as silent.
+- The fleet's login can push a branch to the repository the pull request opens
+  in.
+
+#### Chosen: four scripts over GitHub's closing links
+
+`held-read.sh --issue owner/repo#N` runs one GraphQL query for the issue's
+assignees and its open closing pull requests (`includeClosedPrs: false`), each
+with repository, number, base branch, the base repository's default branch,
+author login, head branch, draft state and last update. It keeps those whose
+base is their repository's default branch, classes each against the record
+(`mine` when the record lists it as held, `cant-tell` when the fleet's login
+authored it and the record doesn't list it, `other` otherwise), and prints
+`holder=mine|other|free|assigned-elsewhere` plus one
+`pr=<owner/repo#n> class=<class> silent=<yes|no>` line each. `free` needs no
+closing pull request and no assignee or only the fleet's login.
+
+`held-open.sh --issue owner/repo#N --branch <b>` creates the branch from the
+default branch tip when it doesn't exist, adds one empty commit
+(`chore: start work on #N`, the same mechanism as `start-commit.sh`) when the
+branch has nothing beyond the default branch, writes the `pending` entry,
+pushes without force, and runs
+`gh pr create --draft --base <default> --head <b> --title "<issue title>"
+--body-file <file>` with the body:
+
+```text
+Closes #N.
+
+The description is written when there is work to show.
+```
+
+`Closes owner/repo#N` replaces `Closes #N` when the issue is in another
+repository. It then writes the `held` entry, removes the `pending` one, and
+re-reads the issue. If an open closing pull request with a lower number exists,
+it runs `held-withdraw.sh`, which closes its own pull request unmerged, marks it
+`withdrawn`, and prints `yielded_to=<owner/repo#n>` with exit 4.
+
+`held-check.sh --pr owner/repo#n` is the same re-read, run before the unit's
+first work push. `held-release.sh --pr owner/repo#n` closes a held pull request
+unmerged and marks it `released`.
+
+#### Alternatives Considered
+
+- **Opening after the first work commit.** Rejected: it leaves the window in
+  which a second fleet takes the same unit.
+- **A label or a claim comment.** Rejected: a protocol on GitHub, which the
+  setting exists to avoid.
+- **Earlier creation time wins.** Rejected: timestamps and API lag can tie or
+  invert; pull request numbers are a total order.
+
+### Decision 4: One held pull request from pickup to merge
+
+Resolved inline.
+
+Today `/scope` opens its pull request at exit, `/execute` single-pr adopts it on
+login and branch, a coordinated run finds its coordination pull request on head
+branch or by `--coordination-pr`, and `/work-on` opens at the end. The PRD wants
+one pull request per unit from pickup to merge, and the coordination mechanism
+reused, not duplicated.
+
+Key assumptions:
+
+- A whole plan delivered or executed under a held unit is `single-pr` or
+  `coordinated`; `/plan` under `--intent=continue` doesn't resolve `multi-pr`
+  for it.
+
+#### Chosen: the pickup pull request is the unit's pull request, and a plan's coordination pull request
+
+With the setting on and an issue handed over, each skill calls `held-open.sh` at
+its first step and never creates a second pull request for the unit:
+
+- `/scope` (and so `/deliver`) opens it at `setup`, on the session's branch, or
+  on `docs/<topic>` when the session sits on the default branch. Its publish
+  step finds it through the record and rewrites its body; it never creates.
+- `/execute` single-pr adopts it from the record in `orchestrator_setup`.
+- For a coordinated plan the held pull request is the coordination pull
+  request. `/deliver` passes it with `--coordination-pr` as today, and
+  `record-coord-setup.sh` checks it against the record's `plan` entry, stopping
+  with `coordination-pr-mismatch` when they disagree. Each node pull request is
+  added to the `plan` entry when `node-push.sh` opens it; node pull requests
+  close none of the unit's issue. The held pull request stays a draft until
+  every pull request in the `plan` entry has merged; then it is marked ready
+  and merges last.
+- `/work-on` taking an issue on its own opens at `setup` and edits that pull
+  request at `pr_creation`, marking it ready instead of creating it.
+
+A plan worked one issue at a time by independent `/work-on` sessions holds
+nothing at the plan level: each session holds its own issue.
+
+#### Alternatives Considered
+
+- **A plan-level pull request beside the coordination pull request.**
+  Rejected: two mechanisms for one job.
+- **Opening the coordination pull request at `/scope` exit, as now.**
+  Rejected: the unit reads as free for the whole of scoping.
+- **Closing the unit's issue from the last node pull request.** Rejected: which
+  node merges last isn't fixed, and the issue would close before the plan's own
+  documents land.
+
+### Decision 5: Replacing marker and body ownership, old pull requests, CI staging
+
+Resolved inline.
+
+Every reader of the run marker and the coordination body has to move to the
+record or live GitHub state, pre-change pull requests have to be handled
+without guessing, and two reusable workflows that other repositories call at
+`@main` have to change without failing a caller.
+
+Key assumptions:
+
+- No repository outside shirabe parses the coordination body.
+- Callers of the reusable workflows run them at `@main`, so a change reaches
+  every caller the moment it merges.
+
+#### Chosen: record-based ownership, one adoption step, two-stage removal
+
+`held-own.sh --repo R --head B [--state open|all|open-else-merged]` replaces
+`owned-pr.sh`: it looks the branch up in the record and checks the pull request
+live (same repository, head, default base, state). With the setting off and no
+record entry it falls back to today's login-and-branch match, minus the marker.
+With the setting on a pull request missing from the record is never returned as
+ours: exit 5 with `next=` naming it as one the fleet can't tell is its own.
+Every `owned-pr.sh` caller moves to it.
+
+`run-id.sh` stops stamping, restamping and carrying markers. `held-adopt.sh`
+runs once at a run's entry while its session still holds `run_id`: a live pull
+request on its branch whose body carries `<!-- shirabe-run: <its id> -->` is
+written to the record. Every body writer drops marker lines and `key=value`
+record lines from a body it owns on its next rewrite. Any other pre-change pull
+request is not ours.
+
+The coordination body stops being written. The codec stays read-only for one
+release, so a coordinated run already in flight can still rebuild its node list
+once and write it into the record. The validator and the reusable
+`lifecycle.yml` merge-last gate change in two stages:
+
+1. Writers stop producing tool content. The gate already skips a body with no
+   declaration, and `--coordination-body` returns a pass for a plain body, so
+   new pull requests pass and old ones are checked as before.
+2. Once a search of shirabe's own repositories finds no open pull request
+   carrying the declaration, a later change removes the gate step from
+   `lifecycle.yml`, the `--coordination-body` and `--merge-gate` modes from
+   the validator, and the codec.
+
+#### Alternatives Considered
+
+- **Two body shapes, switched by the setting.** Rejected: the old readers would
+  stay for every run with the setting off.
+- **A migration pass rewriting every open pull request.** Rejected: it writes to
+  pull requests the fleet can't prove are its own.
+- **Removing the gate in the same change that stops writing.** Rejected: an
+  old-shape pull request still open would lose its merge-last check.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The five choices fit as one mechanism. A contributor turns on
+`SHIRABE_HELD_PR` in their personal niwa overlay, and dot-niwa's promotion
+carries it into every session they run in that workspace. A fleet's root mints
+a fleet id and hands it down; the fleet's koto session holds one key per pull
+request it opened. When a session takes a unit it reads GitHub's own closing
+links for the unit's issue, opens a plain draft pull request closing it, records
+it, and re-reads; the lower number keeps the unit. That pull request carries the
+unit through scoping, building and merge, and for a plan across repositories it
+is the coordination pull request, kept a draft until the plan's other pull
+requests merge.
+
+Ownership everywhere comes from the record, with today's login-and-branch match
+as the fallback only when the setting is off. Nothing on GitHub names a tool, a
+fleet or a run, with the setting on or off: the marker, the coordination body
+and the record lines all stop being written, and their readers move to the
+record. The CI gate and validator checks that read the old body go in a second
+stage, after nothing open still carries it.
+
+The design answers the open questions this way. The setting is declared in
+dot-niwa and set in the personal overlay. The record is a per-fleet koto session
+with one key per pull request. The early pull request holds one empty commit,
+the issue's title, and a two-sentence body that closes the issue. A
+multi-repository plan maps onto its coordination pull request, which is the held
+one. Pre-change pull requests are recognized only by a run that still holds its
+old run id, once.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+A small set of scripts under `skills/execute/scripts/held/` does every read and
+write the setting adds. The skills call them at fixed points, and the old
+ownership scripts become thin callers of them. Nothing new runs on GitHub's
+side.
+
+### Components
+
+- **`scripts/held-setting.sh`** reads `SHIRABE_HELD_PR` and prints
+  `held=on|off`. Every other script and template that branches on the setting
+  calls it.
+- **`scripts/fleet-id.sh`** mints, reads (`get`) and records (`set <id>`) a
+  fleet id in a workflow session, and names the record session
+  (`session` prints `fleet-<id>`).
+- **`skills/execute/scripts/held/held-lib.sh`** holds the record's key layout,
+  the JSON shape, and the one GraphQL query; the scripts below source it.
+- **`held-read.sh`**, **`held-open.sh`**, **`held-check.sh`**,
+  **`held-withdraw.sh`**, **`held-release.sh`** implement Decision 3.
+- **`held-own.sh`** replaces `owned-pr.sh` (Decision 5). `owned-pr.sh` stays
+  one release as a wrapper that calls `held-own.sh`, so a caller not yet moved
+  keeps working.
+- **`held-adopt.sh`** is the one-time adoption of a pre-change pull request.
+- **`held-plan.sh add|list|merge-ready`** maintains a held plan's `plan` entry
+  and answers whether every listed pull request has merged.
+- **Skill entry points.** `scope-open.sh`, `deliver-open.sh`,
+  `execute-open.sh` and work-on's setup accept `--fleet=<id>`, record it, and
+  mint one when they are a fleet's root. `dispatch-worker.sh` adds `--fleet=`
+  to every invocation it composes.
+- **Body writers.** `adopt-or-create-pr.sh`, `node-push.sh`,
+  `publish-scoping-pr.sh`, `coord-render.sh` and work-on's `pr_creation` write
+  plain bodies: a description a person would write, the closing line when the
+  pull request is held, and nothing else.
+
+### Key Interfaces
+
+Every script prints `key=value` lines on success and exits with a documented
+code. Every non-zero exit prints one `next=` line naming a command to run or
+what a person does.
+
+| Script | Success output | Exits |
+|---|---|---|
+| `held-setting.sh` | `held=on\|off` | 0; 2 bad value |
+| `held-read.sh --issue R#N` | `holder=`, one `pr=` per closing pull request | 0; 2 read failed |
+| `held-open.sh --issue R#N --branch B` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free; 4 withdrew (`yielded_to=`) |
+| `held-check.sh --pr R#n` | `state=held` | 0; 2 read failed; 4 withdrew |
+| `held-release.sh --pr R#n` | `state=released` | 0; 2 write failed; 3 not ours |
+| `held-own.sh --repo R --head B` | the URL | 0 one; 2 read failed; 3 several; 5 can't tell |
+| `held-adopt.sh --repo R --head B` | `adopted=<url>\|none` | 0; 2 read failed |
+| `held-plan.sh merge-ready --pr R#n` | `ready=yes\|no`, `waiting=` lines | 0; 2 read failed |
+
+Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
+("another run's pull request"), so the callers' routing tables map unchanged.
+
+### Data Flow
+
+1. **Setting off.** `held-setting.sh` prints `held=off`. No skill opens a pull
+   request at pickup. Ownership lookups go through `held-own.sh`, which finds a
+   record entry when one exists and otherwise matches login and branch. Bodies
+   carry no tool content.
+2. **Taking a unit, setting on.** The session holds the unit's issue (from the
+   assignment work) and its fleet id. It runs `held-read.sh`; on `holder=free`
+   it runs `held-open.sh`. Exit 0 means the unit is held and work starts; exit
+   3 or 4 means pick another unit, and the output names why.
+3. **First work push.** Before it, the skill runs `held-check.sh`; exit 4
+   stops the unit with `yielded_to=` and the session moves on.
+4. **Scoping to merge.** `/scope`'s publish step and `/execute`'s setup resolve
+   the pull request with `held-own.sh`, which reads the record. The body is
+   rewritten at publish and at finalization, keeping the closing line. Merge
+   marks the record `merged`.
+5. **A plan across repositories.** The held pull request is passed as
+   `--coordination-pr`; `record-coord-setup.sh` verifies it against the record.
+   Each node pull request is added with `held-plan.sh add`. `coord-merge.sh`
+   asks `held-plan.sh merge-ready` before marking the held pull request ready
+   and merging it.
+6. **Release.** The assignment work's release step calls `held-release.sh`.
+7. **A fleet with no record.** `held-read.sh` classes every closing pull request
+   by the fleet's login as `cant-tell`; the skill prints them and takes another
+   unit or reports that nothing is free.
+
+### How each outcome is seen
+
+- A draft pull request exists before work is pushed: the pull request's
+  creation precedes the first non-empty commit on its branch, and its only
+  commit at creation is the empty start commit.
+- A second fleet picks a different unit or reports nothing free:
+  `held-read.sh` prints `holder=other` with `class=cant-tell` for the first
+  fleet's pull request, and the second fleet's output names it.
+- A hand-assigned unit with no pull request is taken: `held-read.sh` prints
+  `holder=free` for an issue assigned to the login with no closing pull
+  request.
+- A hand-opened draft keeps both fleets off: it is in neither record, so both
+  print `holder=other`.
+- Of two pull requests, the later fleet closes its own: `held-open.sh` exits 4
+  with `yielded_to=` naming the lower number, and the higher-numbered pull
+  request is closed unmerged.
+- A two-repository plan holds one pull request that merges last: the issue's
+  closing links show one pull request from pickup; the node pull requests close
+  nothing of the unit's; `held-plan.sh merge-ready` prints `ready=no` until
+  both have merged.
+- One pull request stays open from scoping to merge: the issue's closing links
+  show the same number at every hop commit, the first implementation push and
+  the merge.
+- A fleet with no state leaves its old pull requests alone and says so:
+  `cant-tell` lines, and no write to those pull requests.
+- Raw bodies carry no tool or run text: a fixture test greps every body the
+  scripts write for the listed items.
+- With the setting off, no pull request opens at pickup: `held-setting.sh`
+  prints `held=off` and no `gh pr create` runs before work.
+
+### Tool content this design leaves for later
+
+`/coordinate` writes `<!-- coordinator-record-entry v1 kind=... -->` comments
+when its record is kept on GitHub, and `roadmap-status.sh` writes "Opened by
+the coordinator for ..." into the pull requests it opens. Both are tool content
+on GitHub. They belong to the coordinator's record and its status pull
+requests, which the earlier milestones are changing, so this design leaves
+them alone and proposes a follow-up to move them.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The build starts after the issue work and the assignment work have both merged
+and been released. Each step is one pull request in shirabe unless it says
+otherwise.
+
+### Phase 1: Setting, fleet id and record
+
+The foundation every later step reads. Nothing changes behaviour yet.
+
+Deliverables:
+- `scripts/held-setting.sh`, `scripts/fleet-id.sh` and their tests
+- `skills/execute/scripts/held/held-lib.sh` and a record test suite
+- in dot-niwa: `.niwa/workspace.toml` (`[env.vars.optional]` entry and
+  `[claude.env].promote`), with `tests/config-load.test.sh` and
+  `tests/session-config.test.sh` updated
+
+### Phase 2: Ownership on the record, no tool content written
+
+Moves every reader off the marker and stops every writer, with the setting
+off and on. This is CI stage one: old bodies are still read where they exist.
+
+Deliverables:
+- `held-own.sh`, `held-adopt.sh`; `owned-pr.sh` as a wrapper
+- `run-id.sh` (stop `stamp`, `restamp`, `carry`)
+- `adopt-or-create-pr.sh`, `node-push.sh`, `record-coord-setup.sh`,
+  `coord-common.sh`, `coord-render.sh`, `build-output-end.sh`,
+  `shared-rerun-record.sh`, `record-merge-verdict.sh`,
+  `skills/work-on/scripts/check-pr-output.sh`,
+  `skills/scope/scripts/publish-scoping-pr.sh`
+- `crates/shirabe-validate/src/coordination.rs` (a plain body passes
+  `--coordination-body`)
+- `/scope`'s owned-PR evals and `/execute`'s coordination fixtures rewritten
+  without markers
+
+### Phase 3: Reading and taking
+
+Deliverables:
+- `held-read.sh`, `held-open.sh`, `held-check.sh`, `held-withdraw.sh`,
+  `held-release.sh`, with fixture tests over a stubbed `gh`
+- the assignment work's take and release steps call them when `held=on`: a
+  narrow change on top of that work's pickup gate in
+  `skills/coordinate/scripts/pick-facts.sh` and
+  `skills/coordinate/koto-templates/coordinate.md`, and on work-on's pickup
+  gate
+
+### Phase 4: One pull request for the unit's life
+
+Deliverables:
+- `scope-open.sh`, `skills/scope/koto-templates/scope.md` (`setup` opens the
+  held pull request), `publish-scoping-pr.sh` (rewrite, never create, when
+  held)
+- `skills/execute/koto-templates/execute.md` (`orchestrator_setup` adopts from
+  the record), `deliver-open.sh`, `execute-open.sh`
+- `skills/work-on/koto-templates/work-on.md` (`setup` opens, `pr_creation`
+  edits): a narrow change on top of the assignment work's pull-request gate
+- `skills/coordinate/scripts/dispatch-worker.sh` (`--fleet=`)
+
+### Phase 5: Held plans across repositories
+
+Deliverables:
+- `held-plan.sh`; `record-coord-setup.sh` verifies against the record;
+  `node-push.sh` adds node pull requests; `coord-merge.sh` waits on
+  `merge-ready`
+- `skills/coordinate/scripts/roadmap-status.sh`: reads a milestone's held pull
+  request through `held-read.sh`, a narrow change on top of the issue work's
+  status read
+
+### Phase 6: Remove the old readers (CI stage two)
+
+Lands only once a search of shirabe's repositories finds no open pull request
+carrying the coordination declaration or a run marker.
+
+Deliverables:
+- `.github/workflows/lifecycle.yml` (drop the merge-last gate step),
+  `scripts/coordination-gate-refs.sh` removed
+- `crates/shirabe-validate/src/coordination.rs`, `merge_gate.rs`,
+  `crates/shirabe/src/main.rs` (drop the two modes)
+- `scripts/lib/coordination-body.sh`, `owned-pr.sh` and the marker modes of
+  `run-id.sh` removed
 
 ## Security Considerations
 
