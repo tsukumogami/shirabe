@@ -872,7 +872,7 @@ removed with the old readers.
 **Writes are limited to the fleet's own pull requests.** The new GitHub writes
 are `gh pr create --draft`, `gh pr edit`, `gh pr ready` and `gh pr close` on a
 pull request the record lists as held by this fleet. No script closes, edits
-or comments on a pull request classed `other`, `cant-tell` or `fork`. Pushes
+or comments on a pull request classed `other`, `cant-tell`, `fork` or `foreign-owner`. Pushes
 never use a force option. The scripts use the existing `gh` authentication and
 add no token, and none prints or logs a credential or an `Authorization`
 header.
