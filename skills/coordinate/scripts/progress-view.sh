@@ -60,8 +60,13 @@
 #                            (repeatable; a ready session is not blocked), one
 #                            of: credential <name>, reserved-step
 #                            <merge|release|close|teardown> <pull request or
-#                            issue link>, access <owner/repo>. The cell is
-#                            worded from the kind; anything else is refused
+#                            issue link>, access <owner/repo>. A release may
+#                            name instead the repository's releases page,
+#                            https://github.com/<owner>/<repo>/releases, or
+#                            the tag it will have, .../releases/tag/<tag>,
+#                            since an undrafted release has no pull request
+#                            or issue (#2660). The cell is worded from the
+#                            kind; anything else is refused
 #   --called T=HEAD          a director's called head for T's `reserved-step
 #                            merge` need (#1519): needs --session, and T's
 #                            --blocked need naming the pull request as a URL
@@ -205,6 +210,10 @@ RE_NAME='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 RE_DOTS='(^|/)\.\.?(/|$)'
 RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
+# A release that waits on a person's grant may not be drafted yet, so it has
+# no pull request or issue: it names the repository's releases page or the tag
+# it will have (#2660). Only a release takes these links.
+RE_RELEASE_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases(/tag/([A-Za-z0-9][A-Za-z0-9_.+-]*))?$'
 WORDED='{}'
 while IFS= read -r k; do
     [ -n "$k" ] || continue
@@ -216,7 +225,14 @@ while IFS= read -r k; do
             CELL="credential: $2" ARG=$2 ;;
         reserved-step) [ $# -eq 3 ] || refuse "$k: reserved-step takes a step and a link"
             case "$2" in merge|release|close|teardown) ;; *) refuse "$k: reserved-step is merge, release, close or teardown" ;; esac
-            [[ $3 =~ $RE_LINK ]] || refuse "$k: reserved-step names a pull request or an issue"
+            if [ "$2" = release ] && ! [[ $3 =~ $RE_LINK ]]; then
+                RREPO= RTAG=
+                if [[ $3 =~ $RE_RELEASE_LINK ]]; then RREPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" RTAG="${BASH_REMATCH[4]-}"; fi
+                [ -n "$RREPO" ] && ! [[ $RREPO =~ $RE_DOTS ]] && [[ $RTAG != *..* ]] \
+                    || refuse "$k: reserved-step release names a pull request, an issue, the releases page or a release tag"
+            else
+                [[ $3 =~ $RE_LINK ]] || refuse "$k: reserved-step names a pull request or an issue"
+            fi
             STEP="$2 $3" ARG="$2 $3"
             CH=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$CALLED")
             if [ -n "$CH" ]; then

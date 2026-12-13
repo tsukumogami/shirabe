@@ -152,11 +152,38 @@ eq_ "a credential is worded for its cell" "credential: NPM_TOKEN" "$(needcell 'c
 eq_ "a reserved step is worded for its cell" "merge https://github.com/acme/widgets/pull/14, reserved for a person" \
     "$(needcell 'reserved-step merge https://github.com/acme/widgets/pull/14')"
 eq_ "access is worded for its cell" "access to acme/secret" "$(needcell 'access acme/secret')"
+# A release that waits on a person's grant has no pull request or issue until
+# it is drafted (#2660): it names the repository's releases page or the tag
+# it will have. Only a release takes those links.
+eq_ "a reserved release names the releases page" "release https://github.com/acme/widgets/releases, reserved for a person" \
+    "$(needcell 'reserved-step release https://github.com/acme/widgets/releases')"
+eq_ "a reserved release names the tag it will have" "release https://github.com/acme/widgets/releases/tag/v1.4.0, reserved for a person" \
+    "$(needcell 'reserved-step release https://github.com/acme/widgets/releases/tag/v1.4.0')"
+eq_ "a reserved release still takes a pull request" "release acme/widgets#14, reserved for a person" \
+    "$(needcell 'reserved-step release acme/widgets#14')"
+for need in "reserved-step merge https://github.com/acme/widgets/releases" \
+    "reserved-step close https://github.com/acme/widgets/releases/tag/v1.4.0" \
+    "reserved-step teardown https://github.com/acme/widgets/releases"; do
+    refused "a releases link goes with a release only: [$need]" "reserved-step names a pull request or an issue" \
+        --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=$need" "$F"
+done
+for need in "reserved-step release https://github.com/acme/widgets/releases/tag/" \
+    "reserved-step release https://github.com/acme/widgets/releases/tag/.." \
+    "reserved-step release https://github.com/acme/widgets/releases/tag/v1/x" \
+    "reserved-step release https://example.com/acme/widgets/releases" \
+    "reserved-step release https://github.com/acme/widgets/releases/latest" \
+    "reserved-step release https://github.com/acme/../releases"; do
+    refused "a release link that isn't a releases page or tag is refused: [$need]" \
+        "reserved-step release names a pull request, an issue, the releases page or a release tag" \
+        --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=$need" "$F"
+done
 # A coordinator bound to its dispatch hands a reserved merge, close or
 # release to its dispatcher, never to a person; a teardown stays a person's.
 MO=(--merge-order plugin-sandbox,plugin-manifest --dispatcher lead-1a2b3c4d)
 eq_ "bound: a reserved close goes to the dispatcher" "close https://github.com/acme/widgets/issues/34, for dispatcher lead-1a2b3c4d" \
     "$(needcell 'reserved-step close https://github.com/acme/widgets/issues/34')"
+eq_ "bound: a reserved release by its tag goes to the dispatcher" "release https://github.com/acme/widgets/releases/tag/v1.4.0, for dispatcher lead-1a2b3c4d" \
+    "$(needcell 'reserved-step release https://github.com/acme/widgets/releases/tag/v1.4.0')"
 eq_ "bound: a teardown stays a person's" "teardown #34, reserved for a person" "$(needcell 'reserved-step teardown #34')"
 eq_ "bound: other needs are worded as before" "credential: NPM_TOKEN" "$(needcell 'credential NPM_TOKEN')"
 MO=(--merge-order plugin-sandbox,plugin-manifest --dispatcher -)
