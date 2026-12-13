@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Every shirabe skill that opens a pull request decides ownership by reading a
   hidden run marker back from GitHub, and a coordinated plan's coordination pull
@@ -10,14 +10,33 @@ problem: |
   per-workspace setting under which a unit is held by an open pull request that
   closes its issue, opened at pickup and tracked in a local record per fleet,
   with every reader of the old body content moved onto that record.
+decision: |
+  An environment key, SHIRABE_HELD_PR, set in the contributor's personal niwa
+  overlay for one workspace and promoted by dot-niwa, turns the rule on. Each
+  fleet keeps a koto session with one key per pull request it opened. Taking a
+  unit reads GitHub's closing links for its issue, opens a plain draft pull
+  request in the issue's repository with one empty commit and a closing line,
+  records it, and re-reads; the lower number keeps the unit. That pull request
+  carries the unit to merge and, for a plan across repositories, is the
+  coordination pull request, kept a draft until the plan's other pull requests
+  merge. Ownership comes from the record; no body carries tool content.
+rationale: |
+  The personal overlay is the only configuration layer that is per user and per
+  workspace and follows the user across hosts. koto context already holds
+  shirabe's local state and syncs across hosts under its cloud backend, and one
+  key per pull request avoids write races. GitHub's own closing links and pull
+  request numbers give a holder and a tie-break with no marker. Reusing the
+  coordination pull request avoids a second mechanism, and removing the CI gate
+  in a second stage keeps every caller of the reusable workflows passing.
 upstream: docs/prds/PRD-fleet-held-pull-request.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Fleet-held pull request
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
