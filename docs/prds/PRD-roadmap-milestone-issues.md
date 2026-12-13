@@ -148,8 +148,9 @@ Terms used below:
 
 | Milestone status on the default branch | Its issue |
 |---|---|
-| Not started, In progress | open |
-| Completed (`roadmap/v4`) | open |
+| Not started | open |
+| In progress | open, or closed by the merge of a pull request carrying the milestone's work while its verdict is owed |
+| Completed (`roadmap/v4`) | closed as completed |
 | Done, Verified | closed as completed |
 | Dropped | closed as not planned |
 
@@ -172,11 +173,15 @@ under a different GitHub owner than the roadmap's is refused for that
 milestone, with the reason and the way forward (R23), and the other
 milestones proceed.
 
-**R4. Beneath the roadmap.** Each milestone issue is a sub-issue of its
-roadmap's issue, using GitHub's own sub-issue relation, including when the
-two issues live in different repositories of one owner. Reading the
-roadmap issue's sub-issues through GitHub's API returns every milestone
-issue the roadmap records.
+**R4. Beneath the roadmap.** Each milestone issue whose repository has the
+same visibility as the roadmap's is a sub-issue of its roadmap's issue,
+using GitHub's own sub-issue relation, including when the two issues live
+in different repositories of one owner. Reading the roadmap issue's
+sub-issues through GitHub's API returns every such milestone issue the
+roadmap records. A public milestone issue under a private roadmap is never
+linked as a sub-issue: the two are paired only through the roadmap's
+pointers, and nothing the toolkit writes in the private repository names
+the public issue.
 
 **R5. Readable on its own.** A milestone issue's title is the milestone's
 title without its roadmap tag, and its body holds the milestone's Outcome
@@ -236,9 +241,9 @@ step twice creates nothing the first run created and makes no edit. A run
 interrupted between creating an issue and recording it is completed by the
 next run, which looks for the issue by its exact R5 or R6 title and adopts
 it instead of creating a second one. For a milestone it looks among the
-roadmap issue's sub-issues, open and closed; for the roadmap's own issue,
-among every issue in the roadmap's repository, open and closed, created by
-the same GitHub account. Two or more exact matches are refused with every
+issues in its target repository, open and closed, created by the same
+GitHub account; for the roadmap's own issue, among every issue in the
+roadmap's repository, open and closed, created by the same GitHub account. Two or more exact matches are refused with every
 candidate named.
 
 **R10. When issues are created.** The issue step runs, creating what is
@@ -254,19 +259,23 @@ missing an issue, with the command that creates it, and naming it at
 dispatch is refused with the same way forward. The worker's brief carries
 the milestone's issue.
 
-**R12. Work references a milestone issue without closing it.** A pull
-request that delivers part or all of a milestone references the
-milestone's issue as `Part of owner/repo#n`. No skill writes a closing
-keyword (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`,
-`resolves`, `resolved`) against a milestone or roadmap issue.
+**R12. Work closes the milestone issue it carries.** A pull request that
+carries a milestone's work closes the milestone's issue with
+`Closes owner/repo#n`, so an in-flight milestone reads as claimed while
+the pull request is open. A pull request that carries only part of a
+milestone writes `Part of owner/repo#n` instead. No skill writes a closing
+keyword against a roadmap's own issue except the pull request that records
+the roadmap's end.
 
 **R13. Issue state follows the checked verdict.** The confirmation step
 that already removes a verdict's pending row once the verdict's roadmap
 edit reads on the default branch also moves the milestone's issue to the
-state the table above gives for the new status, in the same run. So a
-confirmed verified verdict closes the issue, a confirmed reopen reopens it,
-and a confirmed changes-needed verdict leaves it open. A merge, a dispatch,
-or a milestone reading Completed never changes it. When moving the issue
+state the table above gives for the new status, in the same run. The
+merge of the pull request that carries the milestone's work closes the
+issue; the verdict decides everything after that. So a confirmed verified
+verdict leaves it closed as completed, a confirmed drop sets its reason to
+not planned, and a confirmed reopen or changes-needed verdict reopens it.
+A dispatch never changes it. When moving the issue
 fails, the confirmation still completes and prints the failure with its way
 forward, and the agreement check (R14) reports the disagreement until it
 is repaired.
@@ -275,9 +284,12 @@ is repaired.
 check reports each milestone whose issue state differs from the table
 above for its status on the default branch, each unfinished milestone
 with no issue, and a roadmap issue whose state differs from R15. Its repair
-moves each reported issue to the state the table gives and nothing else:
-it never closes an issue whose milestone has an open status, and never
-reopens one whose milestone has a closing status.
+moves each reported issue to the state the table gives and nothing else.
+A milestone reading In progress whose issue was closed by the merge of a
+pull request that names it with a closing keyword is reported as awaiting
+its verdict, not as a disagreement; one closed any other way is a
+disagreement. The repair never closes an issue whose milestone has an
+open status, and never reopens one whose milestone has a closing status.
 
 **R15. The roadmap's issue follows the roadmap.** The roadmap's issue is
 closed when the roadmap reads Done on the default branch, whether by the
@@ -287,8 +299,9 @@ agreement check skips its issue.
 
 **R16. The completion cascade.** The cascade that deletes a finished
 roadmap once every issue it references is closed does not count the
-roadmap's own issue as blocking; it closes that issue when it deletes the
-roadmap. It counts each recorded milestone issue among those that must be
+roadmap's own issue as blocking. When it deletes the roadmap it closes the
+roadmap's issue only if no open pull request closes that issue; when one
+does, that pull request's merge closes it. It counts each recorded milestone issue among those that must be
 closed first. Milestone roadmaps stay outside the cascade, as today.
 
 **R17. Starting work without an issue.** A `/work-on` run given a task with
@@ -362,7 +375,9 @@ Creation and placement:
 - [ ] A milestone with no repository field gets its issue in the roadmap's
   repository; one naming another repository of the same owner gets its
   issue there, and the GitHub sub-issues API for the roadmap issue lists
-  it. (R3, R4)
+  it when the two share a visibility; a public milestone issue under a
+  private roadmap is not listed, and no title, body or commit message the
+  toolkit writes in the private repository contains its reference. (R3, R4)
 - [ ] A milestone naming a repository of another owner is refused with a
   line naming the owner mismatch and the edit that fixes it, and the other
   milestones' issues are still created. (R3, R23)
@@ -437,21 +452,23 @@ Coordinator and work:
 - [ ] A unit whose milestone has no issue is reported by the pick facts as
   missing one, with the command that creates it, and naming it at dispatch
   is refused with that command. (R11, R23)
-- [ ] A worker's pull request for a milestone contains
-  `Part of owner/repo#n` for the milestone's issue, and merging it leaves
-  the issue open. (R12, R13)
-- [ ] A test over every file under `skills/` and `koto-templates/` that
-  writes `Part of` finds no closing keyword written before a milestone or
-  roadmap issue reference. (R12)
+- [ ] A worker's pull request carrying a milestone's work contains
+  `Closes owner/repo#n` for the milestone's issue, and GitHub lists that
+  issue among the pull request's closing references while it is open; a
+  brief that hands out part of a milestone produces `Part of
+  owner/repo#n` instead. (R12)
+- [ ] No file under `skills/` or `koto-templates/` writes a closing
+  keyword before a roadmap's own issue reference. (R12)
 
 Issue state:
 
-- [ ] After a verified verdict's roadmap edit merges, the milestone's issue
-  is open until the confirmation step runs and closed as completed after
-  it. (R13)
+- [ ] After the milestone's pull request merges, its issue is closed and
+  the agreement check reports `awaiting-verdict` for it, not a
+  disagreement; after a confirmed verified verdict it stays closed as
+  completed and the check reports nothing. (R13, R14)
 - [ ] After a confirmed reopen the issue is open; after a confirmed
   changes-needed verdict it stays open; a dispatch of the unit leaves it
-  open; a `roadmap/v4` milestone reading Completed has an open issue, and
+  open; a `roadmap/v4` milestone reading Completed has a closed issue, and
   the agreement check reports nothing for it. (R13, R14)
 - [ ] A milestone that reads Dropped on the default branch has its issue
   closed as not planned after confirmation. (R13)
@@ -473,7 +490,7 @@ Issue state:
   cascade deletes it. (R15, R16)
 - [ ] On a feature roadmap whose features are all Done and whose milestone
   issues are all closed, the cascade deletes the roadmap and closes its
-  issue; with one milestone issue open, it does not delete it; a milestone
+  issue, or leaves it to an open pull request that closes it; with one milestone issue open, it does not delete it; a milestone
   roadmap is left alone. (R16)
 
 Starting work, older roadmaps and the older command:
@@ -595,12 +612,20 @@ pairing. Visibility is read from GitHub each time the issue step runs
 rather than declared in the roadmap, because a declaration can go stale
 and a wrong one is a leak.
 
-**When a milestone issue closes.** On the confirmed roadmap edit of a
-checked verdict, the same point at which the milestone's Status reads Done
-or Verified. Considered: on the merge of the delivering pull request, which
-is how GitHub's closing keywords work and is exactly the shortcut the
-verdict exists to prevent; on Completed for `roadmap/v4`, which would close
-an issue whose verdict is still owed.
+**When a milestone issue closes.** On the merge of the pull request that
+carries the milestone's work, through its closing keyword, with the
+checked verdict deciding everything after: it keeps the issue closed, sets
+the reason, or reopens it. Considered: closing only at the confirmed
+verdict with a non-closing reference on every pull request, which keeps
+the merge out of issue state but leaves an in-flight milestone with no
+open pull request closing its issue, the signal that later work reads as
+a claim.
+
+**Linking across visibility.** A public milestone issue under a private
+roadmap is paired only through the roadmap's pointers. Considered: a
+sub-issue link, which would put a private issue's existence, and possibly
+its title, on a public page and timeline in a way this feature can't
+control.
 
 **Starting work with no issue.** `/work-on` creates the issue before it
 opens its run, because a run can't change from a free-form task to an
