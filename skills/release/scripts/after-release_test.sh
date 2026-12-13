@@ -383,10 +383,11 @@ gg commit -q -m "own ext"
 session 0.3.0 success
 answers "$PUBLISHED"
 ar plan "$TOPIC"
-assert_eq "shirabe declares an update, a version check and a workspace apply, in that order" \
+assert_eq "shirabe declares an update, a version check, a workspace apply and a plugin check, in that order" \
     "install tracked 1 tsuku update shirabe
 install tracked 2 test \"\$(shirabe --version)\" = \"shirabe v\$RELEASE_VERSION\"
-install tracked 3 cd \"\${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}\" && niwa apply" \
+install tracked 3 cd \"\${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}\" && niwa apply
+install tracked 4 scripts/release-plugin-pin-check.sh" \
     "$(printf '%s\n' "$OUT" | grep '^install ')"
 
 echo "== usage =="
