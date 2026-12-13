@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   With the one-login setting on, a unit is held only while an open pull
   request closes its issue. A manager driving a roadmap opens no such pull
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-roadmap-held-pull-request](docs/briefs/BRIEF-roadmap-held-pull-request.md); carried in Absorbed Brief.
 
