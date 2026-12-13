@@ -26,7 +26,7 @@ login sees the open closing pull request and leaves the roadmap alone. With
 the setting off nothing changes: assignment alone decides.
 
 The work is one new script, `skills/coordinate/scripts/roadmap-held.sh`
-(`take`, `check`, `refresh`, `close-out`, `hand-back`), its test suite, a
+(`take`, `check`, `refresh`, `close-out`, `hand-back`, `covers`), its test suite, a
 narrow set of state and gate additions in
 `skills/coordinate/koto-templates/coordinate.md`, and three reference
 updates. It reuses the per-unit held pull request work (its opener, local
@@ -171,7 +171,7 @@ mimics the GitHub calls they make.
 | 3 | same two files | Step 2 | GitHub's update-branch API only |
 | 4 | same two files | Step 3 | per-unit merge-last step |
 | 5 | same two files | Step 4 | nothing new |
-| 6 | same two files | Step 5 | the milestone issues work's roadmap reader |
+| 6 | same two files | Step 2 | the milestone issues work's roadmap reader (milestone to roadmap) |
 | 7 | `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh` (new), the template's registries where the new states need entries (`directive-ceiling.tsv`, `entry-ceiling.tsv`, the template fingerprint, `coordinate-template-structure_engine_test.sh`, `skill-states_test.sh`), and the three references | Steps 2 to 6 | the assignment work's take and hand-back states |
 
 Steps 3 to 7 stay one-line outlines here on purpose: this plan details only

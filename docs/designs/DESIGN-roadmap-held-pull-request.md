@@ -192,7 +192,8 @@ home.
 
 **Chosen: one new coordinator script, `roadmap-held.sh`, with one
 subcommand per step, called from narrow template additions.** Its
-subcommands are `take`, `check`, `refresh`, `close-out` and `hand-back`.
+subcommands are `take`, `check`, `refresh`, `close-out`, `hand-back` and
+`covers`.
 Each composes the per-unit scripts (setting read, record read and write,
 opener, closing-pull-request read, withdraw, release, merge-last step) and
 the assignment scripts, and adds only the roadmap-specific parts: locating
@@ -200,7 +201,8 @@ the roadmap's issue and repository, the milestone predicate, and the Done
 commit. The template gains a `roadmap_take` state after `record_find`, a held
 check in `dispatch_check` and after `roadmap_status`'s confirm, a
 `roadmap_held_close` state between `roadmap_close` and
-`roadmap_close_step`, and a hand-back gate in `teardown_handoff`.
+`roadmap_close_step`, a hand-back gate in `teardown_handoff`, and a
+`covers` gate before the assignment work's milestone take.
 
 **Alternatives considered:**
 
@@ -251,7 +253,7 @@ the roadmap file at the default branch's head shows every milestone closed.
 Verdict and reopen edits keep their own pull requests and reach the default
 branch as they do today. All of it runs from one new script,
 `roadmap-held.sh`, whose subcommands compose the per-unit and assignment
-scripts, called from five narrow additions to the coordinator's template.
+scripts, called from six narrow additions to the coordinator's template.
 
 This answers the three questions the work was framed around. The held pull
 request contains nothing until the last milestone closes, then the
@@ -275,7 +277,8 @@ start ──> start_posture ──> record_find ──> roadmap_take ──> ...
               │                                     ├─ roadmap_close (closeout-read ready)
               │                                     │   └─ roadmap_held_close: roadmap-held.sh close-out
               │                                     │       └─ roadmap_close_step
-              │                                     └─ teardown_handoff:  roadmap-held.sh hand-back
+              │                                     ├─ teardown_handoff:  roadmap-held.sh hand-back
+              │                                     └─ before a milestone take: roadmap-held.sh covers
 ```
 
 ### Components
@@ -335,15 +338,23 @@ reads the setting first. Subcommands:
   closes it; until then the roadmap file reads Done only on the held
   branch, so the default branch, the issue and the pull request all say the
   roadmap is finishing, not finished.
-- `covers --issue <owner/repo#N>`: the reading rule for milestones. It
+- `covers --issue <owner/repo#N>`: the milestone cover rule. With the
+  setting off it prints `covered=no` and exits 0. Otherwise it
   reads the milestone issue, and when it has no assignee and no open
   closing pull request, reads the closing pull requests of its roadmap's
   issue (the roadmap that lists it, through the milestone issues work).
   An open one the record doesn't list prints `covered=elsewhere pr=<url>`
   and exits 3; a milestone with a claim of its own, a roadmap with no open
   held pull request, or one this fleet holds prints `covered=no` and exits
-  0. It writes nothing. A milestone already claimed when the roadmap is
-  taken keeps that claim, since `take` writes nothing to milestone issues.
+  0. A milestone no roadmap lists prints `covered=no`. A milestone with an
+  assignee but no open closing pull request is not covered; the per-unit
+  reading decides it. A failed read exits 2 with `next=`; an unreadable
+  record exits 3, since a pull request that can't be shown to be this
+  fleet's is someone else's. It writes nothing. A milestone already claimed
+  when the roadmap is taken keeps that claim, since `take` writes nothing
+  to milestone issues. `covers` is a read at one moment: a held pull
+  request opened between it and the take is caught by the take's own
+  closing-pull-request read, as R5's race read catches it for roadmaps.
 - `hand-back`: refuses while a verdict is owed or an edit is pending;
   otherwise calls the per-unit release (close without comment, mark
   released) and the assignment release, skipping any step already done, and
@@ -420,8 +431,10 @@ The script's interface is its stdout `key=value` lines and exit codes, as
 above. Its inputs are the session (for the record, the merge grant and the
 roadmap path) and GitHub. It relies on these interfaces from earlier work:
 
-- the roadmap's issue number, readable from the roadmap file (milestone
-  issues work);
+- the roadmap's issue number, readable from the roadmap file, and the
+  reverse lookup `covers` needs, the roadmap file on the default branch
+  that lists a given milestone issue (milestone issues work); both read
+  plain files and GitHub state, never a marker;
 - the five-state unit reading and the take and release scripts
   (assignment work);
 - the setting read, the record read and write keyed by issue, the opener,
@@ -455,7 +468,7 @@ Add `roadmap-held.sh` with `take`, `check` and `hand-back`, and
 `roadmap-held_test.sh` running them against a gh stub that records calls.
 These depend only on the earlier work's scripts.
 
-### Phase 2: refresh and close-out
+### Phase 2: refresh, close-out and covers
 
 Add `refresh` and `close-out`, and the return to draft in `check`, with
 tests for the update-branch call and its timeout, the Done commit, the merge

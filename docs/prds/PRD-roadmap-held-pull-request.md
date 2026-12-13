@@ -47,7 +47,7 @@ milestone closes it merges and the roadmap's issue closes. A clean hand-back
 closes it and unassigns the issue, so another manager can start from what
 GitHub shows, and every failure stops short of guessing and says what to do
 next. With the setting off nothing changes. That is this document's Goals.
-Its six journeys (taking a roadmap, a second manager, progress while held,
+Its journeys (taking a roadmap, a second manager, progress while held,
 the roadmap finishing, handing back, and a manager that lost its record) are
 the User Stories.
 
@@ -268,7 +268,7 @@ the Done and revert commits, and moving the held pull request between
 draft and ready.
 
 **R19. The held pull request claims the roadmap's unclaimed milestones.**
-Holding a roadmap holds every milestone in it that has no claim of its own.
+(Numbered after R16 to R18 because it was added after them.) Holding a roadmap holds every milestone in it that has no claim of its own.
 A milestone issue with no assignee and no open closing pull request takes
 the claim of its roadmap's issue, and the held pull request is that claim:
 a manager of another fleet that reads such a milestone while the roadmap's
@@ -277,8 +277,10 @@ exactly as R3 declines the roadmap. A milestone already claimed when the
 roadmap is taken keeps its own claim; taking the roadmap writes nothing to
 it. On hand-back, delegated milestones keep their own pull requests and
 assignees and stay with their delegates; only the inherited claims lapse,
-because the held pull request they read through is closed. This is a
-reading rule only: it adds no GitHub write to any milestone issue.
+because the held pull request they read through is closed. A milestone with
+an assignee but no open closing pull request is not covered: the per-unit
+reading decides it, and with the setting on it reads as free. This milestone
+cover rule is a read only: it adds no GitHub write to any milestone issue.
 
 ### Non-functional
 
@@ -406,7 +408,8 @@ record file.
 
 ## Out of Scope
 
-- The setting itself, the fleet's record, the reading rule, the race rule and
+- The setting itself, the fleet's record, the per-unit reading rule (R19's
+  milestone cover rule extends it and doesn't change it), the race rule and
   the per-unit held pull request's opener: the per-unit held pull request work
   settles them, and this work uses them at roadmap level.
 - Creating roadmap and milestone issues, and the take and release rules by
