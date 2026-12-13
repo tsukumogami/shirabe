@@ -114,7 +114,8 @@ the workspace. With it off, a manager takes, holds, hands back and closes a
 roadmap by assignment alone, exactly as before this work, and opens no held
 pull request. The setting is read at each take, refresh, close-out and
 hand-back; a manager that finds it changed mid-roadmap stops dispatching and
-reports it with a way-forward line.
+reports it with a way-forward line. A hand-back still closes and releases
+a held pull request the record lists, whatever the setting reads.
 
 **R2. Taking a roadmap opens its held pull request.** When a manager takes a
 roadmap whose issue is free, it takes the issue by assignment and opens one
@@ -183,7 +184,9 @@ through the same merge-last step the capstone pull request takes: merged
 only at the head it was checked at, by a merge commit or a squash, never a
 rebase. The manager merges it only when the run holds a recorded merge grant
 for roadmap edits; otherwise it leaves it ready and unmerged and prints that
-it waits for whoever merges roadmap changes. Its merge closes the roadmap's
+it waits for whoever merges roadmap changes. A repository that allows only
+rebase merges gets the same: the pull request is left ready and the manager
+says why. Its merge closes the roadmap's
 issue.
 
 **R11. A held pull request closed by someone else stops the manager.** Before
@@ -272,6 +275,9 @@ record file.
   JSON) and a closing pull request by the same login, take declines, names
   the pull request, prints that it can't tell whether it was its own, and
   dispatches nothing.
+- [ ] Given another fleet's closing pull request with a lower number opened
+  between the take's open and its first re-read, the first re-read withdraws
+  the take's own pull request.
 - [ ] Given two closing pull requests, numbers N and N+1, where the record
   lists N+1 and not N, the take's second read closes N+1, marks it withdrawn
   in the record, prints N's URL, and leaves N open.
@@ -300,6 +306,14 @@ record file.
   and unmerged and prints that it waits for whoever merges roadmap changes.
 - [ ] A reopen that lands while the held pull request is ready leaves it in
   draft with an empty diff, and the manager's next dispatch still runs.
+- [ ] A required check made to fail on the Done commit leaves the held pull
+  request in draft with an empty diff.
+- [ ] A merge attempted after the held branch's head moved past the head the
+  close-out checked is refused, and the pull request stays open.
+- [ ] Given a roadmap issue assigned to another account and no closing pull
+  request, take declines, names that account, and makes no GitHub write.
+- [ ] A hand-back of a held pull request already marked ready closes it with
+  the Done commit on it and unassigns the issue.
 - [ ] A held pull request closed by hand, merged by hand, or edited so it no
   longer closes the issue makes the next check print which of the three it
   found, stop dispatching, and open or reopen no pull request.
