@@ -292,10 +292,21 @@ unit whose pick entry carries `"issue": null` with its existing exit 1
 ensure <roadmap>`. Only an explicit `"issue": null` refuses: a unit with no
 `issue` key (a discipline unit) and a unit the pick didn't list both pass
 this check, so the jq tests key presence (`has("issue")`) rather than
-`// null`, which can't tell absent from null. Exit 1 leads the coordinator
-to submit `dispatched: failed`, which routes to `failure` like the existing
-follow-up refusal, so the template gains no transition; since the pick
-already hides unpaired units, this refusal is a backstop. `render-brief.sh` gains an optional `issue` field
+`// null`, which can't tell absent from null. The check runs on the `$m`
+that jq already builds there, so the unit facts it writes gain an `issue`
+field, and the refusal fires only when `$m` is non-null, `$m | has("issue")`
+holds and `$m.issue` is null.
+
+The coordinator template already handles every exit 1 the same way: it
+follows the refusal's text, writes nothing, and runs the script again, or
+sends the unit back to pick when the text names nothing to change. This
+refusal's text names the ensure command, so `coordinate.md`'s exit-1
+paragraph gains one sentence: on a missing issue, run that command, land
+its pointer pull request, then go back to pick. That is directive text in
+an existing state, with no new state or transition. Since the pick already
+hides unpaired units, this refusal is a backstop.
+
+`render-brief.sh` gains an optional `issue` field
 and `dispatch-worker.sh` passes it from the pick. Unit identity and holding
 matching stay tag-keyed.
 
@@ -579,7 +590,7 @@ skills/coordinate/references/landing-milestone-roadmap.md
 skills/work-on/scripts/run-cascade.sh           pointer scan; roadmap issue closed on delete
 skills/work-on/SKILL.md                         free-form creates the issue first
 skills/plan/scripts/create-issue.sh             --repo
-koto-templates/coordinate.md                    record and milestone_verdict text
+koto-templates/coordinate.md                    record, milestone_verdict and exit-1 text
 koto-templates/work-on.md                       free-form creates the issue first
 references/fixes/claude-md-conventions.md       Roadmap Issues header retired
 skills/<each changed skill>/evals/evals.json    scenarios, in the phase that edits it
@@ -774,6 +785,8 @@ Deliverables:
   `dispatch-worker.sh`, `progress-view.sh`, with added test cases in their
   existing test files.
 - `references/loop.md`: the ensure step in reconcile.
+- `koto-templates/coordinate.md`: one sentence in the dispatch exit-1
+  paragraph for the missing-issue refusal (text only).
 - `skills/coordinate/evals/evals.json`: an unpaired-unit scenario.
 
 ### Phase 5: Issue state on the verdict

@@ -64,7 +64,7 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 **Acceptance Criteria**:
 - [ ] With the milestone's issue closed by a merged pull request (the stub's last `ClosedEvent` names a merged pull request) and the roadmap edit to Done, Completed or Verified on the default branch, `roadmap-status.sh --confirm M1` removes the row, prints `unchanged owner/repo#m`, and the issue stays closed as completed.
-- [ ] With the edit to Dropped, the same command prints `closed owner/repo#m not-planned` and the issue's state reason is not planned.
+- [ ] With the edit to Dropped and the issue closed as completed by the merge, the same command prints `closed owner/repo#m not-planned` (a different close reason counts as a change) and the issue's state reason is not planned.
 - [ ] With the edit to Done and the milestone's issue still open (no pull request closed it), the same command prints `closed owner/repo#m completed` and the issue's state reason is completed.
 - [ ] With a confirmed changes-needed verdict (status stays In progress) or a reopen to In progress, `--confirm M1` runs `sync --tag M1 --confirmed`, prints `reopened owner/repo#m`, and the issue is open.
 - [ ] Between the merge and the confirmation, the milestone still reading In progress, `roadmap-issues.sh check` prints `awaiting-verdict M1 owner/repo#m` and exits 0, and `sync --tag M1` without `--confirmed` prints `unchanged owner/repo#m` and leaves the issue closed; after the confirmation `check` prints nothing for M1.
@@ -79,7 +79,7 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 3: An unpaired unit is never picked or dispatched, and the brief carries its issue
 
-Pick-facts `unpaired`, dispatch-worker refuses a unit whose pick entry has `"issue": null` (not a missing key) with exit 1 and the ensure command, render-brief names the issue the work closes so the PR carries `Closes owner/repo#n`, progress-view shows it (files: pick-facts.sh, pick-slice.jq, dispatch-worker.sh, render-brief.sh, progress-view.sh, their tests, coordinate evals).
+Pick-facts `unpaired`, dispatch-worker refuses a unit whose pick entry has `"issue": null` (not a missing key) with exit 1 and the ensure command, render-brief names the issue the work closes so the PR carries `Closes owner/repo#n`, progress-view shows it and the coordinator's exit-1 text says to run ensure, land its pointer PR and go back to pick (files: pick-facts.sh, pick-slice.jq, dispatch-worker.sh, render-brief.sh, progress-view.sh, their tests, koto-templates/coordinate.md exit-1 sentence only, coordinate evals).
 
 ### Step 4: A private roadmap's public milestone issue uses only checked author text
 
