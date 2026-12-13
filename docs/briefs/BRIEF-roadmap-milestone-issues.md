@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A roadmap's milestones exist only as headings in a markdown file. Anyone
   who can't read that file, or can't reach the session driving it, has
@@ -22,7 +22,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -163,13 +163,3 @@ issues an earlier run already filed adopted rather than duplicated.
   comments used as a protocol, and any tracker or web surface.
 - Hidden markers, tool names, run or session ids anywhere in an issue or
   pull request body.
-
-## Open Questions
-
-- Who creates the issues, and at which point in a roadmap's life?
-- How does a roadmap name its issues, and its issues their place in the
-  roadmap, without the issue copying the document or the document
-  copying the issue's state?
-- Where does a roadmap's own issue live when its milestones land in
-  other repositories, and how is "beneath it" expressed on GitHub?
-- What happens to roadmaps written before this change?
