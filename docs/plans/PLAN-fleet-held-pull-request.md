@@ -47,7 +47,8 @@ reading and taking, because the early pull request's push needs the branch
 check.
 
 The work lands as four pull requests plus the coordination pull request (this
-one), which merges last:
+one), which merges last and is the one pull request that closes this plan's
+milestone issue; the design and plan land with it, not ahead of the run:
 
 - `tsukumogami/shirabe`, group `record` (Issues 1, 3, 4): useful with the
   setting off, since no pull request, comment or branch the toolkit writes
@@ -373,7 +374,7 @@ Design: `docs/designs/DESIGN-fleet-held-pull-request.md`
 
 **Before**: Issue 8
 
-**Condition**: a search of shirabe's repositories, and GitHub code search for callers of `lifecycle.yml@main`, finds no open pull request whose body carries the coordination declaration or a run marker.
+**Condition**: a search of shirabe's repositories, and GitHub code search for callers of `lifecycle.yml@main`, finds no open pull request whose body carries the coordination declaration or a run marker. This plan's own coordination pull request counts: once the `record` group merges, the run rewrites its body in the plain shape, keeping its closing link, so it doesn't hold the gate shut.
 
 ### Issue 8: chore(ci): remove the old coordination-body readers
 
