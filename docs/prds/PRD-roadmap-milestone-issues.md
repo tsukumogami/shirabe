@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A roadmap's milestones exist only as headings in a markdown file. Anyone
   who can't read that file, or can't reach the session driving it, finds
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-roadmap-milestone-issues.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
