@@ -149,7 +149,7 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 ### Step 6: a held roadmap claims its unclaimed milestones, and hand-back lets only those claims lapse
 
-`covers` reads a milestone with no assignee and no open closing pull request as held by its roadmap's open held pull request (exit 3, `covered=elsewhere`), leaves a milestone with its own claim to that claim, and after a hand-back reads inherited claims as lapsed while delegated milestones keep theirs, with no GitHub write (script and test only).
+`covers` reads a milestone with no assignee and no open closing pull request as held by its roadmap's open held pull request (exit 3, `covered=elsewhere`), leaves a milestone with its own claim, an assignee-only one included, to the per-unit reading, and after a hand-back reads inherited claims as lapsed while delegated milestones keep theirs, with no GitHub write (script and test only).
 
 ### Step 7: the coordinate run takes, checks, refreshes, closes out and hands back the roadmap at the right states
 

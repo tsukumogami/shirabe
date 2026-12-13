@@ -352,9 +352,11 @@ reads the setting first. Subcommands:
   record exits 3, since a pull request that can't be shown to be this
   fleet's is someone else's. It writes nothing. A milestone already claimed
   when the roadmap is taken keeps that claim, since `take` writes nothing
-  to milestone issues. `covers` is a read at one moment: a held pull
-  request opened between it and the take is caught by the take's own
-  closing-pull-request read, as R5's race read catches it for roadmaps.
+  to milestone issues. `covers` is a read at one moment, and the window
+  between it and the take is accepted: a roadmap another fleet takes inside
+  it finds the milestone already claimed by this take and leaves it with
+  that claim, the same outcome as a milestone claimed before its roadmap is
+  taken. Nothing here re-reads the roadmap issue to close the window.
 - `hand-back`: refuses while a verdict is owed or an edit is pending;
   otherwise calls the per-unit release (close without comment, mark
   released) and the assignment release, skipping any step already done, and
