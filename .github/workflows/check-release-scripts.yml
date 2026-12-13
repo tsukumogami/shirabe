@@ -18,6 +18,9 @@ name: Check release scripts
 # release-review-rules.sh, a release check, holds shirabe's own review-level
 # rules to the engine class the shipped rules carried at the last tag; its
 # suite runs on throwaway git repositories and on the repository's own.
+# release-plugin-pin-check.sh, an After release command in shirabe's own
+# release extension, checks the workspace's shirabe plugin installs reached
+# the released version; its suite stubs claude.
 # The state suite drives the real koto in a store isolated by
 # KOTO_SESSIONS_BASE with a stubbed gh, extracts the Phase 4 blocks out of
 # SKILL.md at run time, and also reads the prose, so a change to SKILL.md has
@@ -32,7 +35,8 @@ name: Check release scripts
 # pin's suite is the test-release-scripts@release-koto-reader entry of
 # scripts/ci/static-checks.list, and the floor check's suite its
 # test-release-scripts@release-floor-check entry, and the review-level rules
-# check's its test-release-scripts@release-review-rules entry.
+# check's its test-release-scripts@release-review-rules entry, and the
+# plugin check's its test-release-scripts@release-plugin-pin-check entry.
 
 on:
   # The two paths lists below must match; edit both together.
@@ -66,6 +70,9 @@ on:
       # review-level.sh, which loads the two libraries.
       - 'scripts/release-review-rules.sh'
       - 'scripts/release-review-rules_test.sh'
+      # The After release plugin check, run against a stub claude.
+      - 'scripts/release-plugin-pin-check.sh'
+      - 'scripts/release-plugin-pin-check_test.sh'
       - 'skills/work-on/scripts/review-level.sh'
       - 'skills/work-on/references/review-level-rules.tsv'
       - '.claude/shirabe-extensions/review-level-rules.tsv'
@@ -101,6 +108,8 @@ on:
       - 'scripts/macos-floor-verdict.sh'
       - 'scripts/release-review-rules.sh'
       - 'scripts/release-review-rules_test.sh'
+      - 'scripts/release-plugin-pin-check.sh'
+      - 'scripts/release-plugin-pin-check_test.sh'
       - 'skills/work-on/scripts/review-level.sh'
       - 'skills/work-on/references/review-level-rules.tsv'
       - '.claude/shirabe-extensions/review-level-rules.tsv'

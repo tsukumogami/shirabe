@@ -19,8 +19,21 @@ shirabe's declarations for `/shirabe:release`, imported by
 Run in order once the release is published. The version check stops the
 list before `niwa apply` when the update didn't land the new binary (tsuku
 hasn't seen the release yet, say), so a workspace is never re-applied with the
-old one; `niwa apply` also moves the workspace's Claude plugins to the new
-release.
+old one.
+
+`niwa apply` also re-adds the shirabe plugin marketplace at the new tag.
+Sessions load shirabe from a marketplace pinned to a release tag, so they stay
+on reviewed, released code, and a pinned ref doesn't move on a refresh: each
+instance has to be registered at `tsukumogami/shirabe#v<version>` again and
+its install updated, which niwa does for every instance it applies. The pin
+stays on a release tag; never point the marketplace at a moving ref, which
+would pull unreleased main into every session. Claude Code can refuse the
+pin, for example when the user's settings already declare the marketplace with
+another source, and niwa then only warns. The plugin check after it reads
+`claude plugin list --json` and stops the release unless every shirabe install
+a session in this workspace can load reports the released version, naming
+each one that didn't move. It reads and writes nothing else; to retry, fix the
+cause niwa warned about and run `niwa apply` and the check again.
 
 - `tsuku update shirabe`: update the installed shirabe to the newest release.
   An `@v<version>` install would pin the recipe source's ref, leaving a second
@@ -29,6 +42,9 @@ release.
   binary on PATH reports the released version.
 - `cd "${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}" && niwa apply`:
   re-apply every instance of the workspace this repository is in.
+- `scripts/release-plugin-pin-check.sh`: fail unless every shirabe@shirabe
+  install at user scope or under the workspace root reports the released
+  version.
 
 ## The macOS floor run
 
