@@ -3,6 +3,8 @@
 # paired with: create them, link them, and record the pointers in the roadmap.
 #
 #   roadmap-issues.sh ensure  <roadmap> --no-pr [--repo <owner/repo>]
+#   roadmap-issues.sh check   <roadmap> [--ref <ref>]
+#   roadmap-issues.sh sync    <roadmap> [--tag <TAG>] [--confirmed]
 #   roadmap-issues.sh resolve <roadmap> <TAG>
 #
 # ensure gives the roadmap and each unfinished milestone an issue. The
@@ -33,16 +35,54 @@
 # A private roadmap's milestone landing in a public repository is refused as
 # `visibility` too, until the checked public fields exist to publish from.
 #
+# A recorded milestone issue that is nobody's sub-issue (its link failed
+# after the create) is linked on the next ensure or sync, under the same
+# rule creation links by, printing `linked <owner/repo#n>`.
+#
+# The status-to-state table holds each recorded issue to its milestone's
+# status: Not started and In progress open; Done (Shipped, Closed),
+# Completed and Verified closed as completed; Dropped closed as not planned.
+# The roadmap's own issue is open while the frontmatter `status:` reads
+# Active and closed as completed once it reads Done. One case is agreement
+# although the states differ: a milestone the table keeps open whose issue a
+# merged pull request closed (the issue's last ClosedEvent names a merged
+# pull request as its closer). The merge of the milestone's work closed it,
+# and its verdict is still owed.
+#
+# check reads every recorded issue and changes nothing. It prints
+# `awaiting-verdict <TAG> <owner/repo#n>` for a merge-closed issue awaiting
+# its verdict, and `disagree <TAG|roadmap> <owner/repo#n> <want> <have>` for
+# an issue in another state: `open` or `closed` when the two differ in
+# state, `completed`, `not-planned` or `duplicate` when both are closed for
+# different reasons. An issue in agreement prints nothing. With --ref it
+# reads the roadmap as committed at that git ref.
+#
+# sync moves each recorded issue to the state the table gives, one way, from
+# the roadmap: `gh issue close --reason` for an open issue, `gh issue reopen`
+# for a closed one, and a PATCH of the state reason for an issue closed for
+# the wrong reason. It prints `closed <owner/repo#n> completed|not-planned`,
+# `reopened <owner/repo#n>` or `unchanged <owner/repo#n>`. With --tag it
+# syncs that milestone's issue only (matched by state-common.sh's tag key);
+# without, every milestone issue and the roadmap's own. A merge-closed issue
+# of a milestone the table keeps open is left closed, unless --confirmed
+# says the milestone's verdict has landed since (roadmap-status.sh --confirm
+# passes it): a milestone still open after a confirmed verdict had a
+# changes-needed verdict or a reopen, and its issue reopens.
+#
 # resolve prints a milestone's recorded issue, or exits 3 when it has none.
 #
 # Output, one line per item: `created <TAG|roadmap> <owner/repo#n>`,
-# `linked <TAG> <owner/repo#n>`, `unchanged <owner/repo#n>`, `recorded
-# <path>`, `refused <TAG> <reason> -- <edit>` and `failed <operation>
-# <detail> -- <command>`.
+# `linked <TAG> <owner/repo#n>` (a link at creation), `linked <owner/repo#n>`
+# (a link repaired), `unchanged <owner/repo#n>`, `recorded <path>`, `refused
+# <TAG> <reason> -- <edit>`, `awaiting-verdict <TAG> <owner/repo#n>`,
+# `disagree <TAG|roadmap> <owner/repo#n> <want> <have>`, `closed
+# <owner/repo#n> completed|not-planned`, `reopened <owner/repo#n>` and
+# `failed <operation> <detail> -- <command>`.
 #
-# Exit codes: 0 all done; 2 a refusal on at least one milestone, the others
-# done; 3 resolve found no pointer; 4 a GitHub failure, the work done so far
-# recorded; 64 usage.
+# Exit codes: 0 all done (for check, agreement); 1 check found disagreement;
+# 2 a refusal on at least one milestone, the others done; 3 resolve found no
+# pointer; 4 a GitHub or git failure, the work done so far recorded; 64
+# usage.
 #
 # Requires: bash 3.2+, jq, awk, gh.
 set -uo pipefail
@@ -52,6 +92,8 @@ RI_DIR=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
     echo "usage: $PROG ensure <roadmap> --no-pr [--repo <owner/repo>]" >&2
+    echo "       $PROG check <roadmap> [--ref <ref>]" >&2
+    echo "       $PROG sync <roadmap> [--tag <TAG>] [--confirmed]" >&2
     echo "       $PROG resolve <roadmap> <TAG>" >&2
     exit 64
 }
@@ -59,7 +101,7 @@ usage() {
 [ $# -ge 2 ] || usage
 CMD=$1 ROADMAP_FILE=$2
 shift 2
-NO_PR=0 ARG_REPO= TAG=
+NO_PR=0 ARG_REPO= TAG= REF= CONFIRMED=0
 case "$CMD" in
     ensure)
         while [ $# -gt 0 ]; do
@@ -70,10 +112,27 @@ case "$CMD" in
             esac
         done
         ;;
+    check)
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --ref) [ $# -ge 2 ] && [ -n "$2" ] || usage; REF=$2; shift 2 ;;
+                *) usage ;;
+            esac
+        done
+        ;;
+    sync)
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --tag) [ $# -ge 2 ] && [ -n "$2" ] || usage; TAG=$2; shift 2 ;;
+                --confirmed) CONFIRMED=1; shift ;;
+                *) usage ;;
+            esac
+        done
+        ;;
     resolve) [ $# -eq 1 ] || usage; TAG=$1 ;;
     *) usage ;;
 esac
-[ -f "$ROADMAP_FILE" ] || { echo "$PROG: no roadmap at $ROADMAP_FILE" >&2; exit 64; }
+[ -n "$REF" ] || [ -f "$ROADMAP_FILE" ] || { echo "$PROG: no roadmap at $ROADMAP_FILE" >&2; exit 64; }
 
 # shellcheck source=skills/roadmap/scripts/roadmap-issues-lib.sh
 . "$RI_DIR/roadmap-issues-lib.sh"
@@ -81,13 +140,157 @@ esac
 T=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-issues.XXXXXX") || { echo "$PROG: cannot make a temporary directory" >&2; exit 4; }
 trap 'rm -rf "$T"' EXIT
 
+# check --ref reads the roadmap as committed at the ref.
+ROADMAP_ARG=$ROADMAP_FILE
+if [ -n "$REF" ]; then
+    git -C "$(dirname "$ROADMAP_FILE")" show "$REF:./$(basename "$ROADMAP_FILE")" > "$T/at-ref.md" 2> /dev/null \
+        || { echo "failed read $ROADMAP_FILE@$REF -- git show $REF:$ROADMAP_FILE"; exit 4; }
+    ROADMAP_FILE="$T/at-ref.md"
+fi
+
 ri_milestones "$ROADMAP_FILE" > "$T/ms.json" 2> "$T/ms.err" \
-    || { echo "$PROG: cannot read the milestones of $ROADMAP_FILE: $(lib_scrub < "$T/ms.err")" >&2; exit 2; }
+    || { echo "$PROG: cannot read the milestones of $ROADMAP_ARG: $(lib_scrub < "$T/ms.err")" >&2; exit 2; }
 
 if [ "$CMD" = resolve ]; then
-    v=$(jq -r --arg t "$TAG" '[.[] | select(.tag == $t) | .issue][0] // ""' "$T/ms.json")
+    v=$(jq -r --arg t "$TAG" "$JQ_TAG_KEY"'[.[] | select((.tag | tag_key) == ($t | tag_key)) | .issue][0] // ""' "$T/ms.json")
     ri_pointer_ok "$v" || exit 3
     printf '%s\n' "$v"
+    exit 0
+fi
+
+# create <repo> <title> <body-file>: create the issue and print its pointer.
+create() {
+    local url
+    url=$(gh issue create --repo "$1" --title "$2" --body-file "$3" 2> "$T/create.err" < /dev/null) || return 1
+    ri_issue_from_url "$(printf '%s' "$url" | tail -n 1)"
+}
+
+# link <parent owner/repo#n> <child owner/repo#n>: make the child a sub-issue
+# of the parent. The REST call takes the child's id, read first.
+link() {
+    local id cr=${2%%#*} cn=${2##*#} pr=${1%%#*} pn=${1##*#}
+    id=$(gh api "repos/$cr/issues/$cn" --jq .id 2> "$T/link.err" < /dev/null) || return 1
+    [[ $id =~ ^[1-9][0-9]*$ ]] || return 1
+    gh api --method POST "repos/$pr/issues/$pn/sub_issues" -F "sub_issue_id=$id" > /dev/null 2> "$T/link.err" < /dev/null
+}
+
+# link_repair <owner/repo#n>: after ri_issue_read, link a recorded issue that
+# is nobody's sub-issue to the roadmap's issue (PARENT), when the two are one
+# owner's and of one visibility (ROADMAP_VIS), the rule creation links by.
+# Returns 0 having linked it and printed `linked <issue>`; 1 with nothing to
+# do; 2 when the link failed, the failure printed and FAILED set.
+link_repair() {
+    [ -n "$PARENT" ] && [ -z "$RI_PARENT" ] || return 1
+    [ "${1%%/*}" = "${PARENT%%/*}" ] || return 1
+    ri_visibility "${1%%#*}"
+    [ "$RI_V" = "$ROADMAP_VIS" ] || return 1
+    if link "$PARENT" "$1"; then
+        echo "linked $1"
+        return 0
+    fi
+    echo "failed link $1 -- gh api --method POST repos/${PARENT%%#*}/issues/${PARENT##*#}/sub_issues -F sub_issue_id=<id of $1>"
+    FAILED=1
+    return 2
+}
+
+if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
+    if [ "$CMD" = check ]; then
+        RERUN="$PROG check $ROADMAP_ARG${REF:+ --ref $REF}"
+    else
+        RERUN="$PROG sync $ROADMAP_ARG"
+        case "$TAG" in *' '*) RERUN="$RERUN --tag \"$TAG\"" ;; ?*) RERUN="$RERUN --tag $TAG" ;; esac
+        [ "$CONFIRMED" = 0 ] || RERUN="$RERUN --confirmed"
+    fi
+    FAILED=0 DISAGREE=0 ROADMAP_VIS=
+    PARENT=$(ri_fm_scalar "$ROADMAP_FILE" issue)
+    if [ -n "$PARENT" ]; then
+        ri_pointer_ok "$PARENT" || { echo "$PROG: the frontmatter issue: $PARENT is not owner/repo#n" >&2; exit 2; }
+    fi
+
+    # one <TAG|roadmap> <owner/repo#n> <want>: check or sync one issue.
+    one() {
+        local label=$1 iss=$2 want=$3 w h r=${2%%#*} n=${2##*#}
+        if ! ri_issue_read "$iss"; then
+            echo "failed read $iss -- $RERUN"
+            FAILED=1; return
+        fi
+        if [ "$CMD" = sync ] && [ "$label" != roadmap ]; then
+            if [ -n "$PARENT" ] && [ -z "$ROADMAP_VIS" ]; then
+                ri_visibility "${PARENT%%#*}"
+                ROADMAP_VIS=$RI_V
+            fi
+            link_repair "$iss"
+            [ $? = 2 ] && return
+        fi
+        # The merge of the work of a milestone still open on the roadmap
+        # closed it: its verdict is owed, unless --confirmed says it landed.
+        if [ "$want" = open ] && [ "$RI_STATE" = closed ] && [ "$RI_MERGED" = true ] \
+            && [ "$label" != roadmap ] && [ "$CONFIRMED" = 0 ]; then
+            if [ "$CMD" = check ]; then echo "awaiting-verdict $label $iss"; else echo "unchanged $iss"; fi
+            return
+        fi
+        if [ "$want" = "$RI_HAVE" ]; then
+            [ "$CMD" = check ] || echo "unchanged $iss"
+            return
+        fi
+        if [ "$CMD" = check ]; then
+            if [ "$want" = open ] || [ "$RI_STATE" = open ]; then
+                w=closed h=closed
+                [ "$want" = open ] && w=open
+                [ "$RI_STATE" = open ] && h=open
+            else
+                w=$want h=$RI_HAVE
+            fi
+            echo "disagree $label $iss $w $h"
+            DISAGREE=1
+            return
+        fi
+        if [ "$want" = open ]; then
+            if gh issue reopen "$n" --repo "$r" > /dev/null 2>&1 < /dev/null; then
+                echo "reopened $iss"
+            else
+                echo "failed reopen $iss -- $RERUN"; FAILED=1
+            fi
+        elif [ "$RI_STATE" = open ]; then
+            if gh issue close "$n" --repo "$r" --reason "${want/-/ }" > /dev/null 2>&1 < /dev/null; then
+                echo "closed $iss $want"
+            else
+                echo "failed close $iss -- $RERUN"; FAILED=1
+            fi
+        else
+            # Closed for another reason: set the reason, leaving it closed.
+            if gh api --method PATCH "repos/$r/issues/$n" -f state=closed -f "state_reason=${want/-/_}" > /dev/null 2>&1 < /dev/null; then
+                echo "closed $iss $want"
+            else
+                echo "failed close $iss -- $RERUN"; FAILED=1
+            fi
+        fi
+    }
+
+    if [ -n "$TAG" ]; then
+        jq -c --arg t "$TAG" "$JQ_TAG_KEY"'[.[] | select((.tag | tag_key) == ($t | tag_key))]' "$T/ms.json" > "$T/sel.json"
+        [ "$(jq length "$T/sel.json")" -gt 0 ] || { echo "$PROG: $ROADMAP_ARG has no milestone $TAG" >&2; exit 64; }
+    else
+        cp "$T/ms.json" "$T/sel.json"
+    fi
+    n=$(jq length "$T/sel.json")
+    i=0
+    while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
+        jq -c --argjson i "$i" '.[$i]' "$T/sel.json" > "$T/m.json"
+        i=$((i + 1))
+        ISSUE=$(jq -r .issue "$T/m.json")
+        ri_pointer_ok "$ISSUE" || continue
+        one "$(jq -r .tag "$T/m.json")" "$ISSUE" "$(ri_want "$T/m.json")"
+    done
+    # The roadmap's own issue: open while Active, closed once Done.
+    if [ -z "$TAG" ] && [ -n "$PARENT" ] && [ "$FAILED" = 0 ]; then
+        case "$(ri_fm_scalar "$ROADMAP_FILE" status)" in
+            Active) one roadmap "$PARENT" open ;;
+            Done) one roadmap "$PARENT" completed ;;
+        esac
+    fi
+    [ "$FAILED" = 0 ] || exit 4
+    [ "$DISAGREE" = 0 ] || exit 1
     exit 0
 fi
 
@@ -115,22 +318,6 @@ REFUSED=0 FAILED=0
 # line after `status:`; `set<TAB>line<TAB>text` rewrites a line; `add<TAB>
 # line<TAB>text` adds one after it.
 : > "$T/edits"
-
-# create <repo> <title> <body-file>: create the issue and print its pointer.
-create() {
-    local url
-    url=$(gh issue create --repo "$1" --title "$2" --body-file "$3" 2> "$T/create.err" < /dev/null) || return 1
-    ri_issue_from_url "$(printf '%s' "$url" | tail -n 1)"
-}
-
-# link <parent owner/repo#n> <child owner/repo#n>: make the child a sub-issue
-# of the parent. The REST call takes the child's id, read first.
-link() {
-    local id cr=${2%%#*} cn=${2##*#} pr=${1%%#*} pn=${1##*#}
-    id=$(gh api "repos/$cr/issues/$cn" --jq .id 2> "$T/link.err" < /dev/null) || return 1
-    [[ $id =~ ^[1-9][0-9]*$ ]] || return 1
-    gh api --method POST "repos/$pr/issues/$pn/sub_issues" -F "sub_issue_id=$id" > /dev/null 2> "$T/link.err" < /dev/null
-}
 
 ri_visibility "$ROADMAP_REPO"
 ROADMAP_VIS=$RI_V
@@ -164,7 +351,13 @@ while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
     TAGV=$(jq -r .tag "$T/m.json")
     ISSUE=$(jq -r .issue "$T/m.json")
     if ri_pointer_ok "$ISSUE"; then
-        echo "unchanged $ISSUE"
+        # Recorded: link it when an earlier run's link failed after the create.
+        if ! ri_issue_read "$ISSUE"; then
+            echo "failed read $ISSUE -- $RERUN"
+            FAILED=1; break
+        fi
+        link_repair "$ISSUE"
+        case $? in 1) echo "unchanged $ISSUE" ;; 2) break ;; esac
         continue
     fi
     # A finished milestone gets no new issue.

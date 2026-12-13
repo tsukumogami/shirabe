@@ -86,11 +86,12 @@ ri_title() {
 
 # ri_milestones <roadmap.md>: the items, in source order, as a JSON array of
 # {number, tag, title, issue, issue_line, status_line, heading_line, outcome,
-# evidence, status, takes_work, closes}. issue is the Issue line's value as
-# written ("" without one); the *_line values are the file's line numbers (0
-# when absent). outcome joins its lines with single spaces; evidence is one
-# string per `- ` clause, its indented continuation joined. status, takes_work
-# and closes are lib_roadmap_features', matched by position.
+# evidence, status, takes_work, satisfies, closes}. issue is the Issue line's
+# value as written ("" without one); the *_line values are the file's line
+# numbers (0 when absent). outcome joins its lines with single spaces;
+# evidence is one string per `- ` clause, its indented continuation joined.
+# status, takes_work, satisfies and closes are lib_roadmap_features', matched
+# by position.
 ri_milestones() {
     local tsv feats
     lib_roadmap_words "$1"
@@ -144,7 +145,8 @@ ri_milestones() {
             | {number: ($r[0] | tonumber), tag: $r[1], title: $r[2], issue: $r[3],
                issue_line: ($r[4] | tonumber), status_line: ($r[5] | tonumber), heading_line: ($r[6] | tonumber),
                outcome: $r[7], evidence: (($r[8] // "") | if . == "" then [] else split("\u001f") end),
-               status: ($p.status // ""), takes_work: ($p.takes_work // true), closes: ($p.closes // false)})'
+               status: ($p.status // ""), takes_work: ($p.takes_work // true),
+               satisfies: ($p.satisfies // false), closes: ($p.closes // false)})'
 }
 
 # ri_visibility <owner/repo>: set RI_V to the repository's visibility, read
@@ -171,4 +173,54 @@ ri_issue_from_url() {
     local re='^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)$'
     [[ $1 =~ $re ]] || return 1
     printf '%s#%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+
+# ri_want <milestone.json>: the state the milestone's issue is held to, from
+# the fixed status-to-state table: `completed` for a status that satisfies
+# (Done and its spellings, Completed, Verified), `not-planned` for one that
+# closes without satisfying (Dropped), and `open` for the rest (Not started,
+# In progress). It reads `satisfies` first, not only the table's `closes`,
+# because v4's Completed keeps the milestone on the roadmap (closes false)
+# while its work, and so its issue, is finished.
+ri_want() {
+    jq -r 'if .satisfies then "completed" elif .closes then "not-planned" else "open" end' "$1"
+}
+
+# ri_issue_read <owner/repo#n>: read the issue in one GraphQL query and set
+# RI_STATE (open or closed), RI_HAVE (open, completed, not-planned or
+# duplicate), RI_MERGED (true when its last ClosedEvent names a merged pull
+# request as the closer, else false) and RI_PARENT (the owner/repo#n it is a
+# sub-issue of, or empty). Returns 1 when the read fails or answers anything
+# else. Call it outside a command substitution.
+RI_ISSUE_Q='query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      state stateReason
+      parent { number repository { nameWithOwner } }
+      timelineItems(last: 20, itemTypes: CLOSED_EVENT) {
+        nodes { ... on ClosedEvent { closer { ... on PullRequest { merged } } } }
+      }
+    }
+  }
+}'
+RI_STATE= RI_HAVE= RI_MERGED= RI_PARENT=
+ri_issue_read() {
+    local r=${1%%#*} n=${1##*#} out row
+    RI_STATE= RI_HAVE= RI_MERGED= RI_PARENT=
+    out=$(gh api graphql -f query="$RI_ISSUE_Q" -f owner="${r%%/*}" -f name="${r#*/}" -F number="$n" 2> /dev/null < /dev/null) || return 1
+    row=$(printf '%s' "$out" | jq -r '.data.repository.issue // empty
+        | select(.state == "OPEN" or .state == "CLOSED")
+        | [(.state | ascii_downcase),
+           (if .state == "OPEN" then "open"
+            elif .stateReason == "NOT_PLANNED" then "not-planned"
+            elif .stateReason == "DUPLICATE" then "duplicate"
+            else "completed" end),
+           (((.timelineItems.nodes // []) | last // {} | .closer // {} | .merged) == true | tostring),
+           (if .parent then "\(.parent.repository.nameWithOwner)#\(.parent.number)" else "" end)]
+        | join("\t")' 2> /dev/null)
+    [ -n "$row" ] || return 1
+    IFS=$'\t' read -r RI_STATE RI_HAVE RI_MERGED RI_PARENT <<EOF
+$row
+EOF
+    return 0
 }

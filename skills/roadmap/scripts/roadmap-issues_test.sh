@@ -17,6 +17,17 @@
 # another owner's repository is refused as owner. A run without --no-pr is
 # refused as usage, before any gh call.
 #
+# check and sync, against the stand-in's issue state and ClosedEvent closer:
+# an In progress milestone whose issue a merged pull request closed is
+# `awaiting-verdict` to check (exit 0) and left closed by sync, and reopened
+# by sync --confirmed; Done (on v3), Completed and Verified leave a
+# merge-closed issue closed as completed with no write; Dropped changes a
+# completed close to not planned in place; Done with the issue open closes it
+# as completed; an In progress issue closed by hand is a disagreement (exit
+# 1) that sync reopens; a Done roadmap's own issue closes. A link that failed
+# after the create is made on the next ensure or sync, and a second run
+# prints unchanged. A failed read exits 4 naming the sync that redoes it.
+#
 # Usage: bash skills/roadmap/scripts/roadmap-issues_test.sh
 set -uo pipefail
 
@@ -151,6 +162,131 @@ bash "$RI" ensure "$RM" > "$T/out" 2>&1
 eq "ensure without --no-pr is refused as usage" 64 $?
 eq "  ... before any gh call" "" "$(cat "$RI_GH/calls")"
 cmp -s "$FX/ROADMAP-one.md" "$RM" && ok "  ... and the roadmap is untouched" || bad "  ... and the roadmap is untouched"
+
+# ---- check and sync: the status-to-state table --------------------------
+# ensured: a fresh world holding ROADMAP-one.md after ensure, M1's issue
+# acme/widgets#2 linked under the roadmap's acme/widgets#1.
+ensured() {
+    world ROADMAP-one.md
+    bash "$RI" ensure "$RM" --no-pr > /dev/null 2>&1 || bad "ensure sets up the world" "$(cat "$RI_GH/calls")"
+    : > "$RI_GH/calls"
+}
+# status <text>: M1's Status line on the roadmap.
+status() { sed "s/^\*\*Status:\*\* .*/**Status:** $1/" "$RM" > "$T/st" && cat "$T/st" > "$RM"; }
+# v3: the roadmap read as roadmap/v3, whose closing status is Done (v4 has none).
+v3() { sed "s|^schema: roadmap/v4\$|schema: roadmap/v3|" "$RM" > "$T/st" && cat "$T/st" > "$RM"; }
+# issue2 <STATE> <REASON|-> <merged|other|->: acme/widgets#2 as GitHub holds it.
+issue2() {
+    local f="$RI_GH/issues/acme_widgets_2"
+    echo "$1" > "$f.state"
+    rm -f "$f.reason" "$f.closer"
+    [ "$2" = - ] || echo "$2" > "$f.reason"
+    [ "$3" = - ] || echo "$3" > "$f.closer"
+}
+have2() { local f="$RI_GH/issues/acme_widgets_2"; echo "$(cat "$f.state") $(cat "$f.reason" 2>/dev/null)"; }
+
+echo "== a merge closed M1's issue while M1 reads In progress =="
+ensured
+status "In progress"
+issue2 CLOSED COMPLETED merged
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check reports the issue awaiting its verdict and exits 0" "0 awaiting-verdict M1 acme/widgets#2" "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" --tag M1 2> "$T/err"); RC=$?
+eq "sync --tag M1 without --confirmed leaves it" "0 unchanged acme/widgets#2" "$RC $OUT"
+eq "  ... closed, with no gh write" "CLOSED COMPLETED|" "$(have2)|$(writes)"
+OUT=$(bash "$RI" sync "$RM" --tag M1 --confirmed 2> "$T/err"); RC=$?
+eq "sync --tag M1 --confirmed (a changes-needed verdict or a reopen) reopens it" "0 reopened acme/widgets#2" "$RC $OUT"
+eq "  ... through gh issue reopen" "issue reopen 2 --repo acme/widgets" "$(writes)"
+eq "  ... and the issue is open" "OPEN" "$(cat "$RI_GH/issues/acme_widgets_2.state")"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check then prints nothing for M1" "0 " "$RC $OUT"
+
+echo "== a confirmed verdict that closes M1 =="
+for st in Done Completed Verified; do
+    ensured
+    [ "$st" = Done ] && v3
+    status "$st"
+    issue2 CLOSED COMPLETED merged
+    OUT=$(bash "$RI" sync "$RM" --tag M1 --confirmed 2> "$T/err"); RC=$?
+    eq "$st, the issue closed by the merge: unchanged" "0 unchanged acme/widgets#2" "$RC $OUT"
+    eq "  ... no gh write, closed as completed" "|CLOSED COMPLETED" "$(writes)|$(have2)"
+    OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+    eq "  ... and check prints nothing" "0 " "$RC $OUT"
+done
+ensured
+v3
+status Dropped
+issue2 CLOSED COMPLETED merged
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check on Dropped with the issue closed as completed disagrees on the reason" "1 disagree M1 acme/widgets#2 not-planned completed" "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" --tag M1 --confirmed 2> "$T/err"); RC=$?
+eq "Dropped, closed as completed by the merge: the reason changes" "0 closed acme/widgets#2 not-planned" "$RC $OUT"
+eq "  ... in place, the issue left closed" "api --method PATCH repos/acme/widgets/issues/2 -f state=closed -f state_reason=not_planned|CLOSED NOT_PLANNED" "$(writes)|$(have2)"
+ensured
+v3
+status Done
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check on Done with the issue still open disagrees" "1 disagree M1 acme/widgets#2 closed open" "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" --tag M1 --confirmed 2> "$T/err"); RC=$?
+eq "Done, no pull request closed the issue: it closes as completed" "0 closed acme/widgets#2 completed" "$RC $OUT"
+eq "  ... through gh issue close" "issue close 2 --repo acme/widgets --reason completed|CLOSED COMPLETED" "$(writes)|$(have2)"
+OUT=$(bash "$RI" sync "$RM" --tag M1 --confirmed 2> "$T/err"); RC=$?
+eq "  ... and a second sync changes nothing" "0 unchanged acme/widgets#2|" "$RC $OUT|$(writes | grep -v '^issue close')"
+
+echo "== an In progress milestone's issue closed by hand =="
+ensured
+status "In progress"
+issue2 CLOSED COMPLETED other
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check disagrees and exits 1" "1 disagree M1 acme/widgets#2 open closed" "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
+eq "sync reopens it, and the roadmap's own issue (Active) stays open" "0 reopened acme/widgets#2
+unchanged acme/widgets#1" "$RC $OUT"
+eq "  ... the one write the reopen" "issue reopen 2 --repo acme/widgets" "$(writes)"
+bash "$RI" check "$RM" > /dev/null 2>&1
+eq "  ... after which check agrees" 0 $?
+sed 's/^status: Active$/status: Done/' "$RM" > "$T/st" && cat "$T/st" > "$RM"
+v3
+status Done
+issue2 CLOSED COMPLETED merged
+OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
+eq "sync on a Done roadmap closes the roadmap's own issue" "0 unchanged acme/widgets#2
+closed acme/widgets#1 completed" "$RC $OUT"
+
+echo "== a link that failed after the create =="
+world ROADMAP-one.md
+echo 'sub_issues' > "$RI_GH/fail"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure whose link fails exits 4, the pointers recorded" "4 recorded" "$RC $(grep -c '^\*\*Issue:\*\* acme/widgets#2$' "$RM" | sed 's/^1$/recorded/')"
+rm -f "$RI_GH/fail"
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "the next ensure links the recorded issue" "0 unchanged acme/widgets#1
+linked acme/widgets#2" "$RC $OUT"
+eq "  ... as a sub-issue of the roadmap's issue" "acme/widgets#1 acme/widgets#2" "$(cat "$RI_GH/links")"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "  ... and a second run prints unchanged" "0 unchanged acme/widgets#1
+unchanged acme/widgets#2" "$RC $OUT"
+world ROADMAP-one.md
+echo 'sub_issues' > "$RI_GH/fail"
+bash "$RI" ensure "$RM" --no-pr > /dev/null 2>&1
+rm -f "$RI_GH/fail"
+OUT=$(bash "$RI" sync "$RM" --tag M1 2> "$T/err"); RC=$?
+eq "sync links it too" "0 linked acme/widgets#2
+unchanged acme/widgets#2" "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" --tag M1 2> "$T/err"); RC=$?
+eq "  ... and a second sync prints unchanged" "0 unchanged acme/widgets#2" "$RC $OUT"
+
+echo "== a GitHub failure during sync =="
+ensured
+v3
+status Done
+echo 'graphql' > "$RI_GH/fail"
+OUT=$(bash "$RI" sync "$RM" --tag M1 --confirmed 2> "$T/err"); RC=$?
+eq "sync whose read fails exits 4 with its rerun command" "4 failed read acme/widgets#2 -- roadmap-issues.sh sync $RM --tag M1 --confirmed" "$RC $OUT"
+eq "  ... writing nothing" "" "$(writes)"
+bash "$RI" sync "$RM" --tag M9 > /dev/null 2>&1
+eq "sync --tag naming no milestone is usage" 64 $?
 
 echo
 echo "roadmap-issues_test.sh: $PASS passed, $FAIL failed"
