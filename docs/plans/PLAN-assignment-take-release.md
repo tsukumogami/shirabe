@@ -87,6 +87,7 @@ first caller, and each part's file list carries over to the steps that use it.
 - [ ] `/work-on` on a free issue runs one `gh issue edit <n> --repo <owner/repo> --add-assignee <login>`, and the run does not reach `setup_issue_backed` until `verify-take` exits 0.
 - [ ] `/work-on` on an issue already assigned to the session's own login goes on to `setup_issue_backed` with no write: the gh call log holds no `gh issue edit`.
 - [ ] When `verify-take` exits 10 (a second account appeared during the take), the run removes only its own login, proves it with `verify-release`, and stops at `done_blocked` naming the other account.
+- [ ] When `take_issue`'s fresh read finds the issue changed since `work-on-open.sh` read it (held, contested or done, exit 10 to 12), the run stops at `done_blocked` naming the holder and its `next=`, with no assignee write and no release in the gh call log.
 - [ ] When `verify-take` exits 13, the run stops at `done_blocked` with the permission `next=` shown in its reason.
 - [ ] A run that found the issue already assigned to its own login (as a manager's worker does) and stops at `done_blocked` leaves the assignment in place: the gh call log holds no `--remove-assignee`.
 - [ ] A run that took the issue itself and stops at `done_blocked` or abandons with no pull request for the issue removes its login in `release_issue`; `verify-release` exits 0 and the issue shows no assignee from this run.
@@ -121,7 +122,7 @@ New take and release states and `done_declined` in `coordinate.md`, the new `coo
 ## Implementation Sequence
 
 The steps run in order in one pull request. Steps 2, 3 and 5 need only
-Step 1 and could run beside each other; Step 4 needs Step 3.
+Step 1 and could run beside each other; Step 4 needs Steps 2 and 3, since it uses the `verify-take` and `verify-release` modes Step 2 adds.
 
 Shared files stay narrow. `pick-facts.sh` gains only the claim fields and
 their GraphQL reads (Step 3), and `coordinate.md` gains only the take and

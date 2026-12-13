@@ -396,7 +396,8 @@ unit-claim.sh verify-release --issue <owner/repo#n> [--login L] [--allow-repos R
 `--allow-repos` is a comma-separated list of `owner/repo`; an issue outside
 it exits 2. The manager passes the roadmap's own repository and the
 repositories its units already name. `/work-on` and `/execute` pass nothing:
-the issue they were handed is the one they read.
+the issue they were handed is the one they read. Without the flag no
+repository check runs.
 Every mode prints `key=value` lines on stdout: `issue=`, `login=`, `claim=`,
 `holders=` (comma-separated), `via=`, `last_activity=`, `age_hours=`,
 `silent=`, `verdict=` (the word the manager's verdict table routes on,
@@ -459,11 +460,11 @@ words on unused codes:
 | `take-free` | 23 | `take_roadmap`, `take_milestone` | the write state |
 | `take-own` | 24 | both | `start_posture` or `dispatch`, no write |
 | `take-held` | 27 | both | `done_declined` (roadmap) or `pick_facts` (milestone) |
-| `take-done` | 28 | both | `start_posture` (roadmap: its close path runs as today) or `pick_facts` |
+| `take-done` | 28 | both | `start_posture` (roadmap: the close path runs as today and starts no unit's work) or `pick_facts` |
 | `nothing-free` | 33 | `pick_facts` | `wait` |
 | `take-confirmed` | 55 | the write states | `start_posture` or `dispatch` |
-| `take-crowded` | 56 | the write states | the release state, then decline |
-| `take-dropped` | 57 | the write states | `done_declined` (roadmap) or `wait` (milestone), with the `next=` line in the capture |
+| `take-crowded` | 56 | the write states | `release_roadmap_declined` (roadmap), whose `released` goes to `done_declined`, or `release_milestone` then `pick_facts` (milestone) |
+| `take-dropped` | 57 | the write states, on `verify-take` exit 13 (login missing) | `done_declined` (roadmap) or `wait` (milestone), with the `next=` line in the capture |
 | `release-owed` | 34 | `pick_facts` | `release_milestone`, then `pick_facts` |
 | `released` | 58 | the release states | the state's one terminal (below) |
 | `release-pending` | 59 | the release states | itself, after a re-run |
@@ -494,7 +495,9 @@ output. No state treats a failed read as any claim.
   directive names `--remove-assignee`; the gate runs `verify-release`. The
   edges into `done_stopped` target the first and the `handed_over` edge into
   `done_handed_over` the second, and each goes on to its terminal with the
-  same `context_assignments`. The `closed` edges into `done` don't.
+  same `context_assignments`. A third, `release_roadmap_declined`, is where a
+  crowded roadmap take goes: it removes the run's own login, and `released`
+  goes to `done_declined` naming the other account. The `closed` edges into `done` don't.
 - `release_milestone`: the same pair for a milestone the manager drops.
   `pick-facts.sh` emits `release-owed` when a unit this run took (it is in
   `coord/takes.json`) reads `own`, has no live holding, and stands paused in
@@ -533,8 +536,9 @@ fallback that re-runs the read. `take_issue_write`'s directive names the
 to `release_issue` and then `done_blocked` naming the other account, 13 goes
 to `done_blocked` with the permission `next=`. `release_issue` sits on the edges into `done_blocked`
 and the abandon terminal, taken only when this run made the assignment
-itself (`take_issue_write` confirmed, recorded as the session key
-`work/took_issue`) and no pull request exists for the issue (`owned-pr.sh`
+itself (the session key `work/took_issue`, written when
+`take_issue_write`'s add-assignee write runs, before `verify-take`, so a
+crowded take is released too) and no pull request exists for the issue (`owned-pr.sh`
 finds none); its gate runs `verify-release`. A run that read `own` at
 `take_issue`, such as a manager's worker on a milestone the manager took,
 never reaches it: the assignment is the manager's to keep or release. Edges
