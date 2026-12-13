@@ -89,9 +89,10 @@ What's missing is the roadmap level. The requirements this design answers:
   pull request that stops qualifying goes back to draft (R12). The held pull
   request is never ready without the Done commit on its branch: it stays a
   draft from the take until close-out has committed the move to Done, and
-  the revert of that commit returns it to draft. A ready held pull request
-  is therefore always a finished one, so a check that reads ready pull
-  requests as complete work never sees one that is still in flight.
+  `check` returns it to draft before it writes the revert. A ready held pull
+  request is therefore always a finished one, so shirabe's lifecycle check,
+  which reads a ready pull request carrying a plan as finished work, never
+  sees one still in flight.
 - The manager reads the held pull request before each dispatch, after each
   confirmed edit and at close-out, and stops if it was closed, merged early
   or no longer closes the issue (R11).
@@ -306,8 +307,10 @@ reads the setting first. Subcommands:
   recorded no dispatch yet, it repeats the race read first (the second race
   read). When the pull request is ready and the roadmap at the default
   branch's head no longer has every milestone closed, or a required check
-  failed on the Done commit, it writes the revert commit, returns the pull
-  request to draft and prints `held=back-to-draft`; that is a success, and
+  failed on the Done commit, it returns the pull request to draft first and
+  then writes the revert commit, and prints `held=back-to-draft`; a failure
+  between the two leaves a draft still carrying Done, which the next `check`
+  finishes; that is a success, and
   the run keeps going. When the second race read finds a lower-numbered
   foreign closing pull request, it withdraws its own through the per-unit
   withdraw and exits 3. Otherwise it prints `held=ok`. `check` is not a pure

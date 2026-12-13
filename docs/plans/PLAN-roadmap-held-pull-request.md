@@ -145,7 +145,7 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 ### Step 5: check returns a ready held pull request to draft when a milestone reopens
 
-`check` writes the revert commit (`Return the roadmap to active`) and returns the pull request to draft when the roadmap at the default branch's head no longer has every milestone closed or a required check failed on the Done commit, and reports a closed, merged-early or unlinked pull request or a changed setting with exits 6, 7, 8 and 9 and a `next=` each (script and test only).
+`check` returns the pull request to draft and then writes the revert commit (`Return the roadmap to active`) when the roadmap at the default branch's head no longer has every milestone closed or a required check failed on the Done commit, and reports a closed, merged-early or unlinked pull request or a changed setting with exits 6, 7, 8 and 9 and a `next=` each (script and test only).
 
 ### Step 6: a held roadmap claims its unclaimed milestones, and hand-back lets only those claims lapse
 
