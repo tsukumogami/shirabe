@@ -1176,7 +1176,7 @@ issue_sync() {
     # The lines the sync printed before it failed stand: those writes landed.
     [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^failed ' || true
     [ "$rc" = 0 ] && return 0
-    why=$(printf '%s\n' "$out" | sed -n 's/^failed \([a-z-]*\) .*/\1/p' | head -n 1)
+    why=$(sed -n '/^failed /{s/^failed \([a-z-]*\) .*/\1/p;q;}' <<< "$out")
     printf 'issue-sync-failed %s %s -- roadmap-issues.sh sync %s --tag %s --confirmed\n' \
         "$TAG" "${why:-exit-$rc}" "$ROADMAP_READ" "$(case "$TAG" in *' '*) printf '"%s"' "$TAG" ;; *) printf '%s' "$TAG" ;; esac)"
 }

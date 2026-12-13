@@ -901,20 +901,20 @@ echo "== --confirm: a verified verdict keeps the merge-closed issue closed =="
 mvi_seed Done
 ri_issue 41 CLOSED COMPLETED merged
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
-eq "--confirm removes the row and prints unchanged for MV1's issue" "0 0|unchanged acme/widgets#41|$SR" "$rc $(live | jq '.side_effects | length')|$(printf '%s\n' "$OUT" | paste -sd '|' -)"
+eq "--confirm removes the row and prints unchanged for MV1's issue" "0 0|unchanged acme/widgets#41|$SR" "$rc $(live | jq '.side_effects | length')|${OUT//$'\n'/|}"
 eq "  ... no issue write; it stays closed as completed" "|CLOSED COMPLETED" "$(ri_writes)|$(ri_have 41)"
 
 echo "== --confirm: Dropped sets the reason to not planned =="
 mvi_seed Dropped
 ri_issue 41 CLOSED COMPLETED merged
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
-eq "--confirm prints closed not-planned" "0|closed acme/widgets#41 not-planned|$SR" "$rc|$(printf '%s\n' "$OUT" | paste -sd '|' -)"
+eq "--confirm prints closed not-planned" "0|closed acme/widgets#41 not-planned|$SR" "$rc|${OUT//$'\n'/|}"
 eq "  ... and the issue's state reason is not planned" "CLOSED NOT_PLANNED" "$(ri_have 41)"
 
 echo "== --confirm: Done with the issue still open closes it =="
 mvi_seed Done
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
-eq "--confirm prints closed completed" "0|closed acme/widgets#41 completed|$SR" "$rc|$(printf '%s\n' "$OUT" | paste -sd '|' -)"
+eq "--confirm prints closed completed" "0|closed acme/widgets#41 completed|$SR" "$rc|${OUT//$'\n'/|}"
 eq "  ... through gh issue close, as completed" "issue close 41 --repo acme/widgets --reason completed|CLOSED COMPLETED" "$(ri_writes)|$(ri_have 41)"
 
 echo "== --confirm: a GitHub failure during the sync =="
@@ -923,7 +923,7 @@ echo graphql > "$RI_GH/fail"
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
 eq "--confirm exits 0 as without the failure, naming the sync that redoes it" \
     "0 0|issue-sync-failed MV1 read -- roadmap-issues.sh sync docs/roadmaps/ROADMAP-plugin-system.md --tag MV1 --confirmed|$SR" \
-    "$rc $(live | jq '.side_effects | length')|$(printf '%s\n' "$OUT" | paste -sd '|' -)"
+    "$rc $(live | jq '.side_effects | length')|${OUT//$'\n'/|}"
 eq "  ... and no issue write" "" "$(ri_writes)"
 
 echo "== --confirm: a changes-needed verdict reopens the merge-closed issue =="
@@ -938,7 +938,7 @@ eq "the changes-needed verdict's edit opens" 0 $rc; [ $rc = 0 ] || cat "$T/err"
 db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' --arg r "$(on_branch "$(jq -r '.prs[-1].headRefName' "$GH_DB")")"
 ri_issue 42 CLOSED COMPLETED merged
 OUT=$(bash "$RS" "${W[@]}" --confirm MV2 2>"$T/err"); rc=$?
-eq "--confirm prints reopened for MV2's issue" "0|reopened acme/widgets#42|$SR" "$rc|$(printf '%s\n' "$OUT" | paste -sd '|' -)"; [ $rc = 0 ] || cat "$T/err"
+eq "--confirm prints reopened for MV2's issue" "0|reopened acme/widgets#42|$SR" "$rc|${OUT//$'\n'/|}"; [ $rc = 0 ] || cat "$T/err"
 eq "  ... through gh issue reopen, and the issue is open" "issue reopen 42 --repo acme/widgets|OPEN" "$(ri_writes)|$(cat "$RI_GH/issues/acme_widgets_42.state")"
 
 echo "== --confirm: a reopen to In progress reopens the issue =="
@@ -952,7 +952,7 @@ bash "$RS" "${W[@]}" --reopen MV1 --entry "$(fpost "$T/fi.txt")" >/dev/null 2>"$
 eq "the reopen edit opens" 0 $rc; [ $rc = 0 ] || cat "$T/err"
 db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' --arg r "$(on_branch "$(jq -r '.prs[-1].headRefName' "$GH_DB")")"
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
-eq "--confirm prints reopened for MV1's issue" "0|reopened acme/widgets#41|$SR" "$rc|$(printf '%s\n' "$OUT" | paste -sd '|' -)"; [ $rc = 0 ] || cat "$T/err"
+eq "--confirm prints reopened for MV1's issue" "0|reopened acme/widgets#41|$SR" "$rc|${OUT//$'\n'/|}"; [ $rc = 0 ] || cat "$T/err"
 eq "  ... and the issue is open" "OPEN" "$(cat "$RI_GH/issues/acme_widgets_41.state")"
 PATH=$PATH_BEFORE
 
