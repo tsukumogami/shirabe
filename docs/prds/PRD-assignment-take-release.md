@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   Sessions that can't message each other, and people who don't run shirabe,
   can't tell from GitHub who holds a roadmap or a milestone. No skill reads or
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-assignment-take-release.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
