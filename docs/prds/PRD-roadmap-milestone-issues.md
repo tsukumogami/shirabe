@@ -111,9 +111,15 @@ Terms used below:
   means that command, whoever runs it.
 - **Open status** and **closing status** follow the roadmap's milestone
   status vocabulary: a status closes when that vocabulary marks it as
-  closing. Today the closing statuses are Done (and its spellings) on
-  `roadmap/v1`-`v3`, Verified on `roadmap/v4`, and Dropped on both. Not
+  closing (`skills/roadmap/references/milestone-statuses.json`, its
+  `closes` field). Today the closing statuses are Done, Shipped and Closed
+  on `roadmap/v1`-`v3`, Verified on `roadmap/v4`, and Dropped on both. Not
   started, In progress and `roadmap/v4`'s Completed are open.
+- **A term matches** text when it appears as a whole token: bounded on
+  each side by the start or end of the text or by a character that is not
+  a letter, digit, `-` or `_`. Matching ignores case. So the tag `M1`
+  matches `see M1.` but not `M10`, and the repository name `vision`
+  matches `the vision repo` but not `envisioned`.
 - **A finished milestone** is one whose status is a closing status.
 
 **Issue state for each milestone status:**
@@ -132,8 +138,8 @@ has exactly one issue, in the repository that holds the roadmap document.
 Draft roadmaps get none. The issue's title is the roadmap's title.
 
 **R2. One issue per unfinished milestone.** Every milestone of an Active
-roadmap that isn't finished has exactly one issue. A milestone already
-finished when issues are first created gets none.
+roadmap that isn't finished has exactly one issue. A finished milestone
+with no recorded issue gets none, whenever the issue step runs.
 
 **R3. Where a milestone's issue lives.** A milestone's issue lives in the
 repository where its work lands. The roadmap author names that repository
@@ -154,7 +160,7 @@ issue the roadmap records.
 title without its roadmap tag, and its body holds the milestone's Outcome
 and Evidence text, under plain headings saying what the milestone delivers
 and how its completion will be seen. A roadmap issue's body holds the
-roadmap's own summary of what it is for. When R6 applies, the author's
+roadmap's `theme` frontmatter text. When R6 applies, the author's
 public title and text take the place of all of these.
 
 **R6. Visibility.** The rule depends on where the roadmap and the issue
@@ -166,6 +172,7 @@ live, read from GitHub when the issue step runs:
 | private | private | R5's text, no extra check |
 | private | public | the author's public title and text, which must pass the leak check |
 | public | private | refused: a public roadmap would record a private repository |
+| either | internal, or visibility unreadable | refused, with the way forward |
 
 The author writes the public title and text in an optional per-milestone
 field of the roadmap; its syntax is the design's to choose, and the roadmap
@@ -174,19 +181,22 @@ field, or whose text fails the leak check, is refused with the reason and
 the way forward, and the other milestones proceed.
 
 **The leak check** refuses public title or text that contains any of:
-a path beginning `docs/`, a file name ending `.md`, the name of the
-roadmap's repository (`owner/repo` or the bare repository name), a URL
-into the roadmap's repository, an issue reference (`#n` or `owner/repo#n`)
-into the roadmap's repository, or the milestone's or any sibling
-milestone's roadmap tag. Matching is case-insensitive.
+a substring `docs/`; a token ending `.md`; a match for the roadmap
+repository's name, as `owner/repo` or as the bare repository name; a
+substring naming a URL into the roadmap's repository; a `#n` issue
+reference; or a match for the milestone's own or any sibling milestone's
+roadmap tag. A bare `#n` is refused because in a public issue it would
+resolve against the public repository, not the one the author meant.
 
-**R7. Nothing identifies the tool or the run.** The issue titles and bodies
-this feature writes, and the issue reference lines it adds to pull
-request bodies, contain none of: an HTML comment; the words `shirabe`,
-`koto` or `niwa`; a slash-command name such as `/work-on`; a 32-character
-hexadecimal run id; a koto request id (`req-` followed by an id); a koto
-session name of the form `<skill>-<topic>`; or the name of a coordinator
-session. The feature adds no label, posts no comment, and sets no assignee.
+**R7. Nothing identifies the tool or the run.** The text this feature
+composes itself (everything in an issue title or body other than the
+author's words copied from the roadmap, and the issue reference lines it
+adds to pull request bodies) contains none of: the substring `<!--`; a match for
+`shirabe`, `koto` or `niwa`; a `/` immediately followed by the name of a
+skill in this repository's `skills/` directory; a run of 32 hexadecimal
+characters; a match for `req-` followed by letters, digits and `-`; or a
+match for the name of any koto session open when the text was written.
+The feature adds no label, posts no comment, and sets no assignee.
 
 **R8. The roadmap records the pairing; the issue doesn't copy the
 roadmap.** The roadmap document records the roadmap's issue and each
@@ -250,7 +260,8 @@ reopens one whose milestone has a closing status.
 **R15. The roadmap's issue follows the roadmap.** The roadmap's issue is
 closed when the roadmap reads Done on the default branch, whether by the
 author's transition or by the completion cascade, and open while it reads
-Active.
+Active. A roadmap in any other status has no expected issue state, and the
+agreement check skips its issue.
 
 **R16. The completion cascade.** The cascade that deletes a finished
 roadmap once every issue it references is closed does not count the
@@ -296,9 +307,10 @@ unit. Nothing in this feature reads or writes an issue's assignees.
 ### Non-functional
 
 **R22. Deterministic on the happy path.** Creating, finding, pairing,
-checking and syncing issues run as scripts that need no agent judgement
-when everything works. Each script's header lists every output line it
-prints and every exit code.
+checking and syncing issues each run to completion from a plain shell,
+with no agent in the loop, when everything works. Each script's header
+has a section listing every exit code it returns and the prefix of every
+line it prints.
 
 **R23. Every refusal and failure has a way forward.** Each refusal, and
 each GitHub or git failure (authentication, permission, network, rate
@@ -310,7 +322,9 @@ partway through leaves state the next run completes (R9).
 facts script, its workflow template and its roadmap status script are also
 changed by later work on assignment and held pull requests. This feature's
 changes to them add fields, calls and output lines; they rename or remove
-no existing field, and change the meaning of no existing exit code.
+no existing field, and change the meaning of no existing exit code. Their
+existing test cases keep their assertions; new behaviour is tested in new
+cases.
 
 ## Acceptance Criteria
 
@@ -335,6 +349,13 @@ Creation and placement:
   neither contains the roadmap's file path. (R5, R8)
 - [ ] The roadmap validator accepts a roadmap using the repository field
   and the public text field. (R3, R6)
+- [ ] The roadmap issue's body is the roadmap's `theme` text and contains
+  no file path. (R5)
+- [ ] A milestone added to an Active roadmap after its issues exist gets
+  an issue on the next run of the issue step unless it is already
+  finished. (R2, R10)
+- [ ] Running the issue step by hand, or a coordinator reconcile, on a
+  roadmap whose issues all exist creates nothing. (R9, R10)
 
 Visibility:
 
@@ -345,26 +366,44 @@ Visibility:
   `docs/` path, the roadmap repository's name, or a sibling's tag, it is
   refused naming the matched term. (R6, R23)
 - [ ] For a public roadmap with a milestone landing in a public repository,
-  no public text field is needed and the issue is created from R5's text.
+  and for a private roadmap with one landing in a private repository, no
+  public text field is needed and the issue is created from R5's text.
   (R6)
+- [ ] The leak check, run alone on fixture text, refuses each listed term
+  (a `docs/` path, a `.md` name, `owner/repo`, the bare repository name in
+  another case, a URL into the repository, `#12`, the milestone's own tag,
+  a sibling's tag) and passes text containing `M10` when the tag is `M1`
+  and `envisioned` when the repository is `vision`. (R6)
+- [ ] A milestone landing in an internal repository is refused with the
+  way forward. (R6)
 - [ ] For a public roadmap with a milestone naming a private repository,
   the milestone is refused with the way forward. (R6)
-- [ ] The raw title and body of every issue the feature creates, and every
-  issue reference line it adds to a pull request body, match none of R7's
-  patterns; no label, comment or assignee was added. (R7)
+- [ ] For a fixture roadmap whose author text contains none of R7's
+  patterns, the raw title and body of every issue the feature creates,
+  and every issue reference line it adds to a pull request body, match
+  none of them; no label, comment or assignee was added. A milestone whose
+  own Outcome names `shirabe` is created with that word intact. (R7)
 
 Idempotence and recovery:
 
 - [ ] Running the issue step a second time on the same roadmap creates no
   issue and makes no edit. (R9)
+- [ ] After a milestone's Outcome is edited in the roadmap, no run of the
+  issue step, the confirmation or the repair changes that issue's title
+  or body, and the roadmap contains no open or closed state for any
+  issue. (R8)
+- [ ] An issue with the roadmap issue's exact title created by another
+  GitHub account is not adopted. (R9)
 - [ ] With a milestone issue created but not recorded, the next run records
   the existing issue and creates no second one; the same holds for the
   roadmap's own issue, including when that issue has been closed. (R9)
 - [ ] With two exact-title matches, the run refuses and names both. (R9,
   R23)
-- [ ] Each GitHub failure class in R23, simulated, prints the failed
-  operation and a continuing command, and a second run after the failure
-  is cleared completes the work. (R23)
+- [ ] Against a stubbed `gh`, each of the five failure classes in R23
+  (authentication, permission, network, rate limit, missing repository)
+  makes the issue step exit non-zero and print one line naming the failed
+  operation and one naming a command; a second run with the stub cleared
+  completes the work. (R23)
 
 Coordinator and work:
 
@@ -379,10 +418,9 @@ Coordinator and work:
 - [ ] A worker's pull request for a milestone contains
   `Part of owner/repo#n` for the milestone's issue, and merging it leaves
   the issue open. (R12, R13)
-- [ ] No skill template or script in the repository writes a closing
-  keyword followed by a milestone or roadmap issue reference; a test
-  covers the places that write issue references into pull request bodies.
-  (R12)
+- [ ] A test over every file under `skills/` and `koto-templates/` that
+  writes `Part of` finds no closing keyword written before a milestone or
+  roadmap issue reference. (R12)
 
 Issue state:
 
@@ -390,9 +428,9 @@ Issue state:
   is open until the confirmation step runs and closed as completed after
   it. (R13)
 - [ ] After a confirmed reopen the issue is open; after a confirmed
-  changes-needed verdict it stays open; a `roadmap/v4` milestone reading
-  Completed has an open issue, and the agreement check reports nothing for
-  it. (R13, R14)
+  changes-needed verdict it stays open; a dispatch of the unit leaves it
+  open; a `roadmap/v4` milestone reading Completed has an open issue, and
+  the agreement check reports nothing for it. (R13, R14)
 - [ ] A milestone that reads Dropped on the default branch has its issue
   closed as not planned after confirmation. (R13)
 - [ ] With moving the issue failing during confirmation, the confirmation
@@ -401,8 +439,11 @@ Issue state:
 - [ ] With one milestone issue closed by hand while its milestone reads In
   progress, the agreement check reports it and the repair reopens it; with
   an unfinished milestone lacking an issue, the check reports it; with a
-  milestone reading Done and its issue open, the repair closes it. A repair
-  run never closes an issue whose milestone has an open status. (R14)
+  milestone reading Done and its issue open, the repair closes it; with
+  the roadmap reading Active and its issue closed, the check reports it
+  and the repair reopens it. A repair run never closes an issue whose
+  milestone has an open status, never edits a title or body, and a second
+  repair run changes nothing. (R14, R15)
 - [ ] After a milestone lands and its verdict is confirmed, the agreement
   check run against the default branch reports no findings. (R13, R14)
 - [ ] The roadmap's issue is open while the roadmap reads Active and closed
@@ -431,17 +472,19 @@ Starting work, older roadmaps and the older command:
 - [ ] Populating a roadmap whose milestones are labelled `TS1` to `TS4`,
   one titled with a comma and one with `#12`, renders every row,
   Dependencies cell and graph node with its `TS` label, and
-  `shirabe validate` passes on the result. (R20)
+  `shirabe validate` passes on the result; a heading whose text before the
+  colon isn't letters then digits (`TS-2`) keeps today's rendering. (R20)
 
 Constraints:
 
 - [ ] A test searching the changed files for `assignee`, `--assignee`,
   `--add-assignee` and `--remove-assignee` finds none. (R21)
-- [ ] Each new script's header lists its output lines and exit codes, and
-  its tests exercise each listed exit code. (R22)
-- [ ] The existing tests of the pick facts script, the coordinator
-  workflow template and the roadmap status script pass unchanged, apart
-  from tests that add assertions for the new fields. (R24)
+- [ ] Each new script's header lists its exit codes and output line
+  prefixes, and its tests exercise each listed exit code from a plain
+  shell. (R22)
+- [ ] The existing test cases of the pick facts script, the coordinator
+  workflow template and the roadmap status script keep their assertions
+  and pass; the new behaviour is asserted only in added cases. (R24)
 
 ## Out of Scope
 
