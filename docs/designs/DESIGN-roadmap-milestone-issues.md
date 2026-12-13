@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   shirabe has no component that owns the link between a roadmap document
   and GitHub issues. The only issue filer is a Rust populate path that files
@@ -45,7 +45,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
