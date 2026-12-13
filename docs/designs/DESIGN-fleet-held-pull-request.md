@@ -273,8 +273,11 @@ Key assumptions:
 `held-read.sh --issue owner/repo#N` runs one GraphQL query for the issue's
 assignees and its open closing pull requests (`includeClosedPrs: false`), each
 with repository, number, base branch, the base repository's default branch,
-author login, head branch, draft state and last update. It keeps those whose
-base is their repository's default branch, classes each against the record
+author login, head repository, head branch, draft state and last update. It
+keeps those whose base is their repository's default branch and whose head
+branch lives in the base repository; a closing pull request from a fork is
+printed with `class=fork` and holds nothing, so an outsider can't block a unit
+in a public repository by opening one. It classes each against the record
 (`mine` when the record lists it as held, `cant-tell` when the fleet's login
 authored it and the record doesn't list it, `other` otherwise), and prints
 `holder=mine|other|free|assigned-elsewhere` plus one
@@ -390,8 +393,9 @@ Every `owned-pr.sh` caller moves to it.
 
 `run-id.sh` stops stamping, restamping and carrying markers. `held-adopt.sh`
 runs once at a run's entry while its session still holds `run_id`: a live pull
-request on its branch whose body carries `<!-- shirabe-run: <its id> -->` is
-written to the record. Every body writer drops marker lines and `key=value`
+request on its branch, in the same repository and authored by the fleet's
+login, whose body carries `<!-- shirabe-run: <its id> -->` is written to the
+record. Every body writer drops marker lines and `key=value`
 record lines from a body it owns on its next rewrite. Any other pre-change pull
 request is not ours.
 
@@ -649,8 +653,84 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**External input.** The new scripts read issue titles, pull request metadata
+and assignees from GitHub. An issue title becomes the early pull request's
+title, passed to `gh pr create` as one argument, never through a shell string
+or `eval`. No script prints a title or body in its `key=value` output, so text
+on GitHub can't reach an agent as an instruction through these scripts; they
+print repository names, numbers, classes and states only. The GraphQL query
+takes the issue's owner, name and number as variables, not by string
+interpolation.
+
+**Who can hold a unit.** Anyone who can open a pull request that closes an issue
+could make that issue read as held. Pull requests from forks don't count (their
+head repository isn't the base repository), so only people with push access to
+the repository can hold a unit there. They can already push branches and edit
+issues, so the setting grants them nothing new; a hand-opened draft keeping
+fleets off is the intended behaviour.
+
+**Ownership can't be claimed from GitHub.** Today a copied run marker can make a
+run treat someone else's pull request as its own. With the setting on, only the
+record grants ownership, and nothing on GitHub writes to the record. The one
+read that crosses over, `held-adopt.sh`, accepts a marker only when the pull
+request is on the run's own branch in the same repository, authored by the
+fleet's login, and the marker carries the run's own id; it runs once and is
+removed with the old readers.
+
+**Writes are limited to the fleet's own pull requests.** The new GitHub writes
+are `gh pr create --draft`, `gh pr edit`, `gh pr ready` and `gh pr close` on a
+pull request the record lists as held by this fleet. No script closes, edits
+or comments on a pull request classed `other`, `cant-tell` or `fork`. Pushes
+never use a force option. The scripts use the existing `gh` authentication and
+add no token.
+
+**Local data.** The record holds repository names, pull request numbers, issue
+references, branch names and states. It lives in koto's session store, on the
+host or in the user's own koto cloud bucket under the cloud backend, as every
+other shirabe session already does. The fleet id and run id never reach GitHub.
+The setting's value isn't secret. The design reads no settings file or
+environment block beyond the one named key.
+
+**Supply chain.** No new dependency. The scripts use `gh`, `jq` and `git`,
+which shirabe's scripts already require.
+
+**Residual risk.** A contributor's own login and token act for every fleet; a
+compromised token can open, close or rewrite any of them, as it can today. A
+fleet spread over machines without koto's cloud backend splits its record, and
+each machine then leaves the other's pull requests alone; this fails toward
+not working rather than toward a double take, and `held-setting.sh` doesn't try
+to detect it.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- Two fleets of one login can't work the same unit, and GitHub shows which
+  units are held to anyone who looks: one open pull request closing each.
+- Pull requests carry only what a person would write, with the setting on or
+  off, and ownership can no longer be claimed by copying text.
+- The coordination pull request becomes a plain draft held from pickup, so the
+  validator's body grammar, the body codec and the CI gate can all go.
+- A person steers fleets from GitHub with plain actions: assign an issue to
+  release it to the fleets, or open a draft to keep them off.
+
+### Negative
+
+- Every skill that takes a unit makes one more GraphQL read and, with the
+  setting on, a push and a pull request before any work.
+- A fleet that loses its record leaves its earlier pull requests for a person
+  to close or adopt by hand.
+- A fleet on several machines needs koto's cloud backend to share one record.
+- Removing the old readers waits on a second stage, so the codec and gate stay
+  for a release.
+- The fleet id adds a flag that a coordinator must pass to each worker.
+
+### Mitigations
+
+- Each refusal prints a `next=` line, including the pull requests a fleet can't
+  tell are its own, so a person can close or adopt them directly.
+- `owned-pr.sh` stays as a wrapper for a release, so a caller not yet moved
+  keeps working while the old readers drain.
+- A session with no `--fleet` is its own fleet's root, so a worker dispatched by
+  an older coordinator still works, holding its pull requests as a separate
+  fleet.
