@@ -119,7 +119,7 @@ assert_contains "it is named" "at no version (project scope in $WS/inst-a)" "$ER
 
 echo "== installs this workspace can't load =="
 list "$(entry local 1.4.0 "$WS/inst-a")" "$(entry local 1.3.2 "$T/elsewhere")" \
-    "$(entry local 1.3.2 "$WS/removed-instance")" "$(entry local 0.1.0 "$WS/inst-b" koto-skills@koto)"
+    "$(entry local 1.3.2 "$WS/removed-instance")" "$(entry local 0.1.0 "$WS/inst-b" other-skills@other)"
 check
 assert_eq "outside the root, a removed path and another plugin are ignored: exit 0" "0" "$RC"
 assert_eq "only the one install counts" "shirabe plugin: 1 installs at 1.4.0" "$OUT"
