@@ -80,7 +80,22 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 3: An unpaired unit is never picked or dispatched, and the brief carries its issue
 
-Pick-facts `unpaired`, dispatch-worker refuses a unit whose pick entry has `"issue": null` (not a missing key) with exit 1 and the ensure command, render-brief names the issue the work closes so the PR carries `Closes owner/repo#n`, progress-view shows it and the coordinator's exit-1 text says to run ensure, land its pointer PR and go back to pick (files: pick-facts.sh, pick-slice.jq, dispatch-worker.sh, render-brief.sh, progress-view.sh, their tests, koto-templates/coordinate.md exit-1 sentence only, coordinate evals).
+**Goal**: A roadmap unit with no recorded issue can't reach a worker. `pick-facts.sh` lists it as unpaired and never offers it; `dispatch-worker.sh` refuses it as a backstop through its existing brief-refused exit, naming the command that pairs it; and a paired unit's brief names the issue its pull request closes, so the worker's pull request carries `Closes owner/repo#n`.
+
+**Acceptance Criteria**:
+- [ ] On a roadmap where M1 records `**Issue:** owner/repo#m` and M2 records none, `pick-facts.sh` gives M1 `"issue": "owner/repo#m"` and M2 `"issue": null` (Step 1's field, unchanged), and adds a top-level `unpaired` list naming M2 by tag; M2 is not a pick candidate, and `pick-slice.jq` carries `unpaired` to the decider (its pinned key set in `pick-facts_test.sh` updated).
+- [ ] A roadmap where every unit records an issue gives `"unpaired": []`; a discipline or assigned scope has no `unpaired` key and its facts are as before.
+- [ ] `dispatch-worker.sh` given a brief whose unit matches (by `dc_unit_forms`' rule) a `coord/pick.json` entry carrying an explicit `"issue": null` exits 1 with nothing written, printing `unit M2 has no issue; run roadmap-issues.sh ensure <roadmap>`; the test is key presence (`$m | has("issue")` and `$m.issue == null`), so a unit with no `issue` key (a discipline unit) and a unit the pick didn't list dispatch as before.
+- [ ] For a paired unit `dispatch-worker.sh` passes the pick entry's `issue` into `render-brief.sh`'s input, and the rendered brief names the issue so the worker runs `/work-on owner/repo#m` and its pull request carries `Closes owner/repo#m`; an input with no `issue` field renders exactly as before. Unit identity and holding matching stay tag-keyed.
+- [ ] `progress-view.sh` shows a unit's issue (`owner/repo#m`) beside it, and marks an unpaired roadmap unit as such.
+- [ ] The coordinator template's exit-1 paragraph for `dispatch-worker.sh` gains one sentence: on a missing issue, run the named ensure command, land its pointer pull request, then go back to pick. No state or transition is added, and the template compat file's digests are recomputed with `scripts/check-template-compat.sh`.
+- [ ] Every existing pick-facts, dispatch-worker, render-brief and progress-view test passes with its assertions unchanged, apart from the slice key-set pin.
+
+**Check**: New cases in `pick-facts_test.sh`, `dispatch-worker_test.sh`, `render-brief_test.sh` and `progress-view_test.sh` assert the `unpaired` list, the exit-1 refusal text with nothing written, the issue line in the rendered brief and the progress line; a `grader: script` case in `skills/coordinate/evals/evals.json` covers the refusal; `scripts/check-skill.sh --changed coordinate` passes.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/pick-slice.jq`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/scripts/render-brief_test.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/koto-templates/coordinate.md` (exit-1 sentence only), `skills/coordinate/koto-templates/coordinate.compat.json` (digest), `skills/coordinate/evals/evals.json`
 
 ### Step 4: A private roadmap's public milestone issue uses only checked author text
 
