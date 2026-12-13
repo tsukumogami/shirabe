@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   No shirabe skill reads or writes an issue's assignee. The manager's only
   take-check is a prose instruction to read an issue's timeline for closing
@@ -10,14 +10,37 @@ problem: |
   issue against the session's login, a take that assigns before any work
   exists and is confirmed by a read-back, a hand-back on the clean endings,
   and a status that names units held elsewhere and those gone silent.
+decision: |
+  One classifier library (scripts/lib/claim-state.sh) reduces an issue to
+  done, contested, own, held or free against the session's login, with its
+  own_of function the only place an assignee list meets the login. The
+  manager's pick facts call it for every milestone from their existing
+  GraphQL query; scripts/unit-claim.sh calls it for one issue. Every take is
+  a fresh read, an agent-run gh issue edit naming the session's own login,
+  and a read-only gate that reads the issue back. New states on existing
+  edges take the roadmap after the start check and each milestone after the
+  dispatch check, decline a held issue in work-on-open.sh before any session,
+  take before /work-on's branch, and skip held plan issues in /execute. Clean
+  hand-backs pass a release state; every other ending keeps the assignment.
+  The before-dispatch timeline read is folded into the classifier.
+rationale: |
+  One function keeps three skills from drifting and gives the later per-user
+  rule one place to change. Agent-run writes with read-back gates follow the
+  repo's rule that outward writes are visible steps, and the read-back is the
+  confirmation GitHub's silent drops and concurrent assignments require.
+  Placing the take after every reason not to dispatch, and before any holding
+  or branch, closes the window where a unit looks free while work exists.
+  Additive fields and states leave the files neighbouring work also edits
+  with nothing removed or renamed.
 upstream: docs/prds/PRD-assignment-take-release.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Taking and releasing a unit by assignment
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
