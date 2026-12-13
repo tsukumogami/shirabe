@@ -2108,13 +2108,15 @@ koto's own are `KOTO_TICK_SESSION` and `KOTO_SESSIONS_BASE`
 reaches every gate, but it names the koto session being ticked, and the
 Claude session driving the tick reaches none (tsukumogami/koto#600). Only
 a session created with `--legacy-environment` inherits the caller's
-environment. `coordinate.md` declares no `pass_env`. So a write a gate or
+environment. `coordinate.md`'s `pass_env` never names
+`CLAUDE_CODE_SESSION_ID` (it passes only `KOTO_ANCHOR` and
+`CLAUDE_CONFIG_DIR`, for the posture read). So a write a gate or
 action makes carries no id, and today that's `rebrief-record.sh`'s
 `--told` and `--pending`. Item 3's (c) passes a write with no id, as the
 opener's test passes a caller with none. Step 19 adds
 no `pass_env`, since the writer carries the rule alone (item 4).
 
-- D9 (`driver-check_engine_test.sh`). `coordinate.md` holds no `pass_env`, and Step 19 adds no gate to it.
+- D9 (`driver-check_engine_test.sh`). `coordinate.md`'s `pass_env` doesn't name `CLAUDE_CODE_SESSION_ID`, and Step 19 adds no gate to it.
 
 Existing tests that change, for items 1 to 3 and 5 to 9 (item 4 changes
 no existing test; its criterion is item 9's D9, which, like item 7's D19,

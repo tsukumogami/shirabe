@@ -88,7 +88,7 @@ scenario() {
     bt_verified "$S" 12 "$H"
     bt_enter "$S" land
     printf '%s\n' "$2" > "$BT_STATE/posture"
-    rm -f "$BT_STATE/posture.rc"
+    rm -f "$BT_STATE/posture.rc" "$BT_STATE/posture.json"
     bt_board complete-board
     bt_prview "${3:-CLEAN}"
     bt_record_body '[]'
@@ -118,6 +118,38 @@ scenario "$PERMIT" "$PERMIT"
 jq -c --arg m "$MOVED" '.object.sha = $m' "$GH_BOARD_DIR/ref.out" > "$T/r" && mv "$T/r" "$GH_BOARD_DIR/ref.out"
 eq "a push landing during the re-read is moved" "moved 12 $H $MOVED" "$(token)"
 grep -q 'pr view' "$GH_BOARD_DIR/calls" && bad "a moved head reads nothing after the head" || ok "a moved head reads nothing after the head"
+
+echo "== a reservation read while the grant lookup didn't run =="
+CONFIRM_NOW="readable merge:confirm close:confirm teardown:confirm release:confirm"
+landpl() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.posture_lookup // "none"'; }
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}}' > "$BT_STATE/posture.json"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+eq "a confirm read with the lookup skipped is still confirm" "confirm 12 $H" "${OUT% sealed:*}"
+eq "  ... and coord/land.json says the lookup was skipped" skipped "$(landpl)"
+bt_capture "$S" LAND "$OUT"
+MOE=$(bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>"$T/moe.err")
+case "$MOE" in
+    *"the merge is behind your confirmation; the coordinator's grant lookup was skipped, so this may not be a real reservation"*)
+        ok "  ... and the hand-over block tells the person the lookup was skipped" ;;
+    *) bad "  ... and the hand-over block tells the person the lookup was skipped" "$MOE $(cat "$T/moe.err")" ;;
+esac
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "a confirm read with the lookup failed says it failed" failed "$(landpl)"
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "with niwa absent there is no lookup to report" none "$(landpl)"
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"answered","state":"not-dispatched"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "an answered lookup adds nothing" none "$(landpl)"
+scenario "$PERMIT" "$PERMIT"
+echo '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "a permitted merge says nothing about the lookup" none "$(landpl)"
 
 echo "== the posture only narrows =="
 scenario "readable merge:deny close:permit teardown:permit release:permit" "$PERMIT"
