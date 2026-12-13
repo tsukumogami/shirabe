@@ -289,9 +289,13 @@ candidate. `dispatch-worker.sh`, which already reads `coord/pick.json` and
 matches the brief's unit against it with `dc_unit_forms`' rule, refuses a
 unit whose pick entry carries `"issue": null` with its existing exit 1
 (brief refused), printing `unit <TAG> has no issue; run roadmap-issues.sh
-ensure <roadmap>`; a unit with no `issue` key (a discipline unit) is not
-affected. Exit 1 already routes back to the pick, so the template gains no
-transition. `render-brief.sh` gains an optional `issue` field
+ensure <roadmap>`. Only an explicit `"issue": null` refuses: a unit with no
+`issue` key (a discipline unit) and a unit the pick didn't list both pass
+this check, so the jq tests key presence (`has("issue")`) rather than
+`// null`, which can't tell absent from null. Exit 1 leads the coordinator
+to submit `dispatched: failed`, which routes to `failure` like the existing
+follow-up refusal, so the template gains no transition; since the pick
+already hides unpaired units, this refusal is a backstop. `render-brief.sh` gains an optional `issue` field
 and `dispatch-worker.sh` passes it from the pick. Unit identity and holding
 matching stay tag-keyed.
 
@@ -625,11 +629,14 @@ Output lines, one per item, each a fixed prefix then fields:
 `created <TAG|roadmap> <owner/repo#n>`, `adopted <TAG|roadmap> <owner/repo#n>`,
 `linked <TAG> <owner/repo#n>`, `recorded <path>`, `pending <pr-url>`,
 `refused <TAG> <reason> -- <command or edit>`, `disagree <TAG|roadmap>
-<issue> <want> <have>`, `missing <TAG>`, `closed <issue> <reason>`,
+<issue> <want> <have>`, `missing <TAG>`, `closed <issue> completed|not-planned`,
 `reopened <issue>`, `unchanged <issue>`, `awaiting-verdict <TAG> <issue>`,
 `leak-drift <TAG> <rule>`, `failed <operation> <detail> -- <command>`.
 `roadmap-status.sh --confirm` adds one line of its own,
-`issue-sync-failed <TAG> <reason> -- <command>`.
+`issue-sync-failed <TAG> <reason> -- <command>`. The `closed` line's reason
+is one of the two tokens shown; `not planned`, with a space, is only what is
+passed to `gh issue close --reason`. Closing an open issue prints `closed`;
+an issue already in the wanted state prints `unchanged`.
 
 Refusal reasons are a closed set: `owner` (another owner's repository),
 `visibility` (a public roadmap naming a private repository, an internal
@@ -776,7 +783,7 @@ later milestones; the change is one call and one output line in `--confirm`.
 
 Deliverables:
 
-- `roadmap-status.sh --confirm` calls `sync --tag --confirmed`; `issue-sync-failed`
+- `roadmap-status.sh --confirm` calls `sync --tag TAG --confirmed`; `issue-sync-failed`
   line; added test cases.
 - `references/landing-milestone-roadmap.md`: issue state follows the
   confirmation.
@@ -901,5 +908,6 @@ after creation is only caught by `check`.
 - The churn lands in one commit and is called out in the release notes.
 - `check` reports such a milestone as `awaiting-verdict`, and a rejected
   verdict reopens the issue at confirmation.
-- That is the point of the pairing rule for that case: the public reader
-  sees the issue, and the private roadmap names it.
+- A public milestone issue under a private roadmap has no sub-issue link
+  by design: the public reader sees the issue, and the private roadmap
+  names it through its pointer.
