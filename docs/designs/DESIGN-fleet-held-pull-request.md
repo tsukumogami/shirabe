@@ -253,7 +253,7 @@ is written before `gh pr create`, so a session that dies between creating the
 pull request and recording it completes its own entry from local evidence on
 the next run. A plan held across repositories adds
 `plan/<owner>/<repo>/<number>.json`, naming the held pull request and listing
-the plan's other pull requests by repository and number; it replaces the PR
+the plan's other pull requests by repository, number and head branch; it replaces the PR
 index a recovering coordinated run used to read from the body.
 
 The fleet id is 32 hex characters, minted by `scripts/fleet-id.sh mint` in the
@@ -623,8 +623,9 @@ side.
 - **`scripts/fleet-id.sh`** mints, reads (`get`) and records (`set <id>`) a
   fleet id in a workflow session, and names the record session
   (`session` prints `fleet-<id>`).
-- **`skills/execute/scripts/held/held-lib.sh`** holds the record's key layout,
-  the JSON shape, and the one GraphQL query; the scripts below source it.
+- **`skills/execute/scripts/held/held-lib.sh`** holds the record's key layout
+  and the JSON shape; the scripts below source it. The one GraphQL query lives
+  in `held-read.sh`.
 - **`held-read.sh`**, **`held-open.sh`**, **`held-check.sh`**,
   **`held-withdraw.sh`**, **`held-release.sh`** implement Decision 3.
 - **`held-own.sh`** replaces `owned-pr.sh` (Decision 5). `owned-pr.sh` stays
