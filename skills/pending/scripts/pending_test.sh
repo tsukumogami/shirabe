@@ -17,8 +17,9 @@
 # Cases:
 #   listing: `shirabe question pending` reads koto's combined read of each
 #     session's tree: qw once in worker, manager and director, qs once in solo
-#     and nowhere else (another tree), qm in manager and director (it waits on
-#     manager, above worker's tree); bare, with no session, fails naming
+#     and nowhere else (another tree), qm in worker, manager and director (it
+#     waits on manager, and since koto 0.48.1 the session that raised it
+#     still lists it); bare, with no session, fails naming
 #     --in; each element says whether it comes from below and carries its
 #     machine, waiting_on and raised_by, and the groups come owner, passed_up,
 #     below; the listing writes nothing (decisions, state and anchors
@@ -295,13 +296,16 @@ for s in worker manager director solo bare; do
     fi
     nw=$(in_list "$T/p-$s.out" "$QW") ns=$(in_list "$T/p-$s.out" "$QS") nm=$(in_list "$T/p-$s.out" "$QM")
     case "$s" in worker|manager|director) want_w=1 want_s=0 ;; *) want_w=0 want_s=1 ;; esac
-    case "$s" in manager|director) want_m=1 ;; *) want_m=0 ;; esac
+    # Since koto 0.48.1 a question stays listed at every session along its
+    # raise chain, so worker, which raised qm, lists it while it waits on
+    # manager.
+    case "$s" in worker|manager|director) want_m=1 ;; *) want_m=0 ;; esac
     if [ "$rc" -ne 0 ] || [ "$nw" != "$want_w" ] || [ "$ns" != "$want_s" ] || [ "$nm" != "$want_m" ]; then
         fail "pending in $s: exit $rc, qw $nw (want $want_w), qs $ns (want $want_s), qm $nm (want $want_m): $(cat "$T/p.err")"
         list_ok=0
     fi
 done
-[ "$list_ok" = 1 ] && pass "each session lists its own tree: qw in worker, manager and director, qs in solo only, qm in manager and director; bare fails naming --in"
+[ "$list_ok" = 1 ] && pass "each session lists its own tree and its raise chain: qw and qm in worker, manager and director, qs in solo only; bare fails naming --in"
 if jq -e '[.groups[].name] == ["owner", "passed_up", "below"] and all(.groups[]; has("empty") and has("items"))' "$T/p-director.out" >/dev/null \
     && [ "$(jq -r --arg q "$QM" '.groups[] | select(.items | index($q) != null) | .name' "$T/p-manager.out")" = passed_up ] \
     && [ "$(jq -r --arg q "$QW" '.groups[] | select(.items | index($q) != null) | .name' "$T/p-director.out")" = owner ] \
@@ -627,10 +631,11 @@ q pass-up "$QE" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 
 q pending --in director >"$T/pd.out" 2>>"$T/stderr.log"
 WAITS=$(jq -r --arg q "$QE" '.questions[] | select(.identity == $q) | .addressee' "$T/pd.out")
 q render --person owner --in worker >"$T/rw.out" 2>"$T/rw.err"
-# koto's combined read covers worker's own tree, and director sits above it,
-# so worker's render doesn't present qe; it is answered by identity below.
-if [ "$WAITS" = session:director ] && jq -e --arg q "$QE" '[.prompts[].identities[]] | index($q) == null' "$T/rw.out" >/dev/null; then
-    pass "qe waits on director, above worker's tree, so render --person owner --in worker doesn't present it"
+# Director sits above worker's tree, but since koto 0.48.1 the combined read
+# keeps a passed-up question listed along its raise chain, so worker, which
+# raised qe, still presents it.
+if [ "$WAITS" = session:director ] && jq -e --arg q "$QE" '[.prompts[].identities[]] | index($q) != null' "$T/rw.out" >/dev/null; then
+    pass "qe waits on director, above worker's tree, and render --person owner --in worker still presents it, along its raise chain"
 else
     fail "qe at worker: waits on [$WAITS]: $(cat "$T/pu.out" "$T/pu.err" "$T/rw.out" "$T/rw.err")"
 fi
@@ -648,9 +653,9 @@ A=$(attempt manager "pass the retry question up" "worker:$QF_ID")
 q pass-up "$QF" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err"
 q render --person owner --in manager >"$T/rm.out" 2>"$T/rm.err"
 answer_in "$QF" "" SQLite
-if jq -e --arg q "$QF" '[.prompts[].identities[]] | index($q) == null' "$T/rm.out" >/dev/null \
+if jq -e --arg q "$QF" '[.prompts[].identities[]] | index($q) != null' "$T/rm.out" >/dev/null \
     && recorded_here && answered_everywhere "$QF" worker "$QF_ID" "director"; then
-    pass "a person at manager answers qf, which it passed up to director (above its tree, so not presented): verified, closed everywhere, unseen in director"
+    pass "a person at manager answers qf, which it passed up to director (still presented there, along its raise chain): verified, closed everywhere, unseen in director"
 else
     fail "qf answered at manager: exit $RC:$AE_WHY $(cat "$T/pu.err" "$T/rm.err" "$T/a.out" "$T/a.err")"
 fi
