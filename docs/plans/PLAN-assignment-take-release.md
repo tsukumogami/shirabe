@@ -82,6 +82,7 @@ first caller, and each part's file list carries over to the steps that use it.
 
 - [ ] `unit-claim.sh verify-take` on an issue whose only assignee is the session's login prints `claim=own` and `verdict=` lines and exits 0.
 - [ ] `unit-claim.sh verify-take` on an issue where another account is assigned beside the login exits 10 and prints `reason=` and a `next=` way forward naming that account.
+- [ ] `unit-claim.sh verify-take` accepts no `--parent` (exit 64), and confirms only from the issue's own assignees: an unassigned issue reads as login missing (exit 13), whatever any roadmap issue holds.
 - [ ] `unit-claim.sh verify-take` on an issue where the login is missing after the third read exits 13 and prints a `next=` that points at collaborator access on the repository or the token's Issues write permission.
 - [ ] The verify modes read up to 3 times, 2 seconds apart: a read that lags behind the write is retried and then confirms, `verify-take` reports another account on the first read that shows one, and `verify-release` exits 13 only after the third read still shows the login.
 - [ ] `unit-claim.sh verify-release` on an issue without the login exits 0, and on an issue that still lists the login exits 13 with a `next=` way forward; a failed read exits 2 and never prints `claim=free`.
@@ -114,7 +115,7 @@ first caller, and each part's file list carries over to the steps that use it.
 
 ### Step 4: the manager takes the roadmap issue at start and a milestone issue before dispatch, and unassigns both on a clean stop
 
-New take and release states and `done_declined` in `coordinate.md` (the milestone take reads with `--parent` and writes a visible assignment, since the roadmap's carries the claim), the new `coord-verdict.sh` words, and the folded-in `loop.md` section, with an engine test and eval cases.
+New take and release states and `done_declined` in `coordinate.md` (the milestone take reads with `--parent` and writes a visible assignment, since the roadmap's carries the claim; its read-back confirms from the milestone's own assignees, never through the roadmap), the new `coord-verdict.sh` words, and the folded-in `loop.md` section, with an engine test and eval cases.
 
 ### Step 5: /execute leaves issues held elsewhere out of the spawn
 

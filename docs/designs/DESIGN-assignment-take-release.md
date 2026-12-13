@@ -69,8 +69,10 @@ the technical problem has five parts:
 - **One reading.** Every skill must reduce an issue to the same five states
   against its own login: `done` (closed, or a merged pull request closes it),
   `contested` (assigned to its login and to another account), `own` (assigned
-  to its login only), `held` (assigned to others only) and `free` (no
-  assignee). For an unassigned open issue, an open closing pull request by
+  to its login only), `held` (assigned to others only) and `free` (nothing claims it). For a
+  milestone with neither an assignee nor an open closing pull request, its
+  roadmap issue's assignees decide, so holding a roadmap holds its unclaimed
+  milestones. For an unassigned open issue, an open closing pull request by
   another account reads `held` by its author, one by its own login reads
   `free`, and closed unmerged ones are ignored; an assignee always decides
   before any pull request. The timeline read in `loop.md` has to become part
@@ -288,8 +290,8 @@ Key assumptions:
 
 #### Chosen: additive fields on each unit, shown like `Paused:`
 
-`pick-facts.sh` adds `claim`, `holders`, `claim_via`, `last_activity`,
-`age_hours` and `silent` to each unit in `coord/pick.json`. `pick-slice.jq`
+`pick-facts.sh` adds `claim`, `holders`, `claim_via`, `pr_open`,
+`last_activity`, `age_hours` and `silent` to each unit in `coord/pick.json`. `pick-slice.jq`
 leaves `held`, `contested` and unreadable units out of the units the pick may choose and
 carries them in a new `held` list. When the slice has no unit left that is
 `free` or `own` with its dependencies landed and no live holding, the pick
@@ -401,7 +403,7 @@ per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
 
 ```
 unit-claim.sh read           --issue <owner/repo#n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]
-unit-claim.sh verify-take    --issue <owner/repo#n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]
+unit-claim.sh verify-take    --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
 unit-claim.sh verify-release --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
 ```
 
@@ -417,12 +419,19 @@ the roadmap's file; the same GraphQL query reads its `state` and
 `/execute` pass no `--parent`: given only an issue number they have no
 roadmap file to read it from, and GitHub doesn't link a public milestone
 issue to a private roadmap's issue, so they can't see an inherited hold (a
-stated gap, below). `verify-release` takes no parent: it asks only whether
-the login is still an assignee.
+stated gap, below). `--allow-repos` covers the `--parent` issue's repository
+too, so a roadmap file naming a parent outside the allowed set exits 2. The
+verify modes take no parent: they ask only whether the login is in the
+issue's own assignee list, so a milestone write GitHub silently dropped
+reads as login missing (exit 13) even under a roadmap the login holds, and
+never as confirmed through the roadmap.
 Every mode prints `key=value` lines on stdout: `issue=`, `login=`, `claim=`,
 `holders=` (comma-separated), `via=`, `last_activity=`, `age_hours=`,
 `silent=`, `pr_open=`, `parent=`, `verdict=` (the word the manager's verdict table routes on,
 below), and on a refusal or failure `reason=` and `next=`, the way forward.
+`read` prints `verdict=take-free` for `free` and for `own` through the
+roadmap (the manager still writes the milestone's visible assignment), and
+`verdict=take-own` only when the login is in the issue's own assignee list.
 Exit codes, which `/work-on`'s and `/execute`'s gates route on directly:
 
 | Mode | 0 | 10 | 11 | 12 | 13 | 2 | 64 |
@@ -596,7 +605,7 @@ report names each one with its holder and `next=`. Nothing is assigned.
 The claim fields in `coord/pick.json`, per unit, all new:
 
 ```json
-{"claim": "held", "holders": ["alice"], "claim_via": "assignee",
+{"claim": "held", "holders": ["alice"], "claim_via": "assignee", "pr_open": false,
  "last_activity": "2026-12-01T10:00:00Z", "age_hours": 290, "silent": true}
 ```
 
