@@ -27,7 +27,7 @@ rationale: |
   key per pull request avoids write races. GitHub's own closing links and pull
   request numbers give a holder and a tie-break with no marker. Reusing the
   coordination pull request avoids a second mechanism, and removing the CI gate
-  in a second stage keeps every caller of the reusable workflows passing.
+  in a second stage keeps every caller of the reusable `lifecycle.yml` workflow passing.
 upstream: docs/prds/PRD-fleet-held-pull-request.md
 decision_provenance: inline-resolved
 ---
@@ -91,7 +91,7 @@ follow a fleet across its machines and outlive any one run, and become the only
 basis for "this pull request is ours". Every skill that takes a unit has to
 open a plain draft pull request closing the unit's issue before work is pushed,
 read GitHub's closing links, and settle a race with no message between fleets.
-And every reader of the old body content, including two reusable CI workflows
+And every reader of the old body content, including the reusable `lifecycle.yml` workflow
 other repositories call at `@main` and the Rust validator, has to move onto the
 record or live GitHub state without breaking a caller.
 
@@ -130,7 +130,7 @@ The PRD's requirements this design answers, restated where they bind:
   is never ours. A pre-change pull request is ours only when the run that
   opened it still has its old run identity, which adopts it once.
 - Every new check is one script with documented exits, `key=value` output and a
-  `next=` line on every refusal. A change to what the reusable workflows read
+  `next=` line on every refusal. A change to what the reusable workflow reads
   lands in two stages, and no `@main` caller fails at either.
 
 ## Decision Drivers
@@ -426,13 +426,13 @@ Resolved inline.
 
 Every reader of the run marker and the coordination body has to move to the
 record or live GitHub state, pre-change pull requests have to be handled
-without guessing, and two reusable workflows that other repositories call at
-`@main` have to change without failing a caller.
+without guessing, and the reusable `lifecycle.yml` workflow that other repositories call at
+`@main` has to change without failing a caller.
 
 Key assumptions:
 
 - No repository outside shirabe parses the coordination body.
-- Callers of the reusable workflows run them at `@main`, so a change reaches
+- Callers of the reusable workflow run it at `@main`, so a change reaches
   every caller the moment it merges.
 
 #### Chosen: record-based ownership, one adoption step, two-stage removal
@@ -874,7 +874,8 @@ are `gh pr create --draft`, `gh pr edit`, `gh pr ready` and `gh pr close` on a
 pull request the record lists as held by this fleet. No script closes, edits
 or comments on a pull request classed `other`, `cant-tell` or `fork`. Pushes
 never use a force option. The scripts use the existing `gh` authentication and
-add no token.
+add no token, and none prints or logs a credential or an `Authorization`
+header.
 
 **Inputs and output.** Owner, repository, issue number and branch are checked
 against fixed grammars before they become a record key or a `git` or `gh`

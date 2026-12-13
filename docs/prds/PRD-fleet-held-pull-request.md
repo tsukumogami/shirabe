@@ -355,8 +355,8 @@ Working without a person:
 - GitHub's linked-pull-request view can lag a freshly opened pull request. The
   second read in R9, before the first work push, and the lower-number rule
   settle any double take this lets through.
-- Branch names aren't covered by R14's list. Branches the toolkit names after a
-  tool or a session stay as they are unless the design changes them.
+- Branch names aren't in R14's list. The design covers them separately: the
+  toolkit names a branch from the work and never pushes a session name.
 - A fleet that loses its record leaves its own earlier pull requests alone until
   a person closes them or adopts them by hand.
 
