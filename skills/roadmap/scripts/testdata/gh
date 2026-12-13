@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# A gh stand-in for roadmap-issues_test.sh. Not shipped behaviour: the test
+# puts this directory first on PATH.
+#
+# State lives under $RI_GH (a directory the test makes):
+#   repo            the repository `gh repo view` answers
+#   vis/<o>_<r>     a repository's visibility; none is a 404
+#   calls           every call's arguments, one line each, appended
+#   issues/<o>_<r>_<n>.title, .body   each created issue
+#   next/<o>_<r>    the last issue number used in a repository
+#   links           one `<parent> <child>` line per sub-issue added
+# An issue's id is 1000 times its number plus a per-repository offset, kept in
+# ids as `<id> <owner/repo#n>`. Any call it doesn't serve exits 9.
+set -u
+D=${RI_GH:?RI_GH is not set}
+printf '%s\n' "$*" >> "$D/calls"
+key() { printf '%s' "$1" | tr '/' '_'; }
+
+case "$1 ${2-}" in
+"repo view")
+    cat "$D/repo"
+    ;;
+"issue create")
+    shift 2
+    R= TITLE= BODY=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --title) TITLE=$2; shift 2 ;;
+            --body-file) BODY=$2; shift 2 ;;
+            *) echo "gh stub: issue create $1" >&2; exit 9 ;;
+        esac
+    done
+    [ -f "$D/vis/$(key "$R")" ] || { echo "gh: repository not found" >&2; exit 1; }
+    mkdir -p "$D/issues" "$D/next"
+    n=$(( $(cat "$D/next/$(key "$R")" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" > "$D/next/$(key "$R")"
+    printf '%s' "$TITLE" > "$D/issues/$(key "$R")_$n.title"
+    cat "$BODY" > "$D/issues/$(key "$R")_$n.body"
+    echo "https://github.com/$R/issues/$n"
+    ;;
+"api --method")
+    [ "${3-}" = POST ] || { echo "gh stub: api --method ${3-}" >&2; exit 9; }
+    path=$4
+    case "$path" in
+        repos/*/*/issues/*/sub_issues) ;;
+        *) echo "gh stub: POST $path" >&2; exit 9 ;;
+    esac
+    [ "${5-}" = -F ] || exit 9
+    id=${6#sub_issue_id=}
+    p=${path#repos/}; p=${p%/sub_issues}
+    parent="${p%/issues/*}#${p##*/}"
+    child=$(awk -v i="$id" '$1 == i { print $2 }' "$D/ids" 2>/dev/null)
+    [ -n "$child" ] || { echo "gh: sub-issue not found" >&2; exit 1; }
+    echo "$parent $child" >> "$D/links"
+    echo '{}'
+    ;;
+"api repos/"*)
+    path=$2
+    case "$path" in
+        repos/*/*/issues/*)
+            p=${path#repos/}; r=${p%/issues/*}; n=${p##*/}
+            [ -f "$D/issues/$(key "$r")_$n.title" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+            off=$(cksum <<EOF | cut -c1-3
+$r
+EOF
+)
+            id=$(( n * 1000 + off ))
+            grep -q "^$id " "$D/ids" 2>/dev/null || echo "$id $r#$n" >> "$D/ids"
+            echo "$id"
+            ;;
+        repos/*/*)
+            r=${path#repos/}
+            [ -f "$D/vis/$(key "$r")" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+            cat "$D/vis/$(key "$r")"
+            ;;
+        *) echo "gh stub: api $path" >&2; exit 9 ;;
+    esac
+    ;;
+*)
+    echo "gh stub: unserved call: $*" >&2
+    exit 9
+    ;;
+esac
+exit 0

@@ -50,6 +50,9 @@
 # is read.
 # A holding whose worker's Claude jobs here are all finished is stopped and
 # holds no slot, draft or waiting on its merge; a live one counts.
+# A roadmap unit's issue is its recorded `**Issue:**` pointer, read from the
+# roadmap roadmap-issues_test.sh holds `ensure --no-pr` to, in the facts and
+# the slice, and null on a roadmap that records none.
 #
 # Usage: bash skills/coordinate/scripts/pick-facts_test.sh
 set -uo pipefail
@@ -728,6 +731,22 @@ db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(owed_rm roadm
 session "$(roadmap_vars plugin-system)" roadmap-plugin-system
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "v4: a row under Feature 1 frees Milestone 2 too" "Milestone 2" "$(facts > "$T/owed-f.json"; pickable_of "$T/owed-f.json")"
+
+echo "== a unit's issue, as roadmap-issues.sh ensure records it =="
+# The roadmap roadmap-issues_test.sh holds `ensure --no-pr` to, byte for byte:
+# M1's `**Issue:** acme/widgets#2` is the unit's issue, in the facts and in
+# the slice. A roadmap with no pointer gives every unit a null issue.
+ENSURED="$HERE/../../roadmap/scripts/testdata/roadmap-issues/ROADMAP-one.ensured.md"
+seed "$(record_json roadmap plugin-system)"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --rawfile t "$ENSURED"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+OUT=$(bash "$PF" --session "$S" 2>"$T/err"); eq "the facts are read" "0 pick" "$? ${OUT% sealed:*}"
+eq "  ... and unit M1 reports its issue" '{"unit":"M1","issue":"acme/widgets#2"}' "$(facts | jq -c '.units[] | select(.unit == "M1") | {unit, issue}')"
+eq "  ... and so does the pick slice" '"acme/widgets#2"' "$(jq -c '.units[] | select(.unit == "M1") | .issue' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a roadmap with no pointer gives every unit a null issue" "true" "$(facts | jq -c 'all(.units[]; has("issue") and .issue == null)')"
 
 echo "== pick: the koto calls don't grow with the entries (shirabe#1315) =="
 # The facts get the sections pick reads, each directly, and never list

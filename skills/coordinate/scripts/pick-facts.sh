@@ -27,6 +27,10 @@
 # carries takes_work, so a Completed milestone, done for the pick but owing
 # its verdict, reads as one that takes no work; on v1 to v3 the field is
 # absent, which leaves their facts as they were.
+# Each roadmap unit also carries `issue`, the milestone's recorded issue
+# (`<owner>/<repo>#<n>`, its `**Issue:**` line as lib_roadmap_features reads
+# it, written by skills/roadmap/scripts/roadmap-issues.sh), or null when the
+# roadmap records none. A discipline or assigned unit has no `issue` key.
 # Discipline scope: the host's open issues labelled with the discipline's name
 # (gh issue list --label, never a search), in issue-number order, none blocked.
 # A roadmap unit carries `landed`, the pull request link of its pending
@@ -256,7 +260,8 @@ if [ "$SCOPE" = roadmap ]; then
            blocker_landed: ((($u.dependencies | length) > 0) and (($by | length) == 0)),
            holding: ([$h[0][] | select(.unit | covers($u.id; $u.title))][0]
                      | if . == null then null else {worker, phase} end),
-           landed: ([$l[0][] | select((.unit | tag_key) == ($u.id | tag_key)) | .pull_request][0] // null)})' "$T/features.json" > "$T/units.json" \
+           landed: ([$l[0][] | select((.unit | tag_key) == ($u.id | tag_key)) | .pull_request][0] // null),
+           issue: $u.issue})' "$T/features.json" > "$T/units.json" \
         || lib_die2 "jq failed"
     if [ "$(jq length "$T/features.json")" -gt 0 ] && jq -e 'all(.closes)' "$T/features.json" > /dev/null; then
         VERDICT=scope-complete

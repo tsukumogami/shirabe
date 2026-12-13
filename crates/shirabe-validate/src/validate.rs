@@ -1171,4 +1171,82 @@ mod tests {
             "a Status outside the four values must be an FC21 error, got {errs:?}"
         );
     }
+
+    /// The milestone roadmap with the roadmap's issue in its frontmatter and
+    /// `**Issue:** <value>` under AB2, and the 1-indexed line of that Issue
+    /// line.
+    fn with_issue_pointers(frontmatter_issue: &str, value: &str) -> (String, usize) {
+        let md = milestone_roadmap("In progress", "- 2026-10-01: AB1 started")
+            .replacen(
+                "status: Active\n",
+                &format!("status: Active\nissue: {frontmatter_issue}\n"),
+                1,
+            )
+            .replacen(
+                "**Dependencies:** AB1\n",
+                &format!("**Issue:** {value}\n**Dependencies:** AB1\n"),
+                1,
+            );
+        let line = md
+            .lines()
+            .position(|l| l.starts_with("**Issue:**"))
+            .expect("the Issue line")
+            + 1;
+        (md, line)
+    }
+
+    /// The issue pointers roadmap-issues.sh records validate clean: the
+    /// frontmatter `issue: owner/repo#n`, and a milestone's `**Issue:**`
+    /// naming either the repository its issue lands in or the issue itself.
+    #[test]
+    fn roadmap_issue_pointers_validate_clean() {
+        for value in ["acme/widgets#41", "acme/search", "acme/search.rs#7"] {
+            let (md, _) = with_issue_pointers("acme/widgets#40", value);
+            let errs = blocking_errors(&md);
+            assert!(
+                errs.is_empty(),
+                "'**Issue:** {value}' must validate clean, got {errs:?}"
+            );
+        }
+    }
+
+    /// A milestone's `**Issue:**` that is neither `owner/repo` nor
+    /// `owner/repo#n` is an FC21 error naming the field and its line, and so
+    /// is a frontmatter `issue:` that isn't `owner/repo#n`.
+    #[test]
+    fn a_malformed_roadmap_issue_pointer_is_refused() {
+        for value in [
+            "owner/repo/extra",
+            "owner/..",
+            "owner/.",
+            "acme/widgets#0",
+            "#12",
+        ] {
+            let (md, line) = with_issue_pointers("acme/widgets#40", value);
+            let errs = blocking_errors(&md);
+            let hit = errs
+                .iter()
+                .find(|e| e.code == "FC21" && e.message.contains(&format!("'**Issue:** {value}'")));
+            let Some(hit) = hit else {
+                panic!("'**Issue:** {value}' must be an FC21 error, got {errs:?}");
+            };
+            assert_eq!(hit.line, line, "the finding sits on the Issue line");
+            assert!(
+                hit.message.contains(&format!("at line {line}")),
+                "the message names the line: {}",
+                hit.message
+            );
+        }
+        for fm in ["acme/widgets", "acme/widgets#x", "acme/../x#3"] {
+            let (md, _) = with_issue_pointers(fm, "acme/widgets#41");
+            let errs = blocking_errors(&md);
+            let hit = errs
+                .iter()
+                .find(|e| e.code == "FC21" && e.message.contains(&format!("'issue: {fm}'")));
+            let Some(hit) = hit else {
+                panic!("frontmatter 'issue: {fm}' must be an FC21 error, got {errs:?}");
+            };
+            assert_eq!(hit.line, 4, "the finding sits on the frontmatter line");
+        }
+    }
 }
