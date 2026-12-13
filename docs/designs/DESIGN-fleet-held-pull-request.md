@@ -268,7 +268,7 @@ Key assumptions:
 - The fleet's login can push a branch to the repository the pull request opens
   in.
 
-#### Chosen: four scripts over GitHub's closing links
+#### Chosen: five scripts over GitHub's closing links
 
 `held-read.sh --issue owner/repo#N` runs one GraphQL query for the issue's
 assignees and its open closing pull requests (`includeClosedPrs: false`), each
@@ -277,14 +277,24 @@ author login, head repository, head branch, draft state and last update. It
 keeps those whose base is their repository's default branch and whose head
 branch lives in the base repository; a closing pull request from a fork is
 printed with `class=fork` and holds nothing, so an outsider can't block a unit
-in a public repository by opening one. It classes each against the record
+in a public repository by opening one. A closing pull request in a repository
+of another owner than the issue's is printed with `class=foreign-owner` and
+holds nothing either, so a repository someone else controls can't hold the
+unit with `Closes owner/repo#N`. It classes each against the record
 (`mine` when the record lists it as held, `cant-tell` when the fleet's login
 authored it and the record doesn't list it, `other` otherwise), and prints
 `holder=mine|other|free|assigned-elsewhere` plus one
 `pr=<owner/repo#n> class=<class> silent=<yes|no>` line each. `free` needs no
 closing pull request and no assignee or only the fleet's login.
 
-`held-open.sh --issue owner/repo#N --branch <b>` creates the branch from the
+The held pull request always opens in the issue's own repository. Two fleets
+racing for one unit therefore open their pull requests in one repository, where
+pull request numbers are a total order, and the early pull request copies the
+issue's title only into a repository with the issue's own visibility.
+
+`held-open.sh --issue owner/repo#N --branch <b>` validates its inputs first
+(owner and repository against GitHub's name grammar, the number as digits, the
+branch with `git check-ref-format --branch`), then creates the branch from the
 default branch tip when it doesn't exist, adds one empty commit
 (`chore: start work on #N`, the same mechanism as `start-commit.sh`) when the
 branch has nothing beyond the default branch, writes the `pending` entry,
@@ -298,15 +308,31 @@ Closes #N.
 The description is written when there is work to show.
 ```
 
-`Closes owner/repo#N` replaces `Closes #N` when the issue is in another
-repository. It then writes the `held` entry, removes the `pending` one, and
-re-reads the issue. If an open closing pull request with a lower number exists,
-it runs `held-withdraw.sh`, which closes its own pull request unmerged, marks it
-`withdrawn`, and prints `yielded_to=<owner/repo#n>` with exit 4.
+It then writes the `held` entry, removes the `pending` one, and
+re-reads the issue. If another open closing pull request in the issue's
+repository has a lower number, it runs `held-withdraw.sh`, which marks its own
+entry `withdrawn` first and then closes the pull request unmerged, printing
+`yielded_to=<owner/repo#n>` with exit 4. A close that fails exits 2 with a
+`next=` line naming the pull request for a person to close; the entry already
+says `withdrawn`, so the fleet doesn't work the unit either way. An open
+closing pull request in another repository of the same owner, found on either
+read, means the unit is held elsewhere: the fleet withdraws the same way.
+
+Recovering a `pending` entry: when `held-open.sh` finds a `pending` entry for
+its repository and branch, it lists open pull requests with that head in that
+repository authored by the fleet's login and created after the entry was
+written. Exactly one is recorded as `held`; none means the create never
+happened and the open continues; more than one exits 3 and names them.
 
 `held-check.sh --pr owner/repo#n` is the same re-read, run before the unit's
 first work push. `held-release.sh --pr owner/repo#n` closes a held pull request
-unmerged and marks it `released`.
+unmerged and marks it `released`. Every read also reconciles: a record entry
+whose pull request GitHub shows merged or closed is set to `merged` or
+`released`, so a merge by a person is recorded the next time anyone reads.
+
+`pending` is a transient state of the record's own bookkeeping, not a state of
+a pull request; the four states a recorded pull request can be in are `held`,
+`withdrawn`, `released` and `merged`.
 
 #### Alternatives Considered
 
@@ -399,16 +425,23 @@ record. Every body writer drops marker lines and `key=value`
 record lines from a body it owns on its next rewrite. Any other pre-change pull
 request is not ours.
 
+`held-adopt.sh` records that it ran as context key `held_adopted` in the run's
+session and never runs again for that run. For a coordination pull request it
+adopts, it also parses the old PR index once, with the existing codec, and
+writes the node pull requests into the record's `plan` entry; that is the one
+place the old body is still read.
+
 The coordination body stops being written. The codec stays read-only for one
-release, so a coordinated run already in flight can still rebuild its node list
-once and write it into the record. The validator and the reusable
+release, for that adoption only. The validator and the reusable
 `lifecycle.yml` merge-last gate change in two stages:
 
 1. Writers stop producing tool content. The gate already skips a body with no
-   declaration, and `--coordination-body` returns a pass for a plain body, so
-   new pull requests pass and old ones are checked as before.
-2. Once a search of shirabe's own repositories finds no open pull request
-   carrying the declaration, a later change removes the gate step from
+   declaration. `--coordination-body` is changed to return a pass for a body
+   with no declaration, so new pull requests pass and old ones are checked as
+   before.
+2. Once a search finds no open pull request carrying the declaration, in
+   shirabe's repositories and in every repository a GitHub code search shows
+   calling `lifecycle.yml@main`, a later change removes the gate step from
    `lifecycle.yml`, the `--coordination-body` and `--merge-gate` modes from
    the validator, and the codec.
 
@@ -453,8 +486,9 @@ old run id, once.
 
 ### Overview
 
-A small set of scripts under `skills/execute/scripts/held/` does every read and
-write the setting adds. The skills call them at fixed points, and the old
+A small set of scripts does every read and write the setting adds:
+`held-setting.sh` and `fleet-id.sh` in `scripts/`, the rest in
+`skills/execute/scripts/held/`. The skills call them at fixed points, and the old
 ownership scripts become thin callers of them. Nothing new runs on GitHub's
 side.
 
@@ -474,6 +508,14 @@ side.
   one release as a wrapper that calls `held-own.sh`, so a caller not yet moved
   keeps working.
 - **`held-adopt.sh`** is the one-time adoption of a pre-change pull request.
+- **`held-mark.sh --pr R#n --state merged`** is called by whichever step merges
+  a held pull request (`coord-merge.sh`, `/execute`'s merge, `/work-on` after a
+  merge); the reconcile in every read catches a merge a person made.
+- **Record on every create.** Every script that creates a pull request
+  (`held-open.sh`, `adopt-or-create-pr.sh`, `node-push.sh`,
+  `publish-scoping-pr.sh`) writes it to the record through `held-lib.sh`, with
+  the setting on or off and with or without an issue, so `held-own.sh` always
+  finds the toolkit's own pull requests.
 - **`held-plan.sh add|list|merge-ready`** maintains a held plan's `plan` entry
   and answers whether every listed pull request has merged.
 - **Skill entry points.** `scope-open.sh`, `deliver-open.sh`,
@@ -497,10 +539,21 @@ what a person does.
 | `held-read.sh --issue R#N` | `holder=`, one `pr=` per closing pull request | 0; 2 read failed |
 | `held-open.sh --issue R#N --branch B` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free; 4 withdrew (`yielded_to=`) |
 | `held-check.sh --pr R#n` | `state=held` | 0; 2 read failed; 4 withdrew |
+| `held-withdraw.sh --pr R#n --to R#m` | `state=withdrawn`, `yielded_to=` | 4; 2 close failed |
 | `held-release.sh --pr R#n` | `state=released` | 0; 2 write failed; 3 not ours |
-| `held-own.sh --repo R --head B` | the URL | 0 one; 2 read failed; 3 several; 5 can't tell |
+| `held-mark.sh --pr R#n --state merged` | `state=merged` | 0; 2 write failed; 3 not ours |
+| `held-own.sh --repo R --head B [--state S]` | the URL, or nothing when none | 0; 2 read failed; 3 several; 5 can't tell |
 | `held-adopt.sh --repo R --head B` | `adopted=<url>\|none` | 0; 2 read failed |
+| `held-plan.sh add --pr R#n --node R#m` | `nodes=<count>` | 0; 2 write failed |
+| `held-plan.sh list --pr R#n` | one `node=` line each | 0; 2 read failed |
 | `held-plan.sh merge-ready --pr R#n` | `ready=yes\|no`, `waiting=` lines | 0; 2 read failed |
+
+`--state` takes `open`, `all` or `open-else-merged`, as `owned-pr.sh` does.
+`held-own.sh` finds a pull request by branch by listing the record's `held/`
+keys for the repository and matching the `branch` field; a fleet holds few
+enough pull requests that a list is enough, and no second index can drift.
+Every `next=` line names only checked values (repositories, numbers and branch
+names that passed the input checks), never a title or a body.
 
 Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
 ("another run's pull request"), so the callers' routing tables map unchanged.
@@ -514,7 +567,9 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
 2. **Taking a unit, setting on.** The session holds the unit's issue (from the
    assignment work) and its fleet id. It runs `held-read.sh`; on `holder=free`
    it runs `held-open.sh`. Exit 0 means the unit is held and work starts; exit
-   3 or 4 means pick another unit, and the output names why.
+   3 or 4 means pick another unit, and the output names why. On `holder=mine`
+   (a resumed session whose pull request is already in the record) it opens
+   nothing and continues on that pull request.
 3. **First work push.** Before it, the skill runs `held-check.sh`; exit 4
    stops the unit with `yielded_to=` and the session moves on.
 4. **Scoping to merge.** `/scope`'s publish step and `/execute`'s setup resolve
@@ -578,11 +633,15 @@ otherwise.
 
 ### Phase 1: Setting, fleet id and record
 
-The foundation every later step reads. Nothing changes behaviour yet.
+The foundation every later step reads. Nothing changes behaviour yet, but every
+session has a fleet id and a record session before Phase 2 starts writing to it.
 
 Deliverables:
 - `scripts/held-setting.sh`, `scripts/fleet-id.sh` and their tests
 - `skills/execute/scripts/held/held-lib.sh` and a record test suite
+- `scope-open.sh`, `deliver-open.sh`, `execute-open.sh` and work-on's setup
+  accept and record `--fleet=`, minting an id when they are a fleet's root;
+  `skills/coordinate/scripts/dispatch-worker.sh` passes `--fleet=`
 - in dot-niwa: `.niwa/workspace.toml` (`[env.vars.optional]` entry and
   `[claude.env].promote`), with `tests/config-load.test.sh` and
   `tests/session-config.test.sh` updated
@@ -593,7 +652,8 @@ Moves every reader off the marker and stops every writer, with the setting
 off and on. This is CI stage one: old bodies are still read where they exist.
 
 Deliverables:
-- `held-own.sh`, `held-adopt.sh`; `owned-pr.sh` as a wrapper
+- `held-own.sh`, `held-adopt.sh`, `held-mark.sh`; `owned-pr.sh` as a wrapper
+- every pull request creator records what it creates
 - `run-id.sh` (stop `stamp`, `restamp`, `carry`)
 - `adopt-or-create-pr.sh`, `node-push.sh`, `record-coord-setup.sh`,
   `coord-common.sh`, `coord-render.sh`, `build-output-end.sh`,
@@ -623,10 +683,9 @@ Deliverables:
   held pull request), `publish-scoping-pr.sh` (rewrite, never create, when
   held)
 - `skills/execute/koto-templates/execute.md` (`orchestrator_setup` adopts from
-  the record), `deliver-open.sh`, `execute-open.sh`
+  the record)
 - `skills/work-on/koto-templates/work-on.md` (`setup` opens, `pr_creation`
   edits): a narrow change on top of the assignment work's pull-request gate
-- `skills/coordinate/scripts/dispatch-worker.sh` (`--fleet=`)
 
 ### Phase 5: Held plans across repositories
 
@@ -648,8 +707,8 @@ Deliverables:
   `scripts/coordination-gate-refs.sh` removed
 - `crates/shirabe-validate/src/coordination.rs`, `merge_gate.rs`,
   `crates/shirabe/src/main.rs` (drop the two modes)
-- `scripts/lib/coordination-body.sh`, `owned-pr.sh` and the marker modes of
-  `run-id.sh` removed
+- `scripts/lib/coordination-body.sh`, `owned-pr.sh`, `held-adopt.sh` and the
+  marker modes of `run-id.sh` removed
 
 ## Security Considerations
 
@@ -664,8 +723,9 @@ interpolation.
 
 **Who can hold a unit.** Anyone who can open a pull request that closes an issue
 could make that issue read as held. Pull requests from forks don't count (their
-head repository isn't the base repository), so only people with push access to
-the repository can hold a unit there. They can already push branches and edit
+head repository isn't the base repository), and neither do pull requests in a
+repository of another owner, so only people with push access to a repository of
+the issue's owner can hold a unit. They can already push branches and edit
 issues, so the setting grants them nothing new; a hand-opened draft keeping
 fleets off is the intended behaviour.
 
@@ -684,6 +744,19 @@ or comments on a pull request classed `other`, `cant-tell` or `fork`. Pushes
 never use a force option. The scripts use the existing `gh` authentication and
 add no token.
 
+**Inputs and output.** Owner, repository, issue number and branch are checked
+against fixed grammars before they become a record key or a `git` or `gh`
+argument, and `next=` lines carry only checked values. The held pull request
+opens in the issue's own repository, so the issue title it copies never moves
+into a repository with different visibility.
+
+**Races and stale claims.** Fleets racing for one unit open in one repository,
+so the lower number is a total order. GitHub's link index can lag; the second
+read before the first work push narrows that window, and a double take that
+slips through both reads is the residual named below. A fleet that crashes
+leaves its draft holding the unit; that is a silent claim, which the
+assignment work's silence period reports to a person and never takes.
+
 **Local data.** The record holds repository names, pull request numbers, issue
 references, branch names and states. It lives in koto's session store, on the
 host or in the user's own koto cloud bucket under the cloud backend, as every
@@ -692,14 +765,29 @@ The setting's value isn't secret. The design reads no settings file or
 environment block beyond the one named key.
 
 **Supply chain.** No new dependency. The scripts use `gh`, `jq` and `git`,
-which shirabe's scripts already require.
+which shirabe's scripts already require. A change to `lifecycle.yml` reaches
+every `@main` caller at once; stage one changes nothing a caller runs, and stage
+two only removes a step. dot-niwa's new optional key changes nothing until a
+contributor sets it.
 
 **Residual risk.** A contributor's own login and token act for every fleet; a
 compromised token can open, close or rewrite any of them, as it can today. A
 fleet spread over machines without koto's cloud backend splits its record, and
 each machine then leaves the other's pull requests alone; this fails toward
 not working rather than toward a double take, and `held-setting.sh` doesn't try
-to detect it.
+to detect it. Two fleets whose pull requests both escape both reads, because of
+link-index lag, can both work a unit until a later read shows the other; the
+higher number then withdraws. A contributor can override the setting inside one
+clone's settings file; that is their own machine and their own choice.
+
+Removing the merge-last gate in stage two leaves nothing on GitHub that stops a
+person from marking the held coordination pull request ready and merging it
+before the plan's other pull requests, which would close the unit's issue early.
+The toolkit never does so (it waits on `held-plan.sh merge-ready`), and the
+draft state makes an early merge a deliberate act. This is accepted: a person
+acting by hand on their own pull request is in charge of it, and no gate that
+reads no body can tell which pull requests belong to the plan without the tool
+content this design removes.
 
 ## Consequences
 
