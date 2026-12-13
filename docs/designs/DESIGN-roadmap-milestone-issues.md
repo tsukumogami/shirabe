@@ -10,7 +10,8 @@ problem: |
   GitHub; and the completion cascade treats any referenced issue as a
   blocker. Making a roadmap and its milestones into paired, visibility-safe
   issues needs one owner for creating, finding, checking and syncing them,
-  and narrow hooks into four existing flows.
+  and narrow hooks into the existing flows that activate, pick,
+  confirm and close roadmap work.
 upstream: docs/prds/PRD-roadmap-milestone-issues.md
 ---
 
@@ -319,13 +320,21 @@ Key assumptions:
 `internal`; a failed or empty read is `unreadable`. Same-visibility pairs use
 the milestone's own text. A private roadmap's milestone landing in a public
 repository uses `**Public title:**` and `**Public text:**`, which must pass
-the leak check: no `docs/` substring, no token ending `.md`, no whole-token,
+the leak check. The check first normalizes the text (Unicode NFKC, format
+and zero-width characters removed, case folded) and splits it into tokens on
+every character that isn't a letter or digit. It refuses any `@`, any
+`http://` or `https://`, any markdown link and any HTML tag outright, and
+then applies the terms: no `docs/` substring, no token ending `.md`, no whole-token,
 case-insensitive match for the roadmap repository's name (as `owner/repo`
-or bare) or for any other private repository the roadmap records, no URL
-into those repositories, no `#n`, and no match for any of the roadmap's
+or bare) or for any other private repository the roadmap records, also
+matched with its own separators removed so `ops-tools` catches `opstools`
+and `ops tools`, no URL into those repositories, no `#n`, and no match for any of the roadmap's
 milestone tags. A public roadmap with a private target, an internal
 repository, and unreadable visibility are refused. Each refusal names the
-matched term or condition and one continuing command; the other milestones
+milestone tag, the rule that fired (`leak:path`, `leak:repo-name`,
+`leak:issue-ref`, `leak:tag`, `leak:mention`, `leak:link`), and the field;
+it never prints the matched text, so a log that reaches a public place
+doesn't carry the name the check was guarding. The other milestones
 proceed.
 
 #### Alternatives Considered
@@ -428,7 +437,7 @@ milestone will read it.
 
 ### Overview
 
-A new script owns every GitHub issue operation on a roadmap. Five existing
+A new script owns every GitHub issue operation on a roadmap. The existing
 flows call it, each through one added call: `/roadmap` activation and done,
 the coordinator's reconcile, `roadmap-status.sh --confirm`, the work-on
 cascade, and (for free-form work) `/work-on`'s mode detection, which uses the
@@ -464,7 +473,19 @@ skills/coordinate/references/landing-milestone-roadmap.md
 skills/work-on/scripts/run-cascade.sh           roadmap issue excluded, closed on delete
 skills/work-on/SKILL.md                         free-form creates the issue first
 skills/plan/scripts/create-issue.sh             --repo
+koto-templates/coordinate.md                    record and milestone_verdict text
+koto-templates/work-on.md                       free-form creates the issue first
+references/fixes/claude-md-conventions.md       Roadmap Issues header retired
+skills/<each changed skill>/evals/evals.json    scenarios, in the phase that edits it
 ```
+
+The coordinator, the cascade and `/work-on` find the script as
+`${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh`, and the
+script sources `skills/coordinate/scripts/state-common.sh` through the same
+root. That couples the roadmap skill to the coordinator's parser; the
+design accepts it, since a second milestone parser would drift from the
+one the coordinator reads, and the coupling is one `source` line with its
+own test.
 
 ### Key Interfaces
 
@@ -489,7 +510,9 @@ issue: acme/plans#40            # added by ensure
 roadmap-issues.sh plan    <roadmap>                 dry run: the lines ensure would print
 roadmap-issues.sh ensure  <roadmap> [--no-pr]       create, adopt, link, record
 roadmap-issues.sh check   <roadmap> [--ref <ref>]   read-only agreement
-roadmap-issues.sh sync    <roadmap> [--tag TAG]     move issue states to the table
+roadmap-issues.sh sync    <roadmap> [--tag TAG]     move issue states to the table;
+                                                    without --tag, every milestone
+                                                    issue and the roadmap's own
 roadmap-issues.sh resolve <roadmap> TAG             print owner/repo#n or exit 3
 ```
 
@@ -520,6 +543,9 @@ prints `pending <url>` and creates nothing new.
 "owner/repo#n"`, checked with the `owner/repo#n` pattern it already uses for
 `read_first`, rendered as a `Part of owner/repo#n` line under Goal with an
 instruction that the PR body carries it and no closing keyword names it.
+When `issue` is present the brief's work command reads
+`/work-on <owner/repo#n> --delivery=partial`, so the pull request gate
+requires the `Part of` reference; the brief input needs no second field.
 
 **Status to issue state.** From `milestone-statuses.json`: a status whose
 `closes` is false keeps the issue open; Dropped closes it as not planned;
@@ -546,9 +572,12 @@ at Active and closed at Done.
 5. **Verdict.** `roadmap-status.sh --verdict` opens the Status edit as today.
    Once the edit merges, `--confirm TAG` removes the row, then calls `sync
    --tag TAG`, which closes, reopens or leaves the issue per the table.
-6. **Done.** The author's `/roadmap done` runs `sync`, closing the
-   roadmap's issue. The cascade, deleting a finished feature roadmap, closes
-   it too, after confirming every `**Issue:**` pointer is closed.
+6. **Done.** The author's `/roadmap done` runs `sync` without `--tag`,
+   which closes the roadmap's issue. The cascade, deleting a finished
+   feature roadmap, runs `roadmap-issues.sh sync <roadmap>` before the
+   deletion, after confirming every `**Issue:**` pointer is closed. Closing
+   an already-closed issue prints `unchanged` and exits 0, so whichever of
+   the two runs second does nothing.
 7. **Agreement.** `check` reads the roadmap at the default branch and every
    recorded issue's state; `sync` with no `--tag` repairs every
    disagreement toward the roadmap.
@@ -581,7 +610,12 @@ Deliverables:
   with all five subcommands, the visibility table and the leak check.
 - `skills/roadmap/scripts/roadmap-issues_test.sh`: stubbed `gh` covering
   every exit code, each refusal, each failure class, adoption, two-match
-  refusal, idempotence and the leak-check fixtures.
+  refusal, idempotence, caller-authored adoption, `leak-drift` and the
+  leak-check fixtures (one per rule, plus normalization, separator and
+  zero-width variants).
+- The outsider check: view a public sub-issue of a private parent from an
+  account outside the owner and record what the page shows. Until it is
+  recorded, `ensure` leaves private-to-public pairs unlinked.
 
 ### Phase 3: `/roadmap` activation and done
 
@@ -594,6 +628,7 @@ Deliverables:
   header text replaced.
 - `references/fixes/claude-md-conventions.md`: the `## Roadmap Issues:`
   entry retired.
+- `skills/roadmap/evals/evals.json`: activation and done scenarios.
 
 ### Phase 4: Coordinator pick, dispatch and brief
 
@@ -607,6 +642,7 @@ Deliverables:
   `dispatch-worker.sh`, `progress-view.sh`, with added test cases in their
   existing test files.
 - `references/loop.md`: the ensure step in reconcile.
+- `skills/coordinate/evals/evals.json`: an unpaired-unit scenario.
 
 ### Phase 5: Issue state on the verdict
 
@@ -633,7 +669,8 @@ Deliverables:
 - `skills/plan/scripts/create-issue.sh`: `--repo`.
 - `skills/work-on/SKILL.md` and `koto-templates/work-on.md`: free-form
   creates the issue first or declines.
-- Each changed skill's `evals/evals.json` scenarios.
+- `skills/work-on/evals/evals.json` and `skills/plan/evals/evals.json`:
+  free-form issue creation and `--repo` scenarios.
 
 ## Security Considerations
 
@@ -645,8 +682,10 @@ private one. Three dimensions apply; one doesn't.
 `owner/repo` value come from the roadmap. Bodies go to `gh` with
 `--body-file`, titles and repositories as separate arguments, never through
 `eval` or an interpolated command string. `owner/repo` and `owner/repo#n`
-values are checked against a fixed pattern by the validator and again by
-the script, and a target must share the roadmap's owner.
+values are checked against `^[A-Za-z0-9-]+/[A-Za-z0-9._-]+(#[0-9]+)?$` with
+the repository segment never `.` or `..`, by the validator and again by the
+script before any value reaches a `gh api repos/...` path, and a target
+must share the roadmap's owner.
 
 **Permissions.** The script uses the caller's existing `gh` login and needs
 Issues write on the roadmap's repository and each landing repository. It
@@ -660,9 +699,20 @@ Public text comes only from the author's `**Public title:**` and
 fixtures for each pattern. A public roadmap can't target a private
 repository, and internal or unreadable visibility is refused. Visibility is
 read live on every run, so a stale value can't send private text out. The
-toolkit writes no reference to a private issue into public text. Running
-`ensure` twice at once can create duplicates; exact-title adoption, the
-two-match refusal and the fixed pointer branch per roadmap recover from it.
+toolkit writes no reference to a private issue into public text. Refusal
+lines name the rule and the field, never the matched text, so a refusal
+that lands in a public CI log leaks nothing. Adoption considers only issues
+whose author is the `gh` caller's own login, so an outsider who opens an
+issue with a milestone's exact title in a public repository can't have it
+adopted and then closed or reopened by `sync`. `check` re-reads the
+visibility of every private-to-public pair and re-runs the leak check on its
+public fields, reporting `leak-drift TAG <rule>` when an edit or a
+visibility change broke a pair that passed at creation; it never edits the
+issue. The brief's `Part of owner/repo#n` names the milestone's own issue,
+which lives in the landing repository where the worker's pull request also
+lands, so it never crosses visibility. Running `ensure` twice at once can
+create duplicates; exact-title adoption, the two-match refusal and the
+fixed pointer branch per roadmap recover from it.
 
 **Dependencies.** Not applicable: nothing new is added. The script uses
 `gh`, `jq` and `git`, which the coordinator and populate already require.
@@ -670,8 +720,17 @@ two-match refusal and the fixed pointer branch per roadmap recover from it.
 **Residual risk.** No pattern can judge private ideas in plain author text;
 the author owns what the public text says. GitHub's own rendering of a
 private parent on a public sub-issue was found hidden by a third-party probe
-but hasn't been checked on the page itself, so the plan includes that
-check as an outsider before the first private-to-public issue is created.
+but hasn't been checked on the page itself. That check is a gate, not a
+note: Phase 2 includes viewing a public sub-issue of a private parent as an
+account outside the owner, and until it is recorded `ensure` creates
+private-to-public issues without the sub-issue link and prints
+`unlinked TAG parent-visibility-unverified`. If the page shows the parent,
+those pairs stay unlinked and the requirement that every milestone issue is
+a sub-issue is amended for them. Two narrower residuals stay accepted:
+moving within private visibility (a team-private repository to an
+organization-wide private one) widens the audience in a way GitHub's
+visibility field doesn't show, and a public issue's text edited by hand
+after creation is only caught by `check`.
 
 ## Consequences
 
