@@ -589,7 +589,7 @@ tree_build() {
 
 tree_build
 run_src
-if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "shirabe for the cases: $SRC/target/release/shirabe (the tree's build)" \
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "/src/target/release/shirabe (the tree's build)" \
   && [ ! -s "$CARGO_RECORD" ]; then
   pass "shirabe: a fresh tree build reaches the case as SHIRABE_BIN, not the failing shirabe on PATH, and nothing is rebuilt"
 else

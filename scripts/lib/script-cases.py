@@ -52,7 +52,15 @@ same rule text, calling containment() here rather than keeping a copy.
 The words are executed directly, never through a shell, from the
 repository root, with this closed environment and nothing else from the
 caller: PATH, LANG, TMPDIR (a fresh directory), HOME (a fresh directory) and
-KOTO_HOME (a fresh koto state directory). Each case runs in its own process
+KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN when the runner
+resolved a shirabe for the cases. That is the shirabe scripts/check-skill.sh
+would use, resolved once before the first case: the caller's SHIRABE_BIN when
+it names an executable, else, in a tree that is shirabe's source, its
+target/release/shirabe, built first (cargo build --release --locked -p
+shirabe) when it is missing or older than anything under crates/, Cargo.toml
+or Cargo.lock. The runner says on stderr which shirabe it used. With none (a
+tree that isn't shirabe's source, no cargo, or a failed build, which is shown)
+SHIRABE_BIN is left out and a case finds shirabe on PATH. Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
 seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
 the runner kills the running case's group the same way before the runner
@@ -243,6 +251,84 @@ def case_timeout(case):
     return min(value, DEFAULT_TIMEOUT), None
 
 
+SHIRABE_BUILD = ["cargo", "build", "--release", "--locked", "-p", "shirabe"]
+BUILD_LINES = 40
+
+# The shirabe the cases run, resolved once before the first case: a path, or
+# None when the cases fall back to the shirabe on PATH.
+SHIRABE = []
+
+
+def _newer_than(path, roots):
+    """Whether any file under roots was modified after path."""
+    mark = os.stat(path).st_mtime
+    for root in roots:
+        if os.path.isfile(root):
+            if os.stat(root).st_mtime > mark:
+                return True
+            continue
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                try:
+                    if os.lstat(os.path.join(dirpath, name)).st_mtime > mark:
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+def resolve_shirabe():
+    """The shirabe the cases run, as scripts/check-skill.sh resolves it.
+
+    A case that runs shirabe takes SHIRABE_BIN, so the tree's own build has
+    to reach it: without one a suite falls back to the shirabe on PATH, the
+    installed release, and judges code the tree no longer ships
+    (shirabe#2709). In order:
+      1. SHIRABE_BIN, when set to an executable;
+      2. the tree's target/release/shirabe, when nothing under crates/ and no
+         Cargo.toml or Cargo.lock is newer than it;
+      3. a build of it (cargo build --release --locked -p shirabe), once,
+         when the tree is shirabe's source and cargo is on PATH;
+      4. none: the cases find shirabe on PATH, as before.
+    Says on stderr which it used. Returns the path, or None.
+    """
+    if SHIRABE:
+        return SHIRABE[0]
+    chosen, source = None, None
+    given = os.environ.get("SHIRABE_BIN", "")
+    binary = os.path.join(ROOT, "target", "release", "shirabe")
+    sources = [os.path.join(ROOT, p) for p in ("crates", "Cargo.toml", "Cargo.lock")]
+    if given and os.path.isfile(given) and os.access(given, os.X_OK):
+        chosen, source = given, "SHIRABE_BIN"
+    elif os.path.isfile(os.path.join(ROOT, "crates", "shirabe", "Cargo.toml")):
+        if os.access(binary, os.X_OK) and not _newer_than(binary, sources):
+            chosen, source = binary, "the tree's build"
+        elif shutil.which("cargo") is not None:
+            sys.stderr.write("script-cases: building shirabe from the tree (%s)\n"
+                             % " ".join(SHIRABE_BUILD))
+            sys.stderr.flush()
+            try:
+                proc = subprocess.run(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                built, text = proc.returncode == 0, proc.stdout.decode("utf-8", "replace")
+            except OSError as exc:
+                built, text = False, "could not run cargo: %s" % exc.strerror
+            if built and os.access(binary, os.X_OK):
+                chosen, source = binary, "a build of the tree"
+            else:
+                for line in tail_lines(strip_controls(text), BUILD_LINES):
+                    sys.stderr.write("    %s\n" % line)
+                sys.stderr.write("script-cases: the build failed; the cases run the shirabe on PATH\n")
+        else:
+            sys.stderr.write("script-cases: no current tree build and no cargo to make one; "
+                             "the cases run the shirabe on PATH\n")
+    if chosen is not None:
+        sys.stderr.write("script-cases: shirabe for the cases: %s (%s)\n" % (chosen, source))
+    sys.stderr.flush()
+    SHIRABE.append(chosen)
+    return chosen
+
+
 def closed_environment(scratch):
     env = {
         "PATH": os.environ.get("PATH") or os.defpath,
@@ -251,6 +337,9 @@ def closed_environment(scratch):
         "HOME": os.path.join(scratch, "home"),
         "KOTO_HOME": os.path.join(scratch, "koto"),
     }
+    shirabe = resolve_shirabe()
+    if shirabe is not None:
+        env["SHIRABE_BIN"] = shirabe
     for key in ("TMPDIR", "HOME", "KOTO_HOME"):
         os.mkdir(env[key], 0o700)
     return env
