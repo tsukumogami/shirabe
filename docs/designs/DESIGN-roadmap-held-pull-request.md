@@ -347,7 +347,8 @@ reads the setting first. Subcommands:
 Exit codes, shared by every subcommand: 0 success; 2 a read failed, nothing
 written, and the unit is treated as not this fleet's until a read succeeds;
 3 declined, held elsewhere or ownership can't be shown; 4 refused, each
-blocker listed; 5 a write failed part way, run it again to finish; 6 the
+blocker listed, or a state a person must restore (a moved head or a conflict on
+the held branch); 5 a write failed part way, run it again to finish; 6 the
 held pull request was closed; 7 it was merged before close-out; 8 it no
 longer closes the roadmap's issue; 9 the setting changed; 10 ready and
 waiting for whoever merges roadmap changes; 11 refresh still pending. Every
@@ -423,7 +424,8 @@ merges a pull request.
 The roadmap file on the default branch is the source of milestone state;
 the fleet's record is the source of ownership; GitHub is the source of the
 pull request's and issue's state. `roadmap-held.sh` writes only to GitHub
-through the per-unit and assignment scripts, plus the Done and revert
+through the per-unit and assignment scripts, plus update-branch, the
+ready and draft flips, and the Done and revert
 commits on the held branch, and to the record through the per-unit record
 script.
 
