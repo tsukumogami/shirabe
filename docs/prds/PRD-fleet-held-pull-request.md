@@ -162,11 +162,23 @@ without finishing.
   issue is assigned. The fleet doesn't start, edit, close or comment on that
   issue or that pull request.
 - **R6.** An issue with no closing pull request is free when it is unassigned or
-  assigned to the fleet's own login. An issue assigned to a different account
+  assigned to the fleet's own login, except that an unassigned milestone reads
+  through its roadmap as R21 says. An issue assigned to a different account
   is never taken, whatever its pull requests show.
 - **R7.** When a closing pull request authored by the fleet's own login isn't in
   the fleet's record, the fleet reports it as a pull request it can't tell is
   its own, naming its repository and number, and treats the issue as R5 says.
+- **R21.** Holding a roadmap holds every milestone in it that has no claim of
+  its own. A milestone issue with no assignee and no open closing pull request
+  takes the claim of its roadmap's issue: when an open pull request closing the
+  roadmap's issue is in this fleet's record, the milestone reads as held by this
+  fleet; when the roadmap's issue has an open closing pull request that isn't in
+  this fleet's record, the milestone reads as held by someone else, as R5 says;
+  when the roadmap's issue has none, the milestone reads as R6 says. A milestone
+  with an assignee or its own open closing pull request, such as one delegated
+  to a worker, reads by its own issue alone. This is a reading rule only: it
+  writes nothing to GitHub, and the roadmap's held pull request itself is the
+  later roadmap-level work's.
 
 ### Taking and releasing a unit (setting on)
 
@@ -280,9 +292,16 @@ The reading rule and taking:
   reports that nothing is free, and names the held milestone's pull request as
   one it can't tell is its own.
 - [ ] A milestone assigned to the login by hand with no closing pull request is
-  taken by a fleet asked for work; so is an unassigned one.
+  taken by a fleet asked for work; so is an unassigned one whose roadmap's issue
+  has no open closing pull request.
 - [ ] A milestone assigned to a different account is not taken, with or without
   a closing pull request.
+- [ ] With a pull request closing a roadmap's issue held in one fleet's record,
+  an unassigned milestone of that roadmap with no closing pull request of its
+  own reads as held by that fleet and as held elsewhere by a second fleet on
+  the same login, which doesn't take it. A milestone of the same roadmap
+  assigned to a worker with its own open closing pull request reads by that
+  pull request alone. No GitHub write happens in either read.
 - [ ] A draft pull request opened by hand that closes an issue keeps both fleets
   off that issue: neither starts, edits, closes nor comments on it.
 - [ ] Given two fleets that have each opened a pull request closing one issue

@@ -315,6 +315,19 @@ authored it and the record doesn't list it, `other` otherwise), and prints
 `pr=<owner/repo#n> class=<class> silent=<yes|no>` line each. `free` needs no
 closing pull request and no assignee or only the fleet's login.
 
+A milestone with no claim of its own inherits its roadmap's. The caller passes
+the milestone's roadmap issue as `--roadmap owner/repo#R`, read from the link
+the issue work (roadmap-milestone-issues) keeps between them. When the
+milestone issue has no assignee and no open closing pull request, the same
+query reads the roadmap issue's open closing pull requests and classes them
+the same way: one in this fleet's record makes the milestone `holder=mine`,
+one that isn't makes it `holder=other`, and none leaves it `free`. Each
+inherited line is printed as `pr=<owner/repo#n> class=<class> via=roadmap`.
+A milestone with an assignee or its own open closing pull request, such as one
+delegated to a worker, is read by its own issue and the roadmap isn't
+consulted. This is a read only: nothing is written to GitHub, and opening the
+roadmap's held pull request is the later roadmap-level work's.
+
 The held pull request always opens in the issue's own repository. Two fleets
 racing for one unit therefore open their pull requests in one repository, where
 pull request numbers are a total order, and the early pull request copies the
@@ -660,7 +673,7 @@ what a person does.
 | Script | Success output | Exits |
 |---|---|---|
 | `held-setting.sh` | `held=on\|off` | 0; 2 bad value |
-| `held-read.sh --issue R#N` | `holder=`, one `pr=` per closing pull request | 0; 2 read failed |
+| `held-read.sh --issue R#N [--roadmap R#M]` | `holder=`, one `pr=` per closing pull request (`via=roadmap` when inherited) | 0; 2 read failed |
 | `held-open.sh --issue R#N --branch B` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free; 4 withdrew (`yielded_to=`) |
 | `held-check.sh --pr R#n` | `state=held` | 0; 2 read failed; 4 withdrew |
 | `held-withdraw.sh --pr R#n --to R#m` | `state=withdrawn`, `yielded_to=` | 4; 2 close failed |
