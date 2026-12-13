@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A contributor who runs several agent fleets under one GitHub login can't keep
   them off each other's work once ownership is read from issue assignment: an
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-fleet-held-pull-request](docs/briefs/BRIEF-fleet-held-pull-request.md); carried in Absorbed Brief.
 
