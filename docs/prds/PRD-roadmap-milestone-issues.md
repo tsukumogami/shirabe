@@ -14,7 +14,8 @@ goals: |
   skills that pick and drive work start from those issues, an issue's state
   follows the same checked verdict that moves the roadmap, and nothing the
   toolkit writes leaks a private document or identifies the tool.
-upstream: docs/briefs/BRIEF-roadmap-milestone-issues.md
+absorbed:
+  - docs/briefs/BRIEF-roadmap-milestone-issues.md
 ---
 
 # PRD: Roadmap and milestone issues
@@ -22,6 +23,27 @@ upstream: docs/briefs/BRIEF-roadmap-milestone-issues.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-roadmap-milestone-issues](docs/briefs/BRIEF-roadmap-milestone-issues.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a roadmap's milestones live only as headings in
+a document, so anyone who can't read that document or reach the session
+driving it finds nothing on GitHub saying a unit exists or how far it has
+come, and the one command that files roadmap issues files them in the wrong
+place and names the document in each body.
+
+The outcome wanted is a roadmap that is one issue with one issue beneath it
+per unfinished milestone, each readable on its own and living where its
+work lands; a coordinator whose picks name issues; a session that never
+starts work without one; and issue states that follow the same checked
+verdict that moves the roadmap. The journeys behind it (a maintainer
+following a roadmap from GitHub, a teammate on another machine, a manager
+picking work, a public reader of a private roadmap's work, a session asked
+to start without an issue, an owner with an older roadmap) are the User
+Stories below, and the brief's boundary is the Requirements and the Out of
+Scope list.
 
 ## Problem Statement
 
