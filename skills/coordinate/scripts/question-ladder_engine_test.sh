@@ -19,8 +19,10 @@
 #   pass-up: w1's decision question passed up by manager is refused with no
 #     attempt and with w1's own attempt, nothing recorded; with manager's
 #     undecided attempt tied to it, it goes to director; pending at director
-#     lists it once, grouped as passed up to it, and pending at manager no
-#     longer lists it (it waits above manager's tree)
+#     lists it once, grouped as passed up to it, and pending at manager
+#     still lists it once, below, waiting on director (koto 0.48.1 keeps a
+#     passed-up question listed along its raise chain; on an older koto, as
+#     the entry floor job runs, manager no longer lists it)
 #   a need addressed to manager (recorded with koto decisions record) is
 #     refused with an attempt and passes up to director with none
 #   unseen: the owner's answer to w3's question, given in w1, is listed unseen
@@ -267,11 +269,30 @@ pending director && N=$(jq --arg q "$Q1" '[.questions[], .held[] | select(.ident
 [ "${N:-}" = 1 ] && pass "pending at director lists the question once" || fail "pending at director lists it ${N:-?} times"
 G=$(jq -r --arg q "$Q1" '[.groups[] | select(.items | index($q) != null) | .name] | first // "none"' "$T/pending-director.json")
 [ "${G:-}" = passed_up ] && pass "pending at director groups it as passed up to director" || fail "pending at director: group ${G:-?}"
-# koto's combined read lists what waits on the owner or on a session in the
-# position's tree; director is above manager's tree, so manager no longer
-# lists a question it passed up there.
+# Since koto 0.48.1 the combined read keeps a question passed up past the
+# position's tree listed at every session along its raise chain, with
+# waiting_on naming where it waits now. Manager passed it up, so it still
+# lists w1's question, grouped below it, waiting on director. Before 0.48.1
+# (the entry floor job runs 0.48.0) manager no longer listed it, since
+# director is above manager's tree.
+KV=$(koto version 2>/dev/null | head -n 1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*$/\1 \2 \3/p')
+CHAIN=1
+if [ -n "$KV" ]; then
+    read -r KMA KMI KPA <<< "$KV"
+    [ "$((10#$KMA * 1000000 + 10#$KMI * 1000 + 10#$KPA))" -lt 48001 ] && CHAIN=0
+else
+    fail "koto's version could not be read: $(koto version 2>&1 | head -n 1)"
+fi
 pending manager && N=$(jq --arg q "$Q1" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending-manager.json")
-[ "${N:-}" = 0 ] && pass "pending at manager no longer lists it, since it waits on director, above manager's tree" || fail "pending at manager lists it ${N:-?} times"
+if [ "$CHAIN" = 0 ]; then
+    [ "${N:-}" = 0 ] && pass "pending at manager no longer lists it before koto 0.48.1, since it waits on director, above manager's tree" || fail "pending at manager lists it ${N:-?} times"
+else
+    [ "${N:-}" = 1 ] && pass "pending at manager still lists it once, along its raise chain" || fail "pending at manager lists it ${N:-?} times"
+    W=$(jq -r --arg q "$Q1" '[.questions[] | select(.identity == $q) | "\(.waiting_on) \(.passed_up)"] | first // "none"' "$T/pending-manager.json")
+    [ "$W" = "session:director true" ] && pass "  ... waiting on director, passed up" || fail "pending at manager: waiting_on and passed_up [$W]"
+    G=$(jq -r --arg q "$Q1" '[.groups[] | select(.items | index($q) != null) | .name] | first // "none"' "$T/pending-manager.json")
+    [ "${G:-}" = below ] && pass "  ... grouped below manager" || fail "pending at manager: group ${G:-?}"
+fi
 # --- a need ------------------------------------------------------------------
 
 koto decisions record w2 --kind escalate --outcome escalated --subject question=q --subject "text=A deploy token for the staging cluster" \
