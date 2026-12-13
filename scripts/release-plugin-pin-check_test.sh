@@ -95,14 +95,22 @@ assert_eq "an instance at the previous version: exit 1" "1" "$RC"
 assert_contains "it is named with its version and project" "at 1.3.2 (local scope in $WS/inst-b), not 1.4.0" "$ERR"
 assert_contains "the summary counts it" "1 of 2 shirabe@shirabe installs didn't move to 1.4.0" "$ERR"
 assert_contains "and says what to run again" "run niwa apply and this check again" "$ERR"
-case "$ERR" in *"user-scope install"*) assert_eq "no user-scope line for a local lag" "absent" "present" ;; *) assert_eq "no user-scope line for a local lag" "absent" "absent" ;; esac
+assert_lacks "and no user-scope remedy for a local lag" "user-scope install" "$ERR"
 assert_eq "nothing on stdout" "" "$OUT"
 
 list "$(entry local 1.4.0 "$WS/inst-a")" "$(entry user 1.3.2)"
 check
 assert_eq "a user-scope install at the previous version: exit 1" "1" "$RC"
 assert_contains "it is named" "at 1.3.2 (user scope), not 1.4.0" "$ERR"
-assert_contains "and niwa apply isn't offered as its fix alone" "niwa apply doesn't move a user-scope install" "$ERR"
+assert_contains "its owner is named as the fix" "niwa apply doesn't move a user-scope install: its owner updates it to 1.4.0" "$ERR"
+assert_lacks "and niwa apply isn't offered for it" "run niwa apply and this check again" "$ERR"
+
+list "$(entry local 1.3.2 "$WS/inst-a")" "$(entry user 1.3.2)"
+check
+assert_eq "a local and a user-scope install behind: exit 1" "1" "$RC"
+assert_contains "the summary counts both" "2 of 2 shirabe@shirabe installs didn't move to 1.4.0" "$ERR"
+assert_contains "niwa apply is offered for the local one" "run niwa apply and this check again" "$ERR"
+assert_contains "and the owner for the user-scope one" "its owner updates it to 1.4.0" "$ERR"
 
 list "$(entry project "" "$WS/inst-a")"
 check

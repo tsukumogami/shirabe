@@ -94,7 +94,7 @@ if ! jq -r --arg id "$PLUGIN" '
         | .[] | select(.id == $id)
         | [(.scope // ""), (.version // ""), (.projectPath // "")]
         | map(tostring | gsub("[\u0000-\u001f]"; "")) | join("\u001f")
-    ' "$TMP/list.json" >"$TMP/installs" 2>"$TMP/jq.err"; then
+    ' "$TMP/list.json" >"$TMP/installs" 2>/dev/null; then
     die "\`$CLAUDE plugin list --json\` didn't print a list of installs"
 fi
 
@@ -124,12 +124,16 @@ done <"$TMP/installs"
 if [ "$found" -eq 0 ]; then
     die "no $PLUGIN install at user scope or under $ROOT: the marketplace pin to v$VERSION can't be confirmed"
 fi
-if [ "$user_lagging" -gt 0 ]; then
-    # niwa apply pins and updates local-scope installs only, so it can't move
-    # a user-scope one; whoever owns that install updates it themselves.
-    echo "release-plugin-pin-check: niwa apply doesn't move a user-scope install; its owner updates it to $VERSION" >&2
-fi
 if [ "$lagging" -gt 0 ]; then
-    die "$lagging of $found $PLUGIN installs didn't move to $VERSION: the marketplace wasn't re-added at v$VERSION for them. Read niwa apply's warnings, fix the cause, and run niwa apply and this check again"
+    # niwa apply pins and updates local-scope installs only, so it can't move
+    # a user-scope one: the retry names whoever can move each kind that lagged.
+    retry=
+    if [ "$user_lagging" -lt "$lagging" ]; then
+        retry="Read niwa apply's warnings, fix the cause, and run niwa apply and this check again"
+    fi
+    if [ "$user_lagging" -gt 0 ]; then
+        retry="${retry:+$retry. }niwa apply doesn't move a user-scope install: its owner updates it to $VERSION, then run this check again"
+    fi
+    die "$lagging of $found $PLUGIN installs didn't move to $VERSION: the marketplace wasn't re-added at v$VERSION for them. $retry"
 fi
 printf 'shirabe plugin: %s installs at %s\n' "$found" "$VERSION"
