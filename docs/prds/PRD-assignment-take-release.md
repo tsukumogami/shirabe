@@ -67,6 +67,12 @@ manager's status, by name, for a person to decide about.
 - As a maintainer reading a manager's status, I want to see which milestones
   are held by other accounts and which of those have gone quiet, so that I can
   decide whether to ask the holder or unassign them myself.
+- As a maintainer running `/execute` on a plan, I want an issue in it that
+  another account holds to be skipped and reported, so that the rest of the
+  plan goes ahead without trampling that work.
+- As a maintainer who finds a unit assigned both to my account and to a
+  teammate's, I want every session to leave it alone and say so, so that the
+  two of us settle it instead of a session guessing.
 - As a maintainer whose session crashed, I want the next session on my
   account to pick up where it left off, so that a crash never strands a unit
   behind an assignment nobody will release.
@@ -75,155 +81,242 @@ manager's status, by name, for a person to decide about.
 
 ### Functional
 
-**R1. Reading an assignment.** A unit's issue is read as one of four states
-against the session's own GitHub login: `own` (assigned to that login and no
-one else), `free` (no assignee), `held` (assigned to one or more other
-accounts and not to that login), or `contested` (assigned to that login and
-to another account). Every skill in this PRD uses the same reading.
+**R1. Reading a unit.** A unit's issue is read as exactly one of five states
+against the session's own GitHub login, in this order:
 
-**R2. The pull-request read stays, below the assignee.** When the issue is
-unassigned, a merged pull request that closes it reads as `done`, and an open
-one that closes it, authored by another account, reads as `held` by that
-pull request's author. An assignee always decides first. Today's
-before-dispatch timeline read becomes part of this one reading, so a manager
-makes one check, not two.
+1. `done`: the issue is closed, or a merged pull request closes it.
+2. `contested`: it is assigned to that login and to at least one other
+   account.
+3. `own`: it is assigned to that login and no one else.
+4. `held`: it is assigned to one or more other accounts and not to that
+   login.
+5. `free`: it has no assignee.
+
+Every skill in this PRD uses this one reading. No skill starts work on a
+`done` unit.
+
+**R2. The pull-request read stays, below the assignee.** For an open issue
+with no assignee, an open pull request that closes it reads `held` by that
+pull request's author when the author is another account, and `free` when
+the author is the session's own login. Closed, unmerged pull requests are
+ignored. An assignee always decides before any pull request: an issue
+assigned to the session's login reads `own` even when another account has an
+open pull request that closes it. Today's before-dispatch timeline read
+becomes part of this one reading, so a manager makes one read per unit, not
+two.
 
 **R3. Never start a unit held elsewhere.** No skill starts, dispatches,
 scopes ahead or resumes work on a unit that reads `held` or `contested`. This
 holds however long the unit has sat with nothing on it.
 
-**R4. A decline names the holder.** A session asked to work an issue that
-reads `held` or `contested` declines before it opens a branch, writes a file,
-dispatches a worker or changes anything on GitHub. Its message names each
-assignee (or the author of the pull request that holds it) and the way
-forward: the holder unassigns, or a person reassigns the issue.
+**R4. A decline names the holder.** A session asked to work a unit that
+reads `held` or `contested` declines before it opens a branch, writes a file
+or dispatches a worker. It makes no GitHub write, except removing an
+assignment it made itself moments earlier in the same take (R6). Its message
+names each other assignee (or the author of the pull request that holds the
+unit) and the way forward: the holder unassigns, or a person reassigns the
+issue.
 
 **R5. Taking assigns, before work starts.** A session that takes a `free`
 unit assigns its issue to its own login before any branch, file, dispatch or
-pull request exists for that unit. A unit already `own` is taken without a
-write.
+pull request exists for that unit. A unit already `own` is taken with no
+GitHub write.
 
 **R6. A take is confirmed by reading it back.** After assigning, the session
 reads the issue again. If its login is missing (GitHub drops an assignee who
 lacks access to the repository), the take fails with the reason and the way
 forward. If another account appears beside it, the session removes its own
-assignment and declines as in R4, so two takers that race both back off
+assignment and declines as R4 says, so two takers that race both back off
 rather than both proceed.
 
 **R7. Who takes what.** A manager taking a roadmap assigns the roadmap's
 issue. A manager dispatching a worker to a milestone, for execution or for
-scoping ahead, assigns the milestone's issue; the worker runs under the same
-login, so the assignment names the account the work runs under. `/work-on`
-handed an issue directly takes that issue. `/execute` running a plan checks
-each issue before its work starts and assigns none of them: the milestone the
-plan delivers is already held by whoever runs it.
+scoping ahead, assigns the milestone's issue before the worker is launched;
+the worker runs under the manager's login, so the assignment names the
+account the work runs under. `/work-on` handed an issue directly takes that
+issue. `/execute` running a plan reads each of the plan's issues before that
+issue's work starts, skips and reports any that reads `held`, `contested` or
+`done`, and assigns none of them: the milestone the plan delivers is already
+held by whoever runs it.
 
-**R8. Clean hand-back unassigns.** A session that hands a unit back through
-its normal ending removes its own assignment: a manager that stops driving a
-roadmap without closing it, a manager that retires a milestone's dispatch
-with the milestone's work not landed, and a `/work-on` run that ends before
-any pull request exists for its issue. A hand-back removes only the
-session's own login, never another account's.
+**R8. Clean hand-back unassigns.** A clean hand-back is one of exactly
+these, and each removes the session's own login from the issue:
+
+- a manager whose run ends without closing its roadmap (it is stopped, or it
+  hands the roadmap's close to a reviewer) unassigns the roadmap's issue;
+- a manager that drops a milestone from its own work (ends its dispatch and
+  doesn't redispatch it, because the milestone is put on hold or given back)
+  unassigns that milestone's issue;
+- a `/work-on` run that ends at a blocked or abandoned terminal before any
+  pull request exists for its issue unassigns that issue.
+
+A hand-back removes only the session's own login; any other assignee is left
+as it is.
 
 **R9. A unit that lands keeps its assignment.** When a milestone's work
-lands or a roadmap closes, the assignment is left as it is; the closed issue
-records who held it.
+lands, a roadmap closes, or a `/work-on` run ends with a pull request open or
+merged, the assignment is left as it is.
 
-**R10. Unclean stops leave the assignment.** A session that stops without
-reaching its normal ending (a crash, a lost machine, a worker that reports it
-can't continue) leaves the assignment in place. The next session on the same
-login reads the unit as `own` and carries on with it; a manager's reconcile
-reports each such unit with no live worker as its own to redispatch. Nothing
-releases another account's unit after it stops.
+**R10. Unclean stops leave the assignment.** Any ending R8 doesn't list is
+unclean and leaves the assignment in place: a crash, a lost machine, a worker
+that reports it can't continue, and a worker the manager redispatches. The
+next session on the same login reads the unit as `own` and carries on with
+it; a manager's reconcile lists each milestone that reads `own` with no live
+worker in its record as its own to redispatch. Nothing releases another
+account's unit after it stops.
 
 **R11. What a manager shows about units it doesn't hold.** A manager's pick
-and its status list each milestone of its roadmap that reads `held` or
-`contested`, with the holder, the issue, and how long since the last
-activity. The pick never chooses one. When every remaining milestone is held
-elsewhere, done or blocked, the manager reports that nothing is free rather
-than waiting silently.
+facts and the status it reports to a person list each milestone of its
+roadmap that reads `held` or `contested`, with each other assignee (or the
+holding pull request's author), the issue, and the time since its last
+activity. The pick never chooses one. When no milestone is left that reads
+`free` or `own` with its roadmap dependencies landed, the manager reports
+that nothing is free and names the held ones.
 
-**R12. Silence.** A unit that reads `held` and has had no activity for seven
-days is named as silent in the manager's status. Activity is any change
-GitHub stamps on the issue (its update time) or on an open pull request that
-references it. Naming a unit silent writes nothing: no assignment, comment,
-label or dispatch. A person decides whether to unassign it.
+**R12. Silence.** A milestone that reads `held` is named as silent in the
+manager's status once seven days (168 hours) or more have passed since its
+last activity. Its last activity is the latest of the issue's update time and
+the update time of each open pull request that references the issue, both as
+GitHub stamps them. A `contested` unit is never named silent: it is listed as
+contested for a person to resolve. Naming a unit silent writes nothing to
+GitHub: no assignment, comment, label or dispatch.
 
 **R13. A roadmap held elsewhere.** A manager asked to drive a roadmap whose
 issue reads `held` or `contested` declines at start as R4 says and dispatches
 nothing.
 
-**R14. Nothing on GitHub names the tool.** The only things this feature
-writes to GitHub are assignees. It writes no comment, label, title, body text
-or marker, and nothing it writes names a tool, a set of sessions or a run.
+**R14. Nothing on GitHub names the tool.** The only GitHub writes this
+feature makes are adding and removing the session's own login as an
+assignee. It writes no comment, label, title, body text or marker.
 
 ### Non-functional
 
-**R15. Deterministic on the happy path.** Reading the login, reading an
-issue's state, assigning, reading back and unassigning each run as a script
-that needs no agent judgement when everything works, with documented output
-lines and exit codes.
+**R15. Deterministic on the happy path.** Reading the login, reading a unit,
+assigning, reading back and unassigning each run as a script whose output
+lines and exit codes are documented in its header and exercised by its test,
+and that needs no agent judgement when everything works.
 
 **R16. Every refusal and failure has a way forward.** Each decline and each
-GitHub failure (no network, rate limit, missing permission, unreadable
-login) prints what failed and the command or person action that continues the
-work. A failed read is never treated as `free`: the unit is left alone and
-the session says so.
+GitHub failure (no network, rate limit, missing permission, unreadable login)
+prints a line naming what failed and either a command to re-run or the
+person action that unblocks it. A failed read is never treated as `free`: the
+unit is left alone and the session says so.
 
-**R17. Narrow changes to shared files.** The manager's pick facts, its
+**R17. Narrow changes to shared files.** The manager's pick facts script, its
 workflow template and its roadmap status script, and `/work-on`'s pickup and
-pull-request steps, are changed by neighbouring work too. This feature adds
-fields and calls to them and restructures none.
+pull-request steps, are changed by neighbouring work too. This feature
+removes and renames no existing state, evidence field, pick-facts field or
+script output line in them; it only adds.
 
 **R18. Room for a later rule.** A later change lets one person's several
 sets of sessions on one login tell their claims apart through pull requests,
-behind a per-user setting. This feature neither reads that setting nor needs
-it, and the place where an `own` reading is decided is one function the later
-change can refine. With that setting off, behaviour is exactly this PRD's.
+behind a per-user setting. This feature reads no such setting, and the
+decision that turns an assignee list into `own` lives in one function the
+later change can refine. With that setting off, behaviour is exactly this
+PRD's.
 
 ## Acceptance Criteria
 
+Each criterion runs against a test repository with two accounts: the
+session's login and a second account. Failure cases use a `gh` stand-in that
+returns the named error.
+
+Reading:
+
+- [ ] A closed issue reads `done` whatever its assignees; an open issue
+  closed by a merged pull request reads `done`; neither is ever started.
+- [ ] An open issue assigned to the session's login and the second account
+  reads `contested`; to the session's login alone, `own`; to the second
+  account alone, `held`; to no one, `free`.
+- [ ] An unassigned issue with an open closing pull request by the second
+  account reads `held` by that account; with one by the session's login,
+  `free`; with only a closed unmerged one, `free`.
+- [ ] An issue assigned to the session's login with an open closing pull
+  request by the second account reads `own`.
+- [ ] The manager makes one read per unit: its pick facts show the state for
+  every milestone, and no separate timeline read remains in its dispatch
+  steps.
+
+Taking:
+
 - [ ] A manager started on a roadmap with an unassigned issue assigns that
   issue to its login before its first pick; dispatching one milestone leaves
-  that milestone's issue assigned to the same login before the worker starts.
-  Both issues show one assignee on GitHub.
-- [ ] With a milestone assigned by hand to a second account, the manager's
-  pick never chooses it, at any age, and its status lists it with that
-  account as holder.
-- [ ] With every unfinished milestone held by a second account, the
-  manager's pick reports that nothing is free.
-- [ ] `/work-on <issue>` on an issue assigned to a different account exits
-  without creating a branch, a session or a commit and without any GitHub
-  write, and its output names the assignee and the way forward.
+  that milestone's issue assigned to the same login before the worker is
+  launched. Both issues show exactly one assignee.
+- [ ] A scoping-ahead dispatch assigns the milestone's issue the same way.
 - [ ] `/work-on <issue>` on an unassigned issue assigns it to the session's
   login before the branch is created.
-- [ ] A take whose read-back shows a second assignee removes the session's
-  own assignment and declines; a take whose read-back lacks the session's
-  login fails with the permission reason and way forward.
-- [ ] A manager that stops a roadmap cleanly leaves the roadmap's issue
-  unassigned; a second manager on the same or another login can then take
-  it.
-- [ ] A `/work-on` run that ends before opening a pull request leaves its
-  issue unassigned; a later `/work-on` on the issue takes it.
-- [ ] A milestone assigned to a second account whose issue and referencing
-  pull requests have not changed in seven days appears as silent in the
-  manager's status, and the issue's assignees, comments and labels are
-  unchanged afterwards.
-- [ ] A unit with no activity for six days is listed as held, not silent.
-- [ ] After a manager is killed mid-run, a new manager on the same login reads
-  the roadmap and its dispatched milestones as its own and reports milestones
-  with no live worker for redispatch.
-- [ ] A manager asked to drive a roadmap whose issue is assigned to a second
-  account stops at start, names the assignee, and dispatches nothing.
-- [ ] An unassigned milestone with an open pull request that closes it,
-  authored by a second account, is listed as held by that account and never
-  picked.
-- [ ] With GitHub unreachable, every check reports the failure and a way
-  forward, and no unit is started.
-- [ ] Every issue the feature touched has no comment, label or body change
-  made by it.
-- [ ] Each new script's refusals and failures are covered by a test that
-  checks the printed way forward.
+- [ ] Taking a unit that already reads `own` makes no GitHub write (the `gh`
+  stand-in records none).
+- [ ] A take whose read-back shows the second account beside the session's
+  login removes the session's login and declines naming that account; a take
+  whose read-back lacks the session's login fails with the permission reason
+  and a way forward.
+
+Declining:
+
+- [ ] `/work-on <issue>` on an issue assigned to the second account exits
+  without creating a branch, a session or a commit and with no GitHub write,
+  and its output names the second account and the way forward.
+- [ ] With a milestone assigned by hand to the second account, the manager's
+  pick never chooses it across repeated picks, including when its last
+  activity is thirty days old, and its status lists it with that account as
+  holder.
+- [ ] An unassigned milestone with an open closing pull request by the second
+  account is listed as held by that account and never picked.
+- [ ] With every unfinished milestone held by the second account, the
+  manager's pick reports that nothing is free and names them.
+- [ ] A manager asked to drive a roadmap whose issue is assigned to the
+  second account stops at start, names the account, and dispatches nothing.
+- [ ] `/execute` on a plan with one issue assigned to the second account
+  skips and reports that issue, runs the others, and makes no assignee write.
+
+Handing back:
+
+- [ ] A manager stopped cleanly leaves the roadmap's issue unassigned, and a
+  second manager on either login can then take it.
+- [ ] A manager that puts a dispatched milestone on hold leaves that
+  milestone's issue unassigned; when the issue was also assigned to the
+  second account, that account stays assigned.
+- [ ] A `/work-on` run that ends blocked before opening a pull request leaves
+  its issue unassigned; a later `/work-on` on the issue takes it.
+- [ ] A `/work-on` run that ends with a pull request open, and a milestone
+  whose work lands, leave the assignee unchanged.
+
+Stopping uncleanly:
+
+- [ ] A manager whose process is killed after dispatching leaves both issues
+  assigned; a new manager on the same login reads them as `own`, takes the
+  roadmap without a write, and lists the milestone with no live worker for
+  redispatch.
+- [ ] A worker that reports it can't continue leaves the milestone's issue
+  assigned, and its redispatch makes no assignee write.
+
+Silence:
+
+- [ ] A milestone held by the second account whose issue and referencing
+  open pull requests were last updated 168 hours or more ago appears as
+  silent in the manager's status; at 167 hours it is listed as held, not
+  silent.
+- [ ] Updating an open pull request that references a silent milestone's
+  issue makes it read as held, not silent, on the next status.
+- [ ] A `contested` milestone is listed as contested and never as silent.
+- [ ] After a status names a silent milestone, the issue's assignees,
+  comments and labels are unchanged (the `gh` stand-in records no write).
+
+Failures and constraints:
+
+- [ ] With the `gh` stand-in returning a network error, a rate-limit error, a
+  permission error, and an unreadable login in turn, each check prints what
+  failed and a way forward, and no unit is started or assigned.
+- [ ] Across every scenario above, the `gh` stand-in records no write other
+  than adding or removing the session's own login as an assignee.
+- [ ] Each new script's header documents its output lines and exit codes, and
+  its test exercises every documented exit code.
+- [ ] A diff of the changed shared files shows no removed or renamed state,
+  evidence field, pick-facts field or output line.
+- [ ] The function that decides `own` is the only place an assignee list is
+  compared with the session's login.
 
 ## Out of Scope
 
@@ -233,7 +326,8 @@ change can refine. With that setting off, behaviour is exactly this PRD's.
 - Taking over a silent claim. The manager reports it; a person releases it.
 - A manager assigning milestones to people, and review or approval between
   sets of sessions.
-- Creating roadmap and milestone issues, which earlier work does.
+- Creating roadmap and milestone issues, which earlier work does, and the
+  issues `/plan` files, which stay unassigned.
 - Labels, comments, markers, a GitHub App, a separate identity per machine,
   a tracker or a web page.
 - Release, deployment, merge ordering and freezes.
