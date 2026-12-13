@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   With the one-login setting on, a unit is held only while an open pull
   request closes its issue. A manager driving a roadmap opens no such pull
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-roadmap-held-pull-request.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
