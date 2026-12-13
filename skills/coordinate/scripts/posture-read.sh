@@ -484,8 +484,11 @@ NIWA=$(find_niwa)
 IROOT_P=$(canon_root "$IROOT")
 # The agent session's id: CLAUDE_CODE_SESSION_ID, else the koto anchor koto's
 # start hook opened for it (anchor-<id>, or anchor-<id>-s<n> for a successor).
-# koto runs this script as an action and a gate in a cleared environment, so
-# under koto the id arrives only as the anchor the template's pass_env names.
+# The environment form is for a direct run from the agent's own shell. koto
+# runs this script as an action and a gate in a cleared environment, and the
+# template's pass_env deliberately leaves CLAUDE_CODE_SESSION_ID out (gate
+# writes must carry no caller id), so under koto the id arrives only as the
+# anchor, which pass_env does name.
 RE_SID='^[A-Za-z0-9_-]{1,128}$'
 HSID='' HSID_FROM=''
 if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
