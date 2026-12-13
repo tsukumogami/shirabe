@@ -626,11 +626,46 @@ fi
 
 rm -rf "$SRC/target"
 run_src CARGO_STUB_FAIL=1
-if [ "$RC" -eq 1 ] && has "error: the stub build failed" && has "the build failed; the cases run the shirabe on PATH" \
-  && has "the shirabe on PATH ran"; then
-  pass "shirabe: a failed build is shown and said, and the cases fall back to the shirabe on PATH"
+if [ "$RC" -eq 2 ] && has "error: the stub build failed" && has "refused: the build of shirabe from this tree failed" \
+  && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
+  pass "shirabe: a failed build is shown and the runner refuses with exit 2 before any case runs, never falling back to PATH"
 else
   fail "shirabe, failed build (rc=$RC): $OUT"
+fi
+
+# No cargo: a PATH holding only what the runner needs and the failing stub.
+NOCARGO="$T/nocargo-bin"
+mkdir -p "$NOCARGO"
+ln -s "$(command -v python3)" "$NOCARGO/python3"
+ln -s "$(command -v git)" "$NOCARGO/git"
+ln -s "$SB/shirabe" "$NOCARGO/shirabe"
+run_src PATH="$NOCARGO"
+if [ "$RC" -eq 2 ] && has "refused: this tree is shirabe's source" && has "cargo is not on PATH" \
+  && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
+  pass "shirabe: with no current build and no cargo, the runner refuses with exit 2 before any case runs"
+else
+  fail "shirabe, no cargo (rc=$RC): $OUT"
+fi
+
+tree_build
+run_src SHIRABE_BIN="$T/no-such-shirabe"
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to $T/no-such-shirabe, which is not an executable file" \
+  && ! has "which-shirabe"; then
+  pass "shirabe: a SHIRABE_BIN that isn't an executable file is refused with exit 2, not dropped for the tree's build"
+else
+  fail "shirabe, bad SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+# A tree that isn't shirabe's source gets no SHIRABE_BIN: its case finds
+# shirabe on PATH, here the failing stub, and no build is attempted.
+rm -rf "$SRC/target"
+mv "$SRC/crates/shirabe/Cargo.toml" "$T/shirabe-Cargo.toml"
+run_src
+mv "$T/shirabe-Cargo.toml" "$SRC/crates/shirabe/Cargo.toml"
+if [ "$RC" -eq 1 ] && has "the shirabe on PATH ran" && ! has "shirabe for the cases" && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a tree that isn't shirabe's source passes no SHIRABE_BIN and builds nothing"
+else
+  fail "shirabe, not a source tree (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
 fi
 
 # -- /deliver's hand-off case -----------------------------------------------

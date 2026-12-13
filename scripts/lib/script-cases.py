@@ -52,15 +52,14 @@ same rule text, calling containment() here rather than keeping a copy.
 The words are executed directly, never through a shell, from the
 repository root, with this closed environment and nothing else from the
 caller: PATH, LANG, TMPDIR (a fresh directory), HOME (a fresh directory) and
-KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN when the runner
-resolved a shirabe for the cases. That is the shirabe scripts/check-skill.sh
-would use, resolved once before the first case: the caller's SHIRABE_BIN when
-it names an executable, else, in a tree that is shirabe's source, its
+KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN, the shirabe the
+cases run. resolve_shirabe() picks it once, before the first case: the
+caller's SHIRABE_BIN, else, in a tree that is shirabe's source, its
 target/release/shirabe, built first (cargo build --release --locked -p
-shirabe) when it is missing or older than anything under crates/, Cargo.toml
-or Cargo.lock. The runner says on stderr which shirabe it used. With none (a
-tree that isn't shirabe's source, no cargo, or a failed build, which is shown)
-SHIRABE_BIN is left out and a case finds shirabe on PATH. Each case runs in its own process
+shirabe) when it is missing or older than its sources. The runner names it on
+stderr. A SHIRABE_BIN that isn't an executable file, or a source tree whose
+build can't be had, stops the runner with exit 2 before any case runs. A tree
+that isn't shirabe's source gets no SHIRABE_BIN. Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
 seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
 the runner kills the running case's group the same way before the runner
@@ -98,7 +97,9 @@ Standard library only.
 Exit codes:
   0 - every script case passed (0 of 0 included)
   1 - a script case failed or was refused
-  2 - usage error, or a file that can't be read or written
+  2 - usage error, a file that can't be read or written, or no shirabe for
+      the cases: a SHIRABE_BIN that isn't executable, or a source tree whose
+      build can't be had
   3 - a missing prerequisite (git)
   130, 143 - stopped by INT or TERM; the running case's group is killed
 """
@@ -255,8 +256,13 @@ SHIRABE_BUILD = ["cargo", "build", "--release", "--locked", "-p", "shirabe"]
 BUILD_LINES = 40
 
 # The shirabe the cases run, resolved once before the first case: a path, or
-# None when the cases fall back to the shirabe on PATH.
+# None in a tree that isn't shirabe's source, where a case finds shirabe on
+# PATH.
 SHIRABE = []
+
+
+class ShirabeUnavailable(Exception):
+    """The tree is shirabe's source and its own build can't be had."""
 
 
 def _newer_than(path, roots):
@@ -278,19 +284,25 @@ def _newer_than(path, roots):
 
 
 def resolve_shirabe():
-    """The shirabe the cases run, as scripts/check-skill.sh resolves it.
+    """The shirabe the cases run. Called once, before the first case.
 
-    A case that runs shirabe takes SHIRABE_BIN, so the tree's own build has
-    to reach it: without one a suite falls back to the shirabe on PATH, the
-    installed release, and judges code the tree no longer ships
-    (shirabe#2709). In order:
-      1. SHIRABE_BIN, when set to an executable;
-      2. the tree's target/release/shirabe, when nothing under crates/ and no
-         Cargo.toml or Cargo.lock is newer than it;
-      3. a build of it (cargo build --release --locked -p shirabe), once,
-         when the tree is shirabe's source and cargo is on PATH;
-      4. none: the cases find shirabe on PATH, as before.
-    Says on stderr which it used. Returns the path, or None.
+    A case that runs shirabe takes SHIRABE_BIN, else the tree's
+    target/release/shirabe, else the shirabe on PATH. Without SHIRABE_BIN a
+    checkout with no build ran the installed release and judged code the
+    tree no longer ships (shirabe#2709), so the runner resolves it here, in
+    scripts/check-skill.sh's order:
+      1. SHIRABE_BIN, when set; one that isn't an executable file is refused
+         rather than dropped, since dropping it would test another shirabe;
+      2. in a tree that is shirabe's source (crates/shirabe/Cargo.toml), its
+         target/release/shirabe when nothing under crates/ and no Cargo.toml
+         or Cargo.lock is newer than it;
+      3. else a build of it (cargo build --release --locked -p shirabe).
+    Unlike check-skill.sh, a source tree whose build can't be had (no cargo,
+    or a failed build) is refused, never run against the shirabe on PATH:
+    that fallback is the #2709 failure. A tree that isn't shirabe's source
+    (a copied fixture tree) gets no SHIRABE_BIN and its cases find shirabe on
+    PATH. Says on stderr which shirabe it used. Returns the path, or None;
+    raises ShirabeUnavailable for a refusal.
     """
     if SHIRABE:
         return SHIRABE[0]
@@ -298,12 +310,20 @@ def resolve_shirabe():
     given = os.environ.get("SHIRABE_BIN", "")
     binary = os.path.join(ROOT, "target", "release", "shirabe")
     sources = [os.path.join(ROOT, p) for p in ("crates", "Cargo.toml", "Cargo.lock")]
-    if given and os.path.isfile(given) and os.access(given, os.X_OK):
+    if given:
+        if not (os.path.isfile(given) and os.access(given, os.X_OK)):
+            raise ShirabeUnavailable("SHIRABE_BIN is set to %s, which is not an executable file"
+                                     % label(given))
         chosen, source = given, "SHIRABE_BIN"
     elif os.path.isfile(os.path.join(ROOT, "crates", "shirabe", "Cargo.toml")):
         if os.access(binary, os.X_OK) and not _newer_than(binary, sources):
             chosen, source = binary, "the tree's build"
-        elif shutil.which("cargo") is not None:
+        elif shutil.which("cargo") is None:
+            raise ShirabeUnavailable(
+                "this tree is shirabe's source, its build is missing or older than its "
+                "sources, and cargo is not on PATH to build it; the cases would run "
+                "another shirabe. Build it, or set SHIRABE_BIN")
+        else:
             sys.stderr.write("script-cases: building shirabe from the tree (%s)\n"
                              % " ".join(SHIRABE_BUILD))
             sys.stderr.flush()
@@ -313,15 +333,13 @@ def resolve_shirabe():
                 built, text = proc.returncode == 0, proc.stdout.decode("utf-8", "replace")
             except OSError as exc:
                 built, text = False, "could not run cargo: %s" % exc.strerror
-            if built and os.access(binary, os.X_OK):
-                chosen, source = binary, "a build of the tree"
-            else:
+            if not (built and os.access(binary, os.X_OK)):
                 for line in tail_lines(strip_controls(text), BUILD_LINES):
                     sys.stderr.write("    %s\n" % line)
-                sys.stderr.write("script-cases: the build failed; the cases run the shirabe on PATH\n")
-        else:
-            sys.stderr.write("script-cases: no current tree build and no cargo to make one; "
-                             "the cases run the shirabe on PATH\n")
+                raise ShirabeUnavailable(
+                    "the build of shirabe from this tree failed; the cases would run "
+                    "another shirabe")
+            chosen, source = binary, "a build of the tree"
     if chosen is not None:
         sys.stderr.write("script-cases: shirabe for the cases: %s (%s)\n" % (chosen, source))
     sys.stderr.flush()
@@ -699,4 +717,9 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except ShirabeUnavailable as exc:
+        sys.stdout.flush()
+        sys.stderr.write("script-cases: refused: %s\n" % exc.args[0])
+        sys.exit(2)
