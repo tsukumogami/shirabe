@@ -396,6 +396,46 @@ refused M2 public-field-missing -- add **Public title:** and **Public text:** un
 refused M2 leak:repo-name -- rewrite the public fields of M2 (**Public text:**)
 ```
 
+`ensure` pairs an Active roadmap only; a Draft or Done roadmap is left
+alone, with no GitHub call and no edit. The `/roadmap` activation passes
+`--activating` beside `--no-pr`, because it pairs the roadmap in the same
+change that makes it Active.
+
+`ensure` never makes a second issue for something that already has one.
+Before creating, it adopts:
+
+- an issue the older populate command filed for the milestone, linked from
+  the roadmap's generated `## Implementation Issues` table, when it sits in
+  the repository the rules above give the milestone's issue. One anywhere
+  else (another owner's repository, or a public issue under a private
+  roadmap) isn't adopted: a new issue is made where the rules say, and a
+  line names the old one for the author to close;
+- otherwise an issue, open or closed, in the target repository whose title
+  is exactly the one `ensure` would create (the public title for a public
+  issue from a private roadmap) and which the `gh` caller's own login
+  opened. An issue the roadmap already records never counts, and another
+  login's issue never does. Two or more matches refuse the milestone and
+  name every candidate.
+
+An adopted issue is recorded and linked as a created one is, and its title,
+body and state are never touched:
+
+```text
+adopted M1 acme/search#118
+not-adopted M2 other/search#3 -- close it by hand
+refused M3 ambiguous -- record the right issue on the **Issue:** line of M3 (acme/search#120 acme/search#121)
+```
+
+`roadmap-issues.sh check <roadmap>` changes nothing. Beside the state lines
+it prints `missing <TAG>` for an unfinished milestone of an Active roadmap
+with no pointer and, for each public issue made from a private roadmap,
+`leak-drift <TAG> <rule>` when its landing repository is no longer public
+(`visibility`), a public field is gone (`public-field-missing`), or the
+public text no longer passes the leak check (the rule's name, never the
+text). `sync` is the repair: it moves each issue toward the state the
+roadmap's status gives and relinks, and never creates, adopts, or edits a
+title or body. A leak-drift is the author's to fix on GitHub.
+
 A Dependencies entry is matched against the other milestones' tags
 exactly: `Milestone 2` names the milestone tagged `Milestone 2`, `AB1` the
 one tagged `AB1`. `F2` and a bare position are not tags here. The populated

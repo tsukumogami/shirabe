@@ -234,6 +234,91 @@ EOF
     return 0
 }
 
+# ri_leak_terms <roadmap-repo> <roadmap-issue> <milestones.json>: set
+# LEAK_NAMES and LEAK_TAGS, once per run, for ri_leak. The names are every
+# repository the roadmap records that isn't public, each as owner/repo and
+# bare: the roadmap's own, and each one a milestone's Issue line or the
+# frontmatter issue names. Another owner's repository is a name without being
+# read; this owner's are read once, through the run's cache. The tags are
+# every milestone's. Call it outside a command substitution.
+RI_LEAK_DONE=0 LEAK_NAMES= LEAK_TAGS=
+ri_leak_terms() {
+    local r repos
+    [ "$RI_LEAK_DONE" = 1 ] && return 0
+    RI_LEAK_DONE=1
+    LEAK_TAGS=$(jq -r '.[].tag' "$3")
+    repos=$({ echo "$1"; [ -z "$2" ] || echo "${2%%#*}"; jq -r '.[].issue | sub("#.*$"; "")' "$3"; } | awk 'NF && !seen[$0]++')
+    while IFS= read -r r; do
+        ri_repo_ok "$r" || continue
+        if [ "${r%%/*}" = "${1%%/*}" ]; then
+            ri_visibility "$r"
+            [ "$RI_V" = public ] && continue
+        fi
+        LEAK_NAMES="$LEAK_NAMES$r"$'\n'"${r#*/}"$'\n'
+    done <<EOF
+$repos
+EOF
+}
+
+# ri_leak_run <text>: ri_leak over the run's terms, set by ri_leak_terms.
+ri_leak_run() {
+    ri_leak "$1" "$LEAK_NAMES" "$LEAK_TAGS"
+}
+
+# ri_login: set RI_LOGIN to the gh caller's own login, read once per run.
+# Returns 1 when the read fails. Call it outside a command substitution.
+RI_LOGIN=
+ri_login() {
+    [ -n "$RI_LOGIN" ] && return 0
+    # gh's own diagnostic stays on stderr: a failed read is reported, not hidden.
+    RI_LOGIN=$(gh api user --jq .login < /dev/null) || RI_LOGIN=
+    [[ $RI_LOGIN =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || { RI_LOGIN=; return 1; }
+}
+
+# ri_adopt_search <owner/repo> <title> <dir> <taken-file>: the issues an
+# earlier run made for this title and didn't record, as owner/repo#n lines.
+# An issue counts when the gh caller's own login opened it (open or closed)
+# in the repository and its title is exactly <title>: no case folding, no
+# whitespace trimming. A pointer listed in <taken-file> (one the roadmap
+# already records, or this run made or adopted) never counts. The
+# repository's list is read once per run and kept in <dir>. Call ri_login
+# first; returns 1 when the list can't be read.
+ri_adopt_search() {
+    local f="$3/$(printf '%s' "$1" | tr '/' '_').json"
+    if [ ! -f "$f" ]; then
+        gh issue list --repo "$1" --author "$RI_LOGIN" --state all --limit 1000 \
+            --json number,title,author > "$f.tmp" < /dev/null || { rm -f "$f.tmp"; return 1; }
+        jq -e 'type == "array"' "$f.tmp" > /dev/null || { rm -f "$f.tmp"; return 1; }
+        mv "$f.tmp" "$f"
+    fi
+    jq -r --arg r "$1" --arg t "$2" --arg l "$RI_LOGIN" --rawfile taken "$4" \
+        '($taken | split("\n")) as $tk
+        | [.[] | select(.title == $t and (.author.login // "") == $l) | "\($r)#\(.number)"]
+        | map(select(. as $p | $tk | index([$p]) | not)) | unique_by(split("#")[1] | tonumber) | .[]' "$f"
+}
+
+# ri_legacy <roadmap.md>: the issues the older populate command filed, read
+# from the roadmap's generated `## Implementation Issues` table, as a JSON
+# array of {tag, issue}. A row's first cell is the milestone's label (its tag
+# before the first `:`, strike-through removed) and its second cell links the
+# issue (`[#n](https://github.com/owner/repo/issues/n)`); a row with no such
+# link (a description row, `None`, a needs-* label) gives nothing.
+ri_legacy() {
+    tr -d '\r' < "$1" | awk '
+        /^## / { s = $0; sub(/[ \t]+$/, "", s); intab = (s == "## Implementation Issues"); next }
+        !intab || !/^\|/ { next }
+        {
+            split($0, c, "|")
+            k = c[2]; v = c[3]
+            gsub(/~~/, "", k); sub(/^[ \t]+/, "", k)
+            if (index(k, ":") == 0) next
+            k = substr(k, 1, index(k, ":") - 1); sub(/[ \t]+$/, "", k)
+            if (!match(v, /https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*/)) next
+            u = substr(v, RSTART + 19, RLENGTH - 19); sub(/\/issues\//, "#", u)
+            printf "%s\t%s\n", k, u
+        }' | jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") | {tag: .[0], issue: .[1]})'
+}
+
 # ri_leak <text> <names> <tags>: the leak check a public issue's author text
 # passes before it is published from a private roadmap. A pure function: it
 # reads its arguments and nothing else, and makes no gh call. names and tags

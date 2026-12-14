@@ -367,8 +367,10 @@ Execute phases sequentially by reading the corresponding phase file:
 ### Output
 
 Final artifact: `docs/roadmaps/ROADMAP-<topic>.md`, created in Draft status.
-After user approval, run `roadmap-issues.sh ensure <roadmap-path> --no-pr`
-so the roadmap and its milestones get their GitHub issues, then transition to
+After user approval, run `roadmap-issues.sh ensure <roadmap-path> --no-pr
+--activating` so the roadmap and its milestones get their GitHub issues
+(`ensure` pairs only an Active roadmap, and `--activating` says this one
+becomes Active in the same change), then transition to
 Active via `shirabe transition <roadmap-path> Active`.
 
 A roadmap must be Active before merging to main. Draft roadmaps should not
@@ -421,9 +423,10 @@ has no `/roadmap` verb form.
 Each verb also keeps the roadmap's GitHub issues in step, through
 `${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh`:
 
-- **`activate`** runs `roadmap-issues.sh ensure <roadmap-path> --no-pr`
-  before `shirabe transition <roadmap-path> Active`. It creates the issue of
-  the roadmap and of each unfinished milestone that records none, and writes
+- **`activate`** runs `roadmap-issues.sh ensure <roadmap-path> --no-pr
+  --activating` before `shirabe transition <roadmap-path> Active`. It adopts
+  or creates the issue of the roadmap and of each unfinished milestone that
+  records none, and writes
   the pointers into the roadmap in the working tree, so they go into the
   activation pull request. A `refused <TAG> <reason> -- <edit>` line stops the
   activation, the roadmap left Draft: tell the author the edit the line names

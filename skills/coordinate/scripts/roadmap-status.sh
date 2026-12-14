@@ -1177,8 +1177,12 @@ issue_sync() {
     [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^failed ' || true
     [ "$rc" = 0 ] && return 0
     why=$(sed -n '/^failed /{s/^failed \([a-z-]*\) .*/\1/p;q;}' <<< "$out")
+    # A tag with a space is quoted in the command. Kept out of a $(...): bash
+    # 3.2 misparses a case pattern's ')' inside a command substitution.
+    local tag_arg=$TAG
+    case "$TAG" in *' '*) tag_arg="\"$TAG\"" ;; esac
     printf 'issue-sync-failed %s %s -- roadmap-issues.sh sync %s --tag %s --confirmed\n' \
-        "$TAG" "${why:-exit-$rc}" "$ROADMAP_READ" "$(case "$TAG" in *' '*) printf '"%s"' "$TAG" ;; *) printf '%s' "$TAG" ;; esac)"
+        "$TAG" "${why:-exit-$rc}" "$ROADMAP_READ" "$tag_arg"
 }
 
 case "$MODE" in

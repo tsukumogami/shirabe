@@ -2168,7 +2168,10 @@ if [ "$STATUS" != dispatching ]; then
     # explicit null refuses (key presence, never `// null`), so a discipline
     # or assigned unit, which has no `issue` key, dispatches as before.
     if jq -e '.unpaired == true' "$WORK/unit-facts.json" >/dev/null; then
-        RM_PATH=$(bash "$DC_COORD_LOG" vars --session "$SESSION" 2>/dev/null | jq -r '.ROADMAP // "" | strings' 2>/dev/null) || RM_PATH=""
+        # The roadmap path only fills the refusal's way forward; a failed read
+        # keeps its diagnostics in the work dir and the line names <roadmap>.
+        RM_PATH=$(bash "$DC_COORD_LOG" vars --session "$SESSION" 2>"$WORK/roadmap-vars.err" \
+            | jq -r '.ROADMAP // "" | strings' 2>>"$WORK/roadmap-vars.err") || RM_PATH=""
         [[ $RM_PATH =~ $RE_ROADMAP ]] || RM_PATH="<roadmap>"
         printf '%s: refused: unit %s has no issue; run roadmap-issues.sh ensure %s\n' "$PROG" \
             "$(jq -r '.unit' "$WORK/unit-facts.json")" "$RM_PATH" >&2

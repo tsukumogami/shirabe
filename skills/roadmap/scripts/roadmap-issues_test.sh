@@ -51,6 +51,19 @@
 # roadmap's internal or unreadable target, and a private roadmap's internal
 # or unreadable one, are still refused as visibility.
 #
+# Adoption: an issue made and not recorded (open or closed, a milestone's or
+# the roadmap's own) by the caller's login with the exact title is adopted,
+# with no create and no edit, and a second run is unchanged; another login's,
+# or a title differing in case or whitespace, is not; two matches refuse the
+# milestone as ambiguous, naming both, and the others go ahead; a published
+# milestone adopts by its public title and is never linked. An older roadmap's
+# populate table: an issue in the allowed place is adopted, one elsewhere is
+# named not-adopted and a new one created. A Draft or Done roadmap gets no gh
+# call and no edit, unless --activating. check prints missing for an
+# unfinished milestone with no pointer and leak-drift for a published pair
+# whose text or landing visibility changed, with no write; sync repairs
+# toward the table and a second sync is unchanged.
+#
 # Usage: bash skills/roadmap/scripts/roadmap-issues_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -525,6 +538,196 @@ eq "ensure exits 2, refusing M2" "2 refused M2 leak:issue-ref -- rewrite the pub
 eq "  ... and still opens the pull request for M1" "pr https://github.com/acme/vault/pull/1" "$(grep '^pr ' <<< "$OUT")"
 eq "  ... recording M1's issue on the branch" "**Issue:** acme/vault#2" "$(git -C "$ORIGIN" show roadmap-issues/private:docs/roadmaps/ROADMAP-private.md | grep -F '**Issue:** acme/vault#2')"
 eq "  ... carrying none of M2's text" "" "$(prtext 1 | grep -E 'See|#|acme/pub')"
+
+# ---- adoption: an issue made and not recorded ----------------------------
+# own_issue <owner/repo> <n> <title> [<STATE> [<author>]]: an issue already
+# on GitHub, as an earlier run (or someone else) left it.
+own_issue() {
+    local f="$RI_GH/issues/$(printf '%s' "$1" | tr '/' '_')_$2"
+    mkdir -p "$RI_GH/issues" "$RI_GH/next"
+    printf '%s' "$3" > "$f.title"
+    printf 'body as written\n' > "$f.body"
+    [ -z "${4-}" ] || echo "$4" > "$f.state"
+    [ -z "${5-}" ] || echo "$5" > "$f.author"
+    local k; k=$(printf '%s' "$1" | tr '/' '_')
+    [ "$(cat "$RI_GH/next/$k" 2>/dev/null || echo 0)" -ge "$2" ] || echo "$2" > "$RI_GH/next/$k"
+}
+M1T="A maintainer finds a plugin by name"
+creates() { grep -c '^issue create ' "$RI_GH/calls"; }
+
+for st in OPEN CLOSED; do
+    echo "== M1's issue made and not recorded ($st) =="
+    world ROADMAP-one.md
+    own_issue acme/widgets 1 "$M1T" "$st"
+    OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+    eq "ensure adopts it and exits 0" "0 created roadmap acme/widgets#2
+adopted M1 acme/widgets#1
+linked M1 acme/widgets#1
+recorded $RM" "$RC $OUT"
+    eq "  ... recording the pointer" "**Issue:** acme/widgets#1" "$(grep -F '**Issue:**' "$RM")"
+    eq "  ... with one issue create, the roadmap's" "1 0" "$(creates) $(grep -cF -e "--title $M1T" "$RI_GH/calls")"
+    eq "  ... and no edit to its title or body" "$M1T|body as written" "$(cat "$RI_GH/issues/acme_widgets_1.title")|$(cat "$RI_GH/issues/acme_widgets_1.body")"
+    eq "  ... the search limited to the caller's own login" 1 "$(grep -c '^issue list --repo acme/widgets --author me --state all' "$RI_GH/calls")"
+    : > "$RI_GH/calls"
+    OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+    eq "  ... a second run prints only unchanged" "0 unchanged acme/widgets#2
+unchanged acme/widgets#1" "$RC $OUT"
+    eq "  ... with no write" "" "$(writes)"
+done
+
+echo "== the roadmap's own issue made and not recorded, closed =="
+world ROADMAP-one.md
+own_issue acme/widgets 1 "plugin search" CLOSED
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure adopts the roadmap's issue" "0 adopted roadmap acme/widgets#1
+created M1 acme/widgets#2
+linked M1 acme/widgets#2
+recorded $RM" "$RC $OUT"
+eq "  ... recording it in the frontmatter" "issue: acme/widgets#1" "$(grep '^issue:' "$RM")"
+eq "  ... leaving its state alone" "CLOSED|plugin search" "$(cat "$RI_GH/issues/acme_widgets_1.state")|$(cat "$RI_GH/issues/acme_widgets_1.title")"
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "  ... and a second run prints only unchanged" "0 unchanged acme/widgets#1
+unchanged acme/widgets#2|" "$RC $OUT|$(writes)"
+
+echo "== no adoption: another login, or a title that differs in case or whitespace =="
+for t in "other:$M1T" "me:a maintainer finds a plugin by name" "me:$M1T " "me:A maintainer  finds a plugin by name"; do
+    world ROADMAP-one.md
+    own_issue acme/widgets 1 "${t#*:}" OPEN "${t%%:*}"
+    OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+    eq "[${t%%:*}: '${t#*:}'] a new issue is created" "0 created M1 acme/widgets#3" "$RC $(grep '^created M1' <<< "$OUT")"
+    eq "  ... and nothing adopted" "" "$(grep '^adopted' <<< "$OUT")"
+done
+
+echo "== two own issues with M1's exact title =="
+world ROADMAP-two.md acme/secret public
+own_issue acme/widgets 1 "$M1T"
+own_issue acme/widgets 2 "$M1T" CLOSED
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure exits 2" 2 "$RC"
+eq "  ... refusing M1 as ambiguous, naming both" "refused M1 ambiguous -- record the right issue on the **Issue:** line of M1 (acme/widgets#1 acme/widgets#2)" "$(grep '^refused' <<< "$OUT")"
+eq "  ... creating nothing for M1" "" "$(grep '^issue create' "$RI_GH/calls" | grep -F "$M1T")"
+eq "  ... and still pairing M2" "created M2 acme/secret#1" "$(grep '^created M2' <<< "$OUT")"
+eq "  ... recording nothing for M1" "**Issue:** acme/secret#1" "$(grep -F '**Issue:**' "$RM")"
+
+echo "== a private roadmap's public M2, made and not recorded =="
+private_world
+own_issue acme/pub 1 "Search installed plugins by name"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure adopts it by its public title" "0 adopted M2 acme/pub#1" "$RC $(grep 'M2' <<< "$OUT")"
+eq "  ... records it" "**Issue:** acme/pub#1" "$(awk '/^### M2:/ { m = 1 } m && /^\*\*Issue:\*\*/ { print; exit }' "$RM")"
+eq "  ... and never links it or reads it" "" "$(grep -e 'acme/pub/issues' -e 'sub_issues.*pub' "$RI_GH/calls")"
+eq "  ... nor creates in acme/pub" "" "$(grep '^issue create --repo acme/pub' "$RI_GH/calls")"
+private_world
+own_issue acme/pub 1 "Search installed plugins by name"
+own_issue acme/pub 2 "Search installed plugins by name"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "two matches in the public repository refuse M2" "2 refused M2 ambiguous -- record the right issue on the **Issue:** line of M2 (acme/pub#1 acme/pub#2)" "$RC $(grep '^refused' <<< "$OUT")"
+if grep '^refused' <<< "$OUT" | grep -Eiq 'vault|public search command|internal index|docs/'; then
+    bad "  ... naming no private text" "$OUT"
+else
+    ok "  ... naming no private text"
+fi
+
+echo "== an older roadmap whose populate table lists issues =="
+world ROADMAP-legacy.md
+own_issue acme/widgets 12 "Plugin search" OPEN someone
+own_issue acme/widgets 14 "The old cache" CLOSED someone
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure exits 0" 0 "$RC"
+eq "  ... adopting M1's issue, creating only the roadmap's and M2's" "created roadmap acme/widgets#15
+adopted M1 acme/widgets#12
+linked M1 acme/widgets#12
+created M2 acme/widgets#16
+not-adopted M2 other/widgets#3 -- close it by hand
+linked M2 acme/widgets#16
+recorded $RM" "$OUT"
+eq "  ... never reading the other owner's issue" "" "$(grep 'other/' "$RI_GH/calls")"
+eq "  ... nor editing the adopted one" "Plugin search|body as written" "$(cat "$RI_GH/issues/acme_widgets_12.title")|$(cat "$RI_GH/issues/acme_widgets_12.body")"
+eq "  ... and the Dropped M3 gets nothing" "" "$(awk '/^### M3:/ { m = 1 } m && /^\*\*Issue:\*\*/ { print; exit }' "$RM")"
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "  ... a second run prints only unchanged" "0 unchanged acme/widgets#15
+unchanged acme/widgets#12
+unchanged acme/widgets#16" "$RC $OUT"
+eq "  ... with no write" "" "$(writes)"
+world ROADMAP-legacy.md acme/vault private acme/pub public
+echo acme/vault > "$RI_GH/repo"
+sed 's#https://github.com/acme/widgets/issues/12#https://github.com/acme/pub/issues/7#' "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
+own_issue acme/pub 7 "Plugin search"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "a private roadmap's older public issue, M1 with no public fields: a new one in the roadmap's repository" "0 created M1 acme/vault#2
+not-adopted M1 acme/pub#7 -- close it by hand" "$RC $(grep 'M1' <<< "$OUT" | grep -v '^linked')"
+eq "  ... the public issue never read or linked" "" "$(grep -e 'acme/pub/issues' -e 'sub_issues.*pub' "$RI_GH/calls")"
+
+echo "== a roadmap that isn't Active is left alone =="
+for st in Draft Done; do
+    world ROADMAP-legacy.md
+    sed "s/^status: Active\$/status: $st/" "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
+    cp "$RM" "$T/before.md"
+    OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+    eq "$st: ensure exits 0 printing nothing" "0 " "$RC $OUT"
+    eq "  ... making no gh call" "" "$(cat "$RI_GH/calls")"
+    cmp -s "$T/before.md" "$RM" && ok "  ... and no edit" || bad "  ... and no edit" "$(diff "$T/before.md" "$RM")"
+done
+world ROADMAP-one.md
+sed "s/^status: Active\$/status: Draft/" "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
+OUT=$(bash "$RI" ensure "$RM" --no-pr --activating 2> "$T/err"); RC=$?
+eq "Draft with --activating (the activation) pairs it" "0 created roadmap acme/widgets#1" "$RC $(head -n 1 <<< "$OUT")"
+bash "$RI" ensure "$RM" --activating > /dev/null 2>&1
+eq "  ... and --activating without --no-pr is usage" 64 $?
+
+# ---- check: missing and leak-drift ---------------------------------------
+echo "== check on an unfinished milestone with no pointer =="
+world ROADMAP-one.md
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check prints missing M1 and exits 1" "1 missing M1" "$RC $OUT"
+sed "s/^status: Active\$/status: Draft/" "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "  ... a Draft roadmap's unpaired milestone is not missing" "0 " "$RC $OUT"
+sed "s/^status: Draft\$/status: Active/" "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
+v3
+status Dropped
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "  ... a finished milestone with no pointer prints nothing" "0 " "$RC $OUT"
+
+echo "== check on a private-to-public pair that drifted =="
+private_world
+bash "$RI" ensure "$RM" --no-pr > /dev/null 2>&1
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check on the pair as created agrees" "0 " "$RC $OUT"
+public_field text "Mirrors the Vault index for everyone."
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "public text that now leaks: leak-drift naming the rule" "1 leak-drift M2 repo-name" "$RC $OUT"
+eq "  ... never the matched text" "" "$(grep -i 'vault index' <<< "$OUT")"
+eq "  ... and no write" "" "$(writes)"
+public_field text "Add a command that lists the installed plugins matching a name."
+echo private > "$RI_GH/vis/acme_pub"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "a landing repository no longer public: leak-drift visibility" "1 leak-drift M2 visibility" "$RC $OUT"
+eq "  ... and no write" "" "$(writes)"
+
+echo "== sync repairs what check reported =="
+ensured
+status Verified
+issue2 OPEN - -
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check: a Verified milestone's issue is open" "1 disagree M1 acme/widgets#2 closed open" "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
+eq "sync closes it and leaves the roadmap's own open" "0 closed acme/widgets#2 completed
+unchanged acme/widgets#1" "$RC $OUT"
+eq "  ... with one close and no reopen, create or edit" "issue close 2 --repo acme/widgets --reason completed" "$(writes)"
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
+eq "  ... and a second sync prints only unchanged" "0 unchanged acme/widgets#2
+unchanged acme/widgets#1|" "$RC $OUT|$(writes)"
+ensured
+status "In progress"
+issue2 CLOSED COMPLETED other
+bash "$RI" sync "$RM" > /dev/null 2>&1
+eq "an In progress milestone's hand-closed issue reopens, never closes" "issue reopen 2 --repo acme/widgets" "$(writes)"
 
 echo
 echo "roadmap-issues_test.sh: $PASS passed, $FAIL failed"
