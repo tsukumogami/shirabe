@@ -4889,7 +4889,11 @@ mode below.
 `mode: issue_backed` and include the `issue_number` field.
 
 **Free-form mode**: you have a task description but no issue. Submit evidence with
-`mode: free_form` and include the `task_description` field.
+`mode: free_form` and include the `task_description` field. A `/work-on` run given
+a task description doesn't open free-form: before the session opens it creates an
+issue for the task in the repository it works in and opens issue-backed on that
+issue. When the creation fails it prints the reason and the command that
+continues, and stops before opening (SKILL.md, "Free-Form Creates Its Issue").
 
 **Plan-backed mode**: you have an issue from a koto parent workflow (spawned via
 plan orchestrator). Submit with `mode: plan_backed` and include `issue_source`
