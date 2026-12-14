@@ -458,3 +458,50 @@ fn provisional_answered_unseen_held_and_incomplete_are_still_listed() {
     assert_eq!(identities(&p["incomplete"]), vec![gone], "{p}");
     assert_eq!(p["listing"], json!("complete"), "{p}");
 }
+
+#[test]
+fn a_listing_overlaps_its_history_and_origin_reads() {
+    // Twelve questions from twelve raisers: twelve history reads and twelve
+    // origin reads, each held for 400 ms. Serially they take 9.6 s; on the
+    // bounded pool the listing finishes well under that, and lists all twelve.
+    let s = Standin::new();
+    s.fleet_koto();
+    let mut items = Vec::new();
+    let mut ids = Vec::new();
+    for n in 1..=12 {
+        let raiser = format!("worker{n}");
+        let id = s.serve(&raiser, "000000000001", &stored_of(&good()), "");
+        items.push(item(&id, &raiser, "this-host", "person:owner"));
+        ids.push(id);
+    }
+    s.fleet(None, &items, &[]);
+    s.write("slow", "decisions history|0.4\nsession origin|0.4\n");
+    let start = std::time::Instant::now();
+    let p = pending(&s);
+    let wall = start.elapsed();
+    let log = s.rawlog();
+    let histories = log
+        .iter()
+        .filter(|l| l.starts_with("decisions history"))
+        .count();
+    let origins = log
+        .iter()
+        .filter(|l| l.starts_with("session origin"))
+        .count();
+    assert!(
+        histories >= 12 && origins >= 12,
+        "{histories} history and {origins} origin reads"
+    );
+    let sum = std::time::Duration::from_millis(400) * (histories + origins) as u32;
+    assert!(wall < sum, "wall {wall:?} not below the calls' sum {sum:?}");
+    let listed: Vec<String> = p["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["items"].as_array().cloned().unwrap_or_default())
+        .filter_map(|i| i.as_str().map(str::to_string))
+        .collect();
+    for id in &ids {
+        assert!(listed.contains(id), "{id} missing from {p}");
+    }
+}

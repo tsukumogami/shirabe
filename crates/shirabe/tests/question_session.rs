@@ -1163,3 +1163,75 @@ fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
         .iter()
         .any(|l| l.starts_with("decisions open")));
 }
+
+/// `answer` of solo's question with this machine's trust list and the
+/// combined read naming the machine solo raised it on.
+fn answer_across(s: &Standin, raised_on: &str, own: Value) -> assert_cmd::Command {
+    s.fleet_koto();
+    s.write(
+        "trust.json",
+        json!({"v": 1, "machine": "here", "own": own, "trusted": [], "removed": []}).to_string(),
+    );
+    s.fleet(
+        None,
+        &[item(
+            "sid-solo/000000000001",
+            "solo",
+            raised_on,
+            "person:owner",
+        )],
+        &[],
+    );
+    let anchor = format!("anchor-{HID}");
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": anchor, "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    answer_from_harness(s)
+}
+
+#[test]
+fn a_keyless_answer_to_a_question_raised_on_another_machine_is_refused_naming_it() {
+    let s = Standin::new();
+    let out = answer_across(&s, "there", Value::Null)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("there") && msg.contains("koto owner trust"),
+        "{msg}"
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_keyless_answer_on_the_raising_machine_is_recorded() {
+    let s = Standin::new();
+    answer_across(&s, "here", Value::Null).assert().success();
+    assert_eq!(
+        s.writes()
+            .iter()
+            .filter(|l| l.starts_with("decisions answer"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_answer_across_machines_with_an_enrolled_key_is_recorded() {
+    let s = Standin::new();
+    answer_across(&s, "there", json!({"fingerprint": "k1"}))
+        .assert()
+        .success();
+    assert_eq!(
+        s.writes()
+            .iter()
+            .filter(|l| l.starts_with("decisions answer"))
+            .count(),
+        1
+    );
+}

@@ -47,6 +47,8 @@
 #                      of the other `show` answers
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
+#   trust.json         the JSON `owner trust --list` prints; without it the
+#                      call is refused
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
 #                      matched against the call as `log` records it
 #   slow               one line per call prefix that answers late,
@@ -279,6 +281,10 @@ case "${1:-} ${2:-}" in
                 cat "$D/content/$key"
                 ;;
         esac
+        ;;
+    "owner trust")
+        [ -f "$D/trust.json" ] || refuse standin_unknown "the stand-in serves no owner trust list"
+        cat "$D/trust.json"
         ;;
     "decisions history")
         key="${3/\//_}"
