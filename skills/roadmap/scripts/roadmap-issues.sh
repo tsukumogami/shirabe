@@ -32,8 +32,16 @@
 # another owner's repository (`owner`), or when the pair's visibility says it
 # can't be published (`visibility`): a public roadmap naming a private
 # repository, an internal repository, or one whose visibility can't be read.
-# A private roadmap's milestone landing in a public repository is refused as
-# `visibility` too, until the checked public fields exist to publish from.
+#
+# A private roadmap's milestone landing in a public repository of the same
+# owner is published from the author's one-line `**Public title:**` and
+# `**Public text:**` alone: the title is the issue's title and the text its
+# whole body, with no Outcome, Evidence, tag, path or roadmap name. A
+# milestone missing either is refused (`public-field-missing`); one whose
+# fields fail ri_leak (roadmap-issues-lib.sh) is refused as
+# `leak:<rule>`, one line per failing field, naming the field and never the
+# text that matched. Such an issue is never linked as a sub-issue of the
+# private roadmap's issue, at creation or by a later repair.
 #
 # A recorded milestone issue that is nobody's sub-issue (its link failed
 # after the create) is linked on the next ensure or sync, under the same
@@ -74,7 +82,8 @@
 # Output, one line per item: `created <TAG|roadmap> <owner/repo#n>`,
 # `linked <TAG> <owner/repo#n>` (a link at creation), `linked <owner/repo#n>`
 # (a link repaired), `unchanged <owner/repo#n>`, `recorded <path>`, `refused
-# <TAG> <reason> -- <edit>`, `awaiting-verdict <TAG> <owner/repo#n>`,
+# <TAG> <reason> -- <edit>` (reasons `owner`, `visibility`,
+# `public-field-missing` and `leak:<rule>`), `awaiting-verdict <TAG> <owner/repo#n>`,
 # `disagree <TAG|roadmap> <owner/repo#n> <want> <have>`, `closed
 # <owner/repo#n> completed|not-planned`, `reopened <owner/repo#n>` and
 # `failed <operation> <detail> -- <command>`.
@@ -84,7 +93,8 @@
 # pointer; 4 a GitHub or git failure, the work done so far recorded; 64
 # usage.
 #
-# Requires: bash 3.2+, jq, awk, gh.
+# Requires: bash 3.2+, jq, awk, gh, and perl (Encode, Unicode::Normalize)
+# for the leak check.
 set -uo pipefail
 
 PROG=roadmap-issues.sh
@@ -342,6 +352,30 @@ else
     fi
 fi
 
+# leak_terms: set LEAK_NAMES and LEAK_TAGS, once per run, for ri_leak. The
+# names are every repository the roadmap records that isn't public, each as
+# owner/repo and bare: the roadmap's own, and each one a milestone's Issue
+# line or the frontmatter issue names. Another owner's repository is a name
+# without being read; this owner's are read once, through the run's cache.
+# The tags are every milestone's.
+LEAK_DONE=0 LEAK_NAMES= LEAK_TAGS=
+leak_terms() {
+    local r
+    [ "$LEAK_DONE" = 1 ] && return 0
+    LEAK_DONE=1
+    LEAK_TAGS=$(jq -r '.[].tag' "$T/ms.json")
+    { echo "$ROADMAP_REPO"; [ -z "$PARENT" ] || echo "${PARENT%%#*}"; jq -r '.[].issue | sub("#.*$"; "")' "$T/ms.json"; } \
+        | awk 'NF && !seen[$0]++' > "$T/leak.repos"
+    while IFS= read -r r; do
+        ri_repo_ok "$r" || continue
+        if [ "${r%%/*}" = "$OWNER" ]; then
+            ri_visibility "$r"
+            [ "$RI_V" = public ] && continue
+        fi
+        LEAK_NAMES="$LEAK_NAMES$r"$'\n'"${r#*/}"$'\n'
+    done < "$T/leak.repos"
+}
+
 # The milestones, in order, while no GitHub call has failed.
 n=$(jq length "$T/ms.json")
 i=0
@@ -376,13 +410,43 @@ while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
     fi
     ri_visibility "$TARGET"
     TVIS=$RI_V
-    # Only a pair of one visibility, public or private, is created here.
-    if [ "$TVIS" != "$ROADMAP_VIS" ]; then
+    PUBLISH=0
+    if [ "$ROADMAP_VIS" = private ] && [ "$TVIS" = public ]; then
+        # A private roadmap's milestone in a public repository: its issue
+        # carries the author's public fields, checked, and nothing else.
+        PUBLISH=1
+    elif [ "$TVIS" != "$ROADMAP_VIS" ]; then
+        # Otherwise only a pair of one visibility, public or private.
         echo "refused $TAGV visibility -- edit the **Issue:** line of $TAGV to name a repository this roadmap may record"
         REFUSED=1; continue
     fi
-    jq -r '.outcome, "", "Evidence:", (.evidence[] | "- " + .)' "$T/m.json" > "$T/m.body"
-    if CHILD=$(create "$TARGET" "$(jq -r .title "$T/m.json")" "$T/m.body") && [ -n "$CHILD" ]; then
+    if [ "$PUBLISH" = 1 ]; then
+        PTITLE=$(jq -r .public_title "$T/m.json")
+        PTEXT=$(jq -r .public_text "$T/m.json")
+        if [ -z "$PTITLE" ] || [ -z "$PTEXT" ]; then
+            echo "refused $TAGV public-field-missing -- add **Public title:** and **Public text:** under $TAGV"
+            REFUSED=1; continue
+        fi
+        leak_terms
+        LEAKED=0
+        for FIELD in title text; do
+            if [ "$FIELD" = title ]; then V=$PTITLE FL='**Public title:**'; else V=$PTEXT FL='**Public text:**'; fi
+            RULE=$(ri_leak "$V" "$LEAK_NAMES" "$LEAK_TAGS")
+            case $? in
+                0) ;;
+                1) echo "refused $TAGV leak:$RULE -- rewrite the public fields of $TAGV ($FL)"; LEAKED=1 ;;
+                *) echo "failed leak-check $TAGV -- $RERUN"; FAILED=1; break ;;
+            esac
+        done
+        [ "$FAILED" = 0 ] || break
+        if [ "$LEAKED" = 1 ]; then REFUSED=1; continue; fi
+        printf '%s\n' "$PTEXT" > "$T/m.body"
+        MTITLE=$PTITLE
+    else
+        jq -r '.outcome, "", "Evidence:", (.evidence[] | "- " + .)' "$T/m.json" > "$T/m.body"
+        MTITLE=$(jq -r .title "$T/m.json")
+    fi
+    if CHILD=$(create "$TARGET" "$MTITLE" "$T/m.body") && [ -n "$CHILD" ]; then
         echo "created $TAGV $CHILD"
     else
         echo "failed create $TAGV -- $RERUN"
@@ -395,6 +459,9 @@ while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
         AT=$(jq -r 'if .status_line > 0 then .status_line else .heading_line end' "$T/m.json")
         printf 'add\t%s\t**Issue:** %s\n' "$AT" "$CHILD" >> "$T/edits"
     fi
+    # A public issue made from a private roadmap is nobody's sub-issue: the
+    # link would show the private roadmap's issue on the public one.
+    [ "$PUBLISH" = 1 ] && continue
     if link "$PARENT" "$CHILD"; then
         echo "linked $TAGV $CHILD"
     else

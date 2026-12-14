@@ -349,7 +349,19 @@ issue: acme/plans#40
   are one value and can't disagree. The issue's title is the milestone's
   title without its tag, and its body the Outcome and the Evidence clauses.
 
-Neither is written by hand: `skills/roadmap/scripts/roadmap-issues.sh
+- **Public title** and **Public text** -- optional, one line each, and
+  read only when a private roadmap's milestone names a public repository
+  of the same owner. The public issue made there carries these two and
+  nothing else: the title as its title and the text as its whole body,
+  never the Outcome, the Evidence, a tag, a path or the roadmap's name.
+
+```markdown
+**Issue:** acme/search
+**Public title:** Search installed plugins by name
+**Public text:** Add a command that lists the installed plugins matching a name.
+```
+
+Neither pointer is written by hand: `skills/roadmap/scripts/roadmap-issues.sh
 ensure <roadmap> --no-pr` creates the missing issues, links each milestone's
 issue as a sub-issue of the roadmap's, and records both pointers. A
 milestone in another owner's repository, or in a repository whose
@@ -358,6 +370,31 @@ roadmap, an internal one, or one whose visibility can't be read), is
 refused by name and gets no issue; the others still do. A run on a roadmap
 that already records every pointer changes nothing. The coordinator's pick
 reads each milestone's recorded issue beside its tag.
+
+A private roadmap's milestone in a public repository gets its issue from
+the public fields, after a leak check, and that issue is never linked as a
+sub-issue of the private roadmap's issue. The check normalizes each field
+(Unicode NFKC, format and zero-width characters removed, case folded),
+splits it into tokens on every character that isn't a letter or a digit,
+and refuses:
+
+- any `@` (`leak:mention`);
+- `http://`, `https://`, a markdown link or an HTML tag (`leak:link`);
+- a `docs/` substring or a word ending `.md` (`leak:path`);
+- the name of the roadmap's repository, or of any other repository the
+  roadmap records that isn't public, as `owner/repo` or bare, matched as
+  whole tokens and also with its separators removed, so `build-kit`
+  catches `buildkit` and `build kit` (`leak:repo-name`);
+- a `#` followed by a number (`leak:issue-ref`);
+- any of the roadmap's milestone tags (`leak:tag`).
+
+The refusals name the milestone and the field, never the text that
+matched, and the milestone gets no issue while the others still do:
+
+```text
+refused M2 public-field-missing -- add **Public title:** and **Public text:** under M2
+refused M2 leak:repo-name -- rewrite the public fields of M2 (**Public text:**)
+```
 
 A Dependencies entry is matched against the other milestones' tags
 exactly: `Milestone 2` names the milestone tagged `Milestone 2`, `AB1` the
@@ -551,6 +588,8 @@ check that names the milestone it fires on (`[FC21] milestone 'Milestone
 - an Issue line that is neither `<owner>/<repo>` nor `<owner>/<repo>#<n>`
   (a repository named `.` or `..` is neither), or a frontmatter `issue:` that
   isn't `<owner>/<repo>#<n>`, naming the field and its line;
+- a `**Public title:**` or `**Public text:**` line repeated under one
+  milestone, naming the field and the repeat's line;
 - a `###` heading in the items section that isn't a milestone heading,
   including one with no title or no space after the colon (`### AB2:Lister`).
 

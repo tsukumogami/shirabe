@@ -28,6 +28,16 @@
 # after the create is made on the next ensure or sync, and a second run
 # prints unchanged. A failed read exits 4 naming the sync that redoes it.
 #
+# A private roadmap (ROADMAP-private.md) whose M2 names a public repository
+# of the same owner: ensure creates M2's issue from its Public title and
+# Public text alone, records it and never links it, while M1 is still
+# created from its own text and linked. Either public field missing is
+# refused as public-field-missing; each leak rule, and a full-width, upper
+# case, separator and zero-width spelling, is refused as leak:<rule> naming
+# the field, with the matched text nowhere in the output. A public
+# roadmap's internal or unreadable target, and a private roadmap's internal
+# or unreadable one, are still refused as visibility.
+#
 # Usage: bash skills/roadmap/scripts/roadmap-issues_test.sh
 set -uo pipefail
 
@@ -287,6 +297,130 @@ eq "sync whose read fails exits 4 with its rerun command" "4 failed read acme/wi
 eq "  ... writing nothing" "" "$(writes)"
 bash "$RI" sync "$RM" --tag M9 > /dev/null 2>&1
 eq "sync --tag naming no milestone is usage" 64 $?
+
+# ---- a private roadmap's milestone in a public repository ----------------
+# private_world: ROADMAP-private.md in acme/vault (private). M1 lands in the
+# roadmap's own repository, M2 in acme/pub (public) with its public fields,
+# and M3 records acme/build-kit#5 (private), already a sub-issue.
+private_world() {
+    world ROADMAP-private.md acme/vault private acme/pub public acme/build-kit private
+    echo acme/vault > "$RI_GH/repo"
+    mkdir -p "$RI_GH/issues"
+    echo "The build helper learns the index" > "$RI_GH/issues/acme_build-kit_5.title"
+    : > "$RI_GH/issues/acme_build-kit_5.body"
+    echo "acme/vault#9 acme/build-kit#5" > "$RI_GH/links"
+}
+# public_field <title|text> <value>: M2's **Public title:** or **Public text:** line.
+public_field() {
+    awk -v f="**Public $1:**" -v v="$2" 'index($0, f) == 1 { print f " " v; next } { print }' "$RM" > "$T/pt" && cat "$T/pt" > "$RM"
+}
+
+echo "== a private roadmap's M2 in a public repository, with its public fields =="
+private_world
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure exits 0" 0 "$RC"
+eq "  ... creating M1 linked and M2 unlinked" "created roadmap acme/vault#1
+created M1 acme/vault#2
+linked M1 acme/vault#2
+created M2 acme/pub#1
+unchanged acme/build-kit#5
+recorded $RM" "$OUT"
+eq "  ... nothing on stderr" "" "$(cat "$T/err")"
+eq "M2's issue title is the public title" "Search installed plugins by name" "$(cat "$RI_GH/issues/acme_pub_1.title")"
+eq "  ... and its body the public text alone" "Add a command that lists the installed plugins matching a name." "$(cat "$RI_GH/issues/acme_pub_1.body")"
+if grep -Eiq 'outcome|evidence|docs/|\.md|vault|roadmap|private|M[0-9]|#' "$RI_GH/issues/acme_pub_1.title" "$RI_GH/issues/acme_pub_1.body"; then
+    bad "  ... with no Outcome, Evidence, tag, path or roadmap name" "$(cat "$RI_GH/issues/acme_pub_1.body")"
+else
+    ok "  ... with no Outcome, Evidence, tag, path or roadmap name"
+fi
+eq "  ... recorded under M2" "**Issue:** acme/pub#1" "$(awk '/^### M2:/ { m = 1 } m && /^\*\*Issue:\*\*/ { print; exit }' "$RM")"
+eq "no call reads or links M2's issue" "" "$(grep -e 'acme/pub/issues' -e 'sub_issues.*pub' "$RI_GH/calls")"
+eq "  ... the one sub-issue add M1's" "acme/vault#9 acme/build-kit#5
+acme/vault#1 acme/vault#2" "$(cat "$RI_GH/links")"
+M1BODY=$(cat "$RI_GH/issues/acme_vault_2.body")
+case "$M1BODY" in "A maintainer who installed three plugins"*) ok "M1 is still created from its own text" ;; *) bad "M1 is still created from its own text" "$M1BODY" ;; esac
+if [ -n "$VALIDATOR" ] && [ -n "${SHIRABE_BIN:-}" ]; then
+    (cd "$T" && "$VALIDATOR" validate "$RM") > "$T/v.out" 2>&1; VRC=$?
+    eq "shirabe validate passes on the result" 0 "$VRC"
+    [ "$VRC" = 0 ] || cat "$T/v.out"
+fi
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "a second ensure leaves M2's issue unlinked" "0 unchanged acme/vault#1
+unchanged acme/vault#2
+unchanged acme/pub#1
+unchanged acme/build-kit#5" "$RC $OUT"
+eq "  ... with no gh write" "" "$(writes)"
+
+echo "== a public field missing =="
+for f in 'Public title' 'Public text'; do
+    private_world
+    grep -v "^\*\*$f:\*\*" "$RM" > "$T/pt" && cat "$T/pt" > "$RM"
+    OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+    eq "without **$f:** ensure exits 2" 2 "$RC"
+    eq "  ... refusing M2" "refused M2 public-field-missing -- add **Public title:** and **Public text:** under M2" "$(grep '^refused' <<< "$OUT")"
+    eq "  ... creating nothing for M2" "" "$(grep -e '--repo acme/pub' "$RI_GH/calls")"
+    eq "  ... and still creating M1's issue" "created M1 acme/vault#2" "$(grep '^created M1' <<< "$OUT")"
+done
+
+echo "== the leak check =="
+# One case per rule, then the normalization, separator and zero-width
+# variants. The pointer lines name the repositories by design; what must
+# never appear is the field's text, so each case checks the text that
+# matched, as the author wrote it, is absent from the whole output.
+ZW=$(printf 'va\342\200\213ult')
+# field|rule|the text written|the matched text as written
+cat > "$T/leaks" <<LEAKS
+text|mention|Ask @ops for access to the command.|@ops
+text|link|Described at https://example.com/search in full.|https://example.com/search
+text|link|See [the notes](notes) for the command.|[the notes](notes)
+text|link|A <b>bold</b> command.|<b>
+text|path|Described in docs/search for maintainers.|docs/search
+text|path|See SEARCH.md for the command.|SEARCH.md
+text|repo-name|Mirrors the Vault index for everyone.|Vault
+text|repo-name|Mirrors what Acme/Vault holds.|Acme/Vault
+text|repo-name|Reads what BuildKit writes.|BuildKit
+text|repo-name|Reads what Build Kit writes.|Build Kit
+text|issue-ref|Follows the work in #12 closely.|#12
+text|tag|Ships after M3 lands.|M3
+title|repo-name|Search what the VAULT holds|VAULT
+text|repo-name|Mirrors the ＶＡＵＬＴ index for everyone.|ＶＡＵＬＴ
+text|tag|Ships after ｍ３ lands.|ｍ３
+text|repo-name|Mirrors the $ZW index for everyone.|$ZW
+LEAKS
+while IFS='|' read -r field rule text term; do
+    private_world
+    public_field "$field" "$text"
+    OUT=$(bash "$RI" ensure "$RM" --no-pr 2>&1); RC=$?
+    eq "[$field: $term] ensure exits 2" 2 "$RC"
+    eq "  ... refusing M2 as leak:$rule, naming the field" "refused M2 leak:$rule -- rewrite the public fields of M2 (**Public $field:**)" "$(grep '^refused' <<< "$OUT")"
+    eq "  ... creating nothing in acme/pub" "" "$(grep -e '--repo acme/pub' "$RI_GH/calls")"
+    if grep -qF -e "$term" <<< "$OUT"; then bad "  ... and never printing the matched text" "$OUT"; else ok "  ... and never printing the matched text"; fi
+done < "$T/leaks"
+private_world
+public_field title "Mail @ops"
+public_field text "See #4"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2>&1); RC=$?
+eq "both fields leaking: one refusal per field" "2 refused M2 leak:mention -- rewrite the public fields of M2 (**Public title:**)
+refused M2 leak:issue-ref -- rewrite the public fields of M2 (**Public text:**)" "$RC $(grep '^refused' <<< "$OUT")"
+
+echo "== the pairings Step 1 refuses are still refused =="
+VISLINE="refused M2 visibility -- edit the **Issue:** line of M2 to name a repository this roadmap may record"
+world ROADMAP-two.md acme/secret internal
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "a public roadmap's internal target: visibility" "2 $VISLINE" "$RC $(grep '^refused' <<< "$OUT")"
+world ROADMAP-two.md
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "an unreadable visibility: visibility" "2 $VISLINE" "$RC $(grep '^refused' <<< "$OUT")"
+private_world
+sed 's#^\*\*Issue:\*\* acme/pub$#**Issue:** acme/hidden#' "$RM" > "$T/pt" && cat "$T/pt" > "$RM"
+printf 'internal\n' > "$RI_GH/vis/acme_hidden"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "a private roadmap's internal target: visibility, public fields or not" "2 $VISLINE" "$RC $(grep '^refused' <<< "$OUT")"
+private_world
+sed 's#^\*\*Issue:\*\* acme/pub$#**Issue:** acme/gone#' "$RM" > "$T/pt" && cat "$T/pt" > "$RM"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "a private roadmap's unreadable target: visibility" "2 $VISLINE" "$RC $(grep '^refused' <<< "$OUT")"
 
 echo
 echo "roadmap-issues_test.sh: $PASS passed, $FAIL failed"
