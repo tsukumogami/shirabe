@@ -423,12 +423,12 @@ states:
         type: string
         description: Override type or failure reason
     transitions:
-      - target: setup_issue_backed
+      - target: take_issue
         when:
           status: completed
           gates.context_artifact.exists: true
           gates.await_removals.exit_code: 0
-      - target: setup_issue_backed
+      - target: take_issue
         when:
           status: override
           gates.await_removals.exit_code: 0
@@ -437,6 +437,120 @@ states:
           status: blocked
         context_assignments:
           failure_reason: "context_injection blocked: ${evidence.detail}"
+
+  # The take (../../../docs/designs/DESIGN-assignment-take-release.md): an
+  # issue-backed run assigns its own login before its branch exists, and
+  # proves the write by reading it back. take_issue reads the issue again,
+  # since it may have changed since work-on-open.sh read it, through
+  # issue-take.sh read, which stores unit-claim.sh's lines in context and
+  # one word under work/take_claim: own goes on with no write, free goes to the write,
+  # declined (held, contested or done) stops with the holder and its next=
+  # in failure_reason before anything exists, and unreadable holds for a
+  # re-run. Free-form and plan-backed runs never come here: they assign
+  # nothing.
+  take_issue:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" read "{{SESSION_NAME}}" "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"'
+      fallback: >-
+        koto could not store the issue's claim. Read the command's own output
+        above: issue-take.sh exits 1 when a koto context write failed. Fix the
+        cause and tick again.
+    # claim reads the word the action stored: 0 own, 20 free, 10 declined,
+    # and 2 for unreadable or no word at all.
+    gates:
+      claim:
+        type: command
+        command: 'case "$(koto context get "{{SESSION_NAME}}" work/take_claim 2>/dev/null)" in own) exit 0 ;; free) exit 20 ;; declined) exit 10 ;; *) exit 2 ;; esac'
+        timeout: 30
+        overridable: false
+    accepts:
+      status:
+        type: enum
+        values: [blocked]
+        required: true
+      detail:
+        type: string
+        description: Why the claim read can't be made to work
+    transitions:
+      - target: setup_issue_backed
+        when:
+          gates.claim.exit_code: 0
+      - target: take_issue_write
+        when:
+          gates.claim.exit_code: 20
+      - target: done_blocked
+        when:
+          gates.claim.exit_code: 10
+      - target: done_blocked
+        when:
+          status: blocked
+          gates.claim.exit_code: 2
+        context_assignments:
+          failure_reason: "take_issue blocked: ${evidence.detail}"
+
+  # The agent runs the one write the directive names (work/take_write) and
+  # submits write: ran; verify_take reads it back (unit-claim.sh verify-take,
+  # up to three reads). Every edge needs the evidence, so the gate's verdict
+  # on entry, before the write, routes nothing. 0 goes on to setup; 10
+  # (another account is assigned too) goes to release_issue, which removes
+  # only this run's login; 13 (GitHub dropped the write) stops with the
+  # permission next=. issue-take.sh writes failure_reason on 10 and 13. Both
+  # edges that follow a landed write record work/took_issue, the mark
+  # release_issue reads; exit 2 (the read failed) matches no edge, so the
+  # run holds for another submission.
+  take_issue_write:
+    gates:
+      verify_take:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" verify-take "{{SESSION_NAME}}" "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      write:
+        type: enum
+        values: [ran]
+        required: true
+    transitions:
+      - target: setup_issue_backed
+        when:
+          write: ran
+          gates.verify_take.exit_code: 0
+        context_assignments:
+          work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
+      - target: release_issue
+        when:
+          write: ran
+          gates.verify_take.exit_code: 10
+        context_assignments:
+          work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
+      - target: done_blocked
+        when:
+          write: ran
+          gates.verify_take.exit_code: 13
+
+  # The hand-back. Every edge into done_blocked after the take comes here
+  # first, carrying its own failure_reason; the edges into done and
+  # done_waiting don't. issue-take.sh release passes at once, with no read,
+  # unless this run assigned the issue itself (work/took_issue) and opened
+  # no pull request (pr_url): a free-form or plan-backed run, a run that
+  # found the issue already its own (a manager's worker, whose assignment is
+  # the manager's), and a run with a pull request all keep what they have.
+  # Otherwise the agent runs work/release_write and the gate's
+  # verify-release (exit 0) lets the run end. A person may override it when
+  # GitHub can't be reached.
+  release_issue:
+    gates:
+      release:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" || exit 0; "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" release "{{SESSION_NAME}}" "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"'
+        timeout: 60
+        override_default:
+          exit_code: 0
+          error: ""
+    transitions:
+      - target: done_blocked
+        when:
+          gates.release.exit_code: 0
 
   task_validation:
     accepts:
@@ -533,7 +647,7 @@ states:
       - target: staleness_check
         when:
           status: override
-      - target: done_blocked
+      - target: release_issue
         when:
           status: blocked
         context_assignments:
@@ -565,7 +679,7 @@ states:
       - target: analysis
         when:
           status: override
-      - target: done_blocked
+      - target: release_issue
         when:
           status: blocked
         context_assignments:
@@ -623,7 +737,7 @@ states:
         when:
           status: override
           gates.await_removals.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           status: blocked
         context_assignments:
@@ -733,7 +847,7 @@ states:
           gates.baseline_exists.exists: true
           vars.SHARED_BRANCH:
             is_set: false
-      - target: done_blocked
+      - target: release_issue
         when:
           status: blocked
           vars.SHARED_BRANCH:
@@ -794,7 +908,7 @@ states:
         when:
           gates.staleness_fresh.exit_code: 2
           staleness_signal: override
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.staleness_fresh.exit_code: 2
           staleness_signal: blocked
@@ -1114,28 +1228,28 @@ states:
       # Stopping needs kind_route to have held (1 a disagreeing variable, 4
       # no kind, 66 a koto read, 2 no plugin), so a passing route and a
       # stop never both match.
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.kind_route.exit_code: 1
           gates.kind_unchanged.exit_code: 1
           kind_status: blocked
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.kind_route.exit_code: 4
           gates.kind_unchanged.exit_code: 1
           kind_status: blocked
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.kind_route.exit_code: 66
           gates.kind_unchanged.exit_code: 1
           kind_status: blocked
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.kind_route.exit_code: 2
           gates.kind_unchanged.exit_code: 2
@@ -1202,13 +1316,13 @@ states:
       - target: implementation
         when:
           gates.red_recorded.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.red_recorded.exit_code: 1
           reproduce_status: blocked
         context_assignments:
           failure_reason: "reproduce blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.red_recorded.exit_code: 2
           reproduce_status: blocked
@@ -1373,7 +1487,7 @@ states:
         when:
           gates.changed_paths_recorded.exists: false
           paths_status: override
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.changed_paths_recorded.exists: false
           paths_status: blocked
@@ -1605,7 +1719,7 @@ states:
         when:
           gates.level_floor.exit_code: 0
           gates.level_route.exit_code: 13
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.level_floor.exit_code: 1
           level_status: blocked
@@ -1747,14 +1861,14 @@ states:
           gates.scrutiny_verdict.exit_code: 1
           scrutiny_outcome: blocking_retry
           gates.scrutiny_recorded.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.scrutiny_carried.exit_code: 1
           gates.scrutiny_verdict.exit_code: 1
           scrutiny_outcome: blocking_escalate
         context_assignments:
           failure_reason: ${evidence.failure_reason}
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.scrutiny_carried.exit_code: 1
           gates.scrutiny_verdict.exit_code: 2
@@ -1918,14 +2032,14 @@ states:
           gates.review_verdict.exit_code: 1
           review_outcome: blocking_retry
           gates.review_recorded.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.review_carried.exit_code: 1
           gates.review_verdict.exit_code: 1
           review_outcome: blocking_escalate
         context_assignments:
           failure_reason: ${evidence.failure_reason}
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.review_carried.exit_code: 1
           gates.review_verdict.exit_code: 2
@@ -2018,14 +2132,14 @@ states:
           gates.qa_verdict.exit_code: 1
           qa_outcome: blocking_retry
           gates.qa_recorded.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 1
           qa_outcome: blocking_escalate
         context_assignments:
           failure_reason: ${evidence.failure_reason}
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 2
@@ -2243,14 +2357,14 @@ states:
           gates.light_verdict.exit_code: 1
           light_outcome: blocking_retry
           gates.light_recorded.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.light_carried.exit_code: 1
           gates.light_verdict.exit_code: 1
           light_outcome: blocking_escalate
         context_assignments:
           failure_reason: ${evidence.failure_reason}
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.light_carried.exit_code: 1
           gates.light_verdict.exit_code: 2
@@ -2342,7 +2456,7 @@ states:
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: -1
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_route_plan.exit_code: 5
           plan_status: blocked
@@ -2392,7 +2506,7 @@ states:
       - target: verification
         when:
           verification_go: go
-      - target: done_blocked
+      - target: release_issue
         when:
           verification_go: blocked
         context_assignments:
@@ -2660,18 +2774,18 @@ states:
           gates.verification_verdict.exit_code: 6
       # The third try in a row launched no supervisor (exit 7): no edge here
       # is gate-only, so the state holds until blocked ends the run.
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: 7
           verification_status: blocked
         context_assignments:
           failure_reason: "verification blocked, the launcher started no run in 3 tries: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: 3
         context_assignments:
           failure_reason: "verification: no verification map at the merge-base, a map that does not parse, or a map that selects nothing for this change (fail closed). The finding names which; the result is in context as verification_results.json."
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: 4
         context_assignments:
@@ -2690,7 +2804,7 @@ states:
         when:
           gates.verification_verdict.exit_code: 5
           verification_status: fix
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: 5
           verification_status: blocked
@@ -2706,7 +2820,7 @@ states:
           verification_status: rerun
         context_assignments:
           verification_rerun_request: "${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: 75
           verification_status: blocked
@@ -2724,13 +2838,13 @@ states:
           verification_status: rerun
         context_assignments:
           verification_rerun_request: "${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: 2
           verification_status: blocked
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.verification_verdict.exit_code: -1
           verification_status: blocked
@@ -2804,7 +2918,7 @@ states:
             is_set: true
         context_assignments:
           verification_deferral: "{{VERIFICATION_DEFERRAL_REASON}}"
-      - target: done_blocked
+      - target: release_issue
         when:
           vars.VERIFICATION: hosted-ci
           vars.VERIFICATION_DEFERRAL_REASON:
@@ -2917,13 +3031,13 @@ states:
         when:
           gates.hosted_record_valid.exit_code: 1
           vars.VERIFICATION: auto
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.hosted_record_valid.exit_code: 2
           hosted_status: blocked
         context_assignments:
           failure_reason: "verification_hosted blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.hosted_record_valid.exit_code: -1
           hosted_status: blocked
@@ -3019,7 +3133,7 @@ states:
         when:
           gates.fix_green.exit_code: 0
           gates.tests_counted.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 3
         context_assignments:
@@ -3047,27 +3161,27 @@ states:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: test_gap
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: blocked
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 2
           counting_status: blocked
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 1
           counting_status: blocked
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 2
           counting_status: blocked
@@ -3342,7 +3456,7 @@ states:
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
           gates.answer_cited.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           approval_decision: rejected
           gates.answer_cited.exit_code: 0
@@ -3469,19 +3583,19 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 16
           gates.decide_laps.exit_code: 0
-      - target: done_blocked
+      - target: release_issue
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 10
-      - target: done_blocked
+      - target: release_issue
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 11
-      - target: done_blocked
+      - target: release_issue
         when:
           decide_outcome: decided
           decided_next: stop
@@ -3667,7 +3781,7 @@ states:
         when:
           precheck_status: recount
           gates.tests_still_counted.exit_code: 3
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.on_feature_branch_pr.exit_code: 1
           precheck_status: blocked
@@ -3921,7 +4035,7 @@ states:
       # when it cannot read the pull request at all. The reason is fixed text,
       # so it names both modes and every reading, because the exit code cannot
       # tell them apart, and points at the script's message for the detail.
-      - target: done_blocked
+      - target: release_issue
         when:
           pr_status: created
           gates.closing_keyword.exit_code: 1
@@ -3940,7 +4054,7 @@ states:
       - target: pr_creation
         when:
           pr_status: creation_failed_retry
-      - target: done_blocked
+      - target: release_issue
         when:
           pr_status: creation_failed_escalate
         context_assignments:
@@ -3954,7 +4068,7 @@ states:
   # here would resolve to an empty value and overwrite it.
   check_exit:
     transitions:
-      - target: done_blocked
+      - target: release_issue
 
   ci_monitor:
     gates:
@@ -4159,13 +4273,13 @@ states:
       # checks, or red on none at all. One edge per ci_passing answer keeps
       # every edge naming the CI gate; without the red one, a DIRTY PR whose
       # new head has no checks would hold here instead of stopping.
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.ci_passing.exit_code: 0
           gates.merge_state_clean.exit_code: 1
         context_assignments:
           failure_reason: "ci_monitor: the pull request is DIRTY — it has merge conflicts, and GitHub creates no check-runs for one, so its CI gate means nothing here. Resolve the conflicts and re-run."
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 1
@@ -4208,7 +4322,7 @@ states:
           gates.merge_state_clean.exit_code: 0
           gates.zero_checks_route.exit_code: 0
           ci_outcome: failing_fixed
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 0
@@ -4302,22 +4416,22 @@ states:
         when:
           gates.hosted_read.exit_code: 1
           vars.VERIFICATION: auto
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.hosted_read.exit_code: 3
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.hosted_read.exit_code: 75
           hosted_status: blocked
         context_assignments:
           failure_reason: "hosted_record blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.hosted_read.exit_code: 2
           hosted_status: blocked
         context_assignments:
           failure_reason: "hosted_record blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.hosted_read.exit_code: -1
           hosted_status: blocked
@@ -4412,7 +4526,7 @@ states:
           gates.fix_green.exit_code: 0
           gates.tests_counted.exit_code: 0
           gates.is_root.exit_code: 1
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 3
         context_assignments:
@@ -4440,27 +4554,27 @@ states:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: test_gap
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: blocked
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 2
           counting_status: blocked
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 1
           counting_status: blocked
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.tests_counted.exit_code: 2
           counting_status: blocked
@@ -4525,7 +4639,7 @@ states:
       - target: done
         when:
           gates.anchor_present.exit_code: 1
-      - target: done_blocked
+      - target: release_issue
         when:
           gates.anchor_present.exit_code: 2
         context_assignments:
@@ -4600,7 +4714,7 @@ states:
       # because both could match one submission. So every edge below names BOTH
       # fields, and the table is their cross product. It is mechanical, and it
       # grows multiplicatively if either dimension gains a value.
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: partial
         context_assignments:
@@ -4613,61 +4727,61 @@ states:
         when:
           cascade_status: skipped
           post_state: verified
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: completed
           post_state: plan_present
         context_assignments:
           failure_reason: "cascade_run: the PLAN is still on disk (${evidence.anchor_plan}). The cascade did not delete its anchor, whatever it reported."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: completed
           post_state: no_commit
         context_assignments:
           failure_reason: "cascade_run: the PLAN is gone from the tree but no commit deletes it. Nothing was finalized; the work is uncommitted, not lost."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: completed
           post_state: wrong_status
         context_assignments:
           failure_reason: "cascade_run: a chain document is not at its terminal posture. Re-run verify-cascade-commit.sh against ${evidence.anchor_plan} to see which."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: completed
           post_state: not_in_commit
         context_assignments:
           failure_reason: "cascade_run: a chain document is terminal on disk but ABSENT from commit ${evidence.finalization_commit}. It was transitioned in the working tree and never staged, so the tree looks finished and the commit is not."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: completed
           post_state: undecided
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: skipped
           post_state: plan_present
         context_assignments:
           failure_reason: "cascade_run: the PLAN is still on disk (${evidence.anchor_plan}). The cascade did not delete its anchor, whatever it reported."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: skipped
           post_state: no_commit
         context_assignments:
           failure_reason: "cascade_run: the PLAN is gone from the tree but no commit deletes it. Nothing was finalized; the work is uncommitted, not lost."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: skipped
           post_state: wrong_status
         context_assignments:
           failure_reason: "cascade_run: a chain document is not at its terminal posture. Re-run verify-cascade-commit.sh against ${evidence.anchor_plan} to see which."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: skipped
           post_state: not_in_commit
         context_assignments:
           failure_reason: "cascade_run: a chain document is terminal on disk but ABSENT from commit ${evidence.finalization_commit}. It was transitioned in the working tree and never staged, so the tree looks finished and the commit is not."
-      - target: done_blocked
+      - target: release_issue
         when:
           cascade_status: skipped
           post_state: undecided
@@ -4768,6 +4882,63 @@ If the `await_removals` gate fails, a build-output removal is still running in
 this work tree, and setup's baseline must not build until it ends. Wait a
 minute and tick again (`koto next {{SESSION_NAME}} --no-cleanup`); the run
 moves on by itself on the first tick after the removal ends.
+
+## take_issue
+
+koto read the issue's claim again: it may have changed since the run opened.
+Nothing is asked of you when the issue reads as yours or free; the run moves
+on by itself, and a held, contested or closed issue ends the run here with
+the holder and the way forward in its reason.
+
+If you are reading this, the read failed. Its lines, the `reason=` and the
+`next=` way forward included, are in context:
+
+```bash
+koto context get {{SESSION_NAME}} work/take_read
+```
+
+Do what `next=` says and tick again (`koto next {{SESSION_NAME}} --no-cleanup`),
+which reads the issue again. If the read can't be made to work, submit
+`status: blocked` with `detail` saying why.
+
+## take_issue_write
+
+The issue is free. Assign it to this session's login before any branch or
+file exists. Run the one command stored for it, exactly as it reads:
+
+```bash
+koto context get {{SESSION_NAME}} work/take_write
+```
+
+That prints `gh issue edit <n> --repo <owner/repo> --add-assignee <login>`.
+Run that command once, add nothing to it, and write nothing else to the
+issue: no comment, no label. Then submit `write: ran`, whatever the
+command printed.
+
+The `verify_take` gate reads the issue back. When it shows your login alone
+the run goes on to setup. When another account is assigned too, the run goes
+to release_issue to remove only your login. When your login is still missing
+after the third read, GitHub dropped the write and the run stops with the
+permission fix in its reason. When the read itself failed, the run stays
+here: do what the gate's `next=` says and submit `write: ran` again, without
+running the command a second time.
+
+## release_issue
+
+This run assigned the issue to its login and is stopping without a pull
+request, so it hands the issue back. Run the one command stored for it,
+exactly as it reads:
+
+```bash
+koto context get {{SESSION_NAME}} work/release_write
+```
+
+That prints `gh issue edit <n> --repo <owner/repo> --remove-assignee <login>`.
+Run it once; remove no other account and write nothing else to the issue.
+Then tick again (`koto next {{SESSION_NAME}} --no-cleanup`): the `release`
+gate reads the issue back and the run ends at done_blocked once your login is
+gone. If it still shows your login, or the read failed, do what the gate's
+`next=` says and tick again.
 
 ## task_validation
 

@@ -157,12 +157,13 @@ stub_block() {
 # build <dir> <gate=exit>...: a fixture named work-on.md, since koto admits a
 # session to a leg by its template's file name. `start` routes to the shipped
 # pr_creation (go: pr) or straight to the shipped done_already_complete (go:
-# already); the shipped ci_monitor, ci_pass_counting, cascade_entry, done, done_already_complete
-# and done_blocked follow, and any other target is a stub terminal.
+# already); the shipped ci_monitor, ci_pass_counting, cascade_entry, done, done_already_complete,
+# release_issue (the hand-back every stop at done_blocked passes; with no
+# issue-take.sh under the fake root it passes at once) and done_blocked follow, and any other target is a stub terminal.
 build() {
     local dir="$1"; shift
     local s blocks="" t stubs=""
-    local shipped="pr_creation ci_monitor ci_pass_counting cascade_entry done done_already_complete done_blocked"
+    local shipped="pr_creation ci_monitor ci_pass_counting cascade_entry done done_already_complete release_issue done_blocked"
     for s in pr_creation ci_monitor ci_pass_counting cascade_entry; do
         blocks="$blocks$(stub_block "$(extract_state "$s")" "$@")
 "
@@ -191,7 +192,7 @@ build() {
             '      - target: pr_creation' '        when:' '          go: pr' \
             '      - target: done_already_complete' '        when:' '          go: already'
         printf '%s' "$blocks"
-        for s in "done" done_already_complete done_blocked; do
+        for s in "done" done_already_complete release_issue done_blocked; do
             extract_state "$s"
         done
         for t in $stubs; do

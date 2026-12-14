@@ -1585,6 +1585,13 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/work-on-claim-decline.sh"
+    },
+    {
+      "id": 109,
+      "name": "take-release",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-take-release.sh"
     }
   ]
 }

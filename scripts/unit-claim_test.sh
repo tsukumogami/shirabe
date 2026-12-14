@@ -20,6 +20,12 @@
 #   --login defaults to the token's login, read inside the same call; a login
 #   that does not match the pattern is exit 2 with a reason and never appears
 #   on an output line
+#   verify-take: exit 0 on the login alone, 10 on another account beside or
+#   instead of it (first read), 13 after the third read with the login
+#   missing, with a next= on collaborator access; a lagging read is retried;
+#   no --parent. verify-release: exit 0 without the login, 13 after the third
+#   read with it; a failed read is exit 2 and never claim=free. A hand-back
+#   leaves the issue free for a second login's read and take.
 #
 # Usage: bash scripts/unit-claim_test.sh
 # Needs jq; no network.
@@ -171,6 +177,85 @@ echo "== a bare issue number =="
 read_claim '{"repo":"acme/widgets","assignees":["someone-else"]}' --issue 7 --login me
 eq "a bare number reads the current directory's repository" "10 acme/widgets#7" "$RC $(line issue)"
 eq "  ... through gh's placeholders, in the one call" 1 "$(grep -c -- '-F owner={owner} -F repo={repo}' "$GHD/calls.log")"
+
+echo "== verify-take =="
+export UNIT_CLAIM_RETRY_DELAY=0
+# verify <mode> <facts-json>... [-- args]: runs <mode> --issue acme/widgets#7
+# --login me against a read sequence; sets OUT, RC, READS, WRITES.
+verify() {
+    local mode="$1" facts=()
+    shift
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do facts+=("$1"); shift; done
+    [ "$#" -gt 0 ] && shift
+    gh_issue_claim_seq "$GHD" "${facts[@]}"
+    : > "$GHD/calls.log"
+    OUT=$(bash "$UC" "$mode" --issue acme/widgets#7 --login me "$@" 2>"$T/err")
+    RC=$?
+    READS=$(grep -c '^api graphql' "$GHD/calls.log")
+    WRITES=$(gh_issue_writes "$GHD")
+}
+verify verify-take '{"assignees":["me"]}'
+eq "the login alone: exit 0" 0 "$RC"
+eq "  ... claim=own verdict=take-confirmed, one read" "own take-confirmed 1" "$(line claim) $(line verdict) $READS"
+eq "  ... no next=, no write" "no|" "$(has next)|$WRITES"
+verify verify-take '{"assignees":["me","someone-else"]}'
+eq "another account beside the login: exit 10" 10 "$RC"
+eq "  ... verdict=take-crowded, holders=someone-else, a reason=" "take-crowded someone-else yes" \
+    "$(line verdict) $(line holders) $(has reason)"
+case "$(line next)" in *"--remove-assignee me"*@someone-else*) ok "  ... next= removes only the login and names the other account" ;;
+    *) bad "  ... crowded next=: [$(line next)]" ;; esac
+verify verify-take '{"assignees":["someone-else"]}'
+eq "another account alone, the login missing: exit 10, not 13" "10 take-crowded" "$RC $(line verdict)"
+case "$(line next)" in *@someone-else*) ok "  ... next= names that account" ;; *) bad "  ... next=: [$(line next)]" ;; esac
+eq "  ... decided on the first read" 1 "$READS"
+verify verify-take '{}'
+eq "the login missing after the third read: exit 13" "13 take-dropped 3" "$RC $(line verdict) $READS"
+case "$(line next)" in *collaborator*"Issues write permission"*) ok "  ... next= points at collaborator access or the token's Issues write" ;;
+    *) bad "  ... dropped next=: [$(line next)]" ;; esac
+verify verify-take '{}' '{}' '{"assignees":["me"]}'
+eq "a read lagging behind the write is retried, then confirms" "0 take-confirmed 3" "$RC $(line verdict) $READS"
+eq "  ... reads=3" 3 "$(line reads)"
+verify verify-take '{}' '{"assignees":["me","someone-else"]}'
+eq "another account on the second read: exit 10 there" "10 2" "$RC $READS"
+verify verify-take "{\"parent\":{\"assignees\":[\"me\"]}}"
+eq "an unassigned issue reads as login missing, whatever a roadmap issue holds" "13 take-dropped" "$RC $(line verdict)"
+bash "$UC" verify-take --issue acme/widgets#7 --login me --parent acme/roadmaps#1 >/dev/null 2>&1
+eq "verify-take accepts no --parent: exit 64" 64 $?
+gh_issue_claim_fail "$GHD" "connection refused"
+OUT=$(bash "$UC" verify-take --issue acme/widgets#7 --login me 2>/dev/null); RC=$?
+unreadable_case "verify-take, a failed read"
+
+echo "== verify-release =="
+verify verify-release '{}'
+eq "no login on the issue: exit 0, verdict=released" "0 released free" "$RC $(line verdict) $(line claim)"
+verify verify-release '{"assignees":["someone-else"]}'
+eq "another account only: released" "0 released" "$RC $(line verdict)"
+verify verify-release '{"assignees":["me"]}'
+eq "the login still listed after the third read: exit 13, release-pending" "13 release-pending 3" \
+    "$RC $(line verdict) $READS"
+case "$(line next)" in *"--remove-assignee me"*) ok "  ... next= names the removal" ;; *) bad "  ... next=: [$(line next)]" ;; esac
+verify verify-release '{"assignees":["me"]}' '{}'
+eq "a release the second read shows: exit 0" "0 released 2" "$RC $(line verdict) $READS"
+eq "  ... no write" "" "$WRITES"
+bash "$UC" verify-release --issue acme/widgets#7 --login me --parent acme/roadmaps#1 >/dev/null 2>&1
+eq "verify-release accepts no --parent: exit 64" 64 $?
+gh_issue_claim_fail "$GHD" "connection refused"
+OUT=$(bash "$UC" verify-release --issue acme/widgets#7 --login me 2>/dev/null); RC=$?
+unreadable_case "verify-release, a failed read"
+
+echo "== a hand-back leaves the issue free for a second run =="
+gh_issue_claim "$GHD" '{}'
+gh issue edit 7 --repo acme/widgets --add-assignee me
+bash "$UC" verify-take --issue acme/widgets#7 --login me >/dev/null 2>&1
+eq "the take confirms" 0 $?
+gh issue edit 7 --repo acme/widgets --remove-assignee me
+bash "$UC" verify-release --issue acme/widgets#7 --login me >/dev/null 2>&1
+eq "the hand-back confirms" 0 $?
+OUT=$(bash "$UC" read --issue acme/widgets#7 --login other 2>/dev/null); RC=$?
+eq "a second run's read prints claim=free" "0 free" "$RC $(line claim)"
+gh issue edit 7 --repo acme/widgets --add-assignee other
+bash "$UC" verify-take --issue acme/widgets#7 --login other >/dev/null 2>&1
+eq "  ... and its take confirms" 0 $?
 
 echo "== usage =="
 bash "$UC" read --login me >/dev/null 2>&1; eq "a missing --issue: exit 64" 64 $?

@@ -13,14 +13,28 @@
 #           as before fix_determination existed.
 #       `gh api graphql ...`
 #           the claim read (unit-claim.sh). It prints <dir>/claim.json, which
-#           gh_issue_claim writes; with none it prints a free, open, unassigned
-#           issue in acme/widgets, read by the login `me`. With
+#           gh_issue_claim writes; with none it prints an open issue in
+#           acme/widgets assigned to the login `me` alone, read by that login:
+#           an issue-backed walk takes it at take_issue with no write and goes
+#           on to setup, as a run on an issue already its own does. A suite
+#           that wants a free issue sets one (gh_issue_claim <dir> '{}'). With
 #           <dir>/claim.fail present (gh_issue_claim_fail) it prints that
 #           file's text on stderr and exits 1, as gh does on a failed call.
 #       `gh api user ...`
 #           prints <dir>/login, or `me`.
-#       `gh issue edit ...`
-#           succeeds and changes nothing; the log records it.
+#       `gh issue edit <n> ... --add-assignee <login>` / `--remove-assignee <login>`
+#           succeeds, the log records it, and the claim read's answer
+#           changes with it: the login joins or leaves the issue's assignees
+#           in <dir>/claim.json (written from the default first when absent),
+#           so a read-back after the write sees it. With <dir>/edit.drop
+#           present the write changes nothing, as GitHub does for an
+#           assignee without access; with <dir>/edit.crowd present, the
+#           account it names is assigned too, as a second taker racing the
+#           same issue. Any other `gh issue edit` changes nothing.
+#
+#       A read with <dir>/claim.seq.<k>.json present answers from those
+#       first, one per read in order (gh_issue_claim_seq); the last of them
+#       answers every read after it.
 #
 #       Every other gh call fails the way gh does in a repository with no
 #       GitHub remote, which is what the suites' fixtures already get from a
@@ -40,6 +54,10 @@
 #          parent: null or {repo, number, state, assignees: [login]},
 #          viewer, truncated: "assignees" | "closing" | "parent"}
 #       Every key is optional; `author: null` is a deleted account.
+#
+#   gh_issue_claim_seq <dir> <facts-json>...
+#       sets the answers of the next reads, one per read in order, in the
+#       short form gh_issue_claim takes: a read-back that lags behind a write.
 #
 #   gh_issue_claim_fail <dir> <stderr text>
 #       makes the claim read fail with that text, as a rate limit or a network
@@ -68,7 +86,29 @@ if [ "$1" = issue ] && [ "$2" = view ]; then
         fi
     done
 fi
+default_claim() {
+    echo '{"data":{"viewer":{"login":"me"},"repository":{"nameWithOwner":"acme/widgets","issue":{"state":"OPEN","updatedAt":"2026-12-01T00:00:00Z","assignees":{"pageInfo":{"hasNextPage":false},"nodes":[{"login":"me"}]},"closedByPullRequestsReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]}}}}}'
+}
 if [ "$1" = issue ] && [ "$2" = edit ]; then
+    add="" rm=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --add-assignee) add="$2"; shift ;;
+            --remove-assignee) rm="$2"; shift ;;
+        esac
+        shift
+    done
+    [ -n "$add$rm" ] || exit 0
+    [ -f "$d/edit.drop" ] && exit 0
+    [ -f "$d/claim.json" ] || default_claim > "$d/claim.json"
+    crowd=""
+    [ -n "$add" ] && [ -f "$d/edit.crowd" ] && crowd=$(cat "$d/edit.crowd")
+    jq -c --arg add "$add" --arg rm "$rm" --arg crowd "$crowd" '
+        .data.repository.issue.assignees.nodes |= (
+            map(select(.login != $rm))
+            + (if $add != "" and (map(.login) | index($add) | not) then [{login: $add}] else [] end)
+            + (if $crowd != "" and (map(.login) | index($crowd) | not) then [{login: $crowd}] else [] end))
+        ' "$d/claim.json" > "$d/claim.json.tmp" && mv "$d/claim.json.tmp" "$d/claim.json"
     exit 0
 fi
 if [ "$1" = api ] && [ "$2" = graphql ]; then
@@ -76,10 +116,17 @@ if [ "$1" = api ] && [ "$2" = graphql ]; then
         cat "$d/claim.fail" >&2
         exit 1
     fi
-    if [ -f "$d/claim.json" ]; then
+    n=$(cat "$d/claim.reads" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$d/claim.reads"
+    if [ -f "$d/claim.seq.1.json" ]; then
+        k=$n
+        while [ "$k" -gt 1 ] && [ ! -f "$d/claim.seq.$k.json" ]; do k=$((k - 1)); done
+        cat "$d/claim.seq.$k.json"
+    elif [ -f "$d/claim.json" ]; then
         cat "$d/claim.json"
     else
-        echo '{"data":{"viewer":{"login":"me"},"repository":{"nameWithOwner":"acme/widgets","issue":{"state":"OPEN","updatedAt":"2026-12-01T00:00:00Z","assignees":{"pageInfo":{"hasNextPage":false},"nodes":[]},"closedByPullRequestsReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]}}}}}'
+        default_claim
     fi
     exit 0
 fi
@@ -96,8 +143,23 @@ EOF
 }
 
 gh_issue_claim() {
-    rm -f "$1/claim.fail"
-    printf '%s' "$2" | jq -c '
+    rm -f "$1/claim.fail" "$1"/claim.seq.*.json "$1/claim.reads"
+    gh_issue_claim_json "$2" > "$1/claim.json"
+}
+
+gh_issue_claim_seq() {
+    local d="$1" k=0 f
+    shift
+    rm -f "$d/claim.fail" "$d"/claim.seq.*.json "$d/claim.reads"
+    for f in "$@"; do
+        k=$((k + 1))
+        gh_issue_claim_json "$f" > "$d/claim.seq.$k.json" || return 1
+    done
+}
+
+# gh_issue_claim_json <facts-json>: the GraphQL answer for those facts.
+gh_issue_claim_json() {
+    printf '%s' "$1" | jq -c '
         def conn($nodes; $trunc): {pageInfo: {hasNextPage: $trunc}, nodes: $nodes};
         . as $f
         | {data: ({
@@ -123,7 +185,7 @@ gh_issue_claim() {
               nameWithOwner: ($f.parent.repo // "acme/roadmaps"),
               issue: {state: ($f.parent.state // "OPEN"),
                       assignees: conn(($f.parent.assignees // []) | map({login: .}); $f.truncated == "parent")}}} end))
-        }' > "$1/claim.json"
+        }'
 }
 
 gh_issue_claim_fail() {

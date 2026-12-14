@@ -76,7 +76,7 @@ misbehavior-structure | pr | * | - | bash scripts/misbehavior-structure_test.sh
 # No workflow ran it before this entry, so the record has no row for it; the
 # paths are what the two suites load, and /coordinate's state-common.sh, which
 # sources the library for its login pattern and scrubber.
-unit-claim | pr,push | scripts/unit-claim.sh,scripts/unit-claim_test.sh,scripts/lib/claim-state.sh,scripts/lib/claim-state_test.sh,scripts/lib/gh-issue-testlib.sh,skills/coordinate/scripts/state-common.sh | - | bash scripts/lib/claim-state_test.sh && bash scripts/unit-claim_test.sh
+unit-claim | pr,push | scripts/unit-claim.sh,scripts/unit-claim_test.sh,scripts/lib/claim-state.sh,scripts/lib/claim-state_test.sh,scripts/lib/gh-issue-testlib.sh,skills/coordinate/scripts/state-common.sh,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/take-release_engine_test.sh,skills/work-on/koto-templates/work-on.md | - | bash scripts/lib/claim-state_test.sh && bash scripts/unit-claim_test.sh && bash skills/work-on/scripts/take-release_engine_test.sh
 
 # -- the template checks ------------------------------------------------------
 interpolation | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-template-interpolation_test.sh && bash scripts/check-template-interpolation.sh

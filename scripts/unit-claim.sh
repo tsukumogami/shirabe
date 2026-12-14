@@ -2,8 +2,22 @@
 # unit-claim.sh -- read one issue's claim against the session's login.
 # Read-only: it never assigns, comments or labels.
 #
-#   unit-claim.sh read --issue <owner/repo#n | n> [--parent <owner/repo#n>]
-#                      [--login L] [--allow-repos R1,R2]
+#   unit-claim.sh read           --issue <owner/repo#n | n> [--parent <owner/repo#n>]
+#                                [--login L] [--allow-repos R1,R2]
+#   unit-claim.sh verify-take    --issue <owner/repo#n | n> [--login L] [--allow-repos R1,R2]
+#   unit-claim.sh verify-release --issue <owner/repo#n | n> [--login L] [--allow-repos R1,R2]
+#
+# The verify modes read an issue back after its caller ran the one write it
+# owns, `gh issue edit <n> --repo <owner/repo> --add-assignee <login>` or
+# `--remove-assignee <login>`, and say whether GitHub shows it. They ask only
+# whether the login is in the issue's own assignee list, so they take no
+# --parent: a dropped milestone write reads as login missing even under a
+# roadmap the login holds. They absorb GitHub's read-after-write lag: up to
+# three reads, UNIT_CLAIM_RETRY_DELAY seconds apart (2 by default; a test
+# hook), deciding only on a read that shows the write or on the third read.
+# verify-take reports another account on the first read that shows one. Their
+# lines are issue= login= claim= holders= reads= verdict=, and reason= and
+# next= on anything but a confirmed write.
 #
 # One `gh api graphql` call reads the issue's state, assignees, closing pull
 # requests (with their authors' association) and the open pull requests that
@@ -35,16 +49,23 @@
 # done.
 #
 # Exit codes:
-#   0   free or own
-#   10  held
-#   11  contested
-#   12  done
+#   0   read: free or own; verify-take: the login is assigned and no other
+#       account is (verdict=take-confirmed); verify-release: the login is not
+#       assigned (verdict=released)
+#   10  read: held; verify-take: another account is assigned, beside the login
+#       or instead of it (verdict=take-crowded)
+#   11  contested (read)
+#   12  done (read)
+#   13  verify-take: the login is still missing on the third read
+#       (verdict=take-dropped); verify-release: the login is still assigned on
+#       the third read (verdict=release-pending)
 #   2   the read failed: network, rate limit, permission, an unreadable login,
 #       a truncated assignee or pull-request list, an issue or parent outside
 #       --allow-repos, or an issue GitHub doesn't return
 #   64  usage
 #
-# Test hook: UNIT_CLAIM_NOW (epoch seconds) stands in for the clock.
+# Test hooks: UNIT_CLAIM_NOW (epoch seconds) stands in for the clock, and
+# UNIT_CLAIM_RETRY_DELAY (seconds) for the verify modes' pause between reads.
 #
 # Requires: bash 3.2+, gh, jq.
 
@@ -62,6 +83,7 @@ RE_PR_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$'
 usage() {
     echo "$PROG: $*" >&2
     echo "usage: unit-claim.sh read --issue <owner/repo#n | n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]" >&2
+    echo "       unit-claim.sh verify-take|verify-release --issue <owner/repo#n | n> [--login L] [--allow-repos R1,R2]" >&2
     exit 64
 }
 
@@ -69,7 +91,7 @@ usage() {
 MODE="$1"
 shift
 case "$MODE" in
-    read) ;;
+    read|verify-take|verify-release) ;;
     *) usage "unknown mode: $MODE" ;;
 esac
 
@@ -103,13 +125,14 @@ fi
 PREPO=""
 PNUM=""
 if [ -n "$PARENT" ]; then
+    [ "$MODE" = read ] || usage "$MODE takes no --parent: it reads only the issue's own assignees"
     [[ "$PARENT" =~ $RE_REF ]] || usage "--parent must be owner/repo#n"
     PREPO="${BASH_REMATCH[1]}"; PNUM="${BASH_REMATCH[2]}"
 fi
 
 # The issue as printed: owner/repo#n once the repository is known.
 issue_ref() { if [ -n "$REPO" ]; then printf '%s#%s' "$REPO" "$NUM"; else printf '#%s' "$NUM"; fi; }
-COMMAND="unit-claim.sh read --issue $ISSUE${PARENT:+ --parent $PARENT}"
+COMMAND="unit-claim.sh $MODE --issue $ISSUE${PARENT:+ --parent $PARENT}"
 
 # unreadable <reason> <next>: the one failure exit. The login line appears only
 # for a login that matched the pattern.
@@ -181,66 +204,118 @@ else
 fi
 [ -z "$PARENT" ] || set -- "$@" -f powner="${PREPO%%/*}" -f prepo="${PREPO#*/}" -F pnumber="$PNUM"
 
-if ! gh "$@" > "$T/out.json" 2> "$T/err"; then
-    ERR=$(lib_scrub < "$T/err" | tr '\n' ' ')
-    case "$ERR" in
-        *[Rr]ate\ limit*|*RATE_LIMITED*)
-            unreadable "GitHub's rate limit refused the read: $ERR" \
-                "re-run after the rate limit resets (gh api rate_limit shows when): $COMMAND" ;;
-        *"Bad credentials"*|*"HTTP 401"*|*"HTTP 403"*|*"Resource not accessible"*|*"gh auth login"*)
-            unreadable "GitHub refused the read: $ERR" "run gh auth status and grant repo scope, then re-run" ;;
-        *"Could not resolve to"*)
-            unreadable "GitHub has no readable $(issue_ref): $ERR" "check the issue reference and that the token can read it, then re-run" ;;
-        *)
-            unreadable "the read failed: $ERR" "re-run once GitHub is reachable: $COMMAND" ;;
-    esac
-fi
-
-jq -e '.data.repository.issue != null' "$T/out.json" > /dev/null 2>&1 \
-    || unreadable "GitHub returned no issue for $(issue_ref)" "check the issue reference and that the token can read it, then re-run"
-
-GOT_REPO=$(jq -r '.data.repository.nameWithOwner // ""' "$T/out.json")
-[[ "$GOT_REPO" =~ $RE_REPO_C ]] || unreadable "GitHub returned no readable repository name" "re-run: $COMMAND"
-REPO="$GOT_REPO"
-allowed "$REPO" || unreadable "$(issue_ref) is outside the allowed repositories" "$(outside_next "$(issue_ref)")"
-
-if [ "$HAVE_LOGIN" -eq 0 ]; then
-    LOGIN=$(jq -r '.data.viewer.login // ""' "$T/out.json")
-    if ! [[ "$LOGIN" =~ $RE_LOGIN ]]; then
-        LOGIN=""
-        unreadable "the token's login could not be read or does not match the login pattern" "$LOGIN_NEXT"
+# fetch: one read, through the gh call above, into $T/out.json and the
+# classifier's facts in $T/facts.json; any failure exits through unreadable.
+GH_ARGS=("$@")
+fetch() {
+    set -- "${GH_ARGS[@]}"
+    if ! gh "$@" > "$T/out.json" 2> "$T/err"; then
+        ERR=$(lib_scrub < "$T/err" | tr '\n' ' ')
+        case "$ERR" in
+            *[Rr]ate\ limit*|*RATE_LIMITED*)
+                unreadable "GitHub's rate limit refused the read: $ERR" \
+                    "re-run after the rate limit resets (gh api rate_limit shows when): $COMMAND" ;;
+            *"Bad credentials"*|*"HTTP 401"*|*"HTTP 403"*|*"Resource not accessible"*|*"gh auth login"*)
+                unreadable "GitHub refused the read: $ERR" "run gh auth status and grant repo scope, then re-run" ;;
+            *"Could not resolve to"*)
+                unreadable "GitHub has no readable $(issue_ref): $ERR" "check the issue reference and that the token can read it, then re-run" ;;
+            *)
+                unreadable "the read failed: $ERR" "re-run once GitHub is reachable: $COMMAND" ;;
+        esac
     fi
+
+    jq -e '.data.repository.issue != null' "$T/out.json" > /dev/null 2>&1 \
+        || unreadable "GitHub returned no issue for $(issue_ref)" "check the issue reference and that the token can read it, then re-run"
+
+    GOT_REPO=$(jq -r '.data.repository.nameWithOwner // ""' "$T/out.json")
+    [[ "$GOT_REPO" =~ $RE_REPO_C ]] || unreadable "GitHub returned no readable repository name" "re-run: $COMMAND"
+    REPO="$GOT_REPO"
+    allowed "$REPO" || unreadable "$(issue_ref) is outside the allowed repositories" "$(outside_next "$(issue_ref)")"
+
+    if [ "$HAVE_LOGIN" -eq 0 ]; then
+        LOGIN=$(jq -r '.data.viewer.login // ""' "$T/out.json")
+        if ! [[ "$LOGIN" =~ $RE_LOGIN ]]; then
+            LOGIN=""
+            unreadable "the token's login could not be read or does not match the login pattern" "$LOGIN_NEXT"
+        fi
+    fi
+
+    TRUNC=$(jq -r '[
+        (if .data.repository.issue.assignees.pageInfo.hasNextPage then "assignees" else empty end),
+        (if .data.repository.issue.closedByPullRequestsReferences.pageInfo.hasNextPage then "closing pull requests" else empty end),
+        (if (.data.parent.issue.assignees.pageInfo.hasNextPage // false) then "parent assignees" else empty end)
+      ] | join(", ")' "$T/out.json")
+    [ -z "$TRUNC" ] || unreadable "the $TRUNC list is longer than one read returns" \
+        "$(issue_ref) has more assignees or pull requests than one read returns; resolve it on GitHub, then re-run"
+
+    if [ -n "$PARENT" ]; then
+        jq -e '.data.parent.issue != null' "$T/out.json" > /dev/null 2>&1 \
+            || unreadable "GitHub returned no issue for the parent $PARENT" "check the roadmap's issue reference, then re-run"
+    fi
+
+    # The facts the classifier reads, in its input shape.
+    jq -c '.data as $d | $d.repository.issue as $i | {
+        state: $i.state, updatedAt: $i.updatedAt,
+        assignees: [$i.assignees.nodes[].login],
+        closing: [$i.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
+                  association: .authorAssociation, author: (.author.login // null)}],
+        referencing: [($i.timelineItems.nodes // [])[] | .source? // empty | select(.state? == "OPEN") | {updatedAt}],
+        parent: (if $d.parent == null then null
+                 else {state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end)
+      }' "$T/out.json" > "$T/facts.json" 2> "$T/err" \
+        || unreadable "GitHub's answer could not be read: $(lib_scrub < "$T/err" | tr '\n' ' ')" "re-run: $COMMAND"
+
+    # Every login GitHub returned is held to the pattern before any output line.
+    BAD=$(jq -r --arg re "$RE_LOGIN" '[.assignees[], (.closing[] | .author // empty), ((.parent // {}).assignees // [])[]]
+        | map(select(test($re) | not)) | length' "$T/facts.json")
+    [ "$BAD" = 0 ] || unreadable "GitHub returned a login that does not match the login pattern" "re-run: $COMMAND"
+}
+fetch
+
+if [ "$MODE" != read ]; then
+    # verify-take and verify-release: the login against the issue's own
+    # assignee list, read up to three times.
+    DELAY="${UNIT_CLAIM_RETRY_DELAY:-2}"
+    READS=1
+    while :; do
+        OWN=$(jq -r --arg login "$LOGIN" "$CS_JQ_DEFS .assignees | own_of(\$login)" "$T/facts.json") \
+            || unreadable "the assignee list could not be read" "re-run: $COMMAND"
+        HOLDERS=$(jq -r --arg login "$LOGIN" "$CS_JQ_DEFS .assignees | cs_others(\$login) | join(\",\")" "$T/facts.json")
+        case "$MODE:$OWN" in
+            verify-take:own) VERDICT=take-confirmed; RC=0 ;;
+            verify-take:contested|verify-take:held) VERDICT=take-crowded; RC=10 ;;
+            verify-take:none) VERDICT=take-dropped; RC=13 ;;
+            verify-release:none|verify-release:held) VERDICT=released; RC=0 ;;
+            verify-release:own|verify-release:contested) VERDICT=release-pending; RC=13 ;;
+            *) unreadable "the assignee list could not be classified" "re-run: $COMMAND" ;;
+        esac
+        # Exit 13 waits for the third read; everything else decides now.
+        [ "$RC" -eq 13 ] && [ "$READS" -lt 3 ] || break
+        sleep "$DELAY"
+        READS=$((READS + 1))
+        fetch
+    done
+    case "$OWN" in none) CLAIM=free ;; *) CLAIM="$OWN" ;; esac
+    REF=$(issue_ref)
+    ats() { printf '%s' "$1" | sed 's/^/@/; s/,/, @/g'; }
+    REASON=""
+    NEXT=""
+    case "$VERDICT" in
+        take-crowded)
+            REASON="$REF is assigned to $(ats "$HOLDERS") as well as or instead of @$LOGIN"
+            NEXT="remove only @$LOGIN from $REF (gh issue edit ${REF##*#} --repo ${REF%#*} --remove-assignee $LOGIN), leave $(ats "$HOLDERS") assigned, and pick other work or ask $(ats "$HOLDERS") about $REF" ;;
+        take-dropped)
+            REASON="$REF does not list @$LOGIN after $READS reads: GitHub dropped the assignment"
+            NEXT="make @$LOGIN a collaborator with write access on ${REF%#*}, or grant the token Issues write permission on it, then re-run" ;;
+        release-pending)
+            REASON="$REF still lists @$LOGIN after $READS reads"
+            NEXT="run gh issue edit ${REF##*#} --repo ${REF%#*} --remove-assignee $LOGIN, then re-run: $COMMAND" ;;
+    esac
+    printf 'issue=%s\nlogin=%s\nclaim=%s\nholders=%s\nreads=%s\nverdict=%s\n' \
+        "$REF" "$LOGIN" "$CLAIM" "$HOLDERS" "$READS" "$VERDICT"
+    [ -z "$REASON" ] || printf 'reason=%s\nnext=%s\n' "$REASON" "$NEXT"
+    exit "$RC"
 fi
-
-TRUNC=$(jq -r '[
-    (if .data.repository.issue.assignees.pageInfo.hasNextPage then "assignees" else empty end),
-    (if .data.repository.issue.closedByPullRequestsReferences.pageInfo.hasNextPage then "closing pull requests" else empty end),
-    (if (.data.parent.issue.assignees.pageInfo.hasNextPage // false) then "parent assignees" else empty end)
-  ] | join(", ")' "$T/out.json")
-[ -z "$TRUNC" ] || unreadable "the $TRUNC list is longer than one read returns" \
-    "$(issue_ref) has more assignees or pull requests than one read returns; resolve it on GitHub, then re-run"
-
-if [ -n "$PARENT" ]; then
-    jq -e '.data.parent.issue != null' "$T/out.json" > /dev/null 2>&1 \
-        || unreadable "GitHub returned no issue for the parent $PARENT" "check the roadmap's issue reference, then re-run"
-fi
-
-# The facts the classifier reads, in its input shape.
-jq -c '.data as $d | $d.repository.issue as $i | {
-    state: $i.state, updatedAt: $i.updatedAt,
-    assignees: [$i.assignees.nodes[].login],
-    closing: [$i.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
-              association: .authorAssociation, author: (.author.login // null)}],
-    referencing: [($i.timelineItems.nodes // [])[] | .source? // empty | select(.state? == "OPEN") | {updatedAt}],
-    parent: (if $d.parent == null then null
-             else {state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end)
-  }' "$T/out.json" > "$T/facts.json" 2> "$T/err" \
-    || unreadable "GitHub's answer could not be read: $(lib_scrub < "$T/err" | tr '\n' ' ')" "re-run: $COMMAND"
-
-# Every login GitHub returned is held to the pattern before any output line.
-BAD=$(jq -r --arg re "$RE_LOGIN" '[.assignees[], (.closing[] | .author // empty), ((.parent // {}).assignees // [])[]]
-    | map(select(test($re) | not)) | length' "$T/facts.json")
-[ "$BAD" = 0 ] || unreadable "GitHub returned a login that does not match the login pattern" "re-run: $COMMAND"
 
 NOW="${UNIT_CLAIM_NOW:-$(date +%s)}"
 cs_classify "$LOGIN" "$NOW" < "$T/facts.json" > "$T/claim.json" 2> "$T/err" \
