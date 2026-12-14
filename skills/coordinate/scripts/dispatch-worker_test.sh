@@ -25,6 +25,9 @@
 # exit code kept and stderr saying what was left; a stranded unit dispatched
 # under a new topic whose brief names the old branch and pushed head, the
 # stranded row retired after, and the stranded topic itself refused;
+# a roadmap unit pick lists with an explicit null issue refused, exit 1, with
+# nothing written, naming roadmap-issues.sh ensure, and a paired unit's issue
+# reaching its brief;
 # --releg-imported re-attaching an imported worker, finishing after a crash at
 # each step with one binding, and refusing each case the design names with
 # nothing left half-done; and every exit code of holding-recorded.sh. Each
@@ -91,7 +94,7 @@
 # workspace and the helpers a later section uses are set up outside every
 # section, so any one route's sections run on their own.
 #
-# Usage: [HANDOFF_ROUTE=deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-worker_test.sh
+# Usage: [HANDOFF_ROUTE=deliver|execute|scope|work-on] [DW_SECTION=<title>] bash skills/coordinate/scripts/dispatch-worker_test.sh
 # Exit codes: 0 all pass; 1 a failure, or a HANDOFF_ROUTE this suite has no
 # sections for. Needs jq. bash 3.2.
 set -uo pipefail
@@ -104,8 +107,10 @@ case "$ROUTE" in
 esac
 # section <routes> <title>: print the section's header and succeed when it
 # runs under HANDOFF_ROUTE, or fail so the caller skips it. An empty <routes>
-# runs only with HANDOFF_ROUTE unset.
+# runs only with HANDOFF_ROUTE unset. DW_SECTION=<title> runs only the
+# section of that title (scripts/cases/coordinate-unpaired.sh sets it).
 section() {
+    if [ -n "${DW_SECTION:-}" ] && [ "$2" != "$DW_SECTION" ]; then return 1; fi
     if [ -n "$ROUTE" ]; then
         case " $1 " in *" $ROUTE "*) ;; *) return 1 ;; esac
     fi
@@ -445,6 +450,12 @@ if [ "${1-}" = run-facts ]; then
         exit "$CL_FACTS_RC"
     fi
     printf '{"scope":"%s","name":"%s","repo":"%s"}\n' "${CL_SCOPE:-roadmap}" "${CL_NAME:-plugin-system}" "${CL_REPO:-acme/widgets}"
+    exit 0
+fi
+# The run's variables, when a case sets CL_VARS_ROADMAP (the unpaired
+# refusal names the roadmap from them); otherwise the copied script answers.
+if [ "${1-}" = vars ] && [ -n "${CL_VARS_ROADMAP:-}" ]; then
+    printf '{"SCOPE":"roadmap","ROADMAP":"%s","HOST_REPO":"acme/widgets"}\n' "$CL_VARS_ROADMAP"
     exit 0
 fi
 exec bash "$COORD_LOG_COPY" "$@"
@@ -1092,6 +1103,37 @@ ERR=$(run 2>&1 >/dev/null); RC=$?
 eq  "verdict owed: on v4, a dispatch of Milestone 1 itself exits 10" 10 "$RC"
 has "verdict owed: ... naming the owed verdict" "$ERR" "a verdict is owed on this milestone"
 nothing_written "verdict owed, v4 unit"
+fi
+
+if section "deliver" "a unit that records no issue"; then
+# A roadmap unit whose pick entry carries an explicit "issue": null (pick
+# lists it as unpaired) is refused, exit 1, with nothing written, naming the
+# ensure command that pairs it. Only key presence refuses: a unit with no
+# issue key, or one pick didn't list, goes on as before. A paired unit's
+# issue reaches the brief.
+PICK_PAIRED=$(printf '%s' "$PICK_ROADMAP" | jq -c '.units[0].issue = "acme/widgets#11" | .units[1].issue = null | .unpaired = ["Feature 2"]')
+reset "$INPUT_DELIVER"
+printf '%s' "$PICK_PAIRED" >"$ST/ctx/coord/pick.json"
+ERR=$(CL_VARS_ROADMAP=docs/roadmaps/ROADMAP-plugin-system.md run 2>&1 >/dev/null); RC=$?
+eq  "unpaired: a new dispatch of a unit with no issue exits 1" 1 "$RC"
+has "unpaired: naming the unit and the ensure command" "$ERR" "unit Feature 2 has no issue; run roadmap-issues.sh ensure docs/roadmaps/ROADMAP-plugin-system.md"
+nothing_written "unpaired, unit"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 2"')"
+printf '%s' "$PICK_PAIRED" >"$ST/ctx/coord/pick.json"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "unpaired: the bare tag is refused the same way" 1 "$RC"
+has "unpaired: ... and with the run's variables unreadable, the roadmap is a placeholder" "$ERR" "unit Feature 2 has no issue; run roadmap-issues.sh ensure <roadmap>"
+nothing_written "unpaired, bare tag"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 1: the manifest"')"
+printf '%s' "$PICK_PAIRED" >"$ST/ctx/coord/pick.json"
+run >/dev/null 2>&1; eq "unpaired: a paired unit is dispatched" 0 "$?"
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+has "unpaired: ... and its brief names the issue's work command" "$B" '`/work-on acme/widgets#11`'
+has "unpaired: ... and the Closes line its pull request carries" "$B" '`Closes acme/widgets#11`'
+eq  "unpaired: ... and its holding stays tag-keyed" "Feature 1: the manifest" "$(row unit)"
+reset "$INPUT_DELIVER"
+run >/dev/null 2>&1; eq "unpaired: a unit with no issue key (the facts before issues) is dispatched" 0 "$?"
+lacks "unpaired: ... and its brief names no issue" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "This unit's issue is"
 fi
 
 if section "deliver" "the brief's reporting address"; then

@@ -106,11 +106,10 @@ The case that forced the rule is `shirabe roadmap populate`. Its
 the flag names and their presence in `--help` stayed exactly as they were. A
 probe compares surfaces, and that surface did not move, so no probe at any depth
 sees the flip. Every call site in the skills now names its mode: the automatic
-population in `/roadmap` Phase 4 and on the activate path passes `--no-issues`,
-and the post-approval issue-filing action passes `--issues`. The prose that
-documents the flagless form — the `## Roadmap Issues:` header's resolution
-stack — says so in the same breath, so a reader can't mistake documentation of
-the default for a call site that depends on it.
+population in `/roadmap` Phase 4 and on the activate path passes `--no-issues`.
+Populate has since stopped filing issues altogether, and `--issues` is refused
+with exit 2; the roadmap's issues come from `roadmap-issues.sh ensure`, which
+is where `/roadmap`'s `gh` record (`mode:issues`) now applies.
 
 Peer subcommands with the same shape, from a sweep of the clap definitions in
 `crates/shirabe/src/`:

@@ -50,6 +50,9 @@
 # invocation; unseen_answers renders its section on a coordinate brief only;
 # a bad identity, answer or key is refused, and their identities are the
 # only UUID-shaped values a brief takes.
+# An issue (owner/repo#n) renders one Goal line naming it, its /work-on
+# command and the Closes line its pull request carries; absent, the brief is
+# golden; any other shape is refused.
 # Every worker brief carries the fixed Context and handover section word for
 # word, after Workspace rules (or Reporting) and before Keep-alive, with no
 # session id, whatever its standing rules say; a coordinate brief, a lane's or
@@ -1051,6 +1054,25 @@ refused "unseen: an answer outside its grammar" "$(variant unseen-ans "$COORD"' 
     'unseen_answers[0].answer: <session>:<answer id>'
 refused "unseen: a UUID in an answer's text is refused" "$(variant unseen-uuid "$COORD"' | .role = "manager" | .unseen_answers = [{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "'"$QID"'"}]')" \
     'input: a value carries a UUID-shaped token'
+
+# --- the unit's issue ---------------------------------------------------------------
+#
+# A paired roadmap unit's issue (dispatch-worker.sh writes it in from pick's
+# facts) gives the Goal one line after the invocation: the issue's work
+# command is /work-on <issue>, and the pull request that carries the unit's
+# work says Closes <issue>. Absent, the brief is the golden one; any other
+# shape is refused.
+IS=$(bash "$S" --input "$(variant issue '.issue = "acme/widgets#42"')" --stdout)
+has "issue: the Goal names the issue" "$IS" "This unit's issue is acme/widgets#42."
+has "issue: the worker runs /work-on on it" "$IS" '`/work-on acme/widgets#42`'
+has "issue: its pull request carries Closes" "$IS" '`Closes acme/widgets#42`'
+eq  "issue: the line follows the invocation" 'Run `/shirabe:deliver plugin-api --auto --no-merge` in acme/widgets.' \
+    "$(printf '%s\n' "$IS" | awk '/^This unit.s issue is / { print p2; exit } { p2 = p1; p1 = $0 }')"
+eq  "issue: nothing else changes" "$(cat "$GOLD/base.txt")" "$(printf '%s\n' "$IS" | awk '/^This unit.s issue is / { skip = 2 } skip > 0 { skip--; next } { print }')"
+golden "issue: absent, the base brief is unchanged" "$GOLD/base.txt" --input "$BASE"
+for v in '"acme/widgets"' '"#42"' '"acme/widgets#4x"' '"acme/widgets#42 extra"' '42' 'null'; do
+    refused "issue: $v is refused" "$(variant issue-bad ".issue = $v")" "issue: must be owner/repo#n"
+done
 
 (cd "$T/nowhere" && bash "$S" --input "$BASE" >/dev/null 2>&1); eq "no workspace root is exit 2" 2 "$?"
 bash "$S" --input "$BASE" --workspace-root "$T/nowhere" >/dev/null 2>&1; eq "a root without workspace.toml is exit 2" 2 "$?"

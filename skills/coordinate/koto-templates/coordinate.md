@@ -3116,13 +3116,13 @@ and drive every worker to landed work.
   no worker, with its holding or without, until its verdict's roadmap edit
   is confirmed. No brief renders for it, and `dispatch_check` and
   `dispatch-worker.sh` refuse it.
+- **Never an unpaired unit.** One named in `unpaired` gets no worker.
 - **List the verdicts to give.** Each pass, name every unit whose
   `verdict_owed` is true in what you report as a verdict to give, with
   whether its verdict's roadmap edit is pending (`landed` set) or not yet
   opened. One not yet opened was deferred: when you can give it, tick
   `landed` for it from `wait`, which reaches the verdict step again without
-  writing a second row. A deferred verdict comes back this way at every
-  pick until it is given.
+  writing a second row; it comes back at every pick until given.
 - **A milestone sent back.** A unit whose `rework` is set had a
   changes-needed verdict confirmed: it reads In progress and is offered like
   any other once no holding covers it. Its brief quotes the `rework` text
@@ -3136,8 +3136,7 @@ and drive every worker to landed work.
   it allowed is done. A pause in `pauses` whose `state` is `met` holds nothing
   any more; end its row, `state-stored-set.sh --session {{SESSION_NAME}} --end
   <id> --by "its condition, <until>"`, and send the resume (see `wait`). A
-  `time` pause needs no timer: any pick after its minute, in this session or
-  a replacement's, reads it met. While a pause holds, verification, record
+  `time` pause needs no timer: any pick after its minute reads it met. While a pause holds, verification, record
   writes, message intake, decisions, escalations and the teardown of merged
   workers go on.
 - **Fill every free slot.** Dispatch until active workers equal the cap
@@ -3363,7 +3362,9 @@ and the refusal names the entry point to use instead. Every exit-1 refusal
 says what to change, so follow its text: for a target the entry point can't
 take, rewrite the input for the entry point it names (when it names none, the
 unit goes back to pick); for a missing or malformed `targets`, fix that list.
-Then run the script again. An exit 2 means the check couldn't run (a
+Then run the script again. On a missing issue (`unit <tag> has no issue`), run
+the `roadmap-issues.sh ensure` command it names, land its pointer pull request,
+then go back to pick. An exit 2 means the check couldn't run (a
 visibility read failed, or the table is malformed) and nothing was opened: it
 is not a cue to change entry points; run the script again once, and if it
 fails the same way, surface it. Neither is a `dispatched: failed`. No entry
@@ -3458,6 +3459,12 @@ What that is depends on the state you came from: `koto context get <session>
 coord/record_confirm.json` names it (`expectation`) and why it isn't met yet
 (`reason`). Usually the rewrite hasn't reached GitHub: write it and tick again.
 A `koto next --to` anywhere in this run sends it to the human.
+
+On a milestone roadmap, the `roadmap-status.sh --confirm` that clears a
+verdict's or a reopen's row also moves the milestone's recorded issue and
+prints its line (`unchanged`, `closed`, `reopened`). An
+`issue-sync-failed <tag> <reason> -- <command>` line doesn't block this step:
+the row is gone, so run the printed command later to move the issue.
 
 ## wait
 
@@ -5457,7 +5464,13 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    not-held clauses and the Changes needed line), so pick offers the
    milestone again and its next brief quotes the changes; keep the Changes
    needed line one paragraph with no URL or link, which the script holds it
-   to.
+   to. When the milestone has a recorded issue, the same run moves it and
+   prints one line for it: `unchanged <issue>` or `closed <issue>
+   completed|not-planned` for a closing status, `reopened <issue>` for
+   changes needed. An `issue-sync-failed <tag> <reason> -- <command>` line
+   means the confirmation still landed but the issue didn't move: run the
+   printed command once GitHub answers, since a second `--confirm` finds no
+   row (`references/landing-milestone-roadmap.md`).
 
 Submit `deferred` instead when a clause can't be checked yet (it needs a
 release, or a person's walkthrough), or when the script refuses because
@@ -5558,7 +5571,8 @@ before the milestone goes back to work. The steps, with `S` for `"{{PLUGIN_ROOT}
    `roadmap-status.sh --confirm "<tag>"`, which writes a rework row from the
    entry (`Evidence clause <n> failed: <what was seen>`): pick offers the
    milestone again like any other once nothing blocks it, and its next brief
-   quotes the failure. A pending edit whose pull request closed unmerged is
+   quotes the failure. A recorded issue reopens in the same run
+   (`reopened <issue>`); on `issue-sync-failed`, run the command it prints. A pending edit whose pull request closed unmerged is
    dropped with `roadmap-status.sh --drop "<tag>" --reason "<why>"`; to open
    it again, record the same failure as a new entry and run `--reopen` with
    that entry.

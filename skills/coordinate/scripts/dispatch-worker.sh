@@ -106,7 +106,20 @@
 #                      one (docs/designs/current/DESIGN-coordinate-paused-state.md,
 #                      Decision 1); so does a unit pick marked
 #                      verdict_owed, a milestone whose verdict is owed
-#                      (docs/designs/DESIGN-milestone-verdicts.md)
+#                      (docs/designs/DESIGN-milestone-verdicts.md). A unit
+#                      whose pick entry carries an explicit `"issue": null`
+#                      (a roadmap unit that records no issue, which pick
+#                      lists as unpaired) exits 1 before anything is
+#                      written, printing `unit <TAG> has no issue; run
+#                      roadmap-issues.sh ensure <roadmap>`, the roadmap the
+#                      run's ROADMAP variable names (coord-log.sh vars);
+#                      a unit with no `issue` key (a discipline or
+#                      assigned unit) or one pick didn't list passes. A
+#                      paired unit's `issue` is written into the brief
+#                      input, over any value it gave, so the brief names
+#                      the issue its pull request closes
+#                      (docs/designs/DESIGN-roadmap-milestone-issues.md,
+#                      Decision 3)
 #
 # The run, in order, under a per-topic lock:
 #
@@ -447,7 +460,8 @@
 #      or whose run's facts can't be read, a --successor input whose coordinator's text names
 #      manager or director (names the field), a send_execution brief input that isn't the
 #      execution's, a /shirabe:deliver or /shirabe:scope brief for a unit
-#      whose scoping landed (pick's follow_up), or a new dispatch whose
+#      whose scoping landed (pick's follow_up), a new dispatch of a roadmap
+#      unit that records no issue (pick's `"issue": null`), or a new dispatch whose
 #      `continues` names no stranded holding of its unit; nothing written
 #   2  usage, mismatched topic, no workspace root, a failed read or write,
 #      or, on the worker path, coord-log.sh run-facts that can't be read
@@ -2290,8 +2304,30 @@ if [ "$STATUS" != dispatching ]; then
         (.host // "") as $h
         | [.units[]? | .unit as $x | select($x == $u or ($u | startswith($x + ": ")) or ($h != "" and ($h + $x) == $u))][0] as $m
         | {paused: (if $m == null then (.paused_all // null) else ($m.paused // null) end),
-           awaiting: ($m.awaiting // null), follow_up: ($m.follow_up // null), verdict_owed: ($m.verdict_owed // false)}' "$UNITS_FILE" >"$WORK/unit-facts.json" \
+           awaiting: ($m.awaiting // null), follow_up: ($m.follow_up // null), verdict_owed: ($m.verdict_owed // false),
+           unit: ($m.unit // null), issue: ($m.issue // null),
+           unpaired: ($m != null and ($m | has("issue")) and $m.issue == null)}' "$UNITS_FILE" >"$WORK/unit-facts.json" \
         || die 2 "coord/pick.json is not pick_facts' JSON"
+    # A roadmap unit that records no issue reaches no worker: pick lists it
+    # as unpaired and never offers it, and this is the backstop. Only an
+    # explicit null refuses (key presence, never `// null`), so a discipline
+    # or assigned unit, which has no `issue` key, dispatches as before.
+    if jq -e '.unpaired == true' "$WORK/unit-facts.json" >/dev/null; then
+        # The roadmap path only fills the refusal's way forward; a failed read
+        # keeps its diagnostics in the work dir and the line names <roadmap>.
+        RM_PATH=$(bash "$DC_COORD_LOG" vars --session "$SESSION" 2>"$WORK/roadmap-vars.err" \
+            | jq -r '.ROADMAP // "" | strings' 2>>"$WORK/roadmap-vars.err") || RM_PATH=""
+        [[ $RM_PATH =~ $RE_ROADMAP ]] || RM_PATH="<roadmap>"
+        printf '%s: refused: unit %s has no issue; run roadmap-issues.sh ensure %s\n' "$PROG" \
+            "$(jq -r '.unit' "$WORK/unit-facts.json")" "$RM_PATH" >&2
+        exit 1
+    fi
+    # A paired unit's issue goes into the brief input, over any value it
+    # gave: the brief names the issue the unit's pull request closes.
+    if jq -e '(.issue | type) == "string"' "$WORK/unit-facts.json" >/dev/null; then
+        jq --slurpfile f "$WORK/unit-facts.json" '.issue = $f[0].issue' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" \
+            || die 2 "cannot add the unit's issue to the brief input"
+    fi
     PAUSED=$(jq -r '.paused // empty' "$WORK/unit-facts.json")
     [ -z "$PAUSED" ] || die 10 "pause $PAUSED holds this unit, as pick_facts read it: nothing dispatched; submit dispatched: paused"
     # A milestone whose verdict is owed waits for that verdict, never a new
