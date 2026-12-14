@@ -446,7 +446,7 @@ eq  "leg field: the worker's harness id reads back" 0a1b2c3d-4e5f \
     "$(dc_leg_field "$(dc_leg_field "$LK" harness_id 0a1b2c3d-4e5f)" harness_id)"
 eq  "leg field: and its dispatch id, the rest kept" "disp.1 issue_7" \
     "$(dc_leg_field "$LK" dispatch_id disp.1 | jq -r '"\(.dispatch_id) \(.child)"')"
-for v in 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d 0a1b2c3d; do
+for v in 0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d 0a1b2c3d; do
     [[ $v =~ $DC_RE_HARNESS_ID ]] && ok "harness id pattern: takes $v" || bad "harness id pattern: takes $v" "refused"
 done
 for v in "0a1b2c3d;rm" "0a1b2c3d 4e5f" 0a1b Z0a1b2c3d ""; do

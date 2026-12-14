@@ -1496,14 +1496,14 @@ lacks "rebrief, /work-on, refused input: nothing opened" "$(calls)" "koto reques
 eq  "rebrief, /work-on, refused input: the holding keeps its leg" "leg req_1:work-on" "$(row return_path)"
 cp "$T/good_input.json" "$ST/ctx/brief_input.json"
 # The worker launched with its identity on the spent key (shirabe#2678).
-jq -c '.harness_id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+jq -c '.harness_id = "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
 : >"$ST/calls.log"
 OUT=$(run --rebrief 2>/dev/null); RC=$?
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
 eq  "rebrief, /work-on: exit 0" 0 "$RC"
-eq  "rebrief, /work-on: the fix round's new key carries the worker's ids" "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d disp.w7.0002" \
+eq  "rebrief, /work-on: the fix round's new key carries the worker's ids" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
     "$(jq -r '"\(.harness_id) \(.dispatch_id)"' "$ST/ctx/legs/req_2/work-on")"
-lacks "rebrief, /work-on: and its brief holds neither" "$B" "0a1b2c3d-4e5f"
+lacks "rebrief, /work-on: and its brief holds neither" "$B" "0a1b2c3d4e5f"
 has "rebrief, /work-on: prints the new leg" "$OUT" "leg=req_2:work-on"
 has "rebrief, /work-on: and the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
 eq  "rebrief, /work-on: the holding names the new leg" "leg req_2:work-on" "$(row return_path)"
@@ -1788,13 +1788,13 @@ lacks "send_execution: on a leg, the brief carries no link command" "$(cat "$W/.
 # The same worker takes its execution, so its identity follows it to the new
 # leg (shirabe#2678).
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"')"
-export NIWA_HID=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d NIWA_DID=disp.w7.0002
+export NIWA_HID=0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d NIWA_DID=disp.w7.0002
 run >/dev/null 2>&1
 unset NIWA_HID NIWA_DID
 printf '%s' "$INPUT_EXEC" >"$ST/ctx/brief_input.json"
 log_pick send_execution plugin-api
 run >/dev/null 2>&1
-eq  "send_execution: the worker's ids are carried to the execution's leg" "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d disp.w7.0002" \
+eq  "send_execution: the worker's ids are carried to the execution's leg" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
     "$(jq -r '"\(.harness_id) \(.dispatch_id)"' "$ST/ctx/legs/req_2/execute")"
 fi
 
@@ -2151,7 +2151,7 @@ fi
 # to a new leg carries both; a new worker writes its own; and neither id
 # reaches the brief, the holding or the record.
 
-HID=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+HID=0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d
 DID=disp.w7.0002
 # The fields a leg key may hold: anything else (a caller key, a hash of one)
 # is a field nobody declared.
@@ -2160,7 +2160,7 @@ if section "deliver" "the worker's identity on its leg key"; then
 reset "$INPUT_DELIVER"
 export NIWA_HID=$HID NIWA_DID=$DID
 OUT=$(run 2>"$T/id.err"); RC=$?
-eq  "identity: the launch is confirmed" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+eq  "identity: the launch is confirmed" "0 session=$NIWA_NAME" "$RC $OUT"
 eq  "  ... the leg key holds the harness id and the dispatch id" "$HID $DID" \
     "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 eq  "  ... and nothing on stderr about them" "" "$(grep -E 'harness id|identity' "$T/id.err")"
@@ -2177,7 +2177,7 @@ lacks "  ... (the dispatch id)" "$(cat "$ST/prompt")" "$DID"
 reset "$INPUT_DELIVER"
 export NIWA_NO_HID=1
 OUT=$(run 2>"$T/id.err"); RC=$?
-eq  "identity: no Dispatched session line still dispatches" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+eq  "identity: no Dispatched session line still dispatches" "0 session=$NIWA_NAME" "$RC $OUT"
 eq  "  ... and the key holds no harness id" null "$(lkey req_1 deliver | jq -c .harness_id)"
 has "  ... the missing line is reported at launch" "$(cat "$T/id.err")" "niwa printed no harness id for plugin-api"
 unset NIWA_NO_HID
@@ -2203,7 +2203,7 @@ reset "$INPUT_DELIVER"
 seed_leg req_7 deliver plugin-api open
 jq -c --arg h "$HID" --arg d "$DID" '.harness_id = $h | .dispatch_id = $d' "$ST/ctx/legs/req_7/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_7/deliver"
 req_view req_7 closed deliver open
-NEW_HID=9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a
+NEW_HID=9f8e7d6c5b4a439281706f5e4d3c2b1a
 export NIWA_HID=$NEW_HID NIWA_DID=disp.w7.0003
 run >/dev/null 2>&1; RC=$?
 eq  "identity: a re-dispatch to a new worker dispatches" "0 dispatched" "$RC $(row dispatch_status)"
@@ -2467,9 +2467,9 @@ eq  "imported: an old key's unit is carried to the new key" '"Feature 2: the plu
 # The same worker moves, so its identity follows it (shirabe#2678); an id
 # off its pattern is not carried.
 imp_setup
-jq -c '.harness_id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
+jq -c '.harness_id = "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
 run --releg-imported plugin-api >/dev/null 2>&1
-eq  "imported: the old key's harness id and dispatch id are carried to the new key" "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d disp.w7.0002" \
+eq  "imported: the old key's harness id and dispatch id are carried to the new key" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
     "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 imp_setup
 jq -c '.harness_id = "0a1b;rm" | .dispatch_id = "disp 1"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
