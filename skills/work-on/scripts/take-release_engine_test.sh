@@ -133,6 +133,8 @@ agent_runs work/take_write
 submit '{"write":"ran"}'
 eq "free: setup_issue_backed after verify-take confirms" setup_issue_backed "$(state)"
 eq "  ... exactly one --add-assignee me" 1 "$(log_has '^issue edit 42 --repo acme/widgets --add-assignee me$')"
+k context exists "$SESS" failure_reason >/dev/null 2>&1
+eq "  ... no failure_reason left from the read before the write" 1 $?
 only_own_writes "free"
 
 echo "== an issue already the login's own =="

@@ -16,7 +16,10 @@
 #       `unreadable` (the read failed; work/take_read has reason= and next=).
 #       On `free` and `own` it also stores the two commands the run may owe,
 #       work/take_write (`gh issue edit <n> --repo <owner/repo> --add-assignee
-#       <login>`) and work/release_write (the same with --remove-assignee).
+#       <login>`) and work/release_write (the same with --remove-assignee),
+#       which take_issue_write's and release_issue's directives print; on
+#       `declined` and `unreadable` neither is stored, and neither state is
+#       reached.
 #       Exits 0 once the result is stored, 1 when the store failed. It prints
 #       the word too.
 #
@@ -25,6 +28,9 @@
 #       with its code: 0 the take is confirmed, 10 another account is
 #       assigned, 13 the login is missing, 2 the read failed. On 10 and 13 it
 #       writes failure_reason, with the other account or the permission next=.
+#       koto also runs the gate as the run enters the state, before the
+#       write, when a free issue reads as 13; on 0 it removes failure_reason,
+#       so the reason that pre-write read stored doesn't outlive the take.
 #
 #   issue-take.sh release <session> <issue>
 #       release_issue's gate. Exits 0 with no read when this run did not
@@ -98,6 +104,9 @@ case "$MODE" in
             10|13)
                 put failure_reason "take_issue_write: $(line reason "$OUT"); next: $(line next "$OUT")" \
                     || { echo "could not store failure_reason" >&2; exit 2; }
+                ;;
+            0)
+                koto context remove "$S" failure_reason >/dev/null 2>&1 || true
                 ;;
         esac
         [ "$RC" -eq 0 ] || printf 'next=%s\n' "$(line next "$OUT")" >&2

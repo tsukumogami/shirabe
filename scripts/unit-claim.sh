@@ -274,7 +274,14 @@ fetch
 
 if [ "$MODE" != read ]; then
     # verify-take and verify-release: the login against the issue's own
-    # assignee list, read up to three times.
+    # assignee list, read up to three times. Each asks one question of the
+    # write it follows. A take is confirmed only by the login alone; any
+    # other account beside it (contested) or in its place (held) is a
+    # crowd, decided on the read that shows it, since waiting can't remove
+    # someone else. A release asks only whether the login is gone, so an
+    # issue someone else holds once it is (held) counts as released, and
+    # one that still lists it beside another account (contested) is
+    # pending like own.
     DELAY="${UNIT_CLAIM_RETRY_DELAY:-2}"
     READS=1
     while :; do
