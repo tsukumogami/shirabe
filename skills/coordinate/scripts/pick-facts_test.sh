@@ -888,7 +888,7 @@ seed "$(record_json roadmap plugin-system)"
 cissue 100; cissue 11 '{"assignees": ["bob"]}'; cissue 12 '{"truncated": "closing"}'
 claims acme/widgets#100
 eq "an issue GitHub doesn't return is unreadable; the others still classify" '{"claim":"held"}|{"claim":"unreadable","claim_reason":"acme/widgets#12 has more assignees or pull requests than one read returns"}|{"claim":"unreadable","claim_reason":"GitHub returned no issue for acme/widgets#13"}' \
-    "$(facts | jq -c '.units[] | {claim} + (if .claim == "unreadable" then {claim_reason} else {} end)' | paste -sd'|' -)"
+    "$(facts | jq -c '.units[] | {claim} + (if .claim == "unreadable" then {claim_reason} else {} end)' | jq -rs 'map(tojson) | join("|")')"
 seed "$(record_json roadmap plugin-system)"
 cissue 11 '{"assignees": ["bob"]}'; cissue 12; cissue 13
 claims acme/widgets#999
