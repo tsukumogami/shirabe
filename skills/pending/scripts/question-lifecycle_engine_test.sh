@@ -16,9 +16,13 @@
 #      naming the open question and its raiser, and peer's decision list
 #      holds no new question;
 #   3. the same raise with --links-to naming it succeeds and records the link;
+#  3b. pending lists a keyed, linked question with its key and links;
+#  3c. raise --links-to a question that doesn't exist is refused by koto
+#      naming it, and nothing is recorded;
 #   4. withdraw --moot by a session off the raiser's chain is refused naming
 #      the writer rule, history unchanged;
 #   5. withdraw --moot by a session on the chain writes the moot close;
+#  5b. the moot question is gone from pending at an ancestor;
 #   6. settle --on-intent without --words, and one run below the tree's
 #      root, are refused naming what's missing and the rule, history unchanged;
 #   7. settle --on-intent at the root writes settled-on-intent with the words
@@ -30,7 +34,9 @@
 #  10. answer on a keyless machine to a question raised on the other machine
 #      exits non-zero naming the raising machine and `koto owner trust`,
 #      history unchanged and the question still open;
-#  11. the same machine's answer to its own question is not refused for a key;
+#  11. on a machine with no owner key, the owner's pick to a question raised
+#      there is recorded (answer prints the pick, verified, and the
+#      history shows the answer in the session it was recorded in);
 #  12. with a throwaway key enrolled on host a (an owner-typed `koto owner
 #      trust`) and host a's copy of host b's raiser taken from the bucket, the
 #      owner's pick in the prompt `render --person owner --in anchor-top`
@@ -43,7 +49,13 @@
 #      host-a, and koto's open read on host b no longer lists the question;
 #  14. with 50 more anchors in the tree, moot, settle --on-intent and a signed
 #      answer to a fresh question raised on host b each finish inside the
-#      10-second read bound.
+#      10-second read bound;
+#  15. question adopt in an unattended session whose latest turn the owner
+#      typed links an anchor outside the tree under anchor-top (koto's origin
+#      for it: dispatched, by anchor-top, changed_by adopted), and pending at
+#      anchor-top then lists the adopted anchor's owner question;
+#  16. anchor-top moots that question: the dispatcher chain follows the
+#      adoption, and pending no longer lists it.
 #
 # Needs koto, jq, python3 and a built shirabe (SHIRABE_BIN, else
 # target/release/shirabe, else target/debug/shirabe); SKIPs (exit 0)
@@ -139,6 +151,31 @@ else
     fail "links-to (exit $rc): $out"
 fi
 
+# 3b. pending's items carry the key and the links koto's combined read gives.
+# pending_item <at> <identity>: the item pending lists for it, in any group.
+pending_item() {
+    on a "$SH" question pending --at "$1" | jq -c --arg q "$2" \
+        '[.questions[], .needs[], .held[]] | map(select(.identity == $q)) | first // empty | {key, links}'
+}
+got=$(pending_item director "$Q2")
+if [ "$(jq -r .key <<<"$got")" = unit-9/store ] && jq -e --arg q "$Q1" '.links | index($q) != null' <<<"$got" >/dev/null 2>&1; then
+    pass "pending lists the key and the links of a keyed, linked question"
+else
+    fail "pending key and links: ${got:-not listed}"
+fi
+
+# 3c. --links-to an identity no question has: koto refuses it, peer's
+# decision list gains only the attempt.
+before=$(on a koto decisions list --format=v1 -- peer | jq -c '[.decisions[].id]')
+out=$(raise a peer --key unit-9/other --links-to "${Q1%/*}/000000000999"); rc=$?
+after=$(on a koto decisions list --format=v1 -- peer | jq -c '[.decisions[].id]')
+grew=$(jq -n --argjson a "$after" --argjson b "$before" '($a - $b) | length')
+if [ "$rc" -ne 0 ] && grep -qF "000000000999" <<<"$out" && [ "$(jq -r '.error.field // empty' <<<"$out")" = subject.links_to ] && [ "$grew" = 1 ]; then
+    pass "raise --links-to an unknown question is refused naming it, nothing recorded"
+else
+    fail "links-to unknown (exit $rc, $grew new): $out"
+fi
+
 # 4. moot off the chain.
 h0=$(hist "$Q1")
 out=$(on a "$SH" question withdraw "$Q1" --moot --reason "no longer needed" --in solo); rc=$?
@@ -154,6 +191,13 @@ if [ "$rc" -eq 0 ] && [ "$(on a koto decisions history -- "$Q1" | jq -r .open)" 
     pass "withdraw --moot by a session on the raiser's chain closes it"
 else
     fail "moot on chain (exit $rc): $out $(hist "$Q1")"
+fi
+
+# 5b. the moot question is gone from pending at an ancestor.
+if [ -z "$(pending_item director "$Q1")" ] && [ -n "$(pending_item director "$Q2")" ]; then
+    pass "a moot question is gone from pending at an ancestor"
+else
+    fail "moot still pending at director: $(pending_item director "$Q1")"
 fi
 
 # 6. settle --on-intent refusals.
@@ -203,31 +247,7 @@ PREFIX=$(printf '%s\n' "$TOP" | sed -n 's/^prefix=//p')
 on b koto session anchor open --harness-session far --source startup \
     --dispatched-by anchor-top --dispatcher-prefix "$PREFIX" >/dev/null
 
-# 10. a keyless answer across machines.
-a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
-Q5=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
-answer() { on "$1" "$SH" question answer "$Q5" --in "$2" --call toolu_1 --position 1; }
-h0=$(hist "$Q5" b)
-out=$(answer a anchor-top); rc=$?
-msg=$(printf '%s' "$out" | jq -r '.error.message // empty')
-listed=$(on a koto decisions open --person owner --at anchor-top --format v1 | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length')
-if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = key ] && grep -qF host-b <<<"$msg" && grep -qF "koto owner trust" <<<"$msg" \
-    && [ "$(hist "$Q5" b)" = "$h0" ] && [ "$listed" = 1 ]; then
-    pass "a keyless answer to another machine's question is refused naming that machine, nothing written, still listed"
-else
-    fail "keyless across machines (exit $rc, listed $listed): $out"
-fi
-
-# 11. the raising machine needs no key.
-out=$(answer b anchor-far)
-if [ "$(code_of <<<"$out")" != key ]; then
-    pass "an answer on the raising machine is not refused for a missing key"
-else
-    fail "same machine: $out"
-fi
-
-# 12. a throwaway key on host a, and the owner's pick there recorded and
-# signed. koto changes the key or the trust list only on the owner's reply to
+# Harness records. koto changes the key or the trust list only on the owner's reply to
 # its own prompt, and records a person's answer only from a question-tool call
 # in a turn they typed, so the test writes harness records of those replies,
 # as pending_test.sh does for answers, where koto reads records: the
@@ -238,7 +258,7 @@ ktg_on_exit 's3_stop; rm -rf "$T"; [ -n "$RECORDS" ] && rm -rf "$RECORDS"'
 CALL=toolu_ZQXMARKERcall000000000001
 # record <prompts file> <prompt index> <pick> -> a fresh harness id on stdout,
 # whose record holds the question-tool call showing that prompt and the
-# person's pick for its first question.
+# person's pick for its first question (the first option for any other).
 record() {
     local h
     h="lifecycle-test-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
@@ -250,7 +270,7 @@ record() {
               | .wireToolInputs["toolu_ZQXMARKERcall000000000001"].questions = $qs
           else
               .toolUseResult.questions = $qs
-              | .toolUseResult.answers = {($qs[0].question): $pick}
+              | .toolUseResult.answers = (($qs | map({(.question): .options[0].label}) | add) + {($qs[0].question): $pick})
           end
         | .timestamp = $now | .session_id = $h | .sessionId = $h' \
         "$ROOT/scripts/fixtures/question-commands/accepted.jsonl" >"$RECORDS/$h.jsonl"
@@ -262,7 +282,8 @@ owner_yes() {
     jq -c '{prompts: [{questions: [.ask + {multiSelect: false}]}]}' "$1" >"$T/ask.json"
     record "$T/ask.json" 0 Yes
 }
-# owner_pick <host> <render args...> -> runs answer for $QA on that host, the
+# owner_pick <host> <render args...> -> runs answer for $QA on that host (in
+# $PICK_IN, else anchor-top), the
 # owner having picked the first option of the prompt that render builds for
 # it; the answer's output in $T/pick.out, its exit in PICK_RC and the
 # seconds it took in PICK_SECS.
@@ -282,11 +303,51 @@ owner_pick() {
     sleep 1
     hid=$(record "$T/render.json" "$i" "$pick")
     PICK_SECS=$(date +%s)
-    on "$h" env CLAUDE_CODE_SESSION_ID="$hid" "$SH" question answer "$QA" --in anchor-top \
+    on "$h" env CLAUDE_CODE_SESSION_ID="$hid" "$SH" question answer "$QA" --in "${PICK_IN:-anchor-top}" \
         --call "$CALL" --position "$pos" >"$T/pick.out" 2>&1
     PICK_RC=$?
     PICK_SECS=$(($(date +%s) - PICK_SECS))
 }
+# 10. a keyless answer across machines.
+a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
+Q5=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
+answer() { on "$1" "$SH" question answer "$Q5" --in "$2" --call toolu_1 --position 1; }
+h0=$(hist "$Q5" b)
+out=$(answer a anchor-top); rc=$?
+msg=$(printf '%s' "$out" | jq -r '.error.message // empty')
+listed=$(on a koto decisions open --person owner --at anchor-top --format v1 | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length')
+if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = key ] && grep -qF host-b <<<"$msg" && grep -qF "koto owner trust" <<<"$msg" \
+    && [ "$(hist "$Q5" b)" = "$h0" ] && [ "$listed" = 1 ]; then
+    pass "a keyless answer to another machine's question is refused naming that machine, nothing written, still listed"
+else
+    fail "keyless across machines (exit $rc, listed $listed): $out"
+fi
+
+# 11. the raising machine needs no key: the owner's pick on host b, keyless,
+# to a question raised there is recorded. A question of its own, so Q5 stays
+# open for case 12.
+a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
+# Its own question text, so the prompt's answers name each question apart.
+jq '.question = "Which cache?" | .label = "cache"' "$CONTENT" >"$T/content11.json"
+Q11=$(on b "$SH" question raise --in anchor-far --content "$T/content11.json" --attempt "$a" --to person:owner | jq -r .identity)
+QA=$Q11 PICK_IN=anchor-far
+owner_pick b --person owner --in anchor-far
+PICK_IN=
+own_b=$(on b koto owner trust --list | jq -c .own)
+# koto records an answer given --in the raiser in the answering harness
+# session's anchor (the answer prints redirected_from), so the entry's session
+# is that anchor.
+rec=$(jq -r 'select(.text == "A" and .reading == "verified") | .recorded_in // empty' "$T/pick.out" 2>/dev/null)
+got=$(on b koto decisions history -- "$Q11" | jq -c '{open, outcome: .answer.outcome, session: .answer.session}' 2>/dev/null)
+want=$(jq -n -c --arg s "$rec" '{open: false, outcome: "answered", session: $s}')
+if [ "$PICK_RC" -eq 0 ] && [ "$own_b" = null ] && [ -n "$rec" ] && [ "$got" = "$want" ]; then
+    pass "a keyless machine's owner answer to a question raised there is recorded"
+else
+    fail "same machine (exit $PICK_RC, own key $own_b): $got $(head -c 600 "$T/pick.out")"
+fi
+
+# 12. a throwaway key on host a, and the owner's pick there recorded and
+# signed (the harness records it needs are written as described above case 10).
 # a_at_b <command...>: run as host a (its home, key and store) from host b's
 # workspace path, as a machine with the same checkout does.
 a_at_b() {
@@ -373,6 +434,44 @@ if [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$t3" -lt 10 ] && [ "$st" = false/s
     pass "moot, settle --on-intent and a signed cross-machine answer finish inside 10 s on a tree of 50+ anchors (${t1}s, ${t2}s, ${t3}s)"
 else
     fail "read bound: ${t1}s, ${t2}s, ${t3}s, $st $(head -c 300 "$T/pick.out")"
+fi
+
+# 15. an owner-typed adoption. anchor-stray, outside top's tree, raises a
+# question for the owner; adopt in an unattended session whose latest turn
+# the owner typed (a harness record, as for the answers above) links it under
+# anchor-top, after which pending at anchor-top lists that question for the
+# owner, and anchor-top, now on its dispatcher chain, may moot it.
+on a koto session anchor open --harness-session stray --source startup >/dev/null
+a=$(on a "$SH" question attempt --in anchor-stray --what store --result undecided | jq -r .id)
+QS=$(on a "$SH" question raise --in anchor-stray --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
+owner_items_at() { # owner_items_at <at>: the owner group's identities pending lists there
+    on a "$SH" question pending --at "$1" | jq -c '.groups[] | select(.name == "owner") | .items'
+}
+before=$(owner_items_at anchor-top)
+HID="lifecycle-test-adopt-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+jq -n -c --arg h "$HID" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+    '{type: "user", promptId: "p-adopt", origin: {kind: "human"}, promptSource: "typed", turnOrigin: "human",
+      turnPosition: {turnIndex: 3}, message: {role: "user", content: "adopt the stray session"},
+      timestamp: $now, sessionId: $h, session_id: $h}' >"$RECORDS/$HID.jsonl"
+out=$(on a env KOTO_RUN_MODE=unattended CLAUDE_CODE_SESSION_ID="$HID" "$SH" question adopt anchor-stray --under anchor-top); rc=$?
+origin=$(on a koto session origin -- anchor-stray | jq -c '.origin | {state, dispatcher, changed_by}')
+after=$(owner_items_at anchor-top)
+if [ "$rc" -eq 0 ] && [ "$origin" = '{"state":"dispatched","dispatcher":"anchor-top","changed_by":"adopted"}' ] \
+    && ! jq -e --arg q "$QS" 'index($q) != null' <<<"$before" >/dev/null && jq -e --arg q "$QS" 'index($q) != null' <<<"$after" >/dev/null; then
+    pass "an owner-typed adopt links the session under the dispatcher, which then lists its owner questions"
+else
+    fail "adopt (exit $rc, origin $origin, before $before, after $after): $out"
+fi
+
+# 16. the adopter moots the adopted session's question: koto reports the
+# adoption as origin state dispatched (changed_by adopted), so the writer
+# rule's dispatcher chain reaches anchor-top.
+out=$(on a "$SH" question withdraw "$QS" --moot --reason "covered by the adopter" --in anchor-top); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(on a koto decisions history -- "$QS" | jq -r .open)" = false ] \
+    && ! owner_items_at anchor-top | jq -e --arg q "$QS" 'index($q) != null' >/dev/null; then
+    pass "the adopter moots the adopted session's question, and pending there no longer lists it"
+else
+    fail "moot by adopter (exit $rc): $out $(hist "$QS")"
 fi
 
 echo "question-lifecycle engine: $PASS passed, $FAIL failed"

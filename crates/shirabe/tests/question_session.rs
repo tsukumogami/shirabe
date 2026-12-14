@@ -1235,3 +1235,45 @@ fn an_answer_across_machines_with_an_enrolled_key_is_recorded() {
         1
     );
 }
+
+/// A keyless `answer` whose check couldn't read: refused naming the read,
+/// nothing written.
+fn assert_refused_naming(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+    let out = c.assert().code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains(read), "{msg}");
+    assert!(msg.contains("nothing was recorded"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn an_answer_is_refused_when_the_trust_list_cannot_be_read() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "owner trust|store_locked|the store is locked by another process\n",
+    );
+    assert_refused_naming(&s, &mut c, "koto owner trust --list");
+}
+
+#[test]
+fn a_keyless_answer_is_refused_when_the_combined_read_fails() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "decisions open --person|store_locked|the store is locked by another process\n",
+    );
+    assert_refused_naming(&s, &mut c, "combined read at solo");
+}
+
+#[test]
+fn a_keyless_answer_to_a_question_the_combined_read_does_not_list_is_refused() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(None, &[], &[]);
+    assert_refused_naming(&s, &mut c, "doesn't list sid-solo/000000000001");
+}

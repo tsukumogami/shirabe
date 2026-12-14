@@ -504,4 +504,66 @@ fn a_listing_overlaps_its_history_and_origin_reads() {
     for id in &ids {
         assert!(listed.contains(id), "{id} missing from {p}");
     }
+    assert_eq!(p["listing"], json!("complete"), "{p}");
+    assert_eq!(p["unread"], json!([]), "{p}");
+}
+
+#[test]
+fn a_question_read_that_runs_out_of_time_on_the_pool_leaves_the_listing_partial() {
+    // Twelve questions on the pool; one's history read hangs. It is stopped
+    // inside the listing's budget and named in `unread_questions`, and the
+    // other eleven are listed: the listing is partial, not failed.
+    let s = Standin::new();
+    s.fleet_koto();
+    let mut items = Vec::new();
+    let mut ids = Vec::new();
+    for n in 1..=12 {
+        let raiser = format!("worker{n}");
+        let id = s.serve(&raiser, "000000000001", &stored_of(&good()), "");
+        items.push(item(&id, &raiser, "this-host", "person:owner"));
+        ids.push(id);
+    }
+    s.fleet(None, &items, &[]);
+    s.write("sleep", format!("decisions history {}\n", ids[6]));
+    let start = std::time::Instant::now();
+    let p = pending(&s);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(40),
+        "pending took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["questions"]), "{p}");
+    assert_eq!(p["questions_error"]["code"], json!("koto_timeout"), "{p}");
+    let unread = &p["unread_questions"];
+    assert_eq!(identities(unread), vec![ids[6].clone()], "{p}");
+    assert_eq!(unread[0]["session"], json!("worker7"), "{p}");
+    let listed = identities(&p["questions"]);
+    assert_eq!(listed.len(), 11, "{p}");
+    assert!(!listed.contains(&ids[6]), "{p}");
+}
+
+#[test]
+fn an_addressee_standing_read_that_does_not_finish_is_named_in_unread() {
+    // A question waiting on the session boss: whether boss can still answer
+    // is read with `koto status boss`, which hangs. The question is listed
+    // with a null standing and the listing names `standing` unread.
+    let s = Standin::new();
+    s.fleet_koto();
+    let a = s.serve("worker", "000000000001", &stored_of(&good()), "");
+    s.fleet(
+        None,
+        &[item(&a, "worker", "this-host", "session:boss")],
+        &[],
+    );
+    s.write("sleep", "status boss\n");
+    let p = pending(&s);
+    let q = listed(&p, "questions", &a).unwrap_or_else(|| panic!("not listed: {p}"));
+    assert_eq!(q["addressee_standing"], Value::Null, "{q}");
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["standing"]), "{p}");
+    assert_eq!(p["standing_error"]["code"], json!("standing_unread"), "{p}");
+    let msg = p["standing_error"]["message"].as_str().unwrap();
+    assert!(msg.contains("boss"), "{msg}");
+    assert!(msg.contains("koto status"), "{msg}");
 }
