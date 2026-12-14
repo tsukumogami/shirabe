@@ -148,8 +148,11 @@ run() {
 
 jf() { printf '%s' "$FACTS" | jq -c "$1" 2>/dev/null; }
 
+# execution_mode is what plan-to-tasks.sh needs: the engine cases below walk
+# on through claim_check, which reads the PLAN's tasks before spawn_and_await.
 PLAN_CODE='---
 schema: plan/v1
+execution_mode: single-pr
 ---
 # PLAN: t
 

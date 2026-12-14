@@ -527,7 +527,7 @@ states:
         type: string
         description: Why the branch could not be brought onto main.
     transitions:
-      - target: spawn_and_await
+      - target: claim_check
         when:
           gates.current_with_main.exit_code: 0
           gates.drift_clear.matches: true
@@ -587,7 +587,7 @@ states:
         required: false
         description: Rationale required when impact is intent-changing
     transitions:
-      - target: spawn_and_await
+      - target: claim_check
         when:
           impact: informational
       # The covered exit: the run arrives at decide_first before it may stop.
@@ -731,7 +731,7 @@ states:
         key: parked_ever
         overridable: false
     transitions:
-      - target: spawn_and_await
+      - target: claim_check
         when:
           gates.question_recorded.exit_code: 0
           gates.own_parked.exists: true
@@ -744,6 +744,57 @@ states:
       - target: worktree_discipline_check
         when:
           gates.question_recorded.exit_code: 1
+
+  # Reads each plan issue the spawn would start before spawn_and_await starts
+  # any (docs/designs/DESIGN-assignment-take-release.md). Every edge that
+  # reached spawn_and_await comes here first. claim-check.sh runs
+  # scripts/unit-claim.sh read once per task that names a GitHub issue and
+  # writes exec/claims.json; spawn_and_await's directive passes the tasks
+  # through `claim-check.sh spawn`, which leaves out an issue held elsewhere.
+  # Nothing is assigned here: a spawned issue's own /work-on child takes it.
+  #
+  # The gate is the read, so a pass re-reads GitHub. 0 every read decided, 2 a
+  # read failed: both go on, since the failed read's issue is recorded
+  # unreadable and left out of the spawn. 3 (the record could not be written,
+  # the tasks could not be computed) and 64 hold the state. A missing script
+  # is exit 3, not 2, so it can't pass. A plan-outline run reads nothing and
+  # passes with [].
+  #
+  # The gate stays overridable, as most of this template's are: an override
+  # goes on without a read, and claim-check.sh spawn then refuses (exit 3)
+  # while no exec/claims.json was ever written, so the spawn's directive stops
+  # rather than spawn issues nobody read.
+  claim_check:
+    gates:
+      claims_read:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/claim-check.sh" || exit 3; "{{PLUGIN_ROOT}}/skills/execute/scripts/claim-check.sh" read --session "{{SESSION_NAME}}" --plan "{{PLAN_DOC}}"'
+        timeout: 300
+    accepts:
+      claims_status:
+        type: enum
+        values: [blocked]
+        description: >-
+          Absent on the passing path. The state advances with no evidence when
+          the read ran, so the agent never sees it.
+      detail:
+        type: string
+        description: Why the plan's issues could not be read.
+    transitions:
+      - target: spawn_and_await
+        when:
+          gates.claims_read.exit_code: 0
+      - target: spawn_and_await
+        when:
+          gates.claims_read.exit_code: 2
+      - target: done_blocked
+        when:
+          gates.claims_read.exit_code: 3
+          claims_status: blocked
+        context_assignments:
+          outcome: error
+          step: "execute:claim_check"
+          failure_reason: "claim_check blocked: ${evidence.detail}"
 
   spawn_and_await:
     gates:
@@ -884,7 +935,7 @@ states:
           reason: open-questions
           waiting: ""
           failure_reason: "execute: waiting on open questions"
-      - target: spawn_and_await
+      - target: claim_check
         when:
           gates.none_open.matches: true
 
@@ -1999,7 +2050,7 @@ Bringing the current `origin/main` into the shared branch. koto merges it in its
 
 <!-- details -->
 
-The `drift_clear` gate reads `drift_facts.json` and matches only when its `route` is `none`. A clean merge with `drift_clear` passing advances straight to `spawn_and_await`, with no evidence and no drift question. A clean merge with any other facts advances to `worktree_discipline_check`. A branch that already contains main passes without a merge having done anything.
+The `drift_clear` gate reads `drift_facts.json` and matches only when its `route` is `none`. A clean merge with `drift_clear` passing advances straight to `spawn_and_await` (through `claim_check`), with no evidence and no drift question. A clean merge with any other facts advances to `worktree_discipline_check`. A branch that already contains main passes without a merge having done anything.
 
 You are here because the merge failed, and the response above carries git's own output. A conflict is the usual cause and it leaves the merge in progress: resolve it, `git add` the files, and `git commit --no-edit`, or `git merge --abort` and merge by hand, then tick again. Re-entering re-runs the merge, and git refuses to start a second merge while one is in progress, so a retry reports the conflict rather than compounding it. Never rebase or force-push the shared branch: it catches up with main by merging, and every push stays plain (per `docs/decisions/DECISION-contradiction-force-push-after-rebase-2026-09-28.md`).
 
@@ -2022,7 +2073,7 @@ koto context get {{SESSION_NAME}} plan_intent.md
 
 Submit `impact` as one of:
 
-- `informational` — main touched paths the PLAN references, but the PLAN's intent still holds (e.g., docs edits, unrelated tests, a reformat). Routes to `spawn_and_await`.
+- `informational` — main touched paths the PLAN references, but the PLAN's intent still holds (e.g., docs edits, unrelated tests, a reformat). Routes to `spawn_and_await`, through `claim_check`.
 - `intent-changing` — main changed something the PLAN depends on so it no longer holds (e.g., a referenced file was deleted, a contract the PLAN relies on changed). Routes to `escalate_upstream_drift` with `rationale` (required).
 
 ## escalate_upstream_drift
@@ -2064,7 +2115,7 @@ not hold; each finding says what is missing, and neither can be overridden.
 ## park_own
 
 koto runs this state itself: it records the open question, parks the steps it
-names and goes on to `spawn_and_await`. If the question closed before this
+names and goes on to `spawn_and_await`, through `claim_check`. If the question closed before this
 tick, nothing is parked and the run goes back to `worktree_discipline_check`
 to classify the upstream change again; read the answer there with
 `shirabe question precedent`. There is nothing to submit. If it holds here, read
@@ -2080,8 +2131,36 @@ nothing to submit.
 
 koto runs this state itself: it records the questions the run waits on and
 ends it at `done_waiting`, or, when none is open any more (a run rewound
-after its questions closed), goes back to `spawn_and_await`. There is nothing
+after its questions closed), goes back to `spawn_and_await` through `claim_check`. There is nothing
 to submit.
+
+## claim_check
+
+Reading each plan issue the spawn would start before any is started. koto runs
+the read itself; you only see this state if it could not.
+
+<!-- details -->
+
+The `claims_read` gate runs `skills/execute/scripts/claim-check.sh read`, which
+calls `scripts/unit-claim.sh read` once for each task that names a GitHub issue
+and writes the session key `exec/claims.json`: one entry per issue with its
+`claim` (free, own, held, contested, done or unreadable), its `holders` and the
+`next` way forward. Exit 0 (every read decided) and exit 2 (a read failed, and
+its issue is recorded unreadable) both go on to `spawn_and_await`, which leaves
+out every issue that is not free or the session's own. A plan whose tasks name
+no GitHub issue reads nothing and goes on. Nothing is assigned here: a spawned
+issue's own `/work-on` child takes it.
+
+You are here because the gate exited 3: `exec/claims.json` could not be
+written, the PLAN's tasks could not be computed, or the script is missing. The
+gate's output above names which. Fix the cause and tick again with
+`koto next {{SESSION_NAME}} --no-cleanup`; the read re-runs on every tick.
+Submit `claims_status: blocked` with `detail` to stop the run at `done_blocked`
+if it cannot be fixed.
+
+Evidence schema (optional; the passing path submits neither):
+- `claims_status`: `blocked`
+- `detail`: why the plan's issues could not be read
 
 ## spawn_and_await
 
@@ -2099,23 +2178,27 @@ forced-stop operator summary. A decision with a reasonable default is NOT a bloc
 take the default, record it in the decision log, continue. In interactive mode the
 existing approval behavior is unchanged.
 
-**Tick 1 — spawn**: run `plan-to-tasks.sh`, inject the shared branch and the PLAN's path into each task's vars, then submit `tasks`:
+**Tick 1 — spawn**: run `plan-to-tasks.sh`, pass its tasks through `claim-check.sh spawn` so an issue held elsewhere is left out, inject the shared branch and the PLAN's path into each task's vars, then submit `tasks`:
 
 ```bash
 TMP=$(mktemp)
-TASKS=$(${CLAUDE_PLUGIN_ROOT}/skills/plan/scripts/plan-to-tasks.sh {{PLAN_DOC}})
+ALL_TASKS=$(mktemp)
+${CLAUDE_PLUGIN_ROOT}/skills/plan/scripts/plan-to-tasks.sh {{PLAN_DOC}} > "$ALL_TASKS"
+TASKS=$("{{PLUGIN_ROOT}}/skills/execute/scripts/claim-check.sh" spawn --session {{SESSION_NAME}} --tasks "$ALL_TASKS")
 SETTLED_BRANCH="{{SETTLED_BRANCH}}"
 TASKS_WITH_BRANCH=$(echo "$TASKS" | jq --arg b "$SETTLED_BRANCH" --arg p "${CLAUDE_PLUGIN_ROOT}" --arg d "{{PLAN_DOC}}" --arg f "{{REVIEW_FLOOR}}" --arg c "{{REVIEW_CEILING}}" --arg v "{{VERIFICATION}}" --arg r "{{VERIFICATION_DEFERRAL_REASON}}" '[.[] | .vars.SHARED_BRANCH = $b | .vars.PLUGIN_ROOT = $p | .vars.PLAN_DOC = $d | if $f != "" then .vars.REVIEW_FLOOR = $f else . end | if $c != "" then .vars.REVIEW_CEILING = $c else . end | if $v == "hosted-ci" then .vars.VERIFICATION = $v | .vars.VERIFICATION_DEFERRAL_REASON = $r else . end]')
 echo "{\"tasks\": $TASKS_WITH_BRANCH}" > "$TMP"
 koto next {{SESSION_NAME}} --with-data @"$TMP" --no-cleanup
-rm -f "$TMP"
+rm -f "$TMP" "$ALL_TASKS"
 ```
+
+**Issues held elsewhere are left out.** `claim_check` read each GitHub issue the PLAN's tasks name, before this state, into `exec/claims.json`. `claim-check.sh spawn` keeps a free issue and one already assigned to the session's own login, and leaves out one that reads held, contested, done or unreadable, with every task that waits on a left-out one that isn't done (a done issue's dependents keep going, without that wait). It prints the kept tasks and, on stderr, one `left-out issue=<owner/repo#n> claim=<claim> holders=<logins> next=<the way forward>` line per left-out issue and one `left-out task=<name> waits-on=<task>` line per dependent. Name each left-out issue, its holder and its `next=` line in the run's report, word for word: the person who reads it decides what to do about it. Assign nothing: a spawned issue's own `/work-on` child takes it. Where this directive says the PLAN's tasks below (the lead shape's tasks file, a re-submission), it means this filtered list, `claim-check.sh spawn` run again on `plan-to-tasks.sh`'s output. A plan whose tasks name no GitHub issue loses nothing. When every task is left out, submit nothing: end the invocation with the forced-stop summary naming each left-out issue. When `claim-check.sh spawn` exits 3 (no `exec/claims.json`: `claim_check` was overridden without a read), submit nothing either: stop with the forced-stop summary and its message.
 
 koto materializes one child per task using `work-on.md` with `failure_policy: skip_dependents`. Children receive `SHARED_BRANCH` and commit directly to it without creating their own branches. Every child also receives this run's `PLAN_DOC`, the same path this run reads the PLAN from: a child runs in this checkout, and its `plan_validation` reads its step from that path (`step_detail` refuses a child that has none). When this run was given a review-level bound (`--review-floor`, `--review-ceiling`), every child also receives it as `REVIEW_FLOOR` and `REVIEW_CEILING`; an empty one is left off the task, so a run without the flags builds exactly the tasks it did before. When this run defers verification to hosted CI (`--verification=hosted-ci`), every child also receives `VERIFICATION=hosted-ci` and this run's `VERIFICATION_DEFERRAL_REASON`, and goes to `verification_deferred` instead of running the verification map, as a standalone `/work-on` run with the same flags does; a run with `VERIFICATION=local` (the default) adds neither, so its tasks are the ones it built before. Don't add either variable to a task by hand: the deferral is the run's, and `pr_finalization` checks the shared PR records it.
 
 **The lead shape.** Each child goes to one step agent: a subagent the owning session (the one ticking `{{SESSION_NAME}}`) starts in the foreground, in this checkout or, for a step of a group, in that step's own worktree, from the hand-off template in `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/step-agent-handoff.md`. The step agent drives the child from where it stands to its terminal under `/work-on`'s plan-backed child mode, panels included. The owning session never runs `koto next` on a child. The loop:
 
-- **Ready steps start together, up to the limit.** Steps start in groups. With no step agent running, write the PLAN's tasks (Tick 1's `plan-to-tasks.sh` output) to a `mktemp` file outside the work tree and ask for the next group: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" next {{SESSION_NAME}} "$("{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" limit "{{MAX_CONCURRENT_STEPS}}")" <tasks-file>`. The limit is `--max-concurrent-steps`, 1 to 6; empty is the default, 2. The group is the steps whose child koto lists, whose child is not terminal and whose `waits_on` have all landed, in the PLAN's order, up to the limit. Name each child as the `step=` lines do; when a step's child is not listed yet, a bare `koto next {{SESSION_NAME}} --no-cleanup` lets koto materialize it once the children it waits on are terminal, so tick before you ask. `group=none` means nothing is ready. `mode=open` means a group still has a step to land, the last group or an earlier one whose held step is in its fix round: finish "Landing a group" for the steps it lists first.
+- **Ready steps start together, up to the limit.** Steps start in groups. With no step agent running, write the PLAN's tasks (Tick 1's `plan-to-tasks.sh` output, passed through `claim-check.sh spawn`) to a `mktemp` file outside the work tree and ask for the next group: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" next {{SESSION_NAME}} "$("{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" limit "{{MAX_CONCURRENT_STEPS}}")" <tasks-file>`. The limit is `--max-concurrent-steps`, 1 to 6; empty is the default, 2. The group is the steps whose child koto lists, whose child is not terminal and whose `waits_on` have all landed, in the PLAN's order, up to the limit. Name each child as the `step=` lines do; when a step's child is not listed yet, a bare `koto next {{SESSION_NAME}} --no-cleanup` lets koto materialize it once the children it waits on are terminal, so tick before you ask. `group=none` means nothing is ready. `mode=open` means a group still has a step to land, the last group or an earlier one whose held step is in its fix round: finish "Landing a group" for the steps it lists first.
 - **One step (`mode=checkout`).** A group of one is handed off in this checkout, on the shared branch, and the next group is asked for only after `koto status` on its child shows a terminal. With the limit at 1 every group is one step, in PLAN order: `--max-concurrent-steps=1` is the run as it was before groups.
 - **A group in worktrees (`mode=worktrees`).** Two or more steps each work in their own worktree, on their own step branch. Detail every step of the group first ("Detail the next step" below), so each entry is committed on the shared branch. Then cut each step, in the group's order: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" cut {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}` makes the worktree and the branch `{{SETTLED_BRANCH}}--<step>` at the shared branch's head, binds the step's child to that worktree (`koto session rebind`), and prints both. Start the group's step agents together, in one message, each in the foreground in its own step's worktree, with the hand-off's checkout filled with that worktree and its branch with the step branch. They run at the same time and return together. No two steps share a tree or a koto session, and no step agent works in this checkout while a group runs. Commit nothing on the shared branch until the group has landed.
 - **Landing a group.** A step's child at `done` in its worktree means the step was built, reviewed and verified on its step branch. It has not landed. Once every agent of the group has returned and `koto status` shows each child terminal, land the group in this checkout, one step at a time in the group's order, with `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" land {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}`. It rebases the step branch onto the tip (the shared head, or the step of the group rebased before it) and prints `outcome=`:
