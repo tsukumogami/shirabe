@@ -26,8 +26,9 @@
 # whose result the wait state has taken is kept in the context key
 # `taken_legs` and never picked again; otherwise a report that routes to a
 # fix or to the surface step would bring the same result back on the next
-# pass. A worker re-briefed after a fix reports by message from then on
-# (dispatch-worker.sh --rebrief moves its holding to the message path).
+# pass. A worker re-briefed after a fix reports on a new leg
+# (dispatch-worker.sh --rebrief re-legs its holding), which isn't in
+# `taken_legs` and so is picked when its result arrives.
 #
 # Each worker leg is also a key of this session, legs/<request>/<leg>
 # (dispatch-worker.sh writes it, dispatch-common.sh dc_leg_*), so a move to

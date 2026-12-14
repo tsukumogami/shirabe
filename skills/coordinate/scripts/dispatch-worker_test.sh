@@ -1376,6 +1376,20 @@ if section "scope" "--rebrief of a leg-bound worker"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"
+# The spent request is still open under the topic's coordinator, which is
+# what open_leg abandons.
+jq -nc '{requests: [{request_id: "req_1", coordinator_of_record: "coordinate-plugin-api", request_state: "open"}]}' >"$ST/open_requests.json"
+# A re-brief whose input the renderer refuses touches nothing: the spent
+# request stays open and the holding keeps its leg.
+cp "$ST/ctx/brief_input.json" "$T/good_input.json"
+jq -c '.checkpoints = ["Wait for approval."]' "$T/good_input.json" >"$ST/ctx/brief_input.json"
+: >"$ST/calls.log"
+run --rebrief >/dev/null 2>&1; RC=$?
+eq  "rebrief, leg-bound, refused input: exit 1" 1 "$RC"
+lacks "rebrief, leg-bound, refused input: nothing abandoned" "$(calls)" "abandon-request"
+lacks "rebrief, leg-bound, refused input: nothing opened" "$(calls)" "koto request create"
+eq  "rebrief, leg-bound, refused input: the holding keeps its leg" "leg req_1:scope" "$(row return_path)"
+cp "$T/good_input.json" "$ST/ctx/brief_input.json"
 : >"$ST/calls.log"
 OUT=$(run --rebrief 2>/dev/null); RC=$?
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")

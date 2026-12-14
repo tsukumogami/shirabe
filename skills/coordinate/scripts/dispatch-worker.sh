@@ -1813,16 +1813,15 @@ if [ "$REBRIEF" = 1 ]; then
         *) rebrief_waiting "${ROW_RP%%:*}" "${ROW_RP#*:}" ;;
     esac
     # A worker's leg carries one result, and the fix comes after it, so a
-    # leg-bound worker is re-legged (shirabe#2675): its spent request is
-    # abandoned, and rebind opens a new one for the holding's entry point,
-    # renders the brief with the new --koto-leg, points the holding's return
-    # path at it and marks the spent leg's key replaced. The fixed result then
-    # comes back through the new leg, which wait_leg reads and the land step
-    # reads the round from. rebind never returns.
+    # leg-bound worker is re-legged (shirabe#2675): rebind checks the brief
+    # first, so a refused input touches nothing, then open_leg abandons the
+    # spent request (every request still open under the topic's coordinator)
+    # and opens a new one for the holding's entry point. rebind renders the
+    # brief with the new --koto-leg, points the holding's return path at it
+    # and marks the spent leg's key replaced. The fixed result then comes
+    # back through the new leg, which wait_leg reads and the land step reads
+    # the round from. rebind never returns.
     if [ "$ROW_RP" != message ] && [ -n "$ROW_RP" ]; then
-        "$KOTO" request abandon-request "${ROW_RP%%:*}" \
-            --rationale "$TOPIC was re-briefed for a fix and reports on a new leg" </dev/null >/dev/null ||
-            printf '%s: could not abandon the spent request %s\n' "$PROG" "${ROW_RP%%:*}" >&2
         rebind "$WORK/rebrief.json" "$TOPIC was re-briefed for a fix and reports on a new leg" \
             '.return_path = $rp | .dispatched = $d' no
     fi
