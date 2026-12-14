@@ -51,6 +51,23 @@
 //!   typed and a turn whose origin can't be read are decided as without the
 //!   mark, and `auto`, no value or any other value (`Interactive`, `1`) is
 //!   no mark.
+//! - A prompt niwa delivers into an existing session (a retask, a watch
+//!   continuation, a resume, or a wake by its session observer) carries the
+//!   same typed label as a person's later turn, so the record alone can't
+//!   tell them apart. niwa writes each delivery to the session's state file,
+//!   `$NIWA_SESSION_STATE_DIR/<session_id>.json` (schema
+//!   `niwa.session-state/v1`), as a ledger entry with its time, and the
+//!   guard reads that ledger as niwa's own reader does (`ledger`): each
+//!   entry claims the first unclaimed typed later turn in the closed
+//!   120-second window from its time, and a window holding two or more such
+//!   turns leaves all of them unplaced. A claimed turn is one nobody typed,
+//!   and it starts no clock; an unplaced one is decided by the run mode. A
+//!   state file the guard can't trust (not a regular 0600 file the user
+//!   owns, malformed, or naming another session), or a variable that is
+//!   relative or names a directory not under a niwa workspace, places no
+//!   typed later turn and starts no clock. No variable, and no file yet,
+//!   leave the decision to the record alone: niwa writes the file only on
+//!   its first delivery.
 //!
 //! The run mode is `CLAUDE_CODE_SESSION_ATTENDED`, which the harness sets for
 //! every hook (1 attended, 0 unattended). It reports a background session as
@@ -76,6 +93,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::Value;
+
+pub mod ledger;
+pub use ledger::Ledger;
 
 /// The tool the guard covers.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
@@ -163,6 +183,9 @@ pub struct Env {
     /// The hook's wall clock, in milliseconds since the Unix epoch; `None`
     /// when it can't be read.
     pub now_ms: Option<i64>,
+    /// `NIWA_SESSION_STATE_DIR`, where niwa keeps the session's ledger of
+    /// the prompts it put into the session (`ledger`).
+    pub state_dir: Option<String>,
 }
 
 impl Env {
@@ -184,6 +207,7 @@ impl Env {
             dispatch_mode: DispatchMode::from_process(),
             harness_dir: config.or(home),
             now_ms: wall_clock_ms(),
+            state_dir: std::env::var(ledger::STATE_DIR_VAR).ok(),
         }
     }
 }
@@ -520,7 +544,33 @@ fn scan_lines<R: BufRead>(
 /// after the opening turn. Only lines naming the turn or carrying a typed
 /// label or a queued command are parsed; an over-long line carrying only one
 /// of those is skipped.
+///
+/// This reads the record alone, as for a session no program prompted; see
+/// `turn_from_record_with` for one niwa's ledger may name prompts in.
+#[cfg(test)]
 pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
+    turn_from_record_with(reader, prompt_id, &Ledger::Empty)
+}
+
+/// One record entry labelled as typed, as the clock reads it.
+struct TypedEntry {
+    at: Typed,
+    /// Placed after the opening turn: a typed later turn or a queued command.
+    placed: bool,
+    /// A queued command rather than a turn's opening entry; no ledger entry
+    /// claims one, since a program's prompt starts a turn of its own.
+    queued: bool,
+    /// The entry starts the turn being decided.
+    decided: bool,
+}
+
+/// What `turn_from_record` reads, with niwa's `ledger` applied
+/// (`question_guard::ledger`): a typed later turn a ledger entry claims is a
+/// turn nobody typed, and one in a window holding two or more such turns,
+/// or with no readable time while the ledger has entries, is a turn whose
+/// origin isn't established. Neither sets the clock. An unreadable ledger
+/// leaves no typed turn established and no clock readable.
+pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Ledger) -> Turn {
     let mut typed = false;
     let mut odd = false;
     let mut not_typed = false;
@@ -528,8 +578,7 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
     let mut first = false;
     let mut copy = false;
     let mut copies: Vec<String> = Vec::new();
-    let mut last_typed = Typed::Never;
-    let mut last_typed_later = Typed::Never;
+    let mut entries: Vec<TypedEntry> = Vec::new();
     let needles: [&[u8]; 2] = [TYPED_NEEDLE, QUEUED_NEEDLE];
     let complete = scan_lines(reader, prompt_id.as_bytes(), &needles, |line| {
         let Ok(e) = serde_json::from_slice::<Value>(line) else {
@@ -542,8 +591,12 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
             let at = str_field(&e, "timestamp")
                 .and_then(parse_timestamp)
                 .map_or(Typed::Unreadable, Typed::At);
-            last_typed = at;
-            last_typed_later = at;
+            entries.push(TypedEntry {
+                at,
+                placed: true,
+                queued: true,
+                decided: false,
+            });
             return;
         }
         if str_field(&e, "type") != Some("user") || is_true(&e, "isCompactSummary") {
@@ -569,10 +622,13 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
                 .and_then(Value::as_u64)
                 .is_some_and(|i| i >= 2)
                 && !pid.is_some_and(|p| copies.iter().any(|c| c == p));
-            last_typed = at;
-            if placed {
-                last_typed_later = at;
-            }
+            let decided = str_field(&e, "turnPromptId").or(pid) == Some(prompt_id);
+            entries.push(TypedEntry {
+                at,
+                placed,
+                queued: false,
+                decided,
+            });
         }
         let turn_pid = str_field(&e, "turnPromptId").or(pid);
         if turn_pid != Some(prompt_id) {
@@ -599,42 +655,98 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
             None => {}
         }
     });
-    if !complete {
+    let origin = if !complete {
         // An entry of the turn was too long to read. Keep what the entries
         // already read settled: a not-typed label still denies, and a typed
         // label placed after the first turn still stands. Anything else is
         // unknown.
         if not_typed {
-            return Turn {
-                origin: Origin::NotTyped,
-                opening: first || copy || !later,
-                last_typed,
-                last_typed_later,
-            };
+            Origin::NotTyped
+        } else if typed && !odd && later && !first && !copy {
+            Origin::TypedLabel
+        } else {
+            return Turn::unknown();
         }
-        if typed && !odd && later && !first && !copy {
-            return Turn {
-                origin: Origin::TypedLabel,
-                opening: false,
-                last_typed,
-                last_typed_later,
-            };
-        }
-        return Turn::unknown();
-    }
-    let origin = if not_typed {
+    } else if not_typed {
         Origin::NotTyped
     } else if odd || !typed {
         Origin::Unknown
     } else {
         Origin::TypedLabel
     };
+    let (origin, counts) = apply_ledger(origin, &entries, ledger);
+    let mut last_typed = Typed::Never;
+    let mut last_typed_later = Typed::Never;
+    for (e, _) in entries.iter().zip(&counts).filter(|(_, c)| **c) {
+        last_typed = e.at;
+        if e.placed {
+            last_typed_later = e.at;
+        }
+    }
+    if *ledger == Ledger::Unreadable {
+        last_typed = Typed::Unreadable;
+        last_typed_later = Typed::Unreadable;
+    }
     Turn {
         origin,
         opening: first || copy || !later,
         last_typed,
         last_typed_later,
     }
+}
+
+/// The turn's origin once `ledger` is applied, and which typed entries still
+/// count for the clock: none a ledger entry claims or leaves ambiguous.
+fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Origin, Vec<bool>) {
+    let mut counts = vec![true; entries.len()];
+    let sends = match ledger {
+        Ledger::Empty => return (origin, counts),
+        Ledger::Unreadable => {
+            let origin = if origin == Origin::TypedLabel {
+                Origin::Unknown
+            } else {
+                origin
+            };
+            return (origin, counts);
+        }
+        Ledger::Entries(sends) => sends,
+    };
+    // The turns a program's prompt could be: typed later turns with a
+    // readable time, in time order. The opening turn is never claimed.
+    let mut candidates: Vec<(i64, usize)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.placed && !e.queued)
+        .filter_map(|(i, e)| match e.at {
+            Typed::At(t) => Some((t, i)),
+            _ => None,
+        })
+        .collect();
+    candidates.sort_by_key(|&(t, _)| t);
+    let times: Vec<i64> = candidates.iter().map(|&(t, _)| t).collect();
+    let (claimed, ambiguous) = ledger::claim(&times, sends);
+    let mut decided_claimed = false;
+    let mut decided_ambiguous = false;
+    for (k, &(_, i)) in candidates.iter().enumerate() {
+        if claimed[k] || ambiguous[k] {
+            counts[i] = false;
+        }
+        if entries[i].decided {
+            decided_claimed |= claimed[k];
+            decided_ambiguous |= ambiguous[k];
+        }
+    }
+    // A typed later turn with no readable time can't be placed against the
+    // ledger's windows.
+    let decided_unplaced = entries
+        .iter()
+        .any(|e| e.decided && e.placed && !e.queued && !matches!(e.at, Typed::At(_)));
+    let origin = match origin {
+        Origin::TypedLabel if decided_ambiguous || decided_unplaced => Origin::Unknown,
+        Origin::TypedLabel if decided_claimed => Origin::NotTyped,
+        o => o,
+    };
+    (origin, counts)
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -673,8 +785,9 @@ fn read_turn(input: &Value, env: &Env) -> Turn {
     let Some(resolved) = checked_record_path(path, env.harness_dir.as_deref()) else {
         return unknown;
     };
+    let ledger = ledger::read(env.state_dir.as_deref(), str_field(input, "session_id"));
     match File::open(resolved) {
-        Ok(f) => turn_from_record(BufReader::with_capacity(1 << 16, f), prompt_id),
+        Ok(f) => turn_from_record_with(BufReader::with_capacity(1 << 16, f), prompt_id, &ledger),
         Err(_) => unknown,
     }
 }
@@ -941,6 +1054,7 @@ mod tests {
             dispatch_mode: DispatchMode::Unmarked,
             harness_dir: None,
             now_ms: Some(NOW),
+            state_dir: None,
         }
     }
 
@@ -1569,5 +1683,337 @@ no person is known to have typed in this session in the last 30 minutes, or a su
         assert_eq!(PATIENCE_MS % MIN, 0);
         let said = format!("in the last {} minutes", PATIENCE_MS / MIN);
         assert!(REASON.contains(&said), "{said}");
+    }
+
+    // -----------------------------------------------------------------------
+    // niwa's wake ledger
+
+    fn turn_with(rows: &[Value], pid: &str, ledger: &Ledger) -> Turn {
+        let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+        turn_from_record_with(text.as_bytes(), pid, ledger)
+    }
+
+    fn sends(at: &[i64]) -> Ledger {
+        Ledger::Entries(at.to_vec())
+    }
+
+    fn allows(t: &Turn, m: RunMode) -> bool {
+        turn_allows_prompt(t, m, DispatchMode::Unmarked, Some(NOW))
+    }
+
+    #[test]
+    fn a_turn_the_ledger_claims_is_one_nobody_typed() {
+        // niwa's observer recorded its wake a second before the woken turn.
+        let rows = [typed("d", 1), typed_at("w", 2, NOW - MIN)];
+        let t = turn_with(&rows, "w", &sends(&[NOW - MIN - 1000]));
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert!(!t.opening);
+        assert!(!allows(&t, RunMode::Unattended));
+        // The same turn with no ledger entry is a person's.
+        let t = turn_with(&rows, "w", &Ledger::Empty);
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(allows(&t, RunMode::Unattended));
+    }
+
+    #[test]
+    fn a_claimed_turn_starts_no_clock() {
+        // A notice after a wake, with nobody typing: denied, where the same
+        // record with no ledger allows it on the wake's time.
+        let rows = [
+            typed("d", 1),
+            typed_at("w", 2, NOW - 2 * MIN),
+            notice("n", 3),
+        ];
+        let claimed = turn_with(&rows, "n", &sends(&[NOW - 2 * MIN]));
+        assert_eq!(claimed.last_typed_later, Typed::Never);
+        assert!(!allows(&claimed, RunMode::Unattended));
+        let plain = turn_with(&rows, "n", &Ledger::Empty);
+        assert_eq!(plain.last_typed_later, Typed::At(NOW - 2 * MIN));
+        assert!(allows(&plain, RunMode::Unattended));
+        // A person's earlier turn still sets the clock past a later wake.
+        let rows = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - 10 * MIN),
+            typed_at("w", 3, NOW - 2 * MIN),
+        ];
+        let t = turn_with(&rows, "w", &sends(&[NOW - 2 * MIN - 500]));
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert_eq!(t.last_typed_later, Typed::At(NOW - 10 * MIN));
+        assert!(allows(&t, RunMode::Unattended));
+    }
+
+    #[test]
+    fn a_typed_turn_outside_every_window_is_a_persons() {
+        let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN)];
+        // The entry's window ended before the turn.
+        let t = turn_with(&rows, "p", &sends(&[NOW - 10 * MIN]));
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(allows(&t, RunMode::Unattended));
+        // The entry was written after the turn.
+        let t = turn_with(&rows, "p", &sends(&[NOW]));
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(allows(&t, RunMode::Unattended));
+        // The window's one turn is the wake; a person's turn after it isn't
+        // claimed by an entry already used.
+        let rows = [
+            typed("d", 1),
+            typed_at("w", 2, NOW - 10 * MIN),
+            typed_at("p", 3, NOW - MIN),
+        ];
+        let t = turn_with(&rows, "p", &sends(&[NOW - 10 * MIN - 1000]));
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+    }
+
+    #[test]
+    fn the_claim_window_is_closed_at_120_seconds() {
+        let s = NOW - 5 * MIN;
+        let at = |ms: i64| {
+            let rows = [typed("d", 1), typed_at("p", 2, ms)];
+            turn_with(&rows, "p", &sends(&[s])).origin
+        };
+        assert_eq!(at(s), Origin::NotTyped);
+        assert_eq!(at(s + ledger::CLAIM_WINDOW_MS), Origin::NotTyped);
+        assert_eq!(at(s + ledger::CLAIM_WINDOW_MS + 1), Origin::TypedLabel);
+        assert_eq!(at(s - 1), Origin::TypedLabel);
+        assert_eq!(ledger::CLAIM_WINDOW_MS, 120_000);
+    }
+
+    #[test]
+    fn a_window_holding_two_typed_turns_leaves_both_unknown() {
+        let s = NOW - 5 * MIN;
+        let rows = [
+            typed("d", 1),
+            typed_at("a", 2, s + 1000),
+            typed_at("b", 3, s + 2000),
+        ];
+        for pid in ["a", "b"] {
+            let t = turn_with(&rows, pid, &sends(&[s]));
+            assert_eq!(t.origin, Origin::Unknown, "{pid}");
+            assert!(!allows(&t, RunMode::Unattended), "{pid}");
+            assert!(allows(&t, RunMode::Attended), "{pid}");
+            assert_eq!(t.last_typed_later, Typed::Never, "{pid}");
+        }
+    }
+
+    #[test]
+    fn a_typed_turn_with_no_time_is_unknown_beside_a_ledger() {
+        let mut bare = typed("p", 2);
+        bare["timestamp"] = Value::Null;
+        let rows = [typed("d", 1), bare];
+        assert_eq!(
+            turn_with(&rows, "p", &sends(&[NOW - 100 * MIN])).origin,
+            Origin::Unknown
+        );
+        assert_eq!(
+            turn_with(&rows, "p", &Ledger::Empty).origin,
+            Origin::TypedLabel
+        );
+    }
+
+    #[test]
+    fn an_unreadable_ledger_establishes_no_typed_turn_and_no_clock() {
+        let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN)];
+        let t = turn_with(&rows, "p", &Ledger::Unreadable);
+        assert_eq!(t.origin, Origin::Unknown);
+        assert!(!allows(&t, RunMode::Unattended));
+        assert!(allows(&t, RunMode::Attended));
+        let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN), notice("n", 3)];
+        let t = turn_with(&rows, "n", &Ledger::Unreadable);
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert_eq!(t.last_typed_later, Typed::Unreadable);
+        assert!(!allows(&t, RunMode::Unattended));
+    }
+
+    #[test]
+    fn an_empty_ledger_reads_as_the_record_alone() {
+        let fixtures: [(Vec<Value>, &str); 4] = [
+            (vec![typed("d", 1)], "d"),
+            (vec![typed("d", 1), typed_at("p", 2, NOW - MIN)], "p"),
+            (
+                vec![typed("d", 1), typed_at("p", 2, NOW - MIN), notice("n", 3)],
+                "n",
+            ),
+            (
+                vec![typed("d", 1), notice("n", 2), queued(human(), NOW - MIN)],
+                "n",
+            ),
+        ];
+        for (rows, pid) in fixtures {
+            assert_eq!(
+                turn_with(&rows, pid, &Ledger::Empty),
+                turn_of(&rows, pid),
+                "{pid}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_queued_command_is_never_claimed() {
+        // A person typing into a running turn starts no turn of its own, so
+        // no entry claims it, and it keeps the clock.
+        let rows = [typed("d", 1), notice("n", 2), queued(human(), NOW - MIN)];
+        let t = turn_with(&rows, "n", &sends(&[NOW - MIN - 500]));
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+        assert!(allows(&t, RunMode::Unattended));
+    }
+
+    #[test]
+    fn a_notification_is_denied_with_or_without_a_ledger() {
+        let rows = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - 40 * MIN),
+            notice("n", 3),
+        ];
+        for l in [
+            Ledger::Empty,
+            sends(&[NOW - 100 * MIN]),
+            sends(&[NOW - 40 * MIN]),
+        ] {
+            let t = turn_with(&rows, "n", &l);
+            assert_eq!(t.origin, Origin::NotTyped, "{l:?}");
+            assert!(!allows(&t, RunMode::Unattended), "{l:?}");
+        }
+    }
+
+    /// A workspace root holding `.niwa/workspace.toml`, its session-state
+    /// directory and a harness record, under the test's temporary directory.
+    struct Store {
+        base: PathBuf,
+        state: PathBuf,
+        rec: PathBuf,
+    }
+
+    impl Store {
+        fn new(tag: &str) -> Store {
+            let base = std::env::temp_dir()
+                .join(format!("shirabe-qg-ledger-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let root = base.join("ws");
+            std::fs::create_dir_all(root.join(".niwa")).unwrap();
+            std::fs::write(root.join(".niwa/workspace.toml"), "").unwrap();
+            let state = root.join(".niwa-launch/session-state");
+            std::fs::create_dir_all(&state).unwrap();
+            let records = base.join("harness/projects/p");
+            std::fs::create_dir_all(&records).unwrap();
+            let rec = records.join("s-1.jsonl");
+            let rows = [typed("d", 1), typed_at("w", 2, NOW - MIN)];
+            let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(&rec, text).unwrap();
+            Store { base, state, rec }
+        }
+
+        fn env(&self) -> Env {
+            Env {
+                harness_dir: Some(self.base.join("harness")),
+                state_dir: Some(self.state.display().to_string()),
+                ..env(RunMode::Unattended)
+            }
+        }
+
+        fn write_state(&self, body: &str, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            let p = self.state.join("s-1.json");
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+
+        fn denies(&self, e: &Env) -> bool {
+            let input = format!(
+                r#"{{"tool_name":"AskUserQuestion","session_id":"s-1","prompt_id":"w","transcript_path":"{}"}}"#,
+                self.rec.display()
+            );
+            should_deny(input.as_bytes(), e)
+        }
+    }
+
+    impl Drop for Store {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    fn state_doc(at_ms: i64) -> String {
+        format!(
+            r#"{{"schema":"niwa.session-state/v1","session_id":"s-1","ledger":[{{"at":"{}","kind":"observe","by":{{"armed_by_user":"u"}}}}]}}"#,
+            stamp(at_ms)
+        )
+    }
+
+    #[test]
+    fn decision_reads_the_ledger_niwa_names() {
+        let s = Store::new("claim");
+        // No state file: an empty ledger, today's decision.
+        assert!(!s.denies(&s.env()));
+        // The observer's entry claims the woken turn.
+        s.write_state(&state_doc(NOW - MIN - 1000), 0o600);
+        assert!(s.denies(&s.env()));
+        // An entry from long before claims nothing.
+        s.write_state(&state_doc(NOW - 60 * MIN), 0o600);
+        assert!(!s.denies(&s.env()));
+        // No variable: today's decision, whatever the file holds.
+        s.write_state(&state_doc(NOW - MIN - 1000), 0o600);
+        let e = Env {
+            state_dir: None,
+            ..s.env()
+        };
+        assert!(!s.denies(&e));
+    }
+
+    #[test]
+    fn decision_refuses_a_state_file_it_cannot_trust() {
+        let s = Store::new("bad");
+        // Bad JSON, an unknown kind, a mode other than 0600.
+        for (body, mode) in [
+            ("not json".to_string(), 0o600),
+            (
+                state_doc(NOW - 60 * MIN).replace("\"observe\"", "\"nudge\""),
+                0o600,
+            ),
+            (state_doc(NOW - 60 * MIN), 0o644),
+        ] {
+            s.write_state(&body, mode);
+            assert!(s.denies(&s.env()), "{body} {mode:o}");
+            let attended = Env {
+                run_mode: RunMode::Attended,
+                ..s.env()
+            };
+            assert!(!s.denies(&attended), "{body} {mode:o}");
+        }
+        // A symbolic link in the file's place.
+        let p = s.state.join("s-1.json");
+        std::fs::remove_file(&p).unwrap();
+        let target = s.base.join("elsewhere.json");
+        std::fs::write(&target, state_doc(NOW - 60 * MIN)).unwrap();
+        std::os::unix::fs::symlink(&target, &p).unwrap();
+        assert!(s.denies(&s.env()));
+    }
+
+    #[test]
+    fn decision_refuses_a_stale_or_unusable_state_directory() {
+        let s = Store::new("stale");
+        // The workspace root no longer holds .niwa/workspace.toml.
+        std::fs::remove_file(s.base.join("ws/.niwa/workspace.toml")).unwrap();
+        assert!(s.denies(&s.env()));
+        // A relative value.
+        let e = Env {
+            state_dir: Some("ws/.niwa-launch/session-state".into()),
+            ..s.env()
+        };
+        assert!(s.denies(&e));
+        // No session id to name the file by.
+        let s = Store::new("noid");
+        let input = format!(
+            r#"{{"tool_name":"AskUserQuestion","prompt_id":"w","transcript_path":"{}"}}"#,
+            s.rec.display()
+        );
+        assert!(should_deny(input.as_bytes(), &s.env()));
+    }
+
+    #[test]
+    fn a_missing_state_directory_under_a_current_root_is_an_empty_ledger() {
+        let s = Store::new("nodir");
+        std::fs::remove_dir_all(s.base.join("ws/.niwa-launch")).unwrap();
+        assert!(!s.denies(&s.env()));
     }
 }

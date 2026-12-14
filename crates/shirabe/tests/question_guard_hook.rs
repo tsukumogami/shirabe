@@ -489,3 +489,77 @@ fn off_switch_is_exactly_off() {
         );
     }
 }
+
+/// A session niwa woke in place: its dispatch brief, then a later turn
+/// labelled as typed (as Claude Code labels a prompt niwa delivers) dated
+/// `woke_ms`. Returns the hook input for a question in that later turn, and
+/// the session-state directory under a workspace root that holds
+/// `.niwa/workspace.toml`.
+fn woken_session(h: &Host, woke_ms: i64) -> (String, PathBuf) {
+    let turn = |pid: &str, index: u64, at: &str| {
+        json!({"type":"user","promptId":pid,"turnPromptId":pid,"origin":{"kind":"human"},
+               "promptSource":"typed","turnOrigin":"human","timestamp":at,
+               "turnPosition":{"promptIndex":index,"turnIndex":index}})
+        .to_string()
+    };
+    let rec = h.path("home/.claude/projects/p/woken.jsonl");
+    let text = format!(
+        "{}\n{}\n",
+        turn("brief", 1, &stamp(woke_ms - 60 * 60_000)),
+        turn("woke", 2, &stamp(woke_ms))
+    );
+    std::fs::write(&rec, text).unwrap();
+    let root = h.path("ws");
+    std::fs::create_dir_all(root.join(".niwa")).unwrap();
+    std::fs::write(root.join(".niwa/workspace.toml"), "").unwrap();
+    let state = root.join(".niwa-launch/session-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let input = json!({"session_id":"woken-1","transcript_path":rec.display().to_string(),
+                       "prompt_id":"woke","hook_event_name":"PreToolUse",
+                       "tool_name":"AskUserQuestion","tool_input":{}})
+    .to_string();
+    (input, state)
+}
+
+fn write_ledger(state: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = state.join("woken-1.json");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+fn observe_entry(at_ms: i64) -> String {
+    json!({"schema":"niwa.session-state/v1","session_id":"woken-1",
+           "ledger":[{"at":stamp(at_ms),"kind":"observe",
+                      "by":{"watcher":{"pid":1,"host":"h","start":stamp(at_ms - 60_000)},
+                            "armed_by_user":"u"}}]})
+    .to_string()
+}
+
+#[test]
+fn a_turn_niwas_ledger_claims_is_denied_when_unattended() {
+    let h = Host::new();
+    let woke = now_ms() - 60_000;
+    let (input, state) = woken_session(&h, woke);
+    let dir = state.display().to_string();
+    let var = ("NIWA_SESSION_STATE_DIR", dir.as_str());
+    // No ledger file yet: the later turn reads as a person's, as today.
+    assert_eq!(h.run(&input, &[UNATT, var]), "", "no state file");
+    // The observer recorded its wake a second before the turn.
+    write_ledger(&state, &observe_entry(woke - 1000));
+    assert_deny(&h.run(&input, &[UNATT, var]), "claimed by the observer");
+    // Without the variable the ledger isn't read.
+    assert_eq!(h.run(&input, &[UNATT]), "", "no variable");
+    // An entry whose window ended before the turn claims nothing.
+    write_ledger(&state, &observe_entry(woke - 121_000));
+    assert_eq!(h.run(&input, &[UNATT, var]), "", "outside the window");
+    // A state file that can't be read: denied unattended, allowed attended.
+    write_ledger(&state, "not json");
+    assert_deny(&h.run(&input, &[UNATT, var]), "unreadable state file");
+    assert_eq!(h.run(&input, &[ATT, var]), "", "unreadable, attended");
+    // A notification is denied as before, ledger or not.
+    assert_deny(
+        &h.run(&h.input("background-notification"), &[ATT, var]),
+        "notification",
+    );
+}
