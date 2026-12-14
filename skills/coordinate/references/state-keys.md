@@ -1160,6 +1160,18 @@ and writes the new request's key `open` with `from` naming the old one; or
 `unwatchable`, its holding moved to message. dispatch-common.sh lists the
 states and their meaning.
 
+The key also keeps the launched worker's identity, so a later reader can
+tell whether a result came from the worker this leg was given to:
+`harness_id`, the id niwa's `Dispatched session` line names, and
+`dispatch_id`, niwa's dispatch id from its listing, kept for audit only.
+`dispatch-worker.sh` writes both at the launch's confirm, before it exits,
+each only when it matches its pattern in dispatch-common.sh; a launch with no
+`Dispatched session` line is reported and keeps no harness id. When the same
+worker moves to a new leg (a re-leg, a re-brief, an execution sent), the new
+key gets both ids copied from the old one; a dispatch to a new worker writes
+that worker's own. Neither id goes into the brief, the holding or the record,
+and no niwa caller key, nor a hash of one, is ever written to a leg key.
+
 A leg's result whose payload carries `question` (one question identity, or
 several separated by spaces) is a worker's run waiting on the questions it
 raised. `wait-target.sh` offers it once with disposition `question` and the

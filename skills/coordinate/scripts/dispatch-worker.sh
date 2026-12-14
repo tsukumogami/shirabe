@@ -1441,6 +1441,36 @@ leg_state() {
           else "spent" end' || die 2 "koto's record of request $1 is not JSON"
 }
 
+# carry_identity <old return path>: the same worker moves from the leg <old>
+# names to the one open_leg just opened (a re-leg, a re-brief, an execution
+# sent), so its harness_id and dispatch_id follow it to the new key. Only a
+# key of this topic is read, and only values matching their patterns are
+# copied. A new worker's dispatch never comes here: its confirm writes its
+# own ids (keep_identity). Failures are reported, never fatal.
+carry_identity() {
+    local old=$1 okey nkey f v n=0
+    case "$old" in message | '') return 0 ;; esac
+    case "$RETURN_PATH" in message | '') return 0 ;; esac
+    okey=$(dc_leg_get "$SESSION" "${old%%:*}" "${old#*:}") || return 0
+    [ "$(jq -r '.topic // "" | strings' <<<"$okey")" = "$TOPIC" ] || return 0
+    nkey=$(dc_leg_get "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}") || {
+        printf '%s: could not read the leg key for %s: the worker identity is not carried\n' "$PROG" "$RETURN_PATH" >&2
+        return 0
+    }
+    for f in harness_id dispatch_id; do
+        v=$(dc_leg_field "$okey" "$f" 2>/dev/null) || v=""
+        case "$f" in
+            harness_id) [[ $v =~ $DC_RE_HARNESS_ID ]] || v="" ;;
+            dispatch_id) [[ $v =~ $DC_RE_DISPATCH_ID ]] || v="" ;;
+        esac
+        [ -n "$v" ] || continue
+        nkey=$(dc_leg_field "$nkey" "$f" "$v") || { n=-1; break; }
+        n=1
+    done
+    [ "$n" = 0 ] && return 0
+    [ "$n" = 1 ] && dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$nkey" && return 0
+    printf '%s: could not carry the worker identity to the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
+}
 # rebind <input> <why> <row-jq> <need-leg>: never returns. Open the worker's new
 # return path for the input's entry point, render its brief with it, and
 # rewrite the holding through <row-jq> (given $rp, $ep, $mode, $d). Prints
@@ -1966,6 +1996,13 @@ keep_identity() {
             }
         fi
     fi
+    # A launch confirmed from niwa's own output hasn't read the listing, which
+    # is where the dispatch id is: read it once here. A listing that can't be
+    # read, or has no row for the topic, leaves the dispatch id absent.
+    if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
+        find_session >/dev/null 2>&1 ||
+            printf '%s: niwa listing has no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
+    fi
     if [ -f "$WORK/listed.json" ]; then
         did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json" 2>/dev/null) || did=""
         [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
@@ -1982,36 +2019,6 @@ keep_identity() {
         return 0
     fi
     printf '%s: could not write the worker identity into the leg key for %s\n' "$PROG" "$rp" >&2
-}
-# carry_identity <old return path>: the same worker moves from the leg <old>
-# names to the one open_leg just opened (a re-leg, a re-brief, an execution
-# sent), so its harness_id and dispatch_id follow it to the new key. Only a
-# key of this topic is read, and only values matching their patterns are
-# copied. A new worker's dispatch never comes here: its confirm writes its
-# own ids (keep_identity). Failures are reported, never fatal.
-carry_identity() {
-    local old=$1 okey nkey f v n=0
-    case "$old" in message | '') return 0 ;; esac
-    case "$RETURN_PATH" in message | '') return 0 ;; esac
-    okey=$(dc_leg_get "$SESSION" "${old%%:*}" "${old#*:}") || return 0
-    [ "$(jq -r '.topic // "" | strings' <<<"$okey")" = "$TOPIC" ] || return 0
-    nkey=$(dc_leg_get "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}") || {
-        printf '%s: could not read the leg key for %s: the worker identity is not carried\n' "$PROG" "$RETURN_PATH" >&2
-        return 0
-    }
-    for f in harness_id dispatch_id; do
-        v=$(dc_leg_field "$okey" "$f" 2>/dev/null) || v=""
-        case "$f" in
-            harness_id) [[ $v =~ $DC_RE_HARNESS_ID ]] || v="" ;;
-            dispatch_id) [[ $v =~ $DC_RE_DISPATCH_ID ]] || v="" ;;
-        esac
-        [ -n "$v" ] || continue
-        nkey=$(dc_leg_field "$nkey" "$f" "$v") || { n=-1; break; }
-        n=1
-    done
-    [ "$n" = 0 ] && return 0
-    [ "$n" = 1 ] && dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$nkey" && return 0
-    printf '%s: could not carry the worker identity to the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
 }
 # send_dispatched: the dispatched event (the header's step 7), from what the
 # run already holds: the holding row, the leg this run opened, niwa's output,

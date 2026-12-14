@@ -288,9 +288,13 @@ case "$1" in
             done
         fi
         case "$mode" in
+            # NIWA_HID is the harness id the `Dispatched session` line names
+            # (default 0), and NIWA_NO_HID=1 leaves the line out; NIWA_DID
+            # gives the listing row a dispatch_id.
             ok)
-                jq -c '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"}]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
-                printf 'Dispatched session 0\n  instance: /p\n  session name: %s\n' "$NIWA_NAME"
+                jq -c --arg d "${NIWA_DID:-}" '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+                [ "${NIWA_NO_HID:-}" = 1 ] || printf 'Dispatched session %s\n' "${NIWA_HID:-0}"
+                printf '  instance: /p\n  session name: %s\n' "$NIWA_NAME"
                 ;;
             fail) exit 1 ;;
             # niwa's never-wider refusal, before any instance exists.
@@ -421,7 +425,7 @@ reset() {
     printf '%s' "$PICK_ROADMAP" >"$ST/ctx/coord/pick.json"
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
-    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL
+    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
 }
 # The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
@@ -2013,6 +2017,106 @@ req_view req_7 closed deliver open
 run >/dev/null 2>&1; RC=$?
 eq  "redispatch: a message-path re-dispatch: dispatches" "0 message" "$RC $(row return_path)"
 eq  "  ... and replaces the topic's earlier key" replaced "$(left_state req_7 deliver)"
+fi
+
+# --- the launched worker's identity on its leg key (shirabe#2678) -------------------------------------------
+#
+# A confirmed launch writes the worker's harness id (niwa's `Dispatched
+# session` line) and dispatch id (its listing row) into the leg key before the
+# run exits; a value off its pattern is kept as absent; the same worker moved
+# to a new leg carries both; a new worker writes its own; and neither id
+# reaches the brief, the holding or the record.
+
+HID=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+DID=disp.w7.0002
+# The fields a leg key may hold: anything else (a caller key, a hash of one)
+# is a field nobody declared.
+KEY_FIELDS='["child","dispatch_id","from","harness_id","inputs","leg","new_request","opened","rebriefed","request","state","templates","topic","unit"]'
+if section "deliver" "the worker's identity on its leg key"; then
+reset "$INPUT_DELIVER"
+export NIWA_HID=$HID NIWA_DID=$DID
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "identity: the launch is confirmed" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+eq  "  ... the leg key holds the harness id and the dispatch id" "$HID $DID" \
+    "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... and nothing on stderr about them" "" "$(grep -E 'harness id|identity' "$T/id.err")"
+eq  "  ... the key holds no field outside the declared set" "[]" \
+    "$(lkey req_1 deliver | jq -c --argjson k "$KEY_FIELDS" '[keys[] | select(. as $f | $k | index($f) | not)]')"
+lacks "identity: the brief holds neither id" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$HID"
+lacks "  ... (the dispatch id)" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$DID"
+lacks "  ... nor does the holding" "$(cat "$ST/rows/plugin-api.json")" "$HID"
+lacks "  ... (the dispatch id)" "$(cat "$ST/rows/plugin-api.json")" "$DID"
+lacks "  ... nor any record write or coord-log call" "$(grep -E 'record write|^coord-log' "$ST/calls.log")" "$HID"
+lacks "  ... (the dispatch id)" "$(grep -E 'record write|^coord-log' "$ST/calls.log")" "$DID"
+lacks "  ... nor the prompt sent to the worker" "$(cat "$ST/prompt")" "$HID"
+reset "$INPUT_DELIVER"
+export NIWA_NO_HID=1
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "identity: no Dispatched session line still dispatches" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+eq  "  ... and the key holds no harness id" null "$(lkey req_1 deliver | jq -c .harness_id)"
+has "  ... the missing line is reported at launch" "$(cat "$T/id.err")" "niwa printed no harness id for plugin-api"
+unset NIWA_NO_HID
+for bad_hid in "0a1b2c3d;rm" "0a1b2c3d 4e5f"; do
+    reset "$INPUT_DELIVER"
+    export NIWA_HID=$bad_hid NIWA_DID="disp 1;x"
+    OUT=$(run 2>"$T/id.err"); RC=$?
+    eq  "identity: a harness id [$bad_hid] off its pattern still dispatches" 0 "$RC"
+    eq  "  ... and neither it nor a dispatch id off its pattern is kept" "null null" \
+        "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+    has "  ... the harness id is reported as not kept" "$(cat "$T/id.err")" "is not a session id: it is not kept"
+    lacks "  ... without printing it" "$(cat "$T/id.err")" "$bad_hid"
+done
+unset NIWA_HID NIWA_DID
+fi
+
+if section "deliver" "the worker's identity: a new worker writes its own"; then
+reset "$INPUT_DELIVER"
+seed_leg req_7 deliver plugin-api open
+jq -c --arg h "$HID" --arg d "$DID" '.harness_id = $h | .dispatch_id = $d' "$ST/ctx/legs/req_7/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_7/deliver"
+req_view req_7 closed deliver open
+NEW_HID=9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a
+export NIWA_HID=$NEW_HID NIWA_DID=disp.w7.0003
+run >/dev/null 2>&1; RC=$?
+eq  "identity: a re-dispatch to a new worker dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+eq  "  ... its new key holds the new worker's ids, not the earlier worker's" "$NEW_HID disp.w7.0003" \
+    "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... and the earlier key keeps its own" "$HID $DID" "$(lkey req_7 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+unset NIWA_HID NIWA_DID
+fi
+
+if section "scope" "the worker's identity: a re-leg and a re-brief carry it"; then
+reset "$INPUT_SCOPE"
+export NIWA_HID=$HID NIWA_DID=$DID
+run >/dev/null 2>&1
+unset NIWA_HID NIWA_DID
+eq  "identity: the scope worker's key holds its ids" "$HID $DID" "$(lkey req_1 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+spent resolved explicit
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+: >"$ST/calls.log"
+run --releg >/dev/null 2>"$T/rl.err"; RC=$?
+eq  "identity: --releg moves the worker: exit 0" "0 leg req_2:scope" "$RC $(row return_path)"
+lacks "  ... with no error on stderr (every function it calls is defined by then)" "$(cat "$T/rl.err")" "command not found"
+eq  "  ... and copies both ids to the new key" "$HID $DID" "$(lkey req_2 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... with no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+reset "$INPUT_SCOPE"
+export NIWA_HID=$HID NIWA_DID=$DID
+run >/dev/null 2>&1
+unset NIWA_HID NIWA_DID
+printf 'plugin-api' >"$ST/ctx/report_topic"
+waiting_leg closed
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+eq  "identity: an answered question's re-brief moves the worker to a new leg" "0 leg req_2:scope" "$RC $(row return_path)"
+eq  "  ... and copies both ids to the new key" "$HID $DID" "$(lkey req_2 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+lacks "  ... the re-brief's brief holds neither id" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$HID"
+reset "$INPUT_SCOPE"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+spent resolved explicit
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+run --releg >/dev/null 2>&1
+eq  "identity: a re-leg of a key with no ids writes none" "null null" "$(lkey req_2 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 fi
 
 # --- a stranded holding (PRD R15; shirabe#732) ---------------------------------------------------------------
