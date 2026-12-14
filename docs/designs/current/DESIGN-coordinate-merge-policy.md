@@ -785,4 +785,12 @@ The acceptance binds to one head, so a push needs a new settle. A red check
 no entry names, a dirty merge state, an empty board, a job with no step that
 succeeded, a required check missing, an entry not settled, or a decisions
 list that can't be read all leave the board `unverified`. Matching is by the
-check's name exactly; two jobs that share a name are accepted together.
+check's name exactly, so two jobs that share a name (matrix legs with the same
+display name) are accepted together.
+
+The issue proposed marking the board `source: decision`. `source` already
+says where the board was read from (the checks, or the Actions jobs and
+statuses), a fact the acceptance doesn't change, so it stays as read, and
+the decision is named in its own `decision` field. Accepts lives only in the
+session's Decisions section: the archived tables older GitHub records carry
+keep their columns, and nothing archives an entry any more.

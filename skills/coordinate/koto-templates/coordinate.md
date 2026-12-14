@@ -4275,7 +4275,10 @@ check. When every red on the board is a job or required check a settled entry
 accepts at that pull request and head, and every red run is red only through
 such jobs, the head is verified, and `coord/board.json` names the entries and
 checks in `decision`. A new head, a red check no entry names, a dirty merge
-state or an entry that isn't settled still reads unverified.
+state or an entry that isn't settled still reads unverified. The board is read
+only here, so settle the entry before verify reads it; once a verify has
+already read the board red, the acceptance counts at the worker's next `done`
+report, which brings the unit back here.
 
 **What the GitHub token must read.** In every repository a unit touches: pull
 requests, issues, contents, Actions runs and their jobs, the base branch's
