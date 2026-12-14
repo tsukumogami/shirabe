@@ -19,10 +19,14 @@
 #              full list, done units included. pick-facts.sh only writes
 #              positions inside that list; one outside it (never written)
 #              is left as its number rather than dropped.
+#              A roadmap unit's `issue` stays when it names one and goes,
+#              with the other nulls, when the roadmap records none.
 #   holdings   every holding, with the same fields left out.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
-#   go_aheads, decisions
-#              as the facts carry them; a key the facts lack stays absent. A
+#   go_aheads, decisions, unpaired
+#              as the facts carry them (unpaired, the tags of the roadmap
+#              units that record no issue and are never offered, at roadmap
+#              scope only); a key the facts lack stays absent. A
 #              key added to the facts reaches the decider only once it is
 #              named here; pick-facts_test.sh pins the slice's key set.
 #
@@ -41,7 +45,7 @@ def pick_slice_done: .done == true and .holding == null and .verdict_owed != tru
 def pick_slice:
     (.units // []) as $u
     | with_entries(select(.key | IN("scope", "name", "host", "cap", "active", "parked", "parked_bound",
-                                    "paused_all", "pauses", "go_aheads", "decisions")))
+                                    "paused_all", "pauses", "go_aheads", "decisions", "unpaired")))
     + {done: ((.done // []) + [$u[] | select(pick_slice_done) | .unit]),
        units: [$u[] | select(pick_slice_done | not)
                | if (.blocked_by | type) == "array"

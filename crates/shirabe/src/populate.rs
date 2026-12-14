@@ -1,43 +1,43 @@
 //! `shirabe roadmap populate` -- roadmap-native populate path.
 //!
 //! Reads a roadmap's items section (`## Features`, or `## Milestones` on a
-//! `roadmap/v3` roadmap), builds a per-feature manifest
-//! in the shape the canonical `create-issues-batch.sh` primitive consumes,
-//! creates one planning issue per feature on GitHub (via discrete `gh
-//! issue create` invocations), then renders the feature-keyed Implementation
-//! Issues table and the dependency diagram and writes both into the
+//! `roadmap/v3` roadmap), renders the feature-keyed Implementation Issues
+//! table and the dependency diagram from it, and writes both into the
 //! reserved sections by structural section replacement -- the body between
 //! each section's heading and the next `## ` heading is replaced; the
 //! heading itself is preserved.
 //!
-//! The R14 approval gate lives in the calling skill phase
-//! (`skills/roadmap/SKILL.md`), NOT in this subcommand. The subcommand is
-//! the primitive that creates issues when invoked; the caller decides
-//! whether to invoke it under interactive vs `--auto` semantics.
+//! Populate files no issues and makes no GitHub call. Issue filing moved to
+//! `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`, which creates
+//! the roadmap's issue and each unfinished milestone's issue and records
+//! them in the roadmap. `--issues` is kept only to refuse with that pointer
+//! (exit 2) before reading anything.
 //!
-//! Security invariants this module enforces:
-//!
-//! - `gh` arguments are passed via `Command::arg(...)`, which Rust hands to
-//!   the OS as a `posix_spawn` argv array. No shell, no string-template
-//!   interpolation, no `sh -c`. Feature labels containing shell
-//!   metacharacters round-trip verbatim into the issue title and the
-//!   rendered table.
-//! - Section-replacement writes are atomic: render into a temp file inside
-//!   the roadmap's parent directory, then `std::fs::rename` over the
-//!   original. A failed run leaves the roadmap unchanged byte-for-byte.
+//! Section-replacement writes are atomic: render into a temp file inside the
+//! roadmap's parent directory, then `std::fs::rename` over the original. A
+//! failed run leaves the roadmap unchanged byte-for-byte.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 
 use shirabe_validate::features::{dependency_positions, RoadmapVersion};
 use shirabe_validate::statuses::{self, StatusFamily, StatusProps};
 use shirabe_validate::{
-    extract_needs_label, is_stable_table_key, parse_doc, parse_features, strip_label_decoration,
-    Feature,
+    extract_needs_label, is_prefix_label, is_stable_table_key, parse_doc, parse_features,
+    strip_label_decoration, Feature,
 };
+
+/// What `populate --issues` prints before it exits 2. It names the command
+/// that files issues now, so a caller that still passes the flag learns where
+/// filing went rather than getting a silent issueless render.
+pub const ISSUES_REFUSAL: &str = "error: shirabe roadmap populate no longer files issues; \
+issue filing moved to `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`, \
+which creates the roadmap's issue and each unfinished milestone's issue and records them \
+in the roadmap. To re-render the generated sections, run \
+`shirabe roadmap populate <roadmap> --no-issues`.";
 
 /// Clap-parsed args for `shirabe roadmap populate`.
 #[derive(clap::Args, Debug)]
@@ -45,50 +45,39 @@ pub struct PopulateArgs {
     /// Path to the roadmap document to populate.
     pub roadmap_path: String,
 
-    /// Milestone name to assign to all created issues.
+    /// Milestone name written as a `### Milestone: <name>` line above the
+    /// Implementation Issues table.
     #[arg(long, default_value = "")]
     pub milestone: String,
 
-    /// Milestone description (used only when the milestone is being created).
-    #[arg(long = "milestone-description", default_value = "")]
-    pub milestone_description: String,
-
-    /// Pre-existing id -> github_number mapping (skip issue creation).
-    #[arg(long, default_value = "")]
-    pub mapping: String,
-
-    /// Write the final id -> github_number mapping to this path.
+    /// Write the id -> github_number mapping to this path. Populate files no
+    /// issues, so the mapping is always empty (`{}`).
     #[arg(long = "output-map", default_value = "")]
     pub output_map: String,
 
-    /// Owner/repo (e.g. `tsukumogami/shirabe`) used when rendering issue
-    /// links. When unset, the subcommand queries `gh repo view`.
-    #[arg(long, default_value = "")]
-    pub repo: String,
-
-    /// Skip `gh` invocations; synthesize a deterministic mapping for
-    /// rendering. Used by the calling skill phase to preview and by tests.
+    /// Reported as `dry_run` in the summary JSON. Populate makes no GitHub
+    /// call either way.
     #[arg(long = "dry-run")]
     pub dry_run: bool,
 
-    /// Issue-creating mode. Creates one GitHub issue per feature (one
-    /// `gh issue create` each), then renders both reserved sections keyed on
-    /// those issues. Required to reach GitHub: without it the run is
-    /// issueless. Mutually exclusive with `--no-issues`.
+    /// Retired. Populate no longer files issues: with this flag it exits 2
+    /// before reading the roadmap or calling `gh`, naming
+    /// `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`, which
+    /// files them now. Mutually exclusive with `--no-issues`.
     #[arg(long, conflicts_with = "no_issues")]
     pub issues: bool,
 
-    /// Issueless render mode, and the default when neither mode flag is
-    /// given. Skips `gh issue create` entirely (no GitHub calls) and renders
-    /// both reserved sections from feature context. The Implementation Issues
-    /// table's key column carries each feature's label, its Dependencies
-    /// cells name features by their `F<n>` index, and its description cells
-    /// are bounded; a feature whose label cannot serve as a table key falls
-    /// back to `F<n>` with a warning on stderr. The Dependency Graph uses
-    /// `F<n>` nodes, the same numbering the dependency cells use.
-    /// Retained as an explicit opt-out so a caller can name the mode it wants
-    /// rather than relying on the default; the roadmap skill always passes one
-    /// of the two flags. Mutually exclusive with `--issues`.
+    /// Issueless render mode, the only mode populate has; the flag names it
+    /// explicitly. Renders both reserved sections from feature context with
+    /// no GitHub calls. The Implementation Issues table's key column carries
+    /// each feature's label, its Dependencies cells name features by their
+    /// alias, and its description cells are bounded. A feature whose heading
+    /// carries a prefix label (`### M2: ...`) is named by that label in its
+    /// row, in every Dependencies cell and in its graph node; any other
+    /// feature's alias is its `F<n>` index, and its key falls back to `F<n>`
+    /// with a warning on stderr when its label cannot serve as a table key.
+    /// The roadmap skill always passes this flag. Mutually exclusive with
+    /// `--issues`.
     #[arg(long = "no-issues")]
     pub no_issues: bool,
 }
@@ -96,6 +85,12 @@ pub struct PopulateArgs {
 /// Entry point used by `main.rs`. Returns an `ExitCode` so the binary can
 /// short-circuit on failure without panicking.
 pub fn run(args: &PopulateArgs) -> ExitCode {
+    // Refuse before anything is read or written, and before any process is
+    // spawned: the retired flag must never reach GitHub or touch the file.
+    if args.issues {
+        eprintln!("{}", ISSUES_REFUSAL);
+        return ExitCode::from(2);
+    }
     match run_inner(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -137,73 +132,25 @@ fn run_inner(args: &PopulateArgs) -> Result<(), String> {
     require_section(&doc, "Implementation Issues")?;
     require_section(&doc, "Dependency Graph")?;
 
-    // Issueless is the fall-through: creating issues is a side effect on
-    // shared remote state, so it happens only when the caller asks for it by
-    // name. `--no-issues` and the no-flag case land here alike; clap has
-    // already rejected the both-flags case via `conflicts_with`, so reaching
-    // this point with neither flag set is an unambiguous issueless request.
-    //
-    // Issueless mode renders both sections from feature context and makes
-    // no GitHub calls. It shares the section-replacement writer and the
-    // Features parser with the issue-creating path; only issue creation and
-    // the table/diagram keying differ. The R14 approval gate (in the calling
-    // skill phase) is irrelevant here -- nothing is created to approve.
-    if !args.issues {
-        return run_issueless(args, &roadmap, &features, &doc.schema);
-    }
-
-    // Issue-creating mode shares the bounded description derivation, so it
-    // reports a truncated cell too -- but never a key fallback, which is
-    // issueless-mode behaviour it does not apply.
-    for line in truncation_warnings(&features, &doc.schema) {
-        eprintln!("{}", line);
-    }
-
-    let mapping = obtain_mapping(args, &features, &doc.schema)?;
-    let owner_repo = resolve_owner_repo(args)?;
-
-    let table = render_table(
-        &features,
-        &mapping,
-        &owner_repo,
-        &args.milestone,
-        &doc.schema,
-    );
-    let diagram = render_diagram(&features, &mapping, RoadmapVersion::of(&doc.schema));
-
-    let table_body = wrap_section_body(&table);
-    let diagram_body = wrap_section_body(&diagram);
-
-    replace_section(&roadmap, "## Implementation Issues", &table_body)?;
-    replace_section(&roadmap, "## Dependency Graph", &diagram_body)?;
-
-    if !args.output_map.is_empty() {
-        write_mapping_json(&PathBuf::from(&args.output_map), &mapping)?;
-    }
-
-    // Summary JSON on stdout so the calling skill phase can capture state.
-    let summary = format_summary_json(&args.roadmap_path, args.dry_run, &mapping);
-    println!("{}", summary);
-
-    Ok(())
+    // `--no-issues` and the no-flag case land here alike; `--issues` was
+    // refused in `run`, and clap rejects the both-flags case via
+    // `conflicts_with`. A `## Roadmap Issues:` CLAUDE.md header selects
+    // nothing: populate never reads it.
+    run_issueless(args, &roadmap, &features, &doc.schema)
 }
 
 /// Issueless render path: fills both reserved sections from feature context
 /// with no `gh` invocations. The Implementation Issues table is feature-keyed
-/// on the feature's label (with an `F<n>` fallback for a label that cannot
-/// serve as a table key), its Dependencies cells name features by their `F<n>`
-/// index, which FC06 resolves positionally against the table's entity rows so
-/// the two columns reconcile without carrying the same text, and the
-/// Dependency Graph uses `F<n>` nodes labeled
-/// with the feature names. Writes via the same structural section-replacement
-/// writer the issue-creating path uses.
+/// (see [`feature_keys`]), its Dependencies cells name features by their
+/// alias (see [`feature_aliases`]), which FC06 resolves as a key, a prefix
+/// label or positionally against the table's entity rows, and the Dependency
+/// Graph uses the same aliases as node ids, labeled with the feature names.
 fn run_issueless(
     args: &PopulateArgs,
     roadmap: &Path,
     features: &[Feature],
     schema: &str,
 ) -> Result<(), String> {
-    // Both diagnostic sets: this is the mode that applies the key fallback.
     for line in truncation_warnings(features, schema) {
         eprintln!("{}", line);
     }
@@ -220,9 +167,8 @@ fn run_issueless(
     replace_section(roadmap, "## Implementation Issues", &table_body)?;
     replace_section(roadmap, "## Dependency Graph", &diagram_body)?;
 
-    // Issueless mode creates no issues, so the mapping is empty; emit the
-    // same summary shape the issue-creating path does for caller-state
-    // parity (an empty `mapping` object signals the issueless run).
+    // Populate creates no issues, so the mapping is empty; the summary keeps
+    // the shape callers have always read (an empty `mapping` object).
     let mapping = IssueMap::new();
     if !args.output_map.is_empty() {
         write_mapping_json(&PathBuf::from(&args.output_map), &mapping)?;
@@ -238,21 +184,22 @@ fn run_issueless(
 /// The roadmap profile (`Feature | Issues | Dependencies | Status`, with a
 /// `Milestone` key column on `roadmap/v3`; see [`push_table_header`]) is
 /// preserved so the validator selects the roadmap branch. The first column
-/// carries the feature's label, per the Roadmap Profile key form in
-/// `references/issues-table.md` -- or its `F<n>` fallback when the label
-/// cannot serve as a table key (see [`feature_keys`]). The Issues column
-/// carries the feature's `needs-*` label (or `None` when absent); the
-/// Dependencies column names the depended-on features by their `F<n>` index
-/// (see [`feature_aliases`]), with NO parenthetical annotations (those trip
-/// FC06); the Status column comes from the feature's `**Status:**`. Each
-/// entity row is followed by an italic description row, matching the
-/// issue-creating renderer and FC05's row-shape requirement.
+/// carries the feature's key (see [`feature_keys`]): its heading's prefix
+/// label when it has one, otherwise its label per the Roadmap Profile key
+/// form in `references/issues-table.md`, or its `F<n>` fallback when that
+/// label cannot serve as a table key. The Issues column carries the feature's
+/// `needs-*` label (or `None` when absent); the Dependencies column names the
+/// depended-on features by their alias (see [`feature_aliases`]), with NO
+/// parenthetical annotations (those trip FC06); the Status column comes from
+/// the feature's `**Status:**`. Each entity row is followed by an italic
+/// description row, as FC05's row-shape requirement asks.
 ///
-/// The two columns carry different forms on purpose: the key stays readable
-/// while the dependency cell stays narrow. FC06 accepts both because it tries
-/// the key set first and falls back to positional `F<n>` resolution, so a row
-/// whose key already fell back to `F<n>` needs no special handling -- its key
-/// and its alias are the same token.
+/// For a feature without a prefix label the two columns carry different
+/// forms on purpose: the key stays readable while the dependency cell stays
+/// narrow. FC06 accepts both because it tries the key set first and falls
+/// back to positional `F<n>` resolution, so a row whose key already fell back
+/// to `F<n>` needs no special handling -- its key and its alias are the same
+/// token. A prefix-labelled feature's key and alias are both its label.
 ///
 /// `schema` is the document's frontmatter schema; it picks the text each
 /// description cell summarizes (see [`summary_text`]).
@@ -304,30 +251,40 @@ pub fn render_issueless_table(features: &[Feature], milestone: &str, schema: &st
     s
 }
 
-/// Render the `F<n>`-node Dependency Graph for issueless mode.
+/// Render the Dependency Graph for issueless mode.
 ///
-/// Nodes are `F<n>` labeled with the (truncated) feature name; edges derive
-/// from each feature's stated dependencies (`F1 --> F2`). The status-class
-/// palette and Legend mirror the issue-creating diagram so a reader sees the
-/// same `needs-*` coloring in both modes. `version` is the roadmap's; it
-/// decides how Dependencies prose resolves ([`dependency_positions`]).
+/// Each node's id is the feature's alias (see [`feature_aliases`]): its
+/// prefix label (`M2`) when its heading carries one, `F<n>` otherwise. Nodes
+/// are labeled with the (truncated) feature name; edges derive from each
+/// feature's stated dependencies (`M1 --> M2`, `F1 --> F2`). The status-class
+/// palette and Legend come from [`CLASS_PALETTE`]. `version` is the
+/// roadmap's; it decides how Dependencies prose resolves
+/// ([`dependency_positions`]).
 pub fn render_issueless_diagram(features: &[Feature], version: RoadmapVersion) -> String {
+    let aliases = feature_aliases(features);
     let mut s = String::new();
     s.push_str("```mermaid\n");
     s.push_str("graph TD\n");
 
-    for f in features {
+    for (i, f) in features.iter().enumerate() {
         let clean = strip_label_decoration(&f.label);
-        s.push_str(&format!("    F{}[\"{}\"]\n", f.id, truncate_label(&clean)));
+        s.push_str(&format!(
+            "    {}[\"{}\"]\n",
+            aliases[i],
+            truncate_label(&clean)
+        ));
     }
 
     s.push('\n');
-    for f in features {
+    for (i, f) in features.iter().enumerate() {
         if f.dependencies.is_empty() || f.dependencies == "None" {
             continue;
         }
         for n in dependency_positions(&f.dependencies, features, Some(f.id), version) {
-            s.push_str(&format!("    F{} --> F{}\n", n, f.id));
+            let Some(blocker) = aliases.get(n - 1) else {
+                continue;
+            };
+            s.push_str(&format!("    {} --> {}\n", blocker, aliases[i]));
         }
     }
 
@@ -342,10 +299,10 @@ pub fn render_issueless_diagram(features: &[Feature], version: RoadmapVersion) -
     render_class_defs(&assigned, &mut s);
 
     s.push('\n');
-    for f in features {
+    for (i, f) in features.iter().enumerate() {
         s.push_str(&format!(
-            "    class F{} {}\n",
-            f.id,
+            "    class {} {}\n",
+            aliases[i],
             pick_class(f, features, version)
         ));
     }
@@ -358,9 +315,10 @@ pub fn render_issueless_diagram(features: &[Feature], version: RoadmapVersion) -
 /// Resolve every feature's Implementation Issues key, positionally aligned
 /// with `features`.
 ///
-/// A feature's key is its label with issue-link decoration stripped -- the
-/// same transform the issue-creating renderer applies -- unless that label
-/// cannot serve as a table key, in which case the key is `F<n>`.
+/// A feature named by its prefix label (see [`feature_aliases`]) is keyed by
+/// that label, whatever its title holds. Any other feature's key is its label
+/// with issue-link decoration stripped, unless that label cannot serve as a
+/// table key, in which case the key is `F<n>`.
 ///
 /// Resolving once into a table, rather than at each call site, is what makes
 /// the key column and the Dependencies cells agree. Both read this vector, so
@@ -369,30 +327,60 @@ pub fn render_issueless_diagram(features: &[Feature], version: RoadmapVersion) -
 /// if *another* feature shares it), which is why per-call-site resolution is
 /// not an option.
 fn feature_keys(features: &[Feature]) -> Vec<String> {
+    let aliases = feature_aliases(features);
     (0..features.len())
-        .map(|i| match key_fallback_reason(features, i) {
-            Some(_) => format!("F{}", features[i].id),
-            None => strip_label_decoration(&features[i].label),
+        .map(|i| {
+            if named_by_prefix_label(features, &aliases, i) {
+                return aliases[i].clone();
+            }
+            match key_fallback_reason(features, &aliases, i) {
+                Some(_) => format!("F{}", features[i].id),
+                None => strip_label_decoration(&features[i].label),
+            }
         })
         .collect()
 }
 
-/// Resolve every feature's `F<n>` dependency-cell alias, positionally
-/// aligned with `features`.
+/// Resolve every feature's dependency-cell alias, positionally aligned with
+/// `features`: its heading's prefix label (`M2`, `AB10a`) when it has one
+/// that can name it unambiguously, `F<n>` otherwise.
 ///
-/// The alias is what a Dependencies cell names a feature by, as distinct from
-/// [`feature_keys`], which is what the feature's own row is keyed on. FC06
-/// resolves an `F<n>` token that matches no row key against the nth entity row
-/// of the table, so the two can differ: the key column stays readable while
-/// the dependency column stays narrow.
+/// The alias is what a Dependencies cell and a graph node name a feature by.
+/// For a feature without a prefix label it differs from [`feature_keys`]:
+/// FC06 resolves an `F<n>` token that matches no row key against the nth
+/// entity row of the table, so the key column stays readable while the
+/// dependency column stays narrow. A prefix label is its own row's key, so
+/// FC06 resolves it as a key.
 ///
 /// `parse_features` numbers features positionally, so `id` is the feature's
-/// 1-based position, which is also its row's position in the rendered table --
-/// the same number the Dependency Graph's `F<n>` nodes use. One numbering
-/// serves the diagram, the alias, and the key fallback, which is why a feature
-/// whose key fell back to `F<n>` needs no special handling here.
+/// 1-based position, which is also its row's position in the rendered table.
+///
+/// A prefix label is not used when another feature carries the same label,
+/// or when it reads `F<m>` for another feature's position `m`: either would
+/// let one token name two rows. Such a feature falls back to `F<n>`, which no
+/// other feature's alias can then equal.
 fn feature_aliases(features: &[Feature]) -> Vec<String> {
-    features.iter().map(|f| format!("F{}", f.id)).collect()
+    features
+        .iter()
+        .map(|f| {
+            let usable = is_prefix_label(&f.tag)
+                && features.iter().filter(|o| o.tag == f.tag).count() == 1
+                && !features
+                    .iter()
+                    .any(|o| o.id != f.id && format!("F{}", o.id) == f.tag);
+            if usable {
+                f.tag.clone()
+            } else {
+                format!("F{}", f.id)
+            }
+        })
+        .collect()
+}
+
+/// True when feature `i` is named by its heading's prefix label: its alias
+/// (from [`feature_aliases`]) is that label rather than an `F<n>` fallback.
+fn named_by_prefix_label(features: &[Feature], aliases: &[String], i: usize) -> bool {
+    is_prefix_label(&features[i].tag) && aliases[i] == features[i].tag
 }
 
 /// Max characters of author label text carried into a stderr diagnostic.
@@ -460,14 +448,13 @@ fn truncation_warnings(features: &[Feature], schema: &str) -> Vec<String> {
 
 /// One `warning:` line per feature whose key fell back to `F<n>`.
 ///
-/// Issueless callers only. Issue-creating mode keys rows on the plain label
-/// and never applies the fallback, so emitting these there would tell an
-/// author the tool did something it did not do -- on the one mode where the
-/// resulting row genuinely can break FC06.
+/// A feature named by its prefix label never falls back, so it gets no line.
 fn key_fallback_warnings(features: &[Feature]) -> Vec<String> {
+    let aliases = feature_aliases(features);
     (0..features.len())
+        .filter(|&i| !named_by_prefix_label(features, &aliases, i))
         .filter_map(|i| {
-            key_fallback_reason(features, i).map(|reason| {
+            key_fallback_reason(features, &aliases, i).map(|reason| {
                 format!(
                     "warning: feature {} {:?}: key falls back to F{} ({})",
                     features[i].id,
@@ -496,15 +483,21 @@ fn key_fallback_warnings(features: &[Feature]) -> Vec<String> {
 ///   produces an error-level FC06 finding.
 /// - Another feature carries the same label, which would make every
 ///   dependency reference to it ambiguous.
-/// - It collides with some feature's `F<n>` form, which would let a literal
-///   label and a fallback key name the same row.
-fn key_fallback_reason(features: &[Feature], i: usize) -> Option<String> {
+/// - It collides with some feature's `F<n>` form or with a prefix label
+///   another feature is named by (`aliases`, from [`feature_aliases`]), which
+///   would let one token name two rows.
+///
+/// A feature named by its prefix label is keyed by that label and never
+/// reaches this predicate (see [`feature_keys`]).
+fn key_fallback_reason(features: &[Feature], aliases: &[String], i: usize) -> Option<String> {
     let key = strip_label_decoration(&features[i].label);
     if !is_stable_table_key(&key) {
         return Some("label cannot serve as a table key".to_string());
     }
     for (j, other) in features.iter().enumerate() {
-        if j == i {
+        // A feature keyed by its prefix label doesn't key its row on its
+        // title, so sharing that title takes nothing away.
+        if j == i || named_by_prefix_label(features, aliases, j) {
             continue;
         }
         if strip_label_decoration(&other.label) == key {
@@ -514,161 +507,15 @@ fn key_fallback_reason(features: &[Feature], i: usize) -> Option<String> {
     if features.iter().any(|f| format!("F{}", f.id) == key) {
         return Some("label collides with a fallback key".to_string());
     }
+    if aliases.iter().any(|a| *a == key) {
+        return Some("label collides with another feature's prefix label".to_string());
+    }
     None
-}
-
-/// One entry in the per-feature manifest, in the shape
-/// `skills/plan/scripts/create-issues-batch.sh` consumes. Kept as a struct
-/// so the integration tests can assert against fields.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManifestEntry {
-    pub issue_id: String,
-    pub title: String,
-    pub complexity: String,
-    pub status: String,
-    pub dependencies: Vec<String>,
-    pub needs_label: Option<String>,
-    /// Issue body text. Carries `Roadmap:` and `Feature:` traceability
-    /// lines so a future reader can navigate from issue back to source.
-    pub body: String,
-}
-
-/// Build the [`ManifestEntry`] for one feature.
-///
-/// The entry's `title` is `feat: <clean_label>`, complexity is hard-coded
-/// to `"simple"` (R13 in the PRD), `needs_label` is extracted from the
-/// `**Needs:**` line, and `body` carries the `Roadmap:`/`Feature:`
-/// traceability lines. Cross-feature edges are NOT pushed into the
-/// manifest's `dependencies` array because the canonical
-/// `create-issues-batch.sh` shape uses internal-id dependencies, and a
-/// feature dependency like "Feature 1" is a label, not an issue id. The
-/// dependency edges live in the rendered table's `Dependencies` cell,
-/// where they are semantically correct. The body's prose is the feature's
-/// [`summary_text`] in full, so a milestone's issue carries its Outcome and
-/// none of its Evidence or Left open text.
-fn manifest_entry_for(f: &Feature, roadmap_path: &str, schema: &str) -> ManifestEntry {
-    let clean = strip_label_decoration(&f.label);
-    let needs_label = extract_needs_label(&f.needs);
-    let body = build_issue_body(
-        summary_text(f, schema),
-        roadmap_path,
-        &clean,
-        &f.dependencies,
-    );
-    ManifestEntry {
-        issue_id: f.id.to_string(),
-        title: format!("feat: {}", clean),
-        complexity: "simple".to_string(),
-        status: "PASS".to_string(),
-        dependencies: Vec::new(),
-        needs_label,
-        body,
-    }
-}
-
-fn build_issue_body(description: &str, roadmap: &str, label: &str, deps: &str) -> String {
-    let mut s = String::new();
-    s.push_str("# ");
-    s.push_str(label);
-    s.push_str("\n\n");
-    if !description.is_empty() {
-        s.push_str(description);
-        s.push_str("\n\n");
-    }
-    s.push_str("Roadmap: `");
-    s.push_str(roadmap);
-    s.push_str("`\n");
-    s.push_str("Feature: ");
-    s.push_str(label);
-    s.push('\n');
-    if !deps.is_empty() && deps != "None" {
-        s.push_str("Roadmap dependencies: ");
-        s.push_str(deps);
-        s.push('\n');
-    }
-    s
 }
 
 /// id -> GitHub issue number mapping. BTreeMap so the JSON output is
 /// deterministically sorted.
 pub type IssueMap = BTreeMap<String, u64>;
-
-/// Resolve the id -> GitHub issue number mapping for a populate run.
-///
-/// Any `--mapping` input seeds the result: it references features whose
-/// tracking work already exists (delivered or in flight), so those
-/// features are never re-created. Fresh issues are minted only for
-/// features that are BOTH absent from the seed AND not already terminal --
-/// an already-`Done` feature never gets a new open issue (issue #233), it
-/// is struck through in the table with an `Issues = None` (or seed-mapped)
-/// cell instead. Under `--dry-run` the same selection is made but the
-/// numbers are synthesized rather than created on GitHub.
-fn obtain_mapping(
-    args: &PopulateArgs,
-    features: &[Feature],
-    schema: &str,
-) -> Result<IssueMap, String> {
-    let mut map = IssueMap::new();
-    if !args.mapping.is_empty() {
-        let raw = fs::read_to_string(&args.mapping)
-            .map_err(|e| format!("read mapping file {}: {}", args.mapping, e))?;
-        map = parse_mapping_json(&raw)?;
-    }
-
-    // Features still needing a fresh tracking issue.
-    let to_create: Vec<&Feature> = features
-        .iter()
-        .filter(|f| !map.contains_key(&f.id.to_string()) && !feature_is_struck(f, schema))
-        .collect();
-
-    if args.dry_run {
-        for f in &to_create {
-            map.insert(f.id.to_string(), 1000_u64 + f.id as u64);
-        }
-        return Ok(map);
-    }
-
-    let created = create_issues_with_gh(args, &to_create, schema)?;
-    for (k, v) in created {
-        map.insert(k, v);
-    }
-    Ok(map)
-}
-
-/// Parse a JSON object of `{"<id>": <github_number>, ...}` into an
-/// [`IssueMap`]. Total over malformed input: returns an `Err` rather than
-/// panicking.
-pub fn parse_mapping_json(raw: &str) -> Result<IssueMap, String> {
-    let mut map = IssueMap::new();
-    let s = raw.trim();
-    if s.is_empty() || s == "{}" {
-        return Ok(map);
-    }
-    let s = s
-        .strip_prefix('{')
-        .ok_or("mapping JSON must start with `{`")?;
-    let s = s
-        .strip_suffix('}')
-        .ok_or("mapping JSON must end with `}`")?;
-    for pair in s.split(',') {
-        let pair = pair.trim();
-        if pair.is_empty() {
-            continue;
-        }
-        let (k_raw, v_raw) = pair
-            .split_once(':')
-            .ok_or_else(|| format!("malformed pair: {}", pair))?;
-        let key = k_raw.trim().trim_matches('"').to_string();
-        let val: u64 = v_raw
-            .trim()
-            .parse()
-            .map_err(|e| format!("malformed number in pair {}: {}", pair, e))?;
-        if !key.is_empty() {
-            map.insert(key, val);
-        }
-    }
-    Ok(map)
-}
 
 /// Serialize an [`IssueMap`] to a canonical, sorted JSON object string.
 pub fn render_mapping_json(map: &IssueMap) -> String {
@@ -691,165 +538,6 @@ fn write_mapping_json(path: &Path, map: &IssueMap) -> Result<(), String> {
         .map_err(|e| format!("write mapping {}: {}", path.display(), e))
 }
 
-/// Create one GitHub issue per feature in `features` (the subset selected
-/// by [`obtain_mapping`] -- never an already-terminal or already-mapped
-/// feature) and return the id -> issue-number mapping for those creations.
-fn create_issues_with_gh(
-    args: &PopulateArgs,
-    features: &[&Feature],
-    schema: &str,
-) -> Result<IssueMap, String> {
-    let mut map = IssueMap::new();
-    let entries: Vec<ManifestEntry> = features
-        .iter()
-        .map(|f| manifest_entry_for(f, &args.roadmap_path, schema))
-        .collect();
-
-    for entry in &entries {
-        // Discrete-args invocation. Each .arg(...) call hands the OS a
-        // separate argv element via posix_spawn; no shell ever sees the
-        // feature title or body.
-        let mut cmd = Command::new("gh");
-        cmd.arg("issue").arg("create");
-        cmd.arg("--title").arg(&entry.title);
-        cmd.arg("--body").arg(&entry.body);
-        if !args.milestone.is_empty() {
-            cmd.arg("--milestone").arg(&args.milestone);
-        }
-        if let Some(label) = &entry.needs_label {
-            cmd.arg("--label").arg(label);
-        }
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
-
-        let output = cmd
-            .output()
-            .map_err(|e| format!("invoke gh issue create: {}", e))?;
-        if !output.status.success() {
-            return Err(format!(
-                "gh issue create failed for feature {}: {}",
-                entry.issue_id,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let number = extract_issue_number(stdout.trim())
-            .ok_or_else(|| format!("could not parse issue number from gh output: {}", stdout))?;
-        map.insert(entry.issue_id.clone(), number);
-    }
-    Ok(map)
-}
-
-/// Pull a numeric issue id out of `gh issue create`'s stdout. The CLI
-/// prints a URL like `https://github.com/owner/repo/issues/42`.
-pub fn extract_issue_number(stdout: &str) -> Option<u64> {
-    let idx = stdout.rfind("/issues/")?;
-    let tail = &stdout[idx + "/issues/".len()..];
-    let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
-fn resolve_owner_repo(args: &PopulateArgs) -> Result<String, String> {
-    if !args.repo.is_empty() {
-        return Ok(args
-            .repo
-            .strip_prefix("https://github.com/")
-            .unwrap_or(&args.repo)
-            .to_string());
-    }
-    if args.dry_run {
-        // Best-effort gh lookup, tolerate failure for sandboxed dry-runs.
-        return Ok(gh_repo_owner_repo().unwrap_or_else(|_| "owner/repo".to_string()));
-    }
-    gh_repo_owner_repo()
-}
-
-fn gh_repo_owner_repo() -> Result<String, String> {
-    let output = Command::new("gh")
-        .args([
-            "repo",
-            "view",
-            "--json",
-            "nameWithOwner",
-            "--jq",
-            ".nameWithOwner",
-        ])
-        .output()
-        .map_err(|e| format!("invoke gh repo view: {}", e))?;
-    if !output.status.success() {
-        return Err(format!(
-            "gh repo view failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// Render the canonical roadmap-profile Implementation Issues table.
-///
-/// Per `references/issues-table.md` (the shared roadmap profile from
-/// Slice A): `Feature | Issues | Dependencies | Status` (`Milestone` on v3),
-/// with an italic
-/// description row immediately following each entity row. `schema` picks
-/// the text each description cell summarizes (see [`summary_text`]).
-pub fn render_table(
-    features: &[Feature],
-    mapping: &IssueMap,
-    owner_repo: &str,
-    milestone: &str,
-    schema: &str,
-) -> String {
-    let mut s = String::new();
-    if !milestone.is_empty() {
-        s.push_str("### Milestone: ");
-        s.push_str(milestone);
-        s.push_str("\n\n");
-    }
-    push_table_header(&mut s, schema);
-    // Issue-creating mode keys rows on the plain decoration-stripped label and
-    // keeps doing so: the `F<n>` fallback is issueless-mode behaviour under
-    // the accepted PRD's R24. Passing the key table explicitly is what makes
-    // that a structural property of the shared renderer rather than something
-    // a reader has to verify.
-    let keys: Vec<String> = features
-        .iter()
-        .map(|f| strip_label_decoration(&f.label))
-        .collect();
-    for f in features {
-        let clean = strip_label_decoration(&f.label);
-        let issue_cell = match mapping.get(&f.id.to_string()) {
-            Some(n) => format!("[#{}](https://github.com/{}/issues/{})", n, owner_repo, n),
-            None => "None".to_string(),
-        };
-        let deps_cell = render_deps_cell(
-            &f.dependencies,
-            Some(f.id),
-            features,
-            &keys,
-            RoadmapVersion::of(schema),
-        );
-        let status_cell = pick_status_cell(f);
-        let desc = concise_description(summary_text(f, schema));
-        if feature_is_struck(f, schema) {
-            // A delivered feature's rows are struck through per
-            // `references/issues-table.md`; the entity row and its
-            // description row are struck together.
-            s.push_str(&format!(
-                "| ~~{}~~ | ~~{}~~ | ~~{}~~ | ~~{}~~ |\n",
-                clean, issue_cell, deps_cell, status_cell
-            ));
-            s.push_str(&format!("| ~~_{}_~~ | | | |\n", desc));
-        } else {
-            s.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                clean, issue_cell, deps_cell, status_cell
-            ));
-            s.push_str(&format!("| _{}_ | | | |\n", desc));
-        }
-    }
-    s
-}
-
 fn pick_status_cell(f: &Feature) -> String {
     if !f.status.is_empty() && f.status != "Not started" {
         return f.status.clone();
@@ -862,79 +550,6 @@ fn pick_status_cell(f: &Feature) -> String {
     } else {
         f.status.clone()
     }
-}
-
-/// Render the dependency diagram per the shared
-/// `references/dependency-diagram.md` convention.
-///
-/// Nodes use `I<issue-number>` ids so they bind to the `#n` links in the
-/// Implementation Issues table's Issues column (the FC07 roadmap
-/// bijection). Only features that decomposed into an issue (present in
-/// `mapping`) contribute a node; a delivered feature that was not given a
-/// tracking issue has an `Issues = None` row and therefore no node, exactly
-/// as the reference requires. Edges run blocker-to-dependent between
-/// issue-keyed nodes; class assignments come from [`pick_class`]; the
-/// `classDef` block and Legend name only the classes actually assigned so
-/// FC08 stays clean. `version` is the roadmap's, as in
-/// [`render_issueless_diagram`].
-pub fn render_diagram(features: &[Feature], mapping: &IssueMap, version: RoadmapVersion) -> String {
-    let mut s = String::new();
-    s.push_str("```mermaid\n");
-    s.push_str("graph LR\n");
-
-    // Nodes: one per feature that decomposed into an issue.
-    for f in features {
-        if let Some(n) = mapping.get(&f.id.to_string()) {
-            let clean = strip_label_decoration(&f.label);
-            let label_text = format!("#{}: {}", n, clean);
-            s.push_str(&format!(
-                "    I{}[\"{}\"]\n",
-                n,
-                truncate_label(&label_text)
-            ));
-        }
-    }
-
-    // Edges: blocker --> dependent, only between issue-keyed nodes.
-    s.push('\n');
-    for f in features {
-        let Some(dependent) = mapping.get(&f.id.to_string()) else {
-            continue;
-        };
-        for pos in dependency_positions(&f.dependencies, features, Some(f.id), version) {
-            if let Some(blocker) = mapping.get(&features[pos - 1].id.to_string()) {
-                s.push_str(&format!("    I{} --> I{}\n", blocker, dependent));
-            }
-        }
-    }
-
-    // Class definitions and assignments, restricted to assigned classes.
-    let mut assigned: Vec<&'static str> = Vec::new();
-    for f in features {
-        if mapping.contains_key(&f.id.to_string()) {
-            let class = pick_class(f, features, version);
-            if !assigned.contains(&class) {
-                assigned.push(class);
-            }
-        }
-    }
-    s.push('\n');
-    render_class_defs(&assigned, &mut s);
-
-    s.push('\n');
-    for f in features {
-        if let Some(n) = mapping.get(&f.id.to_string()) {
-            s.push_str(&format!(
-                "    class I{} {}\n",
-                n,
-                pick_class(f, features, version)
-            ));
-        }
-    }
-
-    s.push_str("```\n\n");
-    s.push_str(&render_legend(&assigned));
-    s
 }
 
 /// Choose the diagram Status/pipeline class for a feature node.
@@ -1509,74 +1124,8 @@ mod tests {
         }
     }
 
-    /// Build a full id -> `1000 + id` mapping for a feature slice, matching
-    /// the dry-run number scheme. Test helper for exercising the renderers
-    /// with every feature carrying an issue number.
-    fn synthesize_mapping(features: &[Feature]) -> IssueMap {
-        let mut map = IssueMap::new();
-        for f in features {
-            map.insert(f.id.to_string(), 1000_u64 + f.id as u64);
-        }
-        map
-    }
-
     #[test]
-    fn manifest_entry_for_carries_traceability() {
-        let feature = make_feature(
-            1,
-            "Foundation — [#5](url)",
-            "`needs-design`",
-            "None",
-            "Not started",
-            "Foundation body.",
-        );
-        let e = manifest_entry_for(&feature, "docs/roadmaps/ROADMAP-x.md", "roadmap/v1");
-        assert_eq!(e.issue_id, "1");
-        assert_eq!(e.title, "feat: Foundation");
-        assert_eq!(e.complexity, "simple");
-        assert_eq!(e.needs_label.as_deref(), Some("needs-design"));
-        assert!(e.body.contains("# Foundation"));
-        assert!(e.body.contains("Roadmap: `docs/roadmaps/ROADMAP-x.md`"));
-        assert!(e.body.contains("Feature: Foundation"));
-    }
-
-    #[test]
-    fn render_table_emits_canonical_shape() {
-        let features = vec![
-            make_feature(
-                1,
-                "Foundation",
-                "`needs-design`",
-                "None",
-                "Not started",
-                "Foundation.",
-            ),
-            make_feature(
-                2,
-                "Caching",
-                "`needs-spike`",
-                "Feature 1",
-                "Not started",
-                "Caching.",
-            ),
-        ];
-        let map = synthesize_mapping(&features);
-        let table = render_table(&features, &map, "owner/repo", "M1", "roadmap/v1");
-        assert!(table.contains("### Milestone: M1"));
-        assert!(table.contains("| Feature | Issues | Dependencies | Status |"));
-        assert!(table.contains(
-            "| Foundation | [#1001](https://github.com/owner/repo/issues/1001) | None | needs-design |"
-        ));
-        assert!(table.contains("| _Foundation._ | | | |"));
-        // The Dependencies cell names the depended-on feature's row key
-        // (its label), not the raw `Feature 1` token (which would trip FC06).
-        assert!(table.contains(
-            "| Caching | [#1002](https://github.com/owner/repo/issues/1002) | Foundation | needs-spike |"
-        ));
-    }
-
-    #[test]
-    fn render_diagram_emits_full_palette_and_edges() {
+    fn render_issueless_diagram_emits_full_palette_and_edges() {
         let features = vec![
             make_feature(
                 1,
@@ -1596,14 +1145,11 @@ mod tests {
             ),
             make_feature(3, "Done thing", "None", "Feature 1", "Done", "x."),
         ];
-        let map = synthesize_mapping(&features);
-        let diagram = render_diagram(&features, &map, RoadmapVersion::V1);
-        assert!(diagram.contains("graph LR"));
-        // Nodes are keyed `I<issue-number>` so they bind to the `#n` links
-        // in the table's Issues column (FC07 roadmap bijection).
-        assert!(diagram.contains("I1001[\"#1001: Foundation\"]"));
-        assert!(diagram.contains("I1001 --> I1002"));
-        assert!(diagram.contains("I1001 --> I1003"));
+        let diagram = render_issueless_diagram(&features, RoadmapVersion::V1);
+        assert!(diagram.contains("graph TD"));
+        assert!(diagram.contains("F1[\"Foundation\"]"));
+        assert!(diagram.contains("F1 --> F2"));
+        assert!(diagram.contains("F1 --> F3"));
         // Only assigned classes get a classDef; unused palette entries
         // (needsPrd, needsDecision, tracks*) are omitted so FC08 Sub-B
         // stays clean.
@@ -1612,9 +1158,9 @@ mod tests {
         assert!(diagram.contains("classDef needsDesign fill:#e1bee7"));
         assert!(!diagram.contains("classDef needsDecision"));
         assert!(!diagram.contains("classDef tracksPlan"));
-        assert!(diagram.contains("class I1001 needsDesign"));
-        assert!(diagram.contains("class I1002 needsSpike"));
-        assert!(diagram.contains("class I1003 done"));
+        assert!(diagram.contains("class F1 needsDesign"));
+        assert!(diagram.contains("class F2 needsSpike"));
+        assert!(diagram.contains("class F3 done"));
         // The Legend names classes by their camelCase classDef id (FC08
         // Sub-C), never the kebab-case form.
         assert!(diagram.contains("**Legend**:"));
@@ -1807,10 +1353,7 @@ mod tests {
         let args = PopulateArgs {
             roadmap_path: path.to_string_lossy().to_string(),
             milestone: String::new(),
-            milestone_description: String::new(),
-            mapping: String::new(),
             output_map: String::new(),
-            repo: String::new(),
             dry_run: false,
             issues: false,
             no_issues: true,
@@ -1882,10 +1425,7 @@ mod tests {
         let args = PopulateArgs {
             roadmap_path: path.to_string_lossy().to_string(),
             milestone: String::new(),
-            milestone_description: String::new(),
-            mapping: String::new(),
             output_map: String::new(),
-            repo: String::new(),
             dry_run: false,
             issues: false,
             no_issues: true,
@@ -1967,10 +1507,7 @@ mod tests {
         let args = PopulateArgs {
             roadmap_path: path.to_string_lossy().to_string(),
             milestone: String::new(),
-            milestone_description: String::new(),
-            mapping: String::new(),
             output_map: String::new(),
-            repo: String::new(),
             dry_run: false,
             issues: false,
             no_issues: true,
@@ -2010,26 +1547,12 @@ mod tests {
     }
 
     #[test]
-    fn extract_issue_number_parses_url_form() {
-        assert_eq!(
-            extract_issue_number("https://github.com/owner/repo/issues/42"),
-            Some(42)
-        );
-        assert_eq!(
-            extract_issue_number("https://github.com/owner/repo/issues/12345\n"),
-            Some(12345)
-        );
-        assert_eq!(extract_issue_number("no issue url here"), None);
-    }
-
-    #[test]
-    fn parse_and_render_mapping_json_round_trip() {
+    fn render_mapping_json_is_sorted_and_canonical() {
         let mut map = IssueMap::new();
-        map.insert("1".to_string(), 1000);
         map.insert("2".to_string(), 1001);
-        let rendered = render_mapping_json(&map);
-        let parsed = parse_mapping_json(&rendered).unwrap();
-        assert_eq!(parsed, map);
+        map.insert("1".to_string(), 1000);
+        assert_eq!(render_mapping_json(&map), r#"{"1": 1000, "2": 1001}"#);
+        assert_eq!(render_mapping_json(&IssueMap::new()), "{}");
     }
 
     #[test]
@@ -2077,26 +1600,18 @@ mod tests {
     fn a_dependency_named_by_tag_draws_a_cell_an_edge_and_a_class() {
         let features = prefixed_features();
         let table = render_issueless_table(&features, "", "roadmap/v1");
+        // A prefixed item is keyed and named by its label, never `F<n>`.
         assert!(
-            table.contains("| Next | None | F1 | Not started |"),
+            table.contains("| AB2 | None | AB1 | Not started |"),
             "{table}"
         );
         let diagram = render_issueless_diagram(&features, RoadmapVersion::V1);
-        assert!(diagram.contains("    F1 --> F2\n"), "{diagram}");
+        assert!(diagram.contains("    AB1 --> AB2\n"), "{diagram}");
+        assert!(diagram.contains("    AB1[\"Base\"]\n"), "{diagram}");
+        assert!(diagram.contains("    class AB2 blocked\n"), "{diagram}");
         assert_eq!(
             pick_class(&features[1], &features, RoadmapVersion::V1),
             "blocked"
-        );
-
-        // The issue-keyed renderers resolve the same edge.
-        let map = synthesize_mapping(&features);
-        let diagram = render_diagram(&features, &map, RoadmapVersion::V1);
-        assert!(diagram.contains("    I1001 --> I1002\n"), "{diagram}");
-        let table = render_table(&features, &map, "owner/repo", "", "roadmap/v1");
-        // Issue-creating mode names the depended-on feature by its label.
-        assert!(
-            table.contains("/issues/1002) | Base | Not started |"),
-            "{table}"
         );
     }
 
@@ -2120,18 +1635,16 @@ mod tests {
         }
         let table = render_issueless_table(&features, "", "roadmap/v1");
         assert!(
-            table.contains("| Next | None | F1 | Not started |"),
+            table.contains("| AB2 | None | AB1 | Not started |"),
             "{table}"
         );
         let diagram = render_issueless_diagram(&features, RoadmapVersion::V1);
-        assert!(diagram.contains("    F1 --> F2\n"), "{diagram}");
-        assert!(!diagram.contains("F2 --> F2"), "{diagram}");
+        assert!(diagram.contains("    AB1 --> AB2\n"), "{diagram}");
+        assert!(!diagram.contains("AB2 --> AB2"), "{diagram}");
         assert_eq!(
             pick_class(&features[1], &features, RoadmapVersion::V1),
             "ready"
         );
-        let map = synthesize_mapping(&features);
-        assert!(!render_diagram(&features, &map, RoadmapVersion::V1).contains("I1002 --> I1002"));
     }
 
     #[test]
@@ -2143,13 +1656,89 @@ mod tests {
             "None"
         );
         let diagram = render_issueless_diagram(&features, RoadmapVersion::V1);
-        assert!(!diagram.contains("--> F3"), "{diagram}");
+        assert!(!diagram.contains("--> AB3"), "{diagram}");
         assert_eq!(
             pick_class(&features[2], &features, RoadmapVersion::V1),
             "ready"
         );
-        let map = synthesize_mapping(&features);
-        assert!(!render_diagram(&features, &map, RoadmapVersion::V1).contains("--> I1003"));
+    }
+
+    /// `### M1: Index` and `### M2: Search, index` with M2 depending on M1,
+    /// plus a third whose title holds `#12`.
+    fn milestone_labelled_features() -> Vec<Feature> {
+        let mut features = vec![
+            make_feature(1, "Index", "", "None", "Not started", "x."),
+            make_feature(2, "Search, index", "", "M1", "Not started", "x."),
+            make_feature(3, "Fix #12 for good", "", "M1, M2", "Not started", "x."),
+        ];
+        for (f, tag) in features.iter_mut().zip(["M1", "M2", "M3"]) {
+            f.tag = tag.to_string();
+        }
+        features
+    }
+
+    #[test]
+    fn prefix_labels_key_rows_cells_and_nodes_whatever_the_title_holds() {
+        let features = milestone_labelled_features();
+        assert_eq!(feature_aliases(&features), ["M1", "M2", "M3"]);
+        assert_eq!(feature_keys(&features), ["M1", "M2", "M3"]);
+        // A comma or `#N` in the title no longer falls the key back to F<n>.
+        assert!(key_fallback_warnings(&features).is_empty());
+
+        let table = render_issueless_table(&features, "", "roadmap/v2");
+        assert!(
+            table.contains("| M1 | None | None | Not started |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| M2 | None | M1 | Not started |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| M3 | None | M1, M2 | Not started |"),
+            "{table}"
+        );
+        let diagram = render_issueless_diagram(&features, RoadmapVersion::of("roadmap/v2"));
+        assert!(diagram.contains("    M2[\"Search, index\"]\n"), "{diagram}");
+        assert!(diagram.contains("    M1 --> M2\n"), "{diagram}");
+        assert!(diagram.contains("    M2 --> M3\n"), "{diagram}");
+        assert!(diagram.contains("    class M1 ready\n"), "{diagram}");
+        for out in [&table, &diagram] {
+            assert!(!out.contains("F1") && !out.contains("F2"), "{out}");
+        }
+    }
+
+    #[test]
+    fn an_ambiguous_prefix_label_falls_back_to_its_index() {
+        // Two items share `M1`, and a third's label reads `F1`, which is the
+        // first item's position: none of them can be named by its label.
+        let mut features = vec![
+            make_feature(1, "One", "", "None", "Not started", "x."),
+            make_feature(2, "Two", "", "None", "Not started", "x."),
+            make_feature(3, "Three", "", "None", "Not started", "x."),
+        ];
+        for (f, tag) in features.iter_mut().zip(["M1", "M1", "F1"]) {
+            f.tag = tag.to_string();
+        }
+        assert_eq!(feature_aliases(&features), ["F1", "F2", "F3"]);
+        assert_eq!(feature_keys(&features), ["One", "Two", "Three"]);
+    }
+
+    #[test]
+    fn a_title_equal_to_another_items_prefix_label_falls_back() {
+        // The classic item's title `M1` would name the same token as the
+        // prefixed item's label, so the classic item's key falls back.
+        let mut features = vec![
+            make_feature(1, "Index", "", "None", "Not started", "x."),
+            make_feature(2, "M1", "", "None", "Not started", "x."),
+        ];
+        features[0].tag = "M1".to_string();
+        features[1].tag = "Feature 2".to_string();
+        assert_eq!(feature_aliases(&features), ["M1", "F2"]);
+        assert_eq!(feature_keys(&features), ["M1", "F2"]);
+        let warnings = key_fallback_warnings(&features);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("prefix label"), "{warnings:?}");
     }
 
     /// A one-item milestone roadmap's parsed features.
@@ -2221,22 +1810,6 @@ mod tests {
             summary_text(&f, ROADMAP_V3_SCHEMA),
             summary_text(&f, ROADMAP_V2_SCHEMA)
         );
-    }
-
-    #[test]
-    fn milestone_issue_body_carries_the_outcome_only() {
-        let v2 = milestone_features(ROADMAP_V2_SCHEMA);
-        let e = manifest_entry_for(&v2[0], "docs/roadmaps/ROADMAP-m.md", ROADMAP_V2_SCHEMA);
-        assert!(
-            e.body
-                .contains("Operators install the base layer in one step. It stays small."),
-            "{}",
-            e.body
-        );
-        assert!(!e.body.contains("EVIDENCE-CLAUSE"), "{}", e.body);
-        assert!(!e.body.contains("LEFT-OPEN-TEXT"), "{}", e.body);
-        assert!(!e.body.contains("Body prose"), "{}", e.body);
-        assert!(e.body.contains("Feature: Base"));
     }
 
     #[test]
@@ -2647,26 +2220,6 @@ mod tests {
     }
 
     #[test]
-    fn render_table_strikes_through_done_feature_rows() {
-        // issue #233: a delivered feature's rows are struck through.
-        let features = vec![make_feature(
-            1,
-            "Shipped",
-            "None",
-            "None",
-            "Done",
-            "**Functional outcome:** It shipped. Trailing prose.",
-        )];
-        let mut map = IssueMap::new();
-        map.insert("1".to_string(), 900);
-        let table = render_table(&features, &map, "owner/repo", "", "roadmap/v1");
-        assert!(table.contains(
-            "| ~~Shipped~~ | ~~[#900](https://github.com/owner/repo/issues/900)~~ | ~~None~~ | ~~Done~~ |"
-        ));
-        assert!(table.contains("| ~~_It shipped._~~ | | | |"));
-    }
-
-    #[test]
     fn status_cell_passes_rich_multi_clause_status_through_faithfully() {
         // issue #232 defect c: a rich, multi-clause Status value must reach
         // the Status column verbatim -- never truncated mid-clause.
@@ -2674,12 +2227,7 @@ mod tests {
                     single PR off main; becomes Done at merge.";
         let f = make_feature(1, "Caching", "`needs-spike`", "None", rich, "x.");
         assert_eq!(pick_status_cell(&f), rich);
-        let map = {
-            let mut m = IssueMap::new();
-            m.insert("1".to_string(), 42);
-            m
-        };
-        let table = render_table(&[f], &map, "owner/repo", "", "roadmap/v1");
+        let table = render_issueless_table(&[f], "", "roadmap/v1");
         assert!(
             table.contains(rich),
             "rich status must appear verbatim in the table:\n{}",
@@ -2705,121 +2253,26 @@ mod tests {
     }
 
     #[test]
-    fn obtain_mapping_skips_done_and_honors_seed() {
-        // issue #233: a seed maps already-delivered work; fresh numbers are
-        // synthesized only for non-terminal, non-seeded features. A Done
-        // feature absent from the seed gets NO fresh issue.
+    fn issues_flag_refuses_and_leaves_the_roadmap_untouched() {
+        // `--issues` no longer files: `run` exits 2 before reading the file,
+        // so even a roadmap that would render cleanly stays byte-identical.
         let dir = tempdir();
-        let seed_path = dir.join("seed.json");
-        fs::write(&seed_path, r#"{"2": 500}"#).unwrap();
-        let features = vec![
-            make_feature(1, "Done thing", "None", "None", "Done", "x."),
-            make_feature(2, "Seeded", "None", "None", "In Progress", "x."),
-            make_feature(3, "Fresh", "None", "None", "Not started", "x."),
-        ];
-        let args = PopulateArgs {
-            roadmap_path: "ROADMAP.md".to_string(),
-            milestone: String::new(),
-            milestone_description: String::new(),
-            mapping: seed_path.to_string_lossy().to_string(),
-            output_map: String::new(),
-            repo: String::new(),
-            dry_run: true,
-            issues: true,
-            no_issues: false,
-        };
-        let map = obtain_mapping(&args, &features, "roadmap/v1").unwrap();
-        assert_eq!(map.get("1"), None, "Done feature must not be created");
-        assert_eq!(map.get("2"), Some(&500), "seed entry preserved");
-        assert_eq!(map.get("3"), Some(&1003), "fresh feature synthesized");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn run_issue_creating_render_validates_clean() {
-        // Round-trip: feed the issue-creating renderer's own output through
-        // the validator. FC05/FC06/FC07/FC08 must all be clean so the
-        // renderer cannot drift from its own validator. Covers a plural
-        // dependency, a Done feature (struck, no fresh issue), and a
-        // feature whose only blocker is Done (ready, not blocked).
-        use shirabe_validate::{detect_format, validate_file, Config};
-
-        let dir = tempdir();
-        let path = dir.join("ROADMAP-ic.md");
-        let original = concat!(
-            "---\n",
-            "schema: roadmap/v1\n",
-            "status: Active\n",
-            "theme: |\n  theme.\n",
-            "scope: |\n  scope.\n",
-            "---\n\n",
-            "# ROADMAP: ic\n\n",
-            "## Status\n\nActive\n\n",
-            "## Theme\n\nThe theme.\n\n",
-            "## Features\n\n",
-            "### Feature 1: Foundation\n",
-            "**Needs:** None\n",
-            "**Dependencies:** None\n",
-            "**Status:** Done\n\n",
-            "**Functional outcome:** Delivers the base. Rambling trailer.\n\n",
-            "### Feature 2: Caching\n",
-            "**Needs:** `needs-spike`\n",
-            "**Dependencies:** Feature 1\n",
-            "**Status:** Not started\n\n",
-            "**Functional outcome:** Adds a cache. Trailer prose.\n\n",
-            "### Feature 3: Metrics\n",
-            "**Needs:** None\n",
-            "**Dependencies:** Feature 1\n",
-            "**Status:** Not started\n\n",
-            "**Functional outcome:** Emits metrics. Trailer prose.\n\n",
-            "### Feature 4: Dashboard\n",
-            "**Needs:** None\n",
-            "**Dependencies:** Features 2, 3\n",
-            "**Status:** Not started\n\n",
-            "**Functional outcome:** Shows a dashboard. Trailer prose.\n\n",
-            "## Sequencing Rationale\n\nFoundation first.\n\n",
-            "## Progress\n\nFeature 1 done.\n\n",
-            "## Implementation Issues\n\n",
-            "<!-- placeholder -->\n\n",
-            "## Dependency Graph\n\n",
-            "<!-- placeholder -->\n",
-        );
+        let path = dir.join("ROADMAP-refuse.md");
+        let original = "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Features\n\n\
+                        ### Feature 1: Foundation\n**Dependencies:** None\n\n\
+                        ## Implementation Issues\n\nOLD\n\n## Dependency Graph\n\nOLD\n";
         fs::write(&path, original).unwrap();
-
         let args = PopulateArgs {
             roadmap_path: path.to_string_lossy().to_string(),
             milestone: String::new(),
-            milestone_description: String::new(),
-            mapping: String::new(),
             output_map: String::new(),
-            repo: "owner/repo".to_string(),
-            dry_run: true,
+            dry_run: false,
             issues: true,
             no_issues: false,
         };
-        assert_eq!(run(&args), ExitCode::SUCCESS);
-
-        let path_str = path.to_string_lossy().to_string();
-        let doc = parse_doc(&path_str).expect("re-parse populated roadmap");
-        let spec = detect_format("ROADMAP-ic.md").expect("roadmap format detected");
-        let cfg = Config {
-            custom_statuses: Default::default(),
-            visibility: "public".to_string(),
-            allow_untracked_acs: false,
-        };
-        let findings = validate_file(&doc, &spec, &cfg);
-        // Assert the table/diagram reconciliation checks are all clean --
-        // including the notice-level FC07/FC08 that the round-trip is meant
-        // to guard (the error-only filter would miss those).
-        let relevant: Vec<_> = findings
-            .iter()
-            .filter(|e| matches!(e.code.as_str(), "FC05" | "FC06" | "FC07" | "FC08"))
-            .collect();
-        assert!(
-            relevant.is_empty(),
-            "expected clean FC05/FC06/FC07/FC08, got: {:?}",
-            relevant
-        );
+        assert_eq!(run(&args), ExitCode::from(2));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert!(ISSUES_REFUSAL.contains("roadmap-issues.sh ensure"));
         let _ = fs::remove_dir_all(&dir);
     }
 

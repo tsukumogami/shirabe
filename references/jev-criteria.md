@@ -309,8 +309,9 @@ with fields that are null, false or an empty list left out. A kept unit's
 `blocked_by` names its blockers by tag rather than by position, because the
 positions count the full list and the slice no longer carries the done units
 they would point at. `scope`, `name`, `host`, `cap`, `active`, `parked`,
-`parked_bound`, `paused_all`, `pauses`, `go_aheads` and `decisions` are the
-facts' own.
+`parked_bound`, `paused_all`, `pauses`, `go_aheads`, `decisions` and, at
+roadmap scope, `unpaired` (the tags of the units that record no issue, which
+pick never offers) are the facts' own.
 
 **Completeness.** Pick's rules never act on a done unit that no holding
 covers, that isn't owed a verdict and that wasn't sent back: it can't be

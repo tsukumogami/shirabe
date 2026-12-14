@@ -27,6 +27,15 @@
 # carries takes_work, so a Completed milestone, done for the pick but owing
 # its verdict, reads as one that takes no work; on v1 to v3 the field is
 # absent, which leaves their facts as they were.
+# Each roadmap unit also carries `issue`, the milestone's recorded issue
+# (`<owner>/<repo>#<n>`, its `**Issue:**` line as lib_roadmap_features reads
+# it, written by skills/roadmap/scripts/roadmap-issues.sh), or null when the
+# roadmap records none. A discipline or assigned unit has no `issue` key.
+# At roadmap scope the facts also carry `unpaired`, the tags of the roadmap
+# units that take work (done false) and record no issue, in the roadmap's
+# order: such a unit is never offered, and dispatch-worker.sh refuses it,
+# naming the roadmap-issues.sh ensure command that pairs it. Every unit
+# paired gives []. A discipline scope's facts have no `unpaired` key.
 # Discipline scope: the host's open issues labelled with the discipline's name
 # (gh issue list --label, never a search), in issue-number order, none blocked.
 # A roadmap unit carries `landed`, the pull request link of its pending
@@ -124,7 +133,8 @@
 #   {scope, name, host (the repository an issue's `<host>#<n>` names),
 #    units: [{unit, number, title, status, done, takes_work (roadmap/v4 only), blocked,
 #    blocked_by, blocker_landed, holding, landed, paused, awaiting, answered,
-#    follow_up, verdict_owed, rework, assigned?}], holdings: [{worker, unit, phase,
+#    follow_up, verdict_owed, rework, issue (roadmap only), assigned?}],
+#    unpaired (roadmap only), holdings: [{worker, unit, phase,
 #    dispatch_status, parked, merged, stopped, pull_request, paused}], decisions: [{decision, question,
 #    state, round, verdict, reason, recommendation, target, owed, identity}], active,
 #    parked, cap, parked_bound, pauses, go_aheads, paused_all}
@@ -256,7 +266,8 @@ if [ "$SCOPE" = roadmap ]; then
            blocker_landed: ((($u.dependencies | length) > 0) and (($by | length) == 0)),
            holding: ([$h[0][] | select(.unit | covers($u.id; $u.title))][0]
                      | if . == null then null else {worker, phase} end),
-           landed: ([$l[0][] | select((.unit | tag_key) == ($u.id | tag_key)) | .pull_request][0] // null)})' "$T/features.json" > "$T/units.json" \
+           landed: ([$l[0][] | select((.unit | tag_key) == ($u.id | tag_key)) | .pull_request][0] // null),
+           issue: $u.issue})' "$T/features.json" > "$T/units.json" \
         || lib_die2 "jq failed"
     if [ "$(jq length "$T/features.json")" -gt 0 ] && jq -e 'all(.closes)' "$T/features.json" > /dev/null; then
         VERDICT=scope-complete
@@ -376,7 +387,10 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "
                     recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // ""),
                     identity: ([(.source // "") | capture("^question (?<id>[^ ]+)") | .id][0])}],
      active: ([$h[0][] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length), parked: ([$h[0][] | select(.parked)] | length),
-     cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}' > "$T/pick.json" || lib_die2 "jq failed"
+     cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}
+    + (if $scope == "roadmap"
+       then {unpaired: [$u[0][] | select(has("issue") and .issue == null and (.done | not)) | .unit]}
+       else {} end)' > "$T/pick.json" || lib_die2 "jq failed"
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
 if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
     "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \

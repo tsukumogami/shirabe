@@ -50,6 +50,9 @@
 # is read.
 # A holding whose worker's Claude jobs here are all finished is stopped and
 # holds no slot, draft or waiting on its merge; a live one counts.
+# A roadmap unit's issue is its recorded `**Issue:**` pointer, read from the
+# roadmap roadmap-issues_test.sh holds `ensure --no-pr` to, in the facts and
+# the slice, and null on a roadmap that records none.
 #
 # Usage: bash skills/coordinate/scripts/pick-facts_test.sh
 set -uo pipefail
@@ -537,7 +540,8 @@ done
 eq "v3 units are the Milestone N headings, in order" "Milestone 1,Milestone 2,Milestone 3,Milestone 4,Milestone 5" "$(jq -r '[.units[].unit] | join(",")' "$T/parity-v3.json")"
 eq "v2 and v3 give the same facts, a unit read Milestone N for Feature N" \
     "$(jq -c '.units' "$T/parity-v2.json")" "$(jq -c '.units | map(.unit |= sub("^Milestone "; "Feature "))' "$T/parity-v3.json")"
-eq "  ... and the same holdings, counts and decisions" "$(jq -c 'del(.units)' "$T/parity-v2.json")" "$(jq -c 'del(.units)' "$T/parity-v3.json")"
+# unpaired names units by tag, so v3's reads Milestone N for Feature N too.
+eq "  ... and the same holdings, counts and decisions" "$(jq -c 'del(.units)' "$T/parity-v2.json")" "$(jq -c 'del(.units) | .unpaired |= map(sub("^Milestone "; "Feature "))' "$T/parity-v3.json")"
 eq "v3: Feature 1 in prose blocks Milestone 2 on Milestone 1; Features 1 and 2 block Milestone 3 on Milestone 2" "false [] true|true [2] false" \
     "$(jq -r '[.units[1], .units[2]] | map("\(.blocked) \(.blocked_by | tojson) \(.blocker_landed)") | join("|")' "$T/parity-v3.json")"
 eq "v3: holdings naming Feature 2, Feature 4 and Feature 3: Sandbox cover Milestones 2, 4 and 3" "alpha beta gamma" \
@@ -650,7 +654,7 @@ eq "  ... the counts, bounds, pauses and decisions are the facts'" "$(facts | jq
 # A key added to the facts fails here until pick-slice.jq says whether the
 # decider sees it.
 eq "  ... the slice has every key of the facts, and done" \
-    "active,cap,decisions,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units|active,cap,decisions,done,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units" \
+    "active,cap,decisions,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units,unpaired|active,cap,decisions,done,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units,unpaired" \
     "$(facts | jq -r 'keys | join(",")')|$(slice | jq -r 'keys | join(",")')"
 eq "  ... the slice is pick-slice.jq's of the facts this visit wrote" "$(facts | jq -c -L "$HERE" 'include "pick-slice"; pick_slice')" "$(slice)"
 
@@ -728,6 +732,52 @@ db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(owed_rm roadm
 session "$(roadmap_vars plugin-system)" roadmap-plugin-system
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "v4: a row under Feature 1 frees Milestone 2 too" "Milestone 2" "$(facts > "$T/owed-f.json"; pickable_of "$T/owed-f.json")"
+
+echo "== a unit's issue, as roadmap-issues.sh ensure records it =="
+# The roadmap roadmap-issues_test.sh holds `ensure --no-pr` to, byte for byte:
+# M1's `**Issue:** acme/widgets#2` is the unit's issue, in the facts and in
+# the slice. A roadmap with no pointer gives every unit a null issue.
+ENSURED="$HERE/../../roadmap/scripts/testdata/roadmap-issues/ROADMAP-one.ensured.md"
+seed "$(record_json roadmap plugin-system)"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --rawfile t "$ENSURED"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+OUT=$(bash "$PF" --session "$S" 2>"$T/err"); eq "the facts are read" "0 pick" "$? ${OUT% sealed:*}"
+eq "  ... and unit M1 reports its issue" '{"unit":"M1","issue":"acme/widgets#2"}' "$(facts | jq -c '.units[] | select(.unit == "M1") | {unit, issue}')"
+eq "  ... and so does the pick slice" '"acme/widgets#2"' "$(jq -c '.units[] | select(.unit == "M1") | .issue' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a roadmap with no pointer gives every unit a null issue" "true" "$(facts | jq -c 'all(.units[]; has("issue") and .issue == null)')"
+eq "  ... and lists every unit that takes work as unpaired, a done one never" '["Feature 2","Feature 3","Feature 4"]' "$(facts | jq -c '.unpaired')"
+
+echo "== an unpaired unit: no recorded issue, never offered =="
+# M1 records its issue and M2 records none: M2 keeps Step 1's null issue and
+# is listed in unpaired, which the slice carries to the decider. A roadmap
+# whose every unit records an issue lists none; a discipline has no key.
+paired_rm() { # paired_rm <M2's Issue line, or empty>
+    printf -- '---\nschema: roadmap/v4\nstatus: Active\nissue: acme/widgets#1\n---\n\n# ROADMAP\n\n## Milestones\n\n'
+    printf '### M1: Loader\n**Dependencies:** None\n**Status:** In progress\n**Issue:** acme/widgets#2\n\n'
+    printf '### M2: Registry\n**Dependencies:** None\n**Status:** Not started\n%s\n' "$1"
+    printf '### M3: Retired\n**Dependencies:** None\n**Status:** Dropped\n\n'
+    printf '## Sequencing Rationale\n\nNone.\n'
+}
+seed "$(record_json roadmap plugin-system)"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(paired_rm '')"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+OUT=$(bash "$PF" --session "$S" 2>"$T/err"); eq "the facts are read" "0 pick" "$? ${OUT% sealed:*}"
+eq "  ... M1 carries its issue and M2 a null one" '[{"unit":"M1","issue":"acme/widgets#2"},{"unit":"M2","issue":null}]' \
+    "$(facts | jq -c '[.units[] | select(.unit == "M1" or .unit == "M2") | {unit, issue}]')"
+eq "  ... unpaired names M2 by tag, never the done M3" '["M2"]' "$(facts | jq -c '.unpaired')"
+eq "  ... the slice carries unpaired to the decider" '["M2"]' "$(slice | jq -c '.unpaired')"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(paired_rm '**Issue:** acme/widgets#3')"
+log_to "$S" pick_facts pick; log_to "$S" pick pick_facts
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; eq "a roadmap whose every unit records an issue is read" 0 $?
+eq "  ... and lists none unpaired" '[]' "$(facts | jq -c '.unpaired')"
+eq "  ... nor does its slice" '[]' "$(slice | jq -c '.unpaired')"
+dseed
+session "$(discipline_vars ci-health)" discipline-ci-health
+bash "$PF" --session "$S" --today 2026-09-29 >/dev/null 2>"$T/err"; eq "a discipline's facts are read" 0 $?
+eq "  ... and have no unpaired key, in the facts or the slice" "false false" "$(facts | jq -r 'has("unpaired")') $(slice | jq -r 'has("unpaired")')"
 
 echo "== pick: the koto calls don't grow with the entries (shirabe#1315) =="
 # The facts get the sections pick reads, each directly, and never list
