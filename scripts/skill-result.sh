@@ -24,8 +24,9 @@
 #   explore   outcome spike-report, rejection-record or comp (artifact
 #             required); file-an-issue, deferred, execute or decision.
 #             Closes done. version must be empty.
-#   decision  outcome confirmed or assumed, the report's status (artifact required: the report);
-#             abandoned, which closes abandoned. version must be empty.
+#   decision  outcome confirmed or assumed, the decision report's status,
+#             with the report as the artifact (required); abandoned, which
+#             closes abandoned. version must be empty.
 #   release   outcome published (version required), dry-run, skill-only,
 #             failed or running (the workflow timed out still running),
 #             which close done; abandoned, which closes abandoned.

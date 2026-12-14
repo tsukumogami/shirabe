@@ -878,7 +878,9 @@ cmd_open() {
 
     # A bound leg names the skill whose result rules skill-result.sh applies
     # at the close; written on every open that carries the flag, so a reopen
-    # under a new request records that request.
+    # under a new request records that request. An open without the flag
+    # leaves the key alone: the session is still bound to its leg in koto, and
+    # its close still owes that leg's result.
     if [ "$have_leg" -eq 1 ] && ! kput "$s" session/leg "$kleg"; then
         printf 'session=%s\n' "$s"
         printf 'failed=koto_error\n'
@@ -1060,6 +1062,8 @@ cmd_close() {
                 esac
             fi
         done
+        # The loop above leaves the last key's `context exists` code in rc;
+        # the exit status is close_session's alone.
         rc=0
     fi
     close_session "$s" "$v" || rc=$?
