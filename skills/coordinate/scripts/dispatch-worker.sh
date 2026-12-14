@@ -1474,7 +1474,7 @@ carry_identity() {
         return 0
     }
     for f in harness_id dispatch_id; do
-        v=$(dc_leg_field "$okey" "$f" 2>/dev/null) || v=""
+        v=$(dc_leg_field "$okey" "$f") || v=""
         case "$f" in
             harness_id) [[ $v =~ $DC_RE_HARNESS_ID ]] || v="" ;;
             dispatch_id) [[ $v =~ $DC_RE_DISPATCH_ID ]] || v="" ;;
@@ -1755,9 +1755,9 @@ EOF
     # 3. The new leg's key, naming where it came from. The same worker moves,
     # so its identity comes with it (shirabe#2678): each id the old key
     # holds, when it still matches its pattern.
-    HID=$(dc_leg_field "$KEY" harness_id 2>/dev/null) || HID=""
+    HID=$(dc_leg_field "$KEY" harness_id) || HID=""
     [[ $HID =~ $DC_RE_HARNESS_ID ]] || HID=""
-    DID=$(dc_leg_field "$KEY" dispatch_id 2>/dev/null) || DID=""
+    DID=$(dc_leg_field "$KEY" dispatch_id) || DID=""
     [[ $DID =~ $DC_RE_DISPATCH_ID ]] || DID=""
     NEWKEY=$(jq -c --arg n "$NEW" --arg f "$REQ" --argjson in "$INPUTS" --arg t "$TEMPLATES" --arg h "$HID" --arg d "$DID" \
         '{request: $n, leg, topic, state: "open", templates: ($t | split(",")), inputs: $in, from: $f}
@@ -2041,11 +2041,11 @@ keep_identity() {
     # is where the dispatch id is: read it once here. A listing that can't be
     # read, or has no row for the topic, leaves the dispatch id absent.
     if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
-        find_session >/dev/null 2>&1 ||
+        find_session >/dev/null ||
             printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
     fi
     if [ -f "$WORK/listed.json" ]; then
-        did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json" 2>/dev/null) || did=""
+        did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || did=""
         [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
     fi
     [ -n "$hid$did" ] || return 0
