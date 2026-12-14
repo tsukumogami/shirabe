@@ -31,10 +31,19 @@
 #      exits non-zero naming the raising machine and `koto owner trust`,
 #      history unchanged and the question still open;
 #  11. the same machine's answer to its own question is not refused for a key;
-#  12. once the answering machine enrols a throwaway key, the key refusal no
-#      longer applies;
-#  13. with 50 more anchors in the tree, moot, settle --on-intent and the
-#      answer refusal each finish inside the 10-second read bound.
+#  12. with a throwaway key enrolled on host a (an owner-typed `koto owner
+#      trust`) and host a's copy of host b's raiser taken from the bucket, the
+#      owner's pick in the prompt `render --person owner --in anchor-top`
+#      builds there is recorded by answer (exit 0) in anchor-top, signed by
+#      host-a; on host b, which doesn't trust host-a, that answer reads
+#      unverified (untrusted_key), is not the answer in effect, and the
+#      question stays listed waiting on the owner with it unverified;
+#  13. once host b trusts host-a's key (`koto owner trust --add`, in a change
+#      the owner answered), the same answer reads verified there, signed by
+#      host-a, and koto's open read on host b no longer lists the question;
+#  14. with 50 more anchors in the tree, moot, settle --on-intent and a signed
+#      answer to a fresh question raised on host b each finish inside the
+#      10-second read bound.
 #
 # Needs koto, jq, python3 and a built shirabe (SHIRABE_BIN, else
 # target/release/shirabe, else target/debug/shirabe); SKIPs (exit 0)
@@ -217,36 +226,131 @@ else
     fail "same machine: $out"
 fi
 
-# 12. a throwaway key, made in the scratch host's own home, lifts the refusal.
-# koto makes the key only on the owner's reply to its own prompt, so the
-# test writes a harness record of that reply (a "Yes"), as pending_test.sh
-# does for answers, where koto reads records: the account's .claude/projects.
+# 12. a throwaway key on host a, and the owner's pick there recorded and
+# signed. koto changes the key or the trust list only on the owner's reply to
+# its own prompt, and records a person's answer only from a question-tool call
+# in a turn they typed, so the test writes harness records of those replies,
+# as pending_test.sh does for answers, where koto reads records: the
+# account's .claude/projects.
 ACCOUNT_HOME=$(eval echo "~$(id -un)")
 RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-lifecycle-test.XXXXXX") || { fail "no record directory"; RECORDS=""; }
 ktg_on_exit 's3_stop; rm -rf "$T"; [ -n "$RECORDS" ] && rm -rf "$RECORDS"'
-ASK=$(on a koto owner trust 2>/dev/null | jq -c '{prompts: [{questions: [.ask + {multiSelect: false}]}]}')
-HID="lifecycle-test-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
-printf '%s\n' "$ASK" >"$T/ask.json"
-jq -c --slurpfile r "$T/ask.json" --arg h "$HID" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '
-    ($r[0].prompts[0].questions) as $qs
-    | if .type == "assistant" then
-          .message.content[0].input.questions = $qs
-          | .wireToolInputs["toolu_ZQXMARKERcall000000000001"].questions = $qs
-      else
-          .toolUseResult.questions = $qs
-          | .toolUseResult.answers = {($qs[0].question): "Yes"}
-      end
-    | .timestamp = $now | .session_id = $h | .sessionId = $h' \
-    "$ROOT/scripts/fixtures/question-commands/accepted.jsonl" >"$RECORDS/$HID.jsonl"
-on a env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --prompt "$HID/toolu_ZQXMARKERcall000000000001/1" >"$T/trust.out" 2>&1
-out=$(answer a anchor-top)
-if [ "$(on a koto owner trust --list | jq -r '.own != null')" = true ] && [ "$(code_of <<<"$out")" != key ]; then
-    pass "with an enrolled throwaway key the key refusal no longer applies"
+CALL=toolu_ZQXMARKERcall000000000001
+# record <prompts file> <prompt index> <pick> -> a fresh harness id on stdout,
+# whose record holds the question-tool call showing that prompt and the
+# person's pick for its first question.
+record() {
+    local h
+    h="lifecycle-test-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+    jq -c --slurpfile r "$1" --argjson i "$2" --arg pick "$3" --arg h "$h" \
+        --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '
+        ($r[0].prompts[$i].questions) as $qs
+        | if .type == "assistant" then
+              .message.content[0].input.questions = $qs
+              | .wireToolInputs["toolu_ZQXMARKERcall000000000001"].questions = $qs
+          else
+              .toolUseResult.questions = $qs
+              | .toolUseResult.answers = {($qs[0].question): $pick}
+          end
+        | .timestamp = $now | .session_id = $h | .sessionId = $h' \
+        "$ROOT/scripts/fixtures/question-commands/accepted.jsonl" >"$RECORDS/$h.jsonl"
+    echo "$h"
+}
+# owner_yes <file holding koto's refusal or prompt> -> the harness id of the
+# owner's "Yes" to the question it carries in `.ask`.
+owner_yes() {
+    jq -c '{prompts: [{questions: [.ask + {multiSelect: false}]}]}' "$1" >"$T/ask.json"
+    record "$T/ask.json" 0 Yes
+}
+# owner_pick <host> <render args...> -> runs answer for $QA on that host, the
+# owner having picked the first option of the prompt that render builds for
+# it; the answer's output in $T/pick.out, its exit in PICK_RC and the
+# seconds it took in PICK_SECS.
+owner_pick() {
+    local h=$1 i pos pick hid
+    shift
+    on "$h" "$SH" question render "$@" >"$T/render.json" 2>"$T/render.err"
+    i=$(jq --arg q "$QA" '[.prompts[].identities | index($q)] | map(. != null) | index(true) // empty' "$T/render.json")
+    if [ -z "$i" ]; then
+        PICK_RC=99
+        { echo "render shows no prompt for $QA:"; head -c 600 "$T/render.json" "$T/render.err"; } >"$T/pick.out"
+        return
+    fi
+    pos=$(jq --arg q "$QA" --argjson i "$i" '.prompts[$i].identities | index($q) + 1' "$T/render.json")
+    pick=$(jq -r --argjson i "$i" '.prompts[$i].questions[0].options[0].label' "$T/render.json")
+    # The answer has to come from a call made after the prompt was rendered.
+    sleep 1
+    hid=$(record "$T/render.json" "$i" "$pick")
+    PICK_SECS=$(date +%s)
+    on "$h" env CLAUDE_CODE_SESSION_ID="$hid" "$SH" question answer "$QA" --in anchor-top \
+        --call "$CALL" --position "$pos" >"$T/pick.out" 2>&1
+    PICK_RC=$?
+    PICK_SECS=$(($(date +%s) - PICK_SECS))
+}
+# a_at_b <command...>: run as host a (its home, key and store) from host b's
+# workspace path, as a machine with the same checkout does.
+a_at_b() {
+    local b
+    b=$(cd "$T/hosts/b/work" && pwd -P) || return 1
+    (cd "$b" && exec env -u CLAUDE_CODE_SESSION_ID -u KOTO_HOME -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
+        HOME="$T/hosts/a/userhome" XDG_CACHE_HOME="$T/hosts/a/cache" KOTO_MACHINE_NAME=host-a "$@")
+}
+# take_copy <session>: host a takes its copy of host b's session from the
+# bucket (`session resolve --keep remote`), so koto's answer on host a can
+# read the question it is aimed at.
+take_copy() { a_at_b koto session resolve "$1" --keep remote; }
+# The answer entry in Q5's history as host <h> reads it: the session it is
+# in, whether it is the answer in effect, the reading and the attestation's
+# reading, signer, reason and machine.
+reading_on() {
+    on "$1" koto decisions history -- "$Q5" | jq -c '(.answer.id) as $in
+        | [.entries[] | select(.entry == "answer")] | last // {}
+        | {session, in_effect: (.id == $in), reading, a: (.attestation // {} | {reading, signer, reason, machine})}' 2>/dev/null
+}
+listed_on() { # listed_on <host> <at>: how many of the owner's open items there are Q5
+    on "$1" koto decisions open --person owner --at "$2" --format v1 \
+        | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length'
+}
+on a koto owner trust >"$T/ask-a.json" 2>/dev/null
+HID=$(owner_yes "$T/ask-a.json")
+on a env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --prompt "$HID/$CALL/1" >"$T/trust.out" 2>&1
+KEY_A=$(on a koto owner trust --list | jq -r '.own.public_key // empty')
+cp_ok=0
+if a_at_b koto config trust >/dev/null 2>&1 && take_copy anchor-far >"$T/copy.out" 2>&1; then
+    cp_ok=1
+fi
+QA=$Q5
+owner_pick a --person owner --in anchor-top
+on_a=$(on a koto decisions history -- "$Q5" | jq -c '.answer | {session, outcome, machine: .attestation.machine}' 2>/dev/null)
+before=$(reading_on b)
+listed_b=$(listed_on b anchor-far)
+unv_b=$(on b koto decisions open --person owner --at anchor-far --format v1 \
+    | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q) | .unverified_answers[] | .attestation.reading] | join(",")')
+if [ -n "$KEY_A" ] && [ "$cp_ok" = 1 ] && [ "$PICK_RC" -eq 0 ] \
+    && [ "$on_a" = '{"session":"anchor-top","outcome":"answered","machine":"host-a"}' ] \
+    && [ "$(jq -r '.session + "/" + (.in_effect | tostring) + "/" + .a.reading' <<<"$before")" = anchor-top/false/unverified ] && [ "$(jq -r '.a.reason' <<<"$before")" = untrusted_key ] \
+    && [ "$(jq -r '.a.machine' <<<"$before")" = host-a ] && [ "$listed_b" = 1 ] && [ "$unv_b" = unverified ]; then
+    pass "the owner's pick on host a is recorded and signed by host-a's throwaway key, and reads unverified on host b, still waiting there"
 else
-    fail "enrolled key: $out $(head -c 400 "$T/trust.out")"
+    fail "signed answer on a (key ${KEY_A:-none}, copy $cp_ok, exit $PICK_RC, listed on b $listed_b, unverified $unv_b): $(head -c 600 "$T/pick.out") | on a: $on_a | on b: $before | $(head -c 300 "$T/trust.out") $(head -c 300 "$T/copy.out")"
 fi
 
-# 13. the read bound on a tree of 50 more anchors.
+# 13. host b trusts host a's key, in a change the owner answered, and reads
+# the same answer verified; Q5 no longer waits on the owner there.
+on b koto owner trust --add host-a --key "$KEY_A" >"$T/ask-b.json" 2>/dev/null
+HID=$(owner_yes "$T/ask-b.json")
+on b env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --add host-a --key "$KEY_A" --prompt "$HID/$CALL/1" >"$T/trust-b.out" 2>&1
+trusted=$(on b koto owner trust --list | jq -r --arg k "$KEY_A" '[.trusted[] | select(.public_key == $k) | .alias] | join(",")')
+after=$(reading_on b)
+listed_b=$(listed_on b anchor-far)
+if [ "$trusted" = host-a ] && [ "$(jq -r '.in_effect' <<<"$after")" = true ] && [ "$(jq -r '.reading' <<<"$after")" = verified ] && [ "$(jq -r '.a.reading' <<<"$after")" = verified ] \
+    && [ "$(jq -r '.a.signer' <<<"$after")" = host-a ] && [ "$listed_b" = 0 ]; then
+    pass "once host b trusts host-a's key the answer reads verified there, signed by host-a, and is no longer listed"
+else
+    fail "trusted on b ($trusted, listed $listed_b): $after $(head -c 400 "$T/trust-b.out")"
+fi
+
+# 14. the read bound on a tree of 50 more anchors.
 i=0
 while [ "$i" -lt 50 ]; do
     i=$((i + 1))
@@ -255,15 +359,20 @@ while [ "$i" -lt 50 ]; do
 done
 Q6=$(raise a anchor-leaf1 --to person:owner | jq -r .identity)
 Q7=$(raise a anchor-leaf2 --to person:owner | jq -r .identity)
+a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
+Q8=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
+take_copy anchor-far >/dev/null 2>&1
 timed() { local s e; s=$(date +%s); "$@" >/dev/null 2>&1; e=$(date +%s); echo $((e - s)); }
 t1=$(timed on a "$SH" question withdraw "$Q6" --moot --reason gone --in anchor-top)
 t2=$(timed on a "$SH" question settle "$Q7" --on-intent --words "use A" --source-link msg-2 --in anchor-top)
-t3=$(timed answer a anchor-top)
-st=$(on a koto decisions history -- "$Q6" | jq -r .open)/$(on a koto decisions history -- "$Q7" | jq -r .standing)
-if [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$t3" -lt 10 ] && [ "$st" = false/settled-on-intent ]; then
-    pass "moot, settle --on-intent and answer finish inside 10 s on a tree of 50+ anchors (${t1}s, ${t2}s, ${t3}s)"
+QA=$Q8
+owner_pick a "$Q8" --in anchor-top
+t3=$PICK_SECS
+st=$(on a koto decisions history -- "$Q6" | jq -r .open)/$(on a koto decisions history -- "$Q7" | jq -r .standing)/$(on a koto decisions history -- "$Q8" | jq -r '.answer.outcome')
+if [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$t3" -lt 10 ] && [ "$st" = false/settled-on-intent/answered ]; then
+    pass "moot, settle --on-intent and a signed cross-machine answer finish inside 10 s on a tree of 50+ anchors (${t1}s, ${t2}s, ${t3}s)"
 else
-    fail "read bound: ${t1}s, ${t2}s, ${t3}s, $st"
+    fail "read bound: ${t1}s, ${t2}s, ${t3}s, $st $(head -c 300 "$T/pick.out")"
 fi
 
 echo "question-lifecycle engine: $PASS passed, $FAIL failed"
