@@ -62,23 +62,47 @@ pub fn key_ok(key: &str) -> bool {
 
 /// The open question in `raiser`'s tree that carries `key`, as (identity,
 /// raiser), or None. The tree is everything open at and below its root:
-/// koto's local listing at the root, each question's history read on the
-/// bounded pool for its key, and the combined read, which names the key of
-/// what waits on the owner across machines.
+/// koto's combined read, which names the key of every open question in the
+/// tree across machines, then koto's local listing at the root, each
+/// question's history read on the bounded pool for its key.
+///
+/// The check fails closed: when any of these reads fails, the raise is
+/// refused naming the read, since a key the check couldn't see may be open.
 pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>, Failure> {
-    let chain = dispatch_chain(raiser)?;
+    let unread = |what: String, why: &str| {
+        Failure::refused(
+            "key",
+            format!("the check that --key {key} is not already open in this tree couldn't read {what}: {why}; nothing was recorded. Raise it again once koto answers"),
+        )
+    };
+    let chain = dispatch_chain(raiser).map_err(|f| {
+        unread(
+            format!("the dispatcher chain above {raiser} (koto session origin)"),
+            &f.message,
+        )
+    })?;
     let root = chain.last().cloned().unwrap_or_else(|| raiser.to_string());
-    if let Ok(read) = koto::fleet_read(OWNER, &root) {
-        for i in read["items"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-            if i.get("key").and_then(Value::as_str) == Some(key) {
-                if let Some(id) = i.get("identity").and_then(Value::as_str) {
-                    let by = i.get("raised_by").and_then(Value::as_str).unwrap_or("");
-                    return Ok(Some((id.to_string(), by.to_string())));
-                }
+    let read = koto::fleet_read(OWNER, &root).map_err(|r| {
+        unread(
+            format!("koto's combined read at {root} (koto decisions open --person {OWNER} --at {root} --format v1)"),
+            &r.error,
+        )
+    })?;
+    for i in read["items"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        if i.get("key").and_then(Value::as_str) == Some(key) {
+            if let Some(id) = i.get("identity").and_then(Value::as_str) {
+                let by = i.get("raised_by").and_then(Value::as_str).unwrap_or("");
+                return Ok(Some((id.to_string(), by.to_string())));
             }
         }
     }
-    let listed = koto::run(&["decisions", "open", "--at", &root, "--format", "v1"])?;
+    let listed =
+        koto::run(&["decisions", "open", "--at", &root, "--format", "v1"]).map_err(|r| {
+            unread(
+                format!("the open questions at {root} (koto decisions open --at {root})"),
+                &r.error,
+            )
+        })?;
     let mut seen = BTreeSet::new();
     let ids: Vec<String> = listed["items"]
         .as_array()
@@ -91,7 +115,12 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
         .collect();
     let histories = koto::pooled(&ids, koto::READ_POOL, |id| History::read(id));
     for (id, h) in ids.into_iter().zip(histories) {
-        let Ok(h) = h else { continue };
+        let h = h.map_err(|r| {
+            unread(
+                format!("the history of {id} (koto decisions history {id})"),
+                &r.error,
+            )
+        })?;
         if h.raw.pointer("/question/key").and_then(Value::as_str) == Some(key)
             && h.raw.get("open").and_then(Value::as_bool) != Some(false)
         {

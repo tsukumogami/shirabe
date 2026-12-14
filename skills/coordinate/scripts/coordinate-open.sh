@@ -567,7 +567,7 @@ carry_questions() {
     printf 'questions_carried=%s\n' "$n"
     [ -z "$left" ] || printf 'questions_left=%s\n' "$left"
 }
-# rules_record <run>:the Run rules digests of the files this session loaded
+# rules_record <run>: the Run rules digests of the files this session loaded
 # as rules, written into <run>, which holds a record. rule-files.sh names a
 # file it leaves out on stderr; a failure prints warning=rules-unrecorded, the
 # reason on stderr, and the start goes on.

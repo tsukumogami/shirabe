@@ -1842,8 +1842,9 @@ fn enrich(identity: &str, q: Value, item: Value, origins: &Origins) -> Result<En
 /// Read whether each listed question's addressee can still answer it
 /// (`addressee_standing`), under the listing's deadline. Optional: a read
 /// that fails or runs out of time leaves that addressee's questions with a
-/// null standing; the other reads on the pool still land.
-fn read_standings(g: &mut Gathered, deadline: Instant) {
+/// null standing; the other reads on the pool still land. Returns each
+/// addressee whose read did not finish, with why.
+fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> {
     // One standing read per distinct addressee, on the bounded pool; a read
     // that timed out leaves its addressee's questions without a standing.
     let addressees: BTreeSet<String> = g
@@ -1859,17 +1860,23 @@ fn read_standings(g: &mut Gathered, deadline: Instant) {
     let read = koto::by(deadline, || {
         koto::pooled(&addressees, koto::READ_POOL, |a| addressee_standing(a))
     });
-    let standings: BTreeMap<&str, Option<&'static str>> = addressees
-        .iter()
-        .zip(read)
-        .filter_map(|(a, r)| r.ok().map(|s| (a.as_str(), s)))
-        .collect();
+    let mut standings: BTreeMap<&str, Option<&'static str>> = BTreeMap::new();
+    let mut failed = Vec::new();
+    for (a, r) in addressees.iter().zip(read) {
+        match r {
+            Ok(s) => {
+                standings.insert(a.as_str(), s);
+            }
+            Err(r) => failed.push((a.clone(), r.error)),
+        }
+    }
     for e in g.entries.values_mut() {
         let addressee = recipient_string(e.q.get("addressee").unwrap_or(&Value::Null));
         if let Some(s) = addressee.as_str().and_then(|a| standings.get(a)) {
             e.standing = s.map_or(Value::Null, Value::from);
         }
     }
+    failed
 }
 /// The fields of a listed element that came from another session, made safe
 /// to print and named in the element's `untrusted` list: a reader treats
@@ -2333,7 +2340,12 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // or a timeout fails the command; there is nothing to show without it.
     let mut g = Gathered::default();
     let origins = Origins::default();
-    let (tree_unread, _) = gather_fleet(&position, &mut g, &origins, None)?;
+    // Each listed question's own reads run under the listing's deadline: a
+    // question whose reads fail or run out of time is named in
+    // `unread_questions` and the listing is partial, rather than the command
+    // failing or running past its budget.
+    let (tree_unread, unread_questions) =
+        gather_fleet(&position, &mut g, &origins, Some(deadline))?;
 
     let mut errors = Parts::default();
     let mut out = Map::new();
@@ -2418,8 +2430,11 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     if let Some(words) = tree_unread_words(&tree_unread) {
         errors.tree = Some(part_error("tree_unread", words));
     }
+    if let Some(e) = questions_error(&unread_questions, "listed") {
+        errors.questions = Some(e);
+    }
     // `passed_up` reads the pass-ups recorded in the position.
-    read_standings(&mut g, deadline);
+    errors.standing = standing_error(&read_standings(&mut g, deadline));
     let p = finish(g, Some(&own), Some(Some(own.as_str())));
     // A question settled on the owner's intent is closed: it has its own
     // list, never among the open questions or what they wait on.
@@ -2459,9 +2474,18 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     out.insert("settled_on_intent".into(), json!(settled));
     out.insert("incomplete".into(), json!(p.incomplete));
     out.insert("tree_unread".into(), json!(tree_unread));
+    out.insert("unread_questions".into(), json!(unread_questions));
     errors.insert_into(
         &mut out,
-        &["in", "tree", "provisional", "answered", "unseen"],
+        &[
+            "in",
+            "tree",
+            "provisional",
+            "answered",
+            "unseen",
+            "questions",
+            "standing",
+        ],
     );
     let out = Value::Object(out);
     Ok(match &resolved {
@@ -2480,13 +2504,15 @@ struct Parts {
     provisional: Option<Value>,
     answered: Option<Value>,
     unseen: Option<Value>,
-    /// `render --person owner` only: questions waiting on the owner whose
-    /// own reads failed.
+    /// Listed questions whose own reads failed or ran out of time.
     questions: Option<Value>,
+    /// Addressees whose standing (`addressee_standing`) was not read, so
+    /// their questions carry a null standing.
+    standing: Option<Value>,
 }
 
 impl Parts {
-    fn named(&self) -> [(&'static str, &Option<Value>); 6] {
+    fn named(&self) -> [(&'static str, &Option<Value>); 7] {
         [
             ("in", &self.in_),
             ("tree", &self.tree),
@@ -2494,6 +2520,7 @@ impl Parts {
             ("answered", &self.answered),
             ("unseen", &self.unseen),
             ("questions", &self.questions),
+            ("standing", &self.standing),
         ]
     }
 
@@ -2521,6 +2548,35 @@ impl Parts {
             }
         }
     }
+}
+
+/// The `questions` part's error when some listed questions' own reads
+/// failed: the first one's code, and how many were not `verb`.
+fn questions_error(unread: &[Value], verb: &str) -> Option<Value> {
+    let first = unread.first()?;
+    Some(part_error(
+        first["code"].as_str().unwrap_or("koto_failed"),
+        format!(
+            "{} of the questions in this session's tree could not be read just now and are not {verb}; they stay open. The first: {}",
+            unread.len(),
+            first["message"].as_str().unwrap_or("")
+        ),
+    ))
+}
+
+/// The `standing` part's error when some addressees' standing was not read:
+/// each such addressee, and why.
+fn standing_error(failed: &[(String, String)]) -> Option<Value> {
+    let (_, first) = failed.first()?;
+    let names: Vec<String> = failed.iter().map(|(a, _)| untrusted::text(a)).collect();
+    Some(part_error(
+        "standing_unread",
+        format!(
+            "whether {} can still answer was not read, so the questions waiting on {} carry a null standing. The first failure: {first}",
+            names.join(", "),
+            if names.len() == 1 { "it" } else { "them" },
+        ),
+    ))
 }
 
 fn part_error(code: &str, message: String) -> Value {
@@ -2701,7 +2757,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         if let Some(words) = &tree_words {
             errors.tree = Some(part_error("tree_unread", words.clone()));
         }
-        read_standings(&mut g, deadline);
+        errors.standing = standing_error(&read_standings(&mut g, deadline));
         let p = finish(g, Some(&own), Some(Some(own.as_str())));
         let mut items = Vec::new();
         let mut held = Vec::new();
@@ -2819,16 +2875,8 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 content,
             });
         }
-        if !unread.is_empty() {
-            let first = &unread[0];
-            errors.questions = Some(part_error(
-                first["code"].as_str().unwrap_or("koto_failed"),
-                format!(
-                    "{} of the questions waiting on the owner could not be read just now and are not presented; they stay open. The first: {}",
-                    unread.len(),
-                    first["message"].as_str().unwrap_or("")
-                ),
-            ));
+        if let Some(e) = questions_error(&unread, "presented") {
+            errors.questions = Some(e);
         }
         // Every presented question may come from another session, so its
         // plain text is made safe to print; the prompt's `questions` stay the
@@ -2843,7 +2891,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         out["tree_unread"] = Value::Array(tree_unread);
         out["tree_unread_words"] = tree_words.map_or(Value::Null, Value::from);
         if let Value::Object(m) = &mut out {
-            errors.insert_into(m, &["tree", "questions"]);
+            errors.insert_into(m, &["tree", "questions", "standing"]);
         }
         return Ok(out);
     }
@@ -3197,36 +3245,69 @@ fn locate_call(
 
 /// An answer to a question raised on another machine is verified there only
 /// by this machine's signature, so this machine needs its own enrolled key.
-/// The raising machine is the one koto's combined read at `at` (the raiser,
+/// This machine and its key come from `koto owner trust --list`, which
+/// creates nothing; with a key enrolled, nothing more is read. Without one,
+/// the raising machine is the one koto's combined read at `at` (the raiser,
 /// or the answering session when this machine doesn't hold the question)
-/// names for it; this machine and its key come from `koto owner trust --list`,
-/// which creates nothing. A question raised here needs no key: koto records
-/// the answer as given on the raising machine. When either read can't say
-/// (an older koto, the question not in the raiser's listing, a machine koto
-/// doesn't know), the check stands aside and koto's own verification
-/// decides. Refused before anything is written.
-fn cross_machine_key(identity: &str, at: &str) -> Result<(), Failure> {
+/// names for it, and the answer goes ahead only when that is this machine:
+/// koto records it as given on the raising machine. No shortcut skips the
+/// combined read for a question whose history is here, since a copy of
+/// another machine's raiser is here too.
+///
+/// The check fails closed. When either read fails, or the combined read
+/// names no machine for the question, the answer is refused naming the read,
+/// before anything is written. A question not in the combined read at all is
+/// refused too: koto lists every open question raised in the tree at its
+/// raiser, so one it doesn't list is closed or unreadable, and which machine
+/// raised it can't be told. With `unlisted_ok` (the question isn't in this
+/// machine's store, and koto's own not-found follows) every outcome but a
+/// question listed as raised on another machine stands aside, since no
+/// answer can be recorded here anyway.
+fn cross_machine_key(identity: &str, at: &str, unlisted_ok: bool) -> Result<(), Failure> {
+    let refuse = |why: String| -> Result<(), Failure> {
+        if unlisted_ok {
+            return Ok(());
+        }
+        Err(Failure::refused(
+            "key",
+            format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded and the question still waits on the owner. Answer again once koto answers"),
+        ))
+    };
     if !name_ok(at) {
-        return Ok(());
+        return refuse(format!(
+            "{at:?} is not a session name the combined read can start at"
+        ));
     }
-    let Ok(trust) = koto::run(&["owner", "trust", "--list"]) else {
-        return Ok(());
+    let trust = match koto::run(&["owner", "trust", "--list"]) {
+        Ok(t) => t,
+        Err(r) => return refuse(format!("`koto owner trust --list` failed ({})", r.error)),
     };
     let Some(here) = trust.get("machine").and_then(Value::as_str) else {
-        return Ok(());
+        return refuse("`koto owner trust --list` named no machine for this one".to_string());
     };
     if trust.get("own").is_some_and(|o| !o.is_null()) {
         return Ok(());
     }
-    let Ok(read) = koto::fleet_read(OWNER, at) else {
-        return Ok(());
+    let read = match koto::fleet_read(OWNER, at) {
+        Ok(r) => r,
+        Err(r) => {
+            return refuse(format!(
+                "koto's combined read at {at} (koto decisions open --person {OWNER} --at {at} --format v1) failed ({})",
+                r.error
+            ))
+        }
     };
-    let raised_on = read["items"]
+    let Some(item) = read["items"]
         .as_array()
         .and_then(|items| items.iter().find(|i| i["identity"] == json!(identity)))
-        .and_then(|i| i.get("machine").and_then(Value::as_str));
-    match raised_on {
-        Some(m) if m != here && m != "machine not known" && !m.is_empty() => Err(Failure::refused(
+    else {
+        return refuse(format!(
+            "koto's combined read at {at} doesn't list {identity} (it lists every open question raised in the tree, so this one is closed or couldn't be read)"
+        ));
+    };
+    match item.get("machine").and_then(Value::as_str) {
+        Some(m) if m == here => Ok(()),
+        Some(m) if m != "machine not known" && !m.is_empty() => Err(Failure::refused(
             "key",
             format!(
                 "{identity} was raised on the machine {}, and this machine ({}) has no enrolled owner key, so an answer given here can't be verified there. Enroll one with `koto owner trust`, or answer on {}; nothing was recorded and the question still waits on the owner.",
@@ -3235,7 +3316,9 @@ fn cross_machine_key(identity: &str, at: &str) -> Result<(), Failure> {
                 untrusted::text(m),
             ),
         )),
-        _ => Ok(()),
+        _ => refuse(format!(
+            "koto's combined read at {at} names no machine for {identity}"
+        )),
     }
 }
 
@@ -3275,14 +3358,14 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         Ok(h) => h,
         Err(r) if r.not_found() => {
             if let Some(at) = &a.in_ {
-                cross_machine_key(&a.identity, at)?;
+                cross_machine_key(&a.identity, at, true)?;
             }
             return Err(r.into());
         }
         Err(r) => return Err(r.into()),
     };
     let (raiser, id) = (h.raiser(), h.id());
-    cross_machine_key(&a.identity, &raiser)?;
+    cross_machine_key(&a.identity, &raiser, false)?;
     let unverifiable = |check: &str, why: &str| {
         let mut f = Failure::new(
             EXIT_KOTO_REFUSED,

@@ -51,7 +51,12 @@ When `listing` is `partial`, say so first, in plain words, before any part:
 the listing is incomplete, and it names each part in `unread` with the
 message from its `<part>_error`. When `unread` names `tree`, `tree_unread`
 lists each part of the tree koto couldn't read, by `machine` and `reason`:
-name every machine and say that what is open there is unknown, not none. For
+name every machine and say that what is open there is unknown, not none.
+When `unread` names `questions`, the questions in `unread_questions` are open
+but their own reads failed or ran out of time: say how many, and never
+answer, settle or withdraw one of them. When it names `standing`, the
+questions waiting on the addressees `standing_error` names carry no
+standing: don't call them waited on or stopped. For
 example: "This listing is partial: 1 part of this session's tree couldn't be
 read, on machine build-02 (timed out). What is open there is unknown." A part
 that wasn't read is unknown, never empty: don't mark it empty and don't say
