@@ -1104,6 +1104,10 @@ echo "--- a deferred run's pull request"
 
 URL=https://github.com/o/r/pull/7
 CREATED="{\"pr_status\":\"created\",\"pr_url\":\"$URL\"}"
+# A root run states its leg result's fields at result_report on the way to
+# done; result_check's gate is stubbed to pass (leg-result_test.sh and
+# result-fields_test.sh check the fields themselves).
+FIELDS='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed on the pull request"}'
 
 # open_leg <var>...: a fixture named work-on.md (koto admits a session to a
 # leg by its template's file name) from the shipped pr_creation onward,
@@ -1114,8 +1118,8 @@ open_leg() {
     S="vd-leg-$N"
     mkdir -p "$DIR"
     build "$DIR/work-on.md" work-on pr_creation \
-        "pr_creation ci_monitor ci_pass_counting cascade_entry done done_already_complete done_blocked" \
-        closing_keyword=0 ci_passing=0 merge_state_clean=0
+        "pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete done_blocked" \
+        closing_keyword=0 ci_passing=0 merge_state_clean=0 result_fields=0
     REQ=$(cd "$REPO" && koto request create \
         --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \
         --requested-by test --coordinator-of-record test 2>"$DIR/req.err" | jq -r '.request_id // empty')
@@ -1146,6 +1150,7 @@ if open_leg --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=$RE
     fi
     set_rc check-pr-output.sh--deferral-record 0
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "deferred, body with the record: the run ends at done" "done" "$(state)"
     eq "deferred: the leg records done" '"done"' "$(leg .result_final_state)"
     eq "deferred: the leg's status is success" '"success"' "$(leg .result.status)"
@@ -1159,6 +1164,7 @@ if open_leg --var VERIFICATION=local; then
     : > "$LOG"
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "local: created with CI green ends at done" "done" "$(state)"
     eq "local: --deferral-record is never called" 0 "$(calls "check-pr-output.sh --deferral-record")"
     eq "local: the leg's payload carries the pull request" "\"$URL\"" "$(leg .result.payload.pr)"
@@ -1184,6 +1190,7 @@ if open_leg; then
     fi
     set_rc check-pr-output.sh--deferral-record 0
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "auto resolved to hosted-ci, body with the record: the run ends at done" "done" "$(state)"
 fi
 
@@ -1196,6 +1203,7 @@ if open_leg; then
     : > "$LOG"
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "auto resolved to local: created with CI green ends at done" "done" "$(state)"
     eq "auto resolved to local: --deferral-record is never called" 0 "$(calls "check-pr-output.sh --deferral-record")"
 fi
