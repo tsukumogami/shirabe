@@ -394,6 +394,7 @@ preflight_route_run() {
     local st=0 fired=""
     PREFLIGHT_ROUTE_TIMEDOUT=0
     if declare -f preflight_probe_watchdog >/dev/null 2>&1 &&
+       declare -f preflight_probe_stop_watchdog >/dev/null 2>&1 &&
        declare -f preflight_probe_helpers_ready >/dev/null 2>&1 &&
        preflight_probe_helpers_ready; then
         # Descriptor 3 is the capture pipe, and only the watchdog keeps it:
@@ -417,9 +418,7 @@ preflight_route_run() {
             exec 3>&-
             wait "$_preflight_route_pid"
             _preflight_route_status=$?
-            kill -KILL -- "-$_preflight_route_watchdog" 2>/dev/null \
-                || kill "$_preflight_route_watchdog" 2>/dev/null
-            wait "$_preflight_route_watchdog" 2>/dev/null
+            preflight_probe_stop_watchdog "$_preflight_route_watchdog"
             exit "$_preflight_route_status"
         ) || st=$?
         if [ "$st" -ne 0 ] && [ -n "$fired" ]; then
