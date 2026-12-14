@@ -30,8 +30,16 @@ RE_TOPIC='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 # RE_LOGIN (a GitHub login), lib_redact and lib_scrub live in
 # scripts/lib/claim-state.sh, the reading of a unit's claim, which holds the one
 # login pattern every skill checks a login against. Sourced through this
-# file's own path, so a caller's HERE doesn't have to reach it.
-. "$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
+# file's own path, so a caller's HERE doesn't have to reach it. The path is
+# followed through symlinks first (no readlink -f, which macOS lacks), so a
+# directory of links to these scripts still reaches the repository's library.
+_sc_src=${BASH_SOURCE[0]}
+while [ -L "$_sc_src" ]; do
+    _sc_link=$(readlink "$_sc_src")
+    case $_sc_link in /*) _sc_src=$_sc_link ;; *) _sc_src=$(dirname "$_sc_src")/$_sc_link ;; esac
+done
+. "$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
+unset _sc_src _sc_link
 RE_NUM='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
