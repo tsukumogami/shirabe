@@ -3206,15 +3206,16 @@ fn locate_call(
 
 /// An answer to a question raised on another machine is verified there only
 /// by this machine's signature, so this machine needs its own enrolled key.
-/// The raising machine is the one koto's combined read names for the
-/// question; this machine and its key come from `koto owner trust --list`,
+/// The raising machine is the one koto's combined read at `at` (the raiser,
+/// or the answering session when this machine doesn't hold the question)
+/// names for it; this machine and its key come from `koto owner trust --list`,
 /// which creates nothing. A question raised here needs no key: koto records
 /// the answer as given on the raising machine. When either read can't say
 /// (an older koto, the question not in the raiser's listing, a machine koto
 /// doesn't know), the check stands aside and koto's own verification
 /// decides. Refused before anything is written.
-fn cross_machine_key(identity: &str, raiser: &str) -> Result<(), Failure> {
-    if !name_ok(raiser) {
+fn cross_machine_key(identity: &str, at: &str) -> Result<(), Failure> {
+    if !name_ok(at) {
         return Ok(());
     }
     let Ok(trust) = koto::run(&["owner", "trust", "--list"]) else {
@@ -3226,7 +3227,7 @@ fn cross_machine_key(identity: &str, raiser: &str) -> Result<(), Failure> {
     if trust.get("own").is_some_and(|o| !o.is_null()) {
         return Ok(());
     }
-    let Ok(read) = koto::fleet_read(OWNER, raiser) else {
+    let Ok(read) = koto::fleet_read(OWNER, at) else {
         return Ok(());
     };
     let raised_on = read["items"]
@@ -3275,7 +3276,20 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             "this session runs unattended and its record can't be read, so no turn shows a person answered a prompt in it; nothing was recorded",
         ));
     }
-    let h = History::read(&a.identity)?;
+    // A question raised on another machine may not be in this machine's
+    // store at all; the combined read at the answering session still names
+    // the machine it was raised on, and a keyless answer is refused naming
+    // that machine before koto's own not-found.
+    let h = match History::read(&a.identity) {
+        Ok(h) => h,
+        Err(r) if r.not_found() => {
+            if let Some(at) = &a.in_ {
+                cross_machine_key(&a.identity, at)?;
+            }
+            return Err(r.into());
+        }
+        Err(r) => return Err(r.into()),
+    };
     let (raiser, id) = (h.raiser(), h.id());
     cross_machine_key(&a.identity, &raiser)?;
     let unverifiable = |check: &str, why: &str| {

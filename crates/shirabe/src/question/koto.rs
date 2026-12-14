@@ -764,7 +764,7 @@ mod tests {
         });
         assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
         let p = peak.load(Ordering::SeqCst);
-        assert!(p <= 4 && p >= 2, "peak {p}");
+        assert!((2..=4).contains(&p), "peak {p}");
     }
 
     #[test]
