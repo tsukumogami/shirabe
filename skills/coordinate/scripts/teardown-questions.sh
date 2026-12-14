@@ -105,7 +105,9 @@ for s in "$@"; do
     if ! "$KOTO" decisions open --at "$s" >"$T/open.json" 2>"$T/open.err"; then
         refused "koto decisions open --at $s failed: $(jq -r '.error.code // empty' "$T/open.json" 2>/dev/null)$(head -c 300 "$T/open.err" | tr '\n' ' ')"
     fi
-    jq -c '.questions[]? | {identity, id, raiser: .session,
+    jq -e '.questions | arrays' "$T/open.json" >/dev/null 2>&1 \
+        || refused "koto decisions open --at $s printed no question list"
+    jq -c '.questions[] | {identity, id, raiser: .session,
         addressee: (.addressee | "\(.kind):\(.name // .handle)"), kind: .addressee.kind,
         to: (.addressee.name // .addressee.handle)}' "$T/open.json" >>"$T/all" 2>"$T/jq.err" \
         || refused "koto decisions open --at $s printed no question list"

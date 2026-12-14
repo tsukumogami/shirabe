@@ -83,6 +83,22 @@ fn raise_key_is_refused_when_the_combined_read_fails() {
 }
 
 #[test]
+fn raise_key_is_refused_when_the_combined_read_leaves_part_of_the_tree_unread() {
+    let s = Standin::new();
+    s.fleet_koto();
+    s.write(
+        "open-fleet.json",
+        json!({"v": 1, "items": [], "unread": ["host-b/anchor-far"]}).to_string(),
+    );
+    let j = failed(&mut raise_key(&s), 1);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("couldn't reach host-b/anchor-far"), "{msg}");
+    assert!(msg.contains("nothing was recorded"), "{msg}");
+    assert!(writes(&s).is_empty(), "{:?}", writes(&s));
+}
+
+#[test]
 fn raise_key_is_refused_when_a_history_read_in_the_check_fails() {
     let s = Standin::new();
     s.fleet_koto();

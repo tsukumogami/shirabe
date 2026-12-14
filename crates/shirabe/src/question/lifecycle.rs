@@ -96,6 +96,23 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
             }
         }
     }
+    // A combined read that answers but names parts of the tree it couldn't
+    // reach hasn't shown the whole tree: a key open in one of those parts is
+    // invisible, so that counts as a failed read too.
+    if let Some(parts) = read["unread"].as_array().filter(|a| !a.is_empty()) {
+        let names: Vec<String> = parts
+            .iter()
+            .map(|p| {
+                p.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| p.to_string())
+            })
+            .collect();
+        return Err(unread(
+            format!("every part of the tree at {root}"),
+            &format!("koto's combined read couldn't reach {}", names.join(", ")),
+        ));
+    }
     let listed =
         koto::run(&["decisions", "open", "--at", &root, "--format", "v1"]).map_err(|r| {
             unread(
