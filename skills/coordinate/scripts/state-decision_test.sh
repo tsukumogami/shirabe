@@ -121,7 +121,8 @@ setup() {
 }
 # put_decisions <entries-json-array> <next>: the run's record, holding them.
 put_decisions() {
-    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "$2" '.decisions = {next: $n, entries: $e}')"
+    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "$2" --arg rt "${RT_ROW:-}" '.decisions = {next: $n, entries: $e}
+        | if $rt != "" then .run = [{key: "reports-to", value: $rt, set_by: "the human", set: "2026-09-26T08:00Z"}] else . end')"
 }
 to() { log_to "$S" "$LAST" "$1"; LAST=$1; }   # to <state>: the session moves on
 route() { # route <token> <state>: decision_next routes <token> to <state>
@@ -292,6 +293,30 @@ route "verdict 1" decision_verdict
 rd --escalate "${ESC_ARGS[@]}"
 eq "--escalate: a run reporting to a coordinator escalates to it" "coordinator ws" "$(f 1 target)"
 eq "  ... passed up with no --to" "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005" "$(shirabe_calls pass-up)"
+# The record's Run reports-to row names the seat (shirabe#1742): a row with an
+# address is a coordinator, named by the row's name, which a succession keeps;
+# it wins over a REPORTS_TO variable that is empty or names an older holder.
+RT_ROW="director at coord-lead" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+RT_ROW="director at coord-lead" rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a reports-to row naming a coordinator, no REPORTS_TO, escalates to that seat" "coordinator director" "$(f 1 target)"
+eq "  ... passed up with no --to" "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005" "$(shirabe_calls pass-up)"
+RT_ROW="director at coord-lead-2" setup "[$(E 1 coordinator-verdict "$HELD_A")]" 10 old-holder
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: the reports-to row wins over a stale REPORTS_TO" "coordinator director" "$(f 1 target)"
+RT_ROW="the human" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a reports-to row with no address and no REPORTS_TO is a person" "a person" "$(f 1 target)"
+RT_ROW="the lane manager at lane-coord" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a seat name of several words is kept whole" "coordinator the lane manager" "$(f 1 target)"
 # An entry with no identity is refused until it holds one this session raised.
 setup "[$(E 1 coordinator-verdict)]"
 route "verdict 1" decision_verdict
@@ -438,7 +463,8 @@ rd --answer --outcome "ship half" --reason "the reader is ready"
 eq "--answer: another outcome with its reason settles" "ship half; reason: the reader is ready" "$(f 1 outcome)"
 setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator ws\"}")]" 10 ws
 ans 1 --outcome wait --final "a person"
-eq "--answer: a nested reply names the final decider" "coordinator ws (final: a person)" "$(f 1 decided_by)"
+eq "--answer: decided_by names the seat the entry went to, as a field" "coordinator ws" "$(f 1 decided_by)"
+case "$(f 1 evidence)" in *"final decider: a person"*) ok "  ... the final decider is kept in the evidence" ;; *) bad "  ... the final decider is kept in the evidence" "$(f 1 evidence)" ;; esac
 setup "[$(E 1 escalated "$ESCALATED")]"
 to escalate_send
 log_evidence "$S" escalate_send '{"sent":"answered","decision":"1","round":"1"}'
