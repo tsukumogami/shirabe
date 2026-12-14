@@ -59,7 +59,7 @@ lib_facts
 # `..`, nothing that would change the API path or its query.
 lib_roadmap_path
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/start-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/start-check.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
 
 lib_default_branch || lib_die2 "cannot read $REPO's default branch, or it is not a branch name"
