@@ -555,7 +555,7 @@ carry_questions() {
             continue
         fi
         if jq -e '.counts == false' <<< "$out" > /dev/null 2>&1; then
-            why="koto stored the carry in $raiser without counting it ($(jq -r '.anomaly.reason // "no reason given"' <<< "$out"))"
+            why="the carry was stored in $raiser without being counted ($(jq -r '.anomaly.reason // "no reason given"' <<< "$out"))"
         else
             why=$( { jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' <<< "$out" 2> /dev/null; cat "$T_ERR"; } | tr -s '\t\n' '  ')
             why=${why% }
