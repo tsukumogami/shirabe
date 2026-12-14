@@ -981,14 +981,15 @@ leg, since one leg answers one session.
   the leg only when the leg was still open and unbound), 64 its own usage refusal
   with no koto call, 66 a live session's level or kind read under `--koto-leg`
   that failed, with no `koto init`, 127 no koto or jq, and koto's own code otherwise.
-- `scripts/fix-round.sh start --from <session> [--fresh] [--fix-report <text>]`
+- `scripts/fix-round.sh start --from <session> [--fresh] [--fix-report <text>] [--koto-leg <request-id>:work-on]`
   — starts a fix round for a run at `done` as `<session>-fix-<n>`, a new
   work-on session with the run's variables (`FIX_REPORT` replaced by
   `--fix-report`'s text when given) and parent, records it in both sessions, and copies in
   the verdict ledger it inherits; `--fresh` inherits nothing and marks the
-  round `fresh`, so its verification carries nothing either (see **A Fix
-  Round After Done**). Exit codes: 0 started, 1 refused (`not-done`,
-  `round-open`, `cap`, `wrong-branch`), 2 a koto call or a read of the run's
+  round `fresh`, so its verification carries nothing either; `--koto-leg`
+  creates the round bound to a caller's new leg (see **A Fix Round After
+  Done**). Exit codes: 0 started, 1 refused (`not-done`,
+  `round-open`, `cap`, `wrong-branch`, `child`), 2 a koto call or a read of the run's
   log failed, 64 usage.
   `scripts/fix-round_test.sh` is its harness.
 - `scripts/panel-retry-budget.sh <session-name> <panel>` — decides
@@ -1319,7 +1320,7 @@ terminal, and `koto rewind` doesn't reopen a round. From `done` it steps back to
 instead, from the branch the run worked on:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <WF> [--fresh] [--fix-report <text>]
+${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <WF> [--fresh] [--fix-report <text>] [--koto-leg <request-id>:work-on]
 ```
 
 `--fix-report <text>` gives the round its own report, the CI failure or review
@@ -1361,6 +1362,19 @@ run at `done_blocked` walks back with `koto rewind`), a second round while one i
 open (`round-open`), a fourth round (`cap`), which is a person's call, and a start
 from a branch other than the run's `SHARED_BRANCH` (`wrong-branch`).
 
+**A round on a caller's new leg.** A coordinator that re-briefs a leg-bound
+`/work-on` worker for a fix opens a new leg for the fixed result, since the
+run's own leg already carries one, and its brief names that leg. The run can't
+take it: a session at `done` binds no new leg, and `work-on-open.sh` refuses a
+terminal session. Start the round with `--koto-leg <request-id>:work-on`, the
+leg the brief names: the round is created bound to it in the same `koto init`,
+its terminal tick promotes the fixed result there, and it still inherits the
+run's verdicts. The value takes the same grammar as `work-on-open.sh`'s; a
+malformed or repeated one is a usage error, and koto's refusal of the bind (a
+leg already bound, a template or input it doesn't admit) is exit 2, with
+nothing started either way. A child's round is refused a leg (`child`): its
+result goes to its parent.
+
 The round's verification carries what the run it follows already passed. That
 run is the previous round, else the original, and the launcher reads its result
 at the round's base head, or, when there is none, its newest passing result at
@@ -1391,7 +1405,9 @@ ends at `done_blocked` fails the parent's batch too.
 
 A coordinator reads the review round from the run its leg is bound to, so record
 the fix head's round there with `review-round.sh record --session <WF>` as well as
-in the round; koto accepts the record on a session already at `done`.
+in the round; koto accepts the record on a session already at `done`. A round
+started with `--koto-leg` is the session its new leg is bound to, so the round's
+own record is the one the coordinator reads.
 
 ### Decision Capture
 

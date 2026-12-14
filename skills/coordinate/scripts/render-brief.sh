@@ -192,6 +192,18 @@
 #                                 `Closes owner/repo#n` in its body. Any
 #                                 other shape is refused. Absent, the brief
 #                                 is what it was before the field existed
+#   fix_round           work-on only, written by dispatch-worker.sh
+#                                 --rebrief and never by hand: true on the
+#                                 re-brief of a leg-bound /work-on worker,
+#                                 which re-legs it (shirabe#2675). On a leg
+#                                 return path it renders one Goal line, after
+#                                 the invocation: a worker whose run already
+#                                 reached done can't take the new leg with
+#                                 that invocation, so it starts a fix round
+#                                 bound to it (work-on's fix-round.sh
+#                                 --koto-leg), naming the leg. On the message
+#                                 path it renders nothing. Refused unless
+#                                 true, and on any other entry point.
 #   unseen_answers      coordinate only, optional: the owner answers in
 #                                 effect at or below the run that no decision
 #                                 in it cites yet, as state-handover.sh's
@@ -461,6 +473,11 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
 ( if has("answered_question") and ((.answered_question | type) != "string"
        or (.answered_question | test("^" + ($re_identity | ltrimstr("^") | rtrimstr("$")) + "( " + ($re_identity | ltrimstr("^") | rtrimstr("$")) + ")*$") | not))
   then "answered_question: question identities, <raiser session id>/<decision id>, separated by single spaces, not \(shown(.answered_question))" else empty end ),
+( if has("fix_round") and .fix_round != true
+  then "fix_round: true or absent, never \(shown(.fix_round))"
+  elif has("fix_round") and (.entry_point // "" | tostring | ltrimstr("/shirabe:")) != "work-on"
+  then "fix_round: only on a work-on brief, not on \(.entry_point // "" | tostring | .[0:40])"
+  else empty end ),
 ( if has("unseen_answers") then
     ( if .entry_point != "coordinate" then "unseen_answers: only on a coordinate brief, not on \(.entry_point)"
       elif (.unseen_answers | type) != "array" then "unseen_answers: an array, not \(shown(.unseen_answers))"
@@ -754,6 +771,10 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
         end,
       ""
     else empty end ),
+  ( if .fix_round == true and ($message | not) then
+      "If your run of this unit already reached `done`, that invocation is refused, since a finished run binds no new leg. Start a fix round bound to this leg instead, from your run'"'"'s branch, naming your run and the finding this brief asks you to fix (in koto'"'"'s variable characters): `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg \($return_path) --fix-report <the finding>`. The round keeps the verdicts your run was given; drive it as `/shirabe:work-on`'"'"'s A Fix Round After Done says, and record your review round in it, since it is the session this leg reads.",
+      ""
+    else empty end ),
   ( if $opener_kind == "" then empty else
       "Your dispatcher is the coordinator run that sent you this brief:",
       "",
@@ -901,7 +922,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
 | join("\n")
 '
 BRIEF=$(jq -r --arg handover "$HANDOVER" --arg invocation "$INVOCATION" --arg rework "$REWORK" --arg opener_kind "$OPENER_KIND" --arg opener "$OPENER" --arg brief_path "$BRIEF_PATH" \
-    --argjson message "$([ "$RETURN_PATH" = message ] && echo true || echo false)" \
+    --argjson message "$([ "$RETURN_PATH" = message ] && echo true || echo false)" --arg return_path "$RETURN_PATH" \
     --arg dispatcher "$(jq -r '.dispatcher_session // "" | strings | if test("\\S") then . else "" end' "$INPUT")" "$JQ_RENDER" "$INPUT") || { printf '%s: jq failed rendering the brief\n' "$PROG" >&2; exit 2; }
 
 if [ "$TO_STDOUT" = 1 ]; then
