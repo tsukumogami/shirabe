@@ -20,6 +20,11 @@
 #   prs/<n>.title, .body, .base, .head   each pull request `gh pr create` opened
 #   open/<branch>   the url of the open pull request whose head is <branch>
 #                   (`/` written `_`), which `gh pr list --head` answers
+#   login           the login `gh api user` answers (no file: me)
+#   issues/<o>_<r>_<n>.author   who opened the issue (no file: the login);
+#                               `gh issue list` answers every issue of the
+#                               repository with its author, title and state,
+#                               leaving --author to the caller's own filter
 #   fail            an extended regex: a call whose arguments match it fails
 # An issue's id is 1000 times its number plus a per-repository offset, kept in
 # ids as `<id> <owner/repo#n>`. Any call it doesn't serve exits 9.
@@ -123,6 +128,29 @@ case "$1 ${2-}" in
     printf '%s' "$B" > "$D/prs/$n.base"
     printf '%s' "$H" > "$D/prs/$n.head"
     echo "https://github.com/$R/pull/$n" | tee "$D/open/$(key "$H")"
+    ;;
+"api user")
+    cat "$D/login" 2>/dev/null || echo me
+    ;;
+"issue list")
+    shift 2
+    R=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --author|--state|--limit|--json) shift 2 ;;
+            *) echo "gh stub: issue list $1" >&2; exit 9 ;;
+        esac
+    done
+    [ -f "$D/vis/$(key "$R")" ] || { echo "gh: repository not found" >&2; exit 1; }
+    me=$(cat "$D/login" 2>/dev/null || echo me)
+    for f in "$D/issues/$(key "$R")"_*.title; do
+        [ -f "$f" ] || continue
+        s=${f%.title}
+        jq -nc --arg n "${s##*_}" --rawfile t "$f" --arg a "$(cat "$s.author" 2>/dev/null || echo "$me")" \
+            --arg st "$(cat "$s.state" 2>/dev/null || echo OPEN)" \
+            '{number: ($n | tonumber), title: ($t | sub("\n$"; "")), author: {login: $a}, state: $st}'
+    done | jq -sc .
     ;;
 "issue create")
     shift 2

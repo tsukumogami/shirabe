@@ -415,9 +415,13 @@ cite the finding that drove it.
    changes. Still issueless, still no R14 gate.
 2. Pair the roadmap and each unfinished milestone with its GitHub issue:
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh" ensure <roadmap-path> --no-pr
+   "${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh" ensure <roadmap-path> --no-pr --activating
    ```
-   It creates the issues the roadmap doesn't record yet and writes their
+   `ensure` pairs only an Active roadmap; `--activating` says this Draft one
+   becomes Active in the same change. Without it a Draft roadmap is left
+   alone. It adopts an issue that already exists for the roadmap or a
+   milestone (`adopted` lines, and `not-adopted` naming an older issue the
+   author should close), creates the issues the roadmap doesn't record yet and writes their
    pointers into the roadmap in the working tree, so they ride in this
    activation's pull request. Report its `created`, `linked` and `unchanged`
    lines. A `refused <TAG> <reason> -- <edit>` line stops the activation: the
@@ -451,7 +455,7 @@ cite the finding that drove it.
 
 The same re-run applies when `/roadmap activate <path>` is invoked
 standalone (input mode 2) on a roadmap this session did not create: populate
-issuelessly first, run `roadmap-issues.sh ensure <path> --no-pr` (a refusal
+issuelessly first, run `roadmap-issues.sh ensure <path> --no-pr --activating` (a refusal
 stops it there, as in step 2), then transition. That is what covers roadmaps
 authored before automatic population existed.
 
