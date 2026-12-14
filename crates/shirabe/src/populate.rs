@@ -1686,9 +1686,18 @@ mod tests {
         assert!(key_fallback_warnings(&features).is_empty());
 
         let table = render_issueless_table(&features, "", "roadmap/v2");
-        assert!(table.contains("| M1 | None | None | Not started |"), "{table}");
-        assert!(table.contains("| M2 | None | M1 | Not started |"), "{table}");
-        assert!(table.contains("| M3 | None | M1, M2 | Not started |"), "{table}");
+        assert!(
+            table.contains("| M1 | None | None | Not started |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| M2 | None | M1 | Not started |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| M3 | None | M1, M2 | Not started |"),
+            "{table}"
+        );
         let diagram = render_issueless_diagram(&features, RoadmapVersion::of("roadmap/v2"));
         assert!(diagram.contains("    M2[\"Search, index\"]\n"), "{diagram}");
         assert!(diagram.contains("    M1 --> M2\n"), "{diagram}");

@@ -7152,8 +7152,16 @@ mod tests {
         );
         let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
         assert_eq!(errs.len(), 2, "expected M9 and F9 to fire, got {:?}", errs);
-        assert!(errs.iter().any(|e| e.message.contains("\"M9\"")), "{:?}", errs);
-        assert!(errs.iter().any(|e| e.message.contains("\"F9\"")), "{:?}", errs);
+        assert!(
+            errs.iter().any(|e| e.message.contains("\"M9\"")),
+            "{:?}",
+            errs
+        );
+        assert!(
+            errs.iter().any(|e| e.message.contains("\"F9\"")),
+            "{:?}",
+            errs
+        );
     }
 
     #[test]

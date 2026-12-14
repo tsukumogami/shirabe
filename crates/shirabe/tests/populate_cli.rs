@@ -159,7 +159,9 @@ fn features_parsed_and_table_rendered() {
     // Feature 3 is Done: its rows are struck through with an Issues = None
     // cell (issue #233). Its cross-repo dependency is preserved verbatim.
     assert!(
-        out.contains("| ~~Cross-repo bridge~~ | ~~None~~ | ~~F1, tsukumogami/koto#65~~ | ~~Done~~ |"),
+        out.contains(
+            "| ~~Cross-repo bridge~~ | ~~None~~ | ~~F1, tsukumogami/koto#65~~ | ~~Done~~ |"
+        ),
         "expected struck Bridge row in:\n{}",
         out
     );
@@ -345,7 +347,11 @@ fn issues_flag_refuses_naming_the_issue_step_and_never_reaches_gh() {
         ))
         .stdout("");
 
-    assert!(!marker.exists(), "gh was called: {:?}", fs::read_to_string(&marker));
+    assert!(
+        !marker.exists(),
+        "gh was called: {:?}",
+        fs::read_to_string(&marker)
+    );
     assert_eq!(
         fs::read(&path).unwrap(),
         before,
@@ -991,7 +997,11 @@ fn a_roadmap_issues_header_selects_nothing() {
 
     let dir = tempdir();
     let path = write_basic_fixture(&dir);
-    fs::write(dir.join("CLAUDE.md"), "# Repo\n\n## Roadmap Issues: required\n").unwrap();
+    fs::write(
+        dir.join("CLAUDE.md"),
+        "# Repo\n\n## Roadmap Issues: required\n",
+    )
+    .unwrap();
     let with_header = fs::read_to_string(&path).unwrap().replacen(
         "## Theme\n",
         "## Roadmap Issues: required\n\n## Theme\n",
@@ -1005,7 +1015,10 @@ fn a_roadmap_issues_header_selects_nothing() {
     let stub_path = stub_dir.join("gh");
     fs::write(
         &stub_path,
-        format!("#!/usr/bin/env bash\necho \"$@\" >> '{}'\nexit 99\n", marker.display()),
+        format!(
+            "#!/usr/bin/env bash\necho \"$@\" >> '{}'\nexit 99\n",
+            marker.display()
+        ),
     )
     .unwrap();
     #[cfg(unix)]
@@ -1094,7 +1107,10 @@ fn prefix_labels_name_rows_dependencies_and_graph_nodes() {
         "    M2 --> M3\n",
         "    class M1 ready\n",
     ] {
-        assert!(generated.contains(line), "missing {line:?} in:\n{generated}");
+        assert!(
+            generated.contains(line),
+            "missing {line:?} in:\n{generated}"
+        );
     }
     assert!(
         !generated.contains("F1") && !generated.contains("F2"),
