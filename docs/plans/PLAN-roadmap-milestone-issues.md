@@ -99,11 +99,26 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 4: A private roadmap's public milestone issue uses only checked author text
 
-Visibility table, public fields, normalized leak check with rule-only refusals, no sub-issue link across visibility and no issue reference in private-side PR text (files: roadmap-issues-lib.sh, roadmap-issues_test.sh, checks.rs, roadmap-format.md).
+**Goal**: A milestone on a private roadmap whose `**Issue:**` line names a public repository of the same owner gets its issue from the author's `**Public title:**` and `**Public text:**`, after a normalized, deterministic leak check, instead of the `visibility` refusal Step 1 gave it. The issue is never linked as a sub-issue of the private roadmap issue. Every other pairing behaves as in Step 1: same-visibility pairs use the milestone's own text and are linked; a public roadmap naming a private repository, an internal repository and unreadable visibility are still refused as `visibility`.
+
+**Acceptance Criteria**:
+- [ ] On a private roadmap (stubbed `gh` reports its repository `private`) whose M2 names a `public` repository of the same owner and carries `**Public title:**` and `**Public text:**`, `ensure --no-pr` prints `created M2 owner/pub#k`, creates the issue with the public title and the public text as its body (no Outcome, Evidence, tag, path or roadmap name), records `**Issue:** owner/pub#k` under M2, prints no `linked M2` line and makes no `sub_issues` call for M2; a same-visibility M1 on the same roadmap is still created from its own text and linked.
+- [ ] The same M2 with either public field missing prints `refused M2 public-field-missing -- add **Public title:** and **Public text:** under M2`, creates nothing for M2, and the run exits 2 with the other milestones processed.
+- [ ] The leak check (a pure function in `roadmap-issues-lib.sh`, no `gh` call) normalizes the text (Unicode NFKC, format and zero-width characters removed, case folded), tokenizes on every non-letter-or-digit, and refuses, per field: any `@` (`leak:mention`); any `http://`, `https://`, markdown link or HTML tag (`leak:link`); a `docs/` substring or a token ending `.md` (`leak:path`); a whole-token match of the roadmap repository's name, as `owner/repo` or bare, or of any other private repository the roadmap records, also with its separators removed so `build-kit` catches `buildkit` and `build kit` (`leak:repo-name`); a `#n` (`leak:issue-ref`); and any of the roadmap's milestone tags (`leak:tag`). Each refusal prints `refused M2 leak:<rule> -- rewrite the public fields of M2`, naming the field, and never the matched text.
+- [ ] `roadmap-issues_test.sh` has one leak fixture per rule, plus a normalization variant (full-width or case), a separator variant and a zero-width-character variant, each asserting the full refusal line and that the matched term appears nowhere in the output.
+- [ ] A public roadmap naming a private repository, an `internal` repository and an unreadable visibility each still print the Step 1 `visibility` refusal line, unchanged.
+- [ ] `shirabe validate` accepts `**Public title:**` and `**Public text:**` as one-line milestone fields and rejects either one repeated, naming the field and the line; `roadmap-format.md` documents both fields and the refusal lines.
+- [ ] Every existing `roadmap-issues_test.sh` and `cargo test -p shirabe-validate` case passes with its assertions unchanged, apart from the Step 1 case that expected the private-to-public `visibility` refusal, which now expects `public-field-missing` or the created issue.
+
+**Check**: `skills/roadmap/scripts/roadmap-issues_test.sh` runs the private-roadmap fixture through `ensure` with a stubbed `gh` that records every call and asserts the created issue's title and body, the recorded pointer, the absence of a `sub_issues` call for M2, and each refusal line; `cargo test -p shirabe-validate` passes; `scripts/check-skill.sh --changed roadmap` passes.
+
+**Dependencies**: Step 3
+
+**Files**: `skills/roadmap/scripts/roadmap-issues-lib.sh` (leak check), `skills/roadmap/scripts/roadmap-issues.sh` (private-to-public route, no link), `skills/roadmap/scripts/roadmap-issues_test.sh`, `crates/shirabe-validate/src/checks.rs` (the two public fields), `skills/roadmap/references/roadmap-format.md`
 
 ### Step 5: Activation and the coordinator's reconcile give every Active roadmap its issues
 
-Ensure in /roadmap activation PR and pointer PR at reconcile, sync at /roadmap done (files: roadmap SKILL.md, phase-4-validate.md, coordinate references/loop.md, roadmap evals).
+Ensure in /roadmap activation PR and pointer PR at reconcile, whose title, body and commit message never name a public issue made from a private roadmap, sync at /roadmap done (files: roadmap SKILL.md, phase-4-validate.md, coordinate references/loop.md, roadmap evals).
 
 ### Step 6: Older roadmaps adopt their issues and drift is reported and repaired
 
