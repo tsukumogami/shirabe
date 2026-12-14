@@ -106,15 +106,15 @@ case "$MODE" in
                     || { echo "could not store failure_reason" >&2; exit 2; }
                 ;;
             0)
-                koto context remove "$S" failure_reason >/dev/null 2>&1 || true
+                koto context remove "$S" failure_reason >/dev/null || true
                 ;;
         esac
         [ "$RC" -eq 0 ] || printf 'next=%s\n' "$(line next "$OUT")" >&2
         exit "$RC"
         ;;
     release)
-        koto context exists "$S" work/took_issue >/dev/null 2>&1 || { echo "this run did not assign the issue; nothing to hand back"; exit 0; }
-        koto context exists "$S" pr_url >/dev/null 2>&1 && { echo "this run opened a pull request; the assignment stays"; exit 0; }
+        koto context exists "$S" work/took_issue >/dev/null || { echo "this run did not assign the issue; nothing to hand back"; exit 0; }
+        koto context exists "$S" pr_url >/dev/null && { echo "this run opened a pull request; the assignment stays"; exit 0; }
         need_uc
         OUT=$(bash "$UC" verify-release --issue "$ISSUE" 2>&1)
         RC=$?

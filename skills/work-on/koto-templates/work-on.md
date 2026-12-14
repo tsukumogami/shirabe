@@ -460,7 +460,7 @@ states:
     gates:
       claim:
         type: command
-        command: 'case "$(koto context get "{{SESSION_NAME}}" work/take_claim 2>/dev/null)" in own) exit 0 ;; free) exit 20 ;; declined) exit 10 ;; *) exit 2 ;; esac'
+        command: 'case "$(koto context get "{{SESSION_NAME}}" work/take_claim)" in own) exit 0 ;; free) exit 20 ;; declined) exit 10 ;; *) exit 2 ;; esac'
         timeout: 30
         overridable: false
     accepts:
