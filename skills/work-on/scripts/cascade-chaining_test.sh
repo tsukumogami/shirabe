@@ -150,6 +150,12 @@ states:
           ci_outcome: passing
 $(if [[ "$anchor_exit" == "real" ]]; then echo "$CASCADE_ENTRY"; else echo "$CASCADE_ENTRY" | sed "s|command: .*|command: \"exit $anchor_exit\"|"; fi)
 $run_block
+  # The shipped cascade states hand a finished run to result_report, which
+  # takes the leg result's fields on the way to done (leg-result_test.sh
+  # drives it). A terminal stands in for it here: these cases assert only
+  # where the tick stops, and reaching it is reaching the run's end.
+  result_report:
+    terminal: true
   done:
     terminal: true
   # The hand-back every stop passes on its way to done_blocked; with
@@ -173,6 +179,9 @@ No action.
 
 ## cascade_run
 Run the cascade and report.
+
+## result_report
+Stand-in for result_report.
 
 ## done
 Done.

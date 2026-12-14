@@ -3,16 +3,16 @@ stateDiagram-v2
     direction LR
     [*] --> entry
     analysis --> offload_canary : gates.plan_artifact.exists: true, plan_outcome: plan_ready
-    analysis --> done_already_complete : plan_outcome: already_complete
+    analysis --> result_report : plan_outcome: already_complete
     analysis --> analysis : plan_outcome: scope_changed_retry
     analysis --> decide_first : plan_outcome: scope_changed_escalate
     analysis --> decide_first : plan_outcome: blocked_missing_context
     cascade_entry --> cascade_run : gates.anchor_present.exit_code: 0
-    cascade_entry --> done : gates.anchor_present.exit_code: 1
+    cascade_entry --> result_report : gates.anchor_present.exit_code: 1
     cascade_entry --> release_issue : gates.anchor_present.exit_code: 2
     cascade_run --> release_issue : cascade_status: partial
-    cascade_run --> done : cascade_status: completed, post_state: verified
-    cascade_run --> done : cascade_status: skipped, post_state: verified
+    cascade_run --> result_report : cascade_status: completed, post_state: verified
+    cascade_run --> result_report : cascade_status: skipped, post_state: verified
     cascade_run --> release_issue : cascade_status: completed, post_state: plan_present
     cascade_run --> release_issue : cascade_status: completed, post_state: no_commit
     cascade_run --> release_issue : cascade_status: completed, post_state: wrong_status
@@ -190,6 +190,14 @@ stateDiagram-v2
     reproduce --> release_issue : gates.red_recorded.exit_code: 1, reproduce_status: blocked
     reproduce --> release_issue : gates.red_recorded.exit_code: 2, reproduce_status: blocked
     research --> post_research_validation
+    result_check --> done : gates.result_fields.exit_code: 0
+    result_check --> done_already_complete : gates.result_fields.exit_code: 3
+    result_check --> result_report : gates.result_fields.exit_code: 1, result_status: resubmit
+    result_check --> result_report : gates.result_fields.exit_code: 2, result_status: resubmit
+    result_check --> done_blocked : gates.result_fields.exit_code: 1, result_status: blocked
+    result_check --> done_blocked : gates.result_fields.exit_code: 2, result_status: blocked
+    result_report --> result_check : outcome: pr_ready
+    result_report --> result_check : outcome: already_complete
     resume_waiting --> analysis : gates.decide_resume.exit_code: 10
     resume_waiting --> implementation : gates.decide_resume.exit_code: 11
     resume_waiting --> introspection : gates.decide_resume.exit_code: 12
@@ -498,6 +506,9 @@ stateDiagram-v2
     end note
     note left of reproduce
         gate: red_recorded
+    end note
+    note left of result_check
+        gate: result_fields
     end note
     note left of resume_waiting
         gate: decide_resume

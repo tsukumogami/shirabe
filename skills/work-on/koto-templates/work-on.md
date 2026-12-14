@@ -596,9 +596,14 @@ states:
           verdict: exit
         context_assignments:
           decide_origin: task_validation
+          failure_reason: "task_validation exit: ${evidence.rationale}"
 
   validation_exit:
     terminal: true
+    result:
+      outcome: validation_exit
+      step: validation_exit
+      reason: "${context.failure_reason}"
 
   research:
     accepts:
@@ -640,11 +645,13 @@ states:
           verdict: needs_design
         context_assignments:
           decide_origin: post_research_validation
+          failure_reason: "post_research_validation needs_design: ${evidence.rationale}"
       - target: decide_first
         when:
           verdict: exit
         context_assignments:
           decide_origin: post_research_validation
+          failure_reason: "post_research_validation exit: ${evidence.rationale}"
 
   # The setup_issue_backed and setup_free_form directives in the body below are
   # word-for-word twins; an edit to one belongs in the other.
@@ -827,6 +834,7 @@ states:
           verdict: exit
         context_assignments:
           decide_origin: plan_validation
+          failure_reason: "plan_validation exit: ${evidence.rationale}"
 
   setup_plan_backed:
     # A key in skip_if that isn't a vars. key must already be in the state's
@@ -1058,9 +1066,12 @@ states:
         when:
           plan_outcome: plan_ready
           gates.plan_artifact.exists: true
-      - target: done_already_complete
+      # Through result_report, where the run states its leg result's fields.
+      - target: result_report
         when:
           plan_outcome: already_complete
+        context_assignments:
+          result_route: already_complete
       - target: analysis
         when:
           plan_outcome: scope_changed_retry
@@ -3680,12 +3691,16 @@ states:
   # true so a caller not taught this terminal reads it as it reads a blocked
   # run, never as success; the result names the question, with no free-text
   # reason. A session continuing the run (work-on-open.sh, through koto's
-  # succession) is held at entry until it cites the answer.
+  # succession) is held at entry until it cites the answer. outcome, step and
+  # reason are literals, so the leg result's required fields are never empty.
   done_waiting:
     terminal: true
     failure: true
     result:
       question: "${context.decide_question}"
+      outcome: waiting
+      step: done_waiting
+      reason: "waiting on the question the run raised"
 
   pr_precheck:
     # The single edge into pr_creation, so the branch is read once here instead
@@ -4071,12 +4086,19 @@ states:
       # own, so the edge also needs SHARED_BRANCH set: a root run that
       # submitted `shared` would otherwise end at done past the closing-keyword
       # and PR-body gates. With it unset, `shared` matches no edge and the
-      # state holds.
+      # state holds. A child answers no leg of its own, so its result fields
+      # are written here rather than asked for at result_report.
       - target: done
         when:
           pr_status: shared
           vars.SHARED_BRANCH:
             is_set: true
+        context_assignments:
+          result_outcome: shared_branch
+          result_step: pr_creation
+          result_reason: "the plan's run owns the shared pull request"
+          result_artifact: ""
+          result_record: ""
       - target: pr_creation
         when:
           pr_status: creation_failed_retry
@@ -4547,11 +4569,19 @@ states:
           gates.is_root.exit_code: 0
       # A child stops here, and stops silently. It never reaches cascade_entry,
       # so it never runs the anchor search and never sees a cascade directive.
+      # A child answers no leg of its own, so its result fields are written
+      # here rather than asked for at result_report.
       - target: done
         when:
           gates.fix_green.exit_code: 0
           gates.tests_counted.exit_code: 0
           gates.is_root.exit_code: 1
+        context_assignments:
+          result_outcome: pr_ready
+          result_step: ci_pass_counting
+          result_reason: "CI passed on the pull request"
+          result_artifact: ""
+          result_record: ""
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 3
@@ -4662,9 +4692,11 @@ states:
       - target: cascade_run
         when:
           gates.anchor_present.exit_code: 0
-      - target: done
+      - target: result_report
         when:
           gates.anchor_present.exit_code: 1
+        context_assignments:
+          result_route: done
       - target: release_issue
         when:
           gates.anchor_present.exit_code: 2
@@ -4745,14 +4777,18 @@ states:
           cascade_status: partial
         context_assignments:
           failure_reason: "cascade_run: cascade reported partial: ${evidence.cascade_detail}"
-      - target: done
+      - target: result_report
         when:
           cascade_status: completed
           post_state: verified
-      - target: done
+        context_assignments:
+          result_route: done
+      - target: result_report
         when:
           cascade_status: skipped
           post_state: verified
+        context_assignments:
+          result_route: done
       - target: release_issue
         when:
           cascade_status: completed
@@ -4814,28 +4850,156 @@ states:
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
 
-  # The success terminals' result is the payload koto promotes onto a caller's
-  # leg (--koto-leg), so a coordinator reads the pull request from koto's
-  # record instead of asking the worker for it (#995). pr_url is written on
-  # pr_creation's created edge. A run that opened none (a child on
+  # A root run states its leg result's fields here before either success
+  # terminal. koto refuses a submission that leaves out outcome, step or
+  # reason; it has no length cap on a string, so result_check enforces the
+  # caps, and the pull request a done run opened, before the terminal
+  # resolves its result map from these keys. result_route was written by the
+  # edge in: `done` from the cascade, `already_complete` from analysis.
+  result_report:
+    accepts:
+      outcome:
+        type: enum
+        values: [pr_ready, already_complete]
+        required: true
+        description: >-
+          pr_ready when the run opened its pull request and CI passed;
+          already_complete when analysis found the issue already done.
+      step:
+        type: string
+        required: true
+        description: The step the run ended on, at most 120 characters.
+      reason:
+        type: string
+        required: true
+        description: One plain sentence on why the run ended there, at most 500 characters.
+      artifact:
+        type: string
+        required: false
+        description: A document the run wrote, by path, at most 300 characters; usually empty.
+      record:
+        type: string
+        required: false
+        description: A record the run wrote, by URL, at most 300 characters; usually empty.
+    # Each edge names an outcome, so the state waits for the submission: an
+    # edge with no `when` would be taken on entry, before any evidence.
+    transitions:
+      - target: result_check
+        when:
+          outcome: pr_ready
+        context_assignments:
+          result_outcome: "${evidence.outcome}"
+          result_step: "${evidence.step}"
+          result_reason: "${evidence.reason}"
+          result_artifact: "${evidence.artifact}"
+          result_record: "${evidence.record}"
+      - target: result_check
+        when:
+          outcome: already_complete
+        context_assignments:
+          result_outcome: "${evidence.outcome}"
+          result_step: "${evidence.step}"
+          result_reason: "${evidence.reason}"
+          result_artifact: "${evidence.artifact}"
+          result_record: "${evidence.record}"
+
+  # result-fields.sh check: every cap holds, outcome matches the route, and a
+  # done run names its pull request. 0 goes to done, 3 to
+  # done_already_complete; anything else holds here with its findings until
+  # the run resubmits.
+  result_check:
+    gates:
+      result_fields:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/result-fields.sh" check --session "{{SESSION_NAME}}"'
+        overridable: false
+    accepts:
+      result_status:
+        type: enum
+        values: [resubmit, blocked]
+        required: true
+        description: >-
+          resubmit goes back to result_report to state the fields again;
+          blocked ends the run at done_blocked, for a finding no field fixes
+          (a missing pull request URL).
+      failure_reason:
+        type: string
+        description: With blocked, why the run cannot finish.
+    transitions:
+      - target: done
+        when:
+          gates.result_fields.exit_code: 0
+      - target: done_already_complete
+        when:
+          gates.result_fields.exit_code: 3
+      - target: result_report
+        when:
+          result_status: resubmit
+          gates.result_fields.exit_code: 1
+      - target: result_report
+        when:
+          result_status: resubmit
+          gates.result_fields.exit_code: 2
+      # pr-missing is pr_creation's, not a field result_report states, so a
+      # resubmit can't clear it: blocked is the way out, here and for a gate
+      # that can't read the fields at all.
+      - target: done_blocked
+        when:
+          result_status: blocked
+          gates.result_fields.exit_code: 1
+        context_assignments:
+          failure_reason: "result_check blocked: ${evidence.failure_reason}"
+      - target: done_blocked
+        when:
+          result_status: blocked
+          gates.result_fields.exit_code: 2
+        context_assignments:
+          failure_reason: "result_check blocked: ${evidence.failure_reason}"
+
+  # The terminals' result is the payload koto promotes onto a caller's leg
+  # (--koto-leg), so a coordinator reads it from koto's record instead of
+  # asking the worker (#995). Of the leg result's eleven named fields a
+  # /work-on run fills outcome, step, reason and pr, and artifact and record
+  # when it states them; version, scope, host, successor and successor_id
+  # stay empty. A root run's success fields come from
+  # result_report; a child's are written on its edge into done. pr_url is
+  # written on pr_creation's created edge; a run that opened none (a child on
   # /execute's shared branch, or an already-complete issue) resolves pr to ""
   # and koto lists it under `missing`. There is no head: nothing on the run's
   # path records one after a CI fix is pushed, so it would go stale, and a
-  # coordinator's verify reads the head from GitHub. done_blocked declares no
-  # map, so its payload stays koto's own.
+  # coordinator's verify reads the head from GitHub. done_blocked and
+  # validation_exit take reason from failure_reason, which every way into
+  # them writes: an edge's assignment (the validation states' exit edges
+  # write their rationale before decide_first), or hosted_record's script on
+  # its timeout exit; skipped_due_to_dep_failure, which no edge
+  # of this run reaches, uses a literal. So no terminal leaves one out.
   done:
     terminal: true
     result:
+      outcome: "${context.result_outcome}"
+      step: "${context.result_step}"
+      reason: "${context.result_reason}"
       pr: "${context.pr_url}"
+      artifact: "${context.result_artifact}"
+      record: "${context.result_record}"
 
   done_already_complete:
     terminal: true
     result:
+      outcome: "${context.result_outcome}"
+      step: "${context.result_step}"
+      reason: "${context.result_reason}"
       pr: "${context.pr_url}"
+      artifact: "${context.result_artifact}"
+      record: "${context.result_record}"
 
   done_blocked:
     terminal: true
     failure: true
+    result:
+      outcome: blocked
+      step: done_blocked
+      reason: "${context.failure_reason}"
     accepts:
       failure_reason:
         type: string
@@ -4846,6 +5010,10 @@ states:
   skipped_due_to_dep_failure:
     terminal: true
     skipped_marker: true
+    result:
+      outcome: skipped
+      step: skipped_due_to_dep_failure
+      reason: "a dependency of this unit failed"
 ---
 
 ## entry
@@ -6721,6 +6889,38 @@ to disagree about what a partial result means. A refused transition *without*
 them published what it reached: the remote carries that commit, and recovery is
 a follow-up commit or a revert rather than a reset. Inspect the `steps` array to
 tell which shape you have; the verdict alone does not say.
+
+## result_report
+
+State the run's result. These fields become the result koto promotes onto a
+caller's leg, so a coordinator reads them from koto's record. Write the JSON to
+`evidence.json` in the run's scratch directory and tick with `--with-data @<file>`:
+
+- `outcome` (required): `pr_ready` when the run opened its pull request and CI
+  passed, `already_complete` when analysis found the issue already done.
+- `step` (required, at most 120 characters): the step the run ended on, such as
+  `ci_green` or `analysis`.
+- `reason` (required, at most 500 characters): one plain sentence on why the run
+  ended there.
+- `artifact` and `record` (optional, at most 300 characters each): a document the
+  run wrote, by path, or a record it wrote, by URL. Leave both out unless the
+  run produced one.
+
+The pull request comes from `pr_url`, which `pr_creation` recorded; don't submit
+it here. The next state checks the caps, that `outcome` matches how the run got
+here, and that a run with outcome `pr_ready` names its pull request.
+
+## result_check
+
+koto runs `result-fields.sh check` on entry. When every field holds, the run goes
+on to `done` or `done_already_complete` by itself. When it stops here, read the
+gate's findings (`result-fields/<rule>`): each names the field and the rule it
+broke, such as a reason over 500 characters. Submit `result_status: resubmit` to
+go back to `result_report` and state the fields again. A missing pull request
+URL means `pr_creation` recorded none: that is not a field this state can fix,
+so submit `result_status: blocked` with a `failure_reason` saying so, which ends
+the run at `done_blocked`, and report it. Do the same when the gate can't read
+the fields at all (exit 2) and a resubmit doesn't clear it.
 
 ## done
 
