@@ -368,7 +368,7 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
         fi
         ri_leak_terms "${PARENT%%#*}" "$PARENT" "$T/ms.json"
         for v in "$pt" "$px"; do
-            rule=$(ri_leak "$v" "$LEAK_NAMES" "$LEAK_TAGS")
+            rule=$(ri_leak_run "$v")
             case $? in
                 0) ;;
                 1) echo "leak-drift $1 $rule"; DISAGREE=1; return 0 ;;
@@ -584,7 +584,7 @@ while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
         LEAKED=0
         for FIELD in title text; do
             if [ "$FIELD" = title ]; then V=$PTITLE FL='**Public title:**'; else V=$PTEXT FL='**Public text:**'; fi
-            RULE=$(ri_leak "$V" "$LEAK_NAMES" "$LEAK_TAGS")
+            RULE=$(ri_leak_run "$V")
             case $? in
                 0) ;;
                 1) echo "refused $TAGV leak:$RULE -- rewrite the public fields of $TAGV ($FL)"; LEAKED=1 ;;

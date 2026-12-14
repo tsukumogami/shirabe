@@ -260,12 +260,18 @@ $repos
 EOF
 }
 
+# ri_leak_run <text>: ri_leak over the run's terms, set by ri_leak_terms.
+ri_leak_run() {
+    ri_leak "$1" "$LEAK_NAMES" "$LEAK_TAGS"
+}
+
 # ri_login: set RI_LOGIN to the gh caller's own login, read once per run.
 # Returns 1 when the read fails. Call it outside a command substitution.
 RI_LOGIN=
 ri_login() {
     [ -n "$RI_LOGIN" ] && return 0
-    RI_LOGIN=$(gh api user --jq .login 2> /dev/null < /dev/null) || RI_LOGIN=
+    # gh's own diagnostic stays on stderr: a failed read is reported, not hidden.
+    RI_LOGIN=$(gh api user --jq .login < /dev/null) || RI_LOGIN=
     [[ $RI_LOGIN =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || { RI_LOGIN=; return 1; }
 }
 
@@ -281,8 +287,8 @@ ri_adopt_search() {
     local f="$3/$(printf '%s' "$1" | tr '/' '_').json"
     if [ ! -f "$f" ]; then
         gh issue list --repo "$1" --author "$RI_LOGIN" --state all --limit 1000 \
-            --json number,title,author > "$f.tmp" 2> /dev/null < /dev/null || { rm -f "$f.tmp"; return 1; }
-        jq -e 'type == "array"' "$f.tmp" > /dev/null 2>&1 || { rm -f "$f.tmp"; return 1; }
+            --json number,title,author > "$f.tmp" < /dev/null || { rm -f "$f.tmp"; return 1; }
+        jq -e 'type == "array"' "$f.tmp" > /dev/null || { rm -f "$f.tmp"; return 1; }
         mv "$f.tmp" "$f"
     fi
     jq -r --arg r "$1" --arg t "$2" --arg l "$RI_LOGIN" --rawfile taken "$4" \
