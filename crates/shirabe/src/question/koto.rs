@@ -181,12 +181,29 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
 /// The variable that sets the combined read's cap, in whole seconds.
 pub const FLEET_READ_TIMEOUT_VAR: &str = "SHIRABE_KOTO_READ_TIMEOUT";
 
+/// The widest cap [`FLEET_READ_TIMEOUT_VAR`] may set, in seconds: an hour.
+/// It keeps a deadline computed from the cap well inside what `Instant` can
+/// hold, so no value can make the read's own bound overflow.
+pub const FLEET_READ_TIMEOUT_MAX_SECS: u64 = 3600;
+
 /// The combined read's cap: [`FLEET_READ_TIMEOUT_VAR`] when it is set, else
-/// [`FLEET_READ_TIMEOUT`]. A value that isn't a whole number of seconds
-/// above zero is refused rather than replaced by the default, so a typo
-/// never leaves a host on a cap it didn't ask for.
+/// [`FLEET_READ_TIMEOUT`]. A value that isn't a whole number of seconds from
+/// 1 to [`FLEET_READ_TIMEOUT_MAX_SECS`], or isn't valid UTF-8, is refused
+/// rather than replaced by the default, so a typo never leaves a host on a
+/// cap it didn't ask for.
 pub fn fleet_read_timeout() -> Result<Duration, Failure> {
-    cap_from(std::env::var(FLEET_READ_TIMEOUT_VAR).ok().as_deref())
+    match std::env::var(FLEET_READ_TIMEOUT_VAR) {
+        Ok(v) => cap_from(Some(&v)),
+        Err(std::env::VarError::NotPresent) => cap_from(None),
+        Err(std::env::VarError::NotUnicode(v)) => Err(bad_cap(&format!("{v:?}"))),
+    }
+}
+
+fn bad_cap(shown: &str) -> Failure {
+    Failure::usage(format!(
+        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
+        FLEET_READ_TIMEOUT.as_secs()
+    ))
 }
 
 fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
@@ -194,11 +211,10 @@ fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
         return Ok(FLEET_READ_TIMEOUT);
     };
     match v.trim().parse::<u64>() {
-        Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
-        _ => Err(Failure::usage(format!(
-            "{FLEET_READ_TIMEOUT_VAR} is {v:?}; it takes a whole number of seconds above zero (the default is {})",
-            FLEET_READ_TIMEOUT.as_secs()
-        ))),
+        Ok(secs) if (1..=FLEET_READ_TIMEOUT_MAX_SECS).contains(&secs) => {
+            Ok(Duration::from_secs(secs))
+        }
+        _ => Err(bad_cap(&format!("{v:?}"))),
     }
 }
 
@@ -767,11 +783,23 @@ mod tests {
     fn the_combined_read_cap_takes_whole_seconds_above_zero() {
         assert_eq!(cap_from(Some("90")).unwrap(), Duration::from_secs(90));
         assert_eq!(cap_from(Some(" 3 ")).unwrap(), Duration::from_secs(3));
-        for bad in ["0", "-5", "", "abc", "1.5", "30s"] {
+        assert_eq!(cap_from(Some("3600")).unwrap(), Duration::from_secs(3600));
+        for bad in [
+            "0",
+            "-5",
+            "",
+            "abc",
+            "1.5",
+            "30s",
+            "3601",
+            "18446744073709551615",
+            "99999999999999999999999",
+        ] {
             let f = cap_from(Some(bad)).unwrap_err();
             assert_eq!(f.code, "usage", "{bad}");
             assert!(f.message.contains(FLEET_READ_TIMEOUT_VAR), "{}", f.message);
             assert!(f.message.contains("above zero"), "{}", f.message);
+            assert!(f.message.contains("at most 3600"), "{}", f.message);
         }
     }
 

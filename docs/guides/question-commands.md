@@ -85,10 +85,11 @@ about 45 at the default cap.
 **Widening the combined read's cap.** On a busy store koto can wait well
 past 25 seconds for the combined read while doing little work, and every
 `pending` and `render --person owner` then stops at the cap. Set
-`SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds above zero to give it
-longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
+`SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
+give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
 combined read's cap; every other bound above stays as it is. Anything else
-(zero, a negative number, a fraction, text, an empty value) is refused with
+(zero, a negative number, a fraction, more than 3600, text, an empty value or
+one that isn't valid UTF-8) is refused with
 exit 2 and code `usage` before any koto read, rather than replaced by the
 default.
 

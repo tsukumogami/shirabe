@@ -258,7 +258,7 @@ fn a_cap_set_wider_lets_a_slow_combined_read_finish() {
 
 #[test]
 fn a_cap_that_is_not_whole_seconds_above_zero_is_refused_before_any_read() {
-    for bad in ["0", "-3", "abc", "2.5", ""] {
+    for bad in ["0", "-3", "abc", "2.5", "", "3601", "18446744073709551615"] {
         for cmd in [&["pending"][..], &["render", "--person", "owner"][..]] {
             let s = Standin::new();
             owner_question(&s);
@@ -275,12 +275,35 @@ fn a_cap_that_is_not_whole_seconds_above_zero_is_refused_before_any_read() {
             let msg = j["error"]["message"].as_str().unwrap();
             assert!(msg.contains(CAP_VAR), "{msg}");
             assert!(msg.contains("whole number of seconds above zero"), "{msg}");
+            assert!(msg.contains("at most 3600"), "{msg}");
             assert!(
                 !s.log().iter().any(|l| l.starts_with("decisions open")),
                 "{bad:?} {cmd:?}"
             );
         }
     }
+}
+
+#[test]
+fn a_cap_that_is_not_valid_utf8_is_refused_rather_than_defaulted() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Standin::new();
+    owner_question(&s);
+    let out = s
+        .cmd(&["pending"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .env(CAP_VAR, std::ffi::OsStr::from_bytes(b"3\xff0"))
+        .assert()
+        .code(2)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("usage"), "{j}");
+    assert!(
+        j["error"]["message"].as_str().unwrap().contains(CAP_VAR),
+        "{j}"
+    );
+    assert!(!s.log().iter().any(|l| l.starts_with("decisions open")));
 }
 
 // A combined read slower than the shared 20-second budget, but inside its
