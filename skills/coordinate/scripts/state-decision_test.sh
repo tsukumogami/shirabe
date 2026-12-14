@@ -224,6 +224,24 @@ refused "--settle: an empty outcome is refused" --settle --outcome "" --reason w
 setup "[$(E 1 proposed)]"
 route "verdict 1" decision_verdict
 refused "--settle: an entry not awaiting a verdict is refused" --settle --outcome ship --reason why
+# --accepts: the red checks a settle accepts, kept as Accepts lines that
+# board-record.sh reads (shirabe#2413).
+HD=0123456789abcdef0123456789abcdef01234567
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+rd --settle --outcome merge --reason "macOS timeout red doesn't block" --accepts "12 $HD test (macos-latest)" --accepts "#12 $HD lint"
+wrote "--settle --accepts writes"
+eq "--settle --accepts: one Accepts line per check, each #<pr> <head> <name>" \
+    "settled|#12 $HD test (macos-latest)|#12 $HD lint" "$(ent 1 | jq -r '"\(.state)|\(.accepts | split("\n") | join("|"))"')"
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+before=$(body)
+rd --settle --outcome merge --reason r --accepts "12 abc test"
+eq "--settle --accepts: a head that isn't 40 hex is a usage error, nothing written" "64|same" "$RC|$([ "$(body)" = "$before" ] && echo same)"
+rd --settle --outcome merge --reason r --accepts "12 $HD"
+eq "--settle --accepts: a line with no check name is a usage error" 64 "$RC"
+rd --take --accepts "12 $HD test"
+eq "--accepts with any mode but --settle is a usage error" 64 "$RC"
 
 # --- --escalate -----------------------------------------------------------------------------
 

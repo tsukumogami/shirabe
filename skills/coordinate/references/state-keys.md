@@ -814,8 +814,16 @@ item a line:
                "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
                "target": "<a person or coordinator <name>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
-               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
+               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>",
+               "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
+
+Accepts is set only on a settled entry, by `--settle --accepts "<pr> <head>
+<check name>"` (repeatable), and cleared when new evidence reopens it. Each
+line names a red job or required check the decision ruled non-blocking at one
+pull request and head; `board-record.sh` reads a board whose every red is
+such a check, at that pull request and head, as verified. A new head
+needs a new settle.
 
 Every entry has Decision, Round, Question, State, Source and Updated. What
 each state means, and what else it requires:

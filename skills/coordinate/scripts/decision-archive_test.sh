@@ -66,10 +66,11 @@ settled_run() { local i out=""; for i in $(span "$1" "$2"); do out="$out${out:+,
 FULL=$(settled_run 1 46)
 # enc: the cell encoding a GitHub record's table row used, as dec reads it back.
 ENC='def enc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("\\\\"; "&#92;") | gsub("\\|"; "\\|") | gsub("\n"; "<br>") | gsub("@"; "&#64;");'
-# table <rows-jsonl-file>: the Decisions table a GitHub record's body archived.
+# table <rows-jsonl-file>: the Decisions table a GitHub record's body archived,
+# in the columns it had then (d_archive_cols: no Accepts, which came later).
 table() {
     jq -r -L "$HERE" "include \"state-schema\"; $ENC"'
-        . as $r | decisions_cols as $c
+        . as $r | d_archive_cols as $c
         | "| " + ($c | map(.[1]) | join(" | ")) + " |", "|" + ($c | map("---") | join("|")) + "|",
           "| " + ($c | map($r[.[0]] // "" | enc) | join(" | ")) + " |"' "$1" \
         | awk 'NR == 1 { print; next } NR == 2 { print; next } NR % 3 == 0 { print }'
