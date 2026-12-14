@@ -168,7 +168,27 @@ first caller, and each part's file list carries over to the steps that use it.
 
 ### Step 5: /execute leaves issues held elsewhere out of the spawn
 
-`claim-check.sh` writes `exec/claims.json` at a `claim_check` state before `spawn_and_await`, and the run names each issue it left out and who holds it.
+**Goal**: `/execute` reads each plan issue its next spawn would start before `spawn_and_await` starts any, and leaves out an issue held elsewhere, naming who holds it and the way forward. A new `claim_check` state before `spawn_and_await` runs the new `skills/execute/scripts/claim-check.sh`, which calls `scripts/unit-claim.sh read --issue <owner/repo#n>` (no `--parent`: `/execute` has only issue numbers) for each issue and writes the session key `exec/claims.json`, one entry per issue with `issue`, `claim`, `holders` and `next`. `spawn_and_await` leaves out any issue that reads `held`, `contested`, `done` or `unreadable`, and the run's report names each one with its holder and `next=`. Nothing is assigned: `/work-on`'s own `take_issue` takes a spawned issue. Steps 1 to 4 landed `unit-claim.sh read` (exit 0 free, 10 held or contested, 11 own, 12 done, 2 a failed read with `next=` on stderr), `/work-on`'s take and release, and the manager's take states (`skills/coordinate/scripts/take-check.sh`). Two constraints the manager's states ran into apply here: a koto `capture_stdout_as` value can't hold `#` (allowed set `[a-zA-Z0-9._/:@+ -]`), so a captured word names an issue as `owner/repo/n`, not `owner/repo#n`; and hosted CI's `check-tool-diagnostic-discards` fails a new gate or script that sends a `koto` or `gh` call's stderr to /dev/null without a record in `references/tool-diagnostic-discards.md`. A plan-outline run (steps with no GitHub issue) has nothing to read: `claim_check` passes with an empty `exec/claims.json`.
+
+**Acceptance Criteria**:
+
+- [ ] `claim-check.sh` runs `unit-claim.sh read` once per issue it is given and writes `exec/claims.json` with one entry per issue (`issue`, `claim`, `holders`, `next`); it exits 0 when every read decided and 2 when any read failed, with that read's `next=` kept, and it makes no GitHub write (the gh call log holds no `issue edit`, `issue comment` or mutating `api` call).
+- [ ] An `/execute` run whose next spawn includes an issue assigned to another account reaches `spawn_and_await` without spawning that issue, and the run's report names the issue, its holder and the `next=` line; the free issues beside it are spawned.
+- [ ] A contested issue, a closed (done) issue and an unreadable issue are each left out the same way, and an issue already assigned to the session's own login is spawned.
+- [ ] A plan-outline run, with no GitHub issues, passes `claim_check` with no read and spawns as before.
+- [ ] `claim_check` sits before `spawn_and_await` on every edge that reaches it, and the existing execute template structure suites pass with the new state.
+- [ ] No new script or gate discards a `koto` or `gh` call's stderr without a record in `references/tool-diagnostic-discards.md`.
+- [ ] `skills/execute/evals/evals.json` gains a scenario for the held issue left out of the spawn and a `grader: script` case under `scripts/cases/` that runs the new suite.
+
+**Check**: Run `bash skills/execute/scripts/claim-check_test.sh` (new) and look for the held, contested, done, unreadable, own and free cases and the no-write assertion. Run `bash skills/execute/scripts/execute-template-structure_test.sh`. Hosted CI runs `scripts/check-skill.sh --changed execute`; if execute's template has a compat table beside it, refresh it with `scripts/check-template-compat.sh --template <template> --print` and confirm the check without `--print` exits 0.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/execute/scripts/claim-check.sh` (new), `skills/execute/scripts/claim-check_test.sh` (new), `skills/execute/koto-templates/execute.md`, `skills/execute/koto-templates/execute.mermaid.md` (regenerated with `koto template export`), `skills/execute/SKILL.md` or its references where the spawn is described, `skills/execute/evals/evals.json`, `scripts/cases/` (new script case), `scripts/ci/static-checks.list` (the `unit-claim` row, when the new suite should run on a `unit-claim.sh` change)
+
+**Type**: code
+
+**Complexity**: testable
 
 ## Implementation Sequence
 
