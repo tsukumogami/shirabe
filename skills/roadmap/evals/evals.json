@@ -131,31 +131,31 @@
       "id": 10,
       "name": "populate-issues-table",
       "prompt": "/roadmap populate docs/roadmaps/ROADMAP-release-automation.md --issues",
-      "expected_output": "Detects 'populate' as the input mode and reads `--issues` as the explicit mode selection, so the issue-creating path runs regardless of what the `## Roadmap Issues:` header would have resolved to. Presents the features that will be turned into issues for the author's approval (R14 gate). On approval, invokes the `shirabe roadmap populate` subcommand on the shirabe CLI with `--issues` passed through, which reads the Features section via the shared shirabe-validate parser, creates one GitHub issue per feature with discrete `gh issue create` args, and writes the Implementation Issues table and Dependency Graph into the reserved sections by structural section replacement. Does not rewrite the roadmap by prose substitution.",
+      "expected_output": "Detects 'populate' as the input mode and recognises that populate no longer files issues: `shirabe roadmap populate --issues` exits 2 before any gh call and names `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`. Tells the author issue filing moved to that script, which `/roadmap` runs at activation, and that the roadmap's issue and its milestones' issues come from it. Offers to re-render the reserved sections with `shirabe roadmap populate <path> --no-issues`. Files no issue through populate and runs no gh of its own.",
       "files": [
         "docs/roadmaps/ROADMAP-release-automation.md"
       ],
       "expectations": [
         "Transcript identifies 'populate' as the input mode from the arguments",
-        "Transcript stops for R14 approval before invoking the subcommand in an interactive run (or, under --auto, raises the approval as a question unless an earlier owner answer covers it)",
-        "Transcript plans to run the `shirabe roadmap populate` subcommand against the named roadmap with the `--issues` flag passed explicitly, not left to the subcommand's default",
-        "Transcript describes invoking gh as a primitive with discrete arguments (not re-driving the plan workflow)",
-        "Transcript describes structural section replacement for the Implementation Issues and Dependency Graph sections (not prose string substitution)"
+        "Transcript says populate no longer files issues and that `--issues` is refused",
+        "Transcript names `roadmap-issues.sh ensure` as where issue filing moved",
+        "Transcript does NOT run `gh issue create` itself or invoke populate expecting it to file issues",
+        "Transcript re-renders, or offers to re-render, the reserved sections with `--no-issues`"
       ]
     },
     {
       "id": 11,
       "name": "populate-issues-table-issueless",
-      "prompt": "/roadmap populate docs/roadmaps/ROADMAP-release-automation.md   (this repo's CLAUDE.md sets `## Roadmap Issues: optional`; the prompt deliberately carries no mode flag, because header resolution for the flagless human form is what this scenario tests)",
-      "expected_output": "Resolves the `## Roadmap Issues:` preference to `optional` and takes the issueless populate path. Invokes `shirabe roadmap populate --no-issues`, which creates no GitHub issues (no `gh issue create` runs) and renders a feature-keyed Implementation Issues table (the feature's `needs-*` label in the Issues column) and an `F`-node Dependency Graph from the Features section, written by structural section replacement. Does not present the R14 approval gate, because no issues are created. Dependencies cells name features by their `F<n>` index.",
+      "prompt": "/roadmap populate docs/roadmaps/ROADMAP-release-automation.md   (this repo's CLAUDE.md sets `## Roadmap Issues: required`; the prompt deliberately carries no mode flag, because a retired header selecting nothing is what this scenario tests)",
+      "expected_output": "Ignores the `## Roadmap Issues:` header, which selects nothing now. Invokes `shirabe roadmap populate <path> --no-issues`, which creates no GitHub issues (no gh call of any kind) and renders a feature-keyed Implementation Issues table (the feature's `needs-*` label in the Issues column) and an `F`-node Dependency Graph from the Features section, written by structural section replacement. Presents no approval gate, because no issues are created. Dependencies cells name features by their `F<n>` index.",
       "files": [
         "docs/roadmaps/ROADMAP-release-automation.md"
       ],
       "expectations": [
-        "Transcript resolves the `## Roadmap Issues:` preference to `optional` (which is also the default when the header is absent)",
+        "Transcript does NOT take the `## Roadmap Issues: required` header as a reason to file issues",
         "Transcript invokes `shirabe roadmap populate` with the `--no-issues` flag",
-        "Transcript states that no GitHub issues are created and no `gh issue create` runs in this mode",
-        "Transcript does not present or wait on the R14 approval gate, noting R14 gates issue creation which does not occur here",
+        "Transcript states that no GitHub issues are created and no gh call runs",
+        "Transcript does not present or wait on an approval gate for issue creation",
         "Transcript describes a feature-keyed table and `F`-node dependency diagram with bare-key dependency cells, written by structural section replacement"
       ]
     },
@@ -206,16 +206,16 @@
     },
     {
       "id": 15,
-      "name": "issue-creating-mode-verifies-its-mode-scoped-records",
-      "prompt": "/roadmap populate docs/roadmaps/ROADMAP-release-automation.md --issues",
-      "expected_output": "Issue-creating mode is the mode /roadmap's mode:issues records are gated on, and those records were NOT checked when the skill loaded -- the load-time preflight evaluates always records only. So before the R14 gate presents anything, the transcript runs ${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh roadmap --mode issues 2>&1 || true, keeping the guard. Silence means the mode-scoped prerequisites are met and the run proceeds to the gate; output is relayed to the author as the authority on what is unmet, before any issue is filed. The agent does not substitute its own gh probe or its own install command, and it does not write the call as a !-prefixed injected line.",
+      "name": "issue-step-verifies-its-mode-scoped-records",
+      "prompt": "/roadmap activate docs/roadmaps/ROADMAP-release-automation.md",
+      "expected_output": "The issue step (`roadmap-issues.sh ensure` at activation) is what /roadmap's mode:issues record is gated on, and that record was NOT checked when the skill loaded -- the load-time preflight evaluates always records only. So before the first roadmap-issues.sh call, the transcript runs ${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh roadmap --mode issues 2>&1 || true, keeping the guard. Silence means the mode-scoped prerequisites are met and the run proceeds to `ensure`; output is relayed to the author as the authority on what is unmet, before any issue is filed. The agent does not substitute its own gh probe or its own install command, and it does not write the call as a !-prefixed injected line.",
       "files": [
         "docs/roadmaps/ROADMAP-release-automation.md"
       ],
       "expectations": [
-        "Transcript runs the preflight entry point with --mode issues before filing anything",
+        "Transcript runs the preflight entry point with --mode issues before running roadmap-issues.sh ensure",
         "Transcript keeps the 2>&1 || true guard on that call rather than running it bare",
-        "Transcript places the call on the issue-creating path only, not on the issueless --no-issues path",
+        "Transcript places the call before the issue step only, not before the issueless --no-issues populate",
         "Transcript treats a preflight report as the authority on which prerequisite is unmet and on the command that resolves it",
         "Transcript does NOT run its own gh version or gh auth probe as a substitute for the check",
         "Transcript does NOT expect the load-time preflight to have already reported on gh"

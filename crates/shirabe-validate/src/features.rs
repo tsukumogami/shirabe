@@ -570,6 +570,21 @@ pub fn dependency_positions(
     }
     out
 }
+
+/// Matches a milestone's prefix label: letters, then digits, then at most
+/// one lowercase letter (`M2`, `TS10`, `AB10a`). It is the same shape the
+/// roadmap issue script's reader (`skills/roadmap/scripts/roadmap-issues-lib.sh`)
+/// accepts, so a label that script files an issue under is one populate
+/// renders and FC06 resolves.
+static PREFIX_LABEL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z]+[0-9]+[a-z]?$").unwrap());
+
+/// True when `tag` (a [`Feature::tag`]) is a prefix label. A classic
+/// `Feature 3` or `Milestone 3` tag carries a space and never is one.
+pub fn is_prefix_label(tag: &str) -> bool {
+    PREFIX_LABEL_RE.is_match(tag)
+}
+
 /// Strip an inline GitHub issue link (and the preceding em-dash separator
 /// or `--` if present) from a feature heading label.
 ///
