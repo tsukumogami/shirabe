@@ -221,7 +221,7 @@ PROG=state-decision
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= MODE= ENTRY=
 Q= SRC= TEXTF= TEXT= OUTC= REASON= REC= CTX= PROB= GROUNDS= FINAL= ROUTE= ATTEMPT= QID=
-OPTS=()
+OPTS=() ACCEPTS=()
 SKIP_CHECKS=0 STATE_FILE=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -250,6 +250,7 @@ while [ $# -gt 0 ]; do
         --final) [ $# -ge 2 ] || usage; FINAL=$2; shift 2 ;;
         --route) [ $# -ge 2 ] || usage; ROUTE=$2; shift 2 ;;
         --attempt) [ $# -ge 2 ] || usage; ATTEMPT=$2; shift 2 ;;
+        --accepts) [ $# -ge 2 ] || usage; ACCEPTS+=("$2"); shift 2 ;;
         --identity) [ $# -ge 2 ] || usage; mode identity; QID=$2; shift 2 ;;
         *) usage ;;
     esac
@@ -260,6 +261,18 @@ case "$MODE" in
     '') usage ;;
     *) [ -z "$SCOPE$NAME$REPO" ] || { echo "$PROG: the write modes take no override flags" >&2; exit 64; } ;;
 esac
+# --accepts: the red checks a settle accepts, each `<pr> <head> <check name>`,
+# kept as Accepts lines `#<pr> <head> <check name>` (board-record.sh reads
+# them). Only a settle written here takes them.
+ACC=
+if [ "${#ACCEPTS[@]}" -gt 0 ]; then
+    [ "$MODE" = settle ] || { echo "$PROG: --accepts goes with --settle only" >&2; exit 64; }
+    for a in "${ACCEPTS[@]}"; do
+        [[ $a =~ ^#?([1-9][0-9]*)\ ([0-9a-f]{40})\ ([^[:cntrl:]]*[^[:cntrl:][:space:]])$ ]] \
+            || { echo "$PROG: --accepts \`$a\` is not \`<pr> <40-hex head> <check name>\`" >&2; exit 64; }
+        ACC="${ACC:+$ACC$'\n'}#${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
+    done
+fi
 . "$HERE/state-common.sh"
 lib_facts
 lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
@@ -427,7 +440,7 @@ def withdrawn_by_source: src_who as $who
 def owes_reply: (.source | test("^(worker|coordinator|dispatcher) ")) and (withdrawn_by_source | not);
 def evidence($who; $stamp; $text):
   (if .state == "settled" then add_ev(ev_line("previous outcome"; $stamp; "\(.outcome) (decided by \(.decided_by))"))
-     | .outcome = "" | .decided_by = "" else . end)
+     | .outcome = "" | .decided_by = "" | .accepts = "" else . end)
   | add_ev(ev_line($who; $stamp; $text))
   | .owed = (if .state == "escalated" then (if .owed == "escalation" then "" else "withdrawal" end)
              elif .owed == "reply" then "" else (.owed // "") end)
@@ -772,13 +785,13 @@ settle|escalate|hold|identity)
             fi
             [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$N" "$ID" settle
             [ -z "$OUTC" ] || [ "$OUTC" = "$KO_O" ] || refuse "--outcome \`$OUTC\` is not koto's answer to question $ID (\`$KO_O\`)"
-            change '.entries |= map(if .decision == $n then settle("\($o); reason: \($why)"; $by) else . end) | release | compact_except($n)' \
-                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY"
+            change '.entries |= map(if .decision == $n then settle("\($o); reason: \($why)"; $by) | .accepts = $acc else . end) | release | compact_except($n)' \
+                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg acc "$ACC"
         else
             [ -n "$OUTC" ] && [ -n "$REASON" ] || refuse "a settle needs an outcome and its reason"
             refuse_reserved "$N" "" settle
-            change '.entries |= map(if .decision == $n then settle("\($o); reason: \($r)"; "the coordinator") else . end) | release | compact_except($n)' \
-                --arg n "$N" --arg o "$OUTC" --arg r "$REASON"
+            change '.entries |= map(if .decision == $n then settle("\($o); reason: \($r)"; "the coordinator") | .accepts = $acc else . end) | release | compact_except($n)' \
+                --arg n "$N" --arg o "$OUTC" --arg r "$REASON" --arg acc "$ACC"
         fi ;;
     identity)
         [[ $QID =~ $RE_IDENTITY ]] || refuse "\`$QID\` is not a question identity (<session id>/<decision id>)"
