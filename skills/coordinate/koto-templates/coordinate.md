@@ -3437,10 +3437,8 @@ and drive every worker to landed work.
 - **Reuse an idle worker** that knows the area before starting a new one: send it
   the next unit by message with its new brief and update its holding row rather
   than adding a second.
-- **Before dispatching an issue**, nothing is read by hand: the claim fields
-  in `coord/pick.json` and the `take_milestone` state read it, and an issue
-  held, contested or closed by someone else never reaches `dispatch`
-  (`references/loop.md`, "Before Dispatching an Issue").
+- **Before dispatching an issue**, read nothing by hand: `take_milestone`
+  checks its claim (`references/loop.md`, "Before Dispatching an Issue").
 
 | Unit of work | Entry point |
 |---|---|
