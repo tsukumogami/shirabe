@@ -103,12 +103,16 @@ pub const FLEET_READ_MINIMUM: &str = "0.48.0";
 /// listing needs. Runs after [`check_version`], whose reading it uses; it
 /// makes no koto call of its own, so a refused listing makes no `decisions
 /// open` call either.
-pub fn check_fleet_read(command: &str) -> Result<(), Failure> {
+///
+/// On success it returns the combined read's cap ([`fleet_read_timeout`]),
+/// so a `SHIRABE_KOTO_READ_TIMEOUT` the command can't use is refused before
+/// any read too.
+pub fn check_fleet_read(command: &str) -> Result<Duration, Failure> {
     let need = parse_version(FLEET_READ_MINIMUM)
         .expect("FLEET_READ_MINIMUM is MAJOR.MINOR.PATCH")
         .0;
     match INSTALLED.get() {
-        Some(&have) if meets(have, need) => Ok(()),
+        Some(&have) if meets(have, need) => fleet_read_timeout(),
         Some(&(v, pre)) => Err(Failure::koto_missing(format!(
             "koto {}.{}.{}{} is installed; shirabe question {command} lists a session's scope from koto's combined read (koto decisions open --person --at --format v1) and needs koto {FLEET_READ_MINIMUM} or later",
             v[0],
@@ -122,19 +126,20 @@ pub fn check_fleet_read(command: &str) -> Result<(), Failure> {
     }
 }
 
-/// How long the combined read may run. koto bounds the read itself at 20
-/// seconds and names whatever it didn't reach in `unread`, exiting 0, so
-/// shirabe waits past koto's own bound rather than cutting it short at
-/// [`CALL_TIMEOUT`]. A read still running after this is stopped and fails
-/// the listing.
+/// How long the combined read may run by default. koto bounds the read
+/// itself at 20 seconds and names whatever it didn't reach in `unread`,
+/// exiting 0, so shirabe waits past koto's own bound rather than cutting it
+/// short at [`CALL_TIMEOUT`]. On a large store koto can still wait well past
+/// it, so [`FLEET_READ_TIMEOUT_VAR`] widens it. A read still running after
+/// the cap is stopped, and the listing marks the tree unread.
 pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// koto's combined read, `decisions open --person <person> --at <position>
 /// --format v1`: the open questions in the position's tree across machines,
-/// with every part it couldn't read. Held to [`FLEET_READ_TIMEOUT`] rather
-/// than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
+/// with every part it couldn't read. Held to `cap` (from
+/// [`check_fleet_read`]) rather than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
 /// keeps its own deadlines for this read.
-pub fn fleet_read(person: &str, position: &str) -> Result<Value, Refused> {
+pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
     let person_arg = format!("--person={person}");
     let at_arg = format!("--at={position}");
     let args = [
@@ -144,7 +149,11 @@ pub fn fleet_read(person: &str, position: &str) -> Result<Value, Refused> {
         at_arg.as_str(),
         "--format=v1",
     ];
-    let out = exec_for(&args, FLEET_READ_TIMEOUT).map_err(|e| not_run(&args, e))?;
+    let started = Instant::now();
+    let out = exec_for(&args, cap).map_err(|e| match e {
+        ExecError::TimedOut(_) => fleet_timed_out(&args, started.elapsed(), cap),
+        e => not_run(&args, e),
+    })?;
     if !out.ok {
         return Err(refusal(&args, &out));
     }
@@ -167,6 +176,47 @@ pub fn fleet_read(person: &str, position: &str) -> Result<Value, Refused> {
         });
     }
     Ok(v)
+}
+
+/// The variable that sets the combined read's cap, in whole seconds.
+pub const FLEET_READ_TIMEOUT_VAR: &str = "SHIRABE_KOTO_READ_TIMEOUT";
+
+/// The combined read's cap: [`FLEET_READ_TIMEOUT_VAR`] when it is set, else
+/// [`FLEET_READ_TIMEOUT`]. A value that isn't a whole number of seconds
+/// above zero is refused rather than replaced by the default, so a typo
+/// never leaves a host on a cap it didn't ask for.
+pub fn fleet_read_timeout() -> Result<Duration, Failure> {
+    cap_from(std::env::var(FLEET_READ_TIMEOUT_VAR).ok().as_deref())
+}
+
+fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
+    let Some(v) = value else {
+        return Ok(FLEET_READ_TIMEOUT);
+    };
+    match v.trim().parse::<u64>() {
+        Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
+        _ => Err(Failure::usage(format!(
+            "{FLEET_READ_TIMEOUT_VAR} is {v:?}; it takes a whole number of seconds above zero (the default is {})",
+            FLEET_READ_TIMEOUT.as_secs()
+        ))),
+    }
+}
+
+/// The combined read stopped at its cap: the wall time it ran against the
+/// cap, what that means for the owner, and how to widen the cap.
+fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
+    Refused {
+        code: TIMEOUT_CODE.into(),
+        field: None,
+        check: None,
+        error: format!(
+            "`{}` was stopped after {:.1} seconds of wall time, at its {}-second cap (koto may be waiting on a store lock). What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            command_line(args),
+            wall.as_secs_f64(),
+            cap.as_secs(),
+            cap.as_secs()
+        ),
+    }
 }
 
 /// The longest any one koto call may take. koto's calls here are local reads
@@ -705,5 +755,52 @@ mod tests {
         assert!(r.error.contains("deadline"), "{}", r.error);
         let r = timed_out(&["decisions", "list"], CALL_TIMEOUT);
         assert!(r.error.contains("within 10 seconds"), "{}", r.error);
+    }
+
+    #[test]
+    fn the_combined_read_cap_defaults_to_25_seconds() {
+        assert_eq!(FLEET_READ_TIMEOUT, Duration::from_secs(25));
+        assert_eq!(cap_from(None).unwrap(), FLEET_READ_TIMEOUT);
+    }
+
+    #[test]
+    fn the_combined_read_cap_takes_whole_seconds_above_zero() {
+        assert_eq!(cap_from(Some("90")).unwrap(), Duration::from_secs(90));
+        assert_eq!(cap_from(Some(" 3 ")).unwrap(), Duration::from_secs(3));
+        for bad in ["0", "-5", "", "abc", "1.5", "30s"] {
+            let f = cap_from(Some(bad)).unwrap_err();
+            assert_eq!(f.code, "usage", "{bad}");
+            assert!(f.message.contains(FLEET_READ_TIMEOUT_VAR), "{}", f.message);
+            assert!(f.message.contains("above zero"), "{}", f.message);
+        }
+    }
+
+    #[test]
+    fn a_stopped_combined_read_names_wall_time_cap_and_the_variable() {
+        let r = fleet_timed_out(
+            &[
+                "decisions",
+                "open",
+                "--person=owner",
+                "--at=m",
+                "--format=v1",
+            ],
+            Duration::from_millis(25_040),
+            Duration::from_secs(25),
+        );
+        assert_eq!(r.code, TIMEOUT_CODE);
+        assert!(
+            r.error.contains("after 25.0 seconds of wall time"),
+            "{}",
+            r.error
+        );
+        assert!(r.error.contains("25-second cap"), "{}", r.error);
+        assert!(
+            r.error
+                .contains("the owner's answers can't be taken, until this read succeeds"),
+            "{}",
+            r.error
+        );
+        assert!(r.error.contains(FLEET_READ_TIMEOUT_VAR), "{}", r.error);
     }
 }

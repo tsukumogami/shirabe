@@ -33,15 +33,20 @@ A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`
 with `field` and `check` present only when known.
 
 Every koto call but the combined read `pending` and `render --person owner`
-make is bounded at 10 seconds; that one has 25. A call still running then, most
-likely blocked on a store lock or scanning a large store, is stopped; the
-command exits 6 with a message naming the koto command and writes nothing
-further. There are three exceptions. `raise`: once the `escalate` is recorded,
-a timeout on the content write or its read-back withdraws the `escalate`, as
-a failed content write does, and the error carries `withdrawn`. `answer` and
-`settle`: a read before the write that stops on time exits 10 rather than 6,
+make is bounded at 10 seconds; that one has 25 by default, and
+`SHIRABE_KOTO_READ_TIMEOUT` changes it (see [When a read is slow](#when-a-read-is-slow)).
+A call still running then, most likely blocked on a store lock or scanning a
+large store, is stopped; the command exits 6 with a message naming the koto
+command and writes nothing further. There are four exceptions. `raise`: once
+the `escalate` is recorded, a timeout on the content write or its read-back
+withdraws the `escalate`, as a failed content write does, and the error
+carries `withdrawn`. `answer` and `settle`: a read before the write that
+stops on time exits 10 rather than 6,
 as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
 a question whose reads stop is named unread and the rest are presented.
+`pending` and `render --person owner`: a combined read stopped at its cap
+leaves the tree unread and the command exits 0 with a partial listing, as
+[When a read fails](#when-a-read-fails) says.
 
 A read that koto doesn't answer stops the whole command at the first one: the
 command exits 6 on a timeout, or with the failure's own code (4) on any other
@@ -69,10 +74,23 @@ budget: it gets its own 10 seconds. The combined read
 (`koto decisions open --person owner --at <position> --format v1`) is the
 one call held to 25 seconds instead: koto bounds that read itself at 20
 seconds and names what it didn't reach, so shirabe waits past koto's bound
-rather than cutting it short. So, however large the store, a person waits at
-most about 30 seconds for `answer` or `settle` (the 20-second budget and the
-10-second write), and about 45 for `render --person owner` (the combined read
-and the 20-second budget).
+rather than cutting it short. The combined read runs outside the shared
+budget, and the budget is extended by however long it took, so a slow
+combined read never leaves the reads after it with no time. So, however large
+the store, a person waits at most about 30 seconds for `answer` or `settle`
+(the 20-second budget and the 10-second write), and for
+`render --person owner` the combined read's cap plus the 20-second budget,
+about 45 at the default cap.
+
+**Widening the combined read's cap.** On a busy store koto can wait well
+past 25 seconds for the combined read while doing little work, and every
+`pending` and `render --person owner` then stops at the cap. Set
+`SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds above zero to give it
+longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
+combined read's cap; every other bound above stays as it is. Anything else
+(zero, a negative number, a fraction, text, an empty value) is refused with
+exit 2 and code `usage` before any koto read, rather than replaced by the
+default.
 
 **koto's own deadline.** koto takes a per-call read deadline,
 `--deadline-secs <n>`, on `decisions list`, `show`, `open` and `content read`
@@ -345,11 +363,19 @@ question raised there, that no decision in its run cites yet, each with
 
 ### When a read fails
 
-The combined read is the one read `pending` must have. When it fails, or
-runs past its 25 seconds, the command fails (exit 4, or 6 on a timeout) and
-prints no listing. So does the session's resolution when there is no `--at`,
-since the position then comes from it, and so does a listed question's own
-read when koto doesn't answer it (as opposed to koto's not-found answer,
+When koto refuses the combined read, the command fails (exit 4) and prints
+no listing. When the read runs past its cap (25 seconds unless
+`SHIRABE_KOTO_READ_TIMEOUT` says otherwise), the command still exits 0 with
+what else it read: `listing` is `partial`, `unread` names `tree`, and
+`groups`, `questions`, `needs`, `held`, `settled_on_intent`, `incomplete` and
+`tree_unread` are all null, never empty, since what is open in the tree is
+unknown. `tree_error` carries `koto_timeout` and a message giving the wall
+time the read ran against its cap, saying plainly that the owner's answers
+can't be taken until the read succeeds, and naming
+`SHIRABE_KOTO_READ_TIMEOUT` as the way to widen the cap. The command still
+fails when the session's resolution fails and there is no `--at`, since the
+position then comes from it, and when koto doesn't answer a listed
+question's own read (as opposed to koto's not-found answer,
 which lists the question with its `history_error`).
 
 koto's combined read can come back without every part of the tree: a machine
@@ -427,10 +453,17 @@ intent is never presented. With no position at all it fails (exit 1) naming
 `--in`, and with a koto older than 0.48.0 it exits 3 naming the version it
 needs, as `pending` does.
 
-The combined read is required, as for `pending`. The session's resolution,
-each listed question's own reads and the prompt headers are read under one
-20-second budget. When koto's read names parts of the tree it couldn't
-read, the rest is presented, and the output carries `listing` (`partial`),
+The combined read is required, as for `pending`: koto refusing it fails the
+command. When it runs past its cap, nothing is presented and the command
+exits 0 with no prompts, `listing` `partial`, `unread` naming `tree`,
+`tree_error` carrying `koto_timeout`, and `tree_unread_words` giving the same
+message as `pending`'s `tree_error`: the wall time against the cap, that the
+owner's answers can't be taken until the read succeeds, and how to widen the
+cap. `listed`, `incomplete`, `unread_questions`, `addressee_stopped` and
+`tree_unread` are null. The session's resolution, each listed question's own
+reads and the prompt headers are read under one 20-second budget, extended by
+the time the combined read took. When koto's read names parts of the tree it
+couldn't read, the rest is presented, and the output carries `listing` (`partial`),
 `unread` (naming `tree`), `tree_unread`, `tree_error` and `tree_unread_words`,
 which says in words how many parts couldn't be read and on which machines.
 When one question's reads fail or stop on time, the others are

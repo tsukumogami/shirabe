@@ -57,6 +57,15 @@ read, on machine build-02 (timed out). What is open there is unknown." A part
 that wasn't read is unknown, never empty: don't mark it empty and don't say
 nothing is pending there.
 
+When `unread` names `tree` and `questions` is null, koto's combined read
+itself didn't come back, so nothing in the tree was read. Give the person
+`tree_error`'s message as printed: it says how long the read ran against its
+cap, that their answers can't be taken until the read succeeds, and how to
+widen the cap. Print no question headings, since what waits is unknown, not
+none. Print `provisional`, `answered` and `unseen` as below, then end the
+pass: `render --person owner` reads the same tree and would stop the same
+way.
+
 Then print the open questions under three headings, in this order, from
 `groups`, each printed even when it has nothing and then marked empty:
 

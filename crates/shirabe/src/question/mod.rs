@@ -1576,19 +1576,33 @@ fn fleet_question(item: &Value) -> Option<(String, Value)> {
 }
 
 /// koto's combined read from `position` (`decisions open --person owner
-/// --at <position> --format v1`): the open questions in the position's tree
-/// across machines, each with its own reads done, and koto's `unread` parts
-/// made safe to print. The read is required: a failure or a timeout fails
-/// the command. With `deadline`, each question's own reads run under it and
-/// a question whose reads fail is returned as an `unread_questions` element
-/// rather than failing the command; without it a failed read fails it.
-fn gather_fleet(
+/// --at <position> --format v1`), with the time it took. A read stopped at
+/// its cap is `Ok(Err(..))`: the listing goes on with the tree marked
+/// unread (`tree_error`), as it does for any part it can do without. Any
+/// other failure fails the command.
+fn read_fleet(
     position: &str,
+    cap: Duration,
+) -> Result<(Result<Value, koto::Refused>, Duration), Failure> {
+    let started = Instant::now();
+    match koto::fleet_read(OWNER, position, cap) {
+        Ok(v) => Ok((Ok(v), started.elapsed())),
+        Err(r) if r.timed_out() => Ok((Err(r), started.elapsed())),
+        Err(r) => Err(Failure::koto(&r)),
+    }
+}
+
+/// The open questions in koto's combined read (`read_fleet`), each with its
+/// own reads done, and koto's `unread` parts made safe to print. With
+/// `deadline`, each question's own reads run under it and a question whose
+/// reads fail is returned as an `unread_questions` element rather than
+/// failing the command; without it a failed read fails it.
+fn gather_fleet(
+    read: Value,
     g: &mut Gathered,
     origins: &mut BTreeMap<String, bool>,
     deadline: Option<Instant>,
 ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
-    let read = koto::fleet_read(OWNER, position)?;
     let tree_unread: Vec<Value> = read["unread"]
         .as_array()
         .map(Vec::as_slice)
@@ -2194,11 +2208,11 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // `--person` takes the owner's handle and nothing else; the combined
     // read always lists what waits on the owner in the position's tree.
     owner_only(a.person.as_deref())?;
-    koto::check_fleet_read("pending")?;
+    let cap = koto::check_fleet_read("pending")?;
 
     // The optional reads share one deadline: a part that is not read is
     // null with its own error, never an empty list.
-    let deadline = Instant::now() + LISTING_BUDGET;
+    let mut deadline = Instant::now() + LISTING_BUDGET;
     // Without --in, the session resolved for the harness session.
     let (resolved, in_error) = match koto::by(deadline, || session::for_read(a.in_.as_deref())) {
         Ok(r) => (r, None),
@@ -2223,11 +2237,22 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         _ => position.clone(),
     };
 
-    // The required read: koto's combined read from the position. A failure
-    // or a timeout fails the command; there is nothing to show without it.
+    // koto's combined read from the position. A refusal fails the command;
+    // a read stopped at its cap leaves the tree unread (`tree_error`, and
+    // every list read from it null) and the other parts are still read.
+    // The read runs outside the shared deadline, so its time is added to
+    // it: a slow combined read never spends the other reads' budget.
+    let (fleet, took) = read_fleet(&position, cap)?;
+    deadline += took;
     let mut g = Gathered::default();
     let mut origins = BTreeMap::new();
-    let (tree_unread, _) = gather_fleet(&position, &mut g, &mut origins, None)?;
+    let (tree_unread, fleet_error) = match fleet {
+        Ok(read) => (
+            Some(gather_fleet(read, &mut g, &mut origins, None)?.0),
+            None,
+        ),
+        Err(r) => (None, Some(r)),
+    };
 
     let mut errors = Parts::default();
     let mut out = Map::new();
@@ -2307,6 +2332,32 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             }
         }
     }
+    let Some(tree_unread) = tree_unread else {
+        // The combined read didn't come back: what is open in the tree is
+        // unknown, so every list read from it is null, never empty.
+        let r = fleet_error.expect("an unread tree has its error");
+        errors.tree = Some(part_error(&r.code, r.error));
+        for part in [
+            "groups",
+            "questions",
+            "needs",
+            "held",
+            "settled_on_intent",
+            "incomplete",
+            "tree_unread",
+        ] {
+            out.insert(part.into(), Value::Null);
+        }
+        errors.insert_into(
+            &mut out,
+            &["in", "tree", "provisional", "answered", "unseen"],
+        );
+        let out = Value::Object(out);
+        return Ok(match &resolved {
+            Some(r) => annotate(out, r),
+            None => out,
+        });
+    };
     // What koto's combined read couldn't reach: unknown for its machine,
     // never none.
     if let Some(words) = tree_unread_words(&tree_unread) {
@@ -2567,7 +2618,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         return render_need(n);
     }
     if person {
-        koto::check_fleet_read("render --person")?;
+        let cap = koto::check_fleet_read("render --person")?;
         // The position (the anchor of the session --in names or the one
         // resolved for the harness session, else that session, as for
         // `pending`) is required: koto's combined read from it lists what
@@ -2576,9 +2627,10 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // prompt headers run under one deadline: a question not read is left
         // out and named in `unread_questions`, a part of the tree koto
         // couldn't read is named in `tree_unread`, and either way the rest is
-        // presented and `listing` says the presentation is partial. A read,
-        // so it opens nothing.
-        let deadline = Instant::now() + READ_BUDGET;
+        // presented and `listing` says the presentation is partial. A
+        // combined read stopped at its cap presents nothing and says why in
+        // `tree_error` and `tree_unread_words`. A read, so it opens nothing.
+        let mut deadline = Instant::now() + READ_BUDGET;
         let resolved = koto::by(deadline, || session::for_read(a.in_.as_deref()))?;
         let here = resolved.as_ref().map(|r| r.name.clone());
         let anchor = resolved.and_then(|r| r.anchor);
@@ -2589,8 +2641,16 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         let own = here.clone().unwrap_or_else(|| position.clone());
         let mut g = Gathered::default();
         let mut origins = BTreeMap::new();
-        let (tree_unread, mut unread) =
-            gather_fleet(&position, &mut g, &mut origins, Some(deadline))?;
+        // The combined read runs outside the deadline, so its time is added
+        // to it: a slow combined read never leaves the questions' own reads
+        // with no time.
+        let (fleet, took) = read_fleet(&position, cap)?;
+        deadline += took;
+        let read = match fleet {
+            Ok(read) => read,
+            Err(r) => return Ok(render_unread_tree(&position, r)),
+        };
+        let (tree_unread, mut unread) = gather_fleet(read, &mut g, &mut origins, Some(deadline))?;
         let mut errors = Parts::default();
         let tree_words = tree_unread_words(&tree_unread);
         if let Some(words) = &tree_words {
@@ -2747,6 +2807,34 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         items.push(render_item(identity)?);
     }
     Ok(render::render(&items, &[], render::Source::Stored))
+}
+
+/// `render --person owner` when koto's combined read was stopped at its
+/// cap: no prompt, the lists read from the tree null rather than empty, and
+/// `tree_error` and `tree_unread_words` saying that nothing waiting on the
+/// owner can be presented or answered until the read succeeds.
+fn render_unread_tree(position: &str, r: koto::Refused) -> Value {
+    let mut out = render::render(&[], &[], render::Source::Untrusted);
+    out["in"] = json!(position);
+    for part in [
+        "listed",
+        "incomplete",
+        "unread_questions",
+        "addressee_stopped",
+        "tree_unread",
+    ] {
+        out[part] = Value::Null;
+    }
+    out["derived_headers"] = json!([]);
+    out["tree_unread_words"] = json!(r.error);
+    let errors = Parts {
+        tree: Some(part_error(&r.code, r.error)),
+        ..Parts::default()
+    };
+    if let Value::Object(m) = &mut out {
+        errors.insert_into(m, &["tree", "questions"]);
+    }
+    out
 }
 
 /// Whether `session` sent this listed question up and it waits above it
