@@ -159,6 +159,9 @@ pub fn parse(bytes: &[u8], sid: &str) -> Ledger {
     {
         return Ledger::Unreadable;
     }
+    if !facts_valid(&v) {
+        return Ledger::Unreadable;
+    }
     let entries = match v.get("ledger") {
         None | Some(Value::Null) => return Ledger::Empty,
         Some(Value::Array(a)) => a,
@@ -172,7 +175,7 @@ pub fn parse(bytes: &[u8], sid: &str) -> Ledger {
             .and_then(Value::as_str)
             .and_then(parse_timestamp);
         match (kind, when) {
-            (Some(k), Some(t)) if KINDS.contains(&k) => at.push(t),
+            (Some(k), Some(t)) if KINDS.contains(&k) && t != ZERO_TIME_MS => at.push(t),
             _ => return Ledger::Unreadable,
         }
     }
@@ -181,6 +184,54 @@ pub fn parse(bytes: &[u8], sid: &str) -> Ledger {
     }
     at.sort_unstable();
     Ledger::Entries(at)
+}
+
+/// Go's zero time, `0001-01-01T00:00:00Z`, in milliseconds since the Unix
+/// epoch: niwa reads a fact carrying it as one with no time.
+const ZERO_TIME_MS: i64 = -62_135_596_800_000;
+
+/// A time niwa would accept for a fact: present, in the record form, and not
+/// Go's zero time.
+fn fact_time(v: Option<&Value>) -> bool {
+    v.and_then(Value::as_str)
+        .and_then(parse_timestamp)
+        .is_some_and(|t| t != ZERO_TIME_MS)
+}
+
+/// The state file's `mode` and `checkpoint` facts, checked as niwa's own
+/// reader checks them: a file niwa would set aside is not read here either.
+fn facts_valid(v: &Value) -> bool {
+    let mode_ok = match v.get("mode") {
+        None | Some(Value::Null) => true,
+        Some(m) => {
+            let value = m.get("value").and_then(Value::as_str);
+            let via = match m.get("via") {
+                None | Some(Value::Null) => Some(""),
+                Some(x) => x.as_str(),
+            };
+            let set_by_ok = match m.get("set_by").and_then(Value::as_str) {
+                Some("person") => matches!(via, Some("outside" | "in-session-turn")),
+                Some("agent") => via == Some(""),
+                _ => false,
+            };
+            matches!(value, Some("interactive" | "auto")) && set_by_ok && fact_time(m.get("set_at"))
+        }
+    };
+    let checkpoint_ok = match v.get("checkpoint") {
+        None | Some(Value::Null) => true,
+        Some(c) => {
+            let size_ok = match c.get("scanned_size") {
+                None | Some(Value::Null) => true,
+                Some(n) => n.as_i64().is_some_and(|n| n >= 0),
+            };
+            let last_ok = match c.get("last_person_at") {
+                None | Some(Value::Null) => true,
+                x => fact_time(x),
+            };
+            size_ok && last_ok && fact_time(c.get("at"))
+        }
+    };
+    mode_ok && checkpoint_ok
 }
 
 /// Applies the claiming rule to `turns`, the times of the candidate turns in
@@ -262,6 +313,58 @@ mod tests {
         let a = parse_timestamp("2026-12-14T14:27:59Z").unwrap();
         let b = parse_timestamp("2026-12-14T14:30:00.123Z").unwrap();
         assert_eq!(got, Ledger::Entries(vec![a, b]));
+    }
+
+    #[test]
+    fn mode_and_checkpoint_are_checked_as_niwa_checks_them() {
+        let t = "2026-12-14T14:00:00Z";
+        let entry = r#","ledger":[{"at":"2026-12-14T14:27:59Z","kind":"resume"}]"#;
+        let with = |facts: &str| doc(&format!("{facts}{entry}"));
+        let ok = [
+            String::new(),
+            r#","mode":null,"checkpoint":null"#.to_string(),
+            format!(r#","mode":{{"value":"auto","set_by":"agent","set_at":"{t}"}}"#),
+            format!(
+                r#","mode":{{"value":"interactive","set_by":"person","via":"outside","set_at":"{t}"}}"#
+            ),
+            format!(
+                r#","mode":{{"value":"auto","set_by":"person","via":"in-session-turn","set_at":"{t}"}}"#
+            ),
+            format!(r#","checkpoint":{{"scanned_size":0,"at":"{t}"}}"#),
+            format!(r#","checkpoint":{{"scanned_size":9,"at":"{t}","last_person_at":"{t}"}}"#),
+        ];
+        for facts in ok {
+            assert!(
+                matches!(parse(with(&facts).as_bytes(), "s-1"), Ledger::Entries(_)),
+                "{facts}"
+            );
+        }
+        let zero = "0001-01-01T00:00:00Z";
+        assert_eq!(parse_timestamp(zero), Some(ZERO_TIME_MS));
+        let bad = [
+            format!(r#","mode":{{"value":"Auto","set_by":"agent","set_at":"{t}"}}"#),
+            format!(r#","mode":{{"value":"auto","set_by":"dispatch","set_at":"{t}"}}"#),
+            format!(r#","mode":{{"value":"auto","set_by":"person","set_at":"{t}"}}"#),
+            format!(
+                r#","mode":{{"value":"auto","set_by":"agent","via":"outside","set_at":"{t}"}}"#
+            ),
+            r#","mode":{"value":"auto","set_by":"agent"}"#.to_string(),
+            format!(r#","mode":{{"value":"auto","set_by":"agent","set_at":"{zero}"}}"#),
+            format!(r#","checkpoint":{{"scanned_size":-1,"at":"{t}"}}"#),
+            format!(r#","checkpoint":{{"scanned_size":1.5,"at":"{t}"}}"#),
+            r#","checkpoint":{"scanned_size":1}"#.to_string(),
+            format!(r#","checkpoint":{{"scanned_size":1,"at":"{t}","last_person_at":"{zero}"}}"#),
+            format!(r#","checkpoint":{{"scanned_size":1,"at":"{t}","last_person_at":"soon"}}"#),
+        ];
+        for facts in bad {
+            assert_eq!(
+                parse(with(&facts).as_bytes(), "s-1"),
+                Ledger::Unreadable,
+                "{facts}"
+            );
+        }
+        let zero_entry = doc(&format!(r#","ledger":[{{"at":"{zero}","kind":"resume"}}]"#));
+        assert_eq!(parse(zero_entry.as_bytes(), "s-1"), Ledger::Unreadable);
     }
 
     #[test]

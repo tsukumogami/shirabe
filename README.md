@@ -460,7 +460,12 @@ variable that is relative or names a directory not under a niwa workspace,
 places no typed later turn and starts no clock, so an unattended session's
 question is denied. With no variable, or no file
 yet, the guard decides from the record alone, as it always has: niwa writes
-the file only on a session's first delivery. `shirabe question render` and
+the file only on a session's first delivery. One delivery slips through
+that: a resume whose session comes back under a new id, since niwa moves
+the state file to that id only after the resumed worker starts (and keeps
+running if the move fails), so until then its prompt reads as typed
+([niwa#910](https://github.com/tsukumogami/niwa/issues/910)).
+`shirabe question render` and
 `answer` read the same ledger, so neither records a pick as the person's in a
 turn niwa delivered.
 
