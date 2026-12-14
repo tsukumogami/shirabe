@@ -196,8 +196,8 @@
 #      A confirmed launch writes the worker's identity into its leg key
 #      before the run exits (keep_identity, shirabe#2678): `harness_id`, the
 #      id niwa's `Dispatched session` line names, and `dispatch_id`, niwa's
-#      dispatch id when the confirm came from its listing, each kept only
-#      when it matches its pattern. Output with no `Dispatched session` line
+#      dispatch id from its listing row (read once for this when the confirm
+#      came from niwa's output), each kept only when it matches its pattern. Output with no `Dispatched session` line
 #      is reported on stderr and the key keeps no harness id. A re-leg, a
 #      re-brief and a sent execution move the same worker, so rebind copies
 #      both ids to the new key (carry_identity); a new worker's dispatch
@@ -2008,7 +2008,7 @@ keep_identity() {
     # read, or has no row for the topic, leaves the dispatch id absent.
     if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
         find_session >/dev/null 2>&1 ||
-            printf '%s: niwa listing has no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
+            printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
     fi
     if [ -f "$WORK/listed.json" ]; then
         did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json" 2>/dev/null) || did=""
