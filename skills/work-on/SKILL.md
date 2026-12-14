@@ -40,8 +40,9 @@ open reads the issue's claim first (`scripts/unit-claim.sh read`, one GitHub
 read, no write) and stops with exit 2 and no koto call when the issue is
 assigned to someone else or to you and someone else, or carries another
 author's open closing pull request (`refused=held`, `holder=`, `issue=`,
-`next=`), when it is closed or merged (`refused=done`), or when the claim can't
-be read (`refused=unreadable`, with `reason=`). Tell the user the holder and
+`next=`), when it is closed or a pull request that closes it has landed
+(`refused=done`), or when the claim can't be read (`refused=unreadable`, with
+`reason=`). Tell the user the holder and
 the `next=` line, and stop: don't assign the issue or start it anyway.
 
 A free issue is taken before its branch exists, and handed back if the run
