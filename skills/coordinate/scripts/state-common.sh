@@ -672,8 +672,8 @@ lib_heading_tag() {
 # section (lib_roadmap_words: `## Milestones` on roadmap/v3 and v4,
 # `## Features` otherwise), as a JSON array in source order: {number, id,
 # title, status, finished, done, satisfies, closes, takes_work, renders,
-# dependencies}. The picker's reading of a roadmap of any
-# version, its rules applied in this order:
+# dependencies, issue}. The picker's reading of a roadmap of any
+# version, its rules applied in this order (and `issue`, rule 8):
 #   1. An item is a `### <tag>: <title>` heading whose tag is `<RM_WORD> <N>`
 #      (`Feature <N>`, or `Milestone <N>` on v3) or `<PREFIX><N>` with an
 #      optional lower-case letter (`AB10a`); any other `### ` heading ends the
@@ -710,6 +710,10 @@ lib_heading_tag() {
 #      when there is one, else the Nth item; rules 4 and 7 read `milestone`
 #      beside `feature` there. On v1 and v2 a `milestone 3` in prose (a
 #      free-prose roadmap mentions one in passing) names nothing.
+#   8. `issue` is the `**Issue:**` value when it is a recorded pointer,
+#      `<owner>/<repo>#<n>` (skills/roadmap/scripts/roadmap-issues.sh writes
+#      it), and null otherwise: no line, or a line naming only the
+#      repository the issue will land in.
 # `dependencies` is those positions, ascending, each once. A paragraph over
 # 4096 bytes fails the read: non-zero, the item's tag on stderr, prefixed by
 # the caller's PROG. So does a status table lib_status_load refuses.
@@ -723,13 +727,13 @@ lib_roadmap_features() {
         BEGIN { sect = "## " ENVIRON["RF_SECTION"]; headre = "^(" ENVIRON["RF_WORD"] " [0-9]+|[A-Za-z]+[0-9]+[a-z]?): " }
         function flush() {
             if (have) {
-                gsub(/\t/, " ", title); gsub(/\t/, " ", status); gsub(/\t/, " ", deps)
+                gsub(/\t/, " ", title); gsub(/\t/, " ", status); gsub(/\t/, " ", deps); gsub(/\t/, " ", issue)
                 # exit still runs END; `failed` keeps END from flushing again.
                 if (length(deps) > 4096) {
                     printf "%s: %s: the Dependencies paragraph is over 4096 bytes\n", prog, id > "/dev/stderr"
                     failed = 1; exit 3
                 }
-                printf "%d\t%s\t%s\t%s\t%s\n", n, id, title, status, deps
+                printf "%d\t%s\t%s\t%s\t%s\t%s\n", n, id, title, status, deps, issue
             }
             have = 0; indeps = 0
         }
@@ -743,11 +747,12 @@ lib_roadmap_features() {
             if (match(line, headre)) {
                 n++; have = 1
                 id = substr(line, 1, RLENGTH - 2); title = substr(line, RLENGTH + 1)
-                status = ""; deps = ""
+                status = ""; deps = ""; issue = ""
             }
             next
         }
         have && /^\*\*Status:\*\*/ { s = $0; sub(/^\*\*Status:\*\*[ \t]*/, "", s); sub(/[ \t]+$/, "", s); status = s; next }
+        have && /^\*\*Issue:\*\*/ { s = $0; sub(/^\*\*Issue:\*\*[ \t]*/, "", s); sub(/[ \t]+$/, "", s); issue = s; next }
         have && /^\*\*Dependencies:\*\*/ { s = $0; sub(/^\*\*Dependencies:\*\*[ \t]*/, "", s); sub(/[ \t]+$/, "", s); deps = s; indeps = 1; next }
         END { if (infeat && !failed) flush() }') || return
     # The words dependency prose reads: `feature` everywhere, and `milestone`
@@ -780,7 +785,8 @@ lib_roadmap_features() {
             | {number: (.[0] | tonumber), id: .[1], title: (.[2] | .[0:120]), status: (.[3] | .[0:60]),
                finished: $p.satisfies, done: ($p.takes_work | not),
                satisfies: $p.satisfies, closes: $p.closes, takes_work: $p.takes_work, renders: $p.renders,
-               dependencies: deps(.[4] // ""; .[0] | tonumber)})'
+               dependencies: deps(.[4] // ""; .[0] | tonumber),
+               issue: ((.[5] // "") | if test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$") then . else null end)})'
 }
 
 # lib_pr_link <cell>: split a Pull request cell `[#n](https://github.com/o/r/pull/n)`

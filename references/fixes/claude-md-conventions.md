@@ -61,17 +61,13 @@ convention headers shirabe uses:
 - **`## Execution Mode: auto|interactive`** -- whether skills
   default to autonomous decision-making or prompt at each decision
   point.
-- **`## Roadmap Issues: optional|required`** -- whether a
-  human-invoked `/roadmap populate <path>` that passes no mode flag
-  creates one GitHub issue per feature (`required`) or renders the
-  reserved sections from feature context with no issues
-  (`optional`). Default `optional` when the header is absent, which
-  matches the `shirabe roadmap populate` subcommand's own default.
-  The header does NOT affect the automatic population a `/roadmap`
-  run performs -- that is always issueless. Read by the roadmap
-  skill, not the validator, the same way `## Execution Mode:` is
-  read. The full stack is
-  `flag > this header > issueless default`.
+- **`## Roadmap Issues: optional|required`** -- retired; nothing
+  reads it. `shirabe roadmap populate` files no issues whatever the
+  header says, and a roadmap renders the same with or without it.
+  A roadmap's issue and its milestones' issues come from
+  `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`, which
+  `/roadmap` runs at activation. A repo that still carries the
+  header can delete it.
 - **`## Delivery Preference: consolidated|atomic`** -- how the repo
   prefers planned work to arrive. `consolidated` reaches for the
   fewest pull requests the work permits; `atomic` reaches for the

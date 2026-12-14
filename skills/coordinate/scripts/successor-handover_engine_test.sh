@@ -154,7 +154,7 @@ ns_reset() { echo '[]' > "$NS/sessions.json"; : > "$NS/calls.log"; rm -f "$NS/pr
 # MV1, at <status>, on main and in work/.
 milestone_roadmap() {
     local t
-    t=$(printf -- '---\nschema: roadmap/v2\nstatus: Active\n---\n\n# ROADMAP: %s\n\n## Features\n\n### MV1: the plugin list\n\n**Outcome:** A maintainer lists the plugins they installed.\n\n**Evidence:**\n- A reviewer runs `widgets list` and sees three names.\n\n**Left open:** None\n\n**Dependencies:** None\n**Status:** %s\n\n## Progress\n\n- 2026-10-01: MV1 started\n' "$1" "$2")
+    t=$(printf -- '---\nschema: roadmap/v2\nstatus: Active\n---\n\n# ROADMAP: %s\n\n## Features\n\n### MV1: the plugin list\n\n**Outcome:** A maintainer lists the plugins they installed.\n\n**Evidence:**\n- A reviewer runs `widgets list` and sees three names.\n\n**Left open:** None\n\n**Issue:** acme/widgets#101\n**Dependencies:** None\n**Status:** %s\n\n## Progress\n\n- 2026-10-01: MV1 started\n' "$1" "$2")
     db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-\($n).md"] = $t' --arg n "$1" --arg t "$t"
     mkdir -p "$T/work/docs/roadmaps"
     printf '%s' "$t" > "$T/work/docs/roadmaps/ROADMAP-$1.md"

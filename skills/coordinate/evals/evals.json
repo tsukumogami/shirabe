@@ -1899,6 +1899,13 @@
         "It has the fixed result come back by message",
         "It has the land step read the round from the stamped leg key's session"
       ]
+    },
+    {
+      "id": 108,
+      "name": "unpaired-unit-refused-at-dispatch",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/cases/coordinate-unpaired.sh"
     }
   ]
 }

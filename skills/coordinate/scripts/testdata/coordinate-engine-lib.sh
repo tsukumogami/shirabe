@@ -128,7 +128,7 @@ db_init
 # ---- helpers the cases define -----------------------------------------------
 
 roadmap_text() { # roadmap_text <status>
-    printf -- '---\nstatus: %s\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Dependencies:** None\n**Status:** Planned\n\n### Feature 2: second\n\n**Dependencies:** Feature 1\n**Status:** Planned\n' "$1"
+    printf -- '---\nstatus: %s\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Issue:** acme/widgets#101\n**Dependencies:** None\n**Status:** Planned\n\n### Feature 2: second\n\n**Issue:** acme/widgets#102\n**Dependencies:** Feature 1\n**Status:** Planned\n' "$1"
 }
 
 seed_roadmap() { # seed_roadmap <name> [status]; ROADMAP_TEXT, when set, is the roadmap instead
@@ -364,7 +364,7 @@ dispatch_as_agent() { # dispatch_as_agent <brief-json>: dispatch-worker.sh at di
 
 three_features() { # three_features <name>: three independent features
     db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-\($n).md"] = $t' --arg n "$1" \
-        --arg t "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 2: second\n\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 3: third\n\n**Dependencies:** None\n**Status:** Not started\n')"
+        --arg t "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Issue:** acme/widgets#103\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 2: second\n\n**Issue:** acme/widgets#104\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 3: third\n\n**Issue:** acme/widgets#105\n**Dependencies:** None\n**Status:** Not started\n')"
 }
 
 pickf() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }

@@ -445,6 +445,24 @@ ROUT=$(KOTO_BIN="$T/bin/koto" bash "$V" --merge-order plugin-sandbox,plugin-mani
 bash "$V" --session 'bad name' "$F" > /dev/null 2>&1; RC=$?
 [ "$RC" = 64 ] && ok "a malformed session name is a usage error" || bad "a malformed session name" "exit $RC"
 
+# A unit's recorded issue shows beside it, in a queued row and in the row of
+# the holding that covers it; a queued roadmap unit pick lists as unpaired
+# (no issue recorded) reads so, and is paired before it is offered.
+jq '(.units[] | select(.unit == "Feature 4")).issue = "acme/widgets#40"
+    | (.units[] | select(.unit == "Feature 3")).issue = "acme/widgets#30"
+    | (.units[] | select(.unit == "Feature 2")).issue = null
+    | .unpaired = ["Feature 2"]' "$F" > "$T/issues.json"
+IOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/issues.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && ok "facts carrying issues render" || bad "facts carrying issues render" "exit $RC: $(cat "$T/err")"
+grep -qF '| Waiting to be assigned | Feature 3: Plugin registry (acme/widgets#30) | N/A | N/A | ready to assign |' <<<"$IOUT" \
+    && ok "a queued unit names its issue beside it" || bad "a queued unit names its issue beside it" "$IOUT"
+grep -qF '| Ready to merge | Feature 4: Plugin sandbox (acme/widgets#40) | `plugin-sandbox` |' <<<"$IOUT" \
+    && ok "a holding's row names the issue of the unit it covers" || bad "a holding's row names its unit's issue" "$IOUT"
+grep -qF '| Waiting to be assigned | Feature 2: Plugin loader | N/A | N/A | unpaired: no issue recorded | pair it with roadmap-issues.sh ensure |' <<<"$IOUT" \
+    && ok "an unpaired unit is marked as such" || bad "an unpaired unit is marked as such" "$IOUT"
+grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest` |' <<<"$IOUT" \
+    && ok "a unit with no issue key reads as before" || bad "a unit with no issue key reads as before" "$IOUT"
+
 echo
 echo "progress-view: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

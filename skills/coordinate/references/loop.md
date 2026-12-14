@@ -112,6 +112,27 @@ milestone's status and dependencies). For a discipline,
 list the open issues and failing checks in its
 area. The pick that follows works from both.
 
+Reading a roadmap's scope includes pairing it with its issues, on every start
+and every reconcile. For each Active roadmap in scope, run, from a checkout of
+the roadmap's repository on its default branch:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh" ensure <roadmap-path>
+```
+
+Without `--no-pr` it creates the issues the roadmap doesn't record yet,
+commits their pointers on a branch of its own (`roadmap-issues/<slug>`) and
+opens one pull request, which it prints as `pr <url>`; while that pull request
+is open a rerun prints `pending <url>` and creates nothing. A roadmap that
+already records every pointer prints only `unchanged` lines. Report the
+`pr <url>` or `pending <url>` line up. A pointer counts once it reads on the
+default branch, so a unit whose milestone is still unpaired there stays
+unpaired: the dispatch refuses it until the pointer pull request lands, and
+you don't dispatch it before then. A `refused <TAG> <reason> -- <edit>` line
+(exit 2) is the roadmap author's to fix: report it with the edit it names; the
+other milestones' pointers still go into the pull request. A `failed` line
+(exit 4) names the command that redoes the run; run it at the next reconcile.
+
 A run resumed under a new Claude session, or imported on another host, keeps
 publishing to the /workflows location of the session that opened it: koto
 stores that location once, on the session's first commit (koto#361), and the
