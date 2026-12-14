@@ -4268,6 +4268,15 @@ each run's latest attempt counts; a skipped job that isn't required is listed,
 not failed. Unverified goes to the failure branch; a board still running goes
 back to waiting, and the worker's next message brings you here again.
 
+A red check you've ruled doesn't block the merge (a macOS timeout the reviewer
+called non-blocking, say) is accepted by settling a decision entry with it:
+`state-decision.sh --settle ... --accepts "<pr> <head> <check name>"`, once per
+check. When every red on the board is a job or required check a settled entry
+accepts at that pull request and head, and every red run is red only through
+such jobs, the head is verified, and `coord/board.json` names the entries and
+checks in `decision`. A new head, a red check no entry names, a dirty merge
+state or an entry that isn't settled still reads unverified.
+
 **What the GitHub token must read.** In every repository a unit touches: pull
 requests, issues, contents, Actions runs and their jobs, the base branch's
 protection and rules, and the commit statuses. Check runs are read where the

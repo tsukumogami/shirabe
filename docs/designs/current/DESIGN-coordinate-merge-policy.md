@@ -761,3 +761,28 @@ the table says, and `panel-evidence.sh` judges only the JSON round. The
 `pr-body/workflow-content` finding still reports a table in a body that
 doesn't opt in to workflow content. The binding of the table to Part 1 that
 shirabe#633 asked for has no table left to bind.
+
+## Amendment — 2026-12-13: a red check a settled decision accepts
+
+This amends the verified-head rule in the land check's first row ("Every job
+at the head concluded green"), which is left as written above. A board whose
+only red is a check the coordinator has ruled non-blocking used to read
+`unverified`, so the unit went down the failure branch and teardown needed
+the record edited by hand (shirabe#2413).
+
+A settled decision entry can now name the red checks it accepts, one
+`Accepts` line each: `#<pr> <head> <check name>`, written by
+`state-decision.sh --settle --accepts`. `board-record.sh` reads an
+`unverified` board as `verified` at its head when every reason is a red job
+or required check some settled entry accepts at that pull request and head,
+or a run red only through such jobs. `coord/board.json` keeps the board's
+reasons and names the entries and checks in `decision`. Nothing else moves:
+the verdict word, its exit code, the template's arms, `verified_confirm` and
+the land check's head re-read are unchanged, and a malformed review round
+still reads `unevidenced` after the acceptance.
+
+The acceptance binds to one head, so a push needs a new settle. A red check
+no entry names, a dirty merge state, an empty board, a job with no step that
+succeeded, a required check missing, an entry not settled, or a decisions
+list that can't be read all leave the board `unverified`. Matching is by the
+check's name exactly; two jobs that share a name are accepted together.
