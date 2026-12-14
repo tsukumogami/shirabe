@@ -13,7 +13,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNDER="$SCRIPT_DIR/result-fields.sh"
-WORKDIR=$(mktemp -d)
+WORKDIR=$(mktemp -d) || { echo "mktemp failed" >&2; exit 1; }
 trap 'rm -rf "$WORKDIR"' EXIT
 
 PASS_COUNT=0

@@ -107,7 +107,7 @@ case "$ROUTE" in
     done)
         [ "$OUTCOME" = pr_ready ] ||
             finding outcome-route "outcome is [$OUTCOME]; a run that opened its pull request reports pr_ready"
-        printf '%s' "$PR" | grep -Eq '^https://[^[:space:]/]+/[^[:space:]/]+/[^[:space:]/]+/pull/[1-9][0-9]*$' ||
+        grep -Eq '^https://[^[:space:]/]+/[^[:space:]/]+/[^[:space:]/]+/pull/[1-9][0-9]*$' <<<"$PR" ||
             finding pr-missing "no pull request URL in pr_url; a run that opened a pull request reports it"
         ;;
     already_complete)
