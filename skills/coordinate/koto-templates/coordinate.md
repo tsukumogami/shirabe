@@ -3122,9 +3122,6 @@ and drive every worker to landed work.
   any other once no holding covers it. Its brief quotes the `rework` text
   under a fixed heading, as a report to check against the Evidence, and a
   confirmed dispatch removes the row.
-- **Never an unpaired unit.** A roadmap unit named in `unpaired` records no
-  issue: it gets no worker until `roadmap-issues.sh ensure` pairs it and the
-  pointer reads on the default branch, and `dispatch-worker.sh` refuses it.
 - **Never a paused unit.** A unit or holding whose `paused` is set is held by
   that pause in the record: don't dispatch it, scope it ahead or send it its
   execution. While `paused_all` is set, the whole coordinator is paused:

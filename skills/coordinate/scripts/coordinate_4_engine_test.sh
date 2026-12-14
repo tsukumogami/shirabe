@@ -215,7 +215,7 @@ echo "== 23. on a milestone roadmap, a pull request judged advances none still l
 # holding is on its milestone MV1. The land check reads MV1's Evidence into
 # coord/land.json; this pull request, a second one for MV1 (the first one's
 # goal-fit entry is milestone-verdicts_test.sh's), moves no clause, and fits.
-ROADMAP_TEXT=$(printf -- '---\nschema: roadmap/v2\nstatus: Active\n---\n\n# ROADMAP: mvland\n\n## Features\n\n### MV1: the plugin list\n\n**Outcome:** A maintainer lists the plugins they installed.\n\n**Evidence:**\n- A reviewer runs `widgets list` and sees the three sample plugins.\n- The same reviewer removes one manifest and sees it named as skipped.\n\n**Left open:** None\n\n**Dependencies:** None\n**Status:** In progress\n')
+ROADMAP_TEXT=$(printf -- '---\nschema: roadmap/v2\nstatus: Active\n---\n\n# ROADMAP: mvland\n\n## Features\n\n### MV1: the plugin list\n\n**Outcome:** A maintainer lists the plugins they installed.\n\n**Evidence:**\n- A reviewer runs `widgets list` and sees the three sample plugins.\n- The same reviewer removes one manifest and sees it named as skipped.\n\n**Left open:** None\n\n**Issue:** acme/widgets#101\n**Dependencies:** None\n**Status:** In progress\n')
 LAND_UNIT=MV1
 if land_run mvland; then
     record_verified
