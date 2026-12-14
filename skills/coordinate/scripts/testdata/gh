@@ -243,6 +243,49 @@ case "$W1 $W2" in
             case "$out" in *'"errors"'*) echo "gh: Could not resolve to an issue or pull request" >&2; exit 1 ;; esac
             exit 0 ;;
         esac
+        case "$q" in *"query pickClaims("*)
+            # pick-facts.sh's one claim read of the roadmap units' issues:
+            # field u<k> is issue n<k> of o<k>/r<k>, `parent` the roadmap's
+            # own issue (po/pr/pn) when asked, and `viewer` the DB's login.
+            # An issue carries its claim facts in the DB: assignees
+            # [login], closing [{number, url, state, merged, author,
+            # association, updatedAt}] (author null is a deleted account),
+            # referencing [{state, updatedAt}], updatedAt, and truncated
+            # ("assignees" or "closing"). One the DB lacks answers a null
+            # issue with an error and exit 1, as GitHub and gh do.
+            reqs= k=0
+            while [ -n "$(field "o$k")" ]; do
+                reqs="$reqs$k $(field "o$k")/$(field "r$k") $(field "n$k")"$'\n'
+                k=$((k + 1))
+            done
+            par=
+            [ -z "$(field po)" ] || par="$(field po)/$(field pr) $(field pn)"
+            out=$(jq -c --arg q "$reqs" --arg p "$par" --arg login "$LOGIN" '. as $db
+                | def conn($n; $t): {pageInfo: {hasNextPage: $t}, nodes: $n};
+                  def find($r; $n): [$db.issues[]? | select((.repo | ascii_downcase) == ($r | ascii_downcase) and (.number | tostring) == $n)][0];
+                  def claim($r): {nameWithOwner: $r, issue: (if . == null then null else
+                    {state: (.state | ascii_upcase), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
+                     assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees"),
+                     closedByPullRequestsReferences: conn((.closing // []) | map({number: (.number // 1),
+                         url: (.url // "https://github.com/\($r)/pull/\(.number // 1)"), state: (.state // "OPEN"),
+                         merged: (.merged // false), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
+                         authorAssociation: (.association // "COLLABORATOR"),
+                         author: (if has("author") and .author == null then null else {login: (.author // "alice")} end)});
+                         .truncated == "closing"),
+                     timelineItems: {nodes: ((.referencing // []) | map({source: {state: (.state // "OPEN"), updatedAt}}))}} end)};
+                ($q | split("\n") | map(select(. != "") | split(" "))) as $rs
+                | (reduce $rs[] as $x ({viewer: {login: $login}};
+                      .["u\($x[0])"] = (find($x[1]; $x[2]) | claim($x[1]))))
+                | (if $p == "" then . else ($p | split(" ")) as $pp
+                   | .parent = (find($pp[0]; $pp[1]) | if . == null then {issue: null} else
+                       {issue: {state: (.state | ascii_upcase),
+                                assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees")}} end) end) as $d
+                | {data: $d} + (if any($d | to_entries[] | select(.key != "viewer") | .value; .issue == null)
+                                then {errors: [{type: "NOT_FOUND", message: "Could not resolve to an Issue"}]} else {} end)' "$GH_DB")
+            emit "$out"
+            case "$out" in *'"errors"'*) echo "gh: Could not resolve to an Issue" >&2; exit 1 ;; esac
+            exit 0 ;;
+        esac
         kind=issue
         case "$q" in *"pullRequest("*) kind=pullRequest ;; esac
         r="$(field owner)/$(field name)"

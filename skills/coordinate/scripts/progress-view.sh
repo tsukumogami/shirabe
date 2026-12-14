@@ -133,6 +133,17 @@
 # table keeps its columns and kinds (docs/designs/current/DESIGN-coordinate-paused-state.md,
 # Decision 5).
 #
+# The claims come from the units' `claim` fields (scripts/lib/claim-state.sh,
+# through pick-facts.sh). When a unit no holding covers reads `held` or
+# `contested`, one line goes above the table, after `Paused:`, `Held
+# elsewhere:` and a clause per unit in the facts' order: `#n by @holder (Nd)`,
+# `#n by @holder, silent (Nd)` once it is silent, `#n contested by @a and @b`
+# (the session's login first when it is one of the assignees), and `#n by
+# @holder with the roadmap, no pull request` for one held through its
+# roadmap's issue. N is whole days since its last activity; an issue outside
+# the host is named owner/repo#n. Such a unit is not queued. A queued unit
+# whose claim is unreadable reads `claim unreadable` in its Status cell.
+#
 # Exit codes: 0 the table was printed; 65 refused (nothing is printed; stderr
 # says why); 64 usage.
 set -uo pipefail
@@ -339,6 +350,20 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     def pause_clause: "\(.standing) on \(.on), since \(.set | stamp), \(.until | until_words) (\(.owner)"
         + (if (.relayed_by // "") == "" then "" else ", relayed by \(.relayed_by)" end) + ")"
         + (if .state == "met" then ", met, to end" elif .state == "unreadable" then ", its condition unreadable, held" else "" end);
+    # A unit held elsewhere, as the Held elsewhere line names it: its issue
+    # (`#n` in the host, else owner/repo#n), who holds it, and how long it has
+    # been idle in whole days.
+    def ats: map("@\(.)") | if length <= 1 then (.[0] // "@ghost") else (.[0:-1] | join(", ")) + " and " + .[-1] end;
+    def held_clause($login; $host):
+        ((.issue // "") | if startswith($host + "#") and $host != "" then .[($host | length):] else . end) as $ref
+        | ((.holders // []) as $hs
+           | if .claim == "contested" and (.claim_via == "assignee" or .claim_via == "roadmap") and $login != ""
+             then [$login] + $hs else $hs end | ats) as $who
+        | ((.age_hours // 0) / 24 | floor) as $days
+        | if .claim == "contested" then "\($ref) contested by \($who)"
+          elif .claim_via == "roadmap" then "\($ref) by \($who) with the roadmap, no pull request"
+          elif .silent == true then "\($ref) by \($who), silent (\($days)d)"
+          else "\($ref) by \($who) (\($days)d)" end;
 
     if (type != "object") or ((.holdings | type) != "array") or ((.units | type) != "array")
     then error("input: not the pick facts") else . end
@@ -355,12 +380,17 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
        elif any($bk[]; . as $k | ([$ready[].worker] | index($k)) != null) then error("--blocked names a ready session")
        else . end)
     | [.units[] | select(.holding == null and .verdict_owed == true)] as $owed
-    | [.units[] | select(.holding == null and (.done | not) and .verdict_owed != true)] as $free
+    | [.units[] | select(.holding == null and (.done | not) and .verdict_owed != true
+                         and ((.claim // null) | IN("held", "contested") | not))] as $free
+    | [.units[] | select(.holding == null and (.done | not) and ((.claim // null) | IN("held", "contested")))] as $held
     | ([$free[] | select(.blocked | not)] + [$free[] | select(.blocked)]) as $queue
     | (.pauses // []) as $pz
+    | (.login // "") as $login
+    | (.host // "") as $host
     | (if $dated != "" then $dated else empty end),
       (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")) else empty end),
-      (if $dated != "" or ($pz | length) > 0 then "" else empty end),
+      (if ($held | length) > 0 then "Held elsewhere: " + ([$held[] | held_clause($login; $host)] | join("; ")) else empty end),
+      (if $dated != "" or ($pz | length) > 0 or ($held | length) > 0 then "" else empty end),
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]
@@ -423,10 +453,12 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
       ($queue | to_entries[] | .key as $i | .value
         | row("Waiting to be assigned"; unitname; "N/A"; "N/A";
               (if .blocked then "waits on \(.blocked_by | map("feature \(.)") | join(", "))"
+               elif (.claim // null) == "unreadable" then "claim unreadable"
                elif (.awaiting // null) != null then "waits on decision \(.awaiting)"
                elif (.follow_up // null) != null then "scoping landed in \(.follow_up.after)"
                else "ready to assign" end);
               ($next[.unit] // (if (.paused // null) != null then "held by pause \(.paused)"
+                                elif (.claim // null) == "unreadable" then "its claim is read again at the next pass"
                                 elif (.awaiting // null) != null then "parked until the decision is settled"
                                 elif (.follow_up // null) != null then "its execution: \(.follow_up.next)"
                                 else "assigned as the cap frees, \($i + 1) of \($queue | length) in line" end))))

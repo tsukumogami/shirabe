@@ -53,6 +53,18 @@
 # A roadmap unit's issue is its recorded `**Issue:**` pointer, read from the
 # roadmap roadmap-issues_test.sh holds `ensure --no-pr` to, in the facts and
 # the slice, and null on a roadmap that records none.
+# A roadmap unit's claim (scripts/lib/claim-state.sh): every unit's issue and
+# the roadmap's own issue in one GraphQL read; held through an assignee, a
+# collaborator's pull request or the roadmap issue, contested by the login
+# and another account or by another author's (or a deleted account's) pull
+# request, own through a roadmap issue the login holds, free with the login's
+# own pull request or no claim; silent at 168 hours and not at 167, never
+# through the roadmap or when contested; a failed read, a missing or
+# truncated issue, an unreadable roadmap issue or login leaving the affected
+# units unreadable with a reason while the facts print; no claim on a
+# discipline unit or a unit with no issue; held, contested and unreadable
+# units never offered by the slice and listed in its held list; nothing
+# written.
 #
 # Usage: bash skills/coordinate/scripts/pick-facts_test.sh
 set -uo pipefail
@@ -500,6 +512,8 @@ eq "the session's CAP and PARKED_BOUND" "4 2" "$(facts | jq -r '"\(.cap) \(.park
 grep -q '^issue list --repo acme/widgets --state open --label ci-health --json number,title --limit 200$' "$GH_DB.calls" \
     && ok "issues are listed by label, never searched" || bad "issues are listed by label, never searched" "$(calls)"
 eq "no record pull request or issue is read" 0 "$(grep -cE '^(pr|issue) view' "$GH_DB.calls")"
+eq "a discipline unit has no claim fields and no claim read runs" "true 0" \
+    "$(facts | jq -r '[all(.units[]; has("claim") | not)] | .[0]') $(grep -c 'query pickClaims(' "$GH_DB.calls")"
 OUT=$(RS_SESSION="$S" bash "$PF" --scope discipline --name ci-health --repo "$REPO" --today 2026-09-30 --no-seal 2>"$T/err")
 eq "after the end date it is rotation-over" rotation-over "$OUT"
 tok_shape "rotation-over is in koto's capture alphabet" "$OUT"
@@ -653,7 +667,7 @@ eq "  ... the counts, bounds, pauses and decisions are the facts'" "$(facts | jq
 # A key added to the facts fails here until pick-slice.jq says whether the
 # decider sees it.
 eq "  ... the slice has every key of the facts, and done" \
-    "active,cap,decisions,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units|active,cap,decisions,done,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units" \
+    "active,cap,decisions,go_aheads,holdings,host,login,name,parked,parked_bound,paused_all,pauses,scope,units|active,cap,decisions,done,go_aheads,holdings,host,name,parked,parked_bound,paused_all,pauses,scope,units" \
     "$(facts | jq -r 'keys | join(",")')|$(slice | jq -r 'keys | join(",")')"
 eq "  ... the slice is pick-slice.jq's of the facts this visit wrote" "$(facts | jq -c -L "$HERE" 'include "pick-slice"; pick_slice')" "$(slice)"
 
@@ -739,6 +753,9 @@ echo "== a unit's issue, as roadmap-issues.sh ensure records it =="
 ENSURED="$HERE/../../roadmap/scripts/testdata/roadmap-issues/ROADMAP-one.ensured.md"
 seed "$(record_json roadmap plugin-system)"
 db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --rawfile t "$ENSURED"
+# Its issue, and the roadmap's (#1), are open and unassigned: M1 reads free.
+db '.issues += [{repo: "acme/widgets", number: 1, title: "r", body: "", state: "open"},
+                {repo: "acme/widgets", number: 2, title: "m", body: "", state: "open"}]'
 session "$(roadmap_vars plugin-system)" roadmap-plugin-system
 OUT=$(bash "$PF" --session "$S" 2>"$T/err"); eq "the facts are read" "0 pick" "$? ${OUT% sealed:*}"
 eq "  ... and unit M1 reports its issue" '{"unit":"M1","issue":"acme/widgets#2"}' "$(facts | jq -c '.units[] | select(.unit == "M1") | {unit, issue}')"
@@ -747,6 +764,149 @@ db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 
 session "$(roadmap_vars plugin-system)" roadmap-plugin-system
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a roadmap with no pointer gives every unit a null issue" "true" "$(facts | jq -c 'all(.units[]; has("issue") and .issue == null)')"
+
+echo "== a unit's claim, read through claim-state.sh =="
+# Three milestones with recorded issues (#11 to #13) under a roadmap whose own
+# issue is #100. The DB's login, coord, is the session's. Every claim comes
+# from one GraphQL read, and nothing is written.
+claim_rm() { # claim_rm [<roadmap issue>]: frontmatter issue: when given
+    printf -- '---\nschema: roadmap/v4\nstatus: Active\n'
+    [ -z "${1:-}" ] || printf 'issue: %s\n' "$1"
+    printf -- '---\n\n# ROADMAP\n\n## Milestones\n\n'
+    local i
+    for i in 1 2 3; do
+        printf '### M%d: Piece %d\n**Dependencies:** None\n**Status:** Not started\n**Issue:** acme/widgets#1%d\n\n' "$i" "$i" "$i"
+    done
+    printf '## Sequencing Rationale\n\nNone.\n'
+}
+CLAIM_NOW=$(jq -n '"2026-09-30T00:00:00Z" | fromdateiso8601')
+# cissue <n> <extra-json>: an open issue in acme/widgets with its claim facts
+cissue() { db '.issues += [{repo: "acme/widgets", number: $n, title: "i", body: "", state: "open"} + $x]' --argjson n "$1" --argjson x "${2:-{\}}"; }
+# claims [<roadmap issue>]: run pick-facts on claim_rm with the issues seeded
+claims() {
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(claim_rm "${1:-}")"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    reset_calls
+    OUT=$(UNIT_CLAIM_NOW=$CLAIM_NOW bash "$PF" --session "$S" 2>"$T/err"); RC=$?
+}
+cf() { facts | jq -c --arg u "$1" ".units[] | select(.unit == \$u) | ${2:-{claim, holders, claim_via, pr_open\}}"; }
+no_writes() { grep -qE '^(issue (edit|comment|close|reopen)|pr (edit|comment|close)|label )|--method (POST|PATCH|PUT|DELETE)|-X (POST|PATCH|PUT|DELETE)' "$GH_DB.calls" \
+    && bad "$1" "$(calls)" || ok "$1"; }
+seed "$(record_json roadmap plugin-system)"
+cissue 100 '{"assignees": ["carol"]}'
+cissue 11 '{"assignees": ["bob"]}'
+cissue 12 '{"assignees": ["coord", "bob"]}'
+cissue 13
+claims acme/widgets#100
+eq "claims are read: pick" "0 pick" "$RC ${OUT% sealed:*}"
+eq "  ... in one GraphQL call for three milestones and the roadmap issue" 1 "$(grep -c '^api graphql' "$GH_DB.calls")"
+grep -q 'query pickClaims(.*parent: repository' "$GH_DB.calls" && ok "  ... the roadmap's issue read in the same call" || bad "  ... the roadmap's issue read in the same call" "$(calls)"
+eq "  ... the facts carry the session's login" coord "$(facts | jq -r .login)"
+eq "a milestone assigned to another account is held by it" '{"claim":"held","holders":["bob"],"claim_via":"assignee","pr_open":false}' "$(cf M1)"
+eq "one assigned to the login and another account is contested" '{"claim":"contested","holders":["bob"],"claim_via":"assignee","pr_open":false}' "$(cf M2)"
+eq "an unassigned one under a roadmap issue held elsewhere is held through the roadmap" '{"claim":"held","holders":["carol"],"claim_via":"roadmap","pr_open":false}' "$(cf M3)"
+eq "every claim field is there" "age_hours,claim,claim_via,holders,last_activity,pr_open,silent" \
+    "$(cf M1 '[keys[] | select(IN("claim","holders","claim_via","pr_open","last_activity","age_hours","silent"))] | join(",")' | tr -d '"')"
+eq "  ... last_activity and age_hours from the issue's facts" '{"last_activity":"2026-09-20T00:00:00Z","age_hours":240}' "$(cf M1 '{last_activity, age_hours}')"
+no_writes "  ... and nothing is written"
+eq "the slice offers none of them" "" "$(slice | jq -r '[.units[].unit] | join(",")')"
+eq "  ... and lists each in held, with issue, holders, age, silent, claim_via and pr_open" \
+    '[{"unit":"M1","issue":"acme/widgets#11","claim":"held","holders":["bob"],"age_hours":240,"silent":true,"claim_via":"assignee","pr_open":false},{"unit":"M2","issue":"acme/widgets#12","claim":"contested","holders":["bob"],"age_hours":240,"silent":false,"claim_via":"assignee","pr_open":false},{"unit":"M3","issue":"acme/widgets#13","claim":"held","holders":["carol"],"age_hours":240,"silent":false,"claim_via":"roadmap","pr_open":false}]' \
+    "$(slice | jq -c .held)"
+eq "  ... and the slice of that slice is itself" "$(slice)" "$(slice | jq -c -L "$HERE" 'include "pick-slice"; pick_slice')"
+PVO=$(bash "$HERE/progress-view.sh" "$KOTO_STORE/context/$S/coord/pick.json" 2>/dev/null | head -1)
+eq "  ... and the progress table names them held elsewhere" "Held elsewhere: #11 by @bob, silent (10d); #12 contested by @coord and @bob; #13 by @carol with the roadmap, no pull request" "$PVO"
+
+# A roadmap issue the login holds makes an unclaimed milestone its own, and
+# choosable; a milestone's own claim still wins over it.
+seed "$(record_json roadmap plugin-system)"
+cissue 100 '{"assignees": ["coord"]}'
+cissue 11 '{"assignees": ["bob"]}'
+cissue 12
+cissue 13 '{"state": "closed"}'
+claims acme/widgets#100
+eq "under a roadmap issue the login holds, an unclaimed milestone reads own" '{"claim":"own","holders":[],"claim_via":"roadmap","pr_open":false}' "$(cf M2)"
+eq "  ... a milestone assigned elsewhere stays held" '{"claim":"held","holders":["bob"],"claim_via":"assignee","pr_open":false}' "$(cf M1)"
+eq "  ... a closed one reads done" '{"claim":"done","holders":[],"claim_via":"closed","pr_open":false}' "$(cf M3)"
+eq "  ... and the own one stays choosable, with its claim" '{"unit":"M2","claim":"own","claim_via":"roadmap"}' "$(slice | jq -c '.units[] | select(.unit == "M2") | {unit, claim, claim_via}')"
+eq "  ... the done-by-claim one is choosable as before, and only M1 is held" "M2,M3|M1" "$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[].unit] | join(","))')"
+# With no roadmap issue, an unclaimed milestone is free.
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13
+claims
+eq "with no roadmap issue an unclaimed milestone is free, and no parent is read" "free,free,free 0" \
+    "$(facts | jq -r '[.units[].claim] | join(",")') $(grep -c 'parent: repository' "$GH_DB.calls")"
+eq "  ... the slice keeps every unit and has no held key" "M1,M2,M3 false" "$(slice | jq -r '([.units[].unit] | join(",")) + " \(has("held"))"')"
+
+# Open closing pull requests on an unassigned milestone.
+pr_of() { jq -nc --arg a "$1" --arg s "$2" '{closing: [{number: 50, author: (if $a == "null" then null else $a end), association: $s, updatedAt: "2026-09-29T00:00:00Z"}]}'; }
+seed "$(record_json roadmap plugin-system)"
+cissue 100 '{"assignees": ["carol"]}'
+cissue 11 "$(pr_of dave MEMBER)"; cissue 12 "$(pr_of eve CONTRIBUTOR)"; cissue 13 "$(pr_of null NONE)"
+claims acme/widgets#100
+eq "a collaborator's open closing pull request holds the milestone for its author" '{"claim":"held","holders":["dave"],"claim_via":"pr","pr_open":true}' "$(cf M1)"
+eq "  ... its last activity is the pull request's" '{"last_activity":"2026-09-29T00:00:00Z","age_hours":24}' "$(cf M1 '{last_activity, age_hours}')"
+eq "another author's contests it" '{"claim":"contested","holders":["eve"],"claim_via":"pr","pr_open":true}' "$(cf M2)"
+eq "a deleted account's contests it, as ghost" '{"claim":"contested","holders":["ghost"],"claim_via":"pr","pr_open":true}' "$(cf M3)"
+eq "  ... and the slice holds all three, pr_open true" "M1:true,M2:true,M3:true" "$(slice | jq -r '[.held[] | "\(.unit):\(.pr_open)"] | join(",")')"
+seed "$(record_json roadmap plugin-system)"
+cissue 100 '{"assignees": ["carol"]}'
+cissue 11 "$(pr_of coord MEMBER)"; cissue 12 "$(pr_of OWNER-x OWNER)"; cissue 13 "$(pr_of frank COLLABORATOR)"
+claims acme/widgets#100
+eq "the login's own open pull request reads free, the roadmap issue not consulted" '{"claim":"free","holders":[],"claim_via":"pr","pr_open":true}' "$(cf M1)"
+eq "an owner's and a collaborator's hold it" "held:OWNER-x held:frank" "$(facts | jq -r '[.units[1:][] | "\(.claim):\(.holders | join(","))"] | join(" ")')"
+
+# Silence: held through an assignee or a pull request at 168 hours or more.
+seed "$(record_json roadmap plugin-system)"
+cissue 100 '{"assignees": ["carol"]}'
+cissue 11 '{"assignees": ["bob"], "updatedAt": "2026-09-23T00:00:00Z"}'
+cissue 12 '{"assignees": ["bob"], "updatedAt": "2026-09-23T01:00:00Z"}'
+cissue 13 '{"updatedAt": "2026-08-31T00:00:00Z"}'
+claims acme/widgets#100
+eq "held through an assignee at 168 hours is silent, at 167 not" "168:true 167:false" "$(facts | jq -r '[.units[0:2][] | "\(.age_hours):\(.silent)"] | join(" ")')"
+eq "held through the roadmap at 720 hours is never silent" "roadmap 720 false" "$(cf M3 '"\(.claim_via) \(.age_hours) \(.silent)"' | tr -d '"')"
+seed "$(record_json roadmap plugin-system)"
+cissue 11 "$(pr_of dave MEMBER | jq -c '.updatedAt = "2026-09-01T00:00:00Z" | .closing[0].updatedAt = "2026-09-23T00:00:00Z"')"
+cissue 12 "$(pr_of dave MEMBER | jq -c '.updatedAt = "2026-09-01T00:00:00Z" | .closing[0].updatedAt = "2026-09-23T01:00:00Z"')"
+cissue 13 '{"assignees": ["coord", "bob"], "updatedAt": "2026-08-01T00:00:00Z"}'
+claims
+eq "held through a pull request at 168 hours is silent, at 167 not" "168:true 167:false" "$(facts | jq -r '[.units[0:2][] | "\(.age_hours):\(.silent)"] | join(" ")')"
+eq "a contested unit is never silent" "contested false" "$(cf M3 '"\(.claim) \(.silent)"' | tr -d '"')"
+
+# A read that fails leaves its units unreadable, never free; the facts print.
+seed "$(record_json roadmap plugin-system)"
+cissue 100; cissue 11; cissue 12; cissue 13
+db '.fail = [{match: "query pickClaims(", rc: 1, stderr: "gh: API rate limit exceeded"}]'
+claims acme/widgets#100
+eq "a failed claim read still prints the facts: pick" "0 pick" "$RC ${OUT% sealed:*}"
+eq "  ... every unit with an issue reads unreadable, with the reason" "unreadable,unreadable,unreadable the claim read failed: gh: API rate limit exceeded" \
+    "$(facts | jq -r '([.units[].claim] | join(",")) + " " + (.units[0].claim_reason | rtrimstr(" "))')"
+eq "  ... and the slice offers none, listing each in held with its reason" "|M1,M2,M3|true" \
+    "$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[].unit] | join(",")) + "|" + (all(.held[]; .claim_reason | startswith("the claim read failed")) | tostring)')"
+no_writes "  ... and nothing is written"
+seed "$(record_json roadmap plugin-system)"
+cissue 100; cissue 11 '{"assignees": ["bob"]}'; cissue 12 '{"truncated": "closing"}'
+claims acme/widgets#100
+eq "an issue GitHub doesn't return is unreadable; the others still classify" '{"claim":"held"}|{"claim":"unreadable","claim_reason":"acme/widgets#12 has more assignees or pull requests than one read returns"}|{"claim":"unreadable","claim_reason":"GitHub returned no issue for acme/widgets#13"}' \
+    "$(facts | jq -c '.units[] | {claim} + (if .claim == "unreadable" then {claim_reason} else {} end)' | paste -sd'|' -)"
+seed "$(record_json roadmap plugin-system)"
+cissue 11 '{"assignees": ["bob"]}'; cissue 12; cissue 13
+claims acme/widgets#999
+eq "a roadmap issue that can't be read leaves only the milestones it would decide unreadable" "held unreadable unreadable" "$(facts | jq -r '[.units[].claim] | join(" ")')"
+eq "  ... with that reason" "GitHub returned no issue for the roadmap issue acme/widgets#999" "$(cf M2 .claim_reason | tr -d '"')"
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13
+db '.login = "not a login"'
+claims
+eq "a login that doesn't match the login pattern leaves every unit unreadable" "unreadable unreadable unreadable|" "$(facts | jq -r '([.units[].claim] | join(" ")) + "|" + .login')"
+# A roadmap unit with no recorded issue gets no claim fields and no read.
+seed "$(record_json roadmap plugin-system)"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+reset_calls
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a roadmap unit with no issue has no claim fields, and no claim read runs" "true 0 " \
+    "$(facts | jq -r 'all(.units[]; has("claim") | not)') $(grep -c '^api graphql' "$GH_DB.calls") $(facts | jq -r .login)"
 
 echo "== pick: the koto calls don't grow with the entries (shirabe#1315) =="
 # The facts get the sections pick reads, each directly, and never list
