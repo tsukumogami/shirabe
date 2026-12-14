@@ -58,7 +58,10 @@ set -uo pipefail
 PROG=take-check
 HERE=$(cd "$(dirname "$0")" && pwd)
 UC=${UNIT_CLAIM_BIN:-"$HERE/../../../scripts/unit-claim.sh"}
-SESSION= SCOPE= STATE=
+# NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
+# and lib_emit read them under set -u: they must be set before it is sourced.
+SESSION= SCOPE= NAME= REPO= STATE=
+NO_SEAL=0
 MODE=${1-}
 [ $# -gt 0 ] && shift
 
