@@ -518,9 +518,38 @@ detection: the tokens file `work-on-open.sh` reads is the original `$ARGUMENTS`,
 - If `$ARGUMENTS` begins with `-- plan-backed` — **plan-backed child mode** (highest priority; the plan-level coordinator /execute is spawning this as a per-issue child workflow)
 - If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan router mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
 - If the argument is an issue reference (`#N` or a GitHub issue URL) — **issue-backed mode**
-- If the argument is a free-form task description — **free-form mode**
+- If the argument is a free-form task description — **free-form mode**, which creates
+  an issue for the task first and then runs issue-backed on it (see **Free-Form
+  Creates Its Issue**)
 
 Plan-backed child mode is checked first. Plan router mode is checked before issue-backed mode.
+
+### Free-Form Creates Its Issue
+
+A free-form run always works against an issue. Before anything opens a session,
+create one for the task in the repository you are working in, then carry on exactly
+as an issue-backed run on that issue does.
+
+1. Read the repository: `gh repo view --json nameWithOwner --jq .nameWithOwner`.
+2. Write the task text, as given, to a body file from `mktemp`. The title is the
+   task's first line.
+3. Create the issue:
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/plan/scripts/create-issue.sh \
+     --repo <owner/repo> --title "<first line>" --file <body-file>
+   ```
+   It prints the new issue's number. Remove the body file either way.
+4. Run issue-backed on `#<N>` from here on: `<WF>` is `issue_<N>`, the open is the
+   **Issue-backed mode** open under **Initialize** with the same tokens, and the
+   entry evidence is `{"mode": "issue_backed", "issue_number": "<N>"}`. Nothing else
+   differs from a run started with `/work-on #<N>`.
+
+When the repository can't be read or `create-issue.sh` exits non-zero, decline: print
+the reason (its error line) and the command that continues, then stop. Don't run
+`work-on-open.sh` and don't fall back to a free-form session. The continuing command
+is `/work-on #<N>` once an issue for the task exists, created by hand with
+`gh issue create --repo <owner/repo> --title "<first line>"` or by rerunning the step 3
+command when the failure was transient.
 
 ### Plan-Backed Child Mode
 
@@ -613,7 +642,9 @@ ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/work-on-open.sh --workflow <WF> \
   "$ARGS_DIR/tokens.json"
 ```
 
-**Free-form mode:**
+**Free-form mode:** a task description gets its issue first and opens issue-backed
+on it (see **Free-Form Creates Its Issue**). The free-form open below is how a
+session opened before that rule was opened; a new run doesn't use it:
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/work-on-open.sh --workflow <WF> \
   --var ARTIFACT_PREFIX=task_<slug> \

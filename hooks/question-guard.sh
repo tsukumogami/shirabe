@@ -17,7 +17,9 @@
 # binary's `hook question-guard` subcommand, which reads the turn's origin
 # from the session record the input names, the run mode from
 # CLAUDE_CODE_SESSION_ATTENDED (docs/spikes/SPIKE-question-guard-turn-origin.md)
-# and the dispatch mark from NIWA_DISPATCH_MODE. This script reads neither.
+# the dispatch mark from NIWA_DISPATCH_MODE, and the prompts niwa delivered
+# into the session from the state file NIWA_SESSION_STATE_DIR names. This
+# script reads none of them.
 #
 # What it does, in order:
 #   1. Reads stdin once. SHIRABE_PRE_ACTION_HOOK=off, exactly, gives no

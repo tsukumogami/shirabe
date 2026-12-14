@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::doc::{Config, Doc, FieldEntries, ValidationError};
-use crate::features::{non_milestone_headings, parse_features, RoadmapVersion};
+use crate::features::{is_prefix_label, non_milestone_headings, parse_features, RoadmapVersion};
 use crate::formats::{
     design_draft_required_fields, detect_format, plan_v2_required_fields,
     plan_v2_required_sections, FormatId, FormatSpec, Lifetime, PLAN_V2_SCHEMA,
@@ -1506,8 +1506,9 @@ fn validate_row_shape(doc: &Doc, table: &Table) -> Vec<ValidationError> {
 /// exists as an entity row in the same table (R7). The check is
 /// document-local (no graph model). FC06 is error-level.
 ///
-/// A roadmap-profile token may also name a feature by its `F<n>` index
-/// instead of repeating the row's key; see [`index_alias_resolves`] for the
+/// A roadmap-profile token may also name a feature by its `F<n>` index or
+/// its heading's prefix label instead of repeating the row's key; see
+/// [`index_alias_resolves`] for the
 /// rule and why the key lookup runs first.
 ///
 /// FC06 is a no-op when the format has no issues table or the table is
@@ -1542,6 +1543,18 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
         Profile::Plan => 0,
     };
 
+    // The prefix labels (`M2`, `AB10a`) the document's item headings carry.
+    // Empty outside the roadmap profile, for the same reason the row count
+    // is zero there.
+    let prefix_labels: HashSet<String> = match table.profile {
+        Profile::Roadmap => parse_features(doc)
+            .into_iter()
+            .map(|f| f.tag)
+            .filter(|tag| is_prefix_label(tag))
+            .collect(),
+        Profile::Plan => HashSet::new(),
+    };
+
     let mut errs = Vec::new();
     for row in &table.rows {
         if row.kind != RowKind::Entity {
@@ -1561,7 +1574,9 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
             // Key first, alias second. The alias is only ever reached by a
             // token that would otherwise be an error, so it can turn an
             // error into a pass but never the reverse.
-            if keys.contains(dep.as_str()) || index_alias_resolves(dep, alias_row_count) {
+            if keys.contains(dep.as_str())
+                || index_alias_resolves(dep, alias_row_count, &prefix_labels)
+            {
                 continue;
             }
             errs.push(ValidationError {
@@ -1578,18 +1593,27 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
     errs
 }
 
-/// Reports whether `dep` is an `F<n>` index alias naming one of the
-/// `entity_rows` entity rows of the table it appears in.
+/// Reports whether `dep` is an alias naming an item of the roadmap: an
+/// `F<n>` index alias naming one of the `entity_rows` entity rows of the table
+/// it appears in, or a prefix label (`M2`, `AB10a`) one of the document's
+/// item headings carries (`prefix_labels`).
+///
+/// A prefix label is how `shirabe roadmap populate` names a prefixed item in
+/// its rows, Dependencies cells and graph nodes, so a table it generated
+/// resolves the label as a key already. The heading lookup is for a table
+/// whose rows carry titles while its Dependencies cells carry labels. A label
+/// no heading carries (`M9` on a roadmap without an `M9` heading) resolves to
+/// nothing and stays an error.
 ///
 /// The roadmap profile numbers its features positionally -- `parse_features`
 /// assigns `F1`, `F2`, ... in document order, and both the Implementation
 /// Issues table and the Dependency Graph are rendered from that list in that
 /// order -- so the nth entity row is the feature the author means by `F<n>`.
-/// Resolving positionally keeps FC06 document-local: the answer comes from
-/// the parsed table alone, never the Features section.
+/// The index alias resolves positionally, from the parsed table alone.
 ///
-/// The match is exactly `^F[0-9]+$`, so `f1`, `F1a`, and `F1 (soft)` are
-/// ordinary tokens that resolve only as keys. Numbering is 1-based, which
+/// The index match is exactly `^F[0-9]+$`, so `f1`, `F1a`, and `F1 (soft)`
+/// are not index aliases (`F1a` resolves only as a key or a heading's
+/// label). Numbering is 1-based, which
 /// rules out `F0`, and an index past the last entity row resolves to
 /// nothing -- that is what keeps the check catching stale references.
 /// `entity_rows` is zero for the plan profile, where `F<n>` names nothing.
@@ -1597,7 +1621,10 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
 /// Callers must try the key set first. A feature can be labelled `F2`, and
 /// that label is its row's key; resolving the alias first would change what
 /// such a document means.
-fn index_alias_resolves(dep: &str, entity_rows: usize) -> bool {
+fn index_alias_resolves(dep: &str, entity_rows: usize, prefix_labels: &HashSet<String>) -> bool {
+    if prefix_labels.contains(dep) {
+        return true;
+    }
     let Some(digits) = dep.strip_prefix('F') else {
         return false;
     };
@@ -7088,6 +7115,51 @@ mod tests {
             errs.len(),
             0,
             "expected the F1 alias to resolve, got {:?}",
+            errs
+        );
+    }
+
+    /// A two-milestone roadmap whose headings carry prefix labels, with the
+    /// given rows under its Implementation Issues table.
+    fn prefix_label_roadmap(rows: &str) -> Doc {
+        doc_md(&format!(
+            "---\nschema: roadmap/v2\nstatus: Active\n---\n\n## Features\n\n### M1: Index\n\n**Dependencies:** None\n\n**Status:** Not started\n\n### M2: Search, index\n\n**Dependencies:** M1\n\n**Status:** Not started\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n{rows}"
+        ))
+    }
+
+    #[test]
+    fn check_fc06_roadmap_prefix_label_resolves_as_key_and_as_heading_label() {
+        // Rows keyed by label, as populate renders them.
+        let doc = prefix_label_roadmap(
+            "| M1 | None | None | Not started |\n| _Index._ | | | |\n| M2 | None | M1 | Not started |\n| _Search._ | | | |\n",
+        );
+        let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
+        assert!(errs.is_empty(), "label-keyed rows: {:?}", errs);
+
+        // Rows keyed by title: `M1` resolves against the heading's label.
+        let doc = prefix_label_roadmap(
+            "| Index | None | None | Not started |\n| _Index._ | | | |\n| Search | None | M1 | Not started |\n| _Search._ | | | |\n",
+        );
+        let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
+        assert!(errs.is_empty(), "title-keyed rows: {:?}", errs);
+    }
+
+    #[test]
+    fn check_fc06_roadmap_unresolved_prefix_label_and_index_fire() {
+        // `M9` names no heading and no row; `F9` is past the last row.
+        let doc = prefix_label_roadmap(
+            "| M1 | None | None | Not started |\n| _Index._ | | | |\n| M2 | None | M9, F9 | Not started |\n| _Search._ | | | |\n",
+        );
+        let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
+        assert_eq!(errs.len(), 2, "expected M9 and F9 to fire, got {:?}", errs);
+        assert!(
+            errs.iter().any(|e| e.message.contains("\"M9\"")),
+            "{:?}",
+            errs
+        );
+        assert!(
+            errs.iter().any(|e| e.message.contains("\"F9\"")),
+            "{:?}",
             errs
         );
     }

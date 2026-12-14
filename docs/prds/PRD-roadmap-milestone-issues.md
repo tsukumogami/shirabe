@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A roadmap's milestones exist only as headings in a markdown file. Anyone
   who can't read that file, or can't reach the session driving it, finds
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-roadmap-milestone-issues](docs/briefs/BRIEF-roadmap-milestone-issues.md); carried in Absorbed Brief.
 
@@ -642,4 +642,4 @@ new step. Its issueless table stays and gets the label fix.
 
 ## Downstream Artifacts
 
-- Design: `docs/designs/DESIGN-roadmap-milestone-issues.md` (planned)
+- Design: `docs/designs/current/DESIGN-roadmap-milestone-issues.md` (planned)

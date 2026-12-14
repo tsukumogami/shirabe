@@ -20,6 +20,13 @@
 # exist only here. Copies rather than the originals, so a later change to a
 # fixture can't move the baseline under the test.
 #
+# One change moved the baseline on purpose: populate names a prefix-labelled
+# item (`### AB3:`) by its label in its row, its Dependencies cells and its
+# graph node, where it used to fall back to `F<n>`. That capture passed the
+# binary built with the change as <base-binary>, and only the prefix-labelled
+# roadmaps' populate.doc files moved. A capture against BASELINE_REF
+# reverts those rows.
+#
 # CI never builds the old commit: building a second shirabe on every run
 # costs minutes for a check whose answer only changes when this script runs.
 # The outputs are checked in instead, and this script regenerates them.

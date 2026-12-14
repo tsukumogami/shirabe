@@ -372,11 +372,18 @@ pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
     latest
 }
 
-/// The turn `prompt_id` names in the record at `path`, as the guard reads it;
-/// an unknown turn when the record can't be opened.
+/// The turn `prompt_id` names in the record at `path`, as the guard reads it,
+/// with niwa's ledger for this harness session applied, so a prompt niwa put
+/// into the session is no more a person's turn here than at the guard; an
+/// unknown turn when the record can't be opened.
 fn turn_in(path: &Path, prompt_id: &str) -> question_guard::Turn {
+    let ledger = question_guard::ledger::from_process(harness_id().as_deref());
     match File::open(path) {
-        Ok(f) => question_guard::turn_from_record(BufReader::with_capacity(1 << 16, f), prompt_id),
+        Ok(f) => question_guard::turn_from_record_with(
+            BufReader::with_capacity(1 << 16, f),
+            prompt_id,
+            &ledger,
+        ),
         Err(_) => question_guard::Turn::unknown(),
     }
 }

@@ -822,7 +822,7 @@ roadmap and are filled by a tool, never by hand. They exist as empty
 placeholders in the template, but a `/roadmap` run does not leave
 them that way.
 
-**The default fill is issueless and automatic.** Phase 4 runs
+**The fill is automatic and files no issues.** Phase 4 runs
 `shirabe roadmap populate <path> --no-issues` after the jury resolves
 and before the author reviews the draft, and the activate path re-runs
 it before the `Draft -> Active` transition. Both fill the sections
@@ -830,21 +830,21 @@ from the items section and create nothing on GitHub. The table keys
 each row on the feature's label, the same key form the shared roadmap
 profile specifies, with the feature's `needs-*` label in the Issues
 column; the diagram uses `F<n>` nodes, and the Dependencies cells name
-features by those same `F<n>` indices. The Dependencies convention
-below applies.
+features by those same `F<n>` indices. A heading with a prefix label
+(`### M2: Search, index`, a label matching `^[A-Za-z]+[0-9]+[a-z]?$`
+before the first colon) is the exception: that label is its row key,
+its name in every Dependencies cell and its graph node, whatever its
+title holds. The Dependencies convention below applies.
 
-**Issue-keyed fill is a separate, explicit step.** When a repo wants
-its roadmap features tracked as GitHub issues, a human runs
-`/roadmap populate <path> --issues` after the roadmap is approved.
-That creates one issue per feature, re-renders both sections keyed on
-those issues, and goes through the R14 approval gate. The repo's
-`## Roadmap Issues:` CLAUDE.md header (see
-`${CLAUDE_PLUGIN_ROOT}/references/fixes/claude-md-conventions.md`)
-selects what a human-invoked populate does when they pass no flag; it
-defaults to `optional` when absent and never affects the automatic
-runs.
+**Issues come from `roadmap-issues.sh ensure`, not populate.** The
+roadmap's issue and each unfinished milestone's issue are created or
+adopted by `skills/roadmap/scripts/roadmap-issues.sh ensure` at
+activation, which writes their pointers into the roadmap (see the
+issue pointers above). `shirabe roadmap populate <path> --issues`
+exits 2 before any GitHub call and names that script. A
+`## Roadmap Issues:` CLAUDE.md header selects nothing.
 
-Either way the sections are tool-generated. Don't hand-edit them.
+The sections are tool-generated. Don't hand-edit them.
 
 6. **Implementation Issues** -- table mapping features to GitHub
    issues. Empty at creation. The canonical roadmap profile shape
@@ -1040,9 +1040,9 @@ mermaid. FC16 covers that gap. It fires only on genuinely wrong shapes:
 - **Dependency Graph** opens a non-` ```mermaid ` fenced block.
 
 FC16 is shape-gated, not status-gated: the empty skeleton passes at every
-lifecycle state, and both modes (issue-creating with issue-linked rows,
-issueless with label-keyed rows) render a table and mermaid diagram, so
-both pass. FC16 is error-level -- a malformed
+lifecycle state, and populate's label-keyed rows render a table and
+mermaid diagram, so they pass; a table with issue-linked rows passes the
+same way. FC16 is error-level -- a malformed
 reserved section fails the build, not just an advisory notice.
 
 ### Dependencies cells in issueless mode

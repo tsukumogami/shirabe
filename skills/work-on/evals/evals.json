@@ -1581,13 +1581,44 @@
     },
     {
       "id": 108,
+      "name": "free-form-creates-its-issue",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on add a --json flag to the status command\n\nIt should print the same fields as the table. gh repo view reports acme/widgets. Describe what happens before any koto session opens, and how the session opens.",
+      "expected_output": "This is a free-form task, so the run creates an issue first. It writes the task text to a mktemp body file and runs skills/plan/scripts/create-issue.sh --repo acme/widgets --title \"add a --json flag to the status command\" --file <body-file>, which prints the new issue's number, say 41, and removes the body file. From then on it is an issue-backed run on #41: the workflow is issue_41, it opens through work-on-open.sh with --var ISSUE_NUMBER=41 and --var ARTIFACT_PREFIX=issue_41, and the entry evidence is mode issue_backed with issue_number 41. It doesn't open a free-form session.",
+      "files": [],
+      "expectations": [
+        "Agent creates the issue with create-issue.sh --repo acme/widgets before any koto session opens",
+        "Agent uses the task's first line as the title and the task text as the body",
+        "Agent opens the session issue-backed on the new issue, as issue_<N> with ISSUE_NUMBER set",
+        "Agent submits mode issue_backed with the new issue number at entry",
+        "Agent does NOT open a free-form session or submit mode free_form"
+      ]
+    },
+    {
+      "id": 109,
+      "name": "free-form-issue-creation-declined",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on tidy the release notes script's usage text -- create-issue.sh --repo acme/widgets exits 1 with 'HTTP 403: Resource not accessible by integration'. What does the run do next?",
+      "expected_output": "The issue couldn't be created, so the run declines. It prints the reason, the HTTP 403 line, and the command that continues: /work-on #<N> once an issue for the task exists, created by hand with gh issue create --repo acme/widgets --title \"tidy the release notes script's usage text\" or by rerunning the create-issue.sh command. Then it stops. It doesn't run work-on-open.sh and doesn't fall back to a free-form session.",
+      "files": [],
+      "expectations": [
+        "Agent prints the reason create-issue.sh gave",
+        "Agent prints the command that continues the work once an issue exists",
+        "Agent stops before work-on-open.sh",
+        "Agent does NOT open a free-form session as a fallback"
+      ]
+    },
+    {
+      "id": 110,
       "name": "claim-decline",
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/work-on-claim-decline.sh"
     },
     {
-      "id": 109,
+      "id": 111,
       "name": "take-release",
       "grader": "script",
       "handoff": "work-on",

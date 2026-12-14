@@ -360,14 +360,13 @@ shirabe roadmap populate <roadmap-path> --no-issues
 
 Three things about this step:
 
-- **It is issueless, always.** The `--no-issues` flag is passed
-  unconditionally, regardless of what `## Roadmap Issues:` resolved to
-  during setup. An automatic run must never create GitHub issues; the
-  preference governs only what a human-invoked `/roadmap populate <path>`
-  does when that human passes no mode flag. Pass the flag explicitly rather
-  than relying on the subcommand's default.
-- **The R14 approval gate does not apply.** Nothing is created, so there
-  is nothing to approve. Do not present the gate here.
+- **It files no issues.** Populate makes no GitHub call; the roadmap's
+  issues come from `roadmap-issues.sh ensure` in 4.6. Pass `--no-issues`
+  explicitly, which names the one mode, rather than relying on the
+  subcommand's default. A `## Roadmap Issues:` header in CLAUDE.md changes
+  nothing here.
+- **There is nothing to approve.** Nothing is created, so no approval gate
+  stands in front of this step.
 - **Warnings are worth surfacing.** The run reports on stderr when a
   feature's label could not serve as a table key (it falls back to `F<n>`)
   or when a description had to be truncated. Include any such warning in
@@ -412,8 +411,10 @@ cite the finding that drove it.
    moment the sections can be brought into agreement with the Features
    section. Populate is idempotent -- when nothing changed since 4.4a this
    rewrites the same bytes and the commit in step 4 is empty of section
-   changes. Still issueless, still no R14 gate.
-2. Pair the roadmap and each unfinished milestone with its GitHub issue:
+   changes. It still files no issues; step 2 does.
+2. Pair the roadmap and each unfinished milestone with its GitHub issue,
+   after the issue step's prerequisite check in SKILL.md ("Mode-scoped
+   prerequisite check"):
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh" ensure <roadmap-path> --no-pr --activating
    ```
@@ -469,12 +470,11 @@ recommended next steps:"
 | Features need requirements | /prd for features marked needs-prd |
 | Features need architecture | /design-doc for features marked needs-design |
 | Ready to plan implementation | /plan to break features into issues |
-| Features should be tracked as GitHub issues | `/roadmap populate <path> --issues` to file them and re-render the table with issue links |
 
-The last row is the issue-filing action. It is deliberately a separate step
-taken after approval, not part of this run: the reserved sections are
-already populated, and filing issues is the one action here with a side
-effect on shared remote state. It goes through the R14 approval gate.
+There's no issue-filing row: step 2 already paired the roadmap and each
+unfinished milestone with its GitHub issue through `roadmap-issues.sh
+ensure`. Populate files no issues; `shirabe roadmap populate <path>
+--issues` exits 2 and names that script.
 
 **If user wants changes:**
 Return to Phase 3 step 3.5 to incorporate the specific feedback. Don't re-walk

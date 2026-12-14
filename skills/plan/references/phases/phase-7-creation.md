@@ -19,13 +19,13 @@ GitHub issues and a milestone. The branch taken depends on `execution_mode`
 **For roadmap input** (`input_type: roadmap`): The roadmap's reserved
 Implementation Issues and Dependency Graph sections are populated by the
 roadmap-native subcommand `shirabe roadmap populate` (via
-`/roadmap populate <path> --issues` or `--no-issues`), NOT by this phase.
+`/roadmap populate <path> --no-issues`), NOT by this phase.
 This phase still handles creating a PLAN document for a roadmap-scoped
 slice when one is wanted; for populating the roadmap document itself,
-exit and run `/roadmap populate <path>` with the mode flag that matches
-what you want -- `--issues` to file GitHub issues, `--no-issues` to
-render the sections without them. Do not leave the mode to the
-subcommand's default.
+exit and run `/roadmap populate <path> --no-issues`. Populate files no
+issues: the roadmap's issue and its milestones' issues come from
+`skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`, which
+`/roadmap` runs at activation.
 
 **For every input type**: Check if `docs/plans/PLAN-<topic>.md` exists.
 
