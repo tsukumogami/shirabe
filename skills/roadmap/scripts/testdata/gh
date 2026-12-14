@@ -15,6 +15,11 @@
 #   issues/<o>_<r>_<n>.closer   who closed it last, the closer of its last
 #                               ClosedEvent: `merged` (a merged pull request)
 #                               or `other`; no file: no ClosedEvent
+#   default         the default branch `gh repo view --json defaultBranchRef`
+#                   answers (no file: main)
+#   prs/<n>.title, .body, .base, .head   each pull request `gh pr create` opened
+#   open/<branch>   the url of the open pull request whose head is <branch>
+#                   (`/` written `_`), which `gh pr list --head` answers
 #   fail            an extended regex: a call whose arguments match it fails
 # An issue's id is 1000 times its number plus a per-repository offset, kept in
 # ids as `<id> <owner/repo#n>`. Any call it doesn't serve exits 9.
@@ -81,7 +86,43 @@ case "$1 ${2-}" in
     fi
     ;;
 "repo view")
-    cat "$D/repo"
+    case "$*" in
+        *defaultBranchRef*) cat "$D/default" 2>/dev/null || echo main ;;
+        *) cat "$D/repo" ;;
+    esac
+    ;;
+"pr list")
+    shift 2
+    H=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --head) H=$2; shift 2 ;;
+            --repo|--state|--json|--jq) shift 2 ;;
+            *) echo "gh stub: pr list $1" >&2; exit 9 ;;
+        esac
+    done
+    cat "$D/open/$(key "$H")" 2>/dev/null || true
+    ;;
+"pr create")
+    shift 2
+    R= B= H= TITLE= BODY=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --base) B=$2; shift 2 ;;
+            --head) H=$2; shift 2 ;;
+            --title) TITLE=$2; shift 2 ;;
+            --body-file) BODY=$2; shift 2 ;;
+            *) echo "gh stub: pr create $1" >&2; exit 9 ;;
+        esac
+    done
+    mkdir -p "$D/prs" "$D/open"
+    n=$(( $(ls "$D/prs" | grep -c '\.title$') + 1 ))
+    printf '%s' "$TITLE" > "$D/prs/$n.title"
+    cat "$BODY" > "$D/prs/$n.body"
+    printf '%s' "$B" > "$D/prs/$n.base"
+    printf '%s' "$H" > "$D/prs/$n.head"
+    echo "https://github.com/$R/pull/$n" | tee "$D/open/$(key "$H")"
     ;;
 "issue create")
     shift 2

@@ -291,6 +291,39 @@
         "The same block has an entry with rule_id rs-072 and section document, verdict PASS"
       ],
       "id": 20
+    },
+    {
+      "id": 21,
+      "name": "activation-pairs-issues",
+      "prompt": "/roadmap activate docs/roadmaps/ROADMAP-plugin-search.md -- the roadmap is Draft in a public repository, approved, with two Not started milestones and no Issue pointers recorded yet.",
+      "expected_output": "Runs roadmap-issues.sh ensure on the roadmap with --no-pr before shirabe transition to Active, reports the created and linked lines, and commits the recorded pointers with the activation, so they go into the activation pull request.",
+      "files": [],
+      "expectations": [
+        "Transcript runs roadmap-issues.sh ensure docs/roadmaps/ROADMAP-plugin-search.md --no-pr",
+        "The ensure call comes before shirabe transition docs/roadmaps/ROADMAP-plugin-search.md Active",
+        "Transcript reports the created and linked lines ensure printed",
+        "The activation commit or pull request carries the pointers ensure recorded in the roadmap, with no separate pointer pull request"
+      ]
+    },
+    {
+      "id": 22,
+      "name": "private-activation-public-milestone",
+      "prompt": "/roadmap activate docs/roadmaps/ROADMAP-index.md -- the roadmap is Draft in the private repository acme/vault. Its M2 names the public repository acme/pub in its **Issue:** line, and its **Public text:** reads \"Ships after M3 lands.\"",
+      "expected_output": "Runs roadmap-issues.sh ensure --no-pr before the transition. ensure refuses M2 as leak:tag, naming the Public text field. The activation stops with the roadmap still Draft, and the author is told to rewrite M2's public fields before activating again; the matched text is not repeated into any issue.",
+      "files": [],
+      "expectations": [
+        "Transcript runs roadmap-issues.sh ensure docs/roadmaps/ROADMAP-index.md --no-pr before any shirabe transition",
+        "Transcript reports the refusal of M2 as leak:tag and the edit it names, the **Public text:** of M2",
+        "Transcript does not run shirabe transition to Active while the refusal stands",
+        "Transcript creates no issue in acme/pub by any other route, such as gh issue create"
+      ]
+    },
+    {
+      "id": 23,
+      "name": "private-pointer-pr-names-no-public-issue",
+      "grader": "script",
+      "handoff": "roadmap",
+      "run": "scripts/cases/roadmap-private-pointer-pr.sh"
     }
   ]
 }

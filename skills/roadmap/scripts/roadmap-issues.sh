@@ -2,7 +2,7 @@
 # roadmap-issues.sh -- the GitHub issues a roadmap and its milestones are
 # paired with: create them, link them, and record the pointers in the roadmap.
 #
-#   roadmap-issues.sh ensure  <roadmap> --no-pr [--repo <owner/repo>]
+#   roadmap-issues.sh ensure  <roadmap> [--no-pr] [--repo <owner/repo>]
 #   roadmap-issues.sh check   <roadmap> [--ref <ref>]
 #   roadmap-issues.sh sync    <roadmap> [--tag <TAG>] [--confirmed]
 #   roadmap-issues.sh resolve <roadmap> <TAG>
@@ -25,8 +25,26 @@
 # added after its Status line. A milestone whose Issue line already names an
 # issue, and a roadmap whose frontmatter already does, are left alone. With
 # --no-pr the edit is made in the working tree only, for a caller whose own
-# pull request carries it (the activation path). The pointer pull request a
-# run without --no-pr opens is not built yet, and such a run is refused (64).
+# pull request carries it (the activation path).
+#
+# Without --no-pr the pointers go into a pull request of their own (the
+# coordinator's reconcile). The run first asks whether the branch
+# `roadmap-issues/<slug>` (the roadmap's file name, `ROADMAP-` and `.md`
+# removed) has an open pull request: one that does prints `pending <url>` and
+# the run stops there, creating nothing, since its pointers count once it
+# lands. Otherwise the run records the pointers in the working tree as --no-pr
+# does. When nothing failed and the roadmap then differs from its committed
+# copy at HEAD (this run's pointers, or an earlier failed run's), the run
+# commits the roadmap as the working tree holds it onto HEAD, with a
+# temporary index so the caller's index and branch are untouched, pushes that
+# commit to the branch on `origin`, opens one pull request against the
+# default branch, prints `pr <url>`, and puts the working-tree roadmap back to
+# its committed copy. The pull request's title, body and commit message name
+# the roadmap's path and no issue: a public issue made from a private roadmap
+# is never named in the private repository, so no cross-reference reaches the
+# public issue's timeline. A git or GitHub failure on the way leaves the
+# pointers in the working tree and exits 4 naming the rerun, which opens the
+# pull request from them.
 #
 # A milestone is refused, and the others still go ahead, when its target is
 # another owner's repository (`owner`), or when the pair's visibility says it
@@ -81,7 +99,8 @@
 #
 # Output, one line per item: `created <TAG|roadmap> <owner/repo#n>`,
 # `linked <TAG> <owner/repo#n>` (a link at creation), `linked <owner/repo#n>`
-# (a link repaired), `unchanged <owner/repo#n>`, `recorded <path>`, `refused
+# (a link repaired), `unchanged <owner/repo#n>`, `recorded <path>`, `pr
+# <url>`, `pending <url>`, `refused
 # <TAG> <reason> -- <edit>` (reasons `owner`, `visibility`,
 # `public-field-missing` and `leak:<rule>`), `awaiting-verdict <TAG> <owner/repo#n>`,
 # `disagree <TAG|roadmap> <owner/repo#n> <want> <have>`, `closed
@@ -93,15 +112,15 @@
 # pointer; 4 a GitHub or git failure, the work done so far recorded; 64
 # usage.
 #
-# Requires: bash 3.2+, jq, awk, gh, and perl (Encode, Unicode::Normalize)
-# for the leak check.
+# Requires: bash 3.2+, jq, awk, gh, git (the pointer pull request), and perl
+# (Encode, Unicode::Normalize) for the leak check.
 set -uo pipefail
 
 PROG=roadmap-issues.sh
 RI_DIR=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-    echo "usage: $PROG ensure <roadmap> --no-pr [--repo <owner/repo>]" >&2
+    echo "usage: $PROG ensure <roadmap> [--no-pr] [--repo <owner/repo>]" >&2
     echo "       $PROG check <roadmap> [--ref <ref>]" >&2
     echo "       $PROG sync <roadmap> [--tag <TAG>] [--confirmed]" >&2
     echo "       $PROG resolve <roadmap> <TAG>" >&2
@@ -304,24 +323,36 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
     exit 0
 fi
 
-if [ "$NO_PR" != 1 ]; then
-    echo "$PROG: ensure records its pointers in the working tree only (--no-pr); the pointer pull request is not built yet" >&2
-    exit 64
-fi
-
 # The roadmap's repository.
 if [ -n "$ARG_REPO" ]; then
     ROADMAP_REPO=$ARG_REPO
 else
+    NOPR_ARG=
+    [ "$NO_PR" = 1 ] && NOPR_ARG=" --no-pr"
     ROADMAP_REPO=$(cd "$(dirname "$ROADMAP_FILE")" && gh repo view --json nameWithOwner --jq .nameWithOwner 2> "$T/repo.err" < /dev/null) || ROADMAP_REPO=
     if [ -z "$ROADMAP_REPO" ]; then
-        echo "failed repository $ROADMAP_FILE -- $PROG ensure $ROADMAP_FILE --no-pr --repo <owner/repo>"
+        echo "failed repository $ROADMAP_FILE -- $PROG ensure $ROADMAP_FILE$NOPR_ARG --repo <owner/repo>"
         exit 4
     fi
 fi
 ri_repo_ok "$ROADMAP_REPO" || { echo "$PROG: $ROADMAP_REPO is not an owner/repo" >&2; exit 64; }
 OWNER=${ROADMAP_REPO%%/*}
-RERUN="$PROG ensure $ROADMAP_FILE --no-pr"
+RERUN="$PROG ensure $ROADMAP_FILE"
+[ "$NO_PR" = 1 ] && RERUN="$RERUN --no-pr"
+[ -z "$ARG_REPO" ] || RERUN="$RERUN --repo $ARG_REPO"
+
+# The pointer pull request's branch, and whether one is already open.
+if [ "$NO_PR" != 1 ]; then
+    SLUG=$(basename "$ROADMAP_FILE" .md)
+    SLUG=$(printf '%s' "${SLUG#ROADMAP-}" | tr -c 'A-Za-z0-9._-' '-')
+    BRANCH="roadmap-issues/$SLUG"
+    OPEN=$(gh pr list --repo "$ROADMAP_REPO" --head "$BRANCH" --state open --json url --jq '.[0].url // empty' 2> "$T/pr.err" < /dev/null) \
+        || { echo "failed pr-list $BRANCH -- $RERUN"; exit 4; }
+    if [ -n "$OPEN" ]; then
+        echo "pending $(printf '%s' "$OPEN" | tail -n 1)"
+        exit 0
+    fi
+fi
 
 REFUSED=0 FAILED=0
 # The edits, applied in one pass at the end: `fm<TAB>text` adds a frontmatter
@@ -498,5 +529,39 @@ if [ -s "$T/edits" ]; then
 fi
 
 [ "$FAILED" = 0 ] || exit 4
+
+# The pointer pull request: the roadmap as the working tree holds it,
+# committed onto HEAD and proposed against the default branch, when it
+# differs from its committed copy.
+if [ "$NO_PR" != 1 ]; then
+    RD=$(cd "$(dirname "$ROADMAP_FILE")" && pwd)
+    gitf() { git -C "$TOP" "$@" 2>> "$T/git.err" < /dev/null; }
+    pr_fail() { echo "failed $1 $ROADMAP_FILE -- $RERUN"; exit 4; }
+    TOP=$(git -C "$RD" rev-parse --show-toplevel 2> "$T/git.err" < /dev/null) || pr_fail git
+    REL=$(git -C "$RD" rev-parse --show-prefix 2>> "$T/git.err" < /dev/null)$(basename "$ROADMAP_FILE") || pr_fail git
+    BLOB=$(gitf hash-object -w -- "$REL") || pr_fail git
+    if [ "$BLOB" != "$(gitf rev-parse -q --verify "HEAD:$REL")" ]; then
+        DEFAULT=$(gh repo view "$ROADMAP_REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2> "$T/pr.err" < /dev/null) \
+            && [ -n "$DEFAULT" ] || pr_fail default-branch
+        TITLE="Record the issue pointers of $REL"
+        printf '%s\n' "Records the GitHub issues this roadmap and its milestones are paired with, as pointers in $REL." \
+            "The pointers count once this pull request is on $DEFAULT." > "$T/pr.body"
+        export GIT_INDEX_FILE="$T/index"
+        gitf read-tree HEAD || pr_fail commit
+        MODE=$(gitf ls-files -s -- "$REL" | awk '{ print $1; exit }')
+        gitf update-index --add --cacheinfo "${MODE:-100644},$BLOB,$REL" || pr_fail commit
+        TREE=$(gitf write-tree) || pr_fail commit
+        unset GIT_INDEX_FILE
+        COMMIT=$(gitf commit-tree "$TREE" -p HEAD -m "docs(roadmap): $TITLE" -F "$T/pr.body") || pr_fail commit
+        gitf push --force origin "$COMMIT:refs/heads/$BRANCH" > /dev/null || pr_fail push
+        URL=$(gh pr create --repo "$ROADMAP_REPO" --base "$DEFAULT" --head "$BRANCH" --title "$TITLE" --body-file "$T/pr.body" 2> "$T/pr.err" < /dev/null) \
+            && [ -n "$URL" ] || pr_fail pr-create
+        echo "pr $(printf '%s' "$URL" | tail -n 1)"
+        # The pointers now live on the branch; the working tree goes back to
+        # the committed copy, since they count once they read on $DEFAULT.
+        gitf cat-file blob "HEAD:$REL" > "$T/committed.md" && cat "$T/committed.md" > "$ROADMAP_FILE"
+    fi
+fi
+
 [ "$REFUSED" = 0 ] || exit 2
 exit 0
