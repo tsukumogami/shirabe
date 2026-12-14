@@ -1265,6 +1265,7 @@ KiB, these lines in this order, with one blank line before `Evidence:` and one b
 ```
 Verdict: <tag> -- <changes needed|verified with follow-ups|verified>
 Checked by: <a login, a session name or a plain name, 60 characters at most>
+Authority: <owner | dispatcher:<dispatch id>>
 Checked on: <YYYY-MM-DD, no later than today>
 Source: <the roadmap's path> at <the 40-character commit it was read at>
 Work checked: <owner/repo#n, owner/repo#n | none>
@@ -1277,7 +1278,12 @@ Follow-ups: <none | new: <title>; amend <tag>: <what>>
 Changes needed: <none | what must change>
 ```
 
-with one Evidence line per clause, numbered in the roadmap's order.
+with one Evidence line per clause, numbered in the roadmap's order. The
+Authority line is optional: it names the basis the verdict was given on,
+`owner` for the person the workspace runs for, or `dispatcher:<dispatch id>`
+for a coordinator deciding as the dispatcher of the work, naming that
+dispatch (a lowercase UUID). An entry without it states no authority, and
+check-verdict prints `authority: null` for it; any other value is refused.
 `milestone.sh check-verdict <roadmap at Source> <tag> <entry> [--worker <topic>]`
 refuses a missing or reordered line, a clause count other than the
 milestone's, a future Checked on, and a verdict that breaks its rules:

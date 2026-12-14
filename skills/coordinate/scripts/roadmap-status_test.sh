@@ -433,6 +433,24 @@ eq "  ... and writes a rework row from the entry: the not-held clauses and the C
 bash "$RA" "${RM[@]}" --list | jq -e '.[-1].kind == "roadmap-status" and (.[-1].text | test("goes back to pick with a rework row"))' >/dev/null \
     && ok "  ... told as an entry" || bad "  ... told as an entry" "$(bash "$RA" "${RM[@]}" --list | jq -r '.[-1].text')"
 
+echo "== --verdict: an entry naming its authority =="
+mv_seed
+bash "$RS" "${W[@]}" --unit MV1 >/dev/null 2>&1
+ventry "$T/va.txt" MV1 verified coordinate-plugins "acme/widgets#12" fits none none held held
+# A synthetic dispatch id in niwa's shape, built so no id-shaped literal is committed.
+DID=$(printf '%08x-0000-4000-8000-%012x' 1 1)
+awk -v d="$DID" '{ print } NR == 2 { print "Authority: dispatcher:" d }' "$T/va.txt" > "$T/va2.txt"
+NA=$(post "$T/va2.txt")
+OUT=$(bash "$RS" "${W[@]}" --verdict MV1 --entry "$NA" 2>"$T/err"); rc=$?
+case "$rc $OUT" in "0 https://github.com/acme/widgets/pull/"[0-9]*) ok "a verdict with an Authority line opens the roadmap pull request" ;;
+    *) bad "a verdict with an Authority line opens the roadmap pull request" "rc $rc: $OUT $(cat "$T/err")" ;; esac
+awk '{ print } NR == 2 { print "Authority: owner" }' "$T/va.txt" | sed 's/^Source: .*/Source: docs\/roadmaps\/ROADMAP-other.md at '"$SHA_MAIN"'/' > "$T/va3.txt"
+mv_seed
+bash "$RS" "${W[@]}" --unit MV1 >/dev/null 2>&1
+NB=$(post "$T/va3.txt")
+bash "$RS" "${W[@]}" --verdict MV1 --entry "$NB" >/dev/null 2>"$T/err"; rc=$?
+[ $rc = 65 ] && grep -q "the entry's Source is docs/roadmaps/ROADMAP-other.md" "$T/err" && ok "  ... and its Source is still read, one line down" || bad "  ... and its Source is still read, one line down" "rc $rc: $(cat "$T/err")"
+
 echo "== --verdict: refusals =="
 mv_seed
 bash "$RS" "${W[@]}" --unit MV1 >/dev/null 2>&1

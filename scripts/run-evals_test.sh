@@ -34,7 +34,7 @@ set -uo pipefail
 
 # The cases set these themselves; a value from the caller's shell would change
 # what the runner does.
-unset EVAL_MODEL STUB_CLAUDE_RECORD RUN_EVALS_REPO_ROOT RUN_EVALS_SKILLS_DIR
+unset EVAL_MODEL STUB_CLAUDE_RECORD RUN_EVALS_REPO_ROOT RUN_EVALS_SKILLS_DIR SHIRABE_BIN
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -529,6 +529,164 @@ if record_empty; then
   pass "runner: no run in this group started claude"
 else
   fail "runner started claude: $(cat "$RECORD")"
+fi
+
+# -- the shirabe a case runs --------------------------------------------------
+
+# A tree that is shirabe's source (crates/shirabe/Cargo.toml) hands its cases
+# its own build as SHIRABE_BIN, never the shirabe that happens to be on PATH:
+# a release checkout with no build ran the installed release against cases
+# written for the tree's code (shirabe#2709). The stub shirabe first on PATH
+# fails, the tree's "build" passes, and the case runs whichever it is given.
+SRC="$T/src"
+SB="$T/sb-bin"
+CARGO_RECORD="$T/cargo-record"
+mkdir -p "$SRC/scripts/cases" "$SRC/skills/sb/evals" "$SRC/crates/shirabe/src" "$SB"
+cp -R "$SCRIPT_DIR/lib" "$SRC/scripts/lib"
+echo "# sb" > "$SRC/skills/sb/SKILL.md"
+printf '[package]\nname = "shirabe"\n' > "$SRC/crates/shirabe/Cargo.toml"
+echo 'fn main() {}' > "$SRC/crates/shirabe/src/main.rs"
+printf '[workspace]\nmembers = ["crates/shirabe"]\n' > "$SRC/Cargo.toml"
+: > "$SRC/Cargo.lock"
+printf '#!/bin/sh\n"${SHIRABE_BIN:-shirabe}" version\n' > "$SRC/scripts/cases/which-shirabe.sh"
+chmod +x "$SRC/scripts/cases/which-shirabe.sh"
+cat > "$SRC/skills/sb/evals/evals.json" <<'EOF'
+{"skill_name": "sb", "evals": [
+  {"id": 1, "name": "which-shirabe", "grader": "script", "handoff": "sb", "run": "scripts/cases/which-shirabe.sh"}
+]}
+EOF
+printf '#!/bin/sh\necho "the shirabe on PATH ran"\nexit 1\n' > "$SB/shirabe"
+# The stub cargo records its arguments and "builds" a passing shirabe, or
+# fails when CARGO_STUB_FAIL is set.
+cat > "$SB/cargo" <<EOF
+#!/bin/sh
+echo "\$*" >> "$CARGO_RECORD"
+[ -z "\${CARGO_STUB_FAIL:-}" ] || { echo "error: the stub build failed"; exit 101; }
+mkdir -p target/release
+printf '#!/bin/sh\necho "the tree build ran"\n' > target/release/shirabe
+chmod +x target/release/shirabe
+EOF
+chmod +x "$SB/shirabe" "$SB/cargo"
+git_in "$SRC" init -q
+git_in "$SRC" add -A
+git_in "$SRC" commit -q -m fixture
+# Every source file older than any build made below.
+find "$SRC/crates" "$SRC/Cargo.toml" "$SRC/Cargo.lock" -type f -exec touch -t 202001010000 {} +
+
+# run_src [VAR=value...]: the source tree's runner on its one case, the stubs
+# first on PATH and no SHIRABE_BIN unless given; sets OUT and RC.
+run_src() {
+  RC=0
+  : > "$CARGO_RECORD"
+  OUT=$(cd "$T" && env -u SHIRABE_BIN PATH="$SB:$PATH" TMPDIR="$T" "$@" \
+    python3 "$SRC/scripts/lib/script-cases.py" sb 2>&1) || RC=$?
+}
+tree_build() {
+  mkdir -p "$SRC/target/release"
+  printf '#!/bin/sh\necho "the tree build ran"\n' > "$SRC/target/release/shirabe"
+  chmod +x "$SRC/target/release/shirabe"
+}
+
+tree_build
+run_src
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "/src/target/release/shirabe (the tree's build)" \
+  && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a fresh tree build reaches the case as SHIRABE_BIN, not the failing shirabe on PATH, and nothing is rebuilt"
+else
+  fail "shirabe, fresh tree build (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
+rm -rf "$SRC/target"
+run_src
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "(a build of the tree)" \
+  && [ "$(cat "$CARGO_RECORD")" = "build --release --locked -p shirabe" ]; then
+  pass "shirabe: with no tree build, the runner builds one (cargo build --release --locked -p shirabe) and the case runs it"
+else
+  fail "shirabe, no tree build (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
+tree_build
+touch -t 202001010000 "$SRC/target/release/shirabe"
+touch "$SRC/crates/shirabe/src/main.rs"
+run_src
+if [ "$RC" -eq 0 ] && has "(a build of the tree)" && [ -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a tree build older than a source file is rebuilt before the cases run"
+else
+  fail "shirabe, stale tree build (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
+printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/caller-shirabe"
+chmod +x "$T/caller-shirabe"
+run_src SHIRABE_BIN="$T/caller-shirabe"
+if [ "$RC" -eq 0 ] && has "/caller-shirabe (SHIRABE_BIN)" && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: the caller's SHIRABE_BIN is used, not the tree's build"
+else
+  fail "shirabe, caller SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+# A relative SHIRABE_BIN names a file from the caller's directory ($T), not
+# from the repository root the cases run in, so it is made absolute first.
+run_src SHIRABE_BIN=caller-shirabe
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "/caller-shirabe (SHIRABE_BIN)" \
+  && ! has "shirabe for the cases: caller-shirabe"; then
+  pass "shirabe: a relative SHIRABE_BIN is made absolute from the caller's directory and reaches the case"
+else
+  fail "shirabe, relative SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+rm -rf "$SRC/target"
+run_src CARGO_STUB_FAIL=1
+if [ "$RC" -eq 2 ] && has "error: the stub build failed" && has "refused: the build of shirabe from this tree failed" \
+  && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
+  pass "shirabe: a failed build is shown and the runner refuses with exit 2 before any case runs, never falling back to PATH"
+else
+  fail "shirabe, failed build (rc=$RC): $OUT"
+fi
+
+# No cargo: a PATH holding only what the runner needs and the failing stub.
+NOCARGO="$T/nocargo-bin"
+mkdir -p "$NOCARGO"
+ln -s "$(command -v python3)" "$NOCARGO/python3"
+ln -s "$(command -v git)" "$NOCARGO/git"
+ln -s "$SB/shirabe" "$NOCARGO/shirabe"
+rm -rf "$SRC/target"
+run_src PATH="$NOCARGO"
+if [ "$RC" -eq 2 ] && has "refused: this tree is shirabe's source" && has "cargo is not on PATH" \
+  && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
+  pass "shirabe: with no current build and no cargo, the runner refuses with exit 2 before any case runs"
+else
+  fail "shirabe, no cargo (rc=$RC): $OUT"
+fi
+
+tree_build
+run_src SHIRABE_BIN="$T/no-such-shirabe"
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to " && has "/no-such-shirabe, which is not an executable file" \
+  && ! has "which-shirabe"; then
+  pass "shirabe: a SHIRABE_BIN that isn't an executable file is refused with exit 2, not dropped for the tree's build"
+else
+  fail "shirabe, bad SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/noexec-shirabe"
+chmod -x "$T/noexec-shirabe"
+run_src SHIRABE_BIN="$T/noexec-shirabe"
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to " && has "/noexec-shirabe, which is not an executable file" \
+  && ! has "which-shirabe"; then
+  pass "shirabe: a SHIRABE_BIN naming a file without the execute bit is refused with exit 2"
+else
+  fail "shirabe, non-executable SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+# A tree that isn't shirabe's source gets no SHIRABE_BIN: its case finds
+# shirabe on PATH, here the failing stub, and no build is attempted.
+rm -rf "$SRC/target"
+mv "$SRC/crates/shirabe/Cargo.toml" "$T/shirabe-Cargo.toml"
+run_src
+mv "$T/shirabe-Cargo.toml" "$SRC/crates/shirabe/Cargo.toml"
+if [ "$RC" -eq 1 ] && has "the shirabe on PATH ran" && ! has "shirabe for the cases" && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a tree that isn't shirabe's source passes no SHIRABE_BIN and builds nothing"
+else
+  fail "shirabe, not a source tree (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
 fi
 
 # -- /deliver's hand-off case -----------------------------------------------
