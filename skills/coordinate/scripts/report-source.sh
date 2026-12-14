@@ -196,12 +196,13 @@ VIEW=$("$KOTO" request get "$REQ" </dev/null) || { printf '%s: cannot read reque
 WANT=$(printf '%s' "$VIEW" | jq -r --arg l "$LEG" '
     # As koto renders a gate value into an edge: null as empty, a string as
     # itself, anything else as compact JSON; a payload that is not an object
-    # reads as empty.
+    # reads as empty. Each slot is read from its own payload field, never by
+    # splitting a string, and successor_id has no slot.
     def r: if . == null then "" elif type == "string" then . else tojson end;
     (.request // .) | .legs[$l] // empty
     | select(.disposition == "resolved" and .result_source == "promoted")
     | .result as $res | ($res.payload | if type == "object" then . else {} end) as $p
-    | "leg result: status \($res.status | r); final state \(.result_final_state | r); outcome \($p.outcome | r); step \($p.step | r); reason \($p.reason | r); pull request \($p.pr | r)"')
+    | "leg result: status \($res.status | r); final state \(.result_final_state | r); outcome \($p.outcome | r); step \($p.step | r); reason \($p.reason | r); pull request \($p.pr | r); artifact \($p.artifact | r); version \($p.version | r); scope \($p.scope | r); host \($p.host | r); record \($p.record | r); successor \($p.successor | r)"')
 if [ -z "$WANT" ]; then
     printf '%s: leg %s has no result its worker'"'"'s session promoted\n' "$PROG" "$READ" >&2
     exit 3
