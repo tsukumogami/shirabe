@@ -24,6 +24,7 @@
 # Usage: bash skills/execute/scripts/claim-check_test.sh
 # Needs jq; no network, no koto.
 set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -41,7 +42,7 @@ has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1: [$2] not in [$3]" ;; esac; }
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required"; exit 1; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/claim-check-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 GHD="$T/gh"
 gh_issue_stand_in "$GHD"
 export UNIT_CLAIM_NOW=1796688000
