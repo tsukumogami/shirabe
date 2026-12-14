@@ -291,8 +291,8 @@ is where the land step reads it for a worker with no leg, and a
 `warning=link-failed dispatched_by=<your run>` line for a link that failed. No
 skill's text asks the worker to pass either on: the script does.
 
-A worker moved to the message path later (a re-brief, an execution sent to an
-entry point with no leg, a leg found unwatchable after an import) is
+A worker moved to the message path later (an execution sent to an entry point
+with no leg, a leg found unwatchable after an import) is
 re-briefed through `dispatch-worker.sh`, so its new brief carries the command
 when its entry point takes one, and its `dispatcher_session` names the run
 that rendered it.
