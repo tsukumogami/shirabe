@@ -296,6 +296,39 @@ lib_drop_disposed() {
 
 lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# lib_escalation_target: the seat this run's escalations go to, into TARGET:
+# `coordinator <name>` or `a person` (state-schema.jq's decisions.target). The
+# record's Run reports-to row names it (shirabe#1742): `<name> at <address>`
+# is a coordinator, named by the row's name, which an alignment call's
+# succession keeps while it rewrites the address, so entries already sent to
+# the seat still match it. A bare `<name>`, or no row, falls back to the
+# session's REPORTS_TO variable, the dispatch topic a run opened with
+# --reports-to carries, and to `a person` without one. A read that fails, or
+# a name the target can't hold, is an error (exit 2).
+lib_escalation_target() {
+    local d row name rt
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
+    rs_key "$SESSION" record/run "$d/run"
+    case $? in
+        0) row=$(jq -r 'if type != "array" then error("not an array")
+                else ([.[] | select(.key == "reports-to") | .value][0] // "")
+                    | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
+               || { rm -rf "$d"; lib_die2 "cannot read the record's reports-to row"; } ;;
+        1) row= ;;
+        *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
+    esac
+    rm -rf "$d"
+    case "$row" in
+        *" at "*)
+            name=${row% at *}
+            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] \
+                || lib_die2 "the reports-to row's name ($name) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
+            TARGET="coordinator $name"; return 0 ;;
+    esac
+    rt=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
+    if [ -n "$rt" ]; then TARGET="coordinator $rt"; else TARGET="a person"; fi
+}
+
 # ---- reads run together ------------------------------------------------------
 # A check with reads that don't wait on each other starts them as background
 # jobs and takes each answer where it read it before, so its verdict, output
