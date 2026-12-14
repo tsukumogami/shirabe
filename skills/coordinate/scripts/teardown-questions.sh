@@ -103,7 +103,7 @@ trap 'rm -rf "${T:?}"' EXIT
 printf '%s\n' "$@" >"$T/sessions"
 for s in "$@"; do
     if ! "$KOTO" decisions open --at "$s" >"$T/open.json" 2>"$T/open.err"; then
-        refused "koto decisions open --at $s failed: $(jq -r '.error.code // empty' "$T/open.json" 2>/dev/null)$(head -c 300 "$T/open.err" | tr '\n' ' ')"
+        refused "koto decisions open --at $s failed: $(jq -r '.error.code // empty' "$T/open.json" 2>>"$T/jq.err")$(head -c 300 "$T/open.err" | tr '\n' ' ')"
     fi
     jq -e '.questions | arrays' "$T/open.json" >/dev/null 2>"$T/jq.err" \
         || refused "koto decisions open --at $s printed no question list"
@@ -121,7 +121,7 @@ jq -sc 'unique_by(.identity)[]' "$T/all" >"$T/questions" || refused "cannot read
 DKIND=session
 for s in "$@"; do
     if "$KOTO" session origin -- "$s" 2>"$T/origin.err" \
-        | jq -e --arg d "$TO" '.origin.dispatcher == $d and .origin.dispatcher_kind == "anchor"' >/dev/null 2>&1; then
+        | jq -e --arg d "$TO" '.origin.dispatcher == $d and .origin.dispatcher_kind == "anchor"' >/dev/null 2>>"$T/jq.err"; then
         DKIND=anchor
         break
     fi
@@ -166,16 +166,16 @@ while IFS= read -r q; do
         continue
     fi
     if "$KOTO" decisions carry --in "$TO" --to "$DEST" --reason "$REASON" --by=session -- "$raiser" "$did" \
-        >"$T/c.out" 2>"$T/c.err" && jq -e '.counts == true' "$T/c.out" >/dev/null 2>&1; then
+        >"$T/c.out" 2>"$T/c.err" && jq -e '.counts == true' "$T/c.out" >/dev/null 2>>"$T/jq.err"; then
         say "carried $id to $DEST"
         N=$((N + 1))
         CARRIED="$CARRIED $id"
         continue
     fi
-    if jq -e '.counts == false' "$T/c.out" >/dev/null 2>&1; then
+    if jq -e '.counts == false' "$T/c.out" >/dev/null 2>>"$T/jq.err"; then
         why="koto stored the carry in $TO without counting it ($(jq -r '.anomaly.reason // "no reason given"' "$T/c.out")), so it still waits on $addr"
     else
-        why="koto refused the carry to $DEST: $(jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' "$T/c.out" 2>/dev/null)$(head -c 300 "$T/c.err" | tr '\n' ' ')"
+        why="koto refused the carry to $DEST: $(jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' "$T/c.out" 2>>"$T/jq.err")$(head -c 300 "$T/c.err" | tr '\n' ' ')"
     fi
     say "left $id waiting on $addr: $why"
     FAILED=$id
