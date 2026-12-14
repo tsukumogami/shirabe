@@ -3110,13 +3110,13 @@ and drive every worker to landed work.
   no worker, with its holding or without, until its verdict's roadmap edit
   is confirmed. No brief renders for it, and `dispatch_check` and
   `dispatch-worker.sh` refuse it.
+- **Never an unpaired unit.** One named in `unpaired` gets no worker.
 - **List the verdicts to give.** Each pass, name every unit whose
   `verdict_owed` is true in what you report as a verdict to give, with
   whether its verdict's roadmap edit is pending (`landed` set) or not yet
   opened. One not yet opened was deferred: when you can give it, tick
   `landed` for it from `wait`, which reaches the verdict step again without
-  writing a second row. A deferred verdict comes back this way at every
-  pick until it is given.
+  writing a second row; it comes back at every pick until given.
 - **A milestone sent back.** A unit whose `rework` is set had a
   changes-needed verdict confirmed: it reads In progress and is offered like
   any other once no holding covers it. Its brief quotes the `rework` text
@@ -3130,8 +3130,7 @@ and drive every worker to landed work.
   it allowed is done. A pause in `pauses` whose `state` is `met` holds nothing
   any more; end its row, `state-stored-set.sh --session {{SESSION_NAME}} --end
   <id> --by "its condition, <until>"`, and send the resume (see `wait`). A
-  `time` pause needs no timer: any pick after its minute, in this session or
-  a replacement's, reads it met. While a pause holds, verification, record
+  `time` pause needs no timer: any pick after its minute reads it met. While a pause holds, verification, record
   writes, message intake, decisions, escalations and the teardown of merged
   workers go on.
 - **Fill every free slot.** Dispatch until active workers equal the cap
