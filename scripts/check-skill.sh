@@ -34,7 +34,9 @@
 #      keep on their hand-offs to it. Each failing case is its own failure,
 #      `script case: <skill> <id> <name>`, with the runner's reason under it.
 #      A runner that is missing or exits with anything but 0 or 1 (an
-#      evals.json it can't parse, say) fails the check closed;
+#      evals.json it can't parse, or a tree whose shirabe build failed,
+#      which the runner refuses rather than run the installed one) fails the
+#      check closed;
 #   7. runs scripts/check-pipe-readers.sh over the skill's directory, which
 #      refuses a printf, echo or cat piped into grep -q or head;
 #   8. runs scripts/check-mktemp-guards.sh over the skill's directory, which

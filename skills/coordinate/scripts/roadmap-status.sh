@@ -1350,9 +1350,14 @@ if [ "$MODE" = verdict ]; then
     # The roadmap at the entry's Source commit, the copy its clauses were
     # judged against: a commit the default branch contains, so the judgment
     # was made on Evidence that was on the roadmap, not on a branch.
-    SRC_LINE=$(sed -n 4p "$ENTRY")
+    # Source is line 4, or line 5 when the entry's optional Authority line
+    # sits at line 3 (milestone.sh check-verdict, which re-checks the whole
+    # entry below).
+    SRC_N=4
+    case $(sed -n 3p "$ENTRY") in Authority:*) SRC_N=5 ;; esac
+    SRC_LINE=$(sed -n "${SRC_N}p" "$ENTRY")
     RE_SRC='^Source: ([^ ]+) at ([0-9a-f]{40})$'
-    [[ $SRC_LINE =~ $RE_SRC ]] || refuse "the entry's line 4 is not \`Source: <roadmap path> at <40-character commit>\`"
+    [[ $SRC_LINE =~ $RE_SRC ]] || refuse "the entry's line $SRC_N is not \`Source: <roadmap path> at <40-character commit>\`"
     SRC_PATH=${BASH_REMATCH[1]} SRC_COMMIT=${BASH_REMATCH[2]}
     [ "$SRC_PATH" = "$ROADMAP" ] || refuse "the entry's Source is $SRC_PATH, not this run's roadmap, $ROADMAP"
     head_read
