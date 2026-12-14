@@ -9,10 +9,11 @@
 #
 # The entry is the one decision_next routed: its sealed DECISION_NEXT capture
 # (`escalate <n>`, `withdraw <n>`, `reply <n>` or `redirect <n>`), whose word
-# must be the kind's. Never an argument. The run's escalation target is its
-# REPORTS_TO variable (coord-log.sh vars): `a person` when empty, else
-# `coordinator <topic>`. The entry is read live through state-decision.sh
-# --read.
+# must be the kind's. Never an argument. The run's escalation target is the
+# one state-decision.sh writes, from state-common.sh's lib_escalation_target:
+# the seat the record's Run reports-to row names (`coordinator <name>`), else
+# the REPORTS_TO variable, else `a person`. The entry is read live through
+# state-decision.sh --read.
 #
 # It refuses (prints `refused`, sealed) unless the entry owes that kind right
 # now, so a second rendering after the owing cleared is refused too:
@@ -134,9 +135,7 @@ if [ "$KIND" = redirect ]; then
     [[ $REP =~ ^[1-9][0-9]*$ ]] || refuse "decision_next's redirect names no report"
 fi
 
-VARS=$(bash "$HERE/coord-log.sh" vars --session "$SESSION") || lib_die2 "cannot read the session's variables"
-RT=$(printf '%s' "$VARS" | jq -r '.REPORTS_TO // ""')
-if [ -n "$RT" ]; then TARGET="coordinator $RT"; else TARGET="a person"; fi
+lib_escalation_target
 
 bash "$HERE/state-decision.sh" --session "$SESSION" --read "$N" > "$T/entry.json" 2> "$T/read.err"
 case $? in
