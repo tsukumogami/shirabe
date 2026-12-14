@@ -16,7 +16,9 @@
 #   removed, verify-release confirms, done_blocked names the other account
 #   an issue held since the open: done_blocked naming the holder and next=,
 #   no write and no release
-#   a dropped write: done_blocked with the permission next=
+#   a dropped write: done_blocked with the permission next=, through
+#     release_issue, which passes at once with the login absent
+#   a read-back that keeps failing: status blocked, handed back, done_blocked
 #   a run that took the issue and stops blocked with no pull request: it
 #   holds at release_issue until the login is removed, then done_blocked;
 #   a second login's read prints claim=free and its take confirms
@@ -171,6 +173,22 @@ case "$(ctx failure_reason)" in *collaborator*) pass "  ... failure_reason carri
     *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
 eq "  ... no --remove-assignee" 0 "$(log_has 'remove-assignee')"
 only_own_writes "dropped"
+
+echo "== a read-back that keeps failing =="
+open_run '{}'
+agent_runs work/take_write
+gh_issue_claim_fail "$GHD" "HTTP 502"
+submit '{"write":"ran"}'
+eq "read fails: the run holds at take_issue_write" take_issue_write "$(state)"
+submit '{"status":"blocked","detail":"GitHub unreachable"}'
+eq "  ... status blocked goes to release_issue, which holds while it can't read" release_issue "$(state)"
+rm -f "$GHD/claim.fail"
+agent_runs work/release_write
+tick
+eq "  ... done_blocked once the landed write is handed back" done_blocked "$(state)"
+eq "  ... the blocked reason" "take_issue_write blocked: GitHub unreachable" "$(ctx failure_reason)"
+eq "  ... one --remove-assignee me" 1 "$(log_has '^issue edit 42 --repo acme/widgets --remove-assignee me$')"
+only_own_writes "read fails"
 
 echo "== a run that took the issue stops blocked with no pull request =="
 open_run '{}'

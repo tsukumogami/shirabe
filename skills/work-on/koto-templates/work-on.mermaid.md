@@ -245,7 +245,9 @@ stateDiagram-v2
     take_issue --> done_blocked : gates.claim.exit_code: 2, status: blocked
     take_issue_write --> setup_issue_backed : gates.verify_take.exit_code: 0, write: ran
     take_issue_write --> release_issue : gates.verify_take.exit_code: 10, write: ran
-    take_issue_write --> done_blocked : gates.verify_take.exit_code: 13, write: ran
+    take_issue_write --> release_issue : gates.verify_take.exit_code: 13, write: ran
+    take_issue_write --> release_issue : gates.verify_take.exit_code: 2, status: blocked
+    take_issue_write --> release_issue : gates.verify_take.exit_code: -1, status: blocked
     task_validation --> research : verdict: proceed
     task_validation --> decide_first : verdict: exit
     verification --> pass_counting : gates.verification_verdict.exit_code: 0

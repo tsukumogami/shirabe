@@ -494,10 +494,13 @@ states:
   # on entry, before the write, routes nothing. 0 goes on to setup; 10
   # (another account is assigned too) goes to release_issue, which removes
   # only this run's login; 13 (GitHub dropped the write) stops with the
-  # permission next=. issue-take.sh writes failure_reason on 10 and 13. Both
-  # edges that follow a landed write record work/took_issue, the mark
-  # release_issue reads; exit 2 (the read failed) matches no edge, so the
-  # run holds for another submission.
+  # permission next= by way of release_issue, in case the write lands after
+  # the third read. issue-take.sh writes failure_reason on 10 and 13. Every
+  # edge that follows a write records work/took_issue, the mark
+  # release_issue reads. A read that fails (2) or times out (-1) holds the
+  # run for another write: ran; when it can't be made to work, status:
+  # blocked stops the run through release_issue, so a write that did land
+  # is handed back.
   take_issue_write:
     gates:
       verify_take:
@@ -509,7 +512,14 @@ states:
       write:
         type: enum
         values: [ran]
-        required: true
+        required: false
+      status:
+        type: enum
+        values: [blocked]
+        required: false
+      detail:
+        type: string
+        description: Why the read-back can't be made to work
     transitions:
       - target: setup_issue_backed
         when:
@@ -523,10 +533,26 @@ states:
           gates.verify_take.exit_code: 10
         context_assignments:
           work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
-      - target: done_blocked
+      - target: release_issue
         when:
           write: ran
           gates.verify_take.exit_code: 13
+        context_assignments:
+          work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
+      - target: release_issue
+        when:
+          status: blocked
+          gates.verify_take.exit_code: 2
+        context_assignments:
+          work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
+          failure_reason: "take_issue_write blocked: ${evidence.detail}"
+      - target: release_issue
+        when:
+          status: blocked
+          gates.verify_take.exit_code: -1
+        context_assignments:
+          work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
+          failure_reason: "take_issue_write blocked: ${evidence.detail}"
 
   # The hand-back. Every edge into done_blocked after the take comes here
   # first, carrying its own failure_reason; the edges into done and
@@ -4919,9 +4945,12 @@ The `verify_take` gate reads the issue back. When it shows your login alone
 the run goes on to setup. When another account is assigned too, the run goes
 to release_issue to remove only your login. When your login is still missing
 after the third read, GitHub dropped the write and the run stops with the
-permission fix in its reason. When the read itself failed, the run stays
+permission fix in its reason, passing release_issue on the way in case the
+write lands late. When the read itself failed or timed out, the run stays
 here: do what the gate's `next=` says and submit `write: ran` again, without
-running the command a second time.
+running the command a second time. If the read can't be made to work,
+submit `status: blocked` with the reason in `detail`; the run stops through
+release_issue, which hands the issue back if the write did land.
 
 ## release_issue
 
