@@ -4024,9 +4024,9 @@ The questions are already passed up on the record; this marks how they are
 put to the run's target, with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh" --session
 {{SESSION_NAME}} --sent --route <tool|message|record>`. A coordinator target
-(the reports-to row names one, or {{REPORTS_TO}} is set) always gets the text in `coord/decision_message.txt` as a
-message: send it exactly, then `--sent --route message` and submit `sent:
-sent`.
+(the reports-to row names one, or {{REPORTS_TO}} is set) always gets the
+text in `coord/decision_message.txt` as a message: send it exactly, then
+`--sent --route message` and submit `sent: sent`.
 
 For a person, choose the route here, once. Open a prompt
 only when the turn you are in was started by a message from that person, not

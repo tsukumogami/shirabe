@@ -299,7 +299,7 @@ eq "  ... passed up with no --to" "question pass-up $QA --in $S --ground changes
 RT_ROW="director at coord-lead" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
 qready
 route "verdict 1" decision_verdict
-RT_ROW="director at coord-lead" rd --escalate "${ESC_ARGS[@]}"
+rd --escalate "${ESC_ARGS[@]}"
 eq "--escalate: a reports-to row naming a coordinator, no REPORTS_TO, escalates to that seat" "coordinator director" "$(f 1 target)"
 eq "  ... passed up with no --to" "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005" "$(shirabe_calls pass-up)"
 RT_ROW="director at coord-lead-2" setup "[$(E 1 coordinator-verdict "$HELD_A")]" 10 old-holder

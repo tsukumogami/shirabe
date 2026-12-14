@@ -303,7 +303,10 @@ lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # succession keeps while it rewrites the address, so entries already sent to
 # the seat still match it. A bare `<name>`, or no row, falls back to the
 # session's REPORTS_TO variable, the dispatch topic a run opened with
-# --reports-to carries, and to `a person` without one. A read that fails, or
+# --reports-to carries, and to `a person` without one. A row's name and a
+# dispatch topic are different namespaces that both read `coordinator <x>`:
+# a run's target switching between them stops matching entries already
+# escalated under the other. A read that fails, or
 # a name the target can't hold, is an error (exit 2).
 lib_escalation_target() {
     local d row name rt
