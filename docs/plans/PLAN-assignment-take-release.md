@@ -76,16 +76,17 @@ first caller, and each part's file list carries over to the steps that use it.
 
 ### Step 2: /work-on takes a free issue and hands it back when it stops without a pull request
 
-**Goal**: `/work-on` on a free issue assigns the session's own login in an agent-run `gh issue edit --add-assignee` (state `take_issue_write`, after a read in `take_issue`), proves the write by `unit-claim.sh verify-take` read-back before `setup_issue_backed`, and on a stop at `done_blocked` or abandon with no pull request removes its login (`release_issue`) and proves it with `verify-release`. Step 1 already landed the classifier, `unit-claim.sh read` and the decline.
+**Goal**: `/work-on` on a free issue assigns the session's own login in an agent-run `gh issue edit --add-assignee` (state `take_issue_write`, after a read in `take_issue`), proves the write by `unit-claim.sh verify-take` read-back before `setup_issue_backed`, and on a stop at `done_blocked` or abandon with no pull request removes its login (`release_issue`) and proves it with `verify-release`. Step 1 landed the classifier in `scripts/lib/claim-state.sh`, `unit-claim.sh` with its `read` mode alone, and the decline in `work-on-open.sh`; this step adds `verify-take` and `verify-release` to that script's mode case. The login default comes from the GraphQL `viewer` field in the same read, so every new script test that reaches `unit-claim.sh` or `work-on-open.sh` needs a gh stub that answers `api graphql`, which `gh_issue_claim` in `scripts/lib/gh-issue-testlib.sh` builds.
 
 **Acceptance Criteria**:
 
 - [ ] `unit-claim.sh verify-take` on an issue whose only assignee is the session's login prints `claim=own` and `verdict=` lines and exits 0.
 - [ ] `unit-claim.sh verify-take` on an issue where another account is assigned beside the login exits 10 and prints `reason=` and a `next=` way forward naming that account.
+- [ ] `unit-claim.sh verify-take` on an issue assigned only to another account (the login missing) exits 10, not 13, and its `next=` names that account.
 - [ ] `unit-claim.sh verify-take` accepts no `--parent` (exit 64), and confirms only from the issue's own assignees: an unassigned issue reads as login missing (exit 13), whatever any roadmap issue holds.
 - [ ] `unit-claim.sh verify-take` on an issue where the login is missing after the third read exits 13 and prints a `next=` that points at collaborator access on the repository or the token's Issues write permission.
 - [ ] The verify modes read up to 3 times, 2 seconds apart: a read that lags behind the write is retried and then confirms, `verify-take` reports another account on the first read that shows one, and `verify-release` exits 13 only after the third read still shows the login.
-- [ ] `unit-claim.sh verify-release` on an issue without the login exits 0, and on an issue that still lists the login exits 13 with a `next=` way forward; a failed read exits 2 and never prints `claim=free`.
+- [ ] `unit-claim.sh verify-release` on an issue without the login prints `verdict=released` and exits 0, and on an issue that still lists the login prints `verdict=release-pending` and exits 13 with a `next=` way forward; a failed read exits 2 and never prints `claim=free`.
 - [ ] `/work-on` on a free issue runs one `gh issue edit <n> --repo <owner/repo> --add-assignee <login>`, and the run does not reach `setup_issue_backed` until `verify-take` exits 0.
 - [ ] `/work-on` on an issue already assigned to the session's own login goes on to `setup_issue_backed` with no write: the gh call log holds no `gh issue edit`.
 - [ ] When `verify-take` exits 10 (a second account appeared during the take), the run removes only its own login, proves it with `verify-release`, and stops at `done_blocked` naming the other account.
@@ -103,7 +104,7 @@ first caller, and each part's file list carries over to the steps that use it.
 
 **Dependencies**: Step 1
 
-**Files**: `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `scripts/lib/gh-issue-testlib.sh`, `scripts/ci/static-checks.list`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/SKILL.md`, `skills/work-on/scripts/take-release_engine_test.sh` (new), `skills/work-on/evals/evals.json`
+**Files**: `scripts/unit-claim.sh`, `scripts/unit-claim_test.sh`, `scripts/lib/gh-issue-testlib.sh`, `scripts/ci/static-checks.list`, `skills/work-on/requires.tsv`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/SKILL.md`, `skills/work-on/scripts/take-release_engine_test.sh` (new), `skills/work-on/evals/evals.json`
 
 **Type**: code
 
