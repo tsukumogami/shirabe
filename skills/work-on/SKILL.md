@@ -750,14 +750,25 @@ promoted `work-on` leg on both, since `validation_exit` is a success too, and ro
 a refusal on its source rather than on the payload: the leg records
 `result_source: refused`, which a `request-leg` gate exposes as `source`.
 
-The payload is `pr` alone. `done` and `done_already_complete` declare a `result:`
-map whose one key, `pr`, is the URL submitted as `pr_url` with `pr_status: created`.
-A run that opened no pull request (an already-complete issue, or a child on
-`/execute`'s shared branch) resolves `pr` to `""`, and koto lists it under
-`missing`. The payload carries no head: a coordinator reads that from GitHub when
-it verifies. `done_blocked` and `validation_exit` declare no map, so their payload
-is koto's own. `done_waiting` is a failure whose payload is `question`, the
-identity of the question the run waits on, and carries no `pr`. work-on.md declares no `outcome`, so a coordinator still routes on
+The payload carries the leg result's named fields that a `/work-on` run fills:
+`outcome`, `step` and `reason` at every terminal, `pr` at the success terminals,
+and `artifact` and `record` when the run states them. `version`, `scope`, `host`,
+`successor` and `successor_id` stay empty. A root run reaches `done` or
+`done_already_complete` through `result_report`, whose evidence schema requires
+`outcome` (`pr_ready` or `already_complete`), `step` and `reason`, so koto refuses
+a submission that leaves one out. `result_check` then runs `result-fields.sh
+check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
+`record` at 300, checks that `outcome` matches how the run got there, and requires
+the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
+with a `result-fields/<rule>` finding and resubmits. A child of `/execute` gets its
+fields from its edge into `done`. `pr` is the URL submitted as `pr_url` with
+`pr_status: created`; an already-complete issue or a child on `/execute`'s shared
+branch resolves it to `""`, and koto lists it under `missing`. The payload carries
+no head: a coordinator reads that from GitHub when it verifies. `done_blocked`,
+`validation_exit` and `skipped_due_to_dep_failure` fill `outcome` and `step` with
+their own names (`blocked` for `done_blocked`) and `reason` from the failure
+reason. `done_waiting` is a failure whose payload adds `question`, the identity of
+the question the run waits on, and carries no `pr`. A coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 
 Some exits never reach the leg, which stays open and unbound: an `error=usage` or a

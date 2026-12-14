@@ -930,9 +930,12 @@ states:
           gates.leg_result.disposition: resolved
           gates.leg_result.source: promoted
         # report-source.sh rebuilds this exact text from koto's record of the
-        # leg to check it; change one and the other in the same commit.
+        # leg to check it; change one and the other in the same commit. Twelve
+        # slots, every one present and empty when unset. The payload's
+        # successor_id is left out on purpose, so a harness id never reaches
+        # worker_report.
         context_assignments:
-          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}"
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
           report_source: leg
           leg_consumed: "yes"
       - target: leg_spent

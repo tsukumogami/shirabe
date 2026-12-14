@@ -535,6 +535,82 @@ case "$(ctx taken_legs)" in
 esac
 fi
 
+# --- the twelve-slot leg text: the edge and report-source.sh agree --------------------------------------
+#
+# A stand-in worker promotes all eleven named result fields, with values that
+# hold `;`, a newline and a slot label (`pull request`), plus successor_id.
+# wait_leg's shipped edge renders worker_report; take_report's gate is the
+# shipped report-source.sh, which admits a leg report only when its own jq
+# builder makes the same bytes from koto's record of the leg. So reaching
+# report_facts is the byte-identity check, and report-source.sh is also run
+# by hand on the same session and a one-byte change to the text. successor_id
+# has no slot and never reaches worker_report.
+mkdir -p "$T/tpl-wide"
+# Named scope.md, since the leg admits the template by its file name.
+cat >"$T/tpl-wide/scope.md" <<'EOF'
+---
+name: scope
+version: "1.0"
+description: a stand-in worker that fills every leg result field
+initial_state: work
+variables:
+  TOPIC:
+    required: true
+states:
+  work:
+    accepts:
+      finish:
+        type: enum
+        values: [go]
+        required: true
+    transitions:
+      - target: done
+        when:
+          finish: go
+  done:
+    terminal: true
+    result:
+      outcome: "ok; then"
+      step: "2"
+      reason: "a; pull request x\nnext line; artifact y"
+      pr: https://github.com/acme/widgets/pull/8
+      artifact: docs/a.md
+      version: v1.2.3
+      scope: roadmap
+      host: acme/widgets
+      record: https://github.com/acme/widgets/issues/5
+      successor: coordinate-next
+      successor_id: 3f0c9a52-1111-2222-3333-444455556666
+---
+## work
+Stand-in.
+## done
+Done.
+EOF
+if section "deliver execute scope work-on" "the twelve-slot leg text"; then
+REQW=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w31"}' \
+    --requested-by coord --coordinator-of-record coordinate-w31 | jq -r .request_id)
+rows "[{\"worker\":\"w31\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQW:scope\"}]"
+(cd "$T" && koto init scope-w31 --template "$T/tpl-wide/scope.md" --var TOPIC=w31 --koto-leg "$REQW:scope" >/dev/null 2>"$T/child.err") ||
+    fail "wide: the stand-in worker attaches to its leg" "$(cat "$T/child.err")"
+(cd "$T" && koto next scope-w31 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "wide: report-source.sh admits the edge's text, so the two builders agree" report_facts "$(at)"
+WANT_TEXT=$(printf 'leg result: status success; final state done; outcome ok; then; step 2; reason a; pull request x\nnext line; artifact y; pull request https://github.com/acme/widgets/pull/8; artifact docs/a.md; version v1.2.3; scope roadmap; host acme/widgets; record https://github.com/acme/widgets/issues/5; successor coordinate-next')
+eq  "wide: the edge renders all twelve slots in order" "$WANT_TEXT" "$(ctx worker_report)"
+case "$(ctx worker_report)" in
+    *3f0c9a52*) fail "wide: successor_id stays out of worker_report" "$(ctx worker_report)" ;;
+    *) pass "wide: successor_id stays out of worker_report" ;;
+esac
+(cd "$W" && bash "$S/report-source.sh" --session "$SESS" >/dev/null 2>"$T/rs.err")
+eq  "wide: report-source.sh run by hand admits the same text" 0 "$?"
+put worker_report "$WANT_TEXT "
+(cd "$W" && bash "$S/report-source.sh" --session "$SESS" >/dev/null 2>"$T/rs.err")
+eq  "wide: one byte more and report-source.sh refuses it" 3 "$?"
+fi
+
 # --- a leg spent before the worker reported, replaced -----------------------------------------------
 #
 # A scope worker on w20's leg is cancelled before it reports. leg_spent: the
@@ -716,7 +792,7 @@ tick --with-data '{"event":"report","unit":"w3"}'
 put report_topic w1
 put report_source leg
 put wait_target "{\"path\":\"leg\",\"topic\":\"w1\",\"request\":\"$REQ\",\"leg\":\"scope\",\"disposition\":\"resolved\"}"
-put worker_report "leg result: status success; final state done; outcome scoped; step ; reason ; pull request https://github.com/acme/widgets/pull/666"
+put worker_report "leg result: status success; final state done; outcome scoped; step ; reason ; pull request https://github.com/acme/widgets/pull/666; artifact ; version ; scope ; host ; record ; successor "
 tick
 eq  "message: a leg report rewritten in context is refused, and goes to the human" surface "$(at)"
 eq  "message: that surface step still names the worker" w1 "$(ctx report_topic)"

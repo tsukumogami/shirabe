@@ -142,14 +142,18 @@ VIA=$("$KOTO" context get "$SESSION" report_source) || lib_die2 "cannot read how
 # A leg report is the one line report-source.sh builds (its format is the
 # contract with that script). Its reason field is where a worker's question
 # goes, so that field alone is read: a reason ending in `?` is a question
-# although the line ends with the pull request field. A line in any other
-# shape is read whole.
+# although the line goes on with the pull request field and the six after it.
+# The trailing slots are stripped as one chain, from the last place the whole
+# chain of labels follows, so a reason that holds `; pull request` keeps it.
+# A line in any other shape is read whole.
+LEG_TAIL='; pull request *; artifact *; version *; scope *; host *; record *; successor *'
 if [ "$VIA" = leg ]; then
     LINE=$(cat "$T/report")
+    # shellcheck disable=SC2295 # LEG_TAIL is a pattern on purpose
     case "$LINE" in
-        "leg result: "*"; reason "*"; pull request "*)
+        "leg result: "*"; reason "*$LEG_TAIL)
             LINE=${LINE#*; reason }
-            printf '%s\n' "${LINE%; pull request *}" > "$T/report" ;;
+            printf '%s\n' "${LINE%$LEG_TAIL}" > "$T/report" ;;
     esac
 fi
 REPORT=$(bash "$HERE/coord-log.sh" capture --session "$SESSION" --name REPORT --state report_facts)
