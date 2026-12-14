@@ -138,8 +138,9 @@
 #       The answer to the entry and round the `wait` evidence (the message
 #       route) or the `escalate_send` evidence (the question-tool route) names.
 #       On the escalated entry at that round it settles with Decided by the
-#       run's target, followed by ` (final: D)` when a nested coordinator's
-#       reply names a final decider; O is one of the options (its explanation
+#       seat the entry was escalated to (its Target), and a nested
+#       coordinator's final decider D goes into the answer's evidence line as
+#       `final decider: D` (shirabe#1742); O is one of the options (its explanation
 #       is the reason) or an outcome with --reason. The same answer again (its
 #       round, outcome and decider) leaves the entry as it is and adds only
 #       its own stamped line; any other answer is evidence, as --evidence.
@@ -909,9 +910,9 @@ evidence|answer)
     if [ "$MODE" = answer ]; then
         [[ $RND =~ ^[1-9][0-9]*$ ]] || refuse "an answer names its round"
         [ -n "$OUTC" ] || refuse "an answer needs an outcome"
-        # decided_by names the seat the answer came from, as a field; a final
+        # decided_by names the seat the entry went to, as a field; a final
         # decider further up is kept in the evidence line (shirabe#1742).
-        BY=$TARGET FINAL_NOTE=
+        BY=$(SEC | jq -r --arg n "$N" --arg t "$TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
         [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && FINAL_NOTE="; final decider: $FINAL"
         if has_entry "$N" ".state == \"escalated\" and .round == \"$RND\""; then
             if [ -z "$REASON" ]; then

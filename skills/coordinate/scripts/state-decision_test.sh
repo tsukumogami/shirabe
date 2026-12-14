@@ -465,6 +465,9 @@ setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator ws\"}")]" 10 ws
 ans 1 --outcome wait --final "a person"
 eq "--answer: decided_by names the seat the entry went to, as a field" "coordinator ws" "$(f 1 decided_by)"
 case "$(f 1 evidence)" in *"final decider: a person"*) ok "  ... the final decider is kept in the evidence" ;; *) bad "  ... the final decider is kept in the evidence" "$(f 1 evidence)" ;; esac
+setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator old-seat\"}")]" 10 ws
+ans 1 --outcome wait
+eq "--answer: decided_by is the entry's own target, not the run's current one" "coordinator old-seat" "$(f 1 decided_by)"
 setup "[$(E 1 escalated "$ESCALATED")]"
 to escalate_send
 log_evidence "$S" escalate_send '{"sent":"answered","decision":"1","round":"1"}'
