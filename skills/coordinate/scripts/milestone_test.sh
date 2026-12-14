@@ -187,6 +187,42 @@ bash "$MS" check-verdict "$T/v2.md" MV9 "$T/e.txt" --today 2026-10-10 >/dev/null
 bash "$MS" check-verdict "$T/v2.md" "not a tag" "$T/e.txt" >/dev/null 2>&1; eq "a malformed tag is 64" 64 $?
 bash "$MS" frobnicate >/dev/null 2>&1; eq "an unknown subcommand is 64" 64 $?
 
+echo "== check-verdict: the authority a verdict was given under =="
+# authed <authority line> [entry args...]: the entry with the line after Checked by.
+authed() { local a=$1; shift; entry "$@" | awk -v a="$a" '{ print } NR == 2 { print a }'; }
+# A synthetic dispatch id in niwa's shape (lowercase v4 UUID), built here so
+# no id-shaped literal sits in the repository.
+DID=$(printf '%08x-0000-4000-8000-%012x' 1 1)
+entry verified held held fits none none > "$T/e.txt"; check > "$T/out"
+eq "an entry with no Authority line still passes" 0 $?
+eq "  ... its authority is null" null "$(jq -c .authority "$T/out")"
+authed "Authority: owner" verified held held fits none none > "$T/e.txt"; check > "$T/out"
+eq "Authority: owner passes" 0 $?
+eq "  ... printed as authority" '"owner"|verified|2026-10-09|2' "$(jq -r '"\(.authority | tojson)|\(.verdict)|\(.checked_on)|\(.clauses | length)"' "$T/out")"
+authed "Authority: dispatcher:$DID" "verified with follow-ups" held held fits "new: a plugin search" none > "$T/e.txt"; check > "$T/out"
+eq "Authority: dispatcher:<dispatch id> passes" 0 $?
+eq "  ... printed as authority" "dispatcher:$DID" "$(jq -r .authority "$T/out")"
+# arefuse <label> <stderr phrase> <authority line> [entry args...]
+# With the Authority line every line below Checked by is one further down, so
+# the line numbers these cases expect are the ones above plus one.
+arefuse() {
+    local l=$1 p=$2 a=$3; shift 3
+    authed "$a" "$@" > "$T/e.txt"; check > /dev/null; local rc=$?
+    if [ $rc = 1 ] && grep -q -- "$p" "$T/err"; then ok "$l"; else bad "$l" "rc $rc: $(cat "$T/err")"; fi
+}
+arefuse "an authority that is neither owner nor dispatcher is refused" "line 3: Authority is \`owner\` or" "Authority: the merge seat" verified held held fits none none
+arefuse "a dispatcher with no dispatch id is refused" "line 3: Authority is" "Authority: dispatcher:" verified held held fits none none
+arefuse "a dispatch id that isn't a lowercase UUID is refused" "line 3: Authority is" "Authority: dispatcher:0B6F3C2A-9D41-4E7A-8C15-2F9E7D3A1B60" verified held held fits none none
+arefuse "an empty Authority is refused" "line 3: Authority is" "Authority: " verified held held fits none none
+arefuse "  ... later lines are named one down: Checked on" "line 4: Checked on 2026-10-11 is later than today" "Authority: owner" verified held held fits none none "" 2026-10-11
+arefuse "  ... Work checked" "line 6: Work checked is" "Authority: owner" verified held held fits none none "" "" "#12"
+arefuse "  ... Strategy fit" "line 12: verified needs the work to fit" "Authority: owner" verified held held "does not fit" none none
+arefuse "  ... Changes needed" "line 14: verified names no change" "Authority: owner" verified held held fits none rename
+entry verified held held fits none none | awk '{ print } NR == 3 { print "Authority: owner" }' > "$T/e.txt"; check >/dev/null
+[ $? = 1 ] && grep -q 'line 4: expected `Source' "$T/err" && ok "an Authority line anywhere but after Checked by is refused" || bad "an Authority line anywhere but after Checked by is refused" "$(cat "$T/err")"
+authed "Authority: owner" verified held held fits none none | sed '/^2\. held/d' > "$T/e.txt"; check >/dev/null
+[ $? = 1 ] && grep -q 'line 9: the entry judges 1 clause(s)' "$T/err" && ok "  ... the clause count is named one down too" || bad "  ... the clause count is named one down too" "$(cat "$T/err")"
+
 
 echo "== check-goal-fit =="
 # MV1 has two Evidence clauses.
