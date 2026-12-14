@@ -484,9 +484,12 @@ milestone's landing repository, where its issue lives. A brief that hands
 out only part of a milestone sets `--delivery=partial` and the gate
 requires `Part of owner/repo#n` instead. `populate --issues` exits 2 naming
 `roadmap-issues.sh ensure`, and populate ignores `## Roadmap Issues:`.
-Populate uses a milestone's prefix label (`^[A-Za-z]+[0-9]+$` before the
-heading's first colon) as its alias in rows, Dependencies cells and graph
-nodes, and FC06 accepts those labels.
+Populate uses a milestone's prefix label (`^[A-Za-z]+[0-9]+[a-z]?$` before
+the heading's first colon) as its alias in rows, Dependencies cells and graph
+nodes, and FC06 accepts those labels. The optional lowercase letter is there
+because `roadmap-issues-lib.sh` already reads a split milestone such as `M2a`
+as a milestone, and a label the issue step files under has to be one populate
+and FC06 can resolve.
 
 #### Alternatives Considered
 
