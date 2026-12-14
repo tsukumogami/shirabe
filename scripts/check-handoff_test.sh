@@ -490,16 +490,16 @@ drop_work_on_pr() {
 }
 small "pr dropped from work-on.md's done and done_already_complete" coordinate work-on \
     "receiving-side contract" "key 'pr'" "every terminal state" -- drop_work_on_pr
-WORKON_RECORD="coordinate${TAB}work-on${TAB}-${TAB}pr"
+WORKON_RECORD="coordinate${TAB}work-on${TAB}-${TAB}artifact,pr,reason,record,step"
 RECORD_LINE=$(grep -n -F -x "$WORKON_RECORD" "$REPO_ROOT/$RESULTS" | cut -d: -f1)
 small "the '-' record listing a key wait_leg doesn't copy" coordinate work-on \
     "check-handoff.results.tsv line $RECORD_LINE" "key 'repos'" \
-    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}pr,repos"
+    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}artifact,pr,reason,record,repos,step"
 small "the '-' record leaving out pr, which a work-on terminal carries" coordinate work-on \
     "check-handoff.results.tsv line $RECORD_LINE" "leaves out key 'pr'" \
-    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}-"
+    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}artifact,reason,record,step"
 small "the coordinate work-on record deleted" coordinate work-on \
-    "key 'step'" "key 'reason'" "work-on.md" \
+    "key 'host'" "key 'version'" "work-on.md" \
     -- apply "$RESULTS" '$0 != r { print }' -v r="$WORKON_RECORD"
 # koto refuses to compile a gate reading a variable nothing declares or
 # captures, naming it; the directive check fails with it.
