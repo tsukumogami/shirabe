@@ -191,7 +191,22 @@ For a free-form task, `/work-on` first creates an issue in the repository it is 
 
 ### Step 8: populate stops filing and renders prefixed labels
 
-`populate --issues` exits 2 naming ensure, header ignored, prefix labels in rows, deps and graph, FC06 accepts them (files: populate.rs, table.rs, checks.rs, populate_cli.rs, roadmap_identity fixtures, claude-md-conventions.md).
+**Goal**: `shirabe roadmap populate` no longer files issues, and a milestone heading with a prefix label renders under that label. `populate --issues` exits 2 before any `gh` call, printing that issue filing moved to `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`. Populate ignores a `## Roadmap Issues:` header (it no longer selects a mode), so a roadmap that carries one renders as it would without it. A milestone heading with a prefix label (`^[A-Za-z]+[0-9]+[a-z]?$` before the heading's first colon, as in `### M2: Search, index`, the same label the roadmap reader in `skills/roadmap/scripts/roadmap-issues-lib.sh` accepts) is keyed by that label in the generated table's rows, its Dependencies cells and its Mermaid graph nodes, even when the title holds a comma or `#N`; `feature_aliases` and `render_issueless_diagram` in `crates/shirabe/src/populate.rs` stop hardcoding `F<id>` for it. FC06's `index_alias_resolves` in `crates/shirabe-validate/src/checks.rs` accepts those labels alongside `^F[0-9]+$`. A classic `### Feature N:` / `### Milestone N:` heading keeps its `F<n>` alias. The prose that still tells an author to run `/roadmap populate <path> --issues` (`skills/roadmap/SKILL.md`, `references/phases/phase-4-validate.md`, `references/roadmap-format.md`, `skills/plan/references/phases/phase-7-creation.md`) is replaced by `roadmap-issues.sh ensure`, which Steps 1, 5 and 6 built and activation already runs.
+
+**Acceptance Criteria**:
+- [ ] `shirabe roadmap populate <roadmap> --issues` exits 2, names `roadmap-issues.sh ensure`, makes no `gh` call (a stubbed `gh` that fails on any call is not reached), and leaves the roadmap file byte-for-byte unchanged.
+- [ ] A roadmap with `## Roadmap Issues: yes` (or any value) and no flag renders the same as the same roadmap without the header; `--no-issues` behaves as before.
+- [ ] On a fixture whose headings are `### M1: Index` and `### M2: Search, index` (M2 depending on M1, title with a comma) and one with `#12` in a title, the generated table rows, the Dependencies cell and the graph nodes use `M1` and `M2`, never `F1` or `F2`; FC06 passes on the result.
+- [ ] FC06 still flags a Dependencies alias that names no row (`M9` with no M9 heading, `F9` with too few rows).
+- [ ] A roadmap with classic `### Feature N:` headings renders unchanged; the regenerated `crates/shirabe/tests/roadmap_identity.rs` fixtures differ only where a prefix-labelled roadmap's aliases changed.
+- [ ] No shipped prose tells an author to run `populate --issues` to file issues; `git grep -n "populate .*--issues" -- skills references` returns only the refusal's own documentation.
+- [ ] Every existing `populate_cli.rs`, populate unit and FC06 test passes, except the ones this step deliberately changes (the `--issues` mode and the `F<n>`-for-prefix cases), each changed one named in the step's summary.
+
+**Check**: `cargo test -p shirabe --test populate_cli` runs `populate --issues` with a failing `gh` stub first on PATH and asserts exit 2, the `roadmap-issues.sh ensure` message and an unchanged file; it renders the prefix-label fixture and asserts `M1`/`M2` in rows, Dependencies and graph nodes. `cargo test -p shirabe-validate` covers FC06 accepting `M2` and rejecting an unresolved label. `cargo test -p shirabe --test roadmap_identity` passes on the regenerated fixtures. `scripts/check-skill.sh --changed roadmap` and `scripts/check-skill.sh --changed plan` pass. No live GitHub issue is touched.
+
+**Dependencies**: Step 7
+
+**Files**: `crates/shirabe/src/populate.rs` (`--issues` refusal, header ignored, prefix-label aliases in `feature_aliases` and `render_issueless_diagram`), `crates/shirabe/src/table.rs` (rows and Dependencies cells keyed by the label), `crates/shirabe-validate/src/checks.rs` (FC06 `index_alias_resolves`), `crates/shirabe/tests/populate_cli.rs`, `crates/shirabe/tests/roadmap_identity.rs` and its fixtures (regenerated with `crates/shirabe/tests/fixtures/capture_roadmap_identity.sh`), `skills/roadmap/SKILL.md`, `skills/roadmap/references/phases/phase-4-validate.md`, `skills/roadmap/references/roadmap-format.md`, `skills/plan/references/phases/phase-7-creation.md`, `references/fixes/claude-md-conventions.md` (where it names populate filing)
 
 ## Implementation Sequence
 
