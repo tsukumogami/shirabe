@@ -3631,7 +3631,9 @@ resolved, or `watch: back` to return to the hub.
 <!-- details -->
 
 A promoted result moves on to `take_report` with the leg's status, final
-state, outcome, step, reason and pull request as the report. An explicit or
+state and the result's named fields (outcome, step, reason, pull request,
+artifact, version, scope, host, record and successor, each slot present and
+empty when the worker left it out) as the report. An explicit or
 refused result, or an abandoned or missing leg, means the worker's session
 recorded no result: the leg was spent early, and `leg_spent` follows. A leg is read once:
 `wait-target.sh` marks it taken, so a report routed to a fix or to the human
