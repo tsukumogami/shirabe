@@ -425,9 +425,10 @@ DC_RE_LEG='^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$'
 # A koto session name, as a leg's bound child is recorded.
 DC_RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 # A launched worker's identity, as its leg key keeps it (shirabe#2678): the
-# harness id niwa's `Dispatched session` line names (a Claude Code session
-# id, the form the cost capture matches), and niwa's dispatch id from its
-# listing row. A value that doesn't match is kept as absent.
+# harness id niwa's `Dispatched session` line names, a Claude Code session
+# id (a lowercase hex UUID; the shape is this script's own, since the cost
+# capture applies none), and niwa's dispatch id from its listing row. A value
+# that doesn't match is kept as absent.
 DC_RE_HARNESS_ID='^[0-9a-f][0-9a-f-]{7,63}$'
 DC_RE_DISPATCH_ID='^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
 # A coordinator run's session name, its scope slug captured.

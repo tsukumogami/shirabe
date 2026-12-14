@@ -1736,10 +1736,17 @@ EOF
         refuse_after_open "the new request $NEW is bound to $BOUND, not $CHILD"
     fi
 
-    # 3. The new leg's key, naming where it came from.
-    NEWKEY=$(jq -c --arg n "$NEW" --arg f "$REQ" --argjson in "$INPUTS" --arg t "$TEMPLATES" \
+    # 3. The new leg's key, naming where it came from. The same worker moves,
+    # so its identity comes with it (shirabe#2678): each id the old key
+    # holds, when it still matches its pattern.
+    HID=$(dc_leg_field "$KEY" harness_id 2>/dev/null) || HID=""
+    [[ $HID =~ $DC_RE_HARNESS_ID ]] || HID=""
+    DID=$(dc_leg_field "$KEY" dispatch_id 2>/dev/null) || DID=""
+    [[ $DID =~ $DC_RE_DISPATCH_ID ]] || DID=""
+    NEWKEY=$(jq -c --arg n "$NEW" --arg f "$REQ" --argjson in "$INPUTS" --arg t "$TEMPLATES" --arg h "$HID" --arg d "$DID" \
         '{request: $n, leg, topic, state: "open", templates: ($t | split(",")), inputs: $in, from: $f}
-         + (if has("unit") then {unit} else {} end)' <<<"$KEY") &&
+         + (if has("unit") then {unit} else {} end)
+         + (if $h == "" then {} else {harness_id: $h} end) + (if $d == "" then {} else {dispatch_id: $d} end)' <<<"$KEY") &&
         NEWKEY=$(dc_leg_field "$NEWKEY" child "$CHILD") &&
         NEWKEY=$(dc_leg_field "$NEWKEY" opened "$(date -u +%Y-%m-%dT%H:%M:%SZ)") &&
         dc_leg_put "$SESSION" "$NEW" "$LEG" "$NEWKEY" ||
@@ -1989,7 +1996,7 @@ keep_identity() {
         if ! grep -q '^Dispatched session ' "$LOG"; then
             printf '%s: niwa printed no harness id for %s: its leg key keeps no worker identity\n' "$PROG" "$TOPIC" >&2
         else
-            hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
+            hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//')
             [[ $hid =~ $DC_RE_HARNESS_ID ]] || {
                 printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
                 hid=""

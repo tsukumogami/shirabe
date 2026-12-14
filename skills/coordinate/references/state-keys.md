@@ -1167,7 +1167,8 @@ tell whether a result came from the worker this leg was given to:
 `dispatch-worker.sh` writes both at the launch's confirm, before it exits,
 each only when it matches its pattern in dispatch-common.sh; a launch with no
 `Dispatched session` line is reported and keeps no harness id. When the same
-worker moves to a new leg (a re-leg, a re-brief, an execution sent), the new
+worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
+execution sent), the new
 key gets both ids copied from the old one; a dispatch to a new worker writes
 that worker's own. Neither id goes into the brief, the holding or the record,
 and no niwa caller key, nor a hash of one, is ever written to a leg key.
