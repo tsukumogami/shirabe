@@ -1271,6 +1271,18 @@ fn a_keyless_answer_is_refused_when_the_combined_read_fails() {
 }
 
 #[test]
+fn a_keyless_answer_to_an_unlisted_question_is_refused_when_part_of_the_tree_went_unread() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[],
+        &[json!({"machine": "host-b", "part": "anchor-far", "reason": "unreachable"})],
+    );
+    assert_refused_naming(&s, &mut c, "couldn't reach anchor-far on host-b");
+}
+
+#[test]
 fn a_keyless_answer_to_a_question_the_combined_read_does_not_list_is_left_to_koto() {
     // The combined read lists only what waits on the owner; an unlisted
     // question is closed or waits on someone else, and koto's own answer

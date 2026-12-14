@@ -3256,10 +3256,12 @@ fn locate_call(
 ///
 /// The check fails closed. When either read fails, or the combined read
 /// names no machine for the question, the answer is refused naming the read,
-/// before anything is written. A question not in the combined read at all
+/// before anything is written. A question not in a complete combined read
 /// is left to koto: the read lists only what waits on the owner, so an
 /// unlisted question is closed or waits on someone else, and koto's own
-/// answer checks refuse it with the reason. With `unlisted_ok` (the question isn't in this
+/// answer checks refuse it with the reason. When the read reports part of
+/// the tree unread, an unlisted question is refused instead, naming the
+/// unread parts, since it may have been raised there. With `unlisted_ok` (the question isn't in this
 /// machine's store, and koto's own not-found follows) every outcome but a
 /// question listed as raised on another machine stands aside, since no
 /// answer can be recorded here anyway.
@@ -3301,10 +3303,36 @@ fn cross_machine_key(identity: &str, at: &str, unlisted_ok: bool) -> Result<(), 
         .as_array()
         .and_then(|items| items.iter().find(|i| i["identity"] == json!(identity)))
     else {
-        // The combined read lists the questions waiting on the owner. One it
-        // doesn't list is closed or waits on someone else, and koto's own
-        // answer checks refuse it with the precise reason (already answered,
-        // not the owner's to answer), so this check stands aside.
+        // The combined read lists the questions waiting on the owner. When it
+        // reached the whole tree, one it doesn't list is closed or waits on
+        // someone else, and koto's own answer checks refuse it with the
+        // precise reason, so this check stands aside. When part of the tree
+        // went unread, the question may have been raised there, so it fails
+        // closed.
+        if let Some(parts) = read["unread"].as_array().filter(|a| !a.is_empty()) {
+            let names: Vec<String> = parts
+                .iter()
+                .map(|p| {
+                    match (
+                        p.get("part").and_then(Value::as_str),
+                        p.get("machine").and_then(Value::as_str),
+                    ) {
+                        (Some(part), Some(m)) => {
+                            format!("{} on {}", untrusted::text(part), untrusted::text(m))
+                        }
+                        _ => untrusted::text(
+                            &p.as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| p.to_string()),
+                        ),
+                    }
+                })
+                .collect();
+            return refuse(format!(
+                "koto's combined read at {at} doesn't list {identity} and couldn't reach {}",
+                names.join(", ")
+            ));
+        }
         return Ok(());
     };
     match item.get("machine").and_then(Value::as_str) {
