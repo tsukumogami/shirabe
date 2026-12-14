@@ -215,7 +215,14 @@
 #   request), from (the request a re-legged key replaced) and rebriefed (the
 #   UTC time a --rebrief moved its holding to the message path; the land
 #   step then reads the round in child, board-lib.sh bl_rebriefed_round),
-#   and opened (the UTC time dispatch-worker.sh opened the leg).
+#   opened (the UTC time dispatch-worker.sh opened the leg), and the
+#   launched worker's identity: harness_id (the id niwa's `Dispatched
+#   session` line named) and dispatch_id (niwa's dispatch id, kept for audit
+#   only; nothing compares it). dispatch-worker.sh writes both at its
+#   confirm, each only when it matches DC_RE_HARNESS_ID or
+#   DC_RE_DISPATCH_ID, and rebind copies them to the new key when the same
+#   worker moves to a new leg. No niwa caller key, nor a hash of one, is
+#   ever written to a leg key.
 #   templates and
 #   inputs are the leg's declaration at dispatch. state is one of:
 #     open           dispatched on this leg; no result read yet
@@ -230,8 +237,8 @@
 #     unwatchable    after an import its worker can't be watched from this
 #                    host, and the holding reports by message
 #
-#   dc_leg_field <key-json> child|rebriefed|opened [<value>]
-#       The one accessor for those three fields of a leg key: every script
+#   dc_leg_field <key-json> child|rebriefed|opened|harness_id|dispatch_id [<value>]
+#       The one accessor for those five fields of a leg key: every script
 #       that reads or writes them goes through it, so a field renamed here
 #       is renamed for its writers and readers at once, and a caller that
 #       names a field this doesn't know is refused on stderr (return 2)
@@ -417,6 +424,13 @@ DC_RE_REQ='^[a-z0-9_][a-z0-9_-]{0,63}$'
 DC_RE_LEG='^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$'
 # A koto session name, as a leg's bound child is recorded.
 DC_RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+# A launched worker's identity, as its leg key keeps it (shirabe#2678): the
+# harness id niwa's `Dispatched session` line names, a Claude Code session
+# id (8 to 64 lowercase hex digits and dashes, which a UUID fits; the shape
+# is this script's own, since the cost capture applies none), and niwa's dispatch id from its listing row. A value
+# that doesn't match is kept as absent.
+DC_RE_HARNESS_ID='^[0-9a-f][0-9a-f-]{7,63}$'
+DC_RE_DISPATCH_ID='^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
 # A coordinator run's session name, its scope slug captured.
 DC_RE_COORD_SLUG='^coordinate-([a-z0-9-]+)-[0-9]{8}T[0-9]{6}Z$'
 DC_ENTRY_POINTS="${DC_ENTRY_POINTS:-$DC_HERE/../references/entry-points.tsv}"
@@ -760,9 +774,9 @@ dc_leg_put() {
 
 dc_leg_field() {
     case "$2" in
-        child | rebriefed | opened) ;;
+        child | rebriefed | opened | harness_id | dispatch_id) ;;
         *)
-            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened)\n' "$2" >&2
+            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id)\n' "$2" >&2
             return 2
             ;;
     esac
