@@ -127,6 +127,8 @@ DW="$T/plugin"
 mkdir -p "$DW/skills/coordinate/scripts" "$DW/scripts"
 cp "$HERE"/*.sh "$HERE"/*.jq "$DW/skills/coordinate/scripts/" || exit 1
 cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" || exit 1
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$DW/scripts/lib/" || exit 1
 S="$DW/skills/coordinate/scripts/dispatch-worker.sh"
 G="$DW/skills/coordinate/scripts/holding-recorded.sh"
 # The copied skill's decision-next.sh is a stand-in: it logs its arguments to
@@ -1390,8 +1392,11 @@ if section "scope" "--rebrief of a leg-bound worker, then the land step's round"
 # still finds that round in the session, with no result block in a report.
 # A message-path worker no re-brief moved off a leg has no stamped key, so
 # its report stays its only source.
-LANDLIB="$T/landlib"
-rm -rf "$LANDLIB"; mkdir -p "$LANDLIB"
+# At the plugin-relative depth, since state-common.sh sources
+# scripts/lib/claim-state.sh three levels up from itself.
+LANDLIB="$T/landlib/skills/coordinate/scripts"
+rm -rf "$T/landlib"; mkdir -p "$LANDLIB" "$T/landlib/scripts"
+ln -s "$DW/scripts/lib" "$T/landlib/scripts/lib"
 for f in "$DW/skills/coordinate/scripts/"*; do ln -s "$f" "$LANDLIB/"; done
 rm -f "$LANDLIB/state-holding.sh"; cp "$T/state-holding.sh" "$LANDLIB/state-holding.sh"
 land_round() { (HERE=$LANDLIB PROG=land-round KOTO_BIN=koto; . "$LANDLIB/board-lib.sh"; bl_review_evidence coord acme/widgets 12); }

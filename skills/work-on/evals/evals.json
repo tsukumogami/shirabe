@@ -1578,6 +1578,13 @@
         "Agent records the round with panel-scope.sh --record review, one entry per spawned run",
         "Agent ticks koto with nothing submitted once the round is recorded, leaving the pass to the review_verdict gate"
       ]
+    },
+    {
+      "id": 108,
+      "name": "claim-decline",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-claim-decline.sh"
     }
   ]
 }

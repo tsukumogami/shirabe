@@ -250,8 +250,14 @@ KOTO_OPEN="$PLUGIN_ROOT/scripts/koto-open.sh"
 # the paths are written in, since koto passes a command only an allowlisted
 # environment.
 mkdir -p "$WORKDIR/bin" "$WORKDIR/issues"
+# shellcheck source=../../../scripts/lib/gh-issue-testlib.sh
+. "$SRC_ROOT/scripts/lib/gh-issue-testlib.sh"
+mkdir -p "$WORKDIR/claim" && gh_issue_claim "$WORKDIR/claim" '{}'
 {
     echo '#!/usr/bin/env bash'
+    # The claim read work-on-open.sh makes before any session: every issue
+    # here is unassigned with no pull request, so it reads free.
+    printf '[ "$1 $2" = "api graphql" ] && { cat "%s"; exit 0; }\n' "$WORKDIR/claim/claim.json"
     echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
     printf 'f="%s/$3.json"\n' "$WORKDIR/issues"
     echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'

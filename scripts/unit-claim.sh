@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+# unit-claim.sh -- read one issue's claim against the session's login.
+# Read-only: it never assigns, comments or labels.
+#
+#   unit-claim.sh read --issue <owner/repo#n | n> [--parent <owner/repo#n>]
+#                      [--login L] [--allow-repos R1,R2]
+#
+# One `gh api graphql` call reads the issue's state, assignees, closing pull
+# requests (with their authors' association) and the open pull requests that
+# mention it, and, with --parent, the parent issue's state and assignees under a
+# second alias, and, without --login, the token's own login (`viewer`). The
+# facts go through scripts/lib/claim-state.sh's classify, the one reading every
+# skill shares.
+#
+# --issue takes `owner/repo#n`, or a bare `n` (or `#n`) for an issue in the
+# repository of the current directory, which gh resolves through its
+# {owner}/{repo} placeholders inside the same call. --parent names a
+# milestone's roadmap issue; the manager reads it from the roadmap's file.
+# --login defaults to the token's account; a login that doesn't match the login
+# pattern is a failed read and never reaches an output line. --allow-repos is a
+# comma-separated list of owner/repo: an issue or parent outside it is a
+# failed read, refused before any call when the issue names its repository.
+#
+# Output: key=value lines on stdout.
+#   issue= login= claim= holders= (comma-separated) via= pr_open=
+#   last_activity= age_hours= silent= parent= verdict=
+# and next= (the way forward) on held, contested and done. A failed read
+# prints issue= (and login= once known), claim=unreadable, reason= and next=;
+# `unreadable` is not a claim, and a failed read never prints claim=free.
+#
+# verdict= is the word the coordinate manager's verdict table routes on:
+# take-free for free, and for own only through the roadmap (the milestone's own
+# assignment still has to be written); take-own when the login is in the
+# issue's own assignee list; take-held for held and contested; take-done for
+# done.
+#
+# Exit codes:
+#   0   free or own
+#   10  held
+#   11  contested
+#   12  done
+#   2   the read failed: network, rate limit, permission, an unreadable login,
+#       a truncated assignee or pull-request list, an issue or parent outside
+#       --allow-repos, or an issue GitHub doesn't return
+#   64  usage
+#
+# Test hook: UNIT_CLAIM_NOW (epoch seconds) stands in for the clock.
+#
+# Requires: bash 3.2+, gh, jq.
+
+set -uo pipefail
+
+PROG=unit-claim
+HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
+. "$HERE/lib/claim-state.sh" || exit 64
+
+RE_REPO_C='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+RE_REF='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$'
+RE_BARE='^#?([1-9][0-9]*)$'
+RE_PR_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$'
+
+usage() {
+    echo "$PROG: $*" >&2
+    echo "usage: unit-claim.sh read --issue <owner/repo#n | n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]" >&2
+    exit 64
+}
+
+[ "$#" -gt 0 ] || usage "a mode is required"
+MODE="$1"
+shift
+case "$MODE" in
+    read) ;;
+    *) usage "unknown mode: $MODE" ;;
+esac
+
+ISSUE=""
+PARENT=""
+LOGIN=""
+HAVE_LOGIN=0
+ALLOW=""
+HAVE_ALLOW=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --issue) [ "$#" -ge 2 ] || usage "--issue needs a value"; ISSUE="$2"; shift ;;
+        --parent) [ "$#" -ge 2 ] || usage "--parent needs a value"; PARENT="$2"; shift ;;
+        --login) [ "$#" -ge 2 ] || usage "--login needs a value"; LOGIN="$2"; HAVE_LOGIN=1; shift ;;
+        --allow-repos) [ "$#" -ge 2 ] || usage "--allow-repos needs a value"; ALLOW="$2"; HAVE_ALLOW=1; shift ;;
+        *) usage "unknown argument: $1" ;;
+    esac
+    shift
+done
+[ -n "$ISSUE" ] || usage "--issue is required"
+
+REPO=""
+NUM=""
+if [[ "$ISSUE" =~ $RE_REF ]]; then
+    REPO="${BASH_REMATCH[1]}"; NUM="${BASH_REMATCH[2]}"
+elif [[ "$ISSUE" =~ $RE_BARE ]]; then
+    NUM="${BASH_REMATCH[1]}"
+else
+    usage "--issue must be owner/repo#n or n"
+fi
+PREPO=""
+PNUM=""
+if [ -n "$PARENT" ]; then
+    [[ "$PARENT" =~ $RE_REF ]] || usage "--parent must be owner/repo#n"
+    PREPO="${BASH_REMATCH[1]}"; PNUM="${BASH_REMATCH[2]}"
+fi
+
+# The issue as printed: owner/repo#n once the repository is known.
+issue_ref() { if [ -n "$REPO" ]; then printf '%s#%s' "$REPO" "$NUM"; else printf '#%s' "$NUM"; fi; }
+COMMAND="unit-claim.sh read --issue $ISSUE${PARENT:+ --parent $PARENT}"
+
+# unreadable <reason> <next>: the one failure exit. The login line appears only
+# for a login that matched the pattern.
+unreadable() {
+    printf 'issue=%s\n' "$(issue_ref)"
+    if [ -n "$LOGIN" ] && [[ "$LOGIN" =~ $RE_LOGIN ]]; then printf 'login=%s\n' "$LOGIN"; fi
+    printf 'claim=unreadable\nreason=%s\nnext=%s\n' "$1" "$2"
+    exit 2
+}
+
+LOGIN_NEXT="run gh auth login, then re-run"
+if [ "$HAVE_LOGIN" -eq 1 ] && ! [[ "$LOGIN" =~ $RE_LOGIN ]]; then
+    LOGIN=""
+    unreadable "the login given does not match the login pattern" "$LOGIN_NEXT"
+fi
+
+# allowed <owner/repo>: true when no --allow-repos was given or the repository
+# is in it (GitHub compares names case-insensitively).
+allowed() {
+    [ "$HAVE_ALLOW" -eq 1 ] || return 0
+    local want r
+    want=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+    for r in $(printf '%s' "$ALLOW" | tr ',' ' '); do
+        [ "$(printf '%s' "$r" | tr 'A-Z' 'a-z')" = "$want" ] && return 0
+    done
+    return 1
+}
+outside_next() { printf '%s is not in a repository the roadmap names; fix the roadmap'"'"'s reference, then re-run' "$1"; }
+if [ -n "$REPO" ] && ! allowed "$REPO"; then
+    unreadable "$(issue_ref) is outside the allowed repositories" "$(outside_next "$(issue_ref)")"
+fi
+if [ -n "$PREPO" ] && ! allowed "$PREPO"; then
+    unreadable "the parent $PARENT is outside the allowed repositories" "$(outside_next "$PARENT")"
+fi
+
+command -v gh >/dev/null 2>&1 || unreadable "gh is not on PATH" "install gh and run gh auth login, then re-run"
+command -v jq >/dev/null 2>&1 || unreadable "jq is not on PATH" "install jq, then re-run"
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/unit-claim.XXXXXX") || unreadable "could not make a scratch directory" "re-run: $COMMAND"
+trap 'rm -rf "$T"' EXIT
+
+VIEWER=""
+[ "$HAVE_LOGIN" -eq 1 ] || VIEWER="viewer { login }"
+PVARS=""
+PBLOCK=""
+if [ -n "$PARENT" ]; then
+    PVARS=', $powner: String!, $prepo: String!, $pnumber: Int!'
+    PBLOCK='parent: repository(owner: $powner, name: $prepo) { nameWithOwner
+      issue(number: $pnumber) { state assignees(first: 20) { pageInfo { hasNextPage } nodes { login } } } }'
+fi
+QUERY="query(\$owner: String!, \$repo: String!, \$number: Int!$PVARS) {
+  $VIEWER
+  repository(owner: \$owner, name: \$repo) { nameWithOwner
+    issue(number: \$number) { state updatedAt
+      assignees(first: 20) { pageInfo { hasNextPage } nodes { login } }
+      closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { pageInfo { hasNextPage }
+        nodes { number url state merged updatedAt authorAssociation author { login } } }
+      timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
+        nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state updatedAt } } } } } } }
+  $PBLOCK
+}"
+
+set -- api graphql -f query="$QUERY" -F number="$NUM"
+if [ -n "$REPO" ]; then
+    set -- "$@" -f owner="${REPO%%/*}" -f repo="${REPO#*/}"
+else
+    # gh fills these from the current directory's repository, in this call.
+    set -- "$@" -F owner='{owner}' -F repo='{repo}'
+fi
+[ -z "$PARENT" ] || set -- "$@" -f powner="${PREPO%%/*}" -f prepo="${PREPO#*/}" -F pnumber="$PNUM"
+
+if ! gh "$@" > "$T/out.json" 2> "$T/err"; then
+    ERR=$(lib_scrub < "$T/err" | tr '\n' ' ')
+    case "$ERR" in
+        *[Rr]ate\ limit*|*RATE_LIMITED*)
+            unreadable "GitHub's rate limit refused the read: $ERR" \
+                "re-run after the rate limit resets (gh api rate_limit shows when): $COMMAND" ;;
+        *"Bad credentials"*|*"HTTP 401"*|*"HTTP 403"*|*"Resource not accessible"*|*"gh auth login"*)
+            unreadable "GitHub refused the read: $ERR" "run gh auth status and grant repo scope, then re-run" ;;
+        *"Could not resolve to"*)
+            unreadable "GitHub has no readable $(issue_ref): $ERR" "check the issue reference and that the token can read it, then re-run" ;;
+        *)
+            unreadable "the read failed: $ERR" "re-run once GitHub is reachable: $COMMAND" ;;
+    esac
+fi
+
+jq -e '.data.repository.issue != null' "$T/out.json" > /dev/null 2>&1 \
+    || unreadable "GitHub returned no issue for $(issue_ref)" "check the issue reference and that the token can read it, then re-run"
+
+GOT_REPO=$(jq -r '.data.repository.nameWithOwner // ""' "$T/out.json")
+[[ "$GOT_REPO" =~ $RE_REPO_C ]] || unreadable "GitHub returned no readable repository name" "re-run: $COMMAND"
+REPO="$GOT_REPO"
+allowed "$REPO" || unreadable "$(issue_ref) is outside the allowed repositories" "$(outside_next "$(issue_ref)")"
+
+if [ "$HAVE_LOGIN" -eq 0 ]; then
+    LOGIN=$(jq -r '.data.viewer.login // ""' "$T/out.json")
+    if ! [[ "$LOGIN" =~ $RE_LOGIN ]]; then
+        LOGIN=""
+        unreadable "the token's login could not be read or does not match the login pattern" "$LOGIN_NEXT"
+    fi
+fi
+
+TRUNC=$(jq -r '[
+    (if .data.repository.issue.assignees.pageInfo.hasNextPage then "assignees" else empty end),
+    (if .data.repository.issue.closedByPullRequestsReferences.pageInfo.hasNextPage then "closing pull requests" else empty end),
+    (if (.data.parent.issue.assignees.pageInfo.hasNextPage // false) then "parent assignees" else empty end)
+  ] | join(", ")' "$T/out.json")
+[ -z "$TRUNC" ] || unreadable "the $TRUNC list is longer than one read returns" \
+    "$(issue_ref) has more assignees or pull requests than one read returns; resolve it on GitHub, then re-run"
+
+if [ -n "$PARENT" ]; then
+    jq -e '.data.parent.issue != null' "$T/out.json" > /dev/null 2>&1 \
+        || unreadable "GitHub returned no issue for the parent $PARENT" "check the roadmap's issue reference, then re-run"
+fi
+
+# The facts the classifier reads, in its input shape.
+jq -c '.data as $d | $d.repository.issue as $i | {
+    state: $i.state, updatedAt: $i.updatedAt,
+    assignees: [$i.assignees.nodes[].login],
+    closing: [$i.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
+              association: .authorAssociation, author: (.author.login // null)}],
+    referencing: [($i.timelineItems.nodes // [])[] | .source? // empty | select(.state? == "OPEN") | {updatedAt}],
+    parent: (if $d.parent == null then null
+             else {state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end)
+  }' "$T/out.json" > "$T/facts.json" 2> "$T/err" \
+    || unreadable "GitHub's answer could not be read: $(lib_scrub < "$T/err" | tr '\n' ' ')" "re-run: $COMMAND"
+
+# Every login GitHub returned is held to the pattern before any output line.
+BAD=$(jq -r --arg re "$RE_LOGIN" '[.assignees[], (.closing[] | .author // empty), ((.parent // {}).assignees // [])[]]
+    | map(select(test($re) | not)) | length' "$T/facts.json")
+[ "$BAD" = 0 ] || unreadable "GitHub returned a login that does not match the login pattern" "re-run: $COMMAND"
+
+NOW="${UNIT_CLAIM_NOW:-$(date +%s)}"
+cs_classify "$LOGIN" "$NOW" < "$T/facts.json" > "$T/claim.json" 2> "$T/err" \
+    || unreadable "the claim could not be classified: $(lib_scrub < "$T/err" | tr '\n' ' ')" "re-run: $COMMAND"
+
+field() { jq -r "$1" "$T/claim.json"; }
+CLAIM=$(field .claim)
+HOLDERS=$(field '.holders | join(",")')
+VIA=$(field .claim_via)
+PR=$(field .pr)
+[[ "$PR" =~ $RE_PR_URL ]] || PR="a pull request"
+REF=$(issue_ref)
+
+case "$CLAIM:$VIA" in
+    free:*) VERDICT=take-free; RC=0 ;;
+    own:roadmap) VERDICT=take-free; RC=0 ;;
+    own:*) VERDICT=take-own; RC=0 ;;
+    held:*) VERDICT=take-held; RC=10 ;;
+    contested:*) VERDICT=take-held; RC=11 ;;
+    done:*) VERDICT=take-done; RC=12 ;;
+    *) unreadable "the classifier returned no claim" "re-run: $COMMAND" ;;
+esac
+
+ats() { printf '%s' "$1" | sed 's/^/@/; s/,/, @/g'; }
+NEXT=""
+case "$CLAIM:$VIA" in
+    held:assignee) NEXT="ask $(ats "$HOLDERS") to unassign $REF, or reassign it on GitHub, then re-run" ;;
+    held:pr) NEXT="$REF has open pull request $PR by $(ats "$HOLDERS"); close it or assign the issue, then re-run" ;;
+    held:roadmap) NEXT="$REF is held through its roadmap issue $PARENT by $(ats "$HOLDERS"); ask them to unassign $PARENT, then re-run" ;;
+    contested:assignee) NEXT="unassign one of $(ats "$LOGIN,$HOLDERS") on $REF, then re-run" ;;
+    contested:pr) NEXT="$REF has open pull request $PR by $(ats "$HOLDERS"), not a collaborator; a person closes it or assigns the issue, then re-run" ;;
+    contested:roadmap) NEXT="unassign one of $(ats "$LOGIN,$HOLDERS") on $PARENT, then re-run" ;;
+    done:*) NEXT="$REF is closed or merged; pick another unit" ;;
+esac
+
+printf 'issue=%s\nlogin=%s\nclaim=%s\nholders=%s\nvia=%s\npr_open=%s\nlast_activity=%s\nage_hours=%s\nsilent=%s\nparent=%s\nverdict=%s\n' \
+    "$REF" "$LOGIN" "$CLAIM" "$HOLDERS" "$VIA" "$(field .pr_open)" "$(field .last_activity)" \
+    "$(field .age_hours)" "$(field .silent)" "$PARENT" "$VERDICT"
+[ -z "$NEXT" ] || printf 'next=%s\n' "$NEXT"
+exit "$RC"

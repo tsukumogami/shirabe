@@ -96,6 +96,8 @@ mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
 cp "$HERE"/*.sh "$HERE"/*.jq "$S/"
 cp -R "$HERE/../references" "$PR/skills/coordinate/"
 chmod +x "$S"/*.sh
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$PR/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$PR/scripts/lib/"
 
 # --- the skeleton template ---------------------------------------------------------------
 

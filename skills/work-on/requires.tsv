@@ -87,6 +87,12 @@
 # three and nothing else: gh for the issue and its milestone, git log for the
 # files the issue names, and jq for the age arithmetic and its report.
 #
+# scripts/unit-claim.sh, which scripts/work-on-open.sh runs before any koto
+# call on an issue-backed open, reads the issue's claim in one `gh api
+# graphql` call (assignees, closing pull requests, the token's login) and
+# classifies it with jq through scripts/lib/claim-state.sh. It writes nothing
+# to GitHub. Both tools are the `always` gh and jq records below; it adds none.
+#
 # ps reads processes for two scripts. scripts/run-verification.sh tells its
 # own supervisor from a recycled pid (`ps -p <pid> -o command=`) and counts a
 # process group (`ps -A -o pgid=`); scripts/test-change.sh stamps its lock
