@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   No shirabe skill reads or writes an issue's assignee. The manager's only
   take-check is a prose instruction to read an issue's timeline for closing
@@ -42,7 +42,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   Sessions that can't message each other, and people who don't run shirabe,
   can't tell from GitHub who holds a roadmap or a milestone. No skill reads or
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-assignment-take-release](docs/briefs/BRIEF-assignment-take-release.md); carried in Absorbed Brief.
 
@@ -467,4 +467,4 @@ unassignment; guessing costs duplicated work.
 
 ## Downstream Artifacts
 
-- Design: `docs/designs/DESIGN-assignment-take-release.md` (planned)
+- Design: `docs/designs/current/DESIGN-assignment-take-release.md` (planned)
