@@ -193,6 +193,15 @@
 #      it launched (confirm it); not found means it didn't (rewrite the row
 #      `dispatch-failed`, abandon the request, exit 4); a listing that can't be
 #      read leaves `dispatching` and exits 6 for the next run or reconcile.
+#      A confirmed launch writes the worker's identity into its leg key
+#      before the run exits (keep_identity, shirabe#2678): `harness_id`, the
+#      id niwa's `Dispatched session` line names, and `dispatch_id`, niwa's
+#      dispatch id when the confirm came from its listing, each kept only
+#      when it matches its pattern. Output with no `Dispatched session` line
+#      is reported on stderr and the key keeps no harness id. A re-leg, a
+#      re-brief and a sent execution move the same worker, so rebind copies
+#      both ids to the new key (carry_identity); a new worker's dispatch
+#      writes its own. Neither id goes into the brief or the holding row.
 #      A confirmed launch also sends one `dispatched` event through
 #      scripts/emit-event.sh (docs/designs/DESIGN-fleet-cost-emit.md), run as
 #      a child whose output and status are ignored: the leg's request and
@@ -1453,6 +1462,7 @@ rebind() {
         *) die 2 "rendering the brief failed" ;;
     esac
     open_leg "$ep" "$pos" "$why"
+    carry_identity "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")"
     brief=$(bash "$HERE/render-brief.sh" --input "$input" --workspace-root "$ROOT" --return-path "$RETURN_PATH" --targets-checked)
     case "$?" in
         0) ;;
@@ -1922,12 +1932,86 @@ REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 
 confirm() {
     write_row "$(with_status "$ROW" dispatched)"
+    keep_identity
     clear_rework "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     clear_follow_up "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     retire_stranded
     send_dispatched
     printf 'session=%s\n' "$1"
     exit 0
+}
+# keep_identity: write the launched worker's identity into the leg key its
+# holding names (shirabe#2678), before the run exits, so the key holds it
+# before the coordinator reaches wait_leg: harness_id, the id niwa's
+# `Dispatched session` line names, and dispatch_id, the dispatch id of the
+# listing row when the confirm came from the listing (kept for audit only).
+# Each is kept only when it matches DC_RE_HARNESS_ID or DC_RE_DISPATCH_ID;
+# any other value is kept as absent and never printed. A launch whose output
+# has no `Dispatched session` line is reported, and its key keeps no harness
+# id. A resumed run has no niwa output to read. A holding on the message path
+# has no key, and a key that can't be read or written is reported, never
+# fatal: the worker is launched either way.
+keep_identity() {
+    local rp hid="" did="" key rc
+    rp=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
+    case "$rp" in message | '') return 0 ;; esac
+    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+        if ! grep -q '^Dispatched session ' "$LOG"; then
+            printf '%s: niwa printed no harness id for %s: its leg key keeps no worker identity\n' "$PROG" "$TOPIC" >&2
+        else
+            hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
+            [[ $hid =~ $DC_RE_HARNESS_ID ]] || {
+                printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
+                hid=""
+            }
+        fi
+    fi
+    if [ -f "$WORK/listed.json" ]; then
+        did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json" 2>/dev/null) || did=""
+        [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
+    fi
+    [ -n "$hid$did" ] || return 0
+    key=$(dc_leg_get "$SESSION" "${rp%%:*}" "${rp#*:}")
+    rc=$?
+    if [ "$rc" = 0 ]; then
+        { [ -z "$hid" ] || key=$(dc_leg_field "$key" harness_id "$hid"); } &&
+            { [ -z "$did" ] || key=$(dc_leg_field "$key" dispatch_id "$did"); } &&
+            dc_leg_put "$SESSION" "${rp%%:*}" "${rp#*:}" "$key" && return 0
+    elif [ "$rc" = 1 ]; then
+        printf '%s: %s has no leg key: its worker identity is not kept\n' "$PROG" "$rp" >&2
+        return 0
+    fi
+    printf '%s: could not write the worker identity into the leg key for %s\n' "$PROG" "$rp" >&2
+}
+# carry_identity <old return path>: the same worker moves from the leg <old>
+# names to the one open_leg just opened (a re-leg, a re-brief, an execution
+# sent), so its harness_id and dispatch_id follow it to the new key. Only a
+# key of this topic is read, and only values matching their patterns are
+# copied. A new worker's dispatch never comes here: its confirm writes its
+# own ids (keep_identity). Failures are reported, never fatal.
+carry_identity() {
+    local old=$1 okey nkey f v n=0
+    case "$old" in message | '') return 0 ;; esac
+    case "$RETURN_PATH" in message | '') return 0 ;; esac
+    okey=$(dc_leg_get "$SESSION" "${old%%:*}" "${old#*:}") || return 0
+    [ "$(jq -r '.topic // "" | strings' <<<"$okey")" = "$TOPIC" ] || return 0
+    nkey=$(dc_leg_get "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}") || {
+        printf '%s: could not read the leg key for %s: the worker identity is not carried\n' "$PROG" "$RETURN_PATH" >&2
+        return 0
+    }
+    for f in harness_id dispatch_id; do
+        v=$(dc_leg_field "$okey" "$f" 2>/dev/null) || v=""
+        case "$f" in
+            harness_id) [[ $v =~ $DC_RE_HARNESS_ID ]] || v="" ;;
+            dispatch_id) [[ $v =~ $DC_RE_DISPATCH_ID ]] || v="" ;;
+        esac
+        [ -n "$v" ] || continue
+        nkey=$(dc_leg_field "$nkey" "$f" "$v") || { n=-1; break; }
+        n=1
+    done
+    [ "$n" = 0 ] && return 0
+    [ "$n" = 1 ] && dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$nkey" && return 0
+    printf '%s: could not carry the worker identity to the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
 }
 # send_dispatched: the dispatched event (the header's step 7), from what the
 # run already holds: the holding row, the leg this run opened, niwa's output,
