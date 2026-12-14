@@ -999,18 +999,12 @@ fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
 /// Whether the session or anchor a question waits on can still answer it:
 /// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
 /// record) or a koto session at a terminal state; or `missing`, a name koto
-/// holds nothing for. `None` for a person addressee. Each name is read once
-/// per command.
-fn addressee_standing(
-    addressee: &str,
-    cache: &mut BTreeMap<String, &'static str>,
-) -> Result<Option<&'static str>, Refused> {
+/// holds nothing for. `None` for a person addressee. No cache here: the one
+/// caller, `read_standings`, reads each distinct addressee once.
+fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> {
     let Some((name, anchor)) = recipient_name(addressee) else {
         return Ok(None);
     };
-    if let Some(s) = cache.get(addressee) {
-        return Ok(Some(s));
-    }
     let standing = match koto::run(&["session", "origin", "--", name]) {
         Err(r) if r.not_found() => "missing",
         Err(r) => return Err(r),
@@ -1031,7 +1025,6 @@ fn addressee_standing(
             }
         }
     };
-    cache.insert(addressee.to_string(), standing);
     Ok(Some(standing))
 }
 
@@ -1848,8 +1841,8 @@ fn enrich(identity: &str, q: Value, item: Value, origins: &Origins) -> Result<En
 
 /// Read whether each listed question's addressee can still answer it
 /// (`addressee_standing`), under the listing's deadline. Optional: a read
-/// that fails leaves that question's standing null, and once one stops on
-/// time the rest are left null too.
+/// that fails or runs out of time leaves that addressee's questions with a
+/// null standing; the other reads on the pool still land.
 fn read_standings(g: &mut Gathered, deadline: Instant) {
     // One standing read per distinct addressee, on the bounded pool; a read
     // that timed out leaves its addressee's questions without a standing.
@@ -1864,9 +1857,7 @@ fn read_standings(g: &mut Gathered, deadline: Instant) {
         .collect();
     let addressees: Vec<String> = addressees.into_iter().collect();
     let read = koto::by(deadline, || {
-        koto::pooled(&addressees, koto::READ_POOL, |a| {
-            addressee_standing(a, &mut BTreeMap::new())
-        })
+        koto::pooled(&addressees, koto::READ_POOL, |a| addressee_standing(a))
     });
     let standings: BTreeMap<&str, Option<&'static str>> = addressees
         .iter()
