@@ -288,9 +288,13 @@ case "$1" in
             done
         fi
         case "$mode" in
+            # NIWA_HID is the harness id the `Dispatched session` line names
+            # (default 0), and NIWA_NO_HID=1 leaves the line out; NIWA_DID
+            # gives the listing row a dispatch_id.
             ok)
-                jq -c '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"}]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
-                printf 'Dispatched session 0\n  instance: /p\n  session name: %s\n' "$NIWA_NAME"
+                jq -c --arg d "${NIWA_DID:-}" '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+                [ "${NIWA_NO_HID:-}" = 1 ] || printf 'Dispatched session %s\n' "${NIWA_HID:-0}"
+                printf '  instance: /p\n  session name: %s\n' "$NIWA_NAME"
                 ;;
             fail) exit 1 ;;
             # niwa's never-wider refusal, before any instance exists.
@@ -421,7 +425,7 @@ reset() {
     printf '%s' "$PICK_ROADMAP" >"$ST/ctx/coord/pick.json"
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
-    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL
+    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
 }
 # The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
@@ -1459,6 +1463,119 @@ eq  "refused stamp: the land step reads the report's result block" "report scope
     "$(jq -r '"\(.source) \(.session) \(.status)"' <<<"$EV" 2>/dev/null)"
 fi
 
+if section "work-on" "--rebrief of a leg-bound /work-on worker"; then
+# A leg carries one result and the report just used it. A /work-on worker's
+# fix round can bind a new leg (fix-round.sh --koto-leg), so the re-brief
+# re-legs it (shirabe#2675): the spent request is abandoned, a new one is
+# opened for /work-on, the holding names it, and the brief carries it and
+# names the fix-round route for a run already at done. The scope, execute and
+# deliver sections above keep the message path.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+# fix_round is the script's alone: an input's own is dropped, so a plain
+# dispatch names no fix round.
+reset "$(jq -c '.fix_round = true' <<<"$INPUT_WORKON")"
+run >/dev/null 2>&1; RC=$?
+eq  "dispatch, /work-on: an input's own fix_round is dropped (exit 0)" 0 "$RC"
+lacks "dispatch, /work-on: and the brief names no fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+eq  "rebrief, /work-on: dispatched on a leg" "leg req_1:work-on" "$(row return_path)"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+# The spent request is still open under the topic's coordinator, which is
+# what open_leg abandons.
+jq -nc '{requests: [{request_id: "req_1", coordinator_of_record: "coordinate-plugin-api", request_state: "open"}]}' >"$ST/open_requests.json"
+# A re-brief whose input the renderer refuses touches nothing: the spent
+# request stays open and the holding keeps its leg.
+cp "$ST/ctx/brief_input.json" "$T/good_input.json"
+jq -c '.checkpoints = ["Wait for approval."]' "$T/good_input.json" >"$ST/ctx/brief_input.json"
+: >"$ST/calls.log"
+run --rebrief >/dev/null 2>&1; RC=$?
+eq  "rebrief, /work-on, refused input: exit 1" 1 "$RC"
+lacks "rebrief, /work-on, refused input: nothing abandoned" "$(calls)" "abandon-request"
+lacks "rebrief, /work-on, refused input: nothing opened" "$(calls)" "koto request create"
+eq  "rebrief, /work-on, refused input: the holding keeps its leg" "leg req_1:work-on" "$(row return_path)"
+cp "$T/good_input.json" "$ST/ctx/brief_input.json"
+# The worker launched with its identity on the spent key (shirabe#2678).
+jq -c '.harness_id = "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+eq  "rebrief, /work-on: exit 0" 0 "$RC"
+eq  "rebrief, /work-on: the fix round's new key carries the worker's ids" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
+    "$(jq -r '"\(.harness_id) \(.dispatch_id)"' "$ST/ctx/legs/req_2/work-on")"
+lacks "rebrief, /work-on: and its brief holds neither" "$B" "0a1b2c3d4e5f"
+has "rebrief, /work-on: prints the new leg" "$OUT" "leg=req_2:work-on"
+has "rebrief, /work-on: and the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
+eq  "rebrief, /work-on: the holding names the new leg" "leg req_2:work-on" "$(row return_path)"
+eq  "rebrief, /work-on: and stays dispatched" dispatched "$(row dispatch_status)"
+eq  "rebrief, /work-on: its date is updated" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+has "rebrief, /work-on: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
+has "rebrief, /work-on: a new request is opened" "$(calls)" "koto request create"
+has "rebrief, /work-on: the brief's invocation carries the new leg" "$B" "--koto-leg=req_2:work-on"
+lacks "rebrief, /work-on: not the spent one" "$B" "--koto-leg=req_1:work-on"
+# shellcheck disable=SC2016 # the ${CLAUDE_PLUGIN_ROOT} is the worker's, matched literally
+has "rebrief, /work-on: the brief names the fix round bound to the new leg" "$B" \
+    '`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg req_2:work-on --fix-report <the finding>`'
+eq  "rebrief, /work-on: no launch, the worker is kept" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "rebrief, /work-on: the spent leg's key is replaced" replaced "$(jq -r '.state // ""' "$ST/ctx/legs/req_1/work-on")"
+eq  "rebrief, /work-on: the new leg has its key" "open plugin-api" "$(jq -r '"\(.state) \(.topic)"' "$ST/ctx/legs/req_2/work-on")"
+eq  "rebrief, /work-on: the spent key carries no rebriefed stamp" "" "$(jq -r '.rebriefed // ""' "$ST/ctx/legs/req_1/work-on")"
+# The land step reads the round from the session koto records as bound to
+# the new leg: the worker's fix round.
+LANDLIB="$T/landlib"
+rm -rf "$LANDLIB"; mkdir -p "$LANDLIB"
+for f in "$DW/skills/coordinate/scripts/"*; do ln -s "$f" "$LANDLIB/"; done
+rm -f "$LANDLIB/state-holding.sh"; cp "$T/state-holding.sh" "$LANDLIB/state-holding.sh"
+land_round() { (HERE=$LANDLIB PROG=land-round KOTO_BIN=koto; . "$LANDLIB/board-lib.sh"; bl_review_evidence coord acme/widgets 12); }
+jq -c '.pull_request = "[#12](https://github.com/acme/widgets/pull/12)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+mkdir -p "$ST/requests"
+jq -nc '{request_id: "req_2", request_state: "open", legs: {"work-on": {name: "work-on", disposition: "open", bound_child: "issue_12-fix-1"}}}' >"$ST/requests/req_2.json"
+jq -nc --arg h aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '{reviewed_head: $h, seats: [
+    {seat: "architect", model: "sonnet", run: "agent-r1", verdict: "pass"},
+    {seat: "maintainer", model: "sonnet", run: "agent-r2", verdict: "pass"},
+    {seat: "pragmatic", model: "sonnet", run: "agent-r3", verdict: "pass"}]}' >"$ST/ctx/review_round.json"
+# The coordinator's own log, which the land step reads for a report: none
+# here, so the round can only come from the session on the leg.
+mkdir -p "$ST/session"
+printf '{"schema_version":1,"workflow":"coord","created_at":"2026-09-26T10:00:00.000Z"}\n' >"$ST/session/koto-coord.state.jsonl"
+EV=$(land_round 2>"$T/land.err")
+eq  "rebrief, /work-on, land: the round is read from the round bound to the new leg" "session issue_12-fix-1" \
+    "$(jq -r '"\(.source) \(.session)"' <<<"$EV" 2>/dev/null)"
+eq  "rebrief, /work-on, land: and it is a well-formed round" "ok " "$(jq -r '"\(.status) \(.reason // "")"' <<<"$EV")"
+# A /work-on worker already on the message path stays there.
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+jq -c '.return_path = "message"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+eq  "rebrief, /work-on on the message path: exit 0" 0 "$RC"
+lacks "rebrief, /work-on on the message path: prints no leg" "$OUT" "leg="
+eq  "rebrief, /work-on on the message path: stays there" message "$(row return_path)"
+lacks "rebrief, /work-on on the message path: no request opened" "$(calls)" "koto request create"
+lacks "rebrief, /work-on on the message path: the brief names no fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
+fi
+
+if section "work-on" "a leg-bound /work-on worker re-dispatched on a PLAN: the spent request is abandoned"; then
+# open_leg gives a /work-on worker on a PLAN path no leg. A request still open
+# under the topic is abandoned all the same, so a re-leg that lands on the
+# message path never leaves the spent leg open with nothing to resolve it.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.entry_args = ["docs/plans/PLAN-plugin-api.md"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+jq -nc '{requests: [{request_id: "req_1", coordinator_of_record: "coordinate-plugin-api", request_state: "open"}]}' >"$ST/open_requests.json"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>"$T/plan.err"); RC=$?
+eq  "rebrief, /work-on on a PLAN: exit 0" 0 "$RC"
+eq  "rebrief, /work-on on a PLAN: the holding is on the message path" message "$(row return_path)"
+has "rebrief, /work-on on a PLAN: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
+lacks "rebrief, /work-on on a PLAN: no request opened" "$(calls)" "koto request create"
+lacks "rebrief, /work-on on a PLAN: prints no leg" "$OUT" "leg="
+rm -f "$ST/open_requests.json"
+fi
+
 if section "deliver" "--rebrief from the importing run"; then
 # A leg reconcile found unwatchable after an import (reconcile-legs.sh): the
 # holding reports by message from then on, and the importing run re-briefs
@@ -1668,6 +1785,17 @@ has "send_execution: the leg pins the plan slug" "$(calls)" '"inputs":{"PLAN_SLU
 eq  "send_execution: nothing launched" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "send_execution: the brief is the execution's" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "/shirabe:execute docs/plans/PLAN-plugin-api.md"
 lacks "send_execution: on a leg, the brief carries no link command" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "--dispatched-by"
+# The same worker takes its execution, so its identity follows it to the new
+# leg (shirabe#2678).
+reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"')"
+export NIWA_HID=0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d NIWA_DID=disp.w7.0002
+run >/dev/null 2>&1
+unset NIWA_HID NIWA_DID
+printf '%s' "$INPUT_EXEC" >"$ST/ctx/brief_input.json"
+log_pick send_execution plugin-api
+run >/dev/null 2>&1
+eq  "send_execution: the worker's ids are carried to the execution's leg" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
+    "$(jq -r '"\(.harness_id) \(.dispatch_id)"' "$ST/ctx/legs/req_2/execute")"
 fi
 
 if section "work-on" "send_execution to the message path"; then
@@ -2015,6 +2143,111 @@ eq  "redispatch: a message-path re-dispatch: dispatches" "0 message" "$RC $(row 
 eq  "  ... and replaces the topic's earlier key" replaced "$(left_state req_7 deliver)"
 fi
 
+# --- the launched worker's identity on its leg key (shirabe#2678) -------------------------------------------
+#
+# A confirmed launch writes the worker's harness id (niwa's `Dispatched
+# session` line) and dispatch id (its listing row) into the leg key before the
+# run exits; a value off its pattern is kept as absent; the same worker moved
+# to a new leg carries both; a new worker writes its own; and neither id
+# reaches the brief, the holding or the record.
+
+HID=0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d
+DID=disp.w7.0002
+# The fields a leg key may hold: anything else (a caller key, a hash of one)
+# is a field nobody declared.
+KEY_FIELDS='["child","dispatch_id","from","harness_id","inputs","leg","new_request","opened","rebriefed","request","state","templates","topic","unit"]'
+if section "deliver" "the worker's identity on its leg key"; then
+reset "$INPUT_DELIVER"
+export NIWA_HID=$HID NIWA_DID=$DID
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "identity: the launch is confirmed" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "  ... the leg key holds the harness id and the dispatch id" "$HID $DID" \
+    "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... and nothing on stderr about them" "" "$(grep -E 'harness id|identity' "$T/id.err")"
+eq  "  ... the key holds no field outside the declared set" "[]" \
+    "$(lkey req_1 deliver | jq -c --argjson k "$KEY_FIELDS" '[keys[] | select(. as $f | $k | index($f) | not)]')"
+lacks "identity: the brief holds neither id" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$HID"
+lacks "  ... (the dispatch id)" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$DID"
+lacks "  ... nor does the holding" "$(cat "$ST/rows/plugin-api.json")" "$HID"
+lacks "  ... (the dispatch id)" "$(cat "$ST/rows/plugin-api.json")" "$DID"
+lacks "  ... nor any record write or coord-log call" "$(grep -E 'record write|^coord-log' "$ST/calls.log")" "$HID"
+lacks "  ... (the dispatch id)" "$(grep -E 'record write|^coord-log' "$ST/calls.log")" "$DID"
+lacks "  ... nor the prompt sent to the worker" "$(cat "$ST/prompt")" "$HID"
+lacks "  ... (the dispatch id)" "$(cat "$ST/prompt")" "$DID"
+reset "$INPUT_DELIVER"
+export NIWA_NO_HID=1
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "identity: no Dispatched session line still dispatches" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "  ... and the key holds no harness id" null "$(lkey req_1 deliver | jq -c .harness_id)"
+has "  ... the missing line is reported at launch" "$(cat "$T/id.err")" "niwa printed no harness id for plugin-api"
+unset NIWA_NO_HID
+reset "$INPUT_DELIVER"
+export NIWA_HID="$HID"$'\r'
+run >/dev/null 2>&1
+eq  "identity: a harness id with a trailing carriage return is kept without it" "$HID" "$(lkey req_1 deliver | jq -r .harness_id)"
+for bad_hid in "0a1b2c3d;rm" "0a1b2c3d 4e5f"; do
+    reset "$INPUT_DELIVER"
+    export NIWA_HID=$bad_hid NIWA_DID="disp 1;x"
+    OUT=$(run 2>"$T/id.err"); RC=$?
+    eq  "identity: a harness id [$bad_hid] off its pattern still dispatches" 0 "$RC"
+    eq  "  ... and neither it nor a dispatch id off its pattern is kept" "null null" \
+        "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+    has "  ... the harness id is reported as not kept" "$(cat "$T/id.err")" "is not a session id: it is not kept"
+    lacks "  ... without printing it" "$(cat "$T/id.err")" "$bad_hid"
+done
+unset NIWA_HID NIWA_DID
+fi
+
+if section "deliver" "the worker's identity: a new worker writes its own"; then
+reset "$INPUT_DELIVER"
+seed_leg req_7 deliver plugin-api open
+jq -c --arg h "$HID" --arg d "$DID" '.harness_id = $h | .dispatch_id = $d' "$ST/ctx/legs/req_7/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_7/deliver"
+req_view req_7 closed deliver open
+NEW_HID=9f8e7d6c5b4a439281706f5e4d3c2b1a
+export NIWA_HID=$NEW_HID NIWA_DID=disp.w7.0003
+run >/dev/null 2>&1; RC=$?
+eq  "identity: a re-dispatch to a new worker dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+eq  "  ... its new key holds the new worker's ids, not the earlier worker's" "$NEW_HID disp.w7.0003" \
+    "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... and the earlier key keeps its own" "$HID $DID" "$(lkey req_7 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+unset NIWA_HID NIWA_DID
+fi
+
+if section "scope" "the worker's identity: a re-leg and a re-brief carry it"; then
+reset "$INPUT_SCOPE"
+export NIWA_HID=$HID NIWA_DID=$DID
+run >/dev/null 2>&1
+unset NIWA_HID NIWA_DID
+eq  "identity: the scope worker's key holds its ids" "$HID $DID" "$(lkey req_1 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+spent resolved explicit
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+: >"$ST/calls.log"
+run --releg >/dev/null 2>"$T/rl.err"; RC=$?
+eq  "identity: --releg moves the worker: exit 0" "0 leg req_2:scope" "$RC $(row return_path)"
+lacks "  ... with no error on stderr (every function it calls is defined by then)" "$(cat "$T/rl.err")" "command not found"
+eq  "  ... and copies both ids to the new key" "$HID $DID" "$(lkey req_2 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... with no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+reset "$INPUT_SCOPE"
+export NIWA_HID=$HID NIWA_DID=$DID
+run >/dev/null 2>&1
+unset NIWA_HID NIWA_DID
+printf 'plugin-api' >"$ST/ctx/report_topic"
+waiting_leg closed
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+eq  "identity: an answered question's re-brief moves the worker to a new leg" "0 leg req_2:scope" "$RC $(row return_path)"
+eq  "  ... and copies both ids to the new key" "$HID $DID" "$(lkey req_2 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+lacks "  ... the re-brief's brief holds neither id" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$HID"
+reset "$INPUT_SCOPE"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+spent resolved explicit
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+run --releg >/dev/null 2>&1
+eq  "identity: a re-leg of a key with no ids writes none" "null null" "$(lkey req_2 scope | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+fi
+
 # --- a stranded holding (PRD R15; shirabe#732) ---------------------------------------------------------------
 
 if section "deliver" "a stranded holding"; then
@@ -2231,6 +2464,17 @@ imp_setup
 jq -c '.unit = "Feature 2: the plugin API"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
 run --releg-imported plugin-api >/dev/null 2>&1
 eq  "imported: an old key's unit is carried to the new key" '"Feature 2: the plugin API"' "$(lkey req_1 deliver | jq -c .unit)"
+# The same worker moves, so its identity follows it (shirabe#2678); an id
+# off its pattern is not carried.
+imp_setup
+jq -c '.harness_id = "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
+run --releg-imported plugin-api >/dev/null 2>&1
+eq  "imported: the old key's harness id and dispatch id are carried to the new key" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
+    "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+imp_setup
+jq -c '.harness_id = "0a1b;rm" | .dispatch_id = "disp 1"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
+run --releg-imported plugin-api >/dev/null 2>&1
+eq  "imported: ids off their patterns are not carried" "null null" "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 fi
 
 # --- the dispatched event ----------------------------------------------------------------------------------
@@ -2665,6 +2909,10 @@ if section "deliver work-on" "the role: /deliver and /work-on re-briefs render a
 for ep in deliver work-on; do
     case $ep in deliver) IN=$INPUT_DELIVER ;; work-on) IN=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER") ;; esac
     reset "$IN"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+    # On the message path, so the re-brief renders the holding's input as it
+    # stands: a leg-bound /work-on holding is re-legged, which the
+    # "--rebrief of a leg-bound /work-on worker" section covers.
+    jq -c '.return_path = "message"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
     run --rebrief >/dev/null 2>&1; eq "role: a /$ep re-brief exits 0" 0 "$?"
     jq --argjson row "$(cat "$ST/rows/plugin-api.json")" '.repo = $row.repo | .entry_point = $row.entry_point
         | .run_mode = $row.mode | .entry_args = [.entry_args[0]] | .reports_to = "lane-coord" | .dispatcher_session = "coord" | .grant = []' \

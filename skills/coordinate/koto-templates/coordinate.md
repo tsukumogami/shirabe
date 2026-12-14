@@ -41,7 +41,9 @@ version: "1.0"
 #                               request facts (classify_report's decider input)
 #   coord/board.json            verify_board: board-verdict.sh's JSON
 #                               (reasons, skipped jobs, the required set, the
-#                               checks source); when no board was read
+#                               checks source; on a red board a settled
+#                               decision accepts, `decision` names the
+#                               entries and checks); when no board was read
 #                               (board-unreadable from the record, unlinked),
 #                               the same fields with only the reason set
 #   coord/land.json             land: the verdict and its pull request, an
@@ -4117,8 +4119,9 @@ with no pull request goes back to the hub, since there is nothing to verify:
 message the worker to name its pull request, and pass it as `pull_request`
 with the report that does. A leg-bound worker's leg is spent by now and a
 message from it is refused, so for one whose report names no pull request
-classify `needs_fix` instead: `rebrief` moves it to the message path, and the
-brief asks it to name its pull request. On a milestone roadmap a milestone
+classify `needs_fix` instead: `rebrief` gives a /work-on worker a new leg and
+moves any other to the message path, and the brief asks it to name its pull
+request. On a milestone roadmap a milestone
 finished with nothing to merge (its Evidence is host state or a walkthrough)
 is classified `done` and goes to `roadmap_status`, its landed handling, with
 no request for a pull request; there, a milestone whose work should have
@@ -4179,8 +4182,9 @@ Arriving here from `land` or `land_merge` on `paused`, there is nothing to fix:
 the brief input's what-was-learned says so, names the pause from
 `coord/land.json` (or the merge's refusal), and asks the worker to send its
 ready report again when the resume line arrives and not before. The script
-moves a leg-bound worker to the message path, so its report can come back by
-message. A re-brief for a fix while its unit is paused is sent the same way,
+gives a leg-bound /work-on worker a new leg and moves any other leg-bound
+worker to the message path, so its report can come back. A
+re-brief for a fix while its unit is paused is sent the same way,
 with its message saying the fix starts at the resume.
 
 Arriving from `director_hold` on a hold, the brief input's what-was-learned
@@ -4203,13 +4207,24 @@ can't: a new dispatch renders `--role manager`. A re-brief without
 The re-brief is for the worker in `report_topic`. Its repository, entry point
 and flags come from its holding, never from the report or the brief input,
 since a report is text the worker wrote. A leg carries one result and the fix
-comes after it, so a leg-bound worker reports by message from here: the
-script moves its holding to the message path and abandons the spent request.
-A leg whose waiting run's question was answered is the exception: the script
-runs the unit's entry point again on a new leg, as `--releg` does, renders the
-brief with `answered_question` naming the closed questions, and prints
-`brief=`, `leg=` and, when it finds the worker, `session=`; message the worker
-that brief. While every question it waits on is still open it exits 9 and
+comes after it. A leg-bound /work-on worker can bind a new one, since
+/work-on's fix round takes `--koto-leg`, so the script re-legs it: it abandons
+the spent request, opens a new one for /work-on, as `--releg` does, renders
+the brief with the new `--koto-leg` and a line telling a run already at
+`done` to start that fix round on the leg, points the holding's return path
+at it, and prints `brief=`, `leg=` and, when it finds the worker, `session=`;
+message the worker that brief. The fixed result comes back on the new leg, so
+`wait` passes on it through `wait_leg` and the land step reads the round from
+the session bound to it. Any other leg-bound worker has no way to bind a new
+leg once its run ended, so the script moves its holding to the message path,
+abandons the spent request and stamps the leg's key so the land step still
+reads the round from the session bound to it; a worker already on the message
+path stays there. Both print `brief=` alone; message the worker that brief.
+A leg whose waiting run's question was answered is re-legged whatever its
+entry point, since its run is still waiting rather than finished: the script
+runs the unit's entry point again on a new leg, renders the brief with
+`answered_question` naming the closed questions, and prints `brief=`, `leg=`
+and, when it finds the worker, `session=`. While every question it waits on is still open it exits 9 and
 writes nothing: send no message and submit `sent: refused`, which goes back to
 `wait` with nothing recorded; `wait-target.sh` holds the leg as waiting until
 a question closes. A worker that's gone goes back through pick, dispatched under a new topic with
@@ -4274,6 +4289,18 @@ green (a skipped required check fails), and the merge state isn't DIRTY. Only
 each run's latest attempt counts; a skipped job that isn't required is listed,
 not failed. Unverified goes to the failure branch; a board still running goes
 back to waiting, and the worker's next message brings you here again.
+
+A red check you've ruled doesn't block the merge (a macOS timeout the reviewer
+called non-blocking, say) is accepted by settling a decision entry with it:
+`state-decision.sh --settle ... --accepts "<pr> <head> <check name>"`, once per
+check. When every red on the board is a job or required check a settled entry
+accepts at that pull request and head, and every red run is red only through
+such jobs, the head is verified, and `coord/board.json` names the entries and
+checks in `decision`. A new head, a red check no entry names, a dirty merge
+state or an entry that isn't settled still reads unverified. The board is read
+only here, so settle the entry before verify reads it; once a verify has
+already read the board red, the acceptance counts at the worker's next `done`
+report, which brings the unit back here.
 
 **What the GitHub token must read.** In every repository a unit touches: pull
 requests, issues, contents, Actions runs and their jobs, the base branch's
@@ -4728,7 +4755,7 @@ On `ask-owed`, render and record the ask, at `next_level`:
 ```
 
 Neither flag for the worker at level 0, to whom you send the printed text
-along the re-brief's message path. `--self` when `topic` is null (the subject
+in the message that carries its re-brief. `--self` when `topic` is null (the subject
 is this run), and when `next_level` is above 0 and this run wrote the brief
 the account names, the usual case since it dispatched the subject: a step up
 the told-by chain that reaches you is a self-ask. Answer a self-ask yourself,

@@ -814,8 +814,16 @@ item a line:
                "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
                "target": "<a person or coordinator <name>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
-               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
+               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>",
+               "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
+
+Accepts is set only on a settled entry, by `--settle --accepts "<pr> <head>
+<check name>"` (repeatable), and cleared when new evidence reopens it. Each
+line names a red job or required check the decision ruled non-blocking at one
+pull request and head; `board-record.sh` reads a board whose every red is
+such a check, at that pull request and head, as verified. A new head
+needs a new settle.
 
 Every entry has Decision, Round, Question, State, Source and Updated. What
 each state means, and what else it requires:
@@ -1151,6 +1159,19 @@ marks the old key `releg-pending` and then `relegged`, naming the new request,
 and writes the new request's key `open` with `from` naming the old one; or
 `unwatchable`, its holding moved to message. dispatch-common.sh lists the
 states and their meaning.
+
+The key also keeps the launched worker's identity, so a later reader can
+tell whether a result came from the worker this leg was given to:
+`harness_id`, the id niwa's `Dispatched session` line names, and
+`dispatch_id`, niwa's dispatch id from its listing, kept for audit only.
+`dispatch-worker.sh` writes both at the launch's confirm, before it exits,
+each only when it matches its pattern in dispatch-common.sh; a launch with no
+`Dispatched session` line is reported and keeps no harness id. When the same
+worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
+execution sent), the new
+key gets both ids copied from the old one; a dispatch to a new worker writes
+that worker's own. Neither id goes into the brief, the holding or the record,
+and no niwa caller key, nor a hash of one, is ever written to a leg key.
 
 A leg's result whose payload carries `question` (one question identity, or
 several separated by spaces) is a worker's run waiting on the questions it
