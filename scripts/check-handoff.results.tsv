@@ -21,8 +21,12 @@
 # copied key some terminal carries.
 #
 # /scope's terminals each carry only their own outcome's keys, and /deliver
-# reads a key a result leaves out as empty. /work-on's terminals carry only
-# `pr`; /coordinate reads the step and reason a result leaves out as empty.
+# reads a key a result leaves out as empty. /work-on's terminals carry
+# `step` and `reason` at every terminal and `pr`, `artifact` and `record` at
+# the success terminals, and none of `version`, `scope`, `host` or
+# `successor`. /deliver, /execute and /scope carry none of the leg result's
+# fields past `pr`, `step` and `reason` yet. /coordinate reads a key a result
+# leaves out as empty, so its twelve-slot text renders those slots empty.
 deliver	scope	scoped	intent,next,plan_execution_mode,plan_path,pr,startable
 deliver	scope	handed-off-multi-pr	intent,next,plan_execution_mode,plan_path,pr,startable
 deliver	scope	executed	intent,pr,pr_state
@@ -31,4 +35,7 @@ deliver	scope	abandonment	intent,pr
 deliver	scope	cancelled	intent
 deliver	scope	error	intent,step
 deliver	scope	refused	intent,next,plan_execution_mode,plan_path,reason
-coordinate	work-on	-	pr
+coordinate	work-on	-	artifact,pr,reason,record,step
+coordinate	deliver	-	pr,reason,step
+coordinate	execute	-	pr,reason,step
+coordinate	scope	-	pr,reason,step

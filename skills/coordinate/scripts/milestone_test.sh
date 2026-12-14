@@ -212,7 +212,8 @@ arefuse() {
 }
 arefuse "an authority that is neither owner nor dispatcher is refused" "line 3: Authority is \`owner\` or" "Authority: the merge seat" verified held held fits none none
 arefuse "a dispatcher with no dispatch id is refused" "line 3: Authority is" "Authority: dispatcher:" verified held held fits none none
-arefuse "a dispatch id that isn't a lowercase UUID is refused" "line 3: Authority is" "Authority: dispatcher:0B6F3C2A-9D41-4E7A-8C15-2F9E7D3A1B60" verified held held fits none none
+# Built, like DID, so no UUID literal is committed.
+arefuse "a dispatch id that isn't a lowercase UUID is refused" "line 3: Authority is" "Authority: dispatcher:$(printf '%08X-0000-4000-8000-%012X' 171 171)" verified held held fits none none
 arefuse "an empty Authority is refused" "line 3: Authority is" "Authority: " verified held held fits none none
 arefuse "  ... later lines are named one down: Checked on" "line 4: Checked on 2026-10-11 is later than today" "Authority: owner" verified held held fits none none "" 2026-10-11
 arefuse "  ... Work checked" "line 6: Work checked is" "Authority: owner" verified held held fits none none "" "" "#12"

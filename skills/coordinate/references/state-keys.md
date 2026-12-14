@@ -812,9 +812,9 @@ item a line:
                "reason": "<its reason, or what a hold waits on>", "context": "<what is being decided and why now>",
                "problem": "<what is unresolved and why the coordinator can't settle it>",
                "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
-               "target": "<a person or coordinator <topic>>", "owed": "<empty, escalation, withdrawal or reply>",
+               "target": "<a person or coordinator <name>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
-               "outcome": "<outcome and reason>", "decided_by": "<who decided>",
+               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>",
                "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
 
@@ -858,6 +858,13 @@ that question (`koto decisions attempts --in=<session> --question
 <identity>`); a need takes none. It owes no reply message, since its answer
 is koto's: `--answer` settles it from koto's answer and decider, and refuses
 an `--outcome` that differs.
+
+**The target.** The seat the record's Run reports-to row names:
+`<name> at <address>` is `coordinator <name>`, and the name, which a
+succession keeps while it rewrites the address, is what entries match on. A
+bare `<name>`, or no row, falls back to the REPORTS_TO variable
+(`coordinator <topic>`), and to `a person` without one. An answer's Decided by
+is that seat alone; a final decider further up is kept in its evidence line.
 
 **The release.** Up to four entries are in State `escalated` for one target at a time.
 Each write releases queued entries held by a question into free places, most

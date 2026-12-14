@@ -451,17 +451,17 @@ reset "$ROWS"
 # req_g's execute leg, resolved with a result gamma's own session promoted, and
 # the report wait_leg's edge builds from it.
 printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"resolved","result_source":"promoted","result_final_state":"done","result":{"status":"success","payload":{"outcome":"ready","pr":"https://github.com/acme/widgets/pull/9"}}}}}\n' >"$ST/req/req_g.json"
-LEGREPORT='leg result: status success; final state done; outcome ready; step ; reason ; pull request https://github.com/acme/widgets/pull/9'
+LEGREPORT='leg result: status success; final state done; outcome ready; step ; reason ; pull request https://github.com/acme/widgets/pull/9; artifact ; version ; scope ; host ; record ; successor '
 printf '%s' "$LEGREPORT" >"$ST/ctx/worker_report"
 printf '{"path":"leg","topic":"gamma","request":"req_g","leg":"execute"}\n' >"$ST/ctx/wait_target"
 eq  "source: a leg report from the recorded leg the wait read is admitted" 0 "$(src gamma leg)"
 # Values rendered as koto renders them into the edge: false as `false`, and a
 # payload that isn't an object as empty fields.
 printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"resolved","result_source":"promoted","result_final_state":"done","result":{"status":"success","payload":{"outcome":false,"step":3}}}}}\n' >"$ST/req/req_g.json"
-printf '%s' 'leg result: status success; final state done; outcome false; step 3; reason ; pull request ' >"$ST/ctx/worker_report"
+printf '%s' 'leg result: status success; final state done; outcome false; step 3; reason ; pull request ; artifact ; version ; scope ; host ; record ; successor ' >"$ST/ctx/worker_report"
 eq  "source: false and a number render as koto renders them" 0 "$(src gamma leg)"
 printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"resolved","result_source":"promoted","result_final_state":"done","result":{"status":"success","payload":"a string"}}}}\n' >"$ST/req/req_g.json"
-printf '%s' 'leg result: status success; final state done; outcome ; step ; reason ; pull request ' >"$ST/ctx/worker_report"
+printf '%s' 'leg result: status success; final state done; outcome ; step ; reason ; pull request ; artifact ; version ; scope ; host ; record ; successor ' >"$ST/ctx/worker_report"
 eq  "source: a payload that isn't an object renders as empty fields" 0 "$(src gamma leg)"
 printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"resolved","result_source":"promoted","result_final_state":"done","result":{"status":"success","payload":{"outcome":"ready","pr":"https://github.com/acme/widgets/pull/9"}}}}}\n' >"$ST/req/req_g.json"
 printf '%s' "${LEGREPORT%/9}/66" >"$ST/ctx/worker_report"
