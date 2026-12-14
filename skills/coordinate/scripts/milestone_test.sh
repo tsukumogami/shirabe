@@ -190,7 +190,9 @@ bash "$MS" frobnicate >/dev/null 2>&1; eq "an unknown subcommand is 64" 64 $?
 echo "== check-verdict: the authority a verdict was given under =="
 # authed <authority line> [entry args...]: the entry with the line after Checked by.
 authed() { local a=$1; shift; entry "$@" | awk -v a="$a" '{ print } NR == 2 { print a }'; }
-DID=0b6f3c2a-9d41-4e7a-8c15-2f9e7d3a1b60
+# A synthetic dispatch id in niwa's shape (lowercase v4 UUID), built here so
+# no id-shaped literal sits in the repository.
+DID=$(printf '%08x-0000-4000-8000-%012x' 1 1)
 entry verified held held fits none none > "$T/e.txt"; check > "$T/out"
 eq "an entry with no Authority line still passes" 0 $?
 eq "  ... its authority is null" null "$(jq -c .authority "$T/out")"

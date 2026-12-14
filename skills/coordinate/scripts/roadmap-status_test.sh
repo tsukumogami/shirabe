@@ -437,7 +437,9 @@ echo "== --verdict: an entry naming its authority =="
 mv_seed
 bash "$RS" "${W[@]}" --unit MV1 >/dev/null 2>&1
 ventry "$T/va.txt" MV1 verified coordinate-plugins "acme/widgets#12" fits none none held held
-awk '{ print } NR == 2 { print "Authority: dispatcher:0b6f3c2a-9d41-4e7a-8c15-2f9e7d3a1b60" }' "$T/va.txt" > "$T/va2.txt"
+# A synthetic dispatch id in niwa's shape, built so no id-shaped literal is committed.
+DID=$(printf '%08x-0000-4000-8000-%012x' 1 1)
+awk -v d="$DID" '{ print } NR == 2 { print "Authority: dispatcher:" d }' "$T/va.txt" > "$T/va2.txt"
 NA=$(post "$T/va2.txt")
 OUT=$(bash "$RS" "${W[@]}" --verdict MV1 --entry "$NA" 2>"$T/err"); rc=$?
 case "$rc $OUT" in "0 https://github.com/acme/widgets/pull/"[0-9]*) ok "a verdict with an Authority line opens the roadmap pull request" ;;
