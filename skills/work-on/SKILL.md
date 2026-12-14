@@ -760,14 +760,19 @@ a submission that leaves one out. `result_check` then runs `result-fields.sh
 check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
 `record` at 300, checks that `outcome` matches how the run got there, and requires
 the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
-with a `result-fields/<rule>` finding and resubmits. A child of `/execute` gets its
-fields from its edge into `done`. `pr` is the URL submitted as `pr_url` with
+with a `result-fields/<rule>` finding and resubmits, or, for a missing pull request
+URL that no resubmit can supply, submits `result_status: blocked` with a
+`failure_reason` and ends at `done_blocked`. A child of `/execute` gets its
+fields from its edge into `done`, with `outcome` `shared_branch` when it committed
+to `/execute`'s shared branch and opened no pull request of its own. `pr` is the URL submitted as `pr_url` with
 `pr_status: created`; an already-complete issue or a child on `/execute`'s shared
 branch resolves it to `""`, and koto lists it under `missing`. The payload carries
-no head: a coordinator reads that from GitHub when it verifies. `done_blocked`,
-`validation_exit` and `skipped_due_to_dep_failure` fill `outcome` and `step` with
-their own names (`blocked` for `done_blocked`) and `reason` from the failure
-reason. `done_waiting` is a failure whose payload adds `question`, the identity of
+no head: a coordinator reads that from GitHub when it verifies. `done_blocked` and
+`validation_exit` fill `step` with their own names, `outcome` with `blocked` and
+`validation_exit`, and `reason` from the `failure_reason` every edge that leads to
+them writes (a validation `exit` writes its `rationale` there).
+`skipped_due_to_dep_failure` fills `outcome` `skipped`, its own name as `step`,
+and a fixed `reason`, since no edge of this run leads to it. `done_waiting` is a failure whose payload adds `question`, the identity of
 the question the run waits on, and carries no `pr`. A coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 

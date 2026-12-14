@@ -34,7 +34,8 @@
 #          with valid fields reaches done;
 #        - the same as a child (ci_pass_counting straight to done): the
 #          literal fields and the URL;
-#        - created with no pr_url: held at result_check, pr-missing;
+#        - created with no pr_url: held at result_check, pr-missing, and
+#          result_status blocked ends at done_blocked with the stated reason;
 #        - done_already_complete with and without pr_url in context, and an
 #          outcome that doesn't match the route held;
 #        - done_blocked (no closing keyword): status failure, outcome
@@ -136,6 +137,17 @@ if extract_state result_check | grep -q 'skills/work-on/scripts/result-fields.sh
 else
     fail "result_check does not run result-fields.sh check"
 fi
+# validation_exit's reason is ${context.failure_reason}, so each validation
+# state's exit edge (to decide_first, in front of validation_exit) writes it,
+# or the reason is empty or a stale one from an earlier lap.
+for s in task_validation post_research_validation plan_validation; do
+    # shellcheck disable=SC2016 # the ${...} is koto's, matched literally
+    if grep -q "^          failure_reason: \"$s exit: \${evidence.rationale}\"\$" <<<"$(extract_state "$s")"; then
+        pass "$s's exit edge writes failure_reason from its rationale"
+    else
+        fail "$s's exit edge writes no failure_reason"
+    fi
+done
 
 # --- 2. engine -----------------------------------------------------------------------
 
@@ -365,6 +377,11 @@ if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
     eq "no pr_url: the run holds at result_check" result_check "$(state)"
     has_finding pr-missing && pass "no pr_url: the missing pull request is named" || fail "no pr_url: no pr-missing finding: $(head -c 600 "$DIR/tick.out")"
     eq "no pr_url: the leg is still open" '"open"' "$(leg .disposition)"
+    # No resubmit can supply pr_url, so blocked is the way out.
+    tick --with-data '{"result_status":"blocked","failure_reason":"pr_creation recorded no URL"}'
+    eq "no pr_url: blocked ends at done_blocked" done_blocked "$(state)"
+    eq "no pr_url: the leg's status is failure" '"failure"' "$(leg .result.status)"
+    eq "no pr_url: reason carries the stated failure" '"result_check blocked: pr_creation recorded no URL"' "$(leg .result.payload.reason)"
 fi
 
 ALREADY='{"outcome":"already_complete","step":"analysis","reason":"every criterion was already met"}'

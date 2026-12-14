@@ -456,6 +456,7 @@ states:
           verdict: exit
         context_assignments:
           decide_origin: task_validation
+          failure_reason: "task_validation exit: ${evidence.rationale}"
 
   validation_exit:
     terminal: true
@@ -504,11 +505,13 @@ states:
           verdict: needs_design
         context_assignments:
           decide_origin: post_research_validation
+          failure_reason: "post_research_validation needs_design: ${evidence.rationale}"
       - target: decide_first
         when:
           verdict: exit
         context_assignments:
           decide_origin: post_research_validation
+          failure_reason: "post_research_validation exit: ${evidence.rationale}"
 
   # The setup_issue_backed and setup_free_form directives in the body below are
   # word-for-word twins; an edit to one belongs in the other.
@@ -691,6 +694,7 @@ states:
           verdict: exit
         context_assignments:
           decide_origin: plan_validation
+          failure_reason: "plan_validation exit: ${evidence.rationale}"
 
   setup_plan_backed:
     # A key in skip_if that isn't a vars. key must already be in the state's
@@ -4772,9 +4776,15 @@ states:
     accepts:
       result_status:
         type: enum
-        values: [resubmit]
+        values: [resubmit, blocked]
         required: true
-        description: Go back to result_report and submit the fields again.
+        description: >-
+          resubmit goes back to result_report to state the fields again;
+          blocked ends the run at done_blocked, for a finding no field fixes
+          (a missing pull request URL).
+      failure_reason:
+        type: string
+        description: With blocked, why the run cannot finish.
     transitions:
       - target: done
         when:
@@ -4790,6 +4800,21 @@ states:
         when:
           result_status: resubmit
           gates.result_fields.exit_code: 2
+      # pr-missing is pr_creation's, not a field result_report states, so a
+      # resubmit can't clear it: blocked is the way out, here and for a gate
+      # that can't read the fields at all.
+      - target: done_blocked
+        when:
+          result_status: blocked
+          gates.result_fields.exit_code: 1
+        context_assignments:
+          failure_reason: "result_check blocked: ${evidence.failure_reason}"
+      - target: done_blocked
+        when:
+          result_status: blocked
+          gates.result_fields.exit_code: 2
+        context_assignments:
+          failure_reason: "result_check blocked: ${evidence.failure_reason}"
 
   # The terminals' result is the payload koto promotes onto a caller's leg
   # (--koto-leg), so a coordinator reads it from koto's record instead of
@@ -4802,9 +4827,12 @@ states:
   # /execute's shared branch, or an already-complete issue) resolves pr to ""
   # and koto lists it under `missing`. There is no head: nothing on the run's
   # path records one after a CI fix is pushed, so it would go stale, and a
-  # coordinator's verify reads the head from GitHub. The failure terminals
-  # fill outcome, step and reason from literals and the failure reason every
-  # edge into them writes, so no terminal leaves one out.
+  # coordinator's verify reads the head from GitHub. done_blocked and
+  # validation_exit take reason from failure_reason, which every way into
+  # them writes: an edge's assignment (the validation states' exit edges
+  # write their rationale before decide_first), or hosted_record's script on
+  # its timeout exit; skipped_due_to_dep_failure, which no edge
+  # of this run reaches, uses a literal. So no terminal leaves one out.
   done:
     terminal: true
     result:
@@ -6690,7 +6718,9 @@ gate's findings (`result-fields/<rule>`): each names the field and the rule it
 broke, such as a reason over 500 characters. Submit `result_status: resubmit` to
 go back to `result_report` and state the fields again. A missing pull request
 URL means `pr_creation` recorded none: that is not a field this state can fix,
-so end the run blocked and report it.
+so submit `result_status: blocked` with a `failure_reason` saying so, which ends
+the run at `done_blocked`, and report it. Do the same when the gate can't read
+the fields at all (exit 2) and a resubmit doesn't clear it.
 
 ## done
 

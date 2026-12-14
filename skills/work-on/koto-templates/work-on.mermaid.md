@@ -193,6 +193,8 @@ stateDiagram-v2
     result_check --> done_already_complete : gates.result_fields.exit_code: 3
     result_check --> result_report : gates.result_fields.exit_code: 1, result_status: resubmit
     result_check --> result_report : gates.result_fields.exit_code: 2, result_status: resubmit
+    result_check --> done_blocked : gates.result_fields.exit_code: 1, result_status: blocked
+    result_check --> done_blocked : gates.result_fields.exit_code: 2, result_status: blocked
     result_report --> result_check : outcome: pr_ready
     result_report --> result_check : outcome: already_complete
     resume_waiting --> analysis : gates.decide_resume.exit_code: 10
