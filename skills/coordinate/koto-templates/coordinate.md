@@ -41,7 +41,9 @@ version: "1.0"
 #                               request facts (classify_report's decider input)
 #   coord/board.json            verify_board: board-verdict.sh's JSON
 #                               (reasons, skipped jobs, the required set, the
-#                               checks source); when no board was read
+#                               checks source; on a red board a settled
+#                               decision accepts, `decision` names the
+#                               entries and checks); when no board was read
 #                               (board-unreadable from the record, unlinked),
 #                               the same fields with only the reason set
 #   coord/land.json             land: the verdict and its pull request, an

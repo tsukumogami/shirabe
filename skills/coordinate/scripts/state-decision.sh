@@ -67,7 +67,13 @@
 #       there, so a re-report opens nothing and releases nothing twice.
 #   --take                                         decision_take
 #       The routed proposed entry to coordinator-verdict.
-#   --settle --outcome O --reason R                decision_verdict
+#   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]...
+#                                                  decision_verdict
+#       Each --accepts names a red job or required check the settle rules
+#       non-blocking at one pull request and 40-hex head; it is kept as an
+#       Accepts line, and verify (board-record.sh) reads a board whose every
+#       red is such a check as verified. A settle replaces Accepts, so a
+#       settle without --accepts leaves none.
 #       Settles the routed entry: Outcome `<O>; reason: <R>`, Decided by
 #       `the coordinator`, Owed reply when the Source is a worker, a
 #       coordinator or the dispatcher and the latest evidence isn't that
@@ -263,7 +269,9 @@ case "$MODE" in
 esac
 # --accepts: the red checks a settle accepts, each `<pr> <head> <check name>`,
 # kept as Accepts lines `#<pr> <head> <check name>` (board-record.sh reads
-# them). Only a settle written here takes them.
+# them). Only a settle written here takes them. The same line shape is
+# state-schema.jq's re_accepts_line, which checks every stored line; keep the
+# two in step.
 ACC=
 if [ "${#ACCEPTS[@]}" -gt 0 ]; then
     [ "$MODE" = settle ] || { echo "$PROG: --accepts goes with --settle only" >&2; exit 64; }

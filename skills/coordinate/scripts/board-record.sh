@@ -226,11 +226,17 @@ fi
 # checks they accepted. Any other reason (a dirty merge state, an empty board,
 # a job with no runner or no step that succeeded, a startup failure, a
 # required check missing) leaves it unverified, and so does a decisions list
-# that can't be read.
+# that can't be read. A red run counts only beside a red job of the same run,
+# which is the job it went red through; a red run with no red job listed stays
+# unverified. The Accepts line shape is state-schema.jq's re_accepts_line,
+# written by state-decision.sh --settle --accepts; this only matches the
+# `#<pr> <head> ` prefix and takes the rest as the check's name. jq exits 4
+# when the board isn't accepted; any other failure is said on stderr and the
+# board stays unverified.
 case "$TOKEN" in
     unverified\ *)
         if bl_sha_ok "${H:-}" && DEC=$(bash "$HERE/state-decision.sh" --session "$SESSION" --list 2>/dev/null) \
-           && jq --argjson d "$DEC" --arg pr "$PR" --arg h "$H" -e '
+           && { jq --argjson d "$DEC" --arg pr "$PR" --arg h "$H" -e '
                 [($d.entries // [])[] | select(.state == "settled") | .decision as $n
                  | (.accepts // "") | split("\n")[] | select(startswith("#\($pr) \($h) "))
                  | {n: $n, check: sub("^#[0-9]+ [0-9a-f]+ "; "")}] as $m
@@ -245,7 +251,9 @@ case "$TOKEN" in
                   then .verdict = "verified"
                        | .decision = {entries: ([$m[] | select(.check as $c | $red | index($c)) | .n] | unique),
                                       accepted: ($red | unique)}
-                  else empty end' "$T" > "$T.d" 2>/dev/null; then
+                  else empty end' "$T" > "$T.d" 2>"$T.e"; } \
+           || { rc=$?; [ "$rc" -eq 4 ] || [ ! -s "$T.e" ] || echo "$PROG: reading the decisions' Accepts failed (jq exit $rc): $(head -c 300 "$T.e")" >&2; rm -f "$T.d" "$T.e"; false; }; then
+            rm -f "$T.e"
             mv "$T.d" "$T"
             TOKEN="verified $PR $H"
         fi ;;

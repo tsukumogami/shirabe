@@ -390,6 +390,18 @@ eq "every red check accepted by a settled entry at the head: verified at the hea
 eq "  ... coord/board.json reads verified and names the entry and the check" \
     '{"verdict":"verified","decision":{"entries":["1"],"accepted":["test (macos-latest)"]}}' "$(ctx | jq -c '{verdict, decision}')"
 eq "  ... and keeps the board's reasons" '["run-conclusion","job-conclusion"]' "$(ctx | jq -c '[.reasons[].code]')"
+fresh; red_board '{"code": "required-conclusion", "name": "codecov/patch", "detail": "failure"}'
+decisions settled "$ACC
+#12 $H codecov/patch"
+eq "a red required check accepted beside the red job: verified at the head" "verified 12 $H" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board '{"code": "required-conclusion", "name": "codecov/patch", "detail": "failure"}'; decisions settled "$ACC"
+eq "a red required check the entry doesn't name: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board '{"code": "run-conclusion", "run": 202, "name": "lint", "detail": "failure"}'; decisions settled "$ACC"
+eq "a second red run with no red job of its own listed: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board; printf '#!/usr/bin/env bash\necho "{\\"entries\\": 7}"\n' > "$PS/state-decision.sh"
+OUT=$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>"$T/err")
+eq "a decisions list jq can't read: unverified" "unverified 12 none" "$OUT"
+grep -q "reading the decisions' Accepts failed" "$T/err" && ok "  ... and says so on stderr" || bad "  ... and says so on stderr" "$(cat "$T/err")"
 fresh; red_board; decisions coordinator-verdict ""
 eq "an entry not settled accepts nothing: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
 fresh; red_board; decisions settled "#12 ffffffffffffffffffffffffffffffffffffffff test (macos-latest)"
