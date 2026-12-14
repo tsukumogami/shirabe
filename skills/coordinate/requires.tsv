@@ -84,6 +84,12 @@ koto	decisions content read	-	always
 koto	decisions open	--at,--person,--format	always
 koto	decisions show	-	always
 koto	decisions precedent	--person,--chain,--label	always
+# teardown-questions.sh carries a retired unit's open questions to the
+# session that dispatched it, reading the unit sessions' `session origin` to
+# tell an anchor dispatcher from a session; coordinate-open.sh's takeover
+# carries the questions waiting on the predecessor to the new run the same way.
+koto	decisions carry	--in,--to,--reason,--by	always
+koto	session origin	-	always
 # A Standing row citing a session's decision is read against the writer's run
 # and its request legs (standing-provenance.sh --writer): `decisions chain`
 # gives each predecessor's supersede marker and the hops koto follows forward
