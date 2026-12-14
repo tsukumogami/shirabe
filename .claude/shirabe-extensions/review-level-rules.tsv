@@ -47,6 +47,7 @@ class	engine	skills/coordinate/scripts/start-check.sh
 class	engine	skills/coordinate/scripts/teardown-handoff.sh
 class	engine	skills/coordinate/scripts/teardown-inventory.sh
 class	engine	skills/coordinate/scripts/teardown-pass.sh
+class	engine	skills/coordinate/scripts/take-check.sh
 class	engine	skills/coordinate/scripts/teardown-questions.sh
 class	engine	skills/coordinate/scripts/teardown-verdict.sh
 class	engine	skills/coordinate/scripts/wait-target.sh
@@ -109,6 +110,7 @@ class	engine	skills/work-on/scripts/step-detail-check.sh
 class	engine	skills/work-on/scripts/test-change.sh
 class	engine	skills/work-on/scripts/verification-route.sh
 class	engine	scripts/emit-event.sh
+class	engine	scripts/unit-claim.sh
 class	engine	scripts/lib/squash-message.sh
 class	engine	scripts/pr-workflow-content.sh
 class	engine	skills/coordinate/scripts/archive-common.sh
