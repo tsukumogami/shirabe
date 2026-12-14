@@ -129,7 +129,8 @@ From `$ARGUMENTS`:
    they want to create a roadmap for
 2. **Path to existing ROADMAP** with lifecycle verb (`activate`, `done`) --
    execute the lifecycle transition via `shirabe transition <roadmap-path>
-   <status>`
+   <status>`, pairing the issues first on `activate` and syncing them after
+   `done` (see **Lifecycle Management**)
 3. **`populate <path>`** -- the issue-filing action, and the way to
    re-populate a roadmap's reserved sections out of band. A normal
    `/roadmap` run already fills those sections issuelessly (Phase 4), so
@@ -366,8 +367,9 @@ Execute phases sequentially by reading the corresponding phase file:
 ### Output
 
 Final artifact: `docs/roadmaps/ROADMAP-<topic>.md`, created in Draft status.
-After user approval, transition to Active via `shirabe transition
-<roadmap-path> Active`.
+After user approval, run `roadmap-issues.sh ensure <roadmap-path> --no-pr`
+so the roadmap and its milestones get their GitHub issues, then transition to
+Active via `shirabe transition <roadmap-path> Active`.
 
 A roadmap must be Active before merging to main. Draft roadmaps should not
 appear on the default branch -- the transition to Active signals that the
@@ -415,6 +417,25 @@ Lifecycle verbs are invoked as:
 
 Both delegate to `shirabe transition`. The cascade-only DELETED transition
 has no `/roadmap` verb form.
+
+Each verb also keeps the roadmap's GitHub issues in step, through
+`${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh`:
+
+- **`activate`** runs `roadmap-issues.sh ensure <roadmap-path> --no-pr`
+  before `shirabe transition <roadmap-path> Active`. It creates the issue of
+  the roadmap and of each unfinished milestone that records none, and writes
+  the pointers into the roadmap in the working tree, so they go into the
+  activation pull request. A `refused <TAG> <reason> -- <edit>` line stops the
+  activation, the roadmap left Draft: tell the author the edit the line names
+  and activate again once it's made. Phase 4's 4.6 has the step in full.
+- **`done`** runs `roadmap-issues.sh sync <roadmap-path>` after the
+  transition, and reports its lines: the roadmap's own issue closes as
+  completed, and each milestone issue still open closes with the reason its
+  milestone's status names.
+
+The coordinator's reconcile runs the same `ensure` without `--no-pr` on an
+Active roadmap missing a pointer; that path records the pointers in a pull
+request of its own (`skills/coordinate/references/loop.md`).
 
 ### Chain CI Gate (DRAFT-vs-READY Discipline)
 

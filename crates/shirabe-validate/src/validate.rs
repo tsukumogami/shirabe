@@ -1249,4 +1249,67 @@ mod tests {
             assert_eq!(hit.line, 4, "the finding sits on the frontmatter line");
         }
     }
+
+    /// The milestone roadmap with `<lines>` under AB2, before its
+    /// Dependencies line, and the 1-indexed line of the last line added.
+    fn with_ab2_lines(lines: &str) -> (String, usize) {
+        let (md, _) = with_issue_pointers("acme/widgets#40", "acme/pub");
+        let md = md.replacen(
+            "**Issue:** acme/pub\n",
+            &format!("**Issue:** acme/pub\n{lines}"),
+            1,
+        );
+        let last = lines.lines().last().expect("a line");
+        let lines: Vec<&str> = md.lines().collect();
+        let line = lines
+            .iter()
+            .rposition(|l| *l == last)
+            .expect("the added line")
+            + 1;
+        (md, line)
+    }
+
+    /// `**Public title:**` and `**Public text:**`, the one-line fields a
+    /// public issue made from a private roadmap's milestone is written from,
+    /// validate clean.
+    #[test]
+    fn roadmap_public_fields_validate_clean() {
+        let (md, _) = with_ab2_lines(
+            "**Public title:** Find a plugin by name\n**Public text:** A command that finds a plugin by name.\n",
+        );
+        let errs = blocking_errors(&md);
+        assert!(
+            errs.is_empty(),
+            "the public fields must validate clean, got {errs:?}"
+        );
+    }
+
+    /// Either public field repeated is an FC21 error naming the field and
+    /// the line of the repeat.
+    #[test]
+    fn a_repeated_roadmap_public_field_is_refused() {
+        for field in ["Public title", "Public text"] {
+            let (md, line) = with_ab2_lines(&format!(
+                "**Public title:** Find a plugin\n**Public text:** A command.\n**{field}:** Again\n"
+            ));
+            let errs = blocking_errors(&md);
+            let hit = errs.iter().find(|e| {
+                e.code == "FC21" && e.message.contains(&format!("repeats '**{field}:**'"))
+            });
+            let Some(hit) = hit else {
+                panic!("a repeated '**{field}:**' must be an FC21 error, got {errs:?}");
+            };
+            assert_eq!(hit.line, line, "the finding sits on the repeated line");
+            assert!(
+                hit.message.contains(&format!("at line {line}")),
+                "the message names the line: {}",
+                hit.message
+            );
+            assert_eq!(
+                errs.iter().filter(|e| e.code == "FC21").count(),
+                1,
+                "only the repeat is reported: {errs:?}"
+            );
+        }
+    }
 }

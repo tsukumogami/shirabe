@@ -80,15 +80,60 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 3: An unpaired unit is never picked or dispatched, and the brief carries its issue
 
-Pick-facts `unpaired`, dispatch-worker refuses a unit whose pick entry has `"issue": null` (not a missing key) with exit 1 and the ensure command, render-brief names the issue the work closes so the PR carries `Closes owner/repo#n`, progress-view shows it and the coordinator's exit-1 text says to run ensure, land its pointer PR and go back to pick (files: pick-facts.sh, pick-slice.jq, dispatch-worker.sh, render-brief.sh, progress-view.sh, their tests, koto-templates/coordinate.md exit-1 sentence only, coordinate evals).
+**Goal**: A roadmap unit with no recorded issue can't reach a worker. `pick-facts.sh` lists it as unpaired and never offers it; `dispatch-worker.sh` refuses it as a backstop through its existing brief-refused exit, naming the command that pairs it; and a paired unit's brief names the issue its pull request closes, so the worker's pull request carries `Closes owner/repo#n`.
+
+**Acceptance Criteria**:
+- [ ] On a roadmap where M1 records `**Issue:** owner/repo#m` and M2 records none, `pick-facts.sh` gives M1 `"issue": "owner/repo#m"` and M2 `"issue": null` (Step 1's field, unchanged), and adds a top-level `unpaired` list naming M2 by tag; M2 is not a pick candidate, and `pick-slice.jq` carries `unpaired` to the decider (its pinned key set in `pick-facts_test.sh` updated).
+- [ ] A roadmap where every unit records an issue gives `"unpaired": []`; a discipline or assigned scope has no `unpaired` key and its facts are as before.
+- [ ] `dispatch-worker.sh` given a brief whose unit matches (by `dc_unit_forms`' rule) a `coord/pick.json` entry carrying an explicit `"issue": null` exits 1 with nothing written, printing `unit M2 has no issue; run roadmap-issues.sh ensure <roadmap>`; the test is key presence (`$m | has("issue")` and `$m.issue == null`), so a unit with no `issue` key (a discipline unit) and a unit the pick didn't list dispatch as before.
+- [ ] For a paired unit `dispatch-worker.sh` passes the pick entry's `issue` into `render-brief.sh`'s input, and the rendered brief names the issue so the worker runs `/work-on owner/repo#m` and its pull request carries `Closes owner/repo#m`; an input with no `issue` field renders exactly as before. Unit identity and holding matching stay tag-keyed.
+- [ ] `progress-view.sh` shows a unit's issue (`owner/repo#m`) beside it, and marks an unpaired roadmap unit as such.
+- [ ] The coordinator template's exit-1 paragraph for `dispatch-worker.sh` gains one sentence: on a missing issue, run the named ensure command, land its pointer pull request, then go back to pick. No state or transition is added, and the template compat file's digests are recomputed with `scripts/check-template-compat.sh`.
+- [ ] Every existing pick-facts, dispatch-worker, render-brief and progress-view test passes with its assertions unchanged, apart from the slice key-set pin.
+
+**Check**: New cases in `pick-facts_test.sh`, `dispatch-worker_test.sh`, `render-brief_test.sh` and `progress-view_test.sh` assert the `unpaired` list, the exit-1 refusal text with nothing written, the issue line in the rendered brief and the progress line; a `grader: script` case in `skills/coordinate/evals/evals.json` covers the refusal; `scripts/check-skill.sh --changed coordinate` passes.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/pick-slice.jq`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/scripts/render-brief_test.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/koto-templates/coordinate.md` (exit-1 sentence only), `skills/coordinate/koto-templates/coordinate.compat.json` (digest), `skills/coordinate/evals/evals.json`
 
 ### Step 4: A private roadmap's public milestone issue uses only checked author text
 
-Visibility table, public fields, normalized leak check with rule-only refusals, no sub-issue link across visibility and no issue reference in private-side PR text (files: roadmap-issues-lib.sh, roadmap-issues_test.sh, checks.rs, roadmap-format.md).
+**Goal**: A milestone on a private roadmap whose `**Issue:**` line names a public repository of the same owner gets its issue from the author's `**Public title:**` and `**Public text:**`, after a normalized, deterministic leak check, instead of the `visibility` refusal Step 1 gave it. The issue is never linked as a sub-issue of the private roadmap issue. Every other pairing behaves as in Step 1: same-visibility pairs use the milestone's own text and are linked; a public roadmap naming a private repository, an internal repository and unreadable visibility are still refused as `visibility`.
+
+**Acceptance Criteria**:
+- [ ] On a private roadmap (stubbed `gh` reports its repository `private`) whose M2 names a `public` repository of the same owner and carries `**Public title:**` and `**Public text:**`, `ensure --no-pr` prints `created M2 owner/pub#k`, creates the issue with the public title and the public text as its body (no Outcome, Evidence, tag, path or roadmap name), records `**Issue:** owner/pub#k` under M2, prints no `linked M2` line and makes no `sub_issues` call for M2; a same-visibility M1 on the same roadmap is still created from its own text and linked.
+- [ ] The same M2 with either public field missing prints `refused M2 public-field-missing -- add **Public title:** and **Public text:** under M2`, creates nothing for M2, and the run exits 2 with the other milestones processed.
+- [ ] The leak check (a pure function in `roadmap-issues-lib.sh`, no `gh` call) normalizes the text (Unicode NFKC, format and zero-width characters removed, case folded), tokenizes on every non-letter-or-digit, and refuses, per field: any `@` (`leak:mention`); any `http://`, `https://`, markdown link or HTML tag (`leak:link`); a `docs/` substring or a token ending `.md` (`leak:path`); a whole-token match of the roadmap repository's name, as `owner/repo` or bare, or of any other private repository the roadmap records, also with its separators removed so `build-kit` catches `buildkit` and `build kit` (`leak:repo-name`); a `#n` (`leak:issue-ref`); and any of the roadmap's milestone tags (`leak:tag`). Each refusal prints `refused M2 leak:<rule> -- rewrite the public fields of M2`, naming the field, and never the matched text.
+- [ ] `roadmap-issues_test.sh` has one leak fixture per rule, plus a normalization variant (full-width or case), a separator variant and a zero-width-character variant, each asserting the full refusal line and that the matched term appears nowhere in the output.
+- [ ] A public roadmap naming a private repository, an `internal` repository and an unreadable visibility each still print the Step 1 `visibility` refusal line, unchanged.
+- [ ] `shirabe validate` accepts `**Public title:**` and `**Public text:**` as one-line milestone fields and rejects either one repeated, naming the field and the line; `roadmap-format.md` documents both fields and the refusal lines.
+- [ ] Every existing `roadmap-issues_test.sh` and `cargo test -p shirabe-validate` case passes with its assertions unchanged, apart from the Step 1 case that expected the private-to-public `visibility` refusal, which now expects `public-field-missing` or the created issue.
+
+**Check**: `skills/roadmap/scripts/roadmap-issues_test.sh` runs the private-roadmap fixture through `ensure` with a stubbed `gh` that records every call and asserts the created issue's title and body, the recorded pointer, the absence of a `sub_issues` call for M2, and each refusal line; `cargo test -p shirabe-validate` passes; `scripts/check-skill.sh --changed roadmap` passes.
+
+**Dependencies**: Step 3
+
+**Files**: `skills/roadmap/scripts/roadmap-issues-lib.sh` (leak check), `skills/roadmap/scripts/roadmap-issues.sh` (private-to-public route, no link), `skills/roadmap/scripts/roadmap-issues_test.sh`, `crates/shirabe-validate/src/checks.rs` (the two public fields), `skills/roadmap/references/roadmap-format.md`
 
 ### Step 5: Activation and the coordinator's reconcile give every Active roadmap its issues
 
-Ensure in /roadmap activation PR and pointer PR at reconcile, sync at /roadmap done (files: roadmap SKILL.md, phase-4-validate.md, coordinate references/loop.md, roadmap evals).
+**Goal**: A roadmap gets its issues at the moment it becomes Active, and an Active roadmap that is missing any of them gets them at the coordinator's reconcile. `/roadmap` runs `roadmap-issues.sh ensure <roadmap> --no-pr` in its activation, before `shirabe transition <roadmap> Active`, and the pointers go into the activation pull request. At reconcile the coordinator runs `ensure` without `--no-pr`. That path, which Step 1 left refusing with 64, now records the pointers on a branch of its own and opens one pointer pull request. The pull request's title, body and commit message never name a public issue made from a private roadmap; they say only that issue pointers were recorded. `/roadmap done` runs `roadmap-issues.sh sync <roadmap>`, so the roadmap's own issue closes as completed with the milestone issues that are still open.
+
+**Acceptance Criteria**:
+- [ ] `ensure <roadmap>` without `--no-pr`, on a roadmap missing pointers (stubbed `gh` and a git fixture repository), creates the issues exactly as `--no-pr` does. It commits the recorded pointers on a new branch, opens one pull request against the default branch, prints `pr <url>` after the created and linked lines, and exits 0. On a roadmap that already records every pointer it opens nothing, makes no commit and prints only `unchanged` lines.
+- [ ] On the private-roadmap fixture (`ROADMAP-private.md`, M2 published to `acme/pub`), the pointer pull request's title, body and commit message contain neither `acme/pub` nor M2's public issue number. A test asserts this on the recorded `gh pr create` call and the commit.
+- [ ] A refusal (`owner`, `visibility`, `public-field-missing`, `leak:<rule>`) on one milestone still opens the pointer pull request for the others. The pull request carries no refused milestone's text, and the run exits 2. A GitHub or git failure after an issue was created leaves the pointer recorded in the working tree, exits 4 and names the rerun command.
+- [ ] `/roadmap`'s activation (SKILL.md and `references/phases/phase-4-validate.md`) runs `ensure --no-pr` before the transition to Active. A refusal stops the activation and names the edit the refusal line gives. `/roadmap done` runs `sync` and reports its lines.
+- [ ] The coordinator's reconcile (`skills/coordinate/references/loop.md`) runs `ensure` on each Active roadmap in scope as an agent step of its "read the scope" step, on every start and reconcile; a pointer counts only once it reads on the default branch. It reports the `pr <url>` line and does not dispatch the unpaired unit until that pull request lands, which Step 3's dispatch refusal already enforces.
+- [ ] `skills/roadmap/evals/evals.json` gains a scenario for activation pairing the issues and one for a private roadmap's activation with a public milestone. A `grader: script` case runs `ensure` on the private fixture and checks the pull request text names no public issue.
+- [ ] Every existing `roadmap-issues_test.sh` case passes with its assertions unchanged, apart from the Step 1 case that expected `ensure` without `--no-pr` to exit 64.
+
+**Check**: `skills/roadmap/scripts/roadmap-issues_test.sh` runs `ensure` without `--no-pr` on the one-milestone and private fixtures against a stubbed `gh` and a local git repository. It asserts the branch, the single `gh pr create` call, the `pr <url>` line and that the pull request text names no public issue made from a private roadmap. `scripts/check-skill.sh --changed roadmap` and `scripts/check-skill.sh --changed coordinate` pass.
+
+**Dependencies**: Step 4
+
+**Files**: `skills/roadmap/scripts/roadmap-issues.sh` (the pointer pull request path), `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh` (`pr create`), `skills/roadmap/SKILL.md`, `skills/roadmap/references/phases/phase-4-validate.md`, `skills/coordinate/references/loop.md`, `skills/roadmap/evals/evals.json`
 
 ### Step 6: Older roadmaps adopt their issues and drift is reported and repaired
 

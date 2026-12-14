@@ -46,6 +46,12 @@
 #                       unblocked first. A unit parked on a decision reads
 #                       `waits on decision <n>`, and one whose scoping alone
 #                       landed names that pull request and its execution
+# A unit row's Unit cell names the unit's recorded issue after it,
+# `<unit> (owner/repo#n)`, when pick's facts carry one, and so does a
+# holding's whose Unit cell names a unit that does (its tag, or `<tag>:
+# <title>`). A queued roadmap unit the facts list in `unpaired` (it records
+# no issue) reads `unpaired: no issue recorded`, next `pair it with
+# roadmap-issues.sh ensure`: pick never offers it until it is paired.
 # A cell that doesn't apply reads N/A. A pull request is a clickable link,
 # `[#<n>](https://github.com/<owner>/<repo>/pull/<n>)`, never a bare number; a
 # session is inline code; no commit hash is shown, and a cell holding a
@@ -340,7 +346,8 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     def qclosed: qid != null and kok and .koto.open == false;
     def qunread: qid != null and (.koto // null) != null and (kok | not);
     def unread_note($f): "koto not read (" + ($f.reason // "read failed") + ")";
-    def unitname: if (.title // "") == "" then .unit else "\(.unit): \(.title)" end;
+    def with_issue($i): if ($i | type) == "string" then "\(.) (\($i))" else . end;
+    def unitname: (.issue // null) as $i | (if (.title // "") == "" then .unit else "\(.unit): \(.title)" end) | with_issue($i);
     def stamp: sub("T"; " ") | sub("Z$"; " UTC");
     def until_words: if . == "lifted" then "until a person resumes it"
         elif startswith("time ") then "until \(.[5:] | stamp)"
@@ -369,7 +376,12 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     then error("input: not the pick facts") else . end
     | .holdings as $h
     | (.decisions // []) as $dec
-    | [$h[] | select(.parked == true)] as $ready
+    | (.unpaired // []) as $unpaired
+    # The issue of the unit a holding covers: its Unit cell is the unit'"'"'s
+    # tag or `<tag>: <title>`.
+    | (.units) as $units
+    | def held_issue: . as $c | [$units[] | .unit as $u | select((.issue | type) == "string" and ($c == $u or ($c | startswith($u + ": ")))) | .issue][0] // null;
+      [$h[] | select(.parked == true)] as $ready
     | ($order | if . == "" then [] else split(",") end) as $o
     | (if ($ready | length) > 1 and ($o | length) == 0 then error("two or more pull requests are ready: --merge-order is required")
        elif ($o | length) > 0 and (($o | sort) != ([$ready[].worker] | sort) or ($o | unique | length) != ($o | length))
@@ -394,12 +406,12 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]
-        | row("Ready to merge"; .unit; code($w); (.pull_request | link($w));
+        | row("Ready to merge"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
               (if (.paused // null) != null then "checks passed; held by pause \(.paused)"
                elif .phase == "held" then "checks passed; merge held by your direction" else "checks passed, ready to merge" end);
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
-        | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w]; [$called[$w] // empty])),
+        | row("Blocked on you"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w)); "blocked"; $blocked[$w]; [$called[$w] // empty])),
       # An entry held by a question has no Recommendation: its options are
       # held by koto. The cell gives koto'"'"'s wording when the read brought it
       # (shirabe#2333), else names the question rather than print an empty
@@ -423,7 +435,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                  + (if $hasreason then ", because \(.reason)" else "" end)
                end); qex)),
       ($h[] | select((.parked != true) and (.worker as $w | $bk | index($w) == null)) | .worker as $w
-        | row("Ongoing"; .unit; code($w); (.pull_request | link($w));
+        | row("Ongoing"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
               ({"dispatching": "dispatching", "dispatch-failed": "dispatch failed", "stranded": "stranded"}[.dispatch_status]
                // (if .merged == true then "merged" else null end)
                // (if (.paused // null) != null then "paused (\(.paused))" else null end)
@@ -452,12 +464,14 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                      ($next[.unit] // "its verdict is given at the next pass"))),
       ($queue | to_entries[] | .key as $i | .value
         | row("Waiting to be assigned"; unitname; "N/A"; "N/A";
-              (if .blocked then "waits on \(.blocked_by | map("feature \(.)") | join(", "))"
+              (if (.unit as $x | $unpaired | index($x)) != null then "unpaired: no issue recorded"
+               elif .blocked then "waits on \(.blocked_by | map("feature \(.)") | join(", "))"
                elif (.claim // null) == "unreadable" then "claim unreadable"
                elif (.awaiting // null) != null then "waits on decision \(.awaiting)"
                elif (.follow_up // null) != null then "scoping landed in \(.follow_up.after)"
                else "ready to assign" end);
-              ($next[.unit] // (if (.paused // null) != null then "held by pause \(.paused)"
+              ($next[.unit] // (if (.unit as $x | $unpaired | index($x)) != null then "pair it with roadmap-issues.sh ensure"
+                                elif (.paused // null) != null then "held by pause \(.paused)"
                                 elif (.claim // null) == "unreadable" then "its claim is read again at the next pass"
                                 elif (.awaiting // null) != null then "parked until the decision is settled"
                                 elif (.follow_up // null) != null then "its execution: \(.follow_up.next)"

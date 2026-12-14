@@ -1179,6 +1179,16 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
                 ));
             }
         }
+        // The public fields are one line each, so a second one is a second
+        // value the published issue would have to choose between.
+        for (field, line) in &f.public_repeats {
+            errs.push(finding(
+                *line,
+                format!(
+                    "{name} repeats '**{field}:**' at line {line}; a milestone has at most one -- see skills/roadmap/references/roadmap-format.md"
+                ),
+            ));
+        }
         if let Some(first) = features.iter().find(|g| g.tag == f.tag && g.id < f.id) {
             errs.push(finding(
                 at,

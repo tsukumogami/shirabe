@@ -9,16 +9,120 @@
 #   issues/<o>_<r>_<n>.title, .body   each created issue
 #   next/<o>_<r>    the last issue number used in a repository
 #   links           one `<parent> <child>` line per sub-issue added
+#   issues/<o>_<r>_<n>.state    OPEN (or no file) or CLOSED
+#   issues/<o>_<r>_<n>.reason   the state reason, COMPLETED, NOT_PLANNED or
+#                               REOPENED (no file: none)
+#   issues/<o>_<r>_<n>.closer   who closed it last, the closer of its last
+#                               ClosedEvent: `merged` (a merged pull request)
+#                               or `other`; no file: no ClosedEvent
+#   default         the default branch `gh repo view --json defaultBranchRef`
+#                   answers (no file: main)
+#   prs/<n>.title, .body, .base, .head   each pull request `gh pr create` opened
+#   open/<branch>   the url of the open pull request whose head is <branch>
+#                   (`/` written `_`), which `gh pr list --head` answers
+#   fail            an extended regex: a call whose arguments match it fails
 # An issue's id is 1000 times its number plus a per-repository offset, kept in
 # ids as `<id> <owner/repo#n>`. Any call it doesn't serve exits 9.
 set -u
 D=${RI_GH:?RI_GH is not set}
 printf '%s\n' "$*" >> "$D/calls"
 key() { printf '%s' "$1" | tr '/' '_'; }
+if [ -s "$D/fail" ] && printf '%s\n' "$*" | grep -Eq -f "$D/fail"; then
+    echo "gh: HTTP 502: Bad Gateway" >&2
+    exit 1
+fi
+# issue_file <owner/repo> <n>: the issue's file stem, failing for none.
+issue_file() {
+    local f="$D/issues/$(key "$1")_$2"
+    [ -f "$f.title" ] || { echo "gh: Could not resolve to an issue with the number of $2" >&2; exit 1; }
+    printf '%s' "$f"
+}
 
 case "$1 ${2-}" in
+"api graphql")
+    shift 2
+    O= NM= N=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -f|-F)
+                case "$2" in
+                    owner=*) O=${2#owner=} ;;
+                    name=*) NM=${2#name=} ;;
+                    number=*) N=${2#number=} ;;
+                    query=*) ;;
+                    *) echo "gh stub: graphql field $2" >&2; exit 9 ;;
+                esac
+                shift 2 ;;
+            *) echo "gh stub: graphql $1" >&2; exit 9 ;;
+        esac
+    done
+    f=$(issue_file "$O/$NM" "$N") || exit 1
+    st=$(cat "$f.state" 2>/dev/null || echo OPEN)
+    rs=$(cat "$f.reason" 2>/dev/null || true)
+    cl=$(cat "$f.closer" 2>/dev/null || true)
+    par=$(awk -v c="$O/$NM#$N" '$2 == c { p = $1 } END { print p }' "$D/links" 2>/dev/null)
+    jq -nc --arg st "$st" --arg rs "$rs" --arg cl "$cl" --arg par "$par" '{data: {repository: {issue: {
+        state: $st, stateReason: (if $rs == "" then null else $rs end),
+        parent: (if $par == "" then null else {number: ($par | split("#")[1] | tonumber), repository: {nameWithOwner: ($par | split("#")[0])}} end),
+        timelineItems: {nodes: (if $cl == "" then [] elif $cl == "merged" then [{closer: {merged: true}}] else [{closer: null}] end)}}}}}'
+    ;;
+"issue close"|"issue reopen")
+    verb=$2 n=$3
+    shift 3
+    R= RS=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --reason) RS=$2; shift 2 ;;
+            *) echo "gh stub: issue $verb $1" >&2; exit 9 ;;
+        esac
+    done
+    f=$(issue_file "$R" "$n") || exit 1
+    if [ "$verb" = close ]; then
+        case "$RS" in completed) RS=COMPLETED ;; "not planned") RS=NOT_PLANNED ;; *) echo "gh stub: reason $RS" >&2; exit 9 ;; esac
+        echo CLOSED > "$f.state"; echo "$RS" > "$f.reason"; echo other > "$f.closer"
+    else
+        echo OPEN > "$f.state"; echo REOPENED > "$f.reason"
+    fi
+    ;;
 "repo view")
-    cat "$D/repo"
+    case "$*" in
+        *defaultBranchRef*) cat "$D/default" 2>/dev/null || echo main ;;
+        *) cat "$D/repo" ;;
+    esac
+    ;;
+"pr list")
+    shift 2
+    H=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --head) H=$2; shift 2 ;;
+            --repo|--state|--json|--jq) shift 2 ;;
+            *) echo "gh stub: pr list $1" >&2; exit 9 ;;
+        esac
+    done
+    cat "$D/open/$(key "$H")" 2>/dev/null || true
+    ;;
+"pr create")
+    shift 2
+    R= B= H= TITLE= BODY=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --base) B=$2; shift 2 ;;
+            --head) H=$2; shift 2 ;;
+            --title) TITLE=$2; shift 2 ;;
+            --body-file) BODY=$2; shift 2 ;;
+            *) echo "gh stub: pr create $1" >&2; exit 9 ;;
+        esac
+    done
+    mkdir -p "$D/prs" "$D/open"
+    n=$(( $(ls "$D/prs" | grep -c '\.title$') + 1 ))
+    printf '%s' "$TITLE" > "$D/prs/$n.title"
+    cat "$BODY" > "$D/prs/$n.body"
+    printf '%s' "$B" > "$D/prs/$n.base"
+    printf '%s' "$H" > "$D/prs/$n.head"
+    echo "https://github.com/$R/pull/$n" | tee "$D/open/$(key "$H")"
     ;;
 "issue create")
     shift 2
@@ -40,6 +144,20 @@ case "$1 ${2-}" in
     echo "https://github.com/$R/issues/$n"
     ;;
 "api --method")
+    if [ "${3-}" = PATCH ]; then
+        # A closed issue's state reason, set in place.
+        p=${4#repos/}; r=${p%/issues/*}; n=${p##*/}
+        f=$(issue_file "$r" "$n") || exit 1
+        [ "${5-} ${6-} ${7-}" = "-f state=closed -f" ] || { echo "gh stub: PATCH ${5-} ${6-} ${7-}" >&2; exit 9; }
+        case "${8-}" in
+            state_reason=completed) echo COMPLETED > "$f.reason" ;;
+            state_reason=not_planned) echo NOT_PLANNED > "$f.reason" ;;
+            *) echo "gh stub: PATCH ${8-}" >&2; exit 9 ;;
+        esac
+        echo CLOSED > "$f.state"
+        echo '{}'
+        exit 0
+    fi
     [ "${3-}" = POST ] || { echo "gh stub: api --method ${3-}" >&2; exit 9; }
     path=$4
     case "$path" in

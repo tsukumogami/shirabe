@@ -31,8 +31,10 @@
 #              none is held, so a slice with no claims is the slice it was.
 #   holdings   every holding, with the same fields left out.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
-#   go_aheads, decisions
-#              as the facts carry them; a key the facts lack stays absent. A
+#   go_aheads, decisions, unpaired
+#              as the facts carry them (unpaired, the tags of the roadmap
+#              units that record no issue and are never offered, at roadmap
+#              scope only); a key the facts lack stays absent. A
 #              key added to the facts reaches the decider only once it is
 #              named here; pick-facts_test.sh pins the slice's key set.
 #
@@ -57,7 +59,7 @@ def pick_slice:
         | {unit, issue, claim, holders, age_hours, silent, claim_via, pr_open}
           + (if .claim == "unreadable" then {claim_reason} else {} end)]) as $held
     | with_entries(select(.key | IN("scope", "name", "host", "cap", "active", "parked", "parked_bound",
-                                    "paused_all", "pauses", "go_aheads", "decisions")))
+                                    "paused_all", "pauses", "go_aheads", "decisions", "unpaired")))
     + {done: ((.done // []) + [$u[] | select(pick_slice_done) | .unit]),
        units: [$u[] | select((pick_slice_done | not) and (pick_slice_held | not))
                | if (.blocked_by | type) == "array"

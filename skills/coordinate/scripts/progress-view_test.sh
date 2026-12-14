@@ -392,9 +392,9 @@ HOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-held.json
 [ "$(printf '%s\n' "$HOUT" | sed -n 3p)" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
     && ok "  ... and the table follows it" || bad "  ... and the table follows it" "$HOUT"
 grep -qE '\| (M8|M9|M10|M11|M12): ' <<<"$HOUT" && bad "  ... a held or contested unit is not queued" "$HOUT" || ok "  ... a held or contested unit is not queued"
-grep -qF '| Waiting to be assigned | M13: T | N/A | N/A | ready to assign |' <<<"$HOUT" \
+grep -qF '| Waiting to be assigned | M13: T (acme/widgets#18) | N/A | N/A | ready to assign |' <<<"$HOUT" \
     && ok "  ... a free unit is queued as before" || bad "  ... a free unit is queued as before" "$HOUT"
-grep -qF '| Waiting to be assigned | M14: T | N/A | N/A | claim unreadable | its claim is read again at the next pass |' <<<"$HOUT" \
+grep -qF '| Waiting to be assigned | M14: T (acme/widgets#19) | N/A | N/A | claim unreadable | its claim is read again at the next pass |' <<<"$HOUT" \
     && ok "  ... an unreadable claim stays queued and says so" || bad "  ... an unreadable claim stays queued and says so" "$HOUT"
 # Silence is the facts' (168 hours in claim-state.sh): 167 hours is 6 days, not silent.
 jq --argjson c "[$(held M8 acme/widgets#12 held assignee '["alice"]' 167 false)]" '.host = "acme/widgets" | .units += $c' "$F" > "$T/pick-167.json"
@@ -409,7 +409,7 @@ jq '.units += [{unit: "M15", number: 0, title: "T", status: "Not started", done:
                 holding: null, issue: "acme/widgets#20", claim: "own", holders: [], claim_via: "roadmap", pr_open: false,
                 last_activity: "", age_hours: 0, silent: false}]' "$F" > "$T/pick-own.json"
 OOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-own.json" 2> "$T/err")
-[ "$(head -1 <<<"$OOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] && grep -qF '| M15: T | N/A | N/A | ready to assign |' <<<"$OOUT" \
+[ "$(head -1 <<<"$OOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] && grep -qF '| M15: T (acme/widgets#20) | N/A | N/A | ready to assign |' <<<"$OOUT" \
     && ok "with nothing held there is no Held elsewhere line, and an own unit is queued" || bad "with nothing held" "$OOUT"
 
 # --session: the facts are dated by their own coord/pick.json write and read
@@ -491,6 +491,24 @@ ROUT=$(KOTO_BIN="$T/bin/koto" bash "$V" --merge-order plugin-sandbox,plugin-mani
     && ok "a koto read that fails refuses the table" || bad "a failed koto read" "exit $RC: $ROUT $(cat "$T/err")"
 bash "$V" --session 'bad name' "$F" > /dev/null 2>&1; RC=$?
 [ "$RC" = 64 ] && ok "a malformed session name is a usage error" || bad "a malformed session name" "exit $RC"
+
+# A unit's recorded issue shows beside it, in a queued row and in the row of
+# the holding that covers it; a queued roadmap unit pick lists as unpaired
+# (no issue recorded) reads so, and is paired before it is offered.
+jq '(.units[] | select(.unit == "Feature 4")).issue = "acme/widgets#40"
+    | (.units[] | select(.unit == "Feature 3")).issue = "acme/widgets#30"
+    | (.units[] | select(.unit == "Feature 2")).issue = null
+    | .unpaired = ["Feature 2"]' "$F" > "$T/issues.json"
+IOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/issues.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && ok "facts carrying issues render" || bad "facts carrying issues render" "exit $RC: $(cat "$T/err")"
+grep -qF '| Waiting to be assigned | Feature 3: Plugin registry (acme/widgets#30) | N/A | N/A | ready to assign |' <<<"$IOUT" \
+    && ok "a queued unit names its issue beside it" || bad "a queued unit names its issue beside it" "$IOUT"
+grep -qF '| Ready to merge | Feature 4: Plugin sandbox (acme/widgets#40) | `plugin-sandbox` |' <<<"$IOUT" \
+    && ok "a holding's row names the issue of the unit it covers" || bad "a holding's row names its unit's issue" "$IOUT"
+grep -qF '| Waiting to be assigned | Feature 2: Plugin loader | N/A | N/A | unpaired: no issue recorded | pair it with roadmap-issues.sh ensure |' <<<"$IOUT" \
+    && ok "an unpaired unit is marked as such" || bad "an unpaired unit is marked as such" "$IOUT"
+grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest` |' <<<"$IOUT" \
+    && ok "a unit with no issue key reads as before" || bad "a unit with no issue key reads as before" "$IOUT"
 
 echo
 echo "progress-view: $PASS passed, $FAIL failed"

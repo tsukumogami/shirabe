@@ -411,11 +411,24 @@ cite the finding that drove it.
    The feature list locks once the roadmap leaves Draft, so this is the last
    moment the sections can be brought into agreement with the Features
    section. Populate is idempotent -- when nothing changed since 4.4a this
-   rewrites the same bytes and the commit in step 3 is empty of section
+   rewrites the same bytes and the commit in step 4 is empty of section
    changes. Still issueless, still no R14 gate.
-2. Run `shirabe transition <path> Active` to transition from Draft to Active
-3. Commit: `docs(roadmap): activate ROADMAP for <topic>`
-4. Create PR (or update existing PR if on a shared branch)
+2. Pair the roadmap and each unfinished milestone with its GitHub issue:
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh" ensure <roadmap-path> --no-pr
+   ```
+   It creates the issues the roadmap doesn't record yet and writes their
+   pointers into the roadmap in the working tree, so they ride in this
+   activation's pull request. Report its `created`, `linked` and `unchanged`
+   lines. A `refused <TAG> <reason> -- <edit>` line stops the activation: the
+   roadmap stays Draft, tell the author the edit the line names (the
+   milestone's `**Issue:**` line, or its `**Public title:**` and
+   `**Public text:**`), and run this step again once it's made. A `failed`
+   line (exit 4) names the command that redoes it; the pointers recorded so
+   far stay in the working tree, so run that command before going on.
+3. Run `shirabe transition <path> Active` to transition from Draft to Active
+4. Commit: `docs(roadmap): activate ROADMAP for <topic>`
+5. Create PR (or update existing PR if on a shared branch)
 
    The body describes the ROADMAP in terms a reader of the repository
    understands: the features it sequences and the order it puts them in, in a
@@ -438,8 +451,9 @@ cite the finding that drove it.
 
 The same re-run applies when `/roadmap activate <path>` is invoked
 standalone (input mode 2) on a roadmap this session did not create: populate
-issuelessly first, then transition. That is what covers roadmaps authored
-before automatic population existed.
+issuelessly first, run `roadmap-issues.sh ensure <path> --no-pr` (a refusal
+stops it there, as in step 2), then transition. That is what covers roadmaps
+authored before automatic population existed.
 
 Then present routing options:
 

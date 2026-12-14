@@ -10,7 +10,8 @@
 # issue path needs (the title, the Issue line and where it sits, the Status
 # line, Outcome and Evidence), keyed by the same heading rule.
 #
-# Requires: bash 3.2+, jq, awk, and gh for ri_visibility.
+# Requires: bash 3.2+, jq, awk, gh for ri_visibility, and perl (Encode,
+# Unicode::Normalize) for ri_leak.
 
 # The coordinator's scripts directory: state-common.sh and the milestone.sh it
 # runs are read there, and state-common.sh finds the status table through it.
@@ -86,11 +87,16 @@ ri_title() {
 
 # ri_milestones <roadmap.md>: the items, in source order, as a JSON array of
 # {number, tag, title, issue, issue_line, status_line, heading_line, outcome,
-# evidence, status, takes_work, closes}. issue is the Issue line's value as
-# written ("" without one); the *_line values are the file's line numbers (0
-# when absent). outcome joins its lines with single spaces; evidence is one
-# string per `- ` clause, its indented continuation joined. status, takes_work
-# and closes are lib_roadmap_features', matched by position.
+# evidence, public_title, public_text, status, takes_work, satisfies, closes}.
+# issue is the Issue line's value as written ("" without one); the *_line
+# values are the file's line numbers (0 when absent). outcome joins its lines
+# with single spaces; evidence is one string per `- ` clause, its indented
+# continuation joined. public_title and public_text are the one-line
+# `**Public title:**` and `**Public text:**` values ("" without one; the
+# first when repeated), the only text a public issue made from a private
+# roadmap carries.
+# status, takes_work, satisfies and closes are lib_roadmap_features', matched
+# by position.
 ri_milestones() {
     local tsv feats
     lib_roadmap_words "$1"
@@ -100,7 +106,8 @@ ri_milestones() {
         function flush() {
             if (have) {
                 gsub(/\t/, " ", title); gsub(/\t/, " ", issue); gsub(/\t/, " ", outcome); gsub(/\t/, " ", ev)
-                printf "%d\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n", n, tag, title, issue, iline, sline, hline, outcome, ev
+                gsub(/\t/, " ", ptitle); gsub(/\t/, " ", ptext)
+                printf "%d\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n", n, tag, title, issue, iline, sline, hline, outcome, ev, ptitle, ptext
             }
             have = 0; field = ""
         }
@@ -113,7 +120,7 @@ ri_milestones() {
             if (match(line, headre)) {
                 n++; have = 1
                 tag = substr(line, 1, RLENGTH - 2); title = substr(line, RLENGTH + 1); sub(/[ \t]+$/, "", title)
-                issue = ""; iline = 0; sline = 0; hline = NR; outcome = ""; ev = ""; field = ""
+                issue = ""; iline = 0; sline = 0; hline = NR; outcome = ""; ev = ""; field = ""; ptitle = ""; ptext = ""
             }
             next
         }
@@ -125,6 +132,8 @@ ri_milestones() {
             if (name == "Issue") { issue = rest; iline = NR }
             else if (name == "Status") sline = NR
             else if (name == "Outcome") outcome = rest
+            else if (name == "Public title") { if (ptitle == "") ptitle = rest }
+            else if (name == "Public text") { if (ptext == "") ptext = rest }
             next
         }
         /^[ \t]*$/ { field = ""; next }
@@ -144,7 +153,9 @@ ri_milestones() {
             | {number: ($r[0] | tonumber), tag: $r[1], title: $r[2], issue: $r[3],
                issue_line: ($r[4] | tonumber), status_line: ($r[5] | tonumber), heading_line: ($r[6] | tonumber),
                outcome: $r[7], evidence: (($r[8] // "") | if . == "" then [] else split("\u001f") end),
-               status: ($p.status // ""), takes_work: ($p.takes_work // true), closes: ($p.closes // false)})'
+               public_title: ($r[9] // ""), public_text: ($r[10] // ""),
+               status: ($p.status // ""), takes_work: ($p.takes_work // true),
+               satisfies: ($p.satisfies // false), closes: ($p.closes // false)})'
 }
 
 # ri_visibility <owner/repo>: set RI_V to the repository's visibility, read
@@ -171,4 +182,128 @@ ri_issue_from_url() {
     local re='^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)$'
     [[ $1 =~ $re ]] || return 1
     printf '%s#%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+
+# ri_want <milestone.json>: the state the milestone's issue is held to, from
+# the fixed status-to-state table: `completed` for a status that satisfies
+# (Done and its spellings, Completed, Verified), `not-planned` for one that
+# closes without satisfying (Dropped), and `open` for the rest (Not started,
+# In progress). It reads `satisfies` first, not only the table's `closes`,
+# because v4's Completed keeps the milestone on the roadmap (closes false)
+# while its work, and so its issue, is finished.
+ri_want() {
+    jq -r 'if .satisfies then "completed" elif .closes then "not-planned" else "open" end' "$1"
+}
+
+# ri_issue_read <owner/repo#n>: read the issue in one GraphQL query and set
+# RI_STATE (open or closed), RI_HAVE (open, completed, not-planned or
+# duplicate), RI_MERGED (true when its last ClosedEvent names a merged pull
+# request as the closer, else false) and RI_PARENT (the owner/repo#n it is a
+# sub-issue of, or empty). Returns 1 when the read fails or answers anything
+# else. Call it outside a command substitution.
+RI_ISSUE_Q='query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      state stateReason
+      parent { number repository { nameWithOwner } }
+      timelineItems(last: 20, itemTypes: CLOSED_EVENT) {
+        nodes { ... on ClosedEvent { closer { ... on PullRequest { merged } } } }
+      }
+    }
+  }
+}'
+RI_STATE= RI_HAVE= RI_MERGED= RI_PARENT=
+ri_issue_read() {
+    local r=${1%%#*} n=${1##*#} out row
+    RI_STATE= RI_HAVE= RI_MERGED= RI_PARENT=
+    out=$(gh api graphql -f query="$RI_ISSUE_Q" -f owner="${r%%/*}" -f name="${r#*/}" -F number="$n" 2> /dev/null < /dev/null) || return 1
+    row=$(printf '%s' "$out" | jq -r '.data.repository.issue // empty
+        | select(.state == "OPEN" or .state == "CLOSED")
+        | [(.state | ascii_downcase),
+           (if .state == "OPEN" then "open"
+            elif .stateReason == "NOT_PLANNED" then "not-planned"
+            elif .stateReason == "DUPLICATE" then "duplicate"
+            else "completed" end),
+           (((.timelineItems.nodes // []) | last // {} | .closer // {} | .merged) == true | tostring),
+           (if .parent then "\(.parent.repository.nameWithOwner)#\(.parent.number)" else "" end)]
+        | join("\t")' 2> /dev/null)
+    [ -n "$row" ] || return 1
+    IFS=$'\t' read -r RI_STATE RI_HAVE RI_MERGED RI_PARENT <<EOF
+$row
+EOF
+    return 0
+}
+
+# ri_leak <text> <names> <tags>: the leak check a public issue's author text
+# passes before it is published from a private roadmap. A pure function: it
+# reads its arguments and nothing else, and makes no gh call. names and tags
+# are newline-separated lists: the private repositories the text may not
+# name (each as owner/repo and bare) and the roadmap's milestone tags.
+#
+# The text is normalized first: Unicode NFKC, format and zero-width
+# characters (and every other default-ignorable one) removed, case folded,
+# so a full-width, upper-case or zero-width-split spelling reads as the plain
+# one. It is then split into tokens on every character that is not a letter
+# or a digit. The rules, in order, the first that fires printed:
+#   mention    any `@`
+#   link       `http://`, `https://`, a markdown link `[..](..)` or an HTML tag
+#   path       a `docs/` substring, or a word ending `.md`
+#   repo-name  a name from <names>, matched as whole tokens and also with
+#              its separators removed (`build-kit` catches `buildkit` and
+#              `build kit`)
+#   issue-ref  a `#` followed by a digit
+#   tag        a tag from <tags>, matched as repo-name is
+# Prints the rule and returns 1 on a leak; prints nothing and returns 0 for
+# clean text; returns 2 when the check can't run (no perl, or text that
+# isn't UTF-8), which a caller treats as a leak, never as clean.
+ri_leak() {
+    local out rc
+    command -v perl > /dev/null 2>&1 || return 2
+    out=$(perl -e '
+        use strict; use warnings; use feature "fc";
+        use Encode qw(decode); use Unicode::Normalize qw(NFKC);
+        my @a = map { decode("UTF-8", $_, Encode::FB_CROAK) } @ARGV;
+        sub norm {
+            my $s = shift;
+            for (1 .. 2) { $s =~ s/[\p{Cf}\p{Default_Ignorable_Code_Point}]//g; $s = NFKC($s); }
+            $s = NFKC(fc($s));
+            $s =~ s/[\p{Cf}\p{Default_Ignorable_Code_Point}]//g;
+            return $s;
+        }
+        sub toks { return grep { length } split /[^\p{L}\p{N}]+/, $_[0]; }
+        my $t = norm($a[0]);
+        my @tt = toks($t);
+        # names: a run of the text tokens whose concatenation is the term
+        # with its separators removed.
+        sub hit {
+            my $j = join "", toks(norm($_[0]));
+            return 0 if $j eq "";
+            for my $i (0 .. $#tt) {
+                my $acc = "";
+                for my $k ($i .. $#tt) {
+                    $acc .= $tt[$k];
+                    return 1 if $acc eq $j;
+                    last if index($j, $acc) != 0;
+                }
+            }
+            return 0;
+        }
+        sub any_hit { for (split /\n/, $_[0]) { return 1 if hit($_); } return 0; }
+        my $rule =
+            $t =~ /\@/ ? "mention"
+          : ($t =~ m{https?://} || $t =~ /\[[^\]]*\]\([^)]*\)/ || $t =~ m{</?[\p{L}!][^>]*>}) ? "link"
+          : (index($t, "docs/") >= 0 || $t =~ /\S\.md(?![\p{L}\p{N}])/) ? "path"
+          : any_hit($a[1]) ? "repo-name"
+          : $t =~ /#\s*\p{N}/ ? "issue-ref"
+          : any_hit($a[2]) ? "tag"
+          : "";
+        if ($rule ne "") { print "$rule\n"; exit 1 }
+        exit 0;
+    ' "$1" "$2" "$3" 2> /dev/null)
+    rc=$?
+    case $rc in
+        0) return 0 ;;
+        1) [ -n "$out" ] || return 2; printf '%s\n' "$out"; return 1 ;;
+        *) return 2 ;;
+    esac
 }

@@ -46,7 +46,8 @@ case_run() {
     S="coordinate-roadmap-feat-c$N-$RUNSTAMP"
     vars=$(roadmap_vars feat | jq -c --arg r "${5-}" '.REPORTS_TO = $r')
     found_session "$S" "$vars"
-    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "${6:-10}" '.decisions = {next: $n, entries: $e}')"
+    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "${6:-10}" --arg rt "${RT_ROW:-}" '.decisions = {next: $n, entries: $e}
+        | if $rt != "" then .run = [{key: "reports-to", value: $rt, set_by: "the human", set: "2026-09-26T08:00Z"}] else . end')"
     [ -z "${PRE:-}" ] || "$PRE" # koto's and shirabe's fixtures for this session
     log_to "$S" reconcile decision_next
     log_capture "$S" DECISION_NEXT "$(bash "$HERE/coord-log.sh" seal --session "$S" --state decision_next --token "$2")"
@@ -168,6 +169,12 @@ eq "escalation: to a coordinator, when the run reports to it" "0 message" "$RC $
 eq "escalation: to a coordinator, the message names each identity and nothing else" "$(printf 'Passed up to you in koto, by identity:\n\n%s\n%s' "$QA" "$QB")" "$(msg)"
 eq "  ... with no prompt and no render" "|" "$(koto context exists "$S" coord/decision_question.json && echo prompt)|$(calls render)"
 PRE_IDS=
+# The seat the record's Run reports-to row names is the target (shirabe#1742),
+# with no REPORTS_TO: the entries escalated to it are messaged to it.
+PRE_IDS="$QA $QB" RT_ROW="director at coord-lead"
+case_run "[$(HELD 3 "$QA" '.target = "coordinator director"'), $(HELD 4 "$QB" '.target = "coordinator director"')]" "escalate 3" escalate escalation
+eq "escalation: to the coordinator the reports-to row names, with no REPORTS_TO" "0 message" "$RC $(word)"
+PRE_IDS= RT_ROW=
 
 # An old-style escalation: an entry held by no question identity, escalated in
 # a run already under way when entries came to be held by identities, is

@@ -254,6 +254,17 @@
 # for a pull request closed unmerged, and leaves a verdict-owed row
 # standing; the entry is still on the record, so --verdict or --reopen can
 # open the edit again from it.
+# Once --confirm has removed the row, when TAG has a recorded issue (its
+# `**Issue:** owner/repo#n` on the default branch) it runs
+# skills/roadmap/scripts/roadmap-issues.sh sync --tag TAG --confirmed over
+# the roadmap it read there and prints its line, before the session's name:
+# `unchanged <issue>` for an issue already in the state TAG's status calls
+# for (closed by the merge of its work, and the verdict kept it closed),
+# `closed <issue> completed|not-planned`, or `reopened <issue>` (changes
+# needed or a reopen). A sync that fails prints `issue-sync-failed TAG
+# <reason> -- roadmap-issues.sh sync <roadmap> --tag TAG --confirmed`, the
+# command that redoes it (a second --confirm finds no row), and the exit code
+# is the one the confirmation had.
 # A comment --confirm reads is found by id in the host repository, and the
 # issue or pull request it sits on is read from the API's `issue_url`. For a
 # row that names its entry (`(entry N)`) the comment must be on the roadmap
@@ -331,6 +342,7 @@
 #           gh pr edit N --repo R --body-file F                            (--unit on v4: the folded line)
 #           the record, through state-write-core.sh; the entry, through state-entry.sh
 #           (the posted entry too, through state-entry.sh --repost --on)
+#           the milestone's issue, through roadmap-issues.sh sync    (--confirm)
 set -uo pipefail
 
 PROG=roadmap-status
@@ -1143,6 +1155,32 @@ held_dependents() {
           end' "$1") || lib_die2 "jq failed"
 }
 
+# issue_sync: after --confirm removed TAG's row, move TAG's recorded issue to
+# the state its status on the default branch calls for
+# (docs/designs/DESIGN-roadmap-milestone-issues.md): roadmap-issues.sh sync
+# --tag TAG --confirmed over the roadmap as read there, its lines printed. A
+# milestone with no recorded issue syncs nothing. A failed sync prints one
+# `issue-sync-failed` line naming the command that redoes it, since a second
+# --confirm finds no row, and leaves the exit code as it was.
+issue_sync() {
+    local ri="$HERE/../../roadmap/scripts/roadmap-issues.sh" out rc why
+    # resolve exits 3 for a milestone with no recorded issue: nothing to sync.
+    # Any other failure is a sync that didn't happen, and says so below.
+    bash "$ri" resolve "$WD/roadmap.md" "$TAG" > /dev/null 2>&1
+    rc=$?
+    case $rc in
+    0) out=$(bash "$ri" sync "$WD/roadmap.md" --tag "$TAG" --confirmed 2> /dev/null); rc=$? ;;
+    3) return 0 ;;
+    *) out="failed resolve $TAG" ;;
+    esac
+    # The lines the sync printed before it failed stand: those writes landed.
+    [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^failed ' || true
+    [ "$rc" = 0 ] && return 0
+    why=$(sed -n '/^failed /{s/^failed \([a-z-]*\) .*/\1/p;q;}' <<< "$out")
+    printf 'issue-sync-failed %s %s -- roadmap-issues.sh sync %s --tag %s --confirmed\n' \
+        "$TAG" "${why:-exit-$rc}" "$ROADMAP_READ" "$(case "$TAG" in *' '*) printf '"%s"' "$TAG" ;; *) printf '%s' "$TAG" ;; esac)"
+}
+
 case "$MODE" in
 confirm|drop)
     ROW=$(jq -c --arg t "$TAG" "$JQ_TAG_KEY"'[.[] | select((.unit | tag_key) == ($t | tag_key))][0] // empty' "$WD/pending.json")
@@ -1288,6 +1326,7 @@ confirm|drop)
                 without_row "$WD/next.json"
                 write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its roadmap pull request $PRL landed, and the record no longer holds it." ;;
         esac
+        issue_sync
     else
         without_row "$WD/next.json"
         write_record "$WD/next.json" "$TAG's roadmap pull request $PRL is dropped: $REASON"
