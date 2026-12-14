@@ -829,7 +829,7 @@ cissue 11 '{"assignees": ["bob"]}'
 cissue 12 '{"assignees": ["coord", "bob"]}'
 cissue 13
 claims acme/widgets#100
-eq "claims are read: pick" "0 pick" "$RC ${OUT% sealed:*}"
+eq "claims are read; every unit held or contested elsewhere: nothing-free" "0 nothing-free" "$RC ${OUT% sealed:*}"
 eq "  ... in one GraphQL call for three milestones and the roadmap issue" 1 "$(grep -c '^api graphql' "$GH_DB.calls")"
 grep -q 'query pickClaims(.*parent: repository' "$GH_DB.calls" && ok "  ... the roadmap's issue read in the same call" || bad "  ... the roadmap's issue read in the same call" "$(calls)"
 eq "  ... the facts carry the session's login" coord "$(facts | jq -r .login)"
@@ -938,6 +938,58 @@ reset_calls
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a roadmap unit with no issue has no claim fields, and no claim read runs" "true 0 " \
     "$(facts | jq -r 'all(.units[]; has("claim") | not)') $(grep -c '^api graphql' "$GH_DB.calls") $(facts | jq -r .login)"
+
+echo "== the run's own takes: raced, release-owed and nothing-free =="
+# coord/takes.json, which take-check.sh writes at the take and release states.
+takes() { printf '%s' "$1" | koto context add "$S" coord/takes.json; }
+claims_takes() { # claims_takes <takes-json> [<roadmap issue>]: claims, with the run's takes stored first
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(claim_rm "${2:-}")"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    takes "$1"
+    reset_calls
+    OUT=$(UNIT_CLAIM_NOW=$CLAIM_NOW bash "$PF" --session "$S" 2>"$T/err"); RC=$?
+}
+CROWD='[{"issue":"acme/widgets#11","action":"took","login":"coord","time":"t"},{"issue":"acme/widgets#11","action":"crowded","login":"coord","time":"t"},{"issue":"acme/widgets#11","action":"crowded","login":"coord","time":"t"}]'
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13
+claims_takes "$CROWD"
+eq "a unit this run saw crowded twice reads raced, with the way forward" \
+    '{"claim":"raced","claim_reason":"acme/widgets#11 was crowded twice this run; check its assignees on GitHub, then re-run"}' "$(cf M1 '{claim, claim_reason}')"
+eq "  ... the others are offered: pick" "0 pick" "$RC ${OUT% sealed:*}"
+eq "  ... the slice lists it in held, with its reason, and offers M2 and M3" "M2,M3|M1:raced:true" \
+    "$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[] | "\(.unit):\(.claim):\(has("claim_reason"))"] | join(","))')"
+PVO=$(bash "$HERE/progress-view.sh" "$KOTO_STORE/context/$S/coord/pick.json" 2>/dev/null | head -1)
+eq "  ... and the progress table names it" "Held elsewhere: #11 raced: crowded twice this run, check its assignees" "$PVO"
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13
+claims_takes '[{"issue":"acme/widgets#11","action":"crowded","login":"coord","time":"t"}]'
+eq "crowded once is not raced" "free" "$(cf M1 .claim | tr -d '"')"
+# Every unit left held, contested or raced: nothing-free. Unreadable alone
+# never is: a run whose claims can't be read still picks.
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12 '{"assignees": ["bob"]}'; cissue 13 '{"truncated": "assignees"}'
+claims_takes "$CROWD"
+eq "raced, held and unreadable: nothing-free" "0 nothing-free" "$RC ${OUT% sealed:*}"
+# A milestone this run took, still the login's, with no holding: paused, it is
+# owed back; not paused (a crash leaves that), it is not.
+TOOK='[{"issue":"acme/widgets#11","action":"took","login":"coord","time":"t"}]'
+PAUSE_M1=$(jq -nc '{standing: "s1", kind: "pause", on: "M1", until: "lifted", what: "x", owner: "the human", relayed_by: "", set: "2026-10-01T19:37Z"}')
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$PAUSE_M1" '.standing = [$a]')"
+cissue 11 '{"assignees": ["coord"]}'; cissue 12; cissue 13
+claims_takes "$TOOK"
+eq "a taken milestone, paused with no holding, is owed back: release-owed <issue>" "0 release-owed acme/widgets/11" "$RC ${OUT% sealed:*}"
+seed "$(record_json roadmap plugin-system)"
+cissue 11 '{"assignees": ["coord"]}'; cissue 12; cissue 13
+claims_takes "$TOOK"
+eq "  ... not paused, it is kept for redispatch: pick" "0 pick" "$RC ${OUT% sealed:*}"
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$PAUSE_M1" '.standing = [$a]')"
+cissue 11 '{"assignees": ["coord"]}'; cissue 12; cissue 13
+claims_takes '[{"issue":"acme/widgets#11","action":"took","login":"coord","time":"t"},{"issue":"acme/widgets#11","action":"released","login":"coord","time":"t"}]'
+eq "  ... nor once released" "0 pick" "$RC ${OUT% sealed:*}"
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$PAUSE_M1" '.standing = [$a]')"
+cissue 11 '{"assignees": ["coord"]}'; cissue 12; cissue 13
+claims_takes '[]'
+eq "  ... nor one this run never took" "0 pick" "$RC ${OUT% sealed:*}"
 
 echo "== pick: the koto calls don't grow with the entries (shirabe#1315) =="
 # The facts get the sections pick reads, each directly, and never list

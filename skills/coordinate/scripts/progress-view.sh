@@ -367,7 +367,8 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
            | if .claim == "contested" and (.claim_via == "assignee" or .claim_via == "roadmap") and $login != ""
              then [$login] + $hs else $hs end | ats) as $who
         | ((.age_hours // 0) / 24 | floor) as $days
-        | if .claim == "contested" then "\($ref) contested by \($who)"
+        | if .claim == "raced" then "\($ref) raced: crowded twice this run, check its assignees"
+          elif .claim == "contested" then "\($ref) contested by \($who)"
           elif .claim_via == "roadmap" then "\($ref) by \($who) with the roadmap, no pull request"
           elif .silent == true then "\($ref) by \($who), silent (\($days)d)"
           else "\($ref) by \($who) (\($days)d)" end;
@@ -393,8 +394,8 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
        else . end)
     | [.units[] | select(.holding == null and .verdict_owed == true)] as $owed
     | [.units[] | select(.holding == null and (.done | not) and .verdict_owed != true
-                         and ((.claim // null) | IN("held", "contested") | not))] as $free
-    | [.units[] | select(.holding == null and (.done | not) and ((.claim // null) | IN("held", "contested")))] as $held
+                         and ((.claim // null) | IN("held", "contested", "raced") | not))] as $free
+    | [.units[] | select(.holding == null and (.done | not) and ((.claim // null) | IN("held", "contested", "raced")))] as $held
     | ([$free[] | select(.blocked | not)] + [$free[] | select(.blocked)]) as $queue
     | (.pauses // []) as $pz
     | (.login // "") as $login

@@ -16,8 +16,10 @@
 # and 4 have no arm, so the state stays gate-blocked; stderr says which.
 #
 # The table is pinned by coord-verdict-table_test.sh against every template
-# arm. One code has no arm here on purpose: `reconciled` (140) is routed by the
-# reconcile feature's reconcile_pass state (shirabe#406).
+# arm. Two codes have no arm on purpose: `reconciled` (140) is routed by the
+# reconcile feature's reconcile_pass state (shirabe#406), and
+# `release-pending` (59) holds a release state, whose next tick re-runs its
+# read once the coordinator has run the hand-back's write.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -54,8 +56,15 @@ case "$WORD" in
     # start, start_posture
     active) exit 20 ;; discipline) exit 21 ;; not-active) exit 22 ;;
     readable) exit 25 ;; unread) exit 26 ;;
+    # take_roadmap, take_milestone (take_milestone also with unknown-topic 46)
+    take-free) exit 23 ;; take-own) exit 24 ;; take-held) exit 27 ;; take-done) exit 28 ;;
+    # take_roadmap_write, take_milestone_write
+    take-confirmed) exit 55 ;; take-crowded) exit 56 ;; take-dropped) exit 57 ;;
+    # release_roadmap_stopped, release_roadmap_handed_over, release_roadmap_declined, release_milestone
+    released) exit 58 ;; release-pending) exit 59 ;;
     # pick_facts
     pick) exit 30 ;; scope-complete) exit 31 ;; rotation-over) exit 32 ;;
+    nothing-free) exit 33 ;; release-owed) exit 34 ;;
     # dispatch_check
     ok) exit 40 ;; deferral-open) exit 41 ;; record-changed) exit 42 ;; at-cap) exit 43 ;; duplicate-topic) exit 44 ;;
     decision-owed) exit 45 ;;

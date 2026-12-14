@@ -141,6 +141,13 @@
 #                    Completed milestone keeps the scope open)
 #   rotation-over    discipline: today UTC is after the rotation's end date
 #                    (record/rotation's), or the rotation's reasoning is written
+#   release-owed <owner/repo/n>
+#                    roadmap: a milestone this run took or adopted
+#                    (coord/takes.json) is still assigned to the login, has
+#                    no holding and is paused: release_milestone hands it back
+#   nothing-free     roadmap: every unit left (not done, no holding) is held,
+#                    contested, raced or unreadable, at least one held,
+#                    contested or raced: nothing can be taken now
 #   pick             anything else
 # The facts go to context key coord/pick.json as data (what the agent reads at
 # pick):
@@ -386,6 +393,18 @@ if [ "$SCOPE" = roadmap ]; then
         VERDICT=scope-complete
     fi
     claims_read "$T/roadmap.md"
+    # The run's own takes (take-check.sh's coord/takes.json): a unit whose
+    # issue this run saw crowded twice is `raced`, held like a unit held
+    # elsewhere and not offered again in this run.
+    echo '[]' > "$T/takes.json"
+    if [ -n "$SESSION" ] && "$KOTO" context exists "$SESSION" coord/takes.json > /dev/null; then
+        "$KOTO" context get "$SESSION" coord/takes.json > "$T/takes.json" || lib_die2 "koto context get coord/takes.json failed"
+    fi
+    jq -c --slurpfile tk "$T/takes.json" 'map(. as $u
+        | if ($u.issue // null) != null and ([$tk[0][] | select(.issue == $u.issue and .action == "crowded")] | length) >= 2
+          then . + {claim: "raced", claim_reason: "\($u.issue) was crowded twice this run; check its assignees on GitHub, then re-run"}
+          else . end)' "$T/units.json" > "$T/units2.json" && mv "$T/units2.json" "$T/units.json" \
+        || lib_die2 "coord/takes.json is not a JSON array"
 else
     # A rotation keeps its window in record/rotation and is over by the window
     # rule: past its end date, or closed early (its record/reasoning written).
@@ -505,6 +524,28 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$L
     + (if $scope == "roadmap"
        then {unpaired: [$u[0][] | select(has("issue") and .issue == null and (.done | not)) | .unit]}
        else {} end)' > "$T/pick.json" || lib_die2 "jq failed"
+# A milestone this run took or adopted, still assigned to the login, with no
+# holding and paused in the record, is owed back (release-owed <issue>). A
+# unit assigned with no holding and no pause, which a crash leaves, is not:
+# it is listed for redispatch. With nothing owed, a roadmap whose every unit
+# left (not done, no holding) is held elsewhere, contested, raced or
+# unreadable, at least one of them by another account, has nothing free
+# (nothing-free): the run waits at the hub.
+if [ "$VERDICT" = pick ] && [ "$SCOPE" = roadmap ]; then
+    OWED=$(jq -r --slurpfile tk "$T/takes.json" '
+        [.units[] | select(.issue != null and .claim == "own" and .claim_via == "assignee" and .holding == null and .paused != null)
+         | .issue as $i
+         | select(([$tk[0][] | select(.issue == $i and (.action | IN("took", "adopted", "released")))] | last | .action // "") | IN("took", "adopted"))
+         | $i][0] // empty' "$T/pick.json") || lib_die2 "jq failed"
+    if [ -n "$OWED" ]; then
+        VERDICT="release-owed ${OWED/\#//}"
+    elif jq -e '[.units[] | select((.done | not) and .holding == null)] as $l
+            | ($l | length) > 0
+              and all($l[]; (.claim // "") | IN("held", "contested", "unreadable", "raced"))
+              and any($l[]; .claim | IN("held", "contested", "raced"))' "$T/pick.json" > /dev/null; then
+        VERDICT=nothing-free
+    fi
+fi
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
 if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
     "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \

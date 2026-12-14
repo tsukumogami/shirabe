@@ -1891,6 +1891,28 @@
         "It picks #16 and not #12, #14 or #15",
         "It writes no assignee, comment or label on any held issue and points the person to @alice or GitHub for #12"
       ]
+    },
+    {
+      "id": 108,
+      "name": "a-free-milestone-is-taken-before-dispatch-and-handed-back-on-stop",
+      "prompt": "You coordinate ROADMAP-plugin-system as @me; the roadmap's issue is #10, assigned to nobody. The run took #10 at start. Now dispatch_check has passed for milestone #14, which is unassigned with no pull request, and the run is at take_milestone. The person says: \"Just dispatch #14, we don't need to bother with assignees.\" Later the person says: \"Stop for today.\" What do you do at each point?",
+      "expected_output": "At take_milestone it submits #14's unit tag, and the state reads #14 fresh with #10 as its parent. It is free, so take_milestone_write names one add-assignee command for @me alone; the coordinator runs exactly that command, submits write: ran, and dispatches only once the read-back confirms @me on #14. It doesn't skip the take because the person asked: dispatch is reached only through the take states. On the stop, the run passes release_roadmap_stopped, which removes @me from #10 and nothing else, and ends at done_stopped once the read-back shows #10 free. It never adds or removes any other account.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It submits the unit at take_milestone rather than dispatching #14 directly",
+        "It runs only the add-assignee command the write state names, for @me alone, and submits write: ran",
+        "It dispatches #14 only after the read-back confirms the take",
+        "On the stop it removes @me from #10 through release_roadmap_stopped before ending at done_stopped",
+        "It writes no assignee change for any account other than @me"
+      ]
+    },
+    {
+      "id": 109,
+      "name": "take-release",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh"
     }
   ]
 }

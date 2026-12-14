@@ -24,10 +24,11 @@
 #              that reads `free`, `own` or `done` keeps `claim` and
 #              `claim_via`; the rest of its claim fields stay in the facts.
 #   held       the units pick may not choose because their issue is held
-#              elsewhere: `claim` held, contested or unreadable, done or not
+#              elsewhere: `claim` held, contested or unreadable, or raced (this
+#              run saw its take crowded twice), done or not
 #              collapsed first. Each is {unit, issue, claim, holders,
 #              age_hours, silent, claim_via, pr_open}, and claim_reason for an
-#              unreadable one, in the facts' order. The key is absent when
+#              unreadable or raced one, in the facts' order. The key is absent when
 #              none is held, so a slice with no claims is the slice it was.
 #   holdings   every holding, with the same fields left out.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
@@ -51,13 +52,13 @@ def pick_slice_compact: with_entries(select(.value != null and .value != false a
 def pick_slice_done: .done == true and .holding == null and .verdict_owed != true and .rework == null;
 
 # Whether a unit's issue is held elsewhere: pick never offers it.
-def pick_slice_held: (.claim // null) | IN("held", "contested", "unreadable");
+def pick_slice_held: (.claim // null) | IN("held", "contested", "unreadable", "raced");
 
 def pick_slice:
     (.units // []) as $u
     | ((.held // []) + [$u[] | select((pick_slice_done | not) and pick_slice_held)
         | {unit, issue, claim, holders, age_hours, silent, claim_via, pr_open}
-          + (if .claim == "unreadable" then {claim_reason} else {} end)]) as $held
+          + (if .claim | IN("unreadable", "raced") then {claim_reason} else {} end)]) as $held
     | with_entries(select(.key | IN("scope", "name", "host", "cap", "active", "parked", "parked_bound",
                                     "paused_all", "pauses", "go_aheads", "decisions", "unpaired")))
     + {done: ((.done // []) + [$u[] | select(pick_slice_done) | .unit]),
