@@ -88,8 +88,9 @@
 #       history). An entry held by a question owes no reply message: its
 #       answer is koto's record.
 #   --escalate --grounds G [--attempt A] [--reason W]  decision_verdict
-#       Passes the routed entry's question up to the run's target
-#       (REPORTS_TO, or the owner when there is none) with shirabe question
+#       Passes the routed entry's question up to the run's target (the
+#       seat the record's Run reports-to row names, else REPORTS_TO, else the
+#       owner; state-common.sh's lib_escalation_target) with shirabe question
 #       pass-up, on exactly one of pass-up's grounds (contradicts-answer,
 #       changes-scope, outward-facing, reserved-step, outside-scope;
 #       outside-scope never to a person). Only an entry held by a question
@@ -137,8 +138,9 @@
 #       The answer to the entry and round the `wait` evidence (the message
 #       route) or the `escalate_send` evidence (the question-tool route) names.
 #       On the escalated entry at that round it settles with Decided by the
-#       run's target, followed by ` (final: D)` when a nested coordinator's
-#       reply names a final decider; O is one of the options (its explanation
+#       seat the entry was escalated to (its Target), and a nested
+#       coordinator's final decider D goes into the answer's evidence line as
+#       `final decider: D` (shirabe#1742); O is one of the options (its explanation
 #       is the reason) or an outcome with --reason. The same answer again (its
 #       round, outcome and decider) leaves the entry as it is and adds only
 #       its own stamped line; any other answer is evidence, as --evidence.
@@ -394,8 +396,7 @@ case "$MODE" in
 esac
 case " $WANT " in *" $CUR_STATE "*) ;; *) refuse "--$MODE runs in ${WANT// / or }, and the session is in $CUR_STATE" ;; esac
 
-TARGET_RT=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
-if [ -n "$TARGET_RT" ]; then TARGET="coordinator $TARGET_RT"; else TARGET="a person"; fi
+lib_escalation_target
 
 # routed: decision_next's sealed capture from its latest visit, whole.
 routed() {
@@ -909,8 +910,12 @@ evidence|answer)
     if [ "$MODE" = answer ]; then
         [[ $RND =~ ^[1-9][0-9]*$ ]] || refuse "an answer names its round"
         [ -n "$OUTC" ] || refuse "an answer needs an outcome"
-        BY=$TARGET
-        [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && BY="$TARGET (final: $FINAL)"
+        # decided_by names the seat the entry went to, as a field; a final
+        # decider further up is kept in the evidence line (shirabe#1742). An
+        # entry escalated before entries carried a Target falls back to the
+        # run's current one, the only seat there is to name.
+        BY=$(SEC | jq -r --arg n "$N" --arg t "$TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
+        [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && FINAL_NOTE="; final decider: $FINAL"
         if has_entry "$N" ".state == \"escalated\" and .round == \"$RND\""; then
             if [ -z "$REASON" ]; then
                 REASON=$(SEC | jq -r -L "$HERE" --arg n "$N" --arg o "$OUTC" 'include "state-schema";
@@ -918,9 +923,9 @@ evidence|answer)
                 [ -n "$REASON" ] || refuse "an answer that isn't one of the options needs --reason"
             fi
             change 'if stamped("wait"; $seq) then error("this answer is already recorded") else . end
-              | .entries |= map(if .decision == $n then add_ev(ev_line($by; "\($run) wait \($seq)"; "answer for round \($r): \($o)"))
+              | .entries |= map(if .decision == $n then add_ev(ev_line($by; "\($run) wait \($seq)"; "answer for round \($r): \($o)\($fin)"))
                   | settle("\($o); reason: \($why)"; $by) else . end) | release | compact_except($n)' \
-                --arg n "$N" --arg r "$RND" --arg o "$OUTC" --arg why "$REASON" --arg by "$BY" --arg seq "$WSEQ"
+                --arg n "$N" --arg r "$RND" --arg o "$OUTC" --arg why "$REASON" --arg by "$BY" --arg seq "$WSEQ" --arg fin "$FINAL_NOTE"
             write
         fi
         # The same answer again (the round, outcome and decider that settled
@@ -929,11 +934,11 @@ evidence|answer)
         if has_entry "$N" ".state == \"settled\" and .round == \"$RND\"" && SEC | jq -e --arg n "$N" --arg o "$OUTC" --arg by "$BY" \
                 '.entries[] | select(.decision == $n) | (.outcome | startswith("\($o); reason: ")) and .decided_by == $by' >/dev/null; then
             change 'if stamped("wait"; $seq) then error("this answer is already recorded") else . end
-              | .entries |= map(if .decision == $n then add_ev(ev_line($by; "\($run) wait \($seq)"; "answer for round \($r) again: \($o)")) else . end)
-              | compact_except($n)' --arg n "$N" --arg r "$RND" --arg o "$OUTC" --arg by "$BY" --arg seq "$WSEQ"
+              | .entries |= map(if .decision == $n then add_ev(ev_line($by; "\($run) wait \($seq)"; "answer for round \($r) again: \($o)\($fin)")) else . end)
+              | compact_except($n)' --arg n "$N" --arg r "$RND" --arg o "$OUTC" --arg by "$BY" --arg seq "$WSEQ" --arg fin "$FINAL_NOTE"
             write
         fi
-        SRC_EV=$TARGET TEXT="answer for round $RND: $OUTC"
+        SRC_EV=$BY TEXT="answer for round $RND: $OUTC"
     else
         [ -n "$SRC" ] || refuse "evidence names its source (--source)"
         [ -n "$TEXT" ] || refuse "evidence needs its text"
