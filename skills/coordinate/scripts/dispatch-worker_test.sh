@@ -871,11 +871,20 @@ lacks "work-on: a PLAN path's invocation carries no leg" "$(cat "$ST/prompt")" "
 fi
 
 if section "" "the message path: entry points with no leg"; then
-# An entry point with no leg reports by message.
+# /explore and /decision name a leg in entry-points.tsv, which
+# skill-session.sh open binds, but they don't pass --koto-leg on to it yet
+# (shirabe#2680), so their workers still report by message.
+has "explore: entry-points.tsv names its leg" "$(grep '^explore	' "$DW/skills/coordinate/references/entry-points.tsv")" "explore	explore	skill-session.md"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
 run >/dev/null 2>&1
 lacks "explore: no request opened" "$(calls)" "koto request create"
 eq  "explore: return path" message "$(row return_path)"
+lacks "explore: the invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "decision" | .entry_args = ["queue-choice"] | .run_mode = "--auto"')"
+run >/dev/null 2>&1
+lacks "decision: no request opened" "$(calls)" "koto request create"
+eq  "decision: return path" message "$(row return_path)"
+lacks "decision: the invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
 
 # So does a charter (shirabe#1290), and its brief names the run that rendered
 # it as the one Reporting resolves, with no link step: koto records the
