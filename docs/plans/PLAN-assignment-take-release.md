@@ -112,7 +112,32 @@ first caller, and each part's file list carries over to the steps that use it.
 
 ### Step 3: the manager shows held, contested and silent milestones on a Held elsewhere line and never picks them
 
-`pick.json` carries each unit's claim, holders and silence with the roadmap's issue read once as every milestone's parent, the slice lists held units apart (a milestone held through its roadmap shown with no pull request of its own), and `progress-view.sh` prints them after `Paused:` (edits `pick-facts.sh`, `pick-slice.jq`, `progress-view.sh` and their tests).
+**Goal**: `pick-facts.sh` reads each roadmap unit's issue in one batched GraphQL query, with the roadmap's own issue (`state`, `assignees`) read once and passed as every milestone's `parent`. It classifies each unit with `classify` from `scripts/lib/claim-state.sh` (step 1, through `cs_classify` and `CS_JQ_DEFS`, never comparing logins itself) and adds `claim`, `holders`, `claim_via`, `pr_open`, `last_activity`, `age_hours` and `silent` to each unit in `coord/pick.json`. A unit whose read failed gets `claim: "unreadable"` with its reason. `pick-slice.jq` moves `held`, `contested` and `unreadable` units out of the choosable units into a new `held` array, and keeps a unit that reads `own` through the roadmap choosable, like `free`. `progress-view.sh` prints one `Held elsewhere:` line above its table, placed like `Paused:`. Steps 1 and 2 landed the classifier, `unit-claim.sh` (`read`, `verify-take`, `verify-release`) and /work-on's take and hand-back. This step adds no write, no new verdict word and no koto state: the takes, `coord/takes.json`, `raced`, `release-owed` and `nothing-free` routing are step 4's. Since step 2, the gh stand-in in `scripts/lib/gh-issue-testlib.sh` answers by default with an issue the login `me` already holds, so a pick-facts case that wants a free, held or contested unit sets its claim explicitly (`gh_issue_claim`, `gh_issue_claim_json`, `gh_issue_claim_fail`).
+
+**Acceptance Criteria**:
+
+- [ ] `pick-facts.sh` makes one GraphQL call for the roadmap's units and its roadmap issue together, not one call per unit; the gh call log of a three-milestone roadmap shows one `api graphql` line.
+- [ ] Each roadmap unit in `coord/pick.json` carries `claim` (`done|own|contested|held|free|unreadable`), `holders`, `claim_via` (`assignee|pr|roadmap|closed|merged-pr|none`), `pr_open`, `last_activity`, `age_hours` and `silent`, with the values `classify` gives for that issue's facts and the session's login.
+- [ ] A discipline or assigned unit (no `issue` key) and a roadmap unit with no recorded issue get no claim fields and are choosable as before.
+- [ ] A milestone assigned only to another account reads `held` with that account in `holders` and `claim_via: "assignee"`; one assigned to the login and another account reads `contested`.
+- [ ] An unassigned milestone with an open closing pull request by an `OWNER`, `MEMBER` or `COLLABORATOR` reads `held` by its author with `claim_via: "pr"` and `pr_open: true`; one by any other author, or a null author, reads `contested` (holder `ghost` for a null author), and one by the login reads `free`.
+- [ ] An unassigned milestone with no open closing pull request, under a roadmap issue assigned to another account, reads `held` with `claim_via: "roadmap"`; under a roadmap issue assigned to the login it reads `own` and stays choosable.
+- [ ] `silent` is `true` only for `held` through `assignee` or `pr` at `age_hours >= 168`, and `false` at 167, for anything held through the roadmap, and for every `contested` unit.
+- [ ] A failed or truncated read leaves the affected units `claim: "unreadable"` with a reason and never `free`; the facts still print and the run does not stop.
+- [ ] `pick-slice.jq` never offers a `held`, `contested` or `unreadable` unit, and lists each one in `held` with its issue, holders, age, `silent`, `claim_via` and `pr_open`; units without claim fields slice as before.
+- [ ] `progress-view.sh` prints `Held elsewhere:` above its table, next to `Paused:`, naming each held unit as `#n by @holder (Nd)`, `#n by @holder, silent (Nd)` for a silent one, `contested by @a and @b` for a contested one, and `with the roadmap, no pull request` for one held through its roadmap; with nothing held it prints no such line.
+- [ ] Nothing in this step writes to GitHub: the gh call log of every new case holds no `issue edit`, comment or label write.
+- [ ] The existing pick-facts, pick-slice and progress-view cases pass unchanged apart from the new fields.
+
+**Check**: Run `bash skills/coordinate/scripts/pick-facts_test.sh` and look for the passes on the claim fields for held, contested, own-through-roadmap, held-through-roadmap, pull-request-held, silent at 168 and not at 167, unreadable, and one GraphQL call. Run the slice cases in that suite (or `pick-slice`'s own suite where the repository keeps one) and look for held units in `held` and never offered. Run `bash skills/coordinate/scripts/progress-view_test.sh` and look for the `Held elsewhere:` line in each form and its absence when nothing is held. Then run `scripts/check-skill.sh --changed coordinate` and see it exit 0; `skills/coordinate/koto-templates/coordinate.compat.json`'s `gate_scripts` digest is refreshed with `scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print` if a gate script changed.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/pick-slice.jq`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/koto-templates/coordinate.compat.json` (digest only, if it moves), `skills/coordinate/evals/evals.json`
+
+**Type**: code
+
+**Complexity**: testable
 
 ### Step 4: the manager takes the roadmap issue at start and a milestone issue before dispatch, and unassigns both on a clean stop
 
