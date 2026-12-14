@@ -265,6 +265,32 @@ check_refused "open with --dispatched-by ../x" open brief t1 --dispatched-by ../
 check_refused "open with --dispatched-by -x" open brief t1 --dispatched-by -x
 check_refused "open with --dispatched-by naming the session itself" open brief t1 --dispatched-by brief-t1
 check_refused "open with a --dispatched-by over 200 bytes" open brief t1 --dispatched-by "$(printf 'a%.0s' $(seq 1 201))"
+check_refused "open with --dispatched-by given twice" open brief t1 --dispatched-by scope-a --dispatched-by scope-b
+
+# open --koto-leg: the value is checked, and the leg must be the one
+# entry-points.tsv names for the skill, all before any koto call.
+check_refused "open with a --koto-leg missing its colon" open explore t1 --koto-leg=req-1
+check_refused "open with a --koto-leg whose request is empty" open explore t1 --koto-leg=:explore
+check_refused "open with a --koto-leg whose leg is empty" open explore t1 --koto-leg=req-1:
+check_refused "open with a --koto-leg request outside koto's grammar" open explore t1 --koto-leg=Req.1:explore
+check_refused "open with a --koto-leg leg outside koto's grammar" open explore t1 "--koto-leg=req-1:ex plore"
+check_refused "open with --koto-leg and no value" open explore t1 --koto-leg
+check_refused "open with --koto-leg given twice" open explore t1 --koto-leg=req-1:explore --koto-leg req-2:explore
+check_refused "open explore with the decision leg" open explore t1 --koto-leg=req-1:decision
+assert_contains "the refusal names the leg explore answers" "/shirabe:explore answers leg explore, not decision" "$STDERR"
+check_refused "open decision with the explore leg, the same template" open decision t1 --koto-leg req-1:explore
+assert_contains "the refusal names the leg decision answers" "/shirabe:decision answers leg decision, not explore" "$STDERR"
+check_refused "open release with the explore leg" open release t1 --koto-leg=req-1:explore
+assert_contains "the refusal names the leg release answers" "/shirabe:release answers leg release, not explore" "$STDERR"
+check_refused "open brief, which answers no leg, with a leg" open brief t1 --koto-leg=req-1:brief
+assert_contains "the refusal says brief answers no leg" "/shirabe:brief answers no request leg" "$STDERR"
+
+# The leg names and the template they admit, as entry-points.tsv declares them.
+EP_TSV="$SCRIPT_DIR/../skills/coordinate/references/entry-points.tsv"
+for ep in explore decision release; do
+    assert_eq "entry-points.tsv gives $ep leg $ep, admitting skill-session.md" "$ep	skill-session.md" \
+        "$(awk -F '\t' -v s="$ep" '$1 == s { print $2 "\t" $3 }' "$EP_TSV")"
+done
 check_refused "get from session Foo-x" get Foo-x work/a.md "$T"
 check_refused "an unknown subcommand" frobnicate
 
@@ -1368,6 +1394,52 @@ else
 fi
 run close prd-dx done
 run close prd-dy done
+
+# --- open --koto-leg ---
+
+# leg_req <leg>: a one-leg request admitting skill-session.md, as a
+# coordinator opens it; prints its id.
+leg_req() {
+    k request create --with-data "{\"legs\":[{\"name\":\"$1\",\"role\":\"$1\",\"template\":\"skill-session.md\",\"inputs\":{}}]}" \
+        --requested-by test --coordinator-of-record test 2>/dev/null | jq -r '.request_id // empty'
+}
+# leg_view <request> <leg>: the leg as koto records it.
+leg_view() { k request get "$1" 2>/dev/null | jq -c --arg l "$2" '(.request // .) | .legs[$l] // {}'; }
+
+REQ=$(leg_req explore)
+if [ -n "$REQ" ]; then
+    run open explore kl1 "--koto-leg=${REQ}:explore"
+    assert_eq "open --koto-leg with the skill's own leg exits 0" "0" "$RC"
+    assert_eq "it prints the session first" "session=explore-kl1" "$(line 1)"
+    assert_eq "it opens a new session" "opened=new" "$(line 2)"
+    assert_contains "it prints the leg koto bound" "\"request_id\":\"$REQ\"" "$(line 3)"
+    assert_eq "koto records the leg bound to explore-kl1" "explore-kl1" "$(leg_view "$REQ" explore | jq -r '.bound_child // ""')"
+    assert_eq "self-attached" "self" "$(leg_view "$REQ" explore | jq -r '.attach // ""')"
+    assert_eq "the bound session records its branch as any open does" "main" "$(kget explore-kl1 session/branch)"
+    run open explore kl1 --koto-leg "${REQ}:explore"
+    assert_eq "a second open with the same leg attaches" "opened=attached" "$(line 2)"
+    assert_eq "and the leg stays bound to the same session" "explore-kl1" "$(leg_view "$REQ" explore | jq -r '.bound_child // ""')"
+    run close explore-kl1 abandoned
+else
+    fail "koto request create made no request for the explore leg"
+fi
+
+REQ=$(leg_req explore)
+if [ -n "$REQ" ]; then
+    run open decision kl2 "--koto-leg=${REQ}:explore"
+    assert_eq "open decision with the explore leg is refused" "64" "$RC"
+    assert_contains "naming the leg decision answers" "answers leg decision, not explore" "$STDERR"
+    assert_eq "the leg stays unbound" "null" "$(leg_view "$REQ" explore | jq -c '.bound_child')"
+    run status decision-kl2
+    assert_eq "and no session was opened" "absent" "$STDOUT"
+else
+    fail "koto request create made no request for the wrong-leg case"
+fi
+
+run open explore kl3
+assert_eq "open without --koto-leg prints the session and the open, and nothing else" "session=explore-kl3
+opened=new" "$STDOUT"
+run close explore-kl3 abandoned
 
 # --- the parent-and-child case ---
 

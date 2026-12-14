@@ -93,7 +93,9 @@ eq  "entry: scope's leg"            scope "$(dc_entry_field scope 2)"
 eq  "entry: execute's templates"    execute.md,execute-coordinated.md "$(dc_entry_field execute 3)"
 eq  "entry: deliver answers its leg" deliver "$(dc_entry_field deliver 2)"
 eq  "entry: work-on pins nothing" - "$(dc_entry_field work-on 4)"
-eq  "entry: explore has no leg" - "$(dc_entry_field explore 2)"
+eq  "entry: explore answers its leg" explore "$(dc_entry_field explore 2)"
+eq  "entry: explore admits the shared skill-session.md" skill-session.md "$(dc_entry_field explore 3)"
+eq  "entry: charter has no leg" - "$(dc_entry_field charter 2)"
 no  "entry: unknown skill"          dc_entry_row nope
 yes "flag: exact"                   dc_flag_allowed deliver --no-merge
 yes "flag: wildcard value"          dc_flag_allowed scope --max-rounds=3
@@ -334,7 +336,10 @@ while IFS='	' read -r skill leg tpls pinned flags vis instead; do
 $tpls
 EOF
         for t in "${TS[@]}"; do
+            # A skill's own template, or the plugin's shared one that
+            # skill-session.sh opens (skill-session.md).
             f="$SKILLS/$skill/koto-templates/$t"
+            [ -f "$f" ] || f="$SKILLS/../koto-templates/$t"
             [ -f "$f" ] && ok "table: $skill admits $t, which exists" || bad "table: $skill admits $t, which exists" "$f"
             if [ "$pinned" != - ]; then
                 IFS=, read -r -a PS <<EOF
