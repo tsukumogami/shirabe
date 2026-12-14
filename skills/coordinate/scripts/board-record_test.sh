@@ -362,6 +362,51 @@ eq "  ... verified at the head" "verified 12 $H" "${FEW% *}"
 eq "  ... reading the Holdings section" 1 "$(grep -c '^context get [^ ]* record/holdings$' "$T/kc.calls")"
 eq "  ... never listing record/" 0 "$(grep -cE '^context list (.* )?--prefix record/( |$)' "$T/kc.calls")"
 
+echo "== a red board a settled decision accepts (shirabe#2413) =="
+# Stand-ins for board-verdict.sh (one red macOS job, its run red with it) and
+# state-decision.sh --list (the decisions the case names), so each case holds
+# board-record.sh's reading of the two alone. The localized tree has no
+# state-decision.sh of its own, so its stand-in is removed afterwards.
+mv "$PS/board-verdict.sh" "$T/board-verdict.real"
+red_board() { # red_board [<extra reason json>]
+    jq -nc --arg h "$H" --argjson x "${1:-null}" '{verdict: "unverified", head: $h, source: "checks", pr_state: "OPEN", merge_state: "CLEAN",
+        reasons: ([{code: "run-conclusion", run: 201, name: "test", detail: "failure"},
+                   {code: "job-conclusion", run: 201, job: 2002, name: "test (macos-latest)", detail: "failure"}]
+                  + (if $x == null then [] else [$x] end)),
+        skipped: [], superseded: [], required: [], counts: {runs: 1, jobs: 2, jobs_ran: 2, required: 0}, notes: []}' > "$T/bv-red.json"
+    printf '#!/usr/bin/env bash\ncat %q\n' "$T/bv-red.json" > "$PS/board-verdict.sh"
+}
+decisions() { # decisions <state> <accepts>
+    jq -nc --arg s "$1" --arg a "$2" '{next: 2, entries: [{decision: "1", round: "0", question: "Does the macOS timeout block the merge?",
+        state: $s, source: "self [20260926T120000Z wait 1]",
+        outcome: (if $s == "settled" then "no; reason: the reviewer rule" else "" end),
+        decided_by: (if $s == "settled" then "the coordinator" else "" end), accepts: $a, updated: "2026-09-26T12:00Z"}]}' > "$T/dec.json"
+    printf '#!/usr/bin/env bash\ncat %q\n' "$T/dec.json" > "$PS/state-decision.sh"
+}
+ACC="#12 $H test (macos-latest)"
+fresh; red_board; decisions settled "$ACC"
+OUT=$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets 2>"$T/err"); rc=$?
+eq "every red check accepted by a settled entry at the head: verified at the head" "0 verified 12 $H" "$rc ${OUT% sealed:*}"
+eq "  ... coord/board.json reads verified and names the entry and the check" \
+    '{"verdict":"verified","decision":{"entries":["1"],"accepted":["test (macos-latest)"]}}' "$(ctx | jq -c '{verdict, decision}')"
+eq "  ... and keeps the board's reasons" '["run-conclusion","job-conclusion"]' "$(ctx | jq -c '[.reasons[].code]')"
+fresh; red_board; decisions coordinator-verdict ""
+eq "an entry not settled accepts nothing: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board; decisions settled "#12 ffffffffffffffffffffffffffffffffffffffff test (macos-latest)"
+eq "an entry naming another head: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board; decisions settled "#13 $H test (macos-latest)"
+eq "an entry naming another pull request: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board '{"code": "job-conclusion", "run": 201, "job": 2003, "name": "test (ubuntu-latest)", "detail": "failure"}'; decisions settled "$ACC"
+eq "a second red job the entry doesn't name: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board '{"code": "merge-state-dirty", "detail": "DIRTY"}'; decisions settled "$ACC"
+eq "a dirty merge state beside the accepted check: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board '{"code": "job-no-succeeded-step", "run": 201, "job": 2002, "name": "test (macos-latest)", "detail": "0 of 4 steps succeeded"}'; decisions settled "$ACC"
+eq "an accepted job with no step that succeeded: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+fresh; red_board; printf '#!/usr/bin/env bash\nexit 2\n' > "$PS/state-decision.sh"
+eq "a decisions list that can't be read: unverified" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+mv "$T/board-verdict.real" "$PS/board-verdict.sh"
+rm -f "$PS/state-decision.sh"
+
 echo
 echo "board-record: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
