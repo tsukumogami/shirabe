@@ -3256,16 +3256,22 @@ fn locate_call(
 ///
 /// The check fails closed. When either read fails, or the combined read
 /// names no machine for the question, the answer is refused naming the read,
-/// before anything is written. A question not in a complete combined read
-/// is left to koto: the read lists only what waits on the owner, so an
-/// unlisted question is closed or waits on someone else, and koto's own
-/// answer checks refuse it with the reason. When the read reports part of
-/// the tree unread, an unlisted question is refused instead, naming the
-/// unread parts, since it may have been raised there. With `unlisted_ok` (the question isn't in this
+/// before anything is written. A closed question not in a complete combined
+/// read is left to koto, whose own answer checks refuse it with the reason.
+/// An open one the read doesn't list is refused: the read carries the owner's
+/// questions and those along their raise chain, and koto reports no machine
+/// for any other, so which machine raised it can't be told. When the read
+/// reports part of the tree unread, an unlisted question is refused naming
+/// the unread parts. With `unlisted_ok` (the question isn't in this
 /// machine's store, and koto's own not-found follows) every outcome but a
 /// question listed as raised on another machine stands aside, since no
 /// answer can be recorded here anyway.
-fn cross_machine_key(identity: &str, at: &str, unlisted_ok: bool) -> Result<(), Failure> {
+fn cross_machine_key(
+    identity: &str,
+    at: &str,
+    unlisted_ok: bool,
+    open: bool,
+) -> Result<(), Failure> {
     let refuse = |why: String| -> Result<(), Failure> {
         if unlisted_ok {
             return Ok(());
@@ -3303,12 +3309,12 @@ fn cross_machine_key(identity: &str, at: &str, unlisted_ok: bool) -> Result<(), 
         .as_array()
         .and_then(|items| items.iter().find(|i| i["identity"] == json!(identity)))
     else {
-        // The combined read lists the questions waiting on the owner. When it
-        // reached the whole tree, one it doesn't list is closed or waits on
-        // someone else, and koto's own answer checks refuse it with the
-        // precise reason, so this check stands aside. When part of the tree
-        // went unread, the question may have been raised there, so it fails
-        // closed.
+        // The combined read reached the whole tree, or names what it couldn't
+        // reach. A closed question it doesn't list is left to koto, whose own
+        // answer checks refuse it with the precise reason (already answered).
+        // An open one it doesn't list waits on someone whose questions the
+        // owner's read doesn't carry, and nothing koto reports says which
+        // machine raised it, so the check fails closed.
         if let Some(parts) = read["unread"].as_array().filter(|a| !a.is_empty()) {
             let names: Vec<String> = parts
                 .iter()
@@ -3331,6 +3337,11 @@ fn cross_machine_key(identity: &str, at: &str, unlisted_ok: bool) -> Result<(), 
             return refuse(format!(
                 "koto's combined read at {at} doesn't list {identity} and couldn't reach {}",
                 names.join(", ")
+            ));
+        }
+        if open {
+            return refuse(format!(
+                "koto's combined read at {at} doesn't list {identity}, which is still open, and koto names no machine for it"
             ));
         }
         return Ok(());
@@ -3388,14 +3399,14 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         Ok(h) => h,
         Err(r) if r.not_found() => {
             if let Some(at) = &a.in_ {
-                cross_machine_key(&a.identity, at, true)?;
+                cross_machine_key(&a.identity, at, true, true)?;
             }
             return Err(r.into());
         }
         Err(r) => return Err(r.into()),
     };
     let (raiser, id) = (h.raiser(), h.id());
-    cross_machine_key(&a.identity, &raiser, false)?;
+    cross_machine_key(&a.identity, &raiser, false, h.open())?;
     let unverifiable = |check: &str, why: &str| {
         let mut f = Failure::new(
             EXIT_KOTO_REFUSED,

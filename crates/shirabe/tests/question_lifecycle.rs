@@ -64,6 +64,51 @@ fn an_older_koto_is_refused_naming_the_version_for_raise_key_and_adopt() {
 }
 
 #[test]
+fn an_older_koto_is_refused_naming_the_version_for_moot_on_intent_and_a_cross_machine_answer() {
+    let s = Standin::new();
+    s.write("version", "0.47.0");
+    let cases: [&[&str]; 3] = [
+        &[
+            "withdraw",
+            "sid-solo/000000000001",
+            "--in",
+            "solo",
+            "--moot",
+            "--reason",
+            "the work moved",
+        ],
+        &[
+            "settle",
+            "sid-solo/000000000001",
+            "--in",
+            "solo",
+            "--on-intent",
+            "--words",
+            "go with the store",
+            "--source-link",
+            "https://example.invalid/said",
+        ],
+        &["answer", "sid-solo/000000000001", "--in", "solo"],
+    ];
+    for args in cases {
+        let j = failed(&mut s.cmd(args), 3);
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("0.47.0") && msg.contains("0.48.0"),
+            "{args:?}: {msg}"
+        );
+    }
+    // `koto version` is the only call any of them made: nothing was read
+    // past it and nothing was written.
+    assert!(
+        s.log().iter().all(|l| l.starts_with("version")),
+        "{:?}",
+        s.log()
+    );
+    assert!(writes(&s).is_empty(), "{:?}", writes(&s));
+}
+
+#[test]
 fn raise_key_is_refused_when_the_combined_read_fails() {
     let s = Standin::new();
     s.fleet_koto();

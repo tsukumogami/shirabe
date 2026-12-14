@@ -1283,14 +1283,17 @@ fn a_keyless_answer_to_an_unlisted_question_is_refused_when_part_of_the_tree_wen
 }
 
 #[test]
-fn a_keyless_answer_to_a_question_the_combined_read_does_not_list_is_left_to_koto() {
-    // The combined read lists only what waits on the owner; an unlisted
-    // question is closed or waits on someone else, and koto's own answer
-    // checks give the reason. The key check stands aside.
+fn a_keyless_answer_to_an_open_question_the_combined_read_does_not_list_is_refused() {
+    // The combined read reached the whole tree and doesn't list the open
+    // question, and koto names no machine for it, so the key check fails
+    // closed. A closed question it doesn't list is left to koto's own answer
+    // checks; scripts/question-commands_test.sh shows that on real koto.
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     s.fleet(None, &[], &[]);
-    let out = c.output().unwrap();
-    let j: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    assert_ne!(j["error"]["field"], json!("key"), "{j}");
+    assert_refused_naming(
+        &s,
+        &mut c,
+        "doesn't list sid-solo/000000000001, which is still open",
+    );
 }
