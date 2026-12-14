@@ -56,7 +56,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$SESSION" ] || usage
-command -v jq >/dev/null 2>&1 || { printf '%s: jq is required\n' "$PROG" >&2; exit 2; }
+command -v jq >/dev/null || { printf '%s: jq is required\n' "$PROG" >&2; exit 2; }
 
 # get <key>: the key's value, empty when the key is not set; exit 2 on any
 # other failure to read it.
@@ -65,7 +65,7 @@ get() {
         printf ''
         return 0
     fi
-    "$KOTO" context get "$SESSION" "$1" 2>/dev/null || {
+    "$KOTO" context get "$SESSION" "$1" || {
         printf '%s: cannot read context key %s\n' "$PROG" "$1" >&2
         exit 2
     }

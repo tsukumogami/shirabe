@@ -10,11 +10,12 @@
 # Usage: result-fields_test.sh
 # Exit codes: 0 all pass, 1 any failed.
 set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNDER="$SCRIPT_DIR/result-fields.sh"
 WORKDIR=$(mktemp -d) || { echo "mktemp failed" >&2; exit 1; }
-trap 'rm -rf "$WORKDIR"' EXIT
+ktg_on_exit 'rm -rf "$WORKDIR"'
 
 PASS_COUNT=0
 FAIL_COUNT=0
