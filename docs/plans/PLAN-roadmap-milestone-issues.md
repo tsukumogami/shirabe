@@ -118,7 +118,22 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 5: Activation and the coordinator's reconcile give every Active roadmap its issues
 
-Ensure in /roadmap activation PR and pointer PR at reconcile, whose title, body and commit message never name a public issue made from a private roadmap, sync at /roadmap done (files: roadmap SKILL.md, phase-4-validate.md, coordinate references/loop.md, roadmap evals).
+**Goal**: A roadmap gets its issues at the moment it becomes Active, and an Active roadmap that is missing any of them gets them at the coordinator's reconcile. `/roadmap` runs `roadmap-issues.sh ensure <roadmap> --no-pr` in its activation, before `shirabe transition <roadmap> Active`, and the pointers go into the activation pull request. At reconcile the coordinator runs `ensure` without `--no-pr`. That path, which Step 1 left refusing with 64, now records the pointers on a branch of its own and opens one pointer pull request. The pull request's title, body and commit message never name a public issue made from a private roadmap; they say only that issue pointers were recorded. `/roadmap done` runs `roadmap-issues.sh sync <roadmap>`, so the roadmap's own issue closes as completed with the milestone issues that are still open.
+
+**Acceptance Criteria**:
+- [ ] `ensure <roadmap>` without `--no-pr`, on a roadmap missing pointers (stubbed `gh` and a git fixture repository), creates the issues exactly as `--no-pr` does. It commits the recorded pointers on a new branch, opens one pull request against the default branch, prints `pr <url>` after the created and linked lines, and exits 0. On a roadmap that already records every pointer it opens nothing, makes no commit and prints only `unchanged` lines.
+- [ ] On the private-roadmap fixture (`ROADMAP-private.md`, M2 published to `acme/pub`), the pointer pull request's title, body and commit message contain neither `acme/pub` nor M2's public issue number. A test asserts this on the recorded `gh pr create` call and the commit.
+- [ ] A refusal (`owner`, `visibility`, `public-field-missing`, `leak:<rule>`) on one milestone still opens the pointer pull request for the others. The pull request carries no refused milestone's text, and the run exits 2. A GitHub or git failure after an issue was created leaves the pointer recorded in the working tree, exits 4 and names the rerun command.
+- [ ] `/roadmap`'s activation (SKILL.md and `references/phases/phase-4-validate.md`) runs `ensure --no-pr` before the transition to Active. A refusal stops the activation and names the edit the refusal line gives. `/roadmap done` runs `sync` and reports its lines.
+- [ ] The coordinator's reconcile (`skills/coordinate/references/loop.md`) runs `ensure` on each Active roadmap in scope as an agent step of its "read the scope" step, on every start and reconcile; a pointer counts only once it reads on the default branch. It reports the `pr <url>` line and does not dispatch the unpaired unit until that pull request lands, which Step 3's dispatch refusal already enforces.
+- [ ] `skills/roadmap/evals/evals.json` gains a scenario for activation pairing the issues and one for a private roadmap's activation with a public milestone. A `grader: script` case runs `ensure` on the private fixture and checks the pull request text names no public issue.
+- [ ] Every existing `roadmap-issues_test.sh` case passes with its assertions unchanged, apart from the Step 1 case that expected `ensure` without `--no-pr` to exit 64.
+
+**Check**: `skills/roadmap/scripts/roadmap-issues_test.sh` runs `ensure` without `--no-pr` on the one-milestone and private fixtures against a stubbed `gh` and a local git repository. It asserts the branch, the single `gh pr create` call, the `pr <url>` line and that the pull request text names no public issue made from a private roadmap. `scripts/check-skill.sh --changed roadmap` and `scripts/check-skill.sh --changed coordinate` pass.
+
+**Dependencies**: Step 4
+
+**Files**: `skills/roadmap/scripts/roadmap-issues.sh` (the pointer pull request path), `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh` (`pr create`), `skills/roadmap/SKILL.md`, `skills/roadmap/references/phases/phase-4-validate.md`, `skills/coordinate/references/loop.md`, `skills/roadmap/evals/evals.json`
 
 ### Step 6: Older roadmaps adopt their issues and drift is reported and repaired
 
