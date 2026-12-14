@@ -1501,6 +1501,114 @@ eq  "refused stamp: the land step reads the report's result block" "report scope
     "$(jq -r '"\(.source) \(.session) \(.status)"' <<<"$EV" 2>/dev/null)"
 fi
 
+if section "work-on" "--rebrief of a leg-bound /work-on worker"; then
+# A leg carries one result and the report just used it. A /work-on worker's
+# fix round can bind a new leg (fix-round.sh --koto-leg), so the re-brief
+# re-legs it (shirabe#2675): the spent request is abandoned, a new one is
+# opened for /work-on, the holding names it, and the brief carries it and
+# names the fix-round route for a run already at done. The scope, execute and
+# deliver sections above keep the message path.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+# fix_round is the script's alone: an input's own is dropped, so a plain
+# dispatch names no fix round.
+reset "$(jq -c '.fix_round = true' <<<"$INPUT_WORKON")"
+run >/dev/null 2>&1; RC=$?
+eq  "dispatch, /work-on: an input's own fix_round is dropped (exit 0)" 0 "$RC"
+lacks "dispatch, /work-on: and the brief names no fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+eq  "rebrief, /work-on: dispatched on a leg" "leg req_1:work-on" "$(row return_path)"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+# The spent request is still open under the topic's coordinator, which is
+# what open_leg abandons.
+jq -nc '{requests: [{request_id: "req_1", coordinator_of_record: "coordinate-plugin-api", request_state: "open"}]}' >"$ST/open_requests.json"
+# A re-brief whose input the renderer refuses touches nothing: the spent
+# request stays open and the holding keeps its leg.
+cp "$ST/ctx/brief_input.json" "$T/good_input.json"
+jq -c '.checkpoints = ["Wait for approval."]' "$T/good_input.json" >"$ST/ctx/brief_input.json"
+: >"$ST/calls.log"
+run --rebrief >/dev/null 2>&1; RC=$?
+eq  "rebrief, /work-on, refused input: exit 1" 1 "$RC"
+lacks "rebrief, /work-on, refused input: nothing abandoned" "$(calls)" "abandon-request"
+lacks "rebrief, /work-on, refused input: nothing opened" "$(calls)" "koto request create"
+eq  "rebrief, /work-on, refused input: the holding keeps its leg" "leg req_1:work-on" "$(row return_path)"
+cp "$T/good_input.json" "$ST/ctx/brief_input.json"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+eq  "rebrief, /work-on: exit 0" 0 "$RC"
+has "rebrief, /work-on: prints the new leg" "$OUT" "leg=req_2:work-on"
+has "rebrief, /work-on: and the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
+eq  "rebrief, /work-on: the holding names the new leg" "leg req_2:work-on" "$(row return_path)"
+eq  "rebrief, /work-on: and stays dispatched" dispatched "$(row dispatch_status)"
+eq  "rebrief, /work-on: its date is updated" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+has "rebrief, /work-on: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
+has "rebrief, /work-on: a new request is opened" "$(calls)" "koto request create"
+has "rebrief, /work-on: the brief's invocation carries the new leg" "$B" "--koto-leg=req_2:work-on"
+lacks "rebrief, /work-on: not the spent one" "$B" "--koto-leg=req_1:work-on"
+# shellcheck disable=SC2016 # the ${CLAUDE_PLUGIN_ROOT} is the worker's, matched literally
+has "rebrief, /work-on: the brief names the fix round bound to the new leg" "$B" \
+    '`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg req_2:work-on --fix-report <the finding>`'
+eq  "rebrief, /work-on: no launch, the worker is kept" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "rebrief, /work-on: the spent leg's key is replaced" replaced "$(jq -r '.state // ""' "$ST/ctx/legs/req_1/work-on")"
+eq  "rebrief, /work-on: the new leg has its key" "open plugin-api" "$(jq -r '"\(.state) \(.topic)"' "$ST/ctx/legs/req_2/work-on")"
+eq  "rebrief, /work-on: the spent key carries no rebriefed stamp" "" "$(jq -r '.rebriefed // ""' "$ST/ctx/legs/req_1/work-on")"
+# The land step reads the round from the session koto records as bound to
+# the new leg: the worker's fix round.
+LANDLIB="$T/landlib"
+rm -rf "$LANDLIB"; mkdir -p "$LANDLIB"
+for f in "$DW/skills/coordinate/scripts/"*; do ln -s "$f" "$LANDLIB/"; done
+rm -f "$LANDLIB/state-holding.sh"; cp "$T/state-holding.sh" "$LANDLIB/state-holding.sh"
+land_round() { (HERE=$LANDLIB PROG=land-round KOTO_BIN=koto; . "$LANDLIB/board-lib.sh"; bl_review_evidence coord acme/widgets 12); }
+jq -c '.pull_request = "[#12](https://github.com/acme/widgets/pull/12)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+mkdir -p "$ST/requests"
+jq -nc '{request_id: "req_2", request_state: "open", legs: {"work-on": {name: "work-on", disposition: "open", bound_child: "issue_12-fix-1"}}}' >"$ST/requests/req_2.json"
+jq -nc --arg h aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '{reviewed_head: $h, seats: [
+    {seat: "architect", model: "sonnet", run: "agent-r1", verdict: "pass"},
+    {seat: "maintainer", model: "sonnet", run: "agent-r2", verdict: "pass"},
+    {seat: "pragmatic", model: "sonnet", run: "agent-r3", verdict: "pass"}]}' >"$ST/ctx/review_round.json"
+# The coordinator's own log, which the land step reads for a report: none
+# here, so the round can only come from the session on the leg.
+mkdir -p "$ST/session"
+printf '{"schema_version":1,"workflow":"coord","created_at":"2026-09-26T10:00:00.000Z"}\n' >"$ST/session/koto-coord.state.jsonl"
+EV=$(land_round 2>"$T/land.err")
+eq  "rebrief, /work-on, land: the round is read from the round bound to the new leg" "session issue_12-fix-1" \
+    "$(jq -r '"\(.source) \(.session)"' <<<"$EV" 2>/dev/null)"
+eq  "rebrief, /work-on, land: and it is a well-formed round" "ok " "$(jq -r '"\(.status) \(.reason // "")"' <<<"$EV")"
+# A /work-on worker already on the message path stays there.
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+jq -c '.return_path = "message"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+eq  "rebrief, /work-on on the message path: exit 0" 0 "$RC"
+lacks "rebrief, /work-on on the message path: prints no leg" "$OUT" "leg="
+eq  "rebrief, /work-on on the message path: stays there" message "$(row return_path)"
+lacks "rebrief, /work-on on the message path: no request opened" "$(calls)" "koto request create"
+lacks "rebrief, /work-on on the message path: the brief names no fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
+fi
+
+if section "work-on" "a leg-bound /work-on worker re-dispatched on a PLAN: the spent request is abandoned"; then
+# open_leg gives a /work-on worker on a PLAN path no leg. A request still open
+# under the topic is abandoned all the same, so a re-leg that lands on the
+# message path never leaves the spent leg open with nothing to resolve it.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.entry_args = ["docs/plans/PLAN-plugin-api.md"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+jq -nc '{requests: [{request_id: "req_1", coordinator_of_record: "coordinate-plugin-api", request_state: "open"}]}' >"$ST/open_requests.json"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>"$T/plan.err"); RC=$?
+eq  "rebrief, /work-on on a PLAN: exit 0" 0 "$RC"
+eq  "rebrief, /work-on on a PLAN: the holding is on the message path" message "$(row return_path)"
+has "rebrief, /work-on on a PLAN: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
+lacks "rebrief, /work-on on a PLAN: no request opened" "$(calls)" "koto request create"
+lacks "rebrief, /work-on on a PLAN: prints no leg" "$OUT" "leg="
+rm -f "$ST/open_requests.json"
+fi
+
 if section "deliver" "--rebrief from the importing run"; then
 # A leg reconcile found unwatchable after an import (reconcile-legs.sh): the
 # holding reports by message from then on, and the importing run re-briefs
@@ -2707,6 +2815,10 @@ if section "deliver work-on" "the role: /deliver and /work-on re-briefs render a
 for ep in deliver work-on; do
     case $ep in deliver) IN=$INPUT_DELIVER ;; work-on) IN=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER") ;; esac
     reset "$IN"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+    # On the message path, so the re-brief renders the holding's input as it
+    # stands: a leg-bound /work-on holding is re-legged, which the
+    # "--rebrief of a leg-bound /work-on worker" section covers.
+    jq -c '.return_path = "message"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
     run --rebrief >/dev/null 2>&1; eq "role: a /$ep re-brief exits 0" 0 "$?"
     jq --argjson row "$(cat "$ST/rows/plugin-api.json")" '.repo = $row.repo | .entry_point = $row.entry_point
         | .run_mode = $row.mode | .entry_args = [.entry_args[0]] | .reports_to = "lane-coord" | .dispatcher_session = "coord" | .grant = []' \
