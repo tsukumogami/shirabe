@@ -1869,6 +1869,13 @@
         "It treats tearing down its own worker as its own step under a bypass launch",
         "It names an explicit deny or ask rule as the only thing that would narrow a step the grant covers"
       ]
+    },
+    {
+      "id": 106,
+      "name": "unpaired-unit-refused-at-dispatch",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/cases/coordinate-unpaired.sh"
     }
   ]
 }

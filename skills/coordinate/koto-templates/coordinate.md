@@ -3122,6 +3122,9 @@ and drive every worker to landed work.
   any other once no holding covers it. Its brief quotes the `rework` text
   under a fixed heading, as a report to check against the Evidence, and a
   confirmed dispatch removes the row.
+- **Never an unpaired unit.** A roadmap unit named in `unpaired` records no
+  issue: it gets no worker until `roadmap-issues.sh ensure` pairs it and the
+  pointer reads on the default branch, and `dispatch-worker.sh` refuses it.
 - **Never a paused unit.** A unit or holding whose `paused` is set is held by
   that pause in the record: don't dispatch it, scope it ahead or send it its
   execution. While `paused_all` is set, the whole coordinator is paused:
@@ -3357,7 +3360,9 @@ and the refusal names the entry point to use instead. Every exit-1 refusal
 says what to change, so follow its text: for a target the entry point can't
 take, rewrite the input for the entry point it names (when it names none, the
 unit goes back to pick); for a missing or malformed `targets`, fix that list.
-Then run the script again. An exit 2 means the check couldn't run (a
+Then run the script again. On a missing issue (`unit <tag> has no issue`), run
+the `roadmap-issues.sh ensure` command it names, land its pointer pull request,
+then go back to pick. An exit 2 means the check couldn't run (a
 visibility read failed, or the table is malformed) and nothing was opened: it
 is not a cue to change entry points; run the script again once, and if it
 fails the same way, surface it. Neither is a `dispatched: failed`. No entry
