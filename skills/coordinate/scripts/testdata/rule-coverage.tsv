@@ -77,8 +77,8 @@ C52	skills/coordinate/koto-templates/coordinate.md	pick	Roadmap features in the 
 C53	skills/coordinate/koto-templates/coordinate.md	pick	A roadmap feature is unblocked when every
 C54	skills/coordinate/references/loop.md	-	list the open issues and failing checks in its	changed: the scope read follows the sealed report rather than preceding the reads
 C55	skills/coordinate/koto-templates/coordinate.md	pick	| An issue that is already specified | `/shirabe:work-on` |
-C56	skills/coordinate/koto-templates/coordinate.md	pick	**Before dispatching an issue**, check its timeline
-C57	skills/coordinate/references/loop.md	-	An open or merged one that closes the issue means
+C56	skills/coordinate/koto-templates/coordinate.md	pick	**Before dispatching an issue**, read nothing by hand	changed: the timeline read is the workflow's, at take_milestone, not a read the coordinator runs by hand
+C57	skills/coordinate/references/loop.md	-	its assignees and the pull requests that close or mention it	changed: pick_facts reads the closing and mentioning pull requests with the assignees and lists such a unit under held
 C58	skills/coordinate/koto-templates/coordinate.md	pick	settled by dispatching `/shirabe:decision`
 C59	skills/coordinate/koto-templates/coordinate.md	pick	is asked once, with one recommendation
 C60	skills/coordinate/koto-templates/coordinate.md	pick	Anything outside your scope is
