@@ -99,6 +99,15 @@ Goal says the invocation continues the waiting run and that
 named is still open the re-brief is refused (exit 9) and nothing is
 written; the unit waits on them. An input's own value is deleted.
 
+`fix_round` is never given by hand either. `dispatch-worker.sh --rebrief`
+sets it to `true` when it re-legs a leg-bound /work-on worker for a fix, and
+the renderer refuses it on any other entry point. On a leg it adds one Goal
+line after the invocation: a worker whose run of the unit already reached
+`done` can't take the new leg with that invocation, so it starts a fix round
+bound to the leg, `fix-round.sh start --from <its run> --koto-leg <the leg>
+--fix-report <the finding>`, which keeps the verdicts its run was given. An
+input's own value is deleted.
+
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as
 `state-handover.sh` prints them under `unseen`: each `{identity, answer,
@@ -291,8 +300,8 @@ is where the land step reads it for a worker with no leg, and a
 `warning=link-failed dispatched_by=<your run>` line for a link that failed. No
 skill's text asks the worker to pass either on: the script does.
 
-A worker moved to the message path later (a re-brief, an execution sent to an
-entry point with no leg, a leg found unwatchable after an import) is
+A worker moved to the message path later (a re-brief of any entry point but
+/work-on, an execution sent to an entry point with no leg, a leg found unwatchable after an import) is
 re-briefed through `dispatch-worker.sh`, so its new brief carries the command
 when its entry point takes one, and its `dispatcher_session` names the run
 that rendered it.
