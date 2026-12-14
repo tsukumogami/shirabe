@@ -105,7 +105,7 @@ for s in "$@"; do
     if ! "$KOTO" decisions open --at "$s" >"$T/open.json" 2>"$T/open.err"; then
         refused "koto decisions open --at $s failed: $(jq -r '.error.code // empty' "$T/open.json" 2>/dev/null)$(head -c 300 "$T/open.err" | tr '\n' ' ')"
     fi
-    jq -e '.questions | arrays' "$T/open.json" >/dev/null 2>&1 \
+    jq -e '.questions | arrays' "$T/open.json" >/dev/null 2>"$T/jq.err" \
         || refused "koto decisions open --at $s printed no question list"
     jq -c '.questions[] | {identity, id, raiser: .session,
         addressee: (.addressee | "\(.kind):\(.name // .handle)"), kind: .addressee.kind,
@@ -120,7 +120,7 @@ jq -sc 'unique_by(.identity)[]' "$T/all" >"$T/questions" || refused "cannot read
 # it is wrong, and the refusal stops the script.
 DKIND=session
 for s in "$@"; do
-    if "$KOTO" session origin -- "$s" 2>/dev/null \
+    if "$KOTO" session origin -- "$s" 2>"$T/origin.err" \
         | jq -e --arg d "$TO" '.origin.dispatcher == $d and .origin.dispatcher_kind == "anchor"' >/dev/null 2>&1; then
         DKIND=anchor
         break

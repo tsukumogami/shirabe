@@ -3256,10 +3256,10 @@ fn locate_call(
 ///
 /// The check fails closed. When either read fails, or the combined read
 /// names no machine for the question, the answer is refused naming the read,
-/// before anything is written. A question not in the combined read at all is
-/// refused too: koto lists every open question raised in the tree at its
-/// raiser, so one it doesn't list is closed or unreadable, and which machine
-/// raised it can't be told. With `unlisted_ok` (the question isn't in this
+/// before anything is written. A question not in the combined read at all
+/// is left to koto: the read lists only what waits on the owner, so an
+/// unlisted question is closed or waits on someone else, and koto's own
+/// answer checks refuse it with the reason. With `unlisted_ok` (the question isn't in this
 /// machine's store, and koto's own not-found follows) every outcome but a
 /// question listed as raised on another machine stands aside, since no
 /// answer can be recorded here anyway.
@@ -3301,9 +3301,11 @@ fn cross_machine_key(identity: &str, at: &str, unlisted_ok: bool) -> Result<(), 
         .as_array()
         .and_then(|items| items.iter().find(|i| i["identity"] == json!(identity)))
     else {
-        return refuse(format!(
-            "koto's combined read at {at} doesn't list {identity} (it lists every open question raised in the tree, so this one is closed or couldn't be read)"
-        ));
+        // The combined read lists the questions waiting on the owner. One it
+        // doesn't list is closed or waits on someone else, and koto's own
+        // answer checks refuse it with the precise reason (already answered,
+        // not the owner's to answer), so this check stands aside.
+        return Ok(());
     };
     match item.get("machine").and_then(Value::as_str) {
         Some(m) if m == here => Ok(()),
