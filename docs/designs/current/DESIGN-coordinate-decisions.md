@@ -596,8 +596,9 @@ go to the coordinator. Free-text cells are rendered with `@` encoded so a public
 message never notifies anyone.
 
 **Forms the scripts share.** An Outcome cell is written `<outcome>; reason: <reason>`, and the
-reply renders both. A Decided by for an answer that came back down from a nested coordinator is
-`coordinator <topic> (final: <decider>)`. A question addressed to a person is marked by an
+reply renders both. A Decided by for an answer is the seat the entry was escalated to, its
+Target; one that came back down from a nested coordinator keeps the final decider in its
+Evidence line, `final decider: <decider>`. A question addressed to a person is marked by an
 Evidence line whose text starts `addressed to a person`, stamped with the report that carried
 it, and a sent redirect by a line stamped `[<run> redirect <seq>]`, where `<seq>` is that
 report's sequence rather than the sending visit's, so the redirect names the report it answers.
