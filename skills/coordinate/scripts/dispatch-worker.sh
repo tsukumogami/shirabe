@@ -1301,8 +1301,9 @@ EOF
     local unit
     unit=$(jq -r '.unit // "" | strings | select(length <= 200 and (test("[[:cntrl:]]") | not))' "$INPUT") || unit=""
     [[ ${unit%%: *} =~ ^[A-Za-z0-9][A-Za-z0-9\ _.#/-]{0,63}$ ]] || unit=""
-    # `opened` lets the land step tell a re-brief stamp on an earlier leg of
-    # the topic from one this leg superseded (board-lib.sh bl_rebriefed_round).
+    # `opened` lets the land step tell a legacy re-brief stamp (written
+    # before shirabe#2675) on an earlier leg of the topic from one this leg
+    # superseded (board-lib.sh bl_rebriefed_round).
     local newkey
     newkey=$(jq -nc --arg r "$req" --arg l "$leg" --arg t "$TOPIC" \
         --arg tp "$templates" --argjson in "$inputs" --arg u "$unit" \
