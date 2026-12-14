@@ -1495,10 +1495,15 @@ lacks "rebrief, /work-on, refused input: nothing abandoned" "$(calls)" "abandon-
 lacks "rebrief, /work-on, refused input: nothing opened" "$(calls)" "koto request create"
 eq  "rebrief, /work-on, refused input: the holding keeps its leg" "leg req_1:work-on" "$(row return_path)"
 cp "$T/good_input.json" "$ST/ctx/brief_input.json"
+# The worker launched with its identity on the spent key (shirabe#2678).
+jq -c '.harness_id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" | .dispatch_id = "disp.w7.0002"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
 : >"$ST/calls.log"
 OUT=$(run --rebrief 2>/dev/null); RC=$?
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
 eq  "rebrief, /work-on: exit 0" 0 "$RC"
+eq  "rebrief, /work-on: the fix round's new key carries the worker's ids" "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d disp.w7.0002" \
+    "$(jq -r '"\(.harness_id) \(.dispatch_id)"' "$ST/ctx/legs/req_2/work-on")"
+lacks "rebrief, /work-on: and its brief holds neither" "$B" "0a1b2c3d-4e5f"
 has "rebrief, /work-on: prints the new leg" "$OUT" "leg=req_2:work-on"
 has "rebrief, /work-on: and the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
 eq  "rebrief, /work-on: the holding names the new leg" "leg req_2:work-on" "$(row return_path)"
