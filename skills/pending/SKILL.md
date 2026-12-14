@@ -69,7 +69,9 @@ Then print the open questions under three headings, in this order, from
 Each group's `items` are identities from `questions`, `needs` and `held`.
 Show each question with its age (`age_seconds`), the `machine` it was raised
 on, what it waits on (`waiting_on`), the session that raised it (`raised_by`),
-its label and its waiting work items. When `raiser_ended` is true, say the
+its label and its waiting work items. A question raised with a `key`
+(`<unit>/<decision>`) shows it, and one whose `links` name another question
+is shown beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
 raiser has finished: the question is still open and can be answered or
 settled, since the record stays. Flag any question whose `other_person` is
 true: it waits on a person other than `owner`. Flag any question whose
@@ -121,6 +123,27 @@ shirabe question settle <identity> --in <session> --moot --owner-note "<the pers
 It records the session's answer with the ruling marked as relayed, never an
 option as the person's answer. A question waiting on a person is never closed
 this way.
+
+Two closes come from elsewhere in the tree. A question no longer worth
+answering is closed as moot by its raiser or a session on the raiser's
+dispatcher chain, naming the question that replaces it when there is one;
+any other session is refused, naming the rule, and nothing is written:
+
+```bash
+shirabe question withdraw <identity> --in <session> --moot --reason <why> [--superseded-by <identity>]
+```
+
+A question the owner already answered in words, outside a prompt, is closed
+on their intent by the root of the question's own tree, quoting the words and
+naming where they were said. Both flags are required, and a session below the
+root is refused:
+
+```bash
+shirabe question settle <identity> --in <root> --on-intent --words "<the owner's words>" --source-link <where>
+```
+
+It lands under **Settled on the owner's intent**, never under answered; an
+owner's verified answer given later replaces it.
 
 This step opens no prompt.
 
@@ -186,12 +209,30 @@ same way and is retried with its `retry_command`. Run
 `render --person owner` again after each prompt, since an answer can free a
 question `held` behind it, and stop when it prints no prompt.
 
+`answer` refuses (exit 1, field `key`) a pick for a question raised on
+another machine when this machine has no enrolled owner key, since nothing
+there could verify it: tell the person which machine raised it, as the
+message names it, and that they can answer on that machine or enrol this one
+with `koto owner trust`. Nothing was recorded and the question stays waiting.
+A question raised on this machine needs no key.
+
 For each entry under `needs`, render its own two-option prompt and record
 the reply the same way:
 
 ```bash
 shirabe question render --need <identity>
 ```
+
+A session started outside the fleet (a background session the owner opened
+by hand, say) has no dispatcher, so its owner questions list nowhere above
+it. In a turn the owner typed, and only when the owner asks for it, link it
+under the dispatcher that should see them:
+
+```bash
+shirabe question adopt <session> --under <dispatcher>
+```
+
+Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 
 ## 5. Answers not yet seen
 
