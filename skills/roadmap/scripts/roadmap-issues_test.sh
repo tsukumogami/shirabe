@@ -645,6 +645,12 @@ recorded $RM" "$OUT"
 eq "  ... never reading the other owner's issue" "" "$(grep 'other/' "$RI_GH/calls")"
 eq "  ... nor editing the adopted one" "Plugin search|body as written" "$(cat "$RI_GH/issues/acme_widgets_12.title")|$(cat "$RI_GH/issues/acme_widgets_12.body")"
 eq "  ... and the Dropped M3 gets nothing" "" "$(awk '/^### M3:/ { m = 1 } m && /^\*\*Issue:\*\*/ { print; exit }' "$RM")"
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "  ... a second run prints only unchanged" "0 unchanged acme/widgets#15
+unchanged acme/widgets#12
+unchanged acme/widgets#16" "$RC $OUT"
+eq "  ... with no write" "" "$(writes)"
 world ROADMAP-legacy.md acme/vault private acme/pub public
 echo acme/vault > "$RI_GH/repo"
 sed 's#https://github.com/acme/widgets/issues/12#https://github.com/acme/pub/issues/7#' "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
@@ -676,6 +682,10 @@ echo "== check on an unfinished milestone with no pointer =="
 world ROADMAP-one.md
 OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
 eq "check prints missing M1 and exits 1" "1 missing M1" "$RC $OUT"
+sed "s/^status: Active\$/status: Draft/" "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "  ... a Draft roadmap's unpaired milestone is not missing" "0 " "$RC $OUT"
+sed "s/^status: Draft\$/status: Active/" "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
 v3
 status Dropped
 OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
