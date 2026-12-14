@@ -40,8 +40,8 @@
 #  22. work a person assigns outside the roadmap (shirabe#607, #627): an
 #      issue and a release recorded as Standing assignment rows are listed by
 #      pick and dispatched through dispatch-worker.sh at roadmap scope, the
-#      issue on /shirabe:work-on and the release on /shirabe:release with no
-#      leg and no run mode; each brief names the record's Run coordinator
+#      issue on /shirabe:work-on and the release on /shirabe:release with its
+#      leg (shirabe#2680) and no run mode; each brief names the record's Run coordinator
 #      address and never the koto session name (shirabe#610), which appears
 #      only as resolve-coordinator.sh's argument. (22 sits after
 #      19.)
@@ -254,9 +254,9 @@ if to_pick assigned "$(record_json roadmap assigned | jq -c --argjson s "$ASSIGN
     eq "22: the release goes through the dispatch check" dispatch "$(at --with-data '{"choice":"dispatch","unit":"release-0-25-0"}')"
     dispatch22 "$(assigned_brief release-0-25-0 "release acme/widgets v0.25.0" release v0.25.0 "")"
     eq "22: dispatch-worker.sh launches the release" 0 "$D22"
-    eq "22: on the message path, entry point release, no mode" "message release " \
-        "$(live_body | jq -r '.holdings[] | select(.worker == "release-0-25-0") | "\(.return_path) \(.entry_point) \(.mode)"')"
-    grep -q 'Run `/shirabe:release v0.25.0` in acme/widgets' "$T/work/.niwa/dispatch-briefs/release-0-25-0.md" 2>/dev/null \
+    eq "22: on the leg path, entry point release, no mode" "leg release " \
+        "$(live_body | jq -r '.holdings[] | select(.worker == "release-0-25-0") | "\(.return_path | split(" ")[0]) \(.entry_point) \(.mode)"')"
+    grep -Eq 'Run `/shirabe:release v0\.25\.0 --koto-leg=[^`]*:release` in acme/widgets' "$T/work/.niwa/dispatch-briefs/release-0-25-0.md" 2>/dev/null \
         && ok "22: the brief runs /shirabe:release with the version" || bad "22: the brief runs /shirabe:release with the version" "$(cat "$T/d22.err")"
     eq "22: record waits for its Work row" record "$(at --with-data '{"dispatched":"sent","topic":"release-0-25-0"}')"
     write_as_agent state-stored-set.sh --work "release acme/widgets v0.25.0" --kind holding --who release-0-25-0 --next "report the tag"

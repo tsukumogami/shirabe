@@ -45,9 +45,11 @@
 # scripts/skill-session.sh open, which reads this table: given --koto-leg, it
 # binds the session to the leg only when the leg name is the one the skill's
 # row names (shirabe#2679). All three run skill-session.md, so the leg name,
-# not the template, keeps them apart. dispatch-worker.sh doesn't open their
-# legs yet: their workers report by message until each skill passes the leg
-# on to skill-session.sh open (shirabe#2680).
+# not the template, keeps them apart. Each skill passes its --koto-leg on to
+# skill-session.sh open and answers the leg at its close with outcome,
+# artifact or version, and reason, which the template's result_fields gate
+# checks (scripts/skill-result.sh, shirabe#2680), so dispatch-worker.sh opens
+# their legs as it does any other row's.
 #
 # /deliver and /work-on answer legs since shirabe#407. /work-on answers its
 # leg only for an issue or a task, never for a PLAN path, so dispatch-worker.sh

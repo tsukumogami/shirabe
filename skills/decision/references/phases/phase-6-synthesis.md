@@ -221,8 +221,14 @@ readable as key `work/report.md` in `decision-<topic>`), then close the
 session:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close decision-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close decision-<topic> done \
+  --outcome <confirmed|assumed> --artifact decision-<topic>:work/report.md \
+  --reason "<the decision in one sentence>"
 ```
+
+The outcome is the report's status, and the artifact names the report. A run
+bound to a caller's leg can't close without it (`refused=result_fields`, exit
+3); see "Answering a Caller's Leg" in SKILL.md.
 
 Under a parent skill, close nothing: the parent owns the session and closes
 it at its own end.

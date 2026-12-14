@@ -92,19 +92,40 @@ conversation describe a choice. It then opens the session and records that no
 parent dispatched it:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open decision <topic>
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open decision <topic> [--koto-leg <request-id>:decision]
 "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" adopt decision <topic>
 ```
 
 Any non-zero exit from either command stops the run with the script's message:
-127 or 69 means koto is missing or too old, and the skill never falls back to
-files. At the end of Phase 6 a direct run with a settled result closes its
-session:
-`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close decision-<topic> done`
-(`abandoned` when the user abandons the decision). A direct run that ends
+127 or 69 means koto is missing or too old, 64 a `--koto-leg` that isn't
+`<request-id>:decision`, and the skill never falls back to files. At the end
+of Phase 6 a direct run with a settled result closes its session, naming the
+report's status and the report:
+`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close decision-<topic> done --outcome <confirmed|assumed> --artifact decision-<topic>:work/report.md --reason "<the decision in one sentence>"`
+(`close decision-<topic> abandoned --outcome abandoned --reason "<why>"` when
+the user abandons the decision). A direct run that ends
 undecided leaves it open while its question waits, since a later open
 replaces a finished session and its keys (Phase 6, 6.6). Under a parent `/decision`
 never closes a session.
+
+### Answering a Caller's Leg
+
+A coordinator that dispatches `/decision` as a worker passes
+`--koto-leg=<request-id>:decision` (or `--koto-leg <request-id>:decision`), so
+it reads the result from koto's request store rather than from a message. It
+applies to a direct run only. Set the token aside when reading the question
+and pass it unchanged to `skill-session.sh open` in Phase 0, which binds the
+session to the leg and refuses (exit 64, nothing opened) any other leg. The
+close is the answer: koto promotes `outcome`, `artifact`, `version` (always
+empty here) and `reason` onto the leg. The outcome is the report's status,
+`confirmed` or `assumed`, and needs the report as its artifact
+(`decision-<topic>:work/report.md`, at most 300 characters), or `abandoned`,
+which closes `abandoned` and needs none; the reason is at most 500
+characters. A close missing the report is refused: `close` prints
+`refused=result_fields` and a `finding=` line, exits 3 and leaves the session
+open, so add it and close again. A run that ends undecided leaves its session,
+and so its leg, open while the question waits (6.7). Without the flag nothing
+is bound and the run is as it always was.
 
 Keys are read and written with koto: `koto context exists <session> <key>`
 tests one (exit 0 present, 1 absent), `koto context get <session> <key>` prints
@@ -185,7 +206,8 @@ with consumer rendering sections.
 
 ## Input Detection
 
-From `$ARGUMENTS`:
+From `$ARGUMENTS`, with any `--koto-leg` token (and its value, when given
+separately) set aside first (see "Answering a Caller's Leg"):
 1. **Empty** -- ask what needs to be decided (or infer from context in --auto)
 2. **Decision question** -- use as the topic, proceed to Phase 0
 

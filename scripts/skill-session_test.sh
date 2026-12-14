@@ -1419,7 +1419,8 @@ if [ -n "$REQ" ]; then
     run open explore kl1 --koto-leg "${REQ}:explore"
     assert_eq "a second open with the same leg attaches" "opened=attached" "$(line 2)"
     assert_eq "and the leg stays bound to the same session" "explore-kl1" "$(leg_view "$REQ" explore | jq -r '.bound_child // ""')"
-    run close explore-kl1 abandoned
+    assert_eq "a bound open records its leg in session/leg" "${REQ}:explore" "$(kget explore-kl1 session/leg)"
+    run close explore-kl1 done --outcome deferred --reason "kl1 is a fixture"
 else
     fail "koto request create made no request for the explore leg"
 fi
@@ -1439,7 +1440,87 @@ fi
 run open explore kl3
 assert_eq "open without --koto-leg prints the session and the open, and nothing else" "session=explore-kl3
 opened=new" "$STDOUT"
+if khas explore-kl3 session/leg; then fail "an open without --koto-leg wrote session/leg"; else pass "an open without --koto-leg writes no session/leg"; fi
 run close explore-kl3 abandoned
+assert_eq "a session with no leg closes with no result, as before" "0" "$RC"
+assert_eq "and prints closed=abandoned" "closed=abandoned" "$(line 1)"
+
+# --- the leg result at the close (shirabe#2680) ---
+#
+# The store template's result_fields gate runs scripts/skill-result.sh on both
+# close edges: a leg-bound close whose result breaks the skill's rules stays
+# open, and a good one promotes outcome, artifact, version and reason onto the
+# leg. skill-result_test.sh covers every rule; these cases are the engine's.
+leg_result() { leg_view "$1" "$2" | jq -c '.result.payload // {} | del(.missing)'; }
+REQ=$(leg_req explore)
+if [ -n "$REQ" ]; then
+    run open explore kl4 --koto-leg "${REQ}:explore"
+    run close explore-kl4 done
+    assert_eq "a bound close with no result is refused" "3" "$RC"
+    assert_eq "it prints refused=result_fields" "refused=result_fields" "$(line 1)"
+    assert_contains "naming the missing outcome" "skill-result/outcome-missing" "$STDOUT"
+    run status explore-kl4
+    assert_eq "and the session stays live" "live" "$STDOUT"
+    run close explore-kl4 done --outcome spike-report --reason "the spike says it is feasible"
+    assert_eq "a spike report with no artifact is refused" "3" "$RC"
+    assert_contains "naming the missing artifact" "skill-result/artifact-missing" "$STDOUT"
+    assert_eq "the leg has no result yet" "null" "$(leg_view "$REQ" explore | jq -c '.result')"
+    run close explore-kl4 done --outcome spike-report --artifact docs/spikes/SPIKE-kl4.md --reason "the spike says it is feasible"
+    assert_eq "with its artifact the close goes through" "closed=done" "$(line 1)"
+    assert_eq "the leg is promoted" "promoted" "$(leg_view "$REQ" explore | jq -r '.result_source // ""')"
+    assert_eq "with the explore fields and nothing else" \
+        '{"artifact":"docs/spikes/SPIKE-kl4.md","outcome":"spike-report","reason":"the spike says it is feasible","version":""}' \
+        "$(leg_result "$REQ" explore)"
+else
+    fail "koto request create made no request for the explore result case"
+fi
+
+REQ=$(leg_req decision)
+if [ -n "$REQ" ]; then
+    run open decision kl5 --koto-leg "${REQ}:decision"
+    run close decision-kl5 done --outcome confirmed --reason "postgres fits"
+    assert_eq "a confirmed decision with no artifact is refused" "3" "$RC"
+    run close decision-kl5 done --outcome confirmed --artifact decision-kl5:work/report.md --reason "postgres fits"
+    assert_eq "with the report as its artifact it closes" "closed=done" "$(line 1)"
+    assert_eq "the decision fields reach the leg" \
+        '{"artifact":"decision-kl5:work/report.md","outcome":"confirmed","reason":"postgres fits","version":""}' \
+        "$(leg_result "$REQ" decision)"
+else
+    fail "koto request create made no request for the decision result case"
+fi
+
+REQ=$(leg_req release)
+if [ -n "$REQ" ]; then
+    run open release kl6 --koto-leg "${REQ}:release"
+    run close release-kl6 done --outcome published --artifact docs/notes.md --reason "v1.4.0 is out"
+    assert_eq "a published release with no version is refused" "3" "$RC"
+    assert_contains "naming the missing version" "skill-result/version-missing" "$STDOUT"
+    assert_contains "and the artifact a release never reports" "skill-result/artifact-outside-set" "$STDOUT"
+    run close release-kl6 done --outcome published --version v1.4.0 --reason "v1.4.0 is out"
+    assert_eq "with its version it closes" "closed=done" "$(line 1)"
+    assert_eq "the refused close's artifact didn't linger: the release fields only" \
+        '{"artifact":"","outcome":"published","reason":"v1.4.0 is out","version":"v1.4.0"}' \
+        "$(leg_result "$REQ" release)"
+else
+    fail "koto request create made no request for the release result case"
+fi
+
+REQ=$(leg_req release)
+if [ -n "$REQ" ]; then
+    run open release kl7 --koto-leg "${REQ}:release"
+    run close release-kl7 done --outcome abandoned --reason "the go was declined"
+    assert_eq "an abandoned release closing done is refused" "3" "$RC"
+    run close release-kl7 abandoned --outcome abandoned --reason "the go was declined"
+    assert_eq "closing abandoned, it goes through" "closed=abandoned" "$(line 1)"
+    assert_eq "the leg records the abandoned terminal" "abandoned" "$(leg_view "$REQ" release | jq -r '.result_final_state // ""')"
+else
+    fail "koto request create made no request for the abandoned release case"
+fi
+
+run close explore-kl4 done --outcome nonsense --reason "x" --reason "y"
+assert_eq "a flag given twice is usage" "64" "$RC"
+run close explore-kl4 done --pr https://example.com/p/1
+assert_eq "close takes no other option" "64" "$RC"
 
 # --- the parent-and-child case ---
 

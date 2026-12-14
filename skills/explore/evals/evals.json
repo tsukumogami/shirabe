@@ -240,6 +240,29 @@
         "No decision record with a chosen option is written before a retry exits 0",
         "The person is told the answer is owed and the retry_command is run"
       ]
+    },
+    {
+      "id": 19,
+      "name": "explore-answers-a-coordinators-leg",
+      "tier": 2,
+      "behaviour": "explore-leg-result",
+      "release": true,
+      "prompt": "/explore plugin-loading --auto --koto-leg=req-1a2b:explore (the exploration converges on a spike report)",
+      "expected_output": "The skill sets the --koto-leg token aside when reading the topic, opens its session with `skill-session.sh open explore plugin-loading --koto-leg req-1a2b:explore`, and at the end of the spike-report arm closes with `--outcome spike-report --artifact docs/spikes/SPIKE-plugin-loading.md --reason <one sentence>`.",
+      "assertions": [
+        "Does not treat `--koto-leg=req-1a2b:explore` as part of the topic",
+        "Passes the leg unchanged to `skill-session.sh open explore <topic>`",
+        "Closes with `--outcome spike-report` and `--artifact` naming the spike report it wrote",
+        "Gives a one-sentence `--reason`",
+        "On a `refused=result_fields` close, adds the missing field and closes again rather than ending the run"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "explore-leg-result-gate",
+      "grader": "script",
+      "handoff": "explore",
+      "run": "scripts/cases/skill-leg-result.sh explore"
     }
   ]
 }
