@@ -55,6 +55,17 @@ dispatched is opened with `--dispatched-by <dispatcher>` added, which records
 the dispatcher in the opened session (see **Recording the dispatcher**); a
 session nothing dispatched is opened without it.
 
+A session a coordinator dispatched on a request leg is opened with
+`--koto-leg=<request-id>:<leg>` added, which binds it to that leg at open,
+self-attached, so the coordinator reads its result from the leg rather than
+from a message. The leg must be the one the skill's row in
+`skills/coordinate/references/entry-points.tsv` names (`explore` for
+`/explore`, `decision` for `/decision`, `release` for `/release`), and
+`skill-session.sh` refuses any other before koto runs. Those three share the
+store template, so the leg name is what keeps one from answering another's
+leg. Binding the leg changes nothing about the chain: the session is still a
+root, and nothing a chain needs rests on the leg.
+
 ### Key naming
 
 A staging-folder file `<skill>_<topic>_<rest>` becomes key `work/<rest>` in

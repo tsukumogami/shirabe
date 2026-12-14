@@ -14,6 +14,7 @@
 # Usage:
 #   skill-session.sh name <skill> <topic>
 #   skill-session.sh open <skill> <topic> [--dispatched-by <dispatcher>]
+#                         [--koto-leg=<request-id>:<leg>]
 #   skill-session.sh status <session>
 #   skill-session.sh has-work <skill> <topic>
 #   skill-session.sh close <session> <done|abandoned>
@@ -89,6 +90,23 @@
 #             link step below, after the lines above. Without the flag no link
 #             is written and open behaves as it always has. A refused or
 #             failed open links nothing.
+#             With --koto-leg=<request-id>:<leg> (or --koto-leg <value>, at
+#             most once), the open binds the session to that request leg, as
+#             scope-open.sh and work-on-open.sh do: koto-open.sh passes it to
+#             `koto init --attach-live`, which self-attaches a new or live
+#             session, and its leg=<compact JSON> line is printed after the
+#             open's. Before any koto call the value must be
+#             <request-id>:<leg> in koto's grammars (request
+#             ^[a-z0-9_][a-z0-9_-]{0,63}$, leg ^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$),
+#             and the leg must be the one <skill>'s row in
+#             skills/coordinate/references/entry-points.tsv names; anything
+#             else is a usage error naming the leg the skill answers (or that
+#             it answers none), and nothing is opened or bound. The leg name,
+#             not the template, keeps entry points apart: /explore, /decision
+#             and /release all run skill-session.md, and koto still checks the
+#             template against the ones the leg admits. A table that can't be
+#             read prints failed=entry_points_unreadable, exit 1. Without the
+#             flag no leg is bound and open behaves as it always has.
 #
 #   the link step (open --dispatched-by, adopt)
 #             runs `koto session link <session> --dispatched-by <dispatcher>`,
@@ -258,7 +276,8 @@
 #
 # Exit codes:
 #   0    success; has-work: there is work
-#   1    has-work: no work; otherwise a koto operation failed (ingest: at
+#   1    has-work: no work; open --koto-leg: entry-points.tsv unreadable;
+#        otherwise a koto operation failed (ingest: at
 #        least one add failed; close-children: at least one close failed;
 #        import: a name koto did not import, or a shipped template the
 #        execute or deliver set compiles first did not compile)
@@ -274,7 +293,8 @@
 #   6    refused=no_branch: HEAD is not on a branch, or not in a git work tree
 #   7    has-work: koto refused the status or session/branch read; its reply
 #        line is on stdout
-#   64   usage error; no koto call was made
+#   64   usage error, a --koto-leg the skill doesn't answer among them; no
+#        koto call was made
 #   69   failed=koto_below_floor: koto is older than shirabe's floor;
 #        import: failed=koto_no_import, the installed koto has no
 #        `session import`
@@ -310,6 +330,11 @@ RE_SKILL='^[a-z][a-z-]*$'
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_SESSION='^[a-z][a-z-]*-[a-z0-9][a-z0-9-]*$'
 RE_COMPONENT='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+# koto's request id and leg name grammars, as scripts/koto-open.sh checks them.
+RE_LEG_REQ='^[a-z0-9_][a-z0-9_-]{0,63}$'
+RE_LEG_NAME='^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$'
+# The leg each entry point answers, and the templates its leg admits.
+ENTRY_POINTS="$PLUGIN_ROOT/skills/coordinate/references/entry-points.tsv"
 
 PARENTS="scope charter"
 ALL_CHILDREN="brief prd design plan vision strategy roadmap"
@@ -680,22 +705,74 @@ cmd_name() {
 
 # --- open ------------------------------------------------------------------------
 
-cmd_open() {
-    local skill topic s dir out rc first line dispatcher=""
-    if [ "$#" -eq 4 ] && [ "$3" = "--dispatched-by" ]; then
-        dispatcher="$4"
-    elif [ "$#" -ne 2 ]; then
-        usage "open takes <skill> <topic> [--dispatched-by <dispatcher>]"
+# entry_leg <skill>: set ELEG to the leg <skill>'s row in entry-points.tsv
+# names (`-` for a row with no leg, empty for a skill with no row). Returns 1
+# when the table can't be read.
+entry_leg() {
+    ELEG=""
+    [ -f "$ENTRY_POINTS" ] && [ -r "$ENTRY_POINTS" ] || return 1
+    ELEG=$(awk -F '\t' -v s="$1" '$1 == s { print $2; exit }' "$ENTRY_POINTS") || return 1
+    return 0
+}
+
+# check_leg <skill> <value>: refuse, before any koto call, a --koto-leg value
+# that isn't <request-id>:<leg> in koto's grammars, and a leg other than the
+# one entry-points.tsv names for <skill>. The leg name keeps entry points
+# apart where their template can't: explore, decision and release all run
+# skill-session.md.
+check_leg() {
+    local skill=$1 v=$2 req leg
+    case "$v" in
+        *:*) ;;
+        *) usage "--koto-leg must be <request-id>:<leg>" ;;
+    esac
+    req=${v%%:*}
+    leg=${v#*:}
+    [[ "$req" =~ $RE_LEG_REQ ]] || usage "--koto-leg request id must match $RE_LEG_REQ"
+    [[ "$leg" =~ $RE_LEG_NAME ]] || usage "--koto-leg leg name must match $RE_LEG_NAME"
+    if ! entry_leg "$skill"; then
+        printf 'failed=entry_points_unreadable\n'
+        say "cannot read $ENTRY_POINTS, so the leg $skill answers is unknown; nothing was opened"
+        exit 1
     fi
+    case "$ELEG" in
+        "$leg") ;;
+        ''|-) usage "/shirabe:$skill answers no request leg, so it can't bind leg $leg" ;;
+        *) usage "/shirabe:$skill answers leg $ELEG, not $leg" ;;
+    esac
+}
+
+cmd_open() {
+    local skill topic s dir out rc first line dispatcher="" have_disp=0 kleg="" have_leg=0
+    [ "$#" -ge 2 ] || usage "open takes <skill> <topic> [--dispatched-by <dispatcher>] [--koto-leg=<request-id>:<leg>]"
     skill="$1"; topic="$2"
+    shift 2
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --dispatched-by)
+                [ "$have_disp" -eq 0 ] || usage "--dispatched-by may be given at most once"
+                [ "$#" -ge 2 ] || usage "--dispatched-by needs <dispatcher>"
+                dispatcher="$2"; have_disp=1; shift ;;
+            --koto-leg)
+                [ "$have_leg" -eq 0 ] || usage "--koto-leg may be given at most once"
+                [ "$#" -ge 2 ] || usage "--koto-leg needs <request-id>:<leg>"
+                kleg="$2"; have_leg=1; shift ;;
+            --koto-leg=*)
+                [ "$have_leg" -eq 0 ] || usage "--koto-leg may be given at most once"
+                kleg="${1#--koto-leg=}"; have_leg=1 ;;
+            *) usage "open takes <skill> <topic> [--dispatched-by <dispatcher>] [--koto-leg=<request-id>:<leg>]" ;;
+        esac
+        shift
+    done
     check_skill "$skill"
     check_topic "$topic"
     s="$skill-$topic"
-    if [ "$#" -eq 4 ]; then
+    if [ "$have_disp" -eq 1 ]; then
         dl_valid_dispatcher "$dispatcher" \
             || usage "--dispatched-by must name a koto session: ^[A-Za-z0-9][A-Za-z0-9._-]*\$, at most 200 bytes"
         [ "$dispatcher" != "$s" ] || usage "--dispatched-by names $s itself; a session is not its own dispatcher"
     fi
+    [ "$have_leg" -eq 0 ] || check_leg "$skill" "$kleg"
     need_tools
     if ! KOTO_BIN="$KOTO" "$BASH_BIN" "$FLOOR_CHECK" >&2; then
         printf 'failed=koto_below_floor\n'
@@ -721,7 +798,9 @@ cmd_open() {
     fi
     printf '[]\n' >"$dir/args.json"
     rc=0
-    out=$(KOTO_BIN="$KOTO" "$BASH_BIN" "$KOTO_OPEN" "$s" "$TEMPLATE" "$dir/args.json" --attach-live --replace-terminal) || rc=$?
+    set -- "$s" "$TEMPLATE" "$dir/args.json" --attach-live --replace-terminal
+    [ "$have_leg" -eq 0 ] || set -- "$@" --koto-leg "$kleg"
+    out=$(KOTO_BIN="$KOTO" "$BASH_BIN" "$KOTO_OPEN" "$@") || rc=$?
     # koto-open.sh removes the args file and the directory it allocated; this
     # covers a koto-open that died before its own cleanup ran.
     [ -d "$dir" ] && rm -rf -- "$dir"
@@ -784,7 +863,7 @@ cmd_open() {
     printf '%s\n' "$first"
     printf '%s\n' "$out" | while IFS= read -r line; do
         case "$line" in
-            replaced_state=*|replaced_result=*|moved_to=*|moved_reason=*) printf '%s\n' "$line" ;;
+            replaced_state=*|replaced_result=*|moved_to=*|moved_reason=*|leg=*) printf '%s\n' "$line" ;;
         esac
     done
     # A failed link has printed its warning and recorded it; the open stands.
