@@ -158,7 +158,36 @@ hooks, adoption and repair, the cascade and `/work-on`, and populate.
 
 ### Step 7: The cascade closes the roadmap's issue and free-form work creates or declines an issue
 
-Run-cascade scans `**Issue:**` pointers beside its URL scan, never the roadmap's `issue:`, and closes the roadmap issue only when no open PR closes it, create-issue.sh --repo, /work-on free-form mode (files: run-cascade.sh, create-issue.sh, work-on SKILL.md, koto-templates/work-on.md, work-on and plan evals).
+**Goal**: The completion cascade counts the recorded milestone issues and leaves the roadmap's own issue out of the count. A free-form `/work-on` run always works against an issue.
+
+In `skills/work-on/scripts/run-cascade.sh`, `handle_roadmap_deletion` gets a pointer scan next to its existing URL scan. For each milestone it reads the `**Issue:**` pointer (`owner/repo#n`, the shape `ri_pointer_ok` accepts), builds `https://github.com/owner/repo/issues/n` from it and checks that URL with the existing `check_issue_closed`. It reads the pointers through `${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues-lib.sh` (`ri_milestones`), the same reader `roadmap-issues.sh` uses, so there is no second parser.
+
+Each issue counts once. That covers an issue named both by a pointer and by a hand-written URL, and an issue Step 6 adopted that appears both as a pointer and in a legacy `## Implementation Issues` table.
+
+Neither scan reads the frontmatter `issue:` (the roadmap's own issue), so an open roadmap issue never blocks deletion. Once the roadmap is deleted, the cascade closes the roadmap's own issue unless an open pull request closes it. It finds such a pull request with `gh pr list` over the issue's repository, looking for a closing keyword that names that issue. If one exists, the cascade leaves the issue open and records a step saying that pull request's merge will close it. A close that fails is recorded as a step, not as a cascade failure.
+
+Milestone roadmaps stay outside the cascade exactly as today: `handle_roadmap` skips them before deletion is reached.
+
+`skills/plan/scripts/create-issue.sh` gets a `--repo <owner/repo>` option, passed through to `gh issue create`.
+
+For a free-form task, `/work-on` first creates an issue in the repository it is working in, with `create-issue.sh --repo <current>`, the task's first line as the title and the task text as the body. It then opens issue-backed on that issue. If creation fails, it prints the reason and the command that continues, and stops before `work-on-open.sh`.
+
+**Acceptance Criteria**:
+- [ ] On a feature roadmap fixture whose features are all Done, whose milestone `**Issue:**` pointers are all closed and whose frontmatter `issue:` is open with no open pull request closing it, the cascade deletes the roadmap and closes the roadmap's issue (a stubbed `gh issue close` call for exactly that issue).
+- [ ] The same fixture with an open pull request whose body closes the roadmap's issue deletes the roadmap, makes no `gh issue close` call, and records a step naming that pull request.
+- [ ] With one milestone pointer's issue open, the cascade does not delete the roadmap and names that issue in the skipped step; an unreadable pointer is reported as the URL scan reports one today.
+- [ ] A pointer and a URL naming the same issue produce one `gh issue view` for it, and the frontmatter `issue:` produces none.
+- [ ] A milestone roadmap (v2, v3 or v4) is left unchanged, with no `gh` call for its issues.
+- [ ] Every existing `run-cascade_test.sh` and `cascade-chaining_test.sh` case passes with its assertions unchanged.
+- [ ] `create-issue.sh --repo acme/widgets` passes `--repo acme/widgets` to `gh issue create`; without `--repo` the call is unchanged; a `--repo` value that isn't `owner/repo` is a usage error with no `gh` call.
+- [ ] `skills/work-on/SKILL.md` and `skills/work-on/koto-templates/work-on.md` say that free-form mode creates the issue first and runs issue-backed on it, and that when creation fails it prints the reason and the continuing command and stops; plan-backed and issue-backed modes are unchanged.
+- [ ] `skills/work-on/evals/evals.json` gains scenarios for free-form issue creation and for the decline; `skills/plan/evals/evals.json` gains a `--repo` scenario.
+
+**Check**: `skills/work-on/scripts/run-cascade_test.sh` runs the cascade against a stubbed `gh` (`issue view`, `issue close`, `pr list`) on feature-roadmap fixtures with `**Issue:**` pointers and a frontmatter `issue:`. It asserts the deletion or the skipped step, the close or its absence, and the number of views per issue. A create-issue test with a stubbed `gh` asserts the `--repo` argument. `scripts/check-skill.sh --changed work-on` and `scripts/check-skill.sh --changed plan` pass. No live GitHub issue is touched.
+
+**Dependencies**: Step 6
+
+**Files**: `skills/work-on/scripts/run-cascade.sh` (pointer scan, roadmap issue closed on deletion), `skills/work-on/scripts/run-cascade_test.sh`, `skills/plan/scripts/create-issue.sh` (`--repo`) and a stubbed-`gh` test for it, `skills/work-on/SKILL.md` and `skills/work-on/koto-templates/work-on.md` (free-form creates the issue first or declines), `skills/work-on/evals/evals.json`, `skills/plan/evals/evals.json`
 
 ### Step 8: populate stops filing and renders prefixed labels
 
