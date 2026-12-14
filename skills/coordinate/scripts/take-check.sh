@@ -58,8 +58,7 @@ set -uo pipefail
 PROG=take-check
 HERE=$(cd "$(dirname "$0")" && pwd)
 UC=${UNIT_CLAIM_BIN:-"$HERE/../../../scripts/unit-claim.sh"}
-SESSION= SCOPE= NAME= REPO= STATE=
-NO_SEAL=0
+SESSION= SCOPE= STATE=
 MODE=${1-}
 [ $# -gt 0 ] && shift
 
