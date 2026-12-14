@@ -21,7 +21,22 @@
 # that gate too while it runs, so a round that ends at `done_blocked` is the
 # parent's failure as well.
 #
-# Usage: fix-round.sh start --from <session> [--fresh] [--fix-report <text>]
+# Usage: fix-round.sh start --from <session> [--fresh] [--fix-report <text>] [--koto-leg <request-id>:work-on]
+#
+#   --koto-leg  the caller's leg the round answers (shirabe#2675). A
+#            coordinator that re-briefs a /work-on worker for a fix after its
+#            run reached `done` opens a new leg for the fixed result, since
+#            the run's own leg already carries one. The run can't bind it: a
+#            terminal session takes no new leg, and work-on-open.sh refuses
+#            one. The round can: it is created bound to the leg, in the same
+#            `koto init`, and its terminal tick promotes the fixed result
+#            there, while it still inherits the run's verdicts as below. The
+#            value is `<request-id>:work-on`, the request id in koto's grammar
+#            (^[a-z0-9_][a-z0-9_-]{0,63}$), the leg `/work-on`'s one leg;
+#            anything else, or the flag given twice, is a usage error (exit
+#            64) before anything starts. koto's own refusal of the bind (a leg
+#            already bound, a template or input the leg doesn't admit) fails
+#            the init, exit 2, and nothing is started.
 #
 #   --fix-report  the round's own report: the CI failure or review finding
 #            that caused it. It becomes the round's FIX_REPORT in place of the
@@ -55,6 +70,9 @@
 #   wrong-branch     the run worked on /execute's shared branch (SHARED_BRANCH)
 #                    and HEAD is on another, so the round would start from a
 #                    head that isn't the one the run left.
+#   child            --koto-leg on a run that has a parent. A child's result
+#                    goes to its parent, which reads its round as one of its
+#                    children; a leg would be a second reader.
 #
 # The round inherits the verdicts already given. The ledger of the run the
 # round follows (the last earlier round, else the original run) is copied into
@@ -126,12 +144,17 @@ FROM=$3
 shift 3
 OWN_REPORT=""
 HAVE_REPORT=0
+KOTO_LEG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --fresh) [ "$FRESH" = 0 ] || usage; FRESH=1; shift ;;
         --fix-report)
             [ $# -ge 2 ] && [ "$HAVE_REPORT" = 0 ] || usage
             OWN_REPORT=$2; HAVE_REPORT=1; shift 2 ;;
+        --koto-leg)
+            [ $# -ge 2 ] && [ -z "$KOTO_LEG" ] || usage
+            KOTO_LEG=$2; shift 2
+            [ -n "$KOTO_LEG" ] || usage ;;
         *) usage ;;
     esac
 done
@@ -141,6 +164,14 @@ done
 RE_REPORT='^[a-zA-Z0-9][a-zA-Z0-9._/:@+ -]*$'
 if [ "$HAVE_REPORT" = 1 ] && ! [[ $OWN_REPORT =~ $RE_REPORT ]]; then
     echo "fix-round: --fix-report must start with a letter or digit and hold only letters, digits, spaces and . _ / : @ + -" >&2
+    exit 64
+fi
+
+# The leg's grammar is work-on-open.sh's: koto's request id, and /work-on's
+# one leg.
+RE_LEG='^[a-z0-9_][a-z0-9_-]{0,63}:work-on$'
+if [ -n "$KOTO_LEG" ] && ! [[ $KOTO_LEG =~ $RE_LEG ]]; then
+    echo "fix-round: --koto-leg must be <request-id>:work-on, with a request id matching ^[a-z0-9_][a-z0-9_-]{0,63}\$" >&2
     exit 64
 fi
 
@@ -160,6 +191,11 @@ fi
 STATUS=$(koto status "$ORIG") || die 2 "could not read the status of $ORIG"
 STATE=$(printf '%s' "$STATUS" | jq -r '.current_state // empty')
 [ "$STATE" = done ] || refuse not-done "$ORIG is at ${STATE:-an unknown state}, not done"
+
+PARENT=$(koto session list | jq -r --arg s "$ORIG" 'map(select(.id == $s))[0].parent_workflow // empty') \
+    || die 2 "could not read the parent of $ORIG"
+[ -z "$KOTO_LEG" ] || [ -z "$PARENT" ] ||
+    refuse child "$ORIG is a child of $PARENT, which reads its rounds; a child's round answers no leg"
 
 ROUNDS=""
 if koto context exists "$ORIG" "$ROUNDS_KEY"; then
@@ -183,8 +219,6 @@ LOG="$DIR/koto-$ORIG.state.jsonl"
 [ -r "$LOG" ] || die 2 "could not read the state log of $ORIG"
 VARS=$(jq -sc '[.[] | select(.type == "workflow_initialized")][0].payload.variables // {}' "$LOG") \
     || die 2 "could not read the variables of $ORIG from its state log"
-PARENT=$(koto session list | jq -r --arg s "$ORIG" 'map(select(.id == $s))[0].parent_workflow // empty') \
-    || die 2 "could not read the parent of $ORIG"
 
 SHARED=$(printf '%s' "$VARS" | jq -r '.SHARED_BRANCH // empty')
 if [ -n "$SHARED" ]; then
@@ -236,6 +270,7 @@ done < <(printf '%s' "$VARS" | jq -r --argjson own "$HAVE_REPORT" '
     | "\(.key)=\(.value)"')
 ARGS+=(--var "PLUGIN_ROOT=$PLUGIN_ROOT_SELF")
 [ "$HAVE_REPORT" = 0 ] || ARGS+=(--var "FIX_REPORT=$OWN_REPORT")
+[ -z "$KOTO_LEG" ] || ARGS+=(--koto-leg "$KOTO_LEG")
 
 koto "${ARGS[@]}" >/dev/null || die 2 "koto init $NAME failed"
 

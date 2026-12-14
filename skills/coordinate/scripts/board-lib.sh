@@ -365,13 +365,11 @@ bl_reviewed_fresh() {
 #      the one record it can read wherever it runs.
 #   Between the two, for a row that returns by message: the session a leg of
 #      the row's Worker was bound to before a re-brief moved the holding off
-#      it, and that session's review_round.json (bl_rebriefed_round).
-#      `source` is `session`. Only holdings re-briefed before shirabe#2675
-#      have such a key: dispatch-worker.sh --rebrief stamped the leg's key in
-#      <session> with `rebriefed` and the bound `child` then. Since then a
-#      re-brief gives a leg-bound worker a new leg, read above, and writes no
-#      stamp. A worker no re-brief moved off a leg has no stamped key and
-#      goes on to its report.
+#      it (dispatch-worker.sh --rebrief stamps that leg's key in <session>
+#      with `rebriefed` and the bound `child`), and that session's
+#      review_round.json (bl_rebriefed_round). `source` is `session`. A
+#      worker no re-brief moved off a leg has no stamped key and goes on to
+#      its report.
 # Neither (no leg, no bound child, a request this host's store doesn't hold,
 # no key, no report carrying a round) is `{"status":"absent","source":"none"}`.
 # The pull request body is never read: a Review panel table there is not a
@@ -457,8 +455,7 @@ bl_leg_round() {
 # round in the session a leg of <worker> was bound to before a re-brief moved
 # its holding to the message path. Of <session>'s legs/ keys whose topic is
 # <worker> and that carry `rebriefed` and a `child` (dispatch-worker.sh
-# --rebrief wrote both before shirabe#2675; nothing writes them now, so
-# only a holding re-briefed earlier has one), the one stamped latest is read, as bl_child_round
+# --rebrief writes both), the one stamped latest is read, as bl_child_round
 # reads it. Only a key of the worker's own topic counts, and only the child
 # koto bound to that leg, so no other session's round is read. A stamp
 # something later replaced is never read: one dated before the holding's

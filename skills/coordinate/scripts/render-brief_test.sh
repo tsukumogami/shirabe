@@ -1014,6 +1014,25 @@ AQ2=$(bash "$S" --input "$(variant answered-two '.answered_question = "'"$QID"' 
 has "answered: two questions are both named" "$AQ2" "This invocation continues your waiting run: questions \`$QID\`, \`w2/3\`, which you raised, have been answered."
 refused "answered: a UUID elsewhere is still refused" "$(variant answered-uuid '.answered_question = "'"$QID"'" | .goal = "see '"$QID"'"')" \
     'input: a value carries a UUID-shaped token'
+# A re-legged /work-on worker's brief names the fix round that binds the new
+# leg (shirabe#2675): its run already reached done, so the invocation alone
+# would be refused.
+WO='.entry_point = "work-on" | .entry_args = ["#12"]'
+FR=$(bash "$S" --input "$(variant fixround "$WO"' | .fix_round = true')" --return-path req_2:work-on --stdout)
+# shellcheck disable=SC2016 # the worker's ${CLAUDE_PLUGIN_ROOT}, matched literally
+has "fix round: the Goal names the fix round on the new leg" "$FR" \
+    '`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg req_2:work-on --fix-report <the finding>`'
+has "fix round: and why the invocation alone won't do" "$FR" "If your run of this unit already reached \`done\`, that invocation is refused"
+eq  "fix round: the line follows the invocation" 'If your run of this unit already reached' \
+    "$(printf '%s\n' "$FR" | awk '/^Run `\/shirabe:work-on/ { getline; getline; print substr($0, 1, 40); exit }')"
+FM=$(bash "$S" --input "$(variant fixround-msg "$WO"' | .fix_round = true')" --stdout)
+has "fix round: on the message path the brief renders" "$FM" "Run \`/shirabe:work-on"
+lacks "fix round: and names no fix round" "$FM" "fix-round.sh"
+FN=$(bash "$S" --input "$(variant fixround-none "$WO")" --return-path req_2:work-on --stdout)
+has "fix round: absent, the leg brief renders" "$FN" "--koto-leg=req_2:work-on"
+lacks "fix round: and names no fix round" "$FN" "fix-round.sh"
+refused "fix round: only true" "$(variant fixround-false "$WO"' | .fix_round = false')" 'fix_round: true or absent, never'
+refused "fix round: only on a work-on brief" "$(variant fixround-deliver '.fix_round = true')" 'fix_round: only on a work-on brief, not on deliver'
 UA='[{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "Pin v2.1.0.\nKeep main out.", "label": "loader-pin"}]'
 UB=$(bash "$S" --input "$(variant unseen "$COORD"' | .role = "manager" | .unseen_answers = '"$UA")" --stdout)
 has "unseen: its own section" "$UB" "## Owner answers not yet marked seen"

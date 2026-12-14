@@ -212,10 +212,9 @@
 #   A leg key is {request, leg, topic, state, templates, inputs}, and as they
 #   become known child (the bound session's name as koto reported it), result
 #   (koto's result for the leg, once read), new_request (a re-leg's new
-#   request), from (the request a re-legged key replaced) and rebriefed (legacy, read only: the
-#   UTC time a --rebrief before shirabe#2675 moved its holding to the
-#   message path; the land step then reads the round in child, board-lib.sh
-#   bl_rebriefed_round. A re-brief now re-legs and writes no stamp),
+#   request), from (the request a re-legged key replaced) and rebriefed (the
+#   UTC time a --rebrief moved its holding to the message path; the land
+#   step then reads the round in child, board-lib.sh bl_rebriefed_round),
 #   and opened (the UTC time dispatch-worker.sh opened the leg).
 #   templates and
 #   inputs are the leg's declaration at dispatch. state is one of:

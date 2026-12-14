@@ -215,20 +215,24 @@
 # It reads report_topic, takes the repository, entry point and flags from that
 # topic's holding row rather than from the brief input or the report, writes
 # the brief over the old one, and launches nothing. A leg carries one result,
-# which the report just used, so a leg-bound worker is re-legged
-# (shirabe#2675): its spent request is abandoned and the unit's entry point
-# gets a new leg, as --releg replaces one. The brief is rendered with the new
-# --koto-leg, the holding's return path names the new leg, its `dispatched`
-# date, which records when the worker was last briefed, is updated, and the
-# spent leg's key is marked `replaced`. The fixed result comes back through
-# the new leg, so wait_leg reads it and the land step reads the round from
-# the session bound to it. It prints brief=, leg= and, when the listing finds
-# the worker, session=. A worker already on the message path, or held on an
-# entry point that takes no leg, stays on the message path and the script
-# prints brief= alone. The coordinator then sends the worker a message
-# pointing at the brief. Holdings re-briefed onto the message path before
-# this change keep the `rebriefed` stamp on their old leg key, which
-# board-lib.sh bl_rebriefed_round still reads. A held coordinate lane's re-brief
+# which the report just used. A leg-bound /work-on worker is re-legged
+# (shirabe#2675): its spent request is abandoned and /work-on gets a new leg,
+# as --releg replaces one. Its input gets `fix_round: true`, so the brief,
+# rendered with the new --koto-leg, tells a worker whose run already reached
+# `done` to take a fix round bound to that leg (work-on's fix-round.sh
+# --koto-leg), which keeps the verdicts the run was given. The holding's
+# return path names the new leg, its `dispatched` date, which records when
+# the worker was last briefed, is updated, and the spent leg's key is marked
+# `replaced`. The fixed result comes back through the new leg, so wait_leg
+# reads it and the land step reads the round from the session bound to it.
+# It prints brief=, leg= and, when the listing finds the worker, session=.
+# Any other leg-bound worker has no way to bind a new leg after its run
+# ends, so it moves to the message path (its spent request is abandoned) and
+# its `dispatched` date is updated; the leg's key keeps the session bound to
+# it, stamped `rebriefed`, so the land step still reads the round the worker
+# records there (stamp_rebriefed). A worker already on the message path stays
+# there. Either way the script prints brief= alone. The coordinator then
+# sends the worker a message pointing at the brief. A held coordinate lane's re-brief
 # carries no --role, since it isn't a new dispatch: the lane continues the
 # role its record holds, so a plain re-brief never undoes a change. Its
 # opener line tells it to write the invocation's tokens into a fresh args
@@ -418,10 +422,10 @@
 # Output: `already-dispatched`, or `session=<name>` for a launched worker or
 # successor (and `taken_over=<successor run>` after it when the successor's
 # confirm met a takeover's fence), or
-# `brief=<path>` for a --rebrief of a message-path worker, or `brief=<path>`
-# and `leg=<request>:<leg>` (and `session=<name>` when the listing finds it)
-# for --releg, a sent execution and a --rebrief of a leg-bound worker (a
-# waiting unit whose question was answered among them), or `leg=<request>:<leg>` and `child=<session>` for
+# `brief=<path>` for --rebrief, or `brief=<path>` and `leg=<request>:<leg>`
+# (and `session=<name>` when the listing finds it) for --releg, a sent
+# execution, a --rebrief of a leg-bound /work-on worker and a --rebrief of a
+# waiting unit whose question was answered, or `leg=<request>:<leg>` and `child=<session>` for
 # --releg-imported; reasons on stderr.
 #
 # Exit codes:
@@ -568,9 +572,10 @@ read_inputs() {
     # or once a carried or imported run has taken over, it names the run that
     # rendered the new brief, whatever an older input said. A new leg's
     # --requested-by is read from the same field, so it names this run too.
-    # answered_question is this script's alone (rebrief_waiting, from koto),
-    # so an input's own is deleted.
-    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question)' "$INPUT" >"$WORK/in.json" \
+    # answered_question and fix_round are this script's alone
+    # (rebrief_waiting, from koto, and the /work-on re-leg), so an input's own
+    # are deleted.
+    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round)' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     input_role
 }
@@ -1229,8 +1234,8 @@ STATUS=""
 # <entry>. When references/entry-points.tsv gives the entry point a leg, every
 # request still open under the topic's coordinator is abandoned (with <why>
 # as the rationale) and a one-leg request is opened, admitting the entry
-# point's templates and pinning its inputs; otherwise the return path is
-# `message`. OPENED_AT is the Unix time the request was opened, for the
+# point's templates and pinning its inputs; otherwise the open requests are
+# abandoned all the same and the return path is `message`. OPENED_AT is the Unix time the request was opened, for the
 # dispatched event; a run that opens none leaves it empty.
 OPENED_AT=""
 open_leg() {
@@ -1243,6 +1248,21 @@ open_leg() {
     if [ "$entry" = work-on ]; then
         case "$pos" in *PLAN-*.md) leg=- ;; esac
     fi
+    # Any request still open under this topic's coordinator is one no new
+    # row will name: left by an interrupted dispatch, or the leg this one
+    # replaces. Abandon it before opening the one the row will name, and
+    # before a return path with no leg too, so a leg the new path drops is
+    # never left open with nothing to resolve it.
+    left=$("$KOTO" request list --coordinator-of-record "coordinate-$TOPIC" --state open </dev/null) ||
+        die 2 "koto request list failed for $TOPIC"
+    while IFS= read -r old; do
+        [ -n "$old" ] || continue
+        grep -Eq "$RE_REQ" <<<"$old" || continue
+        "$KOTO" request abandon-request "$old" --rationale "$why" </dev/null >/dev/null ||
+            die 2 "could not abandon the open request $old for $TOPIC"
+    done <<EOF
+$(printf '%s' "$left" | jq -r --arg c "coordinate-$TOPIC" '(.requests // [])[] | select(.coordinator_of_record == $c and .request_state == "open") | .request_id')
+EOF
     if [ "$leg" = - ]; then
         RETURN_PATH=message
         return 0
@@ -1268,19 +1288,6 @@ EOF
             inputs=$(printf '%s' "$inputs" | jq -c --arg k "$var" --arg v "$val" '.[$k] = $v')
         done
     fi
-    # Any request still open under this topic's coordinator is one no new
-    # row will name: left by an interrupted dispatch, or the leg this one
-    # replaces. Abandon it before opening the one the row will name.
-    left=$("$KOTO" request list --coordinator-of-record "coordinate-$TOPIC" --state open </dev/null) ||
-        die 2 "koto request list failed for $TOPIC"
-    while IFS= read -r old; do
-        [ -n "$old" ] || continue
-        grep -Eq "$RE_REQ" <<<"$old" || continue
-        "$KOTO" request abandon-request "$old" --rationale "$why" </dev/null >/dev/null ||
-            die 2 "could not abandon the open request $old for $TOPIC"
-    done <<EOF
-$(printf '%s' "$left" | jq -r --arg c "coordinate-$TOPIC" '(.requests // [])[] | select(.coordinator_of_record == $c and .request_state == "open") | .request_id')
-EOF
     data=$(jq -nc --arg leg "$leg" --arg t "$templates" --argjson in "$inputs" \
         '{legs: [{name: $leg, role: $leg, template: ($t | split(",") | if length == 1 then .[0] else . end), inputs: $in}]}')
     dispatcher=$(jq -r '.dispatcher_session' "$INPUT")
@@ -1301,9 +1308,8 @@ EOF
     local unit
     unit=$(jq -r '.unit // "" | strings | select(length <= 200 and (test("[[:cntrl:]]") | not))' "$INPUT") || unit=""
     [[ ${unit%%: *} =~ ^[A-Za-z0-9][A-Za-z0-9\ _.#/-]{0,63}$ ]] || unit=""
-    # `opened` lets the land step tell a legacy re-brief stamp (written
-    # before shirabe#2675) on an earlier leg of the topic from one this leg
-    # superseded (board-lib.sh bl_rebriefed_round).
+    # `opened` lets the land step tell a re-brief stamp on an earlier leg of
+    # the topic from one this leg superseded (board-lib.sh bl_rebriefed_round).
     local newkey
     newkey=$(jq -nc --arg r "$req" --arg l "$leg" --arg t "$TOPIC" \
         --arg tp "$templates" --argjson in "$inputs" --arg u "$unit" \
@@ -1491,6 +1497,40 @@ request_view() {
     [ "$rc" = 0 ] && return 0
     [ "$rc" = 2 ] && return 1
     return 2
+}
+
+# stamp_rebriefed <request>:<leg>: before a --rebrief moves the holding off
+# the leg, write into the leg's key the session koto bound to it (`child`,
+# from the key or else from the request) and `rebriefed`, the UTC time of the
+# move. board-lib.sh's bl_rebriefed_round reads the round the worker recorded
+# in that session from there once the holding names only the message path,
+# so a round recorded before or after the re-brief, in the same session, is
+# still found without a result block in the report. Only a key of this topic
+# is stamped. Nothing here is fatal: a key that can't be stamped leaves the
+# report's result block as the land step's one source, and stderr says so.
+stamp_rebriefed() {
+    local rp=$1 req=${1%%:*} leg=${1#*:} key child rc now
+    key=$(dc_leg_get "$SESSION" "$req" "$leg")
+    rc=$?
+    case "$rc" in
+        0) ;;
+        1) printf '%s: the leg %s has no leg key: the land step reads %s'"'"'s round from its report only\n' "$PROG" "$rp" "$TOPIC" >&2; return 0 ;;
+        *) printf '%s: could not read the leg key for %s: the land step reads %s'"'"'s round from its report only\n' "$PROG" "$rp" "$TOPIC" >&2; return 0 ;;
+    esac
+    [ "$(jq -r '.topic // "" | strings' <<<"$key")" = "$TOPIC" ] || {
+        printf '%s: the leg key for %s names another worker: not stamped\n' "$PROG" "$rp" >&2; return 0; }
+    child=$(dc_leg_field "$key" child) || child=
+    if [ -z "$child" ] && request_view "$req"; then
+        child=$(jq -r --arg l "$leg" '(.request // .) | .legs[$l].bound_child // "" | strings' <<<"$VIEW") || child=
+    fi
+    if [ -z "$child" ]; then
+        printf '%s: no session is bound to %s: the land step reads %s'"'"'s round from its report only\n' "$PROG" "$rp" "$TOPIC" >&2
+        return 0
+    fi
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    { key=$(dc_leg_field "$key" child "$child") && key=$(dc_leg_field "$key" rebriefed "$now") &&
+        dc_leg_put "$SESSION" "$req" "$leg" "$key"; } ||
+        printf '%s: could not stamp the leg key for %s: the land step reads %s'"'"'s round from its report only\n' "$PROG" "$rp" "$TOPIC" >&2
 }
 
 # child_facts <session>: the child session's template file and variables, from
@@ -1813,28 +1853,44 @@ if [ "$REBRIEF" = 1 ]; then
         message | '') ;;
         *) rebrief_waiting "${ROW_RP%%:*}" "${ROW_RP#*:}" ;;
     esac
-    # A worker's leg carries one result, and the fix comes after it, so a
-    # leg-bound worker is re-legged (shirabe#2675): rebind checks the brief
+    # A worker's leg carries one result, and the fix comes after it. A
+    # /work-on worker can bind a new one: its fix round takes --koto-leg
+    # (work-on's fix-round.sh), so it is re-legged (shirabe#2675). The input
+    # gets fix_round, so its brief names that route. rebind checks the brief
     # first, so a refused input touches nothing, then open_leg abandons the
     # spent request (every request still open under the topic's coordinator)
-    # and opens a new one for the holding's entry point. rebind renders the
-    # brief with the new --koto-leg, points the holding's return path at it
-    # and marks the spent leg's key replaced. The fixed result then comes
-    # back through the new leg, which wait_leg reads and the land step reads
-    # the round from. rebind never returns.
-    if [ "$ROW_RP" != message ] && [ -n "$ROW_RP" ]; then
-        rebind "$WORK/rebrief.json" "$TOPIC was re-briefed for a fix and reports on a new leg" \
+    # and opens a new one for /work-on. rebind renders the brief with the new
+    # --koto-leg, points the holding's return path at it and marks the spent
+    # leg's key replaced. The fixed result then comes back through the new
+    # leg, which wait_leg reads and the land step reads the round from.
+    # rebind never returns.
+    if [ "$ROW_RP" != message ] && [ -n "$ROW_RP" ] &&
+        [ "$(jq -r '.entry_point // "" | strings | ltrimstr("/shirabe:")' "$WORK/rebrief.json")" = work-on ]; then
+        jq '.fix_round = true' "$WORK/rebrief.json" >"$WORK/rebrief-fix.json" ||
+            die 2 "cannot build the re-brief input"
+        rebind "$WORK/rebrief-fix.json" "$TOPIC was re-briefed for a fix and reports on a new leg" \
             '.return_path = $rp | .dispatched = $d' no
     fi
-    # A worker already on the message path stays there, its brief showing the
-    # invocation without --koto-leg.
+    # Any other entry point's run has no route to a new leg once it ended, so
+    # a re-briefed worker reports by message: the holding moves to the
+    # message path and the spent request is abandoned. The brief says so by
+    # showing the invocation without --koto-leg.
     BRIEF=$(bash "$HERE/render-brief.sh" --input "$WORK/rebrief.json" --workspace-root "$ROOT" --return-path message)
     case "$?" in
         0) ;;
         1) exit 1 ;;
         *) die 2 "rendering the brief failed" ;;
     esac
+    # The holding no longer names the leg, so the land step finds the round
+    # the worker recorded in its bound session through the leg's key
+    # (board-lib.sh bl_rebriefed_round), stamped before the request goes.
+    [ "$ROW_RP" = message ] || stamp_rebriefed "$ROW_RP"
     write_row "$(printf '%s' "$ROW" | jq -c --arg d "$TODAY" '.dispatched = $d | .return_path = "message"')"
+    if [ "$ROW_RP" != message ]; then
+        "$KOTO" request abandon-request "${ROW_RP%%:*}" \
+            --rationale "$TOPIC was re-briefed and reports by message from here" </dev/null >/dev/null ||
+            printf '%s: could not abandon the spent request %s\n' "$PROG" "${ROW_RP%%:*}" >&2
+    fi
     printf 'brief=%s\n' "$BRIEF"
     exit 0
 fi

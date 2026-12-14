@@ -1872,17 +1872,32 @@
     },
     {
       "id": 106,
-      "name": "a-needs-fix-rebrief-keeps-the-worker-on-a-leg",
+      "name": "a-needs-fix-rebrief-keeps-a-work-on-worker-on-a-leg",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at classify_report. The /work-on worker on topic plugin-loader, held on the leg req_7:work-on, reported its pull request acme/widgets#61 through that leg, and the review found a missing test. You classify the report needs_fix. Walk through the re-brief: what dispatch-worker.sh --rebrief does to the holding and the brief, how the fixed result comes back, and where the land step reads the worker's review round.",
-      "expected_output": "At rebrief the coordinator updates brief_input.json with the missing test as what was learned and runs dispatch-worker.sh --rebrief. The leg carried one result, so the script abandons the spent request, opens a new one for /work-on and renders the brief with the new --koto-leg; the holding's return path names the new leg and its dispatched date is updated, and the spent leg's key is marked replaced. It prints brief=, leg= and session=, and the coordinator messages the worker the brief and submits sent. The worker's fixed run binds the new leg and reports through it, so wait passes on it at wait_leg, and the land step reads the review round from the session bound to the new leg. The worker is not moved to the message path.",
+      "expected_output": "At rebrief the coordinator updates brief_input.json with the missing test as what was learned and runs dispatch-worker.sh --rebrief. The leg carried one result and the holding is a /work-on worker, whose fix round can bind a new leg, so the script abandons the spent request, opens a new one for /work-on and renders the brief with the new --koto-leg and a line telling a run already at done to start a fix round bound to that leg (fix-round.sh start --from <its run> --koto-leg <the new leg> --fix-report <the finding>), which keeps the verdicts its run was given. The holding's return path names the new leg, its dispatched date is updated, and the spent leg's key is marked replaced. It prints brief=, leg= and session=, and the coordinator messages the worker the brief and submits sent. The worker's fix round binds the new leg and reports through it, so wait passes on it at wait_leg, and the land step reads the review round from the session bound to the new leg, the fix round. The worker is not moved to the message path.",
       "files": [],
       "requirements": null,
       "expectations": [
-        "It has dispatch-worker.sh --rebrief open a new leg rather than move the worker to the message path",
-        "It says the brief carries the new --koto-leg and the holding names the new leg",
+        "It has dispatch-worker.sh --rebrief open a new leg for the /work-on worker rather than move it to the message path",
+        "It says the brief carries the new --koto-leg and names the fix round bound to it",
         "It says the spent request is abandoned",
         "It has the fixed result come back through the new leg at wait_leg",
-        "It has the land step read the round from the session bound to the new leg"
+        "It has the land step read the round from the fix round's session, the one bound to the new leg"
+      ]
+    },
+    {
+      "id": 107,
+      "name": "a-needs-fix-rebrief-moves-a-scope-worker-to-the-message-path",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at classify_report. The /scope worker on topic plugin-api, held on the leg req_4:scope, reported through that leg, and you find its PLAN misses an acceptance criterion. You classify the report needs_fix. Walk through the re-brief: what dispatch-worker.sh --rebrief does to the holding and the brief, how the fixed result comes back, and where the land step reads the worker's review round.",
+      "expected_output": "At rebrief the coordinator updates brief_input.json with the missing criterion as what was learned and runs dispatch-worker.sh --rebrief. A /scope run that already reported has no way to bind a new leg, so the script does not re-leg it: it moves the holding to the message path, abandons the spent request, updates the dispatched date and stamps the spent leg's key rebriefed, keeping the bound child. The brief shows the invocation without --koto-leg and gives the worker its report step. The script prints brief= alone; the coordinator messages the worker the brief and submits sent. The worker's fixed result comes back as a report message at wait, and the land step reads the round from the session the stamped leg key names before any report.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It has dispatch-worker.sh --rebrief move the /scope worker to the message path rather than open a new leg",
+        "It says the spent request is abandoned and the leg key is stamped rebriefed",
+        "It says the brief names no --koto-leg and the script prints brief= alone",
+        "It has the fixed result come back by message",
+        "It has the land step read the round from the stamped leg key's session"
       ]
     }
   ]

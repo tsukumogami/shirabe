@@ -181,10 +181,11 @@ name is `malformed:level`. Every other round, with a code level (`light`,
 
 The land step reads the round from one of two places. For a holding that
 returns on a leg, it reads the session the leg is bound to, when this host's
-store holds it. A re-brief for a fix gives a leg-bound worker a new leg, so
-its holding still returns on a leg and the land step reads the session bound
-to that leg. A holding a re-brief moved onto the message path before that
-change still has its old session: its leg's key in your session carries
+store holds it. A re-brief for a fix gives a leg-bound /work-on worker a new
+leg, which its fix round binds, so its holding still returns on a leg and the
+land step reads the session bound to that leg. A holding a re-brief moved off
+its leg onto the message path (any other entry point) still has that session:
+`dispatch-worker.sh --rebrief` stamps the leg's key in your session with
 `rebriefed` and the bound `child`, and the land step reads the round there
 before any report. Otherwise it reads the round the worker's report carried: a
 message-path worker's report step, `scripts/render-result.sh`, prints the
