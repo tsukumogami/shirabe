@@ -100,6 +100,7 @@ class	engine	skills/work-on/scripts/pr-checks.sh
 class	engine	skills/work-on/scripts/probe.sh
 class	engine	skills/work-on/scripts/record-changed-paths.sh
 class	engine	skills/work-on/scripts/red-first.sh
+class	engine	skills/work-on/scripts/result-fields.sh
 class	engine	skills/work-on/scripts/review-level.sh
 class	engine	skills/work-on/scripts/run-verification.sh
 class	engine	skills/work-on/scripts/session-role.sh
