@@ -580,7 +580,7 @@ states:
       host: acme/widgets
       record: https://github.com/acme/widgets/issues/5
       successor: coordinate-next
-      successor_id: 3f0c9a52-1111-2222-3333-444455556666
+      successor_id: successor-id-w31-marker
 ---
 ## work
 Stand-in.
@@ -601,7 +601,7 @@ eq  "wide: report-source.sh admits the edge's text, so the two builders agree" r
 WANT_TEXT=$(printf 'leg result: status success; final state done; outcome ok; then; step 2; reason a; pull request x\nnext line; artifact y; pull request https://github.com/acme/widgets/pull/8; artifact docs/a.md; version v1.2.3; scope roadmap; host acme/widgets; record https://github.com/acme/widgets/issues/5; successor coordinate-next')
 eq  "wide: the edge renders all twelve slots in order" "$WANT_TEXT" "$(ctx worker_report)"
 case "$(ctx worker_report)" in
-    *3f0c9a52*) fail "wide: successor_id stays out of worker_report" "$(ctx worker_report)" ;;
+    *successor-id-w31-marker*) fail "wide: successor_id stays out of worker_report" "$(ctx worker_report)" ;;
     *) pass "wide: successor_id stays out of worker_report" ;;
 esac
 (cd "$W" && bash "$S/report-source.sh" --session "$SESS" >/dev/null 2>"$T/rs.err")

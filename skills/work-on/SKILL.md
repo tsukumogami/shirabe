@@ -1002,6 +1002,12 @@ leg, since one leg answers one session.
   Exit 0 passes, 1 is a violation with a `::koto-finding::` line naming its rule,
   2 could not decide. Run one by hand for the reason a gate holds; each header
   has the details.
+- `scripts/result-fields.sh check --session <s>` — run by koto, never by the
+  agent, as `result_check`'s `result_fields` gate (see **Answering a Caller's
+  Leg**): 0 when the fields hold on the done route, 3 on the already-complete
+  route, 1 with a `result-fields/<rule>` finding per broken rule, 2 a context
+  read that failed. `scripts/result-fields_test.sh` is its harness, and
+  `scripts/leg-result_test.sh` drives it through the engine.
 - `scripts/retry-clearing_test.sh`, `scripts/terminal-retention_test.sh`,
   `scripts/ci-monitor-role_test.sh`, `scripts/record-changed-paths_test.sh`,
   `scripts/work-on-open_test.sh`, `scripts/panel-retry-budget_test.sh`,
