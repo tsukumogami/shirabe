@@ -429,7 +429,7 @@ offpath)
     # outcome and every pull request it rests on must be as the check found
     # them.
     jq -e '(.prior.repo | type) == "string" and (.prior.branch | type) == "string" and (.prior.pr_cell | type) == "string"' \
-        "$T/facts.json" >/dev/null 2>&1 || { echo "$PROG: refused: the stored off-path facts name no repository, branch and cell" >&2; exit 65; }
+        "$T/facts.json" >/dev/null || { echo "$PROG: refused: the stored off-path facts name no repository, branch and cell" >&2; exit 65; }
     up_read "$(jq -r '.prior.repo' "$T/facts.json")" "$(jq -r '.prior.branch' "$T/facts.json")" \
         "$(jq -r '.prior.pr_cell' "$T/facts.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
     NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
