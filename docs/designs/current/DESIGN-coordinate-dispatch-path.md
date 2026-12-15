@@ -650,8 +650,8 @@ request and submits `promoted`, which re-enters `teardown_inventory` and runs
 the inventory again, or `escalate` when something can't be moved. When it's
 durable the workflow moves to `destroy`, whose directive reads the verdict
 through `teardown-verdict.sh read` and names `niwa destroy <instance>` for
-the one instance the sealed verdict's `instance` line names, with `--force`
-only because of niwa#322 and only because the gate just passed, never `niwa
+the one instance the sealed verdict's `instance` line names, never forced
+(shirabe#2451), so niwa's own loss scan still runs, and never `niwa
 reap` or any form that takes no target. The coordinator submits `destroyed`,
 or `handed_over` when the workspace's declared permissions reserve the
 destroy for a person; both go to `record`. On `handed_over` the record also
@@ -787,9 +787,9 @@ coordinator's evidence, not a fact the gate reads; the ordering is what the
 state split guarantees. The inventory writes nothing in the
 instance, treats anything it can't classify as an error, and
 never reports it durable. The destroy names one instance found by the topic's
-whole session name, never a sweep, and `--force` is tied to a passing
-inventory. Stopping a session uses the harness's stop form by id, never a form
-that deletes its job directory.
+whole session name, never a sweep, and is never forced, so niwa's loss
+scan runs after the inventory passed. Stopping a session uses the harness's
+stop form by id, never a form that deletes its job directory.
 
 **Public record.** The holding carries a topic, repository, entry point,
 flags, phase, date and a koto request id, and never a session id, instance
@@ -836,8 +836,10 @@ quiet-worker check bounds how long a resolved leg can go unread.
   leg resolves, readable with `koto request watch`; the workflow doesn't watch
   for it yet, so the coordinator reads a resolved leg on its next tick, which a
   message, a notification, or the quiet-worker check triggers.
-- **niwa#322, destroy refuses squash-merged branches.** `--force` is needed
-  and is passed only after the inventory proves durability.
+- **niwa#322, destroy refuses squash-merged branches.** The teardown pass
+  first passed `--force` after the inventory proved durability; it now runs
+  niwa unforced, so a refusal stops the pass incomplete with niwa's words as
+  its reason and the instance left in place (shirabe#2451).
 - **One topic per worker.** koto session names are machine-wide, so a second
   worker on a live topic is refused as an origin mismatch;
   `dispatch-worker.sh` refuses the topic first.
