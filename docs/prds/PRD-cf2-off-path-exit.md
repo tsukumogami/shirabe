@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A coordinate manager can only close a unit along the path the template lists,
   and each unusual ending (a pull request merged by hand, a worker removed, no
@@ -19,7 +19,7 @@ upstream: docs/briefs/BRIEF-cf2-off-path-exit.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
