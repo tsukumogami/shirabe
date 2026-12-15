@@ -58,12 +58,14 @@ def re_topic: "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 # identity_clean keeps the members that hold their shape and drops the rest,
 # so a value that fails is absent rather than refused; anything that isn't an
 # object is {}. worker-join.sh pairs a holding with niwa's listing by these.
+# The shapes anchor on \A and \z, never ^ and $, so no regex build can let a
+# value with a trailing newline through.
 def identity_shapes: {
-    dispatch_id: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-    session_name: "^[a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$",
-    instance_name: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}[+][a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$",
-    session_id: "^[0-9a-f][0-9a-f-]{7,63}$",
-    workspace_root: "^/[^\u0000-\u001f\u007f]{0,4095}$"
+    dispatch_id: "\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z",
+    session_name: "\\A[a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}\\z",
+    instance_name: "\\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}[+][a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}\\z",
+    session_id: "\\A[0-9a-f][0-9a-f-]{7,63}\\z",
+    workspace_root: "\\A/[^\u0000-\u001f\u007f]{0,4095}\\z"
 };
 def identity_clean:
     if type == "object" then

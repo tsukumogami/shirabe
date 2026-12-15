@@ -193,6 +193,10 @@ jq -nc '{dispatch_id: "not-a-uuid", session_name: "Bad Name", workspace_root: "r
 shw --topic alpha --identity "$T/id-bad.json" >/dev/null 2>"$T/err"; eq "an identity with malformed members is written" 0 $?
 eq "  ... keeping only the members that hold their shape, the earlier ones replaced" '["session_id"]' \
     "$(shr --topic alpha --read | jq -c '.identity | keys')"
+jq -nc --arg d "$DIDA" '{dispatch_id: ($d + "\n"), session_name: "alpha-0000abcd\n", instance_name: "ws+alpha-0000abcd\n",
+    workspace_root: "/ws\n", session_id: "9f8e7d6c-5b4a-4321-9876-543210fedcba\n"}' > "$T/id-nl.json"
+shw --topic alpha --identity "$T/id-nl.json" >/dev/null 2>"$T/err"; eq "an identity whose members end in a newline is written" 0 $?
+eq "  ... dropping every one of them" '{}' "$(shr --topic alpha --read | jq -c '.identity // {}')"
 shr --topic beta --read | jq -c --arg d "$DIDA" 'del(.pushed_head) | .identity = {dispatch_id: $d}' > "$T/beta-id.json"
 shw --topic beta --row-file "$T/beta-id.json" >/dev/null 2>"$T/err"; eq "a row file may carry identity" 0 $?
 eq "  ... which lands beside the row, as --identity keeps it" "$DIDA $DIDA" \
