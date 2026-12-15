@@ -80,7 +80,16 @@
 # `unsupported` on an older koto, which still takes the run over. The skill
 # arms `koto request watch --session <new>` from the printed `session=`
 # before the first tick; no script can start a watch whose wake reaches the
-# agent. The same opener run again from
+# agent. Once the new run holds its route, each open question waiting on
+# the old run (a worker's question passed up to it) is carried to the new
+# run with one koto `carried` event (carry_questions, below), so
+# /shirabe:pending lists it once, waiting on the new run, with its original
+# raiser and age, and nothing raises it again; a question the old run raised
+# keeps its holder. It prints `questions_carried=<n>` and, when koto refused
+# or didn't count a carry, `questions_left=<identities>`, each one's reason
+# and the carry to run by hand on stderr. A carry that fails never fails the
+# takeover: the fence is taken and the new run already holds the record, so
+# the question just keeps waiting on the old run. The same opener run again from
 # this session finds the new run its own and resumes it, printing
 # `outcome=resumed` and writing nothing. One cut short after any step
 # converges on the same command run again: before the fence nothing was
@@ -498,6 +507,65 @@ link_route() {
         return 0
     done
     dl_link "$KOTO" "$run" "$to" || true
+}
+# carry_questions <run> <predecessor>: a takeover's questions. Each open
+# question waiting on the predecessor (`koto decisions open --at <pred>`,
+# addressee session:<pred>) is carried to the new run with one koto
+# `carried` event:
+#
+#   koto decisions carry --in <raiser> --to session:<run>
+#       --reason "the run <pred> was replaced by <run>" --by=session -- <raiser> <id>
+#
+# so it waits on the new run, keeps its raiser and its raise time (its age),
+# and is never raised a second time. The event is recorded in the raiser's own
+# session, since koto judges a carry's writer on read and counts only the
+# raiser, a session continuing it, or one on its dispatcher chain: the new run
+# continues the predecessor, not the raiser, and the predecessor is fenced. A
+# write koto stores without counting (`counts` false) moved nothing and is a
+# failure too. A question already waiting on the new run (a re-run after a
+# crash) is skipped. A question the predecessor raised waits on its own
+# holder (the person or the run's route), not on the predecessor, so it isn't
+# carried: the new run continues its raiser and acts on its answer as the
+# predecessor would have. Runs after link_route, since koto refuses a
+# destination outside the raiser's fleet tree and the route is what places
+# the new run in it. Prints questions_carried=<n>, and questions_left=<ids>
+# (comma-separated) when any question couldn't be carried, each with koto's
+# reason on stderr. A carry that fails never fails the start: the fence is
+# taken and the new run holds the record, so the question stays where it was,
+# waiting on the predecessor, and the same carry can be written by hand. A
+# read of the predecessor's questions that fails says so on stderr and
+# carries nothing.
+carry_questions() {
+    local run=$1 pred=$2 out list q id did raiser n=0 left="" why
+    if ! list=$("$KOTO" decisions open --at "$pred" < /dev/null 2> "$T_ERR") \
+        || ! jq -e '.questions | arrays' <<< "$list" > /dev/null 2>&1; then
+        why=$(printf '%s\n' "$list" | cat - "$T_ERR" | tr -s '\t\n' '  ')
+        echo "coordinate-open: the questions waiting on $pred couldn't be read, so none was carried to $run: ${why:0:400}" >&2
+        printf 'questions_carried=0\n'
+        return 0
+    fi
+    list=$(jq -c --arg p "$pred" '.questions[] | select(.addressee.kind == "session" and .addressee.name == $p)' <<< "$list")
+    while IFS= read -r q; do
+        [ -n "$q" ] || continue
+        id=$(jq -r .identity <<< "$q") did=$(jq -r .id <<< "$q") raiser=$(jq -r .session <<< "$q")
+        if out=$("$KOTO" decisions carry --in "$raiser" --to "session:$run" --reason "the run $pred was replaced by $run" \
+                --by=session -- "$raiser" "$did" < /dev/null 2> "$T_ERR") \
+            && jq -e '.counts == true' <<< "$out" > /dev/null 2>&1; then
+            n=$((n + 1))
+            continue
+        fi
+        if jq -e '.counts == false' <<< "$out" > /dev/null 2>&1; then
+            why="the carry was stored in $raiser without being counted ($(jq -r '.anomaly.reason // "no reason given"' <<< "$out"))"
+        else
+            why=$( { jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' <<< "$out" 2> /dev/null; cat "$T_ERR"; } | tr -s '\t\n' '  ')
+            why=${why% }
+            why="koto refused it: ${why:0:400}"
+        fi
+        echo "coordinate-open: the question $id, raised by $raiser, still waits on $pred, not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
+        left="$left${left:+,}$id"
+    done <<< "$list"
+    printf 'questions_carried=%s\n' "$n"
+    [ -z "$left" ] || printf 'questions_left=%s\n' "$left"
 }
 # rules_record <run>: the Run rules digests of the files this session loaded
 # as rules, written into <run>, which holds a record. rule-files.sh names a
@@ -1309,6 +1377,7 @@ finish_takeover() {
     role_lines
     join_pred "$succ" "$pred"
     link_route "$succ" "$pred"
+    carry_questions "$succ" "$pred"
     brief_record "$succ"
     rules_record "$succ"
     exit 0

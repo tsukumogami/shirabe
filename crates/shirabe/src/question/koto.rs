@@ -333,6 +333,51 @@ pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// How many koto reads [`pooled`] runs at once. koto's reads take a shared
+/// lock, so they don't wait on each other; the bound keeps a listing on a
+/// large store from starting hundreds of processes at once.
+pub const READ_POOL: usize = 8;
+
+/// Run `f` over `items`, at most `limit` at a time, and return the results
+/// in the items' order. Each worker thread is held to the deadline [`by`]
+/// set on the calling thread, when there is one, so the pool spends the same
+/// shared budget a serial loop would, just not one call after another. One
+/// item or fewer runs on the calling thread.
+pub fn pooled<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let n = items.len();
+    if n <= 1 || limit <= 1 {
+        return items.iter().map(&f).collect();
+    }
+    let deadline = DEADLINE.with(Cell::get);
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<R>>> = (0..n).map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..limit.min(n) {
+            s.spawn(|| {
+                DEADLINE.with(|d| d.set(deadline));
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let r = f(&items[i]);
+                    *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|m| {
+            m.into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+                .expect("every item ran")
+        })
+        .collect()
+}
+
 thread_local! {
     /// Set when [`write`] starts a write on this thread; read and cleared by
     /// [`take_write_started`].
@@ -762,6 +807,30 @@ mod tests {
             assert_eq!(bound_now(), Some(CALL_TIMEOUT));
         });
         assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+    }
+
+    #[test]
+    fn pooled_keeps_order_bounds_concurrency_and_carries_the_deadline() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let live = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let items: Vec<usize> = (0..20).collect();
+        let near = Instant::now() + Duration::from_secs(30);
+        let out = by(near, || {
+            pooled(&items, 4, |i| {
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(20));
+                live.fetch_sub(1, Ordering::SeqCst);
+                // Each worker is held to the caller's deadline.
+                assert!(bound_now().unwrap() <= Duration::from_secs(30));
+                assert!(DEADLINE.with(Cell::get).is_some());
+                i * 2
+            })
+        });
+        assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        let p = peak.load(Ordering::SeqCst);
+        assert!((2..=4).contains(&p), "peak {p}");
     }
 
     #[test]
