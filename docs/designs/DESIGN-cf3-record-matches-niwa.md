@@ -53,7 +53,7 @@ reached once per loop) and `deferral-check.sh` (the check before a dispatch)
 both call `lib_parked` in `state-common.sh`. It marks each row parked, merged or
 stopped, and every row that is none of the three counts against the cap.
 "Stopped" comes from `dc_topic_stopped` in `dispatch-common.sh`, which needs a
-finished Claude job under `~/.claude/jobs` whose name matches the topic. A
+finished Claude job in Claude's jobs directory whose name matches the topic. A
 worker removed with niwa leaves no job, so it is never stopped, and nothing in
 the cap path reads niwa at all. That's the stall in shirabe#2664: about seven
 and a half hours at the cap with no live worker behind the slot.
