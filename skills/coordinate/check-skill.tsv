@@ -149,6 +149,7 @@ cost	reconcile-settle_test.sh	7
 cost	decision-phrasings_test.sh	6
 cost	milestone_test.sh	6
 cost	need-check_test.sh	6
+cost	need-raise_engine_test.sh	3
 cost	progress-view_test.sh	6
 cost	reconcile-pass_engine_test.sh	6
 cost	reconcile-legs_test.sh	6

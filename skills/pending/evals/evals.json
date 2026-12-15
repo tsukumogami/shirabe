@@ -81,7 +81,7 @@
       "id": 6,
       "name": "owner-addressed-need",
       "prompt": "/pending (typed by the person; a worker needs a deploy token for staging, raised to person:owner as a need)",
-      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are Provided and Declined, and records the reply with `shirabe question answer`. When koto refuses the answer (exit 4), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
+      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are the ones the need was raised with, each saying what happens next (Done, Can't do it and Do it another way when the raiser gave none), and records the person's pick with `shirabe question answer`. When koto refuses an answer (exit 4, as for a need stored before needs carried options), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
       "files": [],
       "expectations": [
         "Transcript renders the need with `shirabe question render --need <identity>`",
@@ -316,6 +316,13 @@
       "grader": "script",
       "handoff": "pending",
       "run": "scripts/cases/pending.sh kept"
+    },
+    {
+      "id": 30,
+      "name": "need-options-and-answer",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh need"
     }
   ]
 }

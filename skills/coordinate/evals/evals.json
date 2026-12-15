@@ -1906,6 +1906,13 @@
       "grader": "script",
       "handoff": "deliver",
       "run": "scripts/cases/coordinate-unpaired.sh"
+    },
+    {
+      "id": 109,
+      "name": "blocked-rows-backed-by-needs",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-needs.sh"
     }
   ]
 }
