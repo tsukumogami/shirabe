@@ -48,6 +48,21 @@ command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/eval-gh-shim-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$WORK"'
 
+# merge-exec.sh asks niwa for the session's merge-pr answer before it merges.
+# Whatever the host is, every run here is a session niwa reports
+# not-dispatched, in an instance ($WORK/.niwa/, no authority record) with no
+# dispatch mode: the case where merge-exec.sh behaves as it always has.
+# merge-exec_test.sh covers every other answer.
+mkdir -p "$WORK/.niwa" "$WORK/niwa-bin"
+printf '%s\n' '#!/usr/bin/env bash' \
+    'echo "{\"schema\": \"niwa.authority.check/v1\", \"state\": \"not-dispatched\", \"grant\": [], \"points\": []}"' \
+    > "$WORK/niwa-bin/niwa"
+chmod +x "$WORK/niwa-bin/niwa"
+unset NIWA_DISPATCH_MODE NIWA_BIN
+CLAUDE_CODE_SESSION_ID=$(printf '%08x-%04x-%04x-%04x-%012x' 1 2 3 4 5)
+export CLAUDE_CODE_SESSION_ID
+export PATH="$WORK/niwa-bin:$PATH"
+
 # A checkout for @HEAD_SHA@ to name.
 REPO="$WORK/repo"
 mkdir -p "$REPO"

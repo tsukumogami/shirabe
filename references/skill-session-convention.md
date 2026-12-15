@@ -55,6 +55,17 @@ dispatched is opened with `--dispatched-by <dispatcher>` added, which records
 the dispatcher in the opened session (see **Recording the dispatcher**); a
 session nothing dispatched is opened without it.
 
+A session a coordinator dispatched on a request leg is opened with
+`--koto-leg=<request-id>:<leg>` added, which binds it to that leg at open,
+self-attached, so the coordinator reads its result from the leg rather than
+from a message. The leg must be the one the skill's row in
+`skills/coordinate/references/entry-points.tsv` names (`explore` for
+`/explore`, `decision` for `/decision`, `release` for `/release`), and
+`skill-session.sh` refuses any other before koto runs. Those three share the
+store template, so the leg name is what keeps one from answering another's
+leg. Binding the leg changes nothing about the chain: the session is still a
+root, and nothing a chain needs rests on the leg.
+
 ### Key naming
 
 A staging-folder file `<skill>_<topic>_<rest>` becomes key `work/<rest>` in
@@ -288,6 +299,19 @@ close keeps the session and its keys stay readable;
 argument. `skill-session.sh close <session> <done|abandoned>` submits the
 close evidence to a live store-template session, prints koto's `retention`
 object, and leaves a finished or absent session alone.
+
+A session that answers a coordinator's request leg (`open --koto-leg`, which
+records the leg as key `session/leg`) closes with its result:
+`--outcome`, `--artifact`, `--version` and `--reason`, written as keys under
+the `result/` prefix (`result/outcome` and so on, plus `result/close`) before
+the tick. Both terminals promote the four onto the leg, and the template's
+`leg_result_fields` gate, `scripts/skill-result.sh`, checks them on both close
+edges against the rules of the skill the leg names: `/explore` and
+`/decision` name the document they wrote as the artifact, `/release` names
+the version it published, and the reason is one sentence. A close that breaks
+a rule leaves the session open and prints `refused=leg_result_fields`.
+`scripts/skill-result.sh`'s header has the outcomes and the caps. Without a
+leg only the caps apply, so a skill passes the flags on every close.
 
 - A chain child never closes its own session.
 - At an exit that records an `exit:` value (full-run, re-evaluation,

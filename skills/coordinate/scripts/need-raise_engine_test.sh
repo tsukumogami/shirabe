@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# need-raise_engine_test.sh -- every "Blocked on you" row the progress table prints
+# is backed by an entry `shirabe question pending` lists, against real koto
+# and a real shirabe:
+#   - need-raise.sh raises a need with a full question and options that say
+#     what happens next, which `render --need` offers;
+#   - its key is stable: the same blocker raised again reuses the one open
+#     question, and two different blockers never share one;
+#   - the teardown row of #2667 and the forced `--to` and refused host
+#     change of #2633 are each raised, listed under `needs`, and the table's
+#     row names the question pending lists;
+#   - the table always prints: a row with no need behind it is marked not
+#     yet backed, and so is every row a failed, partial or slow queue read
+#     can't confirm.
+#
+# Usage: bash skills/coordinate/scripts/need-raise_engine_test.sh
+#   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
+#   koto on PATH; jq.
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID KOTO_ANCHOR SHIRABE_PRE_ACTION_HOOK NIWA_DISPATCH_MODE
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../../.." && pwd)
+PASS=0 FAIL=0
+ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
+eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
+for tool in koto jq; do command -v "$tool" > /dev/null || { bad "$tool is not on PATH"; echo "need-raise: $PASS passed, $FAIL failed"; exit 1; }; done
+SHIRABE=${SHIRABE_BIN:-}
+[ -n "$SHIRABE" ] || { [ -x "$REPO/target/release/shirabe" ] && SHIRABE="$REPO/target/release/shirabe"; }
+[ -n "$SHIRABE" ] || SHIRABE=$(command -v shirabe) || SHIRABE=
+[ -n "$SHIRABE" ] && [ -x "$SHIRABE" ] || { bad "no shirabe in SHIRABE_BIN, target/release or PATH; build one first (cargo build --release)"; echo "need-raise: $PASS passed, $FAIL failed"; exit 1; }
+export SHIRABE_BIN=$SHIRABE
+# The real queue reads below get a deadline well past the 8 s default, so a
+# loaded host running every suite at once doesn't mark a backed row unbacked.
+# The slow-read case sets its own short deadline.
+export PROGRESS_QUEUE_DEADLINE=120
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise-test.XXXXXX") || exit 1
+ktg_on_exit 'rm -rf "$T"'
+cd "$T" || exit 1
+cat > "$T/two.md" <<'EOF'
+---
+name: two
+version: "1.0"
+initial_state: work
+states:
+  work:
+    accepts:
+      done:
+        type: enum
+        values: [yes]
+        required: true
+    transitions:
+      - target: end
+        when:
+          done: yes
+  end:
+    terminal: true
+---
+
+## work
+
+Do the work.
+
+## end
+
+Done.
+EOF
+koto init coord --template "$T/two.md" > /dev/null 2> "$T/init.err" || { bad "koto init coord" "$(cat "$T/init.err")"; exit 1; }
+NR="$HERE/need-raise.sh"
+raise() { bash "$NR" --session coord "$@" 2> "$T/raise.err"; }
+pending() { "$SHIRABE" question pending --in coord 2>> "$T/stderr.log"; }
+
+# --- a need with real options ----------------------------------------------
+FV2="reserved-step teardown https://github.com/acme/widgets/pull/12"
+R1=$(raise --need "$FV2" --waiting fv2-worker); RC=$?
+ID1=${R1#raised }
+eq "the teardown blocker of #2667 is raised" "0 raised" "$RC ${R1%% *}"
+"$SHIRABE" question render --need "$ID1" > "$T/render.json" 2> "$T/render.err"
+eq "render --need offers the teardown's own options" '["I tore it down","Keep it","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/render.json" 2> /dev/null)"
+jq -e '.prompts[0].questions[0].options | (.[0].description | startswith("Recommended. The coordinator reads the worker as gone"))
+    and (.[1].description | contains("moves on without tearing it down"))
+    and (.[2].description | contains("Say how in your own words"))' "$T/render.json" > /dev/null \
+    && ok "  ... each option says what happens next" || bad "  ... each option says what happens next" "$(cat "$T/render.json" "$T/render.err")"
+jq -e '.prompts[0].questions[0].question | contains("held at the teardown") and contains("reserves a teardown for a person") and contains("Will you tear down")' "$T/render.json" > /dev/null \
+    && ok "  ... under its context, problem and question" || bad "  ... under its context, problem and question" "$(jq -r '.prompts[0].questions[0].question' "$T/render.json")"
+
+# --- a stable key -------------------------------------------------------------
+R2=$(raise --need "reserved-step   teardown  https://github.com/acme/widgets/pull/12"); RC=$?
+eq "the same blocker raised again (spaced differently) reuses its one question" "0 reused $ID1" "$RC $R2"
+KEY=$(. "$HERE/need-lib.sh"; need_key "$FV2")
+eq "  ... and pending lists one open need under its key" "1" "$(pending | jq --arg k "$KEY" '[.needs[] | select(.key == $k)] | length')"
+R3=$(raise --need "reserved-step teardown https://github.com/acme/widgets/pull/13"); RC=$?
+ID3=${R3#raised }
+[ "$RC" = 0 ] && [ "${R3%% *}" = raised ] && [ "$ID3" != "$ID1" ] \
+    && ok "a different blocker gets a question of its own" || bad "a different blocker gets a question of its own" "$RC $R3 vs $ID1: $(cat "$T/raise.err")"
+K3=$(. "$HERE/need-lib.sh"; need_key "reserved-step teardown https://github.com/acme/widgets/pull/13")
+[ "$K3" != "$KEY" ] && ok "  ... under a key of its own" || bad "  ... under a key of its own" "$K3"
+
+# --- a need raised before needs carried options --------------------------------
+# Stored the old way under the need's own key, with no options: koto would
+# refuse any answer to it. Raising the need again withdraws it and raises it
+# with its options under the same key, so the person is never shown it.
+OLD="reserved-step teardown https://github.com/acme/widgets/pull/14"
+KO=$(. "$HERE/need-lib.sh"; need_key "$OLD")
+jq -cnj '{context: "Coordinated work is held at a teardown.", problem: "The worker cannot finish until it is torn down.",
+    ask: "Will you tear it down?", question: "Coordinated work is held at a teardown.\n\nThe worker cannot finish until it is torn down.\n\nWill you tear it down?",
+    need: "reserved-step", needed: "teardown #14, reserved for a person", ground: "A step reserved to the owner: the coordinator may not take it.",
+    waiting: [], label: "reserved-step teardown #14"}' > "$T/legacy.bytes"
+LPKT="sha256:$( (sha256sum 2> /dev/null || shasum -a 256) < "$T/legacy.bytes" | cut -d' ' -f1)"
+LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=question=q "--subject=text=Will you tear it down?" \
+    --subject=recipient=person:owner "--subject=label=reserved-step teardown #14" --subject=need=reserved-step \
+    "--subject=packet=$LPKT" "--subject=key=$KO" --by=session -- coord 2>> "$T/stderr.log" | jq -r '.id // empty')
+QO=$(koto decisions content write "--file=$T/legacy.bytes" -- coord "$LID" 2>> "$T/stderr.log" | jq -r '.question // empty')
+"$SHIRABE" question render --need "$QO" > "$T/old.json" 2> /dev/null; RC=$?
+[ -n "$QO" ] && [ "$RC" = 5 ] && [ "$(jq -r '.error.code' "$T/old.json")" = need_without_options ] \
+    && [ "$(pending | jq -r --arg q "$QO" '[.needs[] | select(.identity == $q) | .unanswerable][0]')" = "raised before needs carried options; the raiser must raise it again" ] \
+    && ok "a need stored with no options gets no prompt, and pending says the raiser must raise it again" \
+    || bad "a need stored with no options gets no prompt" "[$QO] exit $RC: $(cat "$T/old.json")"
+RO=$(raise --need "$OLD"); RC=$?
+IDO=${RO#raised }
+pending > "$T/pending-old.json"
+[ "$RC" = 0 ] && [ "${RO%% *}" = raised ] && [ "$IDO" != "$QO" ] \
+    && [ "$(jq --arg q "$QO" '[.needs[] | select(.identity == $q)] | length' "$T/pending-old.json")" = 0 ] \
+    && [ "$(jq -r --arg k "$KO" '[.needs[] | select(.key == $k) | .identity] | join(" ")' "$T/pending-old.json")" = "$IDO" ] \
+    && grep -qF "withdrew $QO" "$T/raise.err" \
+    && ok "raising it again withdraws it and raises it with its options under the same key" \
+    || bad "raising it again withdraws the option-less need" "exit $RC [$RO] old $QO: $(cat "$T/raise.err") $(jq -c '[.needs[] | {identity, key}]' "$T/pending-old.json")"
+"$SHIRABE" question render --need "$IDO" > "$T/new.json" 2> /dev/null
+eq "  ... and the person is shown its options" '["I tore it down","Keep it","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/new.json" 2> /dev/null)"
+
+# --- the two cases of #2633 ---------------------------------------------------
+TO="reserved-step transition manager-a"
+HOST="reserved-step host /srv/ws/instance-3"
+RT=$(raise --need "$TO"); IDT=${RT#raised }
+RH=$(raise --need "$HOST"); IDH=${RH#raised }
+eq "a forced --to on a manager's stuck run and a host change teardown refused are raised" "raised raised" "${RT%% *} ${RH%% *}"
+pending > "$T/pending.json"
+for id in "$ID1" "$ID3" "$IDT" "$IDH"; do
+    jq -e --arg id "$id" '[.needs[] | select(.identity == $id)] | length == 1' "$T/pending.json" > /dev/null \
+        && ok "pending lists $id under needs" || bad "pending lists $id under needs" "$(jq -c '[.needs[] | {identity, key}]' "$T/pending.json")"
+done
+raise --need "reserved-step host relative/x" > /dev/null; eq "a need outside the grammar is refused" 1 "$?"
+raise --need "credential decide-whether-to-ship" > /dev/null; eq "a need that reads as a decision is refused" 1 "$?"
+
+# --- the progress table's rows ------------------------------------------------
+jq '.holdings += [
+      {worker: "fv2-worker", unit: "FV2", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: "[#12](https://github.com/acme/widgets/pull/12)"},
+      {worker: "manager-a", unit: "Feature 8", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: ""},
+      {worker: "manager-b", unit: "Feature 9", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: ""}
+    ]' "$HERE/testdata/progress/pick.json" > "$T/pick.json"
+view() {
+    bash "$HERE/progress-view.sh" --merge-order plugin-sandbox,plugin-manifest "$@" \
+        --blocked fv2-worker="$FV2" --blocked manager-a="$TO" --blocked manager-b="$HOST" \
+        --blocked plugin-cli="credential NPM_TOKEN" "$T/pick.json" 2> "$T/view.err"
+}
+OUT=$(view --queue coord); RC=$?
+eq "the table renders with the queue read" "0" "$RC$( [ "$RC" = 0 ] || cat "$T/view.err")"
+row() { printf '%s\n' "$OUT" | grep -F "| \`$1\` |"; }
+for pair in "fv2-worker $ID1" "manager-a $IDT" "manager-b $IDH"; do
+    w=${pair%% *} id=${pair#* }
+    row "$w" | grep -qF "| blocked; question \`$id\` |" \
+        && ok "the $w row names the question pending lists" || bad "the $w row names the question pending lists" "$(row "$w")"
+done
+row fv2-worker | grep -qF "| teardown https://github.com/acme/widgets/pull/12, reserved for a person |" \
+    && ok "  ... and keeps its need's words" || bad "  ... and keeps its need's words" "$(row fv2-worker)"
+row plugin-cli | grep -qF "| blocked; not yet backed (no open need under $(. "$HERE/need-lib.sh"; need_key "credential NPM_TOKEN"); raise it with need-raise.sh) |" \
+    && ok "a row with no need behind it is printed, marked not yet backed" || bad "a row with no need behind it is marked" "$(row plugin-cli)"
+# Every person-bound row the table prints is backed or says it isn't.
+BLOCKED_ROWS=$(printf '%s\n' "$OUT" | grep -c '^| Blocked on you |')
+MARKED=$(printf '%s\n' "$OUT" | grep '^| Blocked on you |' | grep -c '| blocked; \(question `\|not yet backed (\)')
+eq "every Blocked on you row is backed by a listed need or says it isn't" "4 4" "$BLOCKED_ROWS $MARKED"
+
+# A queue read that fails, or that runs past its deadline, never refuses the
+# table: its rows say why they couldn't be confirmed.
+cat > "$T/shirabe-fail" <<'EOS'
+#!/usr/bin/env bash
+echo '{"error":{"code":"koto_failed","message":"koto is down"}}'; exit 5
+EOS
+cat > "$T/shirabe-slow" <<'EOS'
+#!/usr/bin/env bash
+sleep 5; echo '{"needs":[]}'
+EOS
+chmod +x "$T/shirabe-fail" "$T/shirabe-slow"
+OUT=$(SHIRABE_BIN="$T/shirabe-fail" view --queue coord); RC=$?
+[ "$RC" = 0 ] && row fv2-worker | grep -qF "| blocked; not yet backed (the question queue read failed (exit 5)) |" \
+    && ok "a failed queue read prints the table, the rows marked not yet backed" || bad "a failed queue read prints the table" "exit $RC: $OUT $(cat "$T/view.err")"
+# A partial read: pending says some sessions could not be read. A row whose
+# need it still lists is backed; one it doesn't list says the read was partial.
+cat > "$T/shirabe-partial" <<EOS
+#!/usr/bin/env bash
+"$SHIRABE" "\$@" | jq -c '.incomplete = [{"session":"other","reason":"unreadable"}]'
+EOS
+chmod +x "$T/shirabe-partial"
+OUT=$(SHIRABE_BIN="$T/shirabe-partial" view --queue coord); RC=$?
+[ "$RC" = 0 ] && row fv2-worker | grep -qF "| blocked; question \`$ID1\` |" \
+    && row plugin-cli | grep -qF "| blocked; not yet backed (the question queue read was partial; no open need under" \
+    && ok "a partial queue read backs the rows it lists and marks the rest" || bad "a partial queue read backs what it lists" "exit $RC: $OUT $(cat "$T/view.err")"
+START=$(date +%s)
+OUT=$(SHIRABE_BIN="$T/shirabe-slow" PROGRESS_QUEUE_DEADLINE=1 view --queue coord); RC=$?
+END=$(date +%s)
+[ "$RC" = 0 ] && row manager-a | grep -qF "| blocked; not yet backed (the question queue read timed out after 1s) |" && [ $((END - START)) -lt 5 ] \
+    && ok "a slow queue read is cut at its deadline and the table still prints" || bad "a slow queue read is cut at its deadline" "exit $RC in $((END - START))s: $OUT $(cat "$T/view.err")"
+OUT=$(bash "$HERE/progress-view.sh" --merge-order plugin-sandbox,plugin-manifest --dispatcher lead-coord --queue coord \
+    --blocked plugin-cli="reserved-step merge #3" "$T/pick.json" 2> "$T/view.err")
+row plugin-cli | grep -qF "| blocked | merge #3, for dispatcher lead-coord |" \
+    && ok "a merge routed to the dispatcher asks the person nothing, and is not looked up" || bad "a dispatcher-routed merge is not looked up" "$(row plugin-cli)"
+# surface_check's reports-to fallback words the step for that seat, not a
+# person, and raises nothing: the row must not read as an unbacked need.
+OUT=$(bash "$HERE/progress-view.sh" --merge-order plugin-sandbox,plugin-manifest --reports-to lead-coord --queue coord \
+    --blocked plugin-cli="reserved-step merge #3" "$T/pick.json" 2> "$T/view.err")
+row plugin-cli | grep -qF "| blocked | merge #3, for lead-coord (reports-to) |" \
+    && ok "a merge routed to the reports-to seat asks the person nothing, and is not looked up" || bad "a reports-to merge is not looked up" "$(row plugin-cli)"
+
+echo
+echo "need-raise: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

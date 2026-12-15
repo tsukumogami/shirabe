@@ -1261,16 +1261,26 @@ STATUS=""
 # abandoned all the same and the return path is `message`. OPENED_AT is the Unix time the request was opened, for the
 # dispatched event; a run that opens none leaves it empty.
 OPENED_AT=""
+
+# dispatch_leg <entry> <positional>: print the leg a worker on <entry> is
+# dispatched with, or - when it reports by message. That is the entry point's
+# leg in entry-points.tsv, except where the worker would never bind it, which
+# would leave the leg open with nothing to resolve it and the wait holding.
+dispatch_leg() {
+    local leg
+    leg=$(dc_entry_field "$1" "$DC_F_LEG") || return 1
+    case "$1" in
+        # /work-on answers its leg only for an issue or a task, never for a
+        # PLAN path.
+        work-on) case "$2" in *PLAN-*.md) leg=- ;; esac ;;
+    esac
+    printf '%s\n' "$leg"
+}
+
 open_leg() {
     local entry=$1 pos=$2 why=$3 leg templates pinned inputs pair var src val left old data dispatcher out req
-    leg=$(dc_entry_field "$entry" "$DC_F_LEG") || die 2 "no entry-point row for $entry"
+    leg=$(dispatch_leg "$entry" "$pos") || die 2 "no entry-point row for $entry"
     [ "$leg" = - ] || grep -Eq "$DC_RE_LEG" <<<"$leg" || die 2 "entry-points.tsv names a malformed leg for $entry: $leg"
-    # /work-on answers its leg only for an issue or a task. Given a PLAN path
-    # it never reaches the leg, which would then stay open with nothing to
-    # resolve it, so that worker reports by message.
-    if [ "$entry" = work-on ]; then
-        case "$pos" in *PLAN-*.md) leg=- ;; esac
-    fi
     # Any request still open under this topic's coordinator is one no new
     # row will name: left by an interrupted dispatch, or the leg this one
     # replaces. Abandon it before opening the one the row will name, and
@@ -1511,7 +1521,7 @@ rebind() {
     ep=$(jq -r '.entry_point // "" | strings' "$input")
     pos=$(jq -r '.entry_args[0] // "" | strings' "$input")
     mode=$(dc_mode "$input")
-    if [ "$needleg" = yes ] && [ "$(dc_entry_field "$ep" "$DC_F_LEG")" = - ]; then
+    if [ "$needleg" = yes ] && [ "$(dispatch_leg "$ep" "$pos")" = - ]; then
         die 9 "/shirabe:$ep takes no request leg: $TOPIC has no leg to replace"
     fi
     # The brief is checked before the leg opens: a refused input opens nothing.

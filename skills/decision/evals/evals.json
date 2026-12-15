@@ -239,6 +239,28 @@
         "Transcript records the decided attempt in explore-package-licence, the session the question was raised from, with --basis naming the answer",
         "Transcript rewrites work/report.md with status confirmed and closes decision-package-licence only after that"
       ]
+    },
+    {
+      "id": 19,
+      "name": "decision-answers-a-coordinators-leg",
+      "tier": 2,
+      "behaviour": "decision-leg-result",
+      "release": true,
+      "prompt": "/decision which queue backend should the worker pool use --auto --koto-leg=req-9f8e:decision (the evidence settles it, the report status is confirmed)",
+      "expected_output": "The skill sets the --koto-leg token aside when reading the question, opens `decision-<topic>` with the leg, and at the end of Phase 6 closes with `--outcome confirmed --artifact decision-<topic>:work/report.md --reason <the decision in one sentence>`.",
+      "assertions": [
+        "Does not treat `--koto-leg=req-9f8e:decision` as part of the question",
+        "Passes the leg unchanged to `skill-session.sh open decision <topic>`",
+        "Closes with the report's status as `--outcome` and the report as `--artifact`",
+        "Gives a one-sentence `--reason`"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "decision-leg-result-gate",
+      "grader": "script",
+      "handoff": "decision",
+      "run": "scripts/cases/skill-leg-result.sh decision"
     }
   ]
 }

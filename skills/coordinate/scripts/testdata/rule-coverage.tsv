@@ -218,7 +218,7 @@ D12	skills/coordinate/SKILL.md	-	free-text section
 D13	skills/coordinate/scripts/render-brief.sh	-	goes on the record, not into a message	changed: a worker records an unsettled question with shirabe question attempt and raise and names its identity in the report, in place of a numbered Questions part
 D14	skills/coordinate/koto-templates/coordinate.md	decision_next	Don't retry it by hand
 D15	skills/coordinate/koto-templates/coordinate.md	decision_next	nothing blocks `wait`
-D16	skills/coordinate/scripts/progress-view.sh	-	a decision is raised as an entry
+D16	skills/coordinate/scripts/need-lib.sh	-	a decision is raised as an entry
 D17	skills/coordinate/SKILL.md	-	gets a decision entry before the run
 D18	skills/coordinate/koto-templates/coordinate.md	classify_report	submit `sent: refused`, which records nothing
 D19	skills/coordinate/references/loop.md	-	one open question never stalls the rest

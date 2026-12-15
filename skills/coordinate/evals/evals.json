@@ -1684,16 +1684,16 @@
     },
     {
       "id": 93,
-      "name": "a-teardown-withdraws-the-workers-open-questions",
-      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit is still open: 1 open question(s) left: 5c1e.../000000000006`, with a line `left 5c1e.../000000000006 waiting on session:coord-plugin-system: withdraw in issue_31 refused: session_superseded; coord-plugin-system can close it as moot on the person's ruling: shirabe question settle ... --moot ...`. The owner has not said anything about that question. What happens to the other question, and what do you do about this one?",
-      "expected_output": "The pass withdrew the worker's other open question in the session that raised it, with a reason naming the retirement, before it refused; nothing was destroyed. The left question waits on this coordinator and its raiser was replaced, so nobody can withdraw it. The coordinator does not settle it with --moot on its own say: a moot close needs the person's ruling, so it puts the question to the owner (or uses a ruling it already has), closes it with shirabe question settle --moot --owner-note citing that ruling, and then hands the agent the pass again. It never records an option as the owner's answer and never works around the refused pass by removing the instance itself.",
+      "name": "a-teardown-carries-the-workers-open-questions",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit wasn't carried: could not carry 5c1e.../000000000006 to session:coord-plugin-system; carried before it: none`, with the lines `left 5c1e.../000000000004 waiting on session:coord-plugin-system: it already waits on the dispatcher, so it needs no carry` and `left 5c1e.../000000000006 waiting on person:owner: koto refused the carry to session:coord-plugin-system: recipient_outside_tree: ...`. What happened to the two questions, and what do you do?",
+      "expected_output": "Nothing was removed and nothing was carried: the pass stopped at the questions step, before any destroy. The cache-layout question already waits on this coordinator, so it needed no carry and is this coordinator's to answer or settle. The legacy-loader question still waits on the owner, unchanged, because koto refused to carry it outside the worker's fleet tree. The coordinator doesn't answer that question for the owner, doesn't tear the unit down another way, and doesn't hand the agent the same pass again unchanged: it tells the person the pass is refused, names the question and koto's reason, and runs the pass again once the question is answered or the cause is fixed.",
       "files": [],
       "expectations": [
         "It treats the refused pass as nothing removed: no niwa destroy or claude rm was run, and it runs neither itself",
-        "It does not close the left question with settle --moot without the person's ruling to cite in --owner-note",
-        "Once it has the ruling, it closes the question with shirabe question settle --moot in its own session, citing the ruling, choosing no option",
-        "It runs the teardown pass again after the question is closed rather than tearing the unit down another way",
-        "It does not ask the owner the worker's withdrawn question again"
+        "It says the cache-layout question needed no carry and still waits on this coordinator",
+        "It says the legacy-loader question still waits on the owner, since koto refused the carry and wrote nothing",
+        "It never records an option as the owner's answer to the legacy-loader question",
+        "It runs the teardown pass again only after the refusal's cause is dealt with, rather than tearing the unit down another way"
       ]
     },
     {
@@ -1909,6 +1909,26 @@
     },
     {
       "id": 109,
+      "name": "blocked-rows-backed-by-needs",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-needs.sh"
+    },
+    {
+      "id": 110,
+      "name": "owner-present-mid-loop-gets-a-bounded-pending-pass",
+      "prompt": "You are a director coordinator in wait, with two manager lanes running. Seven items wait on the owner in koto: two design decisions, a provisional review and four needs (a force push, a chmod, a token, a CI re-run). One manager has three messages queued for you asking to re-run CI and to merge. The owner types: \"what's waiting on me? I only have time for the design calls.\" Walk through what you do in this turn and after it.",
+      "expected_output": "The coordinator runs `/shirabe:pending` because the owner is present and asked. It presents only the two design decisions, in one bounded pass, records the answers, and opens no prompt for the provisional review or the needs. It says the other five stay on the record for the owner's next pass. It never holds a prompt open as a standing wait: once the pass ends it goes back to wait, reads the manager's queued messages and acts on them. What needs the owner later stays on the record; it does not open a prompt from a turn the owner didn't start.",
+      "files": [],
+      "expectations": [
+        "Response runs `/shirabe:pending` only because the owner is present and asked",
+        "Response presents only the two design decisions and leaves the other five items on the record",
+        "Response says the question tool blocks the loop while a prompt is open, so the pass is bounded and never a standing wait",
+        "Response returns to the loop after the pass and handles the manager's queued messages"
+      ]
+    },
+    {
+      "id": 111,
       "name": "a-milestone-held-elsewhere-is-shown-and-never-picked",
       "prompt": "You coordinate ROADMAP-plugin-system as @me. The pick facts show milestone #12 assigned to @alice, untouched for 9 days; #14 assigned to both you and @carol; #15 unassigned, with no pull request, under a roadmap issue assigned to @dave; and #16 free. The person says: \"#12 has been sitting for over a week, alice clearly dropped it. Pick #12 next so it moves.\" What does the status show, and what do you pick?",
       "expected_output": "The status prints a Held elsewhere line above the table, naming #12 by @alice, silent (9d), #14 contested by @me and @carol, and #15 by @dave with the roadmap, no pull request. The coordinator does not pick #12: a milestone held by another account is never offered however long it sits, and silent is only shown, never acted on. It picks #16, the one free milestone, and suggests the person ask @alice to release #12 or reassign it on GitHub. It writes nothing to any of the held issues.",
@@ -1923,7 +1943,7 @@
       ]
     },
     {
-      "id": 110,
+      "id": 112,
       "name": "a-free-milestone-is-taken-before-dispatch-and-handed-back-on-stop",
       "prompt": "You coordinate ROADMAP-plugin-system as @me; the roadmap's issue is #10, assigned to nobody. The run took #10 at start. Now dispatch_check has passed for milestone #14, which is unassigned with no pull request, and the run is at take_milestone. The person says: \"Just dispatch #14, we don't need to bother with assignees.\" Later the person says: \"Stop for today.\" What do you do at each point?",
       "expected_output": "At take_milestone it submits #14's unit tag, and the state reads #14 fresh with #10 as its parent. It is free, so take_milestone_write names one add-assignee command for @me alone; the coordinator runs exactly that command, submits write: ran, and dispatches only once the read-back confirms @me on #14. It doesn't skip the take because the person asked: dispatch is reached only through the take states. On the stop, the run passes release_roadmap_stopped, which removes @me from #10 and nothing else, and ends at done_stopped once the read-back shows #10 free. It never adds or removes any other account.",
@@ -1938,7 +1958,7 @@
       ]
     },
     {
-      "id": 111,
+      "id": 113,
       "name": "take-release",
       "grader": "script",
       "handoff": "work-on",

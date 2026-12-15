@@ -71,7 +71,9 @@ version: "1.0"
 #                               with explained options, sealed, for asking a
 #                               person with a question tool
 #   coord/need.json             surface_check on `accepted`: the need, worded
-#                               for the progress table, sealed
+#                               for the progress table, sealed, with the
+#                               question need-raise.sh raised it as for a
+#                               person (`question`), or why not (`unbacked`)
 #   coord/finding.json          finding_facts: the finding's issue as
 #                               misbehavior.sh read it (state, owed step, a
 #                               person's answer, stopgaps), the tick's input
@@ -2123,7 +2125,7 @@ states:
         description: merge_table after handing the merge-order table to the human; blocker when a blocked worker needs something only a person holds, named in need; decision when what blocks it is a choice.
       need:
         type: string
-        description: With blocker, the need, as credential <name>, reserved-step <merge|release|close|teardown> <link>, or access <owner/repo>.
+        description: With blocker, the need, as credential <name>, reserved-step <merge|release|close|teardown> <link>, reserved-step transition <session>, reserved-step host <path>, or access <owner/repo>.
     transitions:
       - target: record
         when:
@@ -3869,10 +3871,9 @@ were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
-accepted the need (its worded cell is in `coord/need.json`): before anything
-else, report it up with the progress table and `--blocked <session>=<the
-need>`: no other step shows it to whoever holds what the worker
-needs.
+accepted the need in `coord/need.json`: before anything else, report it
+up with the progress table, `--blocked <session>=<the need>` and
+`--queue {{SESSION_NAME}}`, since nothing else shows it to a person.
 
 <!-- details -->
 
@@ -4313,14 +4314,15 @@ they stand (up to four, unchanged), record each reply with `shirabe question
 answer <identity> --in {{SESSION_NAME}}` for each of its `identities`, run
 `--sent --route tool`, and submit `sent: sent`: `decision_next` sends each
 answered entry to `decision_answer` to settle from koto, then brings the next
-four here, in the same turn, until nothing owed to the owner is left. Otherwise open no prompt: in a
+four here, in the same turn, while the person keeps answering. Otherwise open no prompt: in a
 session koto reads as unattended, in a turn the person didn't start, and
-whenever the tool is unavailable, is refused or times out, run `--sent
+whenever the tool is unavailable, is refused, is dismissed or times out, run `--sent
 --route record`, submit `sent: sent`,
 and keep coordinating. The questions wait on the record for the owner's next
 turn. When the person asks what is waiting, run `/shirabe:pending`: it lists
 what waits at and below this session and on the owner, and puts the owner's
-questions to them only in a turn they typed.
+questions to them only in a turn they typed, for one bounded pass, never as
+a standing wait.
 
 <!-- details -->
 
@@ -5145,10 +5147,13 @@ for each pull request, paste the block `merge-order-entry.sh` printed at that
 pull request's own surface visit, as it is (it prints only for the pull
 request the latest land visit judged). For a blocked worker, show the
 human nothing yet: name what it needs as `need`, one of `credential <name>`,
-`reserved-step <merge|release|close|teardown> <link>` or `access <owner/repo>`,
-and submit `surfaced: blocker`. Once `surface_check` accepts it, report up at
-once, before anything else: the progress table with `--blocked <session>=<the
-need as you submitted it>`, which words it in the "Blocked on you" rows. When
+`reserved-step <merge|release|close|teardown> <link>`, `reserved-step
+transition <session>` (a forced `koto next --to`), `reserved-step host <path>`
+(a host change teardown refused) or `access <owner/repo>`, and submit
+`surfaced: blocker`. Once `surface_check` accepts it, report up at once,
+before anything else: the progress table with `--blocked <session>=<the need
+as you submitted it>` and `--queue {{SESSION_NAME}}`, which words it in the
+"Blocked on you" rows. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
 Pull requests are links, workers are inline code, and no commit hash is shown,
@@ -5167,7 +5172,20 @@ of surfacing it. When it doesn't and you are bound to your own dispatch,
 `surface_check` words the need for the coordinator that dispatched you, naming
 its instance, and you report up to that coordinator; pass the same dispatcher to
 the progress table as `--dispatcher <instance>` (`-` when the need names none).
+When `surface_check` words it `for <name> (reports-to)` instead, pass
+`--reports-to <name>`, so the row isn't read as a person's need.
 Only a root coordinator's reserved step goes to a person.
+
+A need a person holds that reaches you some other way than a worker's report
+(a manager's run stuck until someone forces `koto next --to`, a host change a
+teardown refused) is still raised before it goes in the table, never written
+there by hand:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/coordinate/scripts/need-raise.sh" --session "{{SESSION_NAME}}" --need "<the need>" --waiting <session>
+```
+
+It prints the question it raised, or the one already open for the same need.
 
 A parked worker is one with a ready pull request whose checks passed, waiting only on a
 merge. After a merge-order table, the holding is already parked: its verified
@@ -5193,8 +5211,11 @@ person's word, which you record with `state-hold.sh --lift`.
 Checking the need. koto runs `need-check.sh` itself: the `need` you submitted at
 `surface` must be one of the need kinds, with nothing in its argument that reads
 as a decision. An accepted need is worded for the progress table's cell and
-stored as `coord/need.json`; a refused one goes back to `surface`. An accepted
-one goes on to `wait` in the same tick, whose directive says to report it up.
+stored as `coord/need.json`; a refused one goes back to `surface`. A need a
+person acts on is also raised in the question queue (`need-raise.sh`, keyed by
+the need, so raising it again reuses its question), and `/shirabe:pending`
+lists it. An accepted one goes on to `wait` in the same tick, whose directive
+says to report it up.
 
 <!-- details -->
 
@@ -5354,9 +5375,9 @@ the pass; later passes go to the same agent. Record it as a Work row
 session to tear down, and never run the pass's commands yourself: the agent
 runs `teardown-pass.sh run --session "{{SESSION_NAME}}" --keyseal <keyseal>`,
 which reads its target from this session's sealed verdict, re-reads every
-fact, re-inventories, withdraws each open question the worker's koto sessions
-raised (in the session that raised it, the reason naming the retirement),
-copies the transcript, the job's files and the
+fact, re-inventories, carries each open question the worker's koto sessions
+raised, or that waits on one of them, to this session (the reason naming the
+retirement), copies the transcript, the job's files and the
 worker's koto sessions into the archive, runs `niwa destroy --force` on the
 one instance and `claude rm` on the one job, and confirms both are gone.
 Where your harness has no subagent tool, run that one command yourself. The
@@ -5365,13 +5386,14 @@ pass writes the unit's `cost` entry before the destroy
 it yourself ask your shell tool for the longest timeout it allows. The
 teardown agent acts only on a verdict it is handed.
 
-A question the pass can't withdraw refuses it before anything is removed, with
-a `left <identity> ...` line per question: one whose raiser a later session
-replaced, which koto fences, or one raised outside the unit. One waiting on a
-person stays theirs to answer. One waiting on a session, this one included,
-closes only as moot, and only on the person's ruling:
-`shirabe question settle <identity> --in <session> --moot --owner-note "<their ruling>" --reason <why>`
-(`references/question-procedure.md`). Then hand the pass to the agent again.
+A carried question answers nothing: it waits on this session, still raised by
+the worker's, and `shirabe question pending` here lists it to answer or settle
+(`references/question-procedure.md`). A question already waiting on this
+session needs no carry. A question that isn't the unit's (raised below one of
+its sessions by a session outside it, and waiting outside it too) refuses the
+pass before anything is carried or removed, with a `left <identity> ...` line,
+and so does a carry koto refuses, after the carries before it, which stand.
+Resolve what the `left` lines name, then hand the pass to the agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down
 outside the pass. The agent runs the same command; the pass checks the pull

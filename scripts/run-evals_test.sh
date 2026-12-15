@@ -867,10 +867,6 @@ fi
 # refusal the harness gives every graded case: no claude, no secret, the skill
 # input passed through the environment and held to a skill name.
 WF="$REPO_ROOT/.github/workflows/run-evals.yml"
-# The composite action the build-and-test job, which runs this suite, installs
-# tsuku through: the dispatch workflow has to pin setup-tsuku at the same
-# commit.
-CHECK_WF="$REPO_ROOT/.github/actions/setup-suites/action.yml"
 
 indent_awk='function indent(s) { match(s, /^ */); return RLENGTH }'
 
@@ -952,21 +948,23 @@ else
   fail "dispatch workflow: a run: block expands a template: $bodies"
 fi
 
-pin=$(grep -o 'tsukumogami/tsuku/.github/actions/setup-tsuku@[0-9a-f]*' "$CHECK_WF" | head -1)
 line_of() { # line_of <fixed text> -- its line in WF, when it appears exactly once
   local n
   n=$(grep -cF -- "$1" "$WF")
   [ "$n" = 1 ] && grep -nF -- "$1" "$WF" | cut -d: -f1
 }
-pin_at=$(line_of "uses: $pin")
-install_at=$(line_of "run: tsuku install -y")
+# tsuku and koto come from the setup-suites action, which retries each
+# download; the workflow uses setup-tsuku nowhere itself.
+setup_at=$(line_of "uses: ./.github/actions/setup-suites")
+koto_on=$(sed -n "$((${setup_at:-0} + 1)),$((${setup_at:-0} + 2))p" "$WF" | sed 's/^ *//' | tr '\n' '|')
 floor_at=$(line_of "bash scripts/assert-koto-floor.sh")
 evals_at=$(line_of "- name: Run evals")
-if [ -n "$pin" ] && [ -n "$pin_at" ] && [ -n "$install_at" ] && [ -n "$floor_at" ] && [ -n "$evals_at" ] \
-  && [ "$pin_at" -lt "$install_at" ] && [ "$install_at" -lt "$floor_at" ] && [ "$floor_at" -lt "$evals_at" ]; then
-  pass "dispatch workflow: setup-tsuku pinned as the setup-suites action pins it, tsuku install -y and the floor check run before Run evals"
+if [ -n "$setup_at" ] && [ "$koto_on" = "with:|koto: 'true'|" ] && ! grep -qF 'setup-tsuku' "$WF" \
+  && [ -n "$floor_at" ] && [ -n "$evals_at" ] \
+  && [ "$setup_at" -lt "$floor_at" ] && [ "$floor_at" -lt "$evals_at" ]; then
+  pass "dispatch workflow: setup-suites installs tsuku and koto, and the floor check runs, before Run evals"
 else
-  fail "dispatch workflow: install order pin=[$pin] at [$pin_at] install [$install_at] floor [$floor_at] evals [$evals_at]"
+  fail "dispatch workflow: install order setup-suites [$setup_at] with [$koto_on] floor [$floor_at] evals [$evals_at]"
 fi
 
 BLOCK="$T/dispatch-block.sh"
