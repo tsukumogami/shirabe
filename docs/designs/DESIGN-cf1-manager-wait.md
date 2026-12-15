@@ -66,7 +66,7 @@ as requirements:
   after green when it is awake; asleep, it doesn't merge at all.
 - **A question raised to the manager rings nothing.** koto's `ring_asker`
   in `src/cli/decisions.rs` rings only the raiser, on an answer. A question
-  addressed to the manager reaches `wait_target.sh select` as `unentered`
+  addressed to the manager reaches `wait-target.sh select` as `unentered`
   only when something else gives the manager a turn.
 - **The watch is easy to lose.** It is one sentence in a long directive,
   armed only for leg-bound workers, and nothing shows the manager on the
@@ -306,7 +306,9 @@ Every tick the watcher brought carries a new optional `wake` field on the
 `wait` evidence (`ring`, `checks`, `bound`), and a worker's message ticks
 carry `message`. koto logs evidence, so the run's log becomes the wake
 record, and `coord-log.sh wake-record --session <run>` prints one line per
-wake with its time, cause, unit and whether the tick acted. A tick acted on
+wake with its time, cause, unit and whether the tick acted. Its cause is
+the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false. The unit is the evidence's unit, or for a `ring` the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
+watcher can't tell a leg result's ring from a question's. A tick acted on
 nothing when its path from `wait` back to `wait` passed only through a read
 state's no-op verdict: `leg_pick` offering none, `checks_facts` finding the
 finish `stale`, `closed` or `unreadable`, `quiet_check` reading
@@ -407,8 +409,8 @@ calls at most, so it finishes inside koto's 30-second limit.
 **`skills/coordinate/scripts/coord-log.sh`** (changed). `wakes` counts the
 `checks` event for its unit. New subcommand `wake-record --session S
 [--after-time T]` prints, one JSON line per wake, `{time, cause, unit,
-acted}`, where cause is the `wake` field when present and the event
-otherwise.
+acted}`, with cause and unit resolved as the Decision Outcome
+describes.
 
 **`skills/coordinate/scripts/coord-verdict.sh`** (changed). Learns the
 `checks_facts` verdicts.

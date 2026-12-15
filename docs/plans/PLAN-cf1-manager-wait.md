@@ -213,8 +213,12 @@ command prints every wake with its time, cause, unit and whether it acted.
 - [ ] `wait` gains only the optional `wake` field (`ring`, `checks`, `bound`,
   `message`).
 - [ ] `coord-log.sh wake-record --session S [--after-time T]` prints one JSON
-  line per wake, `{time, cause, unit, acted}`; cause is the `wake` field
-  when present and the event otherwise.
+  line per wake, `{time, cause, unit, acted}`; cause is one of `report`,
+  `checks`, `question`, `bound` and `message`, with a `ring` resolved to
+  `report` or `question` from what its tick took in and its unit taken from
+  the following `leg_pick`, as the DESIGN's Decision Outcome says; tests
+  cover a ring for a leg result, a ring for a question and a ring that
+  found neither.
 - [ ] `acted` is false exactly when the path from `wait` back to `wait` went
   only through `leg_pick` offering none, `checks_facts` reading `stale`,
   `closed` or `unreadable`, or `quiet_check` reading `quiet-none`; tests
@@ -303,8 +307,8 @@ Setup
 The three events
 
 - [ ] Question: the worker raises its question; with no typed turn, the
-  manager's koto log shows a `wait` tick with `wake: ring` and the question
-  entered within ten minutes of koto recording it.
+  manager's `wake-record` shows a `question` wake with the worker's unit,
+  and the question entered, within ten minutes of koto recording it.
 - [ ] Report: the worker reports; with no typed turn, the manager ticks
   within ten minutes of koto's leg record.
 - [ ] Checks: the worker's report arrives before its checks finish; with no
