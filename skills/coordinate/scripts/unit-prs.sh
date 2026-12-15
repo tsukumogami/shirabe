@@ -56,12 +56,21 @@ up_branch_ok() {
     return 0
 }
 
-# The shape every pull request record must have, and the record it becomes.
+# The shape every pull request record must have, and the record it becomes. A
+# MERGED record must also carry its merge fields: its head, its merge commit,
+# its merge time and a mergedBy key (null for a merger GitHub no longer
+# names). A record without one is dropped here, which the callers count as a
+# read that can't be trusted.
 UP_REC_JQ='def up_rec($r):
     select(type == "object" and (.number | type) == "number" and .number >= 1
         and (.state | IN("OPEN", "MERGED", "CLOSED")) and (.isDraft | type) == "boolean"
         and (.isCrossRepository | type) == "boolean"
-        and (.baseRefName | type) == "string" and (.headRefName | type) == "string")
+        and (.baseRefName | type) == "string" and (.headRefName | type) == "string"
+        and (.state != "MERGED"
+            or ((.headRefOid | type) == "string" and (.mergeCommit | type) == "object"
+                and (.mergeCommit.oid | type) == "string" and has("mergedBy")
+                and (.mergedAt | type) == "string"
+                and (.mergedAt | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")))))
     | {repo: $r, number: .number, state: .state, draft: .isDraft, cross: .isCrossRepository,
        base: .baseRefName, head_branch: .headRefName, head_oid: (.headRefOid // "" | tostring),
        merge_commit: ((.mergeCommit // {}) | .oid? // "" | tostring),
@@ -142,7 +151,8 @@ up_mark_default() {
         UP_WHY="$repo could not be read ($(cat "$d/repo.fail" 2>/dev/null))"
         rm -rf "$d"; return 1
     fi
-    def=$(jq -r '.default_branch // ""' "$d/repo")
+    def=$(jq -r 'if type == "object" then .default_branch // "" | tostring else "" end' "$d/repo") \
+        || { UP_WHY="$repo's record is not JSON"; rm -rf "$d"; return 1; }
     bl_branch_ok "$def" || { UP_WHY="$repo's default branch [${def:0:80}] is not a branch name"; rm -rf "$d"; return 1; }
     cp "$f" "$d/prs"
     while IFS='	' read -r num mc head; do
@@ -154,7 +164,8 @@ up_mark_default() {
             UP_WHY="the comparison of $repo's $def with #$num's merge commit could not be read ($(cat "$d/cmp.fail" 2>/dev/null))"
             rm -rf "$d"; return 1
         fi
-        st=$(jq -r '.status // ""' "$d/cmp")
+        st=$(jq -r 'if type == "object" then .status // "" | tostring else "" end' "$d/cmp") \
+            || { UP_WHY="the comparison of $repo's $def with #$num's merge commit is not JSON"; rm -rf "$d"; return 1; }
         case "$st" in
             behind|identical)
                 jq -c --argjson n "$num" 'map(if .number == $n then .on_default = true else . end)' "$d/prs" > "$d/p2" && mv "$d/p2" "$d/prs" \
@@ -232,7 +243,7 @@ up_branch_ahead() {
         UP_WHY="the comparison of $repo's $def with $br could not be read ($(cat "$d/cmp.fail" 2>/dev/null))"
         rm -rf "$d"; return 1
     fi
-    n=$(jq -r '.ahead_by // "" | tostring' "$d/cmp")
+    n=$(jq -r 'if type == "object" and (.ahead_by | type) == "number" and .ahead_by == (.ahead_by | floor) then .ahead_by | tostring else "" end' "$d/cmp")
     [[ $n =~ ^[0-9]+$ ]] || { UP_WHY="the comparison of $repo's $def with $br gives no commit count"; rm -rf "$d"; return 1; }
     rm -rf "$d"
     echo "$n"

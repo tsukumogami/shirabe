@@ -612,19 +612,24 @@ entry, refusing (exit 65) while a pull request of the unit is open or once
 one has merged onto the default branch. A cited decision beside `landed` is
 checked the same way and quoted in its entry.
 
-Four readings refuse, back to `wait` with `teardown_topic` cleared and
+Five readings refuse, back to `wait` with `teardown_topic` cleared and
 nothing written, the reason stored in `coord/off_path_facts.json`'s `why`:
-`open-pr`, a pull request tied to the unit still open or a draft, named in
-the reason; `unreadable`, a read that can't be trusted (a Pull request
-cell that isn't the unit's own, a list that may be cut short, a failed
-read); `bad-decision`, a cited decision that doesn't hold (malformed, not
-found, reversed, refused, not a settled judgment, with no decider, about
-another unit, recorded before the dispatch, or decided by this run); and
-`unmerged-work`, a unit with nothing merged onto its default branch whose
-instance is still present and whose branch holds commits no merged pull
-request carries, which teardown wouldn't remove. `--retire` of a row whose
-teardown was outside the run refuses (exit 65) while a pull request of its
-unit is open.
+`unknown-topic`, a `unit` no Holdings row's Worker names; `open-pr`, a pull
+request tied to the unit still open or a draft, named in the reason;
+`unreadable`, a read that can't be trusted (a Pull request cell that isn't
+the unit's own, a branch name git wouldn't take, a list that may be cut
+short, a response that isn't JSON or lacks a field asked for, a read that
+failed or ran past its deadline); `bad-decision`, a cited decision that
+doesn't hold (malformed, not found or unreadable, reversed, refused, not a
+settled judgment, with no decider, about another unit, recorded before the
+dispatch, or decided by this run); and `unmerged-work`, a unit with nothing
+merged onto its default branch whose instance is still present and whose
+branch holds commits no merged pull request carries, which teardown wouldn't
+remove. None of them closes the unit: a read the exit can't trust is never
+taken for an `ended` one. Every GitHub read names the unit's repository
+itself, so it never resolves against the checkout's remote. `--retire` of a
+row whose teardown was outside the run refuses (exit 65) while a pull
+request of its unit is open.
 
 ## Counting Wakes
 

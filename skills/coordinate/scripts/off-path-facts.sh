@@ -23,9 +23,13 @@
 #
 # Outcomes, in order:
 #
+#   unknown-topic  no Holdings row's Worker is the event's unit
+#                  (`unknown-topic <unit>`);
 #   unreadable     the pull requests can't be trusted (a cell that isn't the
-#                  unit's own pull request, a read that failed, a list that
-#                  may be cut short, a record outside the shape asked for);
+#                  unit's own pull request, a branch git's ref-name rules
+#                  refuse, a read that failed or ran past its deadline, a
+#                  list that may be cut short, a response that isn't JSON, a
+#                  record outside the shape asked for);
 #   open-pr        one of them is open or a draft, named in the token
 #                  (`open-pr <unit> <repo>/pull/<n>[+...]`, in the characters
 #                  a koto capture takes) and in the stored reason
@@ -46,7 +50,8 @@
 #                  pull request closed unmerged or merged into another base,
 #                  or none at all.
 #
-# `unreadable`, `open-pr`, `bad-decision` and `unmerged-work` are refusals:
+# `unknown-topic`, `unreadable`, `open-pr`, `bad-decision` and
+# `unmerged-work` are refusals:
 # they send the run back to `wait` with nothing written to the record, the
 # reason stored as data in context key coord/off_path_facts.json ({verdict,
 # unit, visit, why}).
@@ -108,17 +113,6 @@ REASON=$(printf '%s' "$EV" | jq -r 'def cut: if utf8bytelength > 200 then .[0:le
 # The cited decision, when there is one: `<session> <12-digit id>`.
 CITE=$(printf '%s' "$EV" | jq -r '.fields.decision // "" | tostring')
 
-ROW=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$UNIT" --read)
-case $? in
-    0) ;;
-    1) die2 "no holding's Worker is $UNIT" ;;
-    *) die2 "the holding read failed" ;;
-esac
-PR_CELL=$(printf '%s' "$ROW" | jq -r '.pull_request // ""')
-PRIOR_HEAD=$(printf '%s' "$ROW" | jq -r '.verified_head // ""')
-UREPO=$(printf '%s' "$ROW" | jq -r '.repo // "" | tostring')
-UBRANCH=$(printf '%s' "$ROW" | jq -r '.branch // "" | tostring')
-
 # refuse <word> <why> [<more>]: a refusal back to wait. The reason is stored
 # as data in coord/off_path_facts.json (no key seal: no write takes it), and
 # the token `<word> <unit> [<more>]` is printed sealed to this visit.
@@ -131,6 +125,19 @@ refuse() {
     bl_seal "$SESSION" off_path_facts "$1 $UNIT${3:+ $3}" 0 || exit 2
     exit 0
 }
+
+# A unit no holding names is no unit the exit can close: refused, so the
+# run goes back to wait rather than holding here.
+ROW=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$UNIT" --read)
+case $? in
+    0) ;;
+    1) refuse unknown-topic "no holding's Worker is $UNIT; name the unit as its Holdings row's Worker" ;;
+    *) die2 "the holding read failed" ;;
+esac
+PR_CELL=$(printf '%s' "$ROW" | jq -r '.pull_request // ""')
+PRIOR_HEAD=$(printf '%s' "$ROW" | jq -r '.verified_head // ""')
+UREPO=$(printf '%s' "$ROW" | jq -r '.repo // "" | tostring')
+UBRANCH=$(printf '%s' "$ROW" | jq -r '.branch // "" | tostring')
 
 # GitHub's facts: a read that can't be trusted is refused, never a hold that
 # might later read as a close.

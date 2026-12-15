@@ -15,7 +15,12 @@
 # handled for an ended unit citing a settled judgment, a cited decision kept
 # beside landed, and bad-decision for each way a citation fails; and a Pull request
 # cell whose head isn't the unit's branch, or that names another repository,
-# read as unreadable, sealed, with the reason stored.
+# read as unreadable, sealed, with the reason stored, as are a branch list of
+# 100, one that isn't JSON, a merged entry missing its merge time, a list read
+# past its deadline and a Branch cell git wouldn't take; a decision read that
+# prints nothing, non-JSON or a non-object as bad-decision not-found; a unit
+# no holding names as unknown-topic; and, with GH_HOST and GH_REPO unset,
+# every gh call naming the unit's repository.
 #
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/off-path-facts_test.sh
@@ -214,14 +219,59 @@ bad_dec "a decision recorded before the run started" before-dispatch "dir-1 0000
 bad_dec "a decision by the manager's own run" self-decided "dir-1 000000000004" \
     '.decider = {kind: "session", session: "coordinate-demo-x", surface: "session"}'
 eq "  ... the stored reason says why" "true" "$(facts | jq -r '.why | contains("authorize its own closure")')"
+# The provenance read printing nothing, something that isn't JSON, or JSON
+# that isn't an object: not-found, never handled.
+for body in '' 'not json' '[1, 2]' '"in-effect"'; do
+    at_decided "dir-1 000000000004"
+    printf '%s' "$body" > "$T/prov"
+    run
+    eq "provenance printing [$body]: bad-decision not-found" "0 bad-decision feat-1 not-found" "$RC ${OUT% sealed:*}"
+done
 unset OFF_PATH_PROVENANCE
 
 echo "== unreadable =="
-at_facts "$(pr 12 MERGED | jq -c '.headRefName = "other"')" "[]"
+at_facts "$(merged 12 $MC12 | jq -c '.headRefName = "other"')" "[]"
 unreadable "a cell naming a pull request whose head isn't the unit's branch" "is not the unit's branch"
 at_facts "" "[]" '[#12](https://github.com/other/widgets/pull/12)'
 unreadable "a cell naming a pull request in another repository" "outside the unit's repository"
 eq "  ... with nothing read on GitHub" "" "$(cat "$GH_BOARD_DIR/calls" 2>/dev/null)"
+at_facts "$(merged 12 $MC12)" "$(jq -nc '[range(1; 101) | {number: ., state: "CLOSED", isDraft: false,
+    isCrossRepository: false, baseRefName: "main", headRefName: "feat/x", headRefOid: "1111111111111111111111111111111111111111",
+    mergeCommit: null, mergedBy: null, mergedAt: null}]')"
+unreadable "a branch list of exactly 100" "may be cut short"
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"
+echo 'not json' > "$GH_BOARD_DIR/prlist.out"
+unreadable "a branch list that isn't JSON" "are not a list"
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12 | jq -c 'del(.mergedAt)')]"; reach $MC12 behind
+unreadable "a merged list entry missing its merge time" "not the shape asked for"
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; echo 3 > "$GH_BOARD_DIR/prlist.sleep"
+OUT=$(cd "$WS" && BOARD_DEADLINE_SECS=1 bash "$OPF" --session "$S" 2>"$T/err"); RC=$?
+eq "the branch list past the deadline: unreadable" "0 unreadable feat-1" "$RC ${OUT% sealed:*}"
+eq "  ... naming the read" "true" "$(facts | jq -r '.why | contains("could not be listed (deadline)")')"
+at_facts "" "[]"
+jq -c '.[0].branch = "feat..x"' "$BT_STATE/holdings" > "$T/h" && cp "$T/h" "$BT_STATE/holdings"
+unreadable "a Branch cell git wouldn't take" "is not a branch name"
+eq "  ... with nothing read on GitHub" "" "$(cat "$GH_BOARD_DIR/calls" 2>/dev/null)"
+
+echo "== unknown-topic: a unit no holding names =="
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; reach $MC12 behind
+jq -c '.[0].worker = "feat-9"' "$BT_STATE/holdings" > "$T/h" && cp "$T/h" "$BT_STATE/holdings"
+run
+eq "an event for feat-1 with no feat-1 row: unknown-topic, exit 0" "0 unknown-topic feat-1" "$RC ${OUT% sealed:*}"
+sealed && ok "  ... sealed to off_path_facts" || bad "  ... sealed to off_path_facts" "$OUT"
+case "$OUT" in *keyseal*) bad "  ... no key seal" "$OUT" ;; *) ok "  ... no key seal" ;; esac
+eq "  ... the stored reason names the unit" "unknown-topic true" "$(facts | jq -r '"\(.verdict) \(.why | contains("feat-1"))"')"
+eq "  ... with nothing read on GitHub" "" "$(cat "$GH_BOARD_DIR/calls" 2>/dev/null)"
+
+echo "== GH_HOST and GH_REPO unset: every gh call names its repository =="
+HB2=4444444444444444444444444444444444444444
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; live; branch_at $HB2 0
+OUT=$(cd "$WS" && env -u GH_HOST -u GH_REPO bash "$OPF" --session "$S" 2>"$T/err"); RC=$?
+eq "a live worker's closed unit, read with GH_HOST and GH_REPO unset: ended" "0 ended" "$RC ${OUT%% feat-1*}"
+NOREPO=$(grep -v -e ' --repo acme/widgets\( \|$\)' -e ' repos/acme/widgets\(/\|$\)' "$GH_BOARD_DIR/calls" | grep . )
+eq "  ... every call (view, list, ref, repository, comparison) names acme/widgets" "" "$NOREPO"
+eq "  ... five calls" 5 "$(grep -c . "$GH_BOARD_DIR/calls")"
+rm -f "$T/niwa-list"
 
 echo
 echo "off-path-facts: $PASS passed, $FAIL failed"

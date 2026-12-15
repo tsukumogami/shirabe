@@ -27,7 +27,9 @@
 #     request is open;
 #   - a decision about another unit or one koto can't find reads
 #     bad-decision, and a live worker whose branch is ahead with no merge
-#     carrying it reads unmerged-work, each back at wait with nothing written.
+#     carrying it reads unmerged-work, each back at wait with nothing written;
+#   - a unit no holding names reads unknown-topic, and a branch list of 100
+#     reads unreadable, each back at wait with nothing written.
 #
 # Needs koto, jq and git; SKIPs (exit 0) without koto, which
 # run-tests.sh --engine turns into a failure.
@@ -322,6 +324,27 @@ if snap_load opwait; then
     refused_back "a closed pull request, the instance present and its branch two ahead" unmerged-work "holds 2 commits"
     rm -f "$T/niwa-list"
     unset OP_NOMERGE
+fi
+
+echo "== a unit no holding names is unknown-topic, back at wait =="
+if snap_load opwait; then
+    sum=$(record_sum)
+    eq "off-path for feat-9, which no Holdings row names: back at wait" wait \
+        "$(at --with-data "$(jq -nc --arg r "$REASON" '{event: "off-path", unit: "feat-9", report: $r}')")"
+    from_to off_path_facts wait && ok "  ... the route was off_path_facts -> wait" || bad "  ... the route was off_path_facts -> wait"
+    eq "  ... the token is unknown-topic feat-9" "unknown-topic feat-9" \
+        "$(cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name OFF_PATH_FACTS | sed 's/ sealed:.*//')"
+    eq "  ... the stored reason names it" "unknown-topic true" \
+        "$(ctx coord/off_path_facts.json | jq -r '"\(.verdict) \(.why | contains("feat-9"))"')"
+    eq "  ... teardown_topic is empty" "" "$(ctx teardown_topic)"
+    eq "  ... the record and its entries are byte-identical" "$sum" "$(record_sum)"
+    eq "  ... no directed transition" 0 "$(directed)"
+fi
+
+echo "== a branch list that may be cut short is unreadable, back at wait =="
+if snap_load opwait; then
+    jq -c '[range(1; 101) as $n | . + {number: $n}]' "$GH_BOARD_DIR/prview-12.out" > "$GH_BOARD_DIR/prlist.out"
+    refused_back "a branch list of exactly 100" unreadable "may be cut short"
 fi
 
 echo "== --off-path refuses what no longer holds =="

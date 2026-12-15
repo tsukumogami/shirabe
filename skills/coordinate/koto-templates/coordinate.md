@@ -1958,10 +1958,11 @@ states:
   # off-path-facts.sh reads the unit wait's off-path event names, its
   # holding's pull requests on GitHub, its instance in niwa's listing and any
   # decision the event cites, and key-seals the facts to this visit.
-  # `open-pr` (a pull request of the unit still open), `unreadable` (facts
-  # that can't be trusted), `bad-decision` (a cited decision that doesn't
-  # hold) and `unmerged-work` (a live worker's branch holding work no merge
-  # carries) go back to wait with nothing written. `landed` (a pull request
+  # `unknown-topic` (no holding names the unit), `open-pr` (a pull request
+  # of the unit still open), `unreadable` (facts that can't be trusted),
+  # `bad-decision` (a cited decision that doesn't hold) and `unmerged-work`
+  # (a live worker's branch holding work no merge carries) go back to wait
+  # with nothing written. `landed` (a pull request
   # merged onto its default branch), `ended` (none merged there) and
   # `handled` (none merged there, on a cited decision) go to record, whose
   # directive writes the outcome (state-holding.sh --off-path) before
@@ -1988,8 +1989,8 @@ states:
         when:
           gates.off_path_facts_verdict.exit_code: 243  # handled
       # A refusal: an open or draft pull request tied to the unit, facts
-      # that can't be trusted, a cited decision that doesn't hold, or a live
-      # worker's unmerged work. Back to the hub with nothing written, and
+      # that can't be trusted, a cited decision that doesn't hold, a live
+      # worker's unmerged work, or a unit no holding names. Back to the hub with nothing written, and
       # teardown_topic cleared so no teardown takes the unit.
       - target: wait
         when:
@@ -2009,6 +2010,11 @@ states:
       - target: wait
         when:
           gates.off_path_facts_verdict.exit_code: 245  # unmerged-work
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 46  # unknown-topic
         context_assignments:
           teardown_topic: ""
 
@@ -4787,13 +4793,16 @@ Three readings go to `record`, whose directive writes the outcome, when none
 of the unit's pull requests is still open: `landed`, a pull request merged
 onto its repository's default branch; `ended`, none merged there (each closed
 unmerged or merged into another base, or none at all); and `handled`, the
-same with a cited decision that holds. Four readings send the run back to
+same with a cited decision that holds. Five readings send the run back to
 `wait` with nothing written and `teardown_topic` cleared, the reason in
-`coord/off_path_facts.json` (`why`): `open-pr`, a pull request of the unit
+`coord/off_path_facts.json` (`why`): `unknown-topic`, a unit no Holdings
+row's Worker names; `open-pr`, a pull request of the unit
 still open or a draft, named in the token, which is merged or closed before
 the unit can close this way; `unreadable`, facts that can't be trusted (a
 Pull request cell that isn't the unit's own pull request in its own
-repository and branch, a read that failed, a list that may be cut short);
+repository and branch, a branch name git wouldn't take, a read that failed
+or ran past its deadline, a response outside the shape asked for, a list
+that may be cut short);
 `bad-decision`, a cited decision koto can't find, reversed or refused, not a
 settled judgment, with no decider, whose subject pointer isn't
 `unit:<the unit>`, recorded before the unit was dispatched, or decided by

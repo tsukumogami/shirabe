@@ -59,7 +59,7 @@ case "$WORD" in
     # dispatch_check
     ok) exit 40 ;; deferral-open) exit 41 ;; record-changed) exit 42 ;; at-cap) exit 43 ;; duplicate-topic) exit 44 ;;
     decision-owed) exit 45 ;;
-    # dispatch_check and merged_facts: the evidence's unit is no topic they can act on
+    # dispatch_check, merged_facts and off_path_facts: the evidence's unit is no topic they can act on
     unknown-topic) exit 46 ;; unresolved-topic) exit 47 ;;
     # dispatch_check and land: a pause in the record holds the dispatch or the merge
     paused) exit 48 ;;

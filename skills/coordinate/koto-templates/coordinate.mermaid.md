@@ -138,6 +138,7 @@ stateDiagram-v2
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 172
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 244
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 245
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 46
     pick --> dispatch_check : choice: dispatch
     pick --> dispatch_check : choice: scope
     pick --> dispatch_check : choice: scope_ahead

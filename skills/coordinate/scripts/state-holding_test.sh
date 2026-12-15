@@ -239,9 +239,10 @@ echo "== retired after a teardown outside the run (shirabe#1196) =="
 # unconfirmed, it stays.
 OUTSIDE_ENTRY="retired after a teardown that was not this run's own: its instance and job were removed outside the run's teardown pass, which archived only what survived and removed nothing."
 # dbpr <n> <state> [branch]: a same-repository pull request from the branch
-# (feat/x) into main.
+# (feat/x) into main. A merged one carries its merge commit, time and merger.
 dbpr() { db '.prs += [{repo: "acme/widgets", number: ($n | tonumber), state: $s, isDraft: false, isCrossRepository: false,
-    baseRefName: "main", headRefName: $b, headRefOid: "3333333333333333333333333333333333333333", title: "t", body: "", author: "alice"}]' \
+    baseRefName: "main", headRefName: $b, headRefOid: "3333333333333333333333333333333333333333", title: "t", body: "", author: "alice"}
+    + (if $s == "MERGED" then {mergeCommit: "4444444444444444444444444444444444444444", mergedAt: "2026-12-01T10:00:00Z", mergedBy: "alice"} else {} end)]' \
     --arg n "$1" --arg s "$2" --arg b "${3:-feat/x}"; }
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
     --argjson d "$(holding delta '{"return_path": "leg req_7:work-on", "entry_point": "/shirabe:work-on", "pull_request": "[#768](https://github.com/acme/widgets/pull/768)"}')" \

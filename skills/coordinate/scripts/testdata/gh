@@ -19,7 +19,8 @@
 #    "prs": [{"repo", "number", "title", "body", "state": "OPEN|MERGED|CLOSED",
 #             "isDraft", "isCrossRepository", "baseRefName", "headRefName",
 #             "headRefOid", "author", "editor", and optionally "mergedAt",
-#             "mergeCommit" (a sha, served as {oid}), and "createdAt", which
+#             "mergeCommit" (a sha, served as {oid}), "mergedBy" (a login,
+#             served as {login}, null when absent), and "createdAt", which
 #             also serves headRepositoryOwner {login: "headOwner"} (the base
 #             repository's owner when absent, null when null)}],
 #    "branches": {"acme/widgets": {"main": "<sha>"}},
@@ -189,7 +190,7 @@ pr_json() { # pr_json <repo> <n>|all: gh pr view's shape
     jq -c --arg r "$1" --arg n "$2" '[.prs[]? | select(.repo == $r and ($n == "all" or (.number | tostring) == $n))
         | {number, title, body, state, isDraft, isCrossRepository, baseRefName, headRefName, headRefOid,
            url: "https://github.com/\(.repo)/pull/\(.number)", author: {login: .author},
-           mergeStateStatus: (.mergeStateStatus // "UNKNOWN")}
+           mergeStateStatus: (.mergeStateStatus // "UNKNOWN"), mergedBy: (if .mergedBy then {login: .mergedBy} else null end)}
           + (if .mergedAt then {mergedAt} else {} end)
           + (if .mergeCommit then {mergeCommit: {oid: .mergeCommit}} else {} end)
           + (if .createdAt then {createdAt, headRepositoryOwner: (if has("headOwner") then
@@ -539,7 +540,10 @@ case "$W1 $W2" in
     j=$(jq -c --arg r "$REPO" --arg h "$HEAD" --arg s "$STATE" '[.prs[]? | select(.repo == $r and ($h == "" or .headRefName == $h)
             and ($s == "all" or .state == ($s | ascii_upcase)))
         | {number, title, body, state, isDraft, isCrossRepository, baseRefName, headRefName, headRefOid,
-           url: "https://github.com/\(.repo)/pull/\(.number)", author: {login: .author}}]' "$GH_DB")
+           url: "https://github.com/\(.repo)/pull/\(.number)", author: {login: .author},
+           mergedBy: (if .mergedBy then {login: .mergedBy} else null end)}
+          + (if .mergedAt then {mergedAt} else {} end)
+          + (if .mergeCommit then {mergeCommit: {oid: .mergeCommit}} else {} end)]' "$GH_DB")
     emit "$(project "$j")"
     ;;
 "run list")
