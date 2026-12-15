@@ -192,8 +192,8 @@ koto	decider answer	--gate,--criterion,--answer	always
 # `context history` for the transition writes of decide_origin the arrivals
 # are counted from and for when a dispatched-by link was recorded, which
 # decides whether a dispatcher's answer approves a deferral. These are `always`: entry's gate runs on every run, so
-# every run's preflight needs them, and each is in koto 0.48.0, the minimum
-# scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
+# every run's preflight needs them, and each is in koto 0.48.0, within the
+# minimum scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
 # the ones the directive has the agent run, `always` for the same reason; the
 # shirabe this plugin ships carries them, and the gate refuses an older one by
 # name (`question precedent --help`). A waiting run is continued by

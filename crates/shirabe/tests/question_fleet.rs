@@ -460,3 +460,112 @@ fn provisional_answered_unseen_held_and_incomplete_are_still_listed() {
     assert_eq!(identities(&p["incomplete"]), vec![gone], "{p}");
     assert_eq!(p["listing"], json!("complete"), "{p}");
 }
+
+#[test]
+fn a_listing_overlaps_its_history_and_origin_reads() {
+    // Twelve questions from twelve raisers: twelve history reads and twelve
+    // origin reads, each held for 400 ms. Serially they take 9.6 s; on the
+    // bounded pool the listing finishes well under that, and lists all twelve.
+    let s = Standin::new();
+    s.fleet_koto();
+    let mut items = Vec::new();
+    let mut ids = Vec::new();
+    for n in 1..=12 {
+        let raiser = format!("worker{n}");
+        let id = s.serve(&raiser, "000000000001", &stored_of(&good()), "");
+        items.push(item(&id, &raiser, "this-host", "person:owner"));
+        ids.push(id);
+    }
+    s.fleet(None, &items, &[]);
+    s.write("slow", "decisions history|0.4\nsession origin|0.4\n");
+    let start = std::time::Instant::now();
+    let p = pending(&s);
+    let wall = start.elapsed();
+    let log = s.rawlog();
+    let histories = log
+        .iter()
+        .filter(|l| l.starts_with("decisions history"))
+        .count();
+    let origins = log
+        .iter()
+        .filter(|l| l.starts_with("session origin"))
+        .count();
+    assert!(
+        histories >= 12 && origins >= 12,
+        "{histories} history and {origins} origin reads"
+    );
+    let sum = std::time::Duration::from_millis(400) * (histories + origins) as u32;
+    assert!(wall < sum, "wall {wall:?} not below the calls' sum {sum:?}");
+    let listed: Vec<String> = p["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["items"].as_array().cloned().unwrap_or_default())
+        .filter_map(|i| i.as_str().map(str::to_string))
+        .collect();
+    for id in &ids {
+        assert!(listed.contains(id), "{id} missing from {p}");
+    }
+    assert_eq!(p["listing"], json!("complete"), "{p}");
+    assert_eq!(p["unread"], json!([]), "{p}");
+}
+
+#[test]
+fn a_question_read_that_runs_out_of_time_on_the_pool_leaves_the_listing_partial() {
+    // Twelve questions on the pool; one's history read hangs. It is stopped
+    // inside the listing's budget and named in `unread_questions`, and the
+    // other eleven are listed: the listing is partial, not failed.
+    let s = Standin::new();
+    s.fleet_koto();
+    let mut items = Vec::new();
+    let mut ids = Vec::new();
+    for n in 1..=12 {
+        let raiser = format!("worker{n}");
+        let id = s.serve(&raiser, "000000000001", &stored_of(&good()), "");
+        items.push(item(&id, &raiser, "this-host", "person:owner"));
+        ids.push(id);
+    }
+    s.fleet(None, &items, &[]);
+    s.write("sleep", format!("decisions history {}\n", ids[6]));
+    let start = std::time::Instant::now();
+    let p = pending(&s);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(40),
+        "pending took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["questions"]), "{p}");
+    assert_eq!(p["questions_error"]["code"], json!("koto_timeout"), "{p}");
+    let unread = &p["unread_questions"];
+    assert_eq!(identities(unread), vec![ids[6].clone()], "{p}");
+    assert_eq!(unread[0]["session"], json!("worker7"), "{p}");
+    let listed = identities(&p["questions"]);
+    assert_eq!(listed.len(), 11, "{p}");
+    assert!(!listed.contains(&ids[6]), "{p}");
+}
+
+#[test]
+fn an_addressee_standing_read_that_does_not_finish_is_named_in_unread() {
+    // A question waiting on the session boss: whether boss can still answer
+    // is read with `koto status boss`, which hangs. The question is listed
+    // with a null standing and the listing names `standing` unread.
+    let s = Standin::new();
+    s.fleet_koto();
+    let a = s.serve("worker", "000000000001", &stored_of(&good()), "");
+    s.fleet(
+        None,
+        &[item(&a, "worker", "this-host", "session:boss")],
+        &[],
+    );
+    s.write("sleep", "status boss\n");
+    let p = pending(&s);
+    let q = listed(&p, "questions", &a).unwrap_or_else(|| panic!("not listed: {p}"));
+    assert_eq!(q["addressee_standing"], Value::Null, "{q}");
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["standing"]), "{p}");
+    assert_eq!(p["standing_error"]["code"], json!("standing_unread"), "{p}");
+    let msg = p["standing_error"]["message"].as_str().unwrap();
+    assert!(msg.contains("boss"), "{msg}");
+    assert!(msg.contains("koto status"), "{msg}");
+}
