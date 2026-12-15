@@ -24,9 +24,11 @@ class	engine	skills/coordinate/scripts/deferral-check.sh
 class	engine	skills/coordinate/scripts/finding-facts.sh
 class	engine	skills/coordinate/scripts/holding-recorded.sh
 class	engine	skills/coordinate/scripts/land-check.sh
+class	engine	skills/coordinate/scripts/leg-origin.sh
 class	engine	skills/coordinate/scripts/merge-confirm.sh
 class	engine	skills/coordinate/scripts/merged-facts.sh
 class	engine	skills/coordinate/scripts/need-check.sh
+class	engine	skills/coordinate/scripts/origin-hold.sh
 class	engine	skills/coordinate/scripts/pick-facts.sh
 class	engine	skills/coordinate/scripts/posture-read.sh
 class	engine	skills/coordinate/scripts/predecessor-handoff.sh

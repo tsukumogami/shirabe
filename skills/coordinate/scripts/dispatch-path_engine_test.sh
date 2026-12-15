@@ -975,6 +975,7 @@ for leg in "explore spike-report artifact docs/spikes/SPIKE-q.md" \
     (cd "$WR" && bash "$SS" close "$skill-q$n" done --outcome "$outcome" --reason "the run ended there" >"$T/ss-close.out" 2>&1)
     eq  "$skill: a close without its $field is refused" "refused=leg_result_fields" "$(head -1 "$T/ss-close.out")"
     start
+    kept "$REQS" "$skill" "w$n"
     tick --with-data '{"go":"wait"}'
     tick --with-data '{"event":"leg"}'
     eq  "$skill: the refused close leaves the leg open, and the wait holds" wait_leg "$(at)"
