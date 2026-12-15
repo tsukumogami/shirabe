@@ -15,7 +15,8 @@ goals: |
   harness would push it to the background. A read that never returns is
   named, the step holds in place, and one prompt carries the run on once the
   read can succeed.
-upstream: docs/briefs/BRIEF-cf4-steps-survive-load.md
+absorbed:
+  - docs/briefs/BRIEF-cf4-steps-survive-load.md
 ---
 
 # PRD: Coordinate steps survive a loaded host
@@ -23,6 +24,37 @@ upstream: docs/briefs/BRIEF-cf4-steps-survive-load.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-cf4-steps-survive-load](docs/briefs/BRIEF-cf4-steps-survive-load.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because the coordinate workflow's steps were built to fit
+under koto's fixed 30-second limit and the hosts managers run on are busy
+with the workers those managers dispatch. The brief framed the cost from real
+manager runs: holdings reads that averaged 24 seconds, dispatches that took
+minutes with their bookkeeping, 15 commands the sessions moved to the
+background by hand, and a read that never returns dying with the same
+generic text as a slow one. This document's Problem Statement states that in
+full.
+
+The outcome it asked for is that a step on a busy host is slower but whole,
+that nobody re-runs a step by hand, and that a read which never returns is
+named and held rather than killed, with one prompt carrying the run on once
+the dependency is back. That is this document's Goals. Its three journeys (a
+manager working a unit through on a loaded host, GitHub dropping out in the
+middle of a step, and a maintainer adding a read to a step) are the first,
+second and fourth User Stories here.
+
+Its scope put in: every step completing on a loaded host; how long a step may
+run, including a change to koto's engine; naming and holding a read that
+never returns; the budgets and pending passes that exist only to fit the
+cutoff; and reads a step doesn't need. It left out admission control on a
+loaded host, flaky tests under load, how a manager's wait ends, a general
+exit for units off the listed path, reworking the capacity count, stopped
+check and name join, and token cost. Those are this document's Requirements
+and Out of Scope. Its two open questions, background runs against a per-step
+limit and what "holds" means, are answered in Decisions and Trade-offs.
 
 ## Problem Statement
 
