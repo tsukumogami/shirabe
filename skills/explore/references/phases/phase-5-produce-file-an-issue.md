@@ -40,7 +40,8 @@ here: it takes a PLAN path and has no issue mode.
 The arm is done. Close the session; its keys stay readable:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome file-an-issue --reason "<one sentence: the issue filed, by number>"
 ```
 
 ## Artifact State

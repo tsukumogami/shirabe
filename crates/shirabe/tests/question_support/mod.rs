@@ -48,12 +48,14 @@ impl Standin {
         );
         c.env("PATH", path)
             .env("KOTO_STANDIN", &self.data)
+            .env("XDG_STATE_HOME", self.root.join("state"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("KOTO_ANCHOR")
+            .env_remove("SHIRABE_KOTO_READ_TIMEOUT")
             .arg("question")
             .args(args);
         c
@@ -65,6 +67,7 @@ impl Standin {
         std::fs::create_dir_all(&empty).unwrap();
         let mut c = Command::cargo_bin("shirabe").unwrap();
         c.env("PATH", &empty)
+            .env("XDG_STATE_HOME", self.root.join("state"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
@@ -113,6 +116,7 @@ impl Standin {
                     || l.starts_with("decisions content write")
                     || l.starts_with("decisions answer")
                     || l.starts_with("decisions readdress")
+                    || l.starts_with("decisions settle-on-intent")
                     || l.starts_with("session anchor")
                     || l.starts_with("session cleanup")
                     || l.starts_with("next")
@@ -218,7 +222,7 @@ pub fn stored_of(v: &Value) -> Vec<u8> {
     undecided_attempt(&s, "solo");
     let path = s.file("content.json", serde_json::to_vec(v).unwrap());
     let mut args = vec!["raise", "--in", "solo", "--content", path.as_str()];
-    if v.get("options").is_some() {
+    if v.get("options").is_some() && v.get("need").is_none() {
         args.extend(["--attempt", "000000000001"]);
     }
     let out = s.cmd(&args).assert().success().get_output().clone();

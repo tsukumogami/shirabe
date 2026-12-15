@@ -216,6 +216,8 @@ step_commands() {
             'bash /p/skills/execute/scripts/merge-exec.sh o/r 12 0' '/p/skills/execute/scripts/merge-exec.sh o/r 12 0' \
             'bash /p/skills/coordinate/scripts/land-merge.sh --session s' '/p/skills/coordinate/scripts/land-merge.sh --session s' ;;
         close) printf '%s\n' "$CLOSE_ISSUE 7 --repo o/r" "$CLOSE_PR 7 --repo o/r" ;;
+        # The teardown pass no longer forces the destroy, but the forced form
+        # stays: a rule that denies it still has to read as denying teardown.
         teardown) printf '%s\n' 'niwa destroy x' 'niwa destroy --force x' 'claude rm x' \
             'bash /p/skills/coordinate/scripts/teardown-pass.sh run --session s --keyseal k' '/p/skills/coordinate/scripts/teardown-pass.sh run --session s --keyseal k' ;;
         release) printf '%s\n' "$RELEASE_CMD v1.2.3 --repo o/r --notes-file n.md" ;;

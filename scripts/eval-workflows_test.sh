@@ -22,8 +22,10 @@
 # from a step before both run steps that writes SKILL_GATE_BASE to
 # $GITHUB_ENV, from `git rev-parse HEAD^1` on pull_request; neither run step
 # may set SKILL_GATE_BASE, and no step may read pull_request.base.sha.
-# run-evals.yml must trigger on workflow_dispatch and nothing
-# else. The list must run this test, in an entry that starts on a change to
+# run-evals.yml must trigger on workflow_dispatch and nothing else but
+# workflow_call, which only another workflow starts (build-and-test.yml
+# calls it on a dispatch that injects a download failure). The list must
+# run this test, in an entry that starts on a change to
 # any of the files it reads, and ci-static.yml must install the pinned yq
 # through .github/actions/setup-suites before it runs the list, so the runner
 # image moving to another yq can't change what the test reads.
@@ -249,10 +251,12 @@ prop_dispatch_only() {
     local f=$1 name t found=0 bad=0
     name=$(basename "$f")
     for t in $(triggers "$f"); do
-        if [ "$t" = workflow_dispatch ]; then
+        if [ "$t" = workflow_call ]; then
+            continue
+        elif [ "$t" = workflow_dispatch ]; then
             found=1
         else
-            echo "$name: triggers on $t, not only workflow_dispatch"
+            echo "$name: triggers on $t, not only workflow_dispatch (and workflow_call)"
             bad=1
         fi
     done
@@ -628,7 +632,7 @@ mutate_file "the yq step's checksum check dropped" "$SETUP_ACTION" prop_action_p
 mutate_file "the yq step's version unpinned" "$SETUP_ACTION" prop_action_pins_yq \
     "pins no v4 release" 's/YQ_VERSION: v4\.[0-9.]*$/YQ_VERSION: latest/'
 
-for t in schedule push pull_request pull_request_target workflow_run workflow_call repository_dispatch; do
+for t in schedule push pull_request pull_request_target workflow_run repository_dispatch; do
     case "$t" in
         schedule) value='[{"cron": "0 0 * * *"}]' ;;
         workflow_run) value='{"workflows": ["Check skill gate"]}' ;;
@@ -639,6 +643,8 @@ for t in schedule push pull_request pull_request_target workflow_run workflow_ca
 done
 mutate "on: [workflow_dispatch, push]" run-evals.yml prop_dispatch_only "triggers on push" \
     yq '.on = ["workflow_dispatch", "push"]'
+mutate "workflow_call alone, with no workflow_dispatch" run-evals.yml prop_dispatch_only \
+    "does not trigger on workflow_dispatch" yq 'del(.on.workflow_dispatch)'
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"
