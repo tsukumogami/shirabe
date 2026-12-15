@@ -3215,6 +3215,27 @@ eq  "successor: the invocation line is the brief's only line naming a role" "$SU
 has "successor: the brief reports to the record's address" "$(cat "$SBRIEF")" 'addressed to `lane-coord`'
 has "successor: ... and names this run as its dispatcher" "$(cat "$SBRIEF")" "--dispatched-by coord"
 
+# The confirmed successor is kept in the run's context for its close
+# (shirabe#2681): its topic in coord/successor and the harness id niwa's
+# `Dispatched session` line names in coord/successor_id, which nothing prints.
+# A line with no id, or an id that isn't one, keeps neither key, so the run
+# closes as before, and the dispatch still succeeds.
+SKID=c0ffee00-1111-2222-3333-444455556666
+sreset; export NIWA_HID=$SKID
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor kept: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+eq  "successor kept: coord/successor holds its topic" plugin-system-successor-1 "$(cat "$ST/ctx/coord/successor" 2>/dev/null)"
+eq  "successor kept: coord/successor_id holds niwa's harness id" "$SKID" "$(cat "$ST/ctx/coord/successor_id" 2>/dev/null)"
+lacks "successor kept: ... printed nowhere" "$OUT$(cat "$T/err" "$SBRIEF")" "$SKID"
+for hid in none bad; do
+    sreset
+    if [ $hid = none ]; then export NIWA_NO_HID=1; else export NIWA_HID='not-an-id;x'; fi
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "successor kept, $hid id: still dispatched" "0 session=$SUCC_S" "$RC $OUT"
+    if [ -e "$ST/ctx/coord/successor" ] || [ -e "$ST/ctx/coord/successor_id" ]; then bad "successor kept, $hid id: neither key written" "$(ls "$ST/ctx/coord")"; else ok "successor kept, $hid id: neither key written"; fi
+    has "successor kept, $hid id: ... saying the close names no successor" "$(cat "$T/err")" "the run's close names no successor"
+done
+
 # The successor input's launch profile reaches niwa as --profile <name> when
 # the help lists it, and is dropped with a stderr line when it doesn't.
 sreset "$(jq -c '.launch = {"profile": "lean-worker"}' <<<"$SUCC_INPUT")"; export NIWA_HELP=profile
