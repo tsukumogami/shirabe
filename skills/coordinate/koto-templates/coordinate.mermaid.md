@@ -131,6 +131,14 @@ stateDiagram-v2
     milestone_reopen --> wait : status: failed
     milestone_verdict --> record : evidence.unit: present, verdict: recorded
     milestone_verdict --> wait : verdict: deferred
+    off_path_facts --> record : gates.off_path_facts_verdict.exit_code: 240
+    off_path_facts --> record : gates.off_path_facts_verdict.exit_code: 242
+    off_path_facts --> record : gates.off_path_facts_verdict.exit_code: 243
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 241
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 172
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 244
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 245
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 46
     pick --> dispatch_check : choice: dispatch
     pick --> dispatch_check : choice: scope
     pick --> dispatch_check : choice: scope_ahead
@@ -164,6 +172,7 @@ stateDiagram-v2
     record --> pick_facts : gates.record_verdict.exit_code: 50
     record --> record_conflict : gates.record_verdict.exit_code: 52
     record --> record_conflict : gates.record_verdict.exit_code: 54
+    record --> teardown : gates.record_verdict.exit_code: 55
     record_conflict --> record_find : resolution: recheck
     record_conflict --> done_stopped : resolution: stop
     record_find --> reconcile_pass : gates.record_find_verdict.exit_code: 10
@@ -277,6 +286,7 @@ stateDiagram-v2
     wait --> merged_facts : event: merged
     wait --> finding_facts : event: misbehavior
     wait --> teardown : event: retire
+    wait --> off_path_facts : event: off-path
     wait --> decision_answer : event: answer, evidence.decision: present, evidence.round: present
     wait --> decision_evidence : event: evidence, evidence.decision: present
     wait --> decision_raise : event: raise
@@ -342,6 +352,9 @@ stateDiagram-v2
     end note
     note left of merged_facts
         gate: merged_facts_verdict
+    end note
+    note left of off_path_facts
+        gate: off_path_facts_verdict
     end note
     note left of pick_facts
         gate: cut_capture_loop
