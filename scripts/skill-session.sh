@@ -171,9 +171,9 @@
 #             result/version and result/reason, with result/close=<v>, and a
 #             field left off is removed, so nothing from a refused close
 #             lingers. Both terminals promote the four onto a bound leg. The
-#             template's result_fields gate (scripts/skill-result.sh) checks
+#             template's leg_result_fields gate (scripts/skill-result.sh) checks
 #             them against the skill's rules; a result that breaks one leaves
-#             the session open and prints refused=result_fields and one
+#             the session open and prints refused=leg_result_fields and one
 #             finding=<rule>: <message> line per broken rule, exit 3. Without
 #             the flags nothing is written, which a session with no leg needs.
 #
@@ -300,7 +300,7 @@
 #        the scratch checks, a key outside work/ and research/
 #   3    dispatch read / adopt: two parent sessions match; import: no
 #        session of the set exists at the source; close: the leg result
-#        broke its skill's rules (refused=result_fields)
+#        broke its skill's rules (refused=leg_result_fields)
 #   4    cannot tell: koto answered something other than a session's state
 #        (status, has-work, dispatch read, adopt, close-children); for every
 #        subcommand but has-work, a refusal too
@@ -811,7 +811,7 @@ cmd_open() {
         say "could not allocate a private directory for the args file"
         exit 1
     fi
-    # PLUGIN_ROOT is the template's one variable, rebind: its result_fields
+    # PLUGIN_ROOT is the template's one variable, rebind: its leg_result_fields
     # gate runs scripts/skill-result.sh from it (shirabe#2680).
     jq -n -c --arg p "$PLUGIN_ROOT" '[["PLUGIN_ROOT", $p]]' >"$dir/args.json"
     rc=0
@@ -979,12 +979,12 @@ close_session() {
         say "koto refused the close tick of $s"
         return 1
     fi
-    # A leg result that breaks its skill's rules fails the result_fields gate,
+    # A leg result that breaks its skill's rules fails the leg_result_fields gate,
     # which matches no close edge: the tick succeeds and the session stays at
     # open (shirabe#2680). Print the gate's findings, which say what to fix.
     if [ "$(printf '%s' "$TICK_OUT" | jq -r '.state // ""' 2>/dev/null)" = open ]; then
-        printf 'refused=result_fields\n'
-        printf '%s' "$TICK_OUT" | jq -r '.blocking_conditions[]? | select(.name == "result_fields")
+        printf 'refused=leg_result_fields\n'
+        printf '%s' "$TICK_OUT" | jq -r '.blocking_conditions[]? | select(.name == "leg_result_fields")
             | .failure.findings[]? | "finding=" + (.rule_id // "") + ": " + (.message // "")' 2>/dev/null
         say "the leg result of $s breaks its skill's rules; fix the fields above and close again"
         return 3
@@ -1011,7 +1011,7 @@ cmd_close() {
     esac
     # The leg result (shirabe#2680): each flag at most once, each value
     # given. They're written as result/* keys before the tick, and the
-    # template's result_fields gate checks them (scripts/skill-result.sh).
+    # template's leg_result_fields gate checks them (scripts/skill-result.sh).
     local seen=" "
     while [ "$#" -gt 0 ]; do
         case "$1" in

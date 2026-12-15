@@ -1447,7 +1447,7 @@ assert_eq "and prints closed=abandoned" "closed=abandoned" "$(line 1)"
 
 # --- the leg result at the close (shirabe#2680) ---
 #
-# The store template's result_fields gate runs scripts/skill-result.sh on both
+# The store template's leg_result_fields gate runs scripts/skill-result.sh on both
 # close edges: a leg-bound close whose result breaks the skill's rules stays
 # open, and a good one promotes outcome, artifact, version and reason onto the
 # leg. skill-result_test.sh covers every rule; these cases are the engine's.
@@ -1457,7 +1457,7 @@ if [ -n "$REQ" ]; then
     run open explore kl4 --koto-leg "${REQ}:explore"
     run close explore-kl4 done
     assert_eq "a bound close with no result is refused" "3" "$RC"
-    assert_eq "it prints refused=result_fields" "refused=result_fields" "$(line 1)"
+    assert_eq "it prints refused=leg_result_fields" "refused=leg_result_fields" "$(line 1)"
     assert_contains "naming the missing outcome" "skill-result/outcome-missing" "$STDOUT"
     run status explore-kl4
     assert_eq "and the session stays live" "live" "$STDOUT"

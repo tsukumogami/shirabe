@@ -27,7 +27,7 @@ variables:
   PLUGIN_ROOT:
     description: >-
       Absolute path to the shirabe plugin root. scripts/skill-session.sh open
-      passes it on every open, so the result_fields gate can find
+      passes it on every open, so the leg_result_fields gate can find
       scripts/skill-result.sh: koto runs a gate command in the directory of the
       koto next process, the repository being worked, not this checkout.
       rebind, so an open that attaches a live session updates it. A session
@@ -69,7 +69,7 @@ states:
     # and no result keys the check passes, so a run with no leg closes as it
     # always did.
     gates:
-      result_fields:
+      leg_result_fields:
         type: command
         command: '[ -z "{{PLUGIN_ROOT}}" ] || "{{PLUGIN_ROOT}}/scripts/skill-result.sh" check --session "{{SESSION_NAME}}"'
     accepts:
@@ -81,11 +81,11 @@ states:
       - target: done
         when:
           close: done
-          gates.result_fields.exit_code: 0
+          gates.leg_result_fields.exit_code: 0
       - target: abandoned
         when:
           close: abandoned
-          gates.result_fields.exit_code: 0
+          gates.leg_result_fields.exit_code: 0
   # Both terminals promote the same four fields onto a bound leg; every other
   # leg result field stays empty. An absent key resolves to "" (koto lists it
   # under missing), which is what a run with no leg gets.

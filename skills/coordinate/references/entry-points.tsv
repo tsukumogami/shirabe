@@ -47,7 +47,7 @@
 # row names (shirabe#2679). All three run skill-session.md, so the leg name,
 # not the template, keeps them apart. Each skill passes its --koto-leg on to
 # skill-session.sh open and answers the leg at its close with outcome,
-# artifact or version, and reason, which the template's result_fields gate
+# artifact or version, and reason, which the template's leg_result_fields gate
 # checks (scripts/skill-result.sh, shirabe#2680), so dispatch-worker.sh opens
 # their legs as it does any other row's.
 #

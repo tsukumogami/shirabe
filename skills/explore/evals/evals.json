@@ -254,7 +254,7 @@
         "Passes the leg unchanged to `skill-session.sh open explore <topic>`",
         "Closes with `--outcome spike-report` and `--artifact` naming the spike report it wrote",
         "Gives a one-sentence `--reason`",
-        "On a `refused=result_fields` close, adds the missing field and closes again rather than ending the run"
+        "On a `refused=leg_result_fields` close, adds the missing field and closes again rather than ending the run"
       ]
     },
     {

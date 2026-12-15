@@ -773,7 +773,7 @@ onto the leg. Every close names its outcome and a one-sentence reason (at most
 `dry-run`, which close `done`, and `abandoned` for every close `abandoned`,
 including the ones the phases above describe without a command. A close that
 breaks a rule, `published` with no version most of all, is refused: `close`
-prints `refused=result_fields` and a `finding=` line, exits 3 and leaves the
+prints `refused=leg_result_fields` and a `finding=` line, exits 3 and leaves the
 session open, so fix the flags and close again. Without the flag nothing is
 bound and the run is as it always was.
 

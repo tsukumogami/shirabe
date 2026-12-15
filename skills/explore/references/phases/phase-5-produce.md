@@ -128,7 +128,7 @@ wrote a document and name it with `--artifact` (at most 300 characters);
 `file-an-issue`, `execute`, `deferred` and `decision` wrote none here and leave
 it off. The reason is at most 500 characters. A run answering a coordinator's
 leg (see "Answering a Caller's Leg" in SKILL.md) can't close without the
-artifact its outcome needs: `close` prints `refused=result_fields` and a
+artifact its outcome needs: `close` prints `refused=leg_result_fields` and a
 `finding=` line naming what's missing, exits 3 and leaves the session open,
 so add the field and close again. Without a leg the outcome rules don't apply,
 and the flags are still worth passing: they record how the run ended.

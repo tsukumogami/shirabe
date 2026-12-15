@@ -5,7 +5,7 @@
 # session of koto-templates/skill-session.md (shirabe#2680). Before its close
 # the skill writes the result as context keys, through `skill-session.sh close
 # <session> done|abandoned --outcome ... [--artifact ...] [--version ...]
-# [--reason ...]`, and this script is the template's `result_fields` gate on
+# [--reason ...]`, and this script is the template's `leg_result_fields` gate on
 # both close edges: a non-zero exit matches no edge, so koto refuses the close
 # and the session stays open. koto's `required` is per state and field, and the
 # three skills share one template, so their rules are checked here.

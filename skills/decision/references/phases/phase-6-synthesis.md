@@ -227,7 +227,7 @@ session:
 ```
 
 The outcome is the report's status, and the artifact names the report. A run
-bound to a caller's leg can't close without it (`refused=result_fields`, exit
+bound to a caller's leg can't close without it (`refused=leg_result_fields`, exit
 3); see "Answering a Caller's Leg" in SKILL.md.
 
 Under a parent skill, close nothing: the parent owns the session and closes

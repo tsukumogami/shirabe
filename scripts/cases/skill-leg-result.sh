@@ -4,7 +4,7 @@
 #
 # Usage: scripts/cases/skill-leg-result.sh <explore|decision|release>
 #
-# Runs scripts/skill-result_test.sh, every rule of the result_fields gate
+# Runs scripts/skill-result_test.sh, every rule of the leg_result_fields gate
 # against a fake koto. Then, with koto on PATH, drives the skill's own leg
 # through the shipped scripts/skill-session.sh in a store of its own: a request
 # with the skill's leg, `open <skill> <topic> --koto-leg`, a close missing the
@@ -49,7 +49,7 @@ bash "$SS" open "$SKILL" case --koto-leg "$REQ:$SKILL" >"$T/out" 2>&1 || fail "o
 leg() { koto request get "$REQ" | jq -c --arg l "$SKILL" "(.request // .) | .legs[\$l] | $1"; }
 
 bash "$SS" close "$SKILL-case" done --outcome "$OUTCOME" --reason "the case ended" >"$T/out" 2>&1
-[ "$(head -1 "$T/out")" = refused=result_fields ] || fail "a close without $FIELD was not refused: $(cat "$T/out")"
+[ "$(head -1 "$T/out")" = refused=leg_result_fields ] || fail "a close without $FIELD was not refused: $(cat "$T/out")"
 [ "$(leg .result)" = null ] || fail "the refused close answered the leg: $(leg .result)"
 
 bash "$SS" close "$SKILL-case" done --outcome "$OUTCOME" "--$FIELD" "$VALUE" --reason "the case ended" >"$T/out" 2>&1

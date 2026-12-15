@@ -122,7 +122,7 @@ empty here) and `reason` onto the leg. The outcome is the report's status,
 (`decision-<topic>:work/report.md`, at most 300 characters), or `abandoned`,
 which closes `abandoned` and needs none; the reason is at most 500
 characters. A close missing the report is refused: `close` prints
-`refused=result_fields` and a `finding=` line, exits 3 and leaves the session
+`refused=leg_result_fields` and a `finding=` line, exits 3 and leaves the session
 open, so add it and close again. A run that ends undecided leaves its session,
 and so its leg, open while the question waits (6.7). Without the flag nothing
 is bound and the run is as it always was.

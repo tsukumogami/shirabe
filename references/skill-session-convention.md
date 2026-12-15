@@ -305,11 +305,11 @@ records the leg as key `session/leg`) closes with its result:
 `--outcome`, `--artifact`, `--version` and `--reason`, written as keys under
 the `result/` prefix (`result/outcome` and so on, plus `result/close`) before
 the tick. Both terminals promote the four onto the leg, and the template's
-`result_fields` gate, `scripts/skill-result.sh`, checks them on both close
+`leg_result_fields` gate, `scripts/skill-result.sh`, checks them on both close
 edges against the rules of the skill the leg names: `/explore` and
 `/decision` name the document they wrote as the artifact, `/release` names
 the version it published, and the reason is one sentence. A close that breaks
-a rule leaves the session open and prints `refused=result_fields`.
+a rule leaves the session open and prints `refused=leg_result_fields`.
 `scripts/skill-result.sh`'s header has the outcomes and the caps. Without a
 leg only the caps apply, so a skill passes the flags on every close.
 

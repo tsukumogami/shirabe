@@ -812,7 +812,7 @@ if section "" "/explore, /decision and /release answer their legs at the close";
 # shirabe#2680: a worker on one of the three skills that run the shared
 # skill-session.md opens its session through the shipped skill-session.sh with
 # the leg its brief names, and closes with its result. The template's
-# result_fields gate (scripts/skill-result.sh) refuses a close missing the
+# leg_result_fields gate (scripts/skill-result.sh) refuses a close missing the
 # field the outcome needs, leaving the leg open, and the wait holds; the close
 # that names it promotes the result, and the wait takes it through take_report
 # to report_facts with no message, the leg's fields in the report.
@@ -832,7 +832,7 @@ for leg in "explore spike-report artifact docs/spikes/SPIKE-q.md" \
     (cd "$WR" && bash "$SS" open "$skill" "q$n" --koto-leg "$REQS:$skill" >"$T/ss-open.out" 2>&1) ||
         fail "$skill: the worker's session binds its leg" "$(cat "$T/ss-open.out")"
     (cd "$WR" && bash "$SS" close "$skill-q$n" done --outcome "$outcome" --reason "the run ended there" >"$T/ss-close.out" 2>&1)
-    eq  "$skill: a close without its $field is refused" "refused=result_fields" "$(head -1 "$T/ss-close.out")"
+    eq  "$skill: a close without its $field is refused" "refused=leg_result_fields" "$(head -1 "$T/ss-close.out")"
     start
     tick --with-data '{"go":"wait"}'
     tick --with-data '{"event":"leg"}'

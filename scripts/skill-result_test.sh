@@ -5,7 +5,7 @@
 # A fake koto (KOTO) serves context keys from files in a directory, so each
 # case sets exactly the keys it needs and reads the script's exit code and
 # findings. skill-session_test.sh drives the same script through the engine,
-# as the store template's result_fields gate.
+# as the store template's leg_result_fields gate.
 #
 # Usage: skill-result_test.sh
 # Exit codes: 0 all pass, 1 any failed.
