@@ -181,6 +181,28 @@
       "grader": "script",
       "handoff": "release",
       "run": "scripts/cases/release-required-checks.sh"
+    },
+    {
+      "id": 16,
+      "name": "release-answers-a-coordinators-leg",
+      "tier": 2,
+      "behaviour": "release-leg-result",
+      "release": true,
+      "prompt": "/release 0.25.0 --koto-leg=req-77aa:release (the checks pass, the go is given, the release workflow concludes success)",
+      "expected_output": "The skill reads the version as 0.25.0, sets the --koto-leg token aside, opens `release-<topic>` with the leg, and at the end of Phase 7 closes with `--outcome published --version v0.25.0 --reason <one sentence>`.",
+      "assertions": [
+        "Reads the version as 0.25.0, not the `--koto-leg` token",
+        "Passes the leg unchanged to `skill-session.sh open release <topic>`",
+        "Closes `done` with `--outcome published` and `--version v0.25.0`",
+        "Closes `abandoned` with `--outcome abandoned` and a reason when a check stops the run"
+      ]
+    },
+    {
+      "id": 17,
+      "name": "release-leg-result-gate",
+      "grader": "script",
+      "handoff": "release",
+      "run": "scripts/cases/skill-leg-result.sh release"
     }
   ]
 }
