@@ -144,6 +144,13 @@
 # `--pr-body` and `--pr-title`, and coord-merge.sh and the loop's
 # evaluate-coordination step run `--merge-gate --mode=ready` with one `--pr`
 # per indexed ref.
+#
+# claim_check's gate runs claim-check.sh read, which calls the shared
+# scripts/unit-claim.sh read (one `gh api graphql` call per plan issue, its
+# answer classified with jq) and writes exec/claims.json with `koto context
+# add --from-file`, reading `repos` with `koto context exists` and `get`;
+# spawn_and_await's claim-check.sh spawn reads the key back the same way. It
+# writes nothing to GitHub. All of these fall under the records below.
 koto	init	--template,--var,--vars-file,--attach-live,--replace-terminal,--koto-leg	always
 koto	next	--with-data,--no-cleanup	always
 koto	context add	--from-file	always

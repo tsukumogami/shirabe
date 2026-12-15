@@ -105,7 +105,7 @@ version: "1.0"
 #                               reads it for the leg the wait read. Rewriting
 #                               them can hide or re-offer a leg, never make a
 #                               leg report pass: koto's record is the check
-#   teardown_topic              wait's retire edge; the inventory locates the
+#   teardown_topic              wait's retire and off-path edges; the inventory locates the
 #                               instance by it, and teardown-verdict.sh
 #                               refuses a sealed verdict for any other topic
 #   teardown_verdict            the sealed inventory, read only through the
@@ -245,7 +245,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state start --capture "{{START}}"'
         overridable: false
     transitions:
-      - target: start_posture
+      - target: take_roadmap
         when:
           gates.start_verdict.exit_code: 20  # active
       - target: start_posture
@@ -348,7 +348,7 @@ states:
       - target: record_find
         when:
           resolution: recheck
-      - target: done_stopped
+      - target: release_roadmap_stopped
         when:
           resolution: stop
         context_assignments:
@@ -505,6 +505,15 @@ states:
       - target: decision_next
         when:
           gates.pick_facts_verdict.exit_code: 136  # decisions
+      # Every unit left is held elsewhere (and none is free): the hub, where
+      # a report or a pause's lifting changes what pick_facts reads.
+      - target: wait
+        when:
+          gates.pick_facts_verdict.exit_code: 33  # nothing-free
+      # A milestone this run took, no holding, paused: hand it back.
+      - target: release_milestone
+        when:
+          gates.pick_facts_verdict.exit_code: 34  # release-owed
 
   pick:
     # choice carries a decider in shadow mode: its answer is recorded beside the
@@ -608,7 +617,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state dispatch_check --capture "{{DISPATCH_CHECK}}"'
         overridable: false
     transitions:
-      - target: dispatch
+      - target: take_milestone
         when:
           gates.dispatch_check_verdict.exit_code: 40  # ok
       - target: deferral_dispose
@@ -703,12 +712,25 @@ states:
       - target: pick_facts
         when:
           gates.record_verdict.exit_code: 50  # confirmed
+      # A refused record leaves no topic behind: an off-path write that a
+      # pull request change made stale is withdrawn at record_conflict, and
+      # no teardown takes its unit.
       - target: record_conflict
         when:
           gates.record_verdict.exit_code: 52  # conflict
+        context_assignments:
+          teardown_topic: ""
       - target: record_conflict
         when:
           gates.record_verdict.exit_code: 54  # directed
+        context_assignments:
+          teardown_topic: ""
+      # An off-path outcome written and confirmed: the unit's instance goes
+      # through the teardown pass, teardown_topic kept from wait's off-path
+      # edge.
+      - target: teardown
+        when:
+          gates.record_verdict.exit_code: 55  # off-path-closed
 
   wait:
     # The hub. No action, no gate and no details: an idle tick appends nothing,
@@ -720,21 +742,21 @@ states:
     accepts:
       event:
         type: enum
-        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior, director-hold]
+        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior, director-hold, off-path]
         required: true
         description: What arrived, or what is due. misbehavior for anything about a session's behavior (a worker's or this coordinator's) that a rule row or a brief line alone would otherwise answer, and for each step of a misbehavior finding after that (see finding).
       unit:
         type: string
-        description: The dispatch topic the event is about, when it is about one (a holding's Worker, never the unit's tag or title). A merged event whose unit names no holding with a pull request is refused as unknown-topic, with the reason in coord/merged_facts.json, and comes back here. With landed or failure, the heading tag of the feature or milestone instead (MV2, Feature 7).
+        description: The dispatch topic the event is about, when it is about one (a holding's Worker, never the unit's tag or title). A merged event whose unit names no holding with a pull request is refused as unknown-topic, with the reason in coord/merged_facts.json, and comes back here. With landed or failure, the heading tag of the feature or milestone instead (MV2, Feature 7). With off-path, the holding's Worker whose unit ended some way the workflow doesn't list.
       report:
         type: string
-        description: With a report or progress event, the worker's message as it arrived, its result block whole (the land step reads the worker's review round from it).
+        description: With a report or progress event, the worker's message as it arrived, its result block whole (the land step reads the worker's review round from it). With an off-path event, why the unit ended that way, in a sentence; it is kept as data in the unit's off-path entry.
       pull_request:
         type: string
         description: With a report or progress event whose message names the worker's pull request, that pull request as its URL or as owner/repo#number. report_facts has it written onto a holding that has none yet, after checking it on GitHub.
       decision:
         type: string
-        description: Required with an answer or evidence event, which does not leave wait without it; the decision entry it names, as a plain number.
+        description: Required with an answer or evidence event, which does not leave wait without it; the decision entry it names, as a plain number. With an off-path event, optionally, a koto decision that the unit was handled, cited as `<session> <12-digit id>`.
       round:
         type: string
         description: Required with an answer event, which does not leave wait without it; the round it names, as a plain number.
@@ -809,6 +831,15 @@ states:
           event: retire
         context_assignments:
           teardown_topic: "${evidence.unit}"
+      # A unit that ended some way the workflow doesn't list (a pull request
+      # merged by hand, an instance gone): off_path_facts reads what GitHub
+      # and niwa say it came to. teardown_topic is written here, so the
+      # teardown the close ends in tears down this unit's instance.
+      - target: off_path_facts
+        when:
+          event: off-path
+        context_assignments:
+          teardown_topic: "${evidence.unit}"
       - target: decision_answer
         when:
           event: answer
@@ -866,7 +897,7 @@ states:
           event: end
           vars.DISCIPLINE:
             is_set: true
-      - target: done_stopped
+      - target: release_roadmap_stopped
         when:
           event: end
           vars.DISCIPLINE:
@@ -1941,6 +1972,70 @@ states:
         when:
           gates.merged_facts_verdict.exit_code: 46  # unknown-topic
 
+  # The off-path exit (docs/designs/current/DESIGN-cf2-off-path-exit.md):
+  # off-path-facts.sh reads the unit wait's off-path event names, its
+  # holding's pull requests on GitHub, its instance in niwa's listing and any
+  # decision the event cites, and key-seals the facts to this visit.
+  # `unknown-topic` (no holding names the unit), `open-pr` (a pull request
+  # of the unit still open), `unreadable` (facts that can't be trusted),
+  # `bad-decision` (a cited decision that doesn't hold) and `unmerged-work`
+  # (a live worker's branch holding work no merge carries) go back to wait
+  # with nothing written. `landed` (a pull request
+  # merged onto its default branch), `ended` (none merged there) and
+  # `handled` (none merged there, on a cited decision) go to record, whose
+  # directive writes the outcome (state-holding.sh --off-path) before
+  # state-confirm.sh confirms it.
+  off_path_facts:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/off-path-facts.sh" --session "{{SESSION_NAME}}"'
+      capture_stdout_as: OFF_PATH_FACTS
+      fallback: >-
+        The read failed or the facts reach no outcome yet; the action's own output above says why. Fix the cause (a gh, niwa or koto error, a network failure) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      off_path_facts_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state off_path_facts --capture "{{OFF_PATH_FACTS}}"'
+        overridable: false
+    transitions:
+      - target: record
+        when:
+          gates.off_path_facts_verdict.exit_code: 240  # landed
+      - target: record
+        when:
+          gates.off_path_facts_verdict.exit_code: 242  # ended
+      - target: record
+        when:
+          gates.off_path_facts_verdict.exit_code: 243  # handled
+      # A refusal: an open or draft pull request tied to the unit, facts
+      # that can't be trusted, a cited decision that doesn't hold, a live
+      # worker's unmerged work, or a unit no holding names. Back to the hub with nothing written, and
+      # teardown_topic cleared so no teardown takes the unit.
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 241  # open-pr
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 172  # unreadable
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 244  # bad-decision
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 245  # unmerged-work
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 46  # unknown-topic
+        context_assignments:
+          teardown_topic: ""
+
   # A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
   # finding_facts reads the finding's issue through scripts/misbehavior.sh
   # and routes on the step it owes; each write state goes back to it, so every
@@ -2606,43 +2701,43 @@ states:
           gates.cut_capture_close.exit_code: 143
         context_assignments:
           outcome: closed
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 0
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: -1
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 1
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 126
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 127
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 137
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 143
@@ -2681,6 +2776,197 @@ states:
         context_assignments:
           outcome: closed
 
+  # The roadmap's own issue (its frontmatter `issue:`, which start stored as
+  # coord/roadmap_issue) is taken before anything else runs: free goes to the
+  # write, own (already assigned to the login) and a roadmap with no issue go
+  # straight on, held or contested ends the run declined, and closed goes on
+  # to the close path as today (docs/designs/DESIGN-assignment-take-release.md,
+  # Decision 3).
+  take_roadmap:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" roadmap --session "{{SESSION_NAME}}"'
+      capture_stdout_as: TAKE_ROADMAP
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      take_roadmap_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state take_roadmap --capture "{{TAKE_ROADMAP}}"'
+        overridable: false
+    transitions:
+      - target: take_roadmap_write
+        when:
+          gates.take_roadmap_verdict.exit_code: 23  # take-free
+      - target: start_posture
+        when:
+          gates.take_roadmap_verdict.exit_code: 24  # take-own
+      - target: done_declined
+        when:
+          gates.take_roadmap_verdict.exit_code: 27  # take-held
+        context_assignments:
+          outcome: held
+      - target: start_posture
+        when:
+          gates.take_roadmap_verdict.exit_code: 28  # take-done
+
+  # The coordinator runs the one write coord/take.json's `add` names and
+  # submits write: ran; the gate reads it back (unit-claim.sh verify-take).
+  # Before the evidence the gate answers `waiting` (exit 4) and reads nothing.
+  take_roadmap_write:
+    gates:
+      take_roadmap_write_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_roadmap_write'
+        timeout: 60
+        overridable: false
+    accepts:
+      write:
+        type: enum
+        values: [ran]
+        required: true
+        description: Submit after running the add-assignee command coord/take.json names.
+    transitions:
+      - target: start_posture
+        when:
+          gates.take_roadmap_write_verdict.exit_code: 29  # take-confirmed
+      - target: release_roadmap_declined
+        when:
+          gates.take_roadmap_write_verdict.exit_code: 56  # take-crowded
+        context_assignments:
+          outcome: held
+      - target: done_declined
+        when:
+          gates.take_roadmap_write_verdict.exit_code: 57  # take-dropped
+        context_assignments:
+          outcome: held
+
+  # A milestone's issue is taken after every reason not to dispatch and
+  # before any holding exists. The gate reads the one issue fresh, with the
+  # roadmap's issue as its parent, for the unit the coordinator submits
+  # (coord/pick.json's tag); with nothing a take could apply to it passes as
+  # take-own at once, and otherwise it waits for the unit.
+  take_milestone:
+    gates:
+      take_milestone_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" milestone --session "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      unit:
+        type: string
+        required: true
+        description: 'The unit this dispatch is for, as coord/pick.json lists it ("Feature 2", "Milestone 3"), never the dispatch topic.'
+    transitions:
+      - target: take_milestone_write
+        when:
+          gates.take_milestone_verdict.exit_code: 23  # take-free
+      - target: dispatch
+        when:
+          gates.take_milestone_verdict.exit_code: 24  # take-own
+      - target: pick_facts
+        when:
+          gates.take_milestone_verdict.exit_code: 27  # take-held
+      - target: pick_facts
+        when:
+          gates.take_milestone_verdict.exit_code: 28  # take-done
+      - target: pick_facts
+        when:
+          gates.take_milestone_verdict.exit_code: 46  # unknown-topic
+
+  take_milestone_write:
+    gates:
+      take_milestone_write_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_milestone_write'
+        timeout: 60
+        overridable: false
+    accepts:
+      write:
+        type: enum
+        values: [ran]
+        required: true
+        description: Submit after running the add-assignee command coord/take.json names.
+    transitions:
+      - target: dispatch
+        when:
+          gates.take_milestone_write_verdict.exit_code: 29  # take-confirmed
+      - target: release_milestone
+        when:
+          gates.take_milestone_write_verdict.exit_code: 56  # take-crowded
+      - target: wait
+        when:
+          gates.take_milestone_write_verdict.exit_code: 57  # take-dropped
+
+  # The hand-backs: one release state per terminal, so each routes released
+  # to exactly one target. The action passes at once (released none) unless
+  # this run took or adopted the issue (coord/takes.json); otherwise it reads
+  # the issue back, and release-pending (59, no arm) holds the state until the
+  # coordinator has run coord/release.json's `remove` and ticks again.
+  release_roadmap_stopped:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_roadmap_stopped'
+      capture_stdout_as: RELEASE_STOPPED
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_roadmap_stopped_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_roadmap_stopped --capture "{{RELEASE_STOPPED}}"'
+        overridable: false
+    transitions:
+      - target: done_stopped
+        when:
+          gates.release_roadmap_stopped_verdict.exit_code: 58  # released
+
+  release_roadmap_handed_over:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_roadmap_handed_over'
+      capture_stdout_as: RELEASE_HANDED_OVER
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_roadmap_handed_over_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_roadmap_handed_over --capture "{{RELEASE_HANDED_OVER}}"'
+        overridable: false
+    transitions:
+      - target: done_handed_over
+        when:
+          gates.release_roadmap_handed_over_verdict.exit_code: 58  # released
+
+  release_roadmap_declined:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_roadmap_declined'
+      capture_stdout_as: RELEASE_DECLINED
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_roadmap_declined_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_roadmap_declined --capture "{{RELEASE_DECLINED}}"'
+        overridable: false
+    transitions:
+      - target: done_declined
+        when:
+          gates.release_roadmap_declined_verdict.exit_code: 58  # released
+
+  release_milestone:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_milestone'
+      capture_stdout_as: RELEASE_MILESTONE
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_milestone_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_milestone --capture "{{RELEASE_MILESTONE}}"'
+        overridable: false
+    transitions:
+      - target: pick_facts
+        when:
+          gates.release_milestone_verdict.exit_code: 58  # released
+
   done:
     terminal: true
     result:
@@ -2713,6 +2999,15 @@ states:
       scope: "{{SCOPE}}"
       host: "{{HOST_REPO}}"
       record: "${context.record_url}"
+  done_declined:
+    terminal: true
+    failure: true
+    result:
+      outcome: "${context.outcome}"
+      scope: "{{SCOPE}}"
+      host: "{{HOST_REPO}}"
+      record: "${context.record_url}"
+
 ---
 
 ## start
@@ -2750,6 +3045,35 @@ changes no setting this workflow enforces: the worker cap, the parked bound, the
 rotation length and the host repository are the session's variables.
 
 If this state stops, the read failed; fix the cause and tick again.
+
+## take_roadmap
+
+Taking the roadmap's issue. koto runs `take-check.sh` itself: it reads the
+issue the roadmap's frontmatter names (`issue:`) against this session's
+login, fresh from GitHub. A free issue goes to the write; one already
+assigned to the login, or a roadmap with no issue, goes straight on; one held
+or contested elsewhere ends the run declined, naming the holder.
+
+<!-- details -->
+
+The assignment is how other sessions and people see that this roadmap is
+being driven. A failed read never counts as any claim: fix what the action's
+next= line names and tick again.
+
+## take_roadmap_write
+
+Run the add-assignee command in `coord/take.json`'s `add`
+(`koto context get {{SESSION_NAME}} coord/take.json`), exactly as written:
+`gh issue edit <n> --repo <owner/repo> --add-assignee <login>`. It adds only
+this session's login. Then submit `write: ran`; the gate reads the issue back.
+
+<!-- details -->
+
+A read-back that shows another account beside the login is a race: the run
+removes its own login at `release_roadmap_declined` and stops, naming the
+other account. A read-back that still lacks the login means GitHub dropped
+the write (no access, or a token without Issues write); the run stops with
+the way forward in `failure_reason`. Don't run any other assignee write.
 
 ## start_posture
 
@@ -2868,6 +3192,10 @@ its record line.
 
 ## record_conflict
 
+When the run came here from `record` after `off_path_facts` (an off-path
+outcome GitHub no longer gives), first run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session {{SESSION_NAME}} --topic <the unit coord/off_path_facts.json names> --off-path --withdraw`.
+
 The record can't be adopted as it stands. Report what you found to the human
 and ask once, with a recommendation; submit `recheck` after they resolve it, or
 `stop` when they say to stop.
@@ -2879,6 +3207,23 @@ of this scope (`malformed`), or a record check that found a `koto next --to` in
 this run. It is also reached from the decision states: a message the workflow
 refused to render (`refused`: the entry no longer owes it as recorded, so the
 record changed underneath). Don't repair a record by hand: the human decides.
+
+From `off_path_facts`, a pull request changed between the off-path write and
+record's check (a new one, a state, a draft flag, a merge commit, or whether
+that commit is on the default branch; `coord/record_confirm.json` names it),
+or, with GitHub unchanged, the unit's row became neither the cells the check
+read nor the pair the write puts there, or the Side effects merge row a
+`landed` write drops changed before the write. `teardown_topic` is already
+cleared. `--off-path --withdraw` puts back the
+row's Pull request and Verified head cells and the Side effects merge row the
+write dropped, from the sealed capture, and appends one
+`off-path <unit>: withdrawn` entry; it removes no entry. It exits 0 with
+nothing changed when nothing was written or the capture is already withdrawn,
+so running it again is safe; exit 14 means the row was put back and its entry
+wasn't, so run it again; exit 65 means the row is neither what the check read
+nor what the write put there, and nothing was written: tell the human. Then
+the repair below goes on as for any conflict, and the unit closes only
+through a new off-path event from `wait`.
 
 At discipline scope it is also reached from a predecessor
 the find read as `unreadable <session>` (the reason is in coord/record_find.json),
@@ -3201,8 +3546,8 @@ and drive every worker to landed work.
 - **Reuse an idle worker** that knows the area before starting a new one: send it
   the next unit by message with its new brief and update its holding row rather
   than adding a second.
-- **Before dispatching an issue**, check its timeline for a pull request that
-  already closes it (`references/loop.md`, "Before Dispatching an Issue").
+- **Before dispatching an issue**, read nothing by hand: `take_milestone`
+  checks its claim (`references/loop.md`, "Before Dispatching an Issue").
 
 | Unit of work | Entry point |
 |---|---|
@@ -3291,6 +3636,31 @@ depends on something with a date (a release, a decision someone owes), write it
 as a decide-by, `carried <time> until <time>: <reason>`: the check reopens the
 deferral once that time passes, even across restarts. A roadmap coordinator
 that finishes files or closes every open deferral, because nobody succeeds it.
+
+## take_milestone
+
+Taking the milestone's issue before its worker is dispatched. Submit
+`unit`: the unit this dispatch is for, as `coord/pick.json` lists it
+("Feature 2", "Milestone 3"), never the dispatch topic. koto reads that
+unit's issue fresh, with the roadmap's issue as its parent. Free goes to the
+write; already the login's goes to `dispatch`; held elsewhere, closed, or a
+unit pick did not list goes back to `pick_facts`.
+
+<!-- details -->
+
+When nothing in `coord/pick.json` could be taken (no unit with an issue that
+reads free or own), the gate passes on its own and you reach `dispatch`
+without submitting anything. A unit this run saw crowded twice is not taken
+again: its issue's assignees need a person's look first.
+
+## take_milestone_write
+
+Run the add-assignee command in `coord/take.json`'s `add`
+(`koto context get {{SESSION_NAME}} coord/take.json`), exactly as written,
+then submit `write: ran`. A confirmed read-back goes to `dispatch`; another
+account beside the login goes to `release_milestone`, which removes this
+session's login, then back to `pick_facts`; a dropped write goes to `wait`
+with the way forward in `failure_reason`.
 
 ## dispatch
 
@@ -3467,6 +3837,19 @@ verdict's or a reopen's row also moves the milestone's recorded issue and
 prints its line (`unchanged`, `closed`, `reopened`). An
 `issue-sync-failed <tag> <reason> -- <command>` line doesn't block this step:
 the row is gone, so run the printed command later to move the issue.
+
+Coming from `off_path_facts`, the one write is
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session {{SESSION_NAME}} --topic <the unit> --off-path`:
+it reads GitHub again (and any cited decision), writes the holding's merged
+pair for `landed`, leaves the row's cells as they are for `ended` and
+`handled`, writes the unit's `off-path` entry, and nothing else does. Exit 14
+means the row was written and the entry wasn't: run it again. Exit 65 means
+GitHub, the row or the cited decision changed since the check read them, and
+nothing was written; tick `record` again, and its check reads the change as
+`conflict` and the run goes to `record_conflict`. Confirmed, the run goes to `teardown` for the
+unit's instance, as a `retire` would. A pull request that changes after the
+write makes the check read `conflict`: the run goes to `record_conflict` with
+`teardown_topic` cleared, and the write is withdrawn there.
 
 ## wait
 
@@ -4691,6 +5074,39 @@ mergedBy` reads), with the time and the reason as far as you know it. The
 record step waits for one per standing hold: a merge the human made never went
 through `land-merge.sh`'s re-read, so every hold standing on it needs its row.
 
+## off_path_facts
+
+Reading what a unit that ended off the workflow's path came to. koto runs
+`off-path-facts.sh` itself: it reads the unit's pull requests on GitHub (the
+holding's own and every one from its branch in its repository), the
+worker's instance in niwa's listing and any decision the event cites, and
+stores the facts, sealed to this visit, in `coord/off_path_facts.json`.
+
+<!-- details -->
+
+Three readings go to `record`, whose directive writes the outcome, when none
+of the unit's pull requests is still open: `landed`, a pull request merged
+onto its repository's default branch; `ended`, none merged there (each closed
+unmerged or merged into another base, or none at all); and `handled`, the
+same with a cited decision that holds. Five readings send the run back to
+`wait` with nothing written and `teardown_topic` cleared, the reason in
+`coord/off_path_facts.json` (`why`): `unknown-topic`, a unit no Holdings
+row's Worker names; `open-pr`, a pull request of the unit
+still open or a draft, named in the token, which is merged or closed before
+the unit can close this way; `unreadable`, facts that can't be trusted (a
+Pull request cell that isn't the unit's own pull request in its own
+repository and branch, a branch name git wouldn't take, a read that failed
+or ran past its deadline, a response outside the shape asked for, a list
+that may be cut short);
+`bad-decision`, a cited decision koto can't find, reversed or refused, not a
+settled judgment, with no decider, whose subject pointer isn't
+`unit:<the unit>`, recorded before the unit was dispatched, or decided by
+this run itself; and `unmerged-work`, a unit with nothing merged onto its
+default branch whose worker is still live and whose branch, named in the
+token, holds commits no merged pull request carries, which teardown wouldn't
+remove: get that work into a pull request, or have the worker removed, and
+tick the event again.
+
 ## finding_facts
 
 Reading a misbehavior finding. koto runs `finding-facts.sh` itself: it reads
@@ -5699,6 +6115,36 @@ you haven't marked seen: the `unseen` field of `state-handover.sh --session
 have acted on with `shirabe question seen <session>:<id> --in
 {{SESSION_NAME}}`.
 
+## release_roadmap_stopped
+
+Handing the roadmap's issue back before the run stops. koto runs
+`take-check.sh` itself. When this run took or adopted the issue, run the
+command in `coord/release.json`'s `remove`
+(`gh issue edit <n> --repo <owner/repo> --remove-assignee <login>`) and tick
+again with no evidence; the action reads the issue back. Nothing owed passes
+at once.
+
+## release_roadmap_handed_over
+
+Handing the roadmap's issue back before the run ends handed over. When this
+run took or adopted the issue, run the command in `coord/release.json`'s
+`remove` and tick again with no evidence; the action reads the issue back.
+Nothing owed passes at once.
+
+## release_roadmap_declined
+
+Another account took the roadmap's issue at the same time. Run the command in
+`coord/release.json`'s `remove`, which removes only this session's login, and
+tick again with no evidence. The run then ends declined, naming the other
+account.
+
+## release_milestone
+
+Handing a milestone's issue back: this run took it and either another
+account took it at the same time, or it stands paused with no worker. Run the
+command in `coord/release.json`'s `remove` and tick again with no evidence;
+once the read-back shows the login gone, the run goes back to `pick_facts`.
+
 ## done
 
 The scope is done. Print the report with `coordinate-report.sh`.
@@ -5717,3 +6163,9 @@ The run stopped. Print the report with `coordinate-report.sh`.
 
 The roadmap is missing or not Active; nothing was dispatched. Print the report
 with `coordinate-report.sh`.
+
+## done_declined
+
+The issue this run would take is held or contested elsewhere, or a take was
+crowded or dropped; nothing was dispatched. `failure_reason` names the holder
+and the way forward. Print the report with `coordinate-report.sh`.

@@ -577,6 +577,9 @@ ln -s "$PLUGIN_ROOT/skills/work-on/references" "$FAKE_ROOT/skills/work-on/refere
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/fix-kind.sh" "$FAKE_ROOT/skills/work-on/scripts/fix-kind.sh"
 mkdir -p "$FAKE_ROOT/scripts"
 ln -s "$PLUGIN_ROOT/scripts/lib" "$FAKE_ROOT/scripts/lib"
+# take_issue's action and the claim read it runs, the same way.
+ln -s "$PLUGIN_ROOT/skills/work-on/scripts/issue-take.sh" "$FAKE_ROOT/skills/work-on/scripts/issue-take.sh"
+ln -s "$PLUGIN_ROOT/scripts/unit-claim.sh" "$FAKE_ROOT/scripts/unit-claim.sh"
 # The same action writes the test-change ledger's header first, after
 # checking koto against shirabe's minimum.
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/test-change.sh" "$FAKE_ROOT/skills/work-on/scripts/test-change.sh"
