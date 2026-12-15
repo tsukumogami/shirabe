@@ -45,18 +45,36 @@ on:
       - 'scripts/bash-floor/skill-session.list'
       - '.tsuku.toml'
       - '.github/workflows/check-skill-session.yml'
+  # build-and-test.yml's proof run calls this with inject-download-failure
+  # set, so every tool download here fails its first attempt on purpose.
+  workflow_call:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, to prove the retries'
+        type: boolean
+        required: false
+        default: false
+
+# The jobs read the checkout and nothing else of the repository's. Declared
+# so build-and-test.yml's proof job can hold exactly the same.
+permissions:
+  contents: read
 
 env:
   # `tsuku install` calls the GitHub API; the token
   # keeps shared runners from hitting the unauthenticated rate limit.
   GITHUB_TOKEN: ${{ github.token }}
+  # What the retried downloads in .github/actions/setup-suites read: `true`
+  # only on the proof run that asks for it.
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own run
-# and is never cancelled.
+# workflow's name plus the pull request; any other event groups on its own
+# run and is never cancelled. The name is written out, not
+# github.workflow, which a called workflow reads as its caller's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: Check skill-session-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -81,15 +99,13 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install jq
 
-      - name: Install tsuku (Linux)
+      # tsuku and the newest koto, each download retried
+      # (.github/actions/setup-suites).
+      - name: Install tsuku and koto (Linux)
         if: runner.os == 'Linux'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      - name: Install project tools (Linux)
-        if: runner.os == 'Linux'
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
+        uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
 
       - name: Assert koto meets the floor (Linux)
         if: runner.os == 'Linux'
