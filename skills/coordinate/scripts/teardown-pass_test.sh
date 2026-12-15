@@ -542,6 +542,19 @@ case "$(cat "$ARCHD/RESULT" 2>&1)" in
     "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
     *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
 esac
+# shirabe#2451: the harness now words it No session matching. The pass reads
+# the listings, never rm's wording, so this ends done too.
+setup_run
+: >"$ST/destroy-takes-job"
+printf "No session matching '%s'\n" "$JID" >"$ST/rm-says"
+run_pass
+[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done $ARCHD" ] && [ "$RES" = "done" ] \
+    && ok "rm says No session matching after destroy took the job: the pass is done" \
+    || bad "rm says No session matching after destroy took the job: the pass is done" "exit $RC: $LAST"
+case "$(cat "$ARCHD/RESULT" 2>&1)" in
+    "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
+    *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
+esac
 # rm_fails <label> <reason>: rm printed No job matching, but the job isn't
 # gone everywhere (or rm said something else): the pass stays incomplete.
 rm_fails() {
