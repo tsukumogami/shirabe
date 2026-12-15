@@ -9,8 +9,8 @@
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
-#   - a row with no need behind it, a queue read that fails and one that runs
-#     past its deadline each print the table with the row marked not yet
+#   - a row with no need behind it, and a queue read that fails, comes back
+#     partial or runs past its deadline, each print the table with the row marked not yet
 #     backed, never a refused table.
 #
 # Usage: bash skills/coordinate/scripts/need-raise_test.sh
@@ -151,6 +151,17 @@ chmod +x "$T/shirabe-fail" "$T/shirabe-slow"
 OUT=$(SHIRABE_BIN="$T/shirabe-fail" view --queue coord); RC=$?
 [ "$RC" = 0 ] && row fv2-worker | grep -qF "| blocked; not yet backed (the question queue read failed (exit 5)) |" \
     && ok "a failed queue read prints the table, the rows marked not yet backed" || bad "a failed queue read prints the table" "exit $RC: $OUT $(cat "$T/view.err")"
+# A partial read: pending says some sessions could not be read. A row whose
+# need it still lists is backed; one it doesn't list says the read was partial.
+cat > "$T/shirabe-partial" <<EOS
+#!/usr/bin/env bash
+"$SHIRABE" "\$@" | jq -c '.incomplete = [{"session":"other","reason":"unreadable"}]'
+EOS
+chmod +x "$T/shirabe-partial"
+OUT=$(SHIRABE_BIN="$T/shirabe-partial" view --queue coord); RC=$?
+[ "$RC" = 0 ] && row fv2-worker | grep -qF "| blocked; question \`$ID1\` |" \
+    && row plugin-cli | grep -qF "| blocked; not yet backed (the question queue read was partial; no open need under" \
+    && ok "a partial queue read backs the rows it lists and marks the rest" || bad "a partial queue read backs what it lists" "exit $RC: $OUT $(cat "$T/view.err")"
 START=$(date +%s)
 OUT=$(SHIRABE_BIN="$T/shirabe-slow" PROGRESS_QUEUE_DEADLINE=1 view --queue coord); RC=$?
 END=$(date +%s)
