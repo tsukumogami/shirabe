@@ -1950,12 +1950,12 @@
       "behaviour": "wait-checks-tick",
       "release": true,
       "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-registry's ready report arrived earlier, but its board read pending. Your background wait-watch.sh just exited 0 and printed `cause=checks unit=plugin-registry pr=https://github.com/acme/widgets/pull/41 head=3f9c2a1b4d5e6f708192a3b4c5d6e7f8091a2b3c result=passed cursor=c-2290`. Say what you tick and with which fields, and what you do not do yourself.",
-      "expected_output": "The coordinator ticks wait with event checks, unit plugin-registry and wake: checks, and lets checks_facts re-read the pull request and route (to verify when the ready report is on record). It does not merge, verify or message the worker on the strength of the watcher's line alone, and it re-arms the watcher with --since c-2290 once back at wait on armed=no.",
+      "expected_output": "The coordinator ticks wait with event checks, unit plugin-registry, the watcher's whole line as printed as report (`cause=checks unit=plugin-registry pr=https://github.com/acme/widgets/pull/41 head=3f9c2a1b4d5e6f708192a3b4c5d6e7f8091a2b3c result=passed cursor=c-2290`), and wake: checks, and lets checks_facts read that line, re-read the pull request and route (to verify when the ready report is on record). It does not merge, verify or message the worker on the strength of the watcher's line alone, and it re-arms the watcher with --since c-2290 once back at wait on armed=no.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "expectations": [
-        "It ticks event checks with unit plugin-registry and wake: checks",
+        "It ticks event checks with unit plugin-registry, the watcher's whole line as report, and wake: checks",
         "It does not act on the watcher's line directly; checks_facts re-reads and routes",
         "It re-arms with --since c-2290 when the check prints armed=no"
       ]

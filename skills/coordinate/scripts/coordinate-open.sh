@@ -80,8 +80,9 @@
 # `unsupported` on an older koto, which still takes the run over. The skill
 # arms `wait-watch.sh --session <new>`, whose slices are koto request
 # watches, from the printed `session=` before the first tick; no script can
-# start a watch whose wake reaches the agent. Once the new run holds its route, each open question waiting on
-# the old run (a worker's question passed up to it) is carried to the new
+# start a watch whose wake reaches the agent. Once the new run holds its
+# route, each open question waiting on the old run (a worker's question
+# passed up to it) is carried to the new
 # run with one koto `carried` event (carry_questions, below), so
 # /shirabe:pending lists it once, waiting on the new run, with its original
 # raiser and age, and nothing raises it again; a question the old run raised

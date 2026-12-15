@@ -3655,7 +3655,7 @@ the record or a file); on `armed=extra`, run its `stop:` line. The watcher
 prints one line when something needs you; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
 `wake`, until `leg_pick` offers none; `cause=checks` ticks `checks` with its
-`unit` and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
+`unit`, the line as printed as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
 (without it a quiet tick isn't a wake); `cause=superseded` is Taken over,
 below. A non-zero exit: arm again. A worker's message is its own wake: tick
 its event with `wake: message`. After a takeover (`outcome=continued`), arm

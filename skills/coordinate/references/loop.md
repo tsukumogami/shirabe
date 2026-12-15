@@ -608,9 +608,12 @@ run's log is the wake record (`coord-log.sh wake-record`). `cause=ring`
 ticks `leg` with `wake: ring`, then `leg` again until `leg_pick` offers
 none; those follow-up ticks carry no `wake`, so they stay in that ring's
 record, and the same ticks take in questions addressed to the run.
-`cause=checks` ticks `checks` with the line's `unit` and `wake: checks`;
-`checks_facts` re-reads the pull request, because the line may already be
-stale. `cause=superseded` stops the run as the Taken over paragraph says:
+`cause=checks` ticks `checks` with the line's `unit`, the whole line as
+printed as `report`, and `wake: checks`. `checks_facts` reads the line from
+that `report` (one that isn't the watcher's six-field checks line finishes
+`unreadable`, and the finish is never recorded as seen, so the next watcher
+wakes on it again), then re-reads the pull request, because the line may
+already be stale. `cause=superseded` stops the run as the Taken over paragraph says:
 tick nothing and arm nothing. A worker's message arrives as its own turn and
 ticks its event with `wake: message`.
 
