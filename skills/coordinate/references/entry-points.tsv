@@ -75,13 +75,20 @@
 # take that shape (docs/designs/DESIGN-coordinate-successor-role.md,
 # Decision 3).
 #
+# /coordinate answers the `coordinate` leg: coordinate-open.sh takes
+# --koto-leg=<request>:coordinate and binds the run at its open, and every
+# terminal of coordinate.md fills outcome, scope, host and record. A
+# successor coordinator is a new session that koto refuses its
+# predecessor's leg, so the predecessor answers `handed_over` and the
+# parent opens a new leg for the successor (shirabe#2681).
+#
 scope	scope	scope.md	TOPIC=arg	--auto,--interactive,--intent=continue,--intent=stop,--coordinated,--no-coordinated,--max-rounds=*	any	-
 execute	execute	execute.md,execute-coordinated.md	PLAN_SLUG=plan-slug	--auto,--interactive,--merge,--review-floor=*,--review-ceiling=*	any	-
 deliver	deliver	deliver.md	TOPIC=arg	--auto,--interactive,--no-merge,--coordinated,--no-coordinated,--max-rounds=*,--review-floor=*,--review-ceiling=*	any	-
 work-on	work-on	work-on.md	-	--auto,--interactive,--review-floor=*,--review-ceiling=*,--delivery=partial,--delivery-reason=*	any	-
 explore	explore	skill-session.md	-	--auto,--interactive	any	-
 decision	decision	skill-session.md	-	--auto	any	-
-coordinate	-	-	-	-	any	-
+coordinate	coordinate	coordinate.md	-	-	any	-
 release	release	skill-session.md	-	--dry-run	any	-
 charter	-	-	-	--auto,--interactive,--max-rounds=*	any	-
 brief	-	-	-	-	any	-

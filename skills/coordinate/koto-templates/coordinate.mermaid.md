@@ -204,13 +204,20 @@ stateDiagram-v2
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 136
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 137
     roadmap_close --> done : gates.roadmap_close_verdict.exit_code: 135
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 0, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: -1, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 1, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 126, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 127, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 137, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 143, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 0, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: -1, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 1, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 126, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 127, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 137, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 143, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 0, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: -1, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 1, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 126, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 127, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 137, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 143, gates.successor_kept.exists: true, step: closed
     roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 0, step: handed_over
     roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: -1, step: handed_over
     roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 1, step: handed_over
@@ -221,7 +228,8 @@ stateDiagram-v2
     roadmap_status --> record : evidence.unit: present, status: opened
     roadmap_status --> milestone_verdict : evidence.unit: present, status: verdict_owed
     roadmap_status --> wait : status: failed
-    rotation_end --> done : gates.reasoning_written.exit_code: 0, reasoning: written
+    rotation_end --> done : gates.reasoning_written.exit_code: 0, gates.successor_kept.exists: false, reasoning: written
+    rotation_end --> done_succeeded : gates.reasoning_written.exit_code: 0, gates.successor_kept.exists: true, reasoning: written
     start --> start_posture : gates.start_verdict.exit_code: 20
     start --> start_posture : gates.start_verdict.exit_code: 21
     start --> done_not_active : gates.start_verdict.exit_code: 22
@@ -286,7 +294,8 @@ stateDiagram-v2
     wait --> reconcile_pass : event: moved
     wait --> failure : event: redispatch
     wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
-    wait --> done_stopped : event: end, vars.DISCIPLINE: {"is_set":false}
+    wait --> done_stopped : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
+    wait --> done_succeeded : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
     wait_leg --> take_report : gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> leg_spent : gates.leg_result.disposition: resolved, gates.leg_result.source: explicit
     wait_leg --> leg_spent : gates.leg_result.disposition: resolved, gates.leg_result.source: refused
@@ -298,6 +307,7 @@ stateDiagram-v2
     done_handed_over --> [*]
     done_not_active --> [*]
     done_stopped --> [*]
+    done_succeeded --> [*]
     note left of classify_report
         gate: report_pr
     end note
@@ -400,11 +410,17 @@ stateDiagram-v2
     note left of roadmap_close_step
         gate: cut_capture_close
     end note
+    note left of roadmap_close_step
+        gate: successor_kept
+    end note
     note left of rotation_end
         gate: cut_capture_close
     end note
     note left of rotation_end
         gate: reasoning_written
+    end note
+    note left of rotation_end
+        gate: successor_kept
     end note
     note left of start
         gate: start_verdict
@@ -438,6 +454,9 @@ stateDiagram-v2
     end note
     note left of verify_board
         gate: verify_board_verdict
+    end note
+    note left of wait
+        gate: successor_kept
     end note
     note left of wait_leg
         gate: leg_result
