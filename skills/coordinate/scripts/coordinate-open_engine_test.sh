@@ -26,7 +26,10 @@
 # dispatcher takes the earlier run's route; a failed route link warns after
 # session=; two failed links record both dispatchers under one warning line,
 # and a later link to one that works takes away only its own line, the key
-# going with the last. Behind a koto
+# going with the last. --koto-leg=<request>:coordinate, in either form,
+# binds the new run to its caller's leg at the open; another leg name, a leg
+# with no request, or the flag given twice is usage with nothing opened and
+# nothing bound (shirabe#2681). Behind a koto
 # that refuses reads of a live source as bound to another directory
 # (session_bound_elsewhere): a carry refused part way is refused=bound-elsewhere
 # naming `koto session rebind <run> --to <this directory>` and the order, and
@@ -825,6 +828,38 @@ grep -q 'start again without --dispatched-by' "$T/err" && pass "  ... saying to 
 # Hosts A and B share a bucket served by testdata/fake-s3.py; each has its own
 # HOME, cache and workspace (testdata/cloud-hosts.sh). Everything from here
 # needs koto's `session import`, which the start above already required.
+echo "== --koto-leg =="
+# shirabe#2681: a nested coordinator binds its caller's `coordinate` leg at its
+# open; any other leg name is refused before koto runs, and nothing is bound.
+leg_req() { koto request create --role coordinate --template coordinate.md --inputs '{}' --requested-by coord-parent --coordinator-of-record coordinate-leg-parent | jq -r .request_id; }
+leg_bound() { koto request get "$1" | jq -r '(.request // .) | .legs.coordinate.bound_child // ""'; }
+open_leg() { # open_leg <leg tokens...>: the opener on the milestones roadmap with the tokens after it
+    printf '%s\n' "$@" | jq -R . | jq -sc --argjson r "$RMV2" '$r + .' > "$T/leg-args.json" || return 99
+    with_role "$(cat "$T/leg-args.json")" > "$T/args.json"
+    bash "$OPEN" --plugin-root "$T/plugin" "$T/args.json" 2>"$T/err"
+}
+LREQ=$(leg_req)
+BEFORE=$(sessions)
+for bad in "--koto-leg=$LREQ:work-on" "--koto-leg=$LREQ" "--koto-leg=:coordinate"; do
+    open_leg "$bad" > "$T/out"; rc=$?
+    if [ $rc -eq 64 ] && [ "$(sessions)" = "$BEFORE" ] && [ -z "$(leg_bound "$LREQ")" ]; then pass "${bad%%=*}=${bad#*=} is refused as usage, nothing opened or bound"
+    else fail "${bad%%=*}=${bad#*=} is refused as usage, nothing opened or bound" "rc=$rc $(cat "$T/out" "$T/err")"; fi
+done
+grep -q 'the one leg /coordinate answers' "$T/err" && pass "  ... the refusal names the one leg /coordinate answers" || fail "  ... the refusal names the one leg /coordinate answers" "$(cat "$T/err")"
+open_leg "--koto-leg=$LREQ:coordinate" "--koto-leg=$LREQ:coordinate" > "$T/out"
+eq "--koto-leg given twice is usage" 64 $?
+eq "  ... and binds nothing" "" "$(leg_bound "$LREQ")"
+sleep 1
+OUT=$(open_leg --koto-leg "$LREQ:coordinate"); eq "--koto-leg <request>:coordinate opens the run" 0 $?
+SLEG=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
+[ -n "$SLEG" ] && pass "  ... printing session=" || fail "  ... printing session=" "$OUT $(cat "$T/err")"
+eq "  ... bound to the caller's leg at its open" "${SLEG:-no session}" "$(leg_bound "$LREQ")"
+LREQ2=$(leg_req)
+sleep 1
+OUT=$(open_leg "--koto-leg=$LREQ2:coordinate"); eq "the =value form opens and binds too" 0 $?
+S2=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
+eq "  ... to its own leg" "${S2:-no session}" "$(leg_bound "$LREQ2")"
+
 echo "== two hosts =="
 . "$HERE/testdata/cloud-hosts.sh"
 ktg_on_exit 's3_stop; case "$T" in */coordinate-open-engine.*) rm -rf "$T" ;; esac'
