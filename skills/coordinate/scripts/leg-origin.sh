@@ -77,7 +77,6 @@ LEG=${RL#*:}
 [[ $SESSION =~ $DC_RE_SESSION ]] || { printf '%s: the session name is malformed\n' "$PROG" >&2; exit 2; }
 [[ $REQ =~ $DC_RE_REQ ]] || { printf '%s: the request id is malformed\n' "$PROG" >&2; exit 2; }
 [[ $LEG =~ $DC_RE_LEG ]] || { printf '%s: the leg name is malformed\n' "$PROG" >&2; exit 2; }
-command -v jq >/dev/null 2>&1 || { printf '%s: jq is not on PATH\n' "$PROG" >&2; exit 2; }
 
 KEY=$(dc_leg_get "$SESSION" "$REQ" "$LEG")
 case "$?" in
@@ -89,7 +88,7 @@ KEPT=$(dc_leg_field "$KEY" harness_id) || { printf '%s: the leg key for %s:%s co
 [[ $KEPT =~ $DC_RE_HARNESS_ID ]] || KEPT=""
 
 VIEW=$("$KOTO" request get "$REQ" </dev/null) || { printf '%s: koto could not read request %s\n' "$PROG" "$REQ" >&2; exit 2; }
-LV=$(jq -ce --arg l "$LEG" '(.request // .) | .legs[$l] // empty | select(type == "object")' <<<"$VIEW" 2>/dev/null) \
+LV=$(jq -ce --arg l "$LEG" '(.request // .) | .legs[$l] // empty | select(type == "object")' <<<"$VIEW") \
     || { printf '%s: request %s has no readable leg %s\n' "$PROG" "$REQ" "$LEG" >&2; exit 2; }
 
 # say <status line> <exit under --gate> <sentence>

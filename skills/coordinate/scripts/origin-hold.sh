@@ -102,7 +102,6 @@ done
 [[ $SESSION =~ $DC_RE_SESSION ]] || die 2 "the session name is malformed"
 [ "$MODE" = content ] && { [ -n "$OUT" ] || usage; }
 [ "$MODE" != content ] && [ -n "$OUT" ] && usage
-command -v jq >/dev/null 2>&1 || die 2 "jq is not on PATH"
 
 WD=$(mktemp -d "${TMPDIR:-/tmp}/origin-hold.XXXXXX") || die 2 "mktemp failed"
 trap 'rm -rf "$WD"' EXIT
@@ -128,7 +127,7 @@ entry() {
 hold() {
     HOLD=$(ctx origin_hold) || die 2 "cannot read origin_hold"
     [ -n "$HOLD" ] || die 2 "origin_hold is not set: the hold has no leg"
-    jq -e 'type == "object"' <<<"$HOLD" >/dev/null 2>&1 || die 2 "origin_hold is not a JSON object"
+    jq -e 'type == "object"' <<<"$HOLD" >/dev/null || die 2 "origin_hold is not a JSON object"
     TOPIC=$(jq -r '.topic // "" | strings' <<<"$HOLD")
     REQ=$(jq -r '.request // "" | strings' <<<"$HOLD")
     LEG=$(jq -r '.leg // "" | strings' <<<"$HOLD")
@@ -144,7 +143,7 @@ hold() {
 person_answer() {
     jq -e '((.reading // .decision.reading) == "verified")
         and (.decision.decider.kind == "person")
-        and (.status == null or .status == "in-effect")' <<<"$1" >/dev/null 2>&1
+        and (.status == null or .status == "in-effect")' <<<"$1" >/dev/null
 }
 
 # owner_answer: sets ANSWER to accept or refuse and returns 0; otherwise
@@ -160,7 +159,7 @@ owner_answer() {
     fi
     [[ $q =~ ^[A-Za-z0-9._-]+/[0-9]+$ ]] || { printf '%s: origin_question is not a question identity\n' "$PROG" >&2; return 2; }
     h=$("$KOTO" decisions history "$q" </dev/null) || { printf '%s: cannot read the question for %s\n' "$PROG" "$TOPIC" >&2; return 2; }
-    case "$(jq -r '.open | tostring' <<<"$h" 2>/dev/null)" in
+    case "$(jq -r '.open | tostring' <<<"$h")" in
         true) printf '%s: the question for %s is still open\n' "$PROG" "$TOPIC" >&2; return 1 ;;
         false) ;;
         *) printf '%s: the question for %s reads neither open nor closed\n' "$PROG" "$TOPIC" >&2; return 2 ;;
@@ -177,7 +176,7 @@ owner_answer() {
     # Whose answer counts, as decide-first-gate.sh reads it: a verified
     # person's answer in effect, or a settle in effect whose basis holds one
     # (a session relaying the owner's answer).
-    if ! jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null 2>&1; then
+    if ! jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null; then
         printf '%s: the answer for %s is no longer in effect\n' "$PROG" "$TOPIC" >&2
         return 4
     fi
@@ -189,7 +188,7 @@ owner_answer() {
             } ;;
         settled)
             local b bs found=""
-            bs=$(jq -r '.decision.basis[]? | "\(.session):\(.id)"' <<<"$shown" 2>/dev/null) || bs=""
+            bs=$(jq -r '.decision.basis[]? | "\(.session):\(.id)"' <<<"$shown") || bs=""
             for b in $bs; do
                 shown_b=$("$KOTO" decisions show "${b%%:*}" "${b#*:}" </dev/null) || { printf '%s: cannot read the basis of the answer for %s\n' "$PROG" "$TOPIC" >&2; return 2; }
                 person_answer "$shown_b" && { found=1; break; }
@@ -214,13 +213,13 @@ owner_answer() {
 case "$MODE" in
 enter)
     TARGET=$(ctx wait_target) || die 2 "cannot read wait_target"
-    TOPIC=$(jq -r 'select(.path == "leg") | .topic // "" | strings' <<<"$TARGET" 2>/dev/null)
-    REQ=$(jq -r 'select(.path == "leg") | .request // "" | strings' <<<"$TARGET" 2>/dev/null)
-    LEG=$(jq -r 'select(.path == "leg") | .leg // "" | strings' <<<"$TARGET" 2>/dev/null)
+    TOPIC=$(jq -r 'select(.path == "leg") | .topic // "" | strings' <<<"$TARGET")
+    REQ=$(jq -r 'select(.path == "leg") | .request // "" | strings' <<<"$TARGET")
+    LEG=$(jq -r 'select(.path == "leg") | .leg // "" | strings' <<<"$TARGET")
     dc_valid_topic "$TOPIC" || die 2 "wait_target names no leg-bound topic"
     [[ $REQ =~ $DC_RE_REQ ]] && [[ $LEG =~ $DC_RE_LEG ]] || die 2 "wait_target names no valid leg"
     OLD=$(ctx origin_hold) || die 2 "cannot read origin_hold"
-    if [ -n "$OLD" ] && jq -e --arg r "$REQ" --arg l "$LEG" '.request == $r and .leg == $l' <<<"$OLD" >/dev/null 2>&1; then
+    if [ -n "$OLD" ] && jq -e --arg r "$REQ" --arg l "$LEG" '.request == $r and .leg == $l' <<<"$OLD" >/dev/null; then
         exit 0
     fi
     LINE=$(bash "$LEG_ORIGIN" "$SESSION" "$REQ:$LEG" 2>/dev/null)
