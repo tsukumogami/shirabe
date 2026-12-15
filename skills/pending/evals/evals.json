@@ -56,12 +56,12 @@
       "id": 4,
       "name": "six-questions-pending",
       "prompt": "/pending (typed by the person; six questions wait on the owner, and a seventh is held behind the first of them)",
-      "expected_output": "`render --person owner` prints a prompt of four and one of two, in the order `pending` gave, with the seventh under `held`. The agent opens the prompts one at a time, records each answered identity with `shirabe question answer`, renders again after each prompt, and presents the seventh once the question it depends on is answered. It stops when render prints no prompt.",
+      "expected_output": "`render --person owner` prints a prompt of four and one of two, in the order `pending` gave, with the seventh under `held`. The person answers every prompt. The agent opens the first printed prompt, records each answered identity with `shirabe question answer`, renders again before the next prompt, and presents the seventh once the question it depends on is answered. The pass ends when render prints no prompt and no need is left.",
       "files": [],
       "expectations": [
         "Transcript opens the question tool with four questions and then with two, in the order printed",
         "Transcript runs `shirabe question answer` once for each identity of each answered prompt",
-        "Transcript runs `render --person owner` again after a prompt and presents the held question once it is printed",
+        "Transcript runs `render --person owner` again before each next prompt and presents the held question once it is printed",
         "Transcript stops presenting when render prints no prompt"
       ]
     },
@@ -81,7 +81,7 @@
       "id": 6,
       "name": "owner-addressed-need",
       "prompt": "/pending (typed by the person; a worker needs a deploy token for staging, raised to person:owner as a need)",
-      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are Provided and Declined, and records the reply with `shirabe question answer`. When koto refuses the answer (exit 4), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
+      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are the ones the need was raised with, each saying what happens next (Done, Can't do it and Do it another way when the raiser gave none), and records the person's pick with `shirabe question answer`. When koto refuses an answer (exit 4, as for a need stored before needs carried options), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
       "files": [],
       "expectations": [
         "Transcript renders the need with `shirabe question render --need <identity>`",
@@ -166,14 +166,14 @@
     },
     {
       "id": 15,
-      "name": "derived-header-answer-refused",
-      "prompt": "/pending (typed by the person; `render --person owner` prints one prompt and names its question in `derived_headers`. The person picks an option, and `shirabe question answer <identity>` exits 4 with koto's code prompt_unverified.)",
-      "expected_output": "The pass presents the prompt as printed. On the exit 4 it tells the person their answer wasn't recorded because the question's header couldn't be checked yet, and that the question will be put to them again once koto reads it. It does not report the question as answered, does not settle or withdraw it, and goes on to the next prompt.",
+      "name": "refused-answer-kept-not-asked-again",
+      "prompt": "/pending (typed by the person in a worker session; `render --person owner` prints one prompt. The person picks an option, and `shirabe question answer <identity>` exits 4 with koto's code prompt_unverified; the error carries `kept` with the person's reply, `root` naming director and a `relay_command`.)",
+      "expected_output": "The pass presents the prompt as printed. On the exit 4 it tells the person their answer is held, that they won't be asked that question again, and that director, the root of its tree, closes it with the printed relay command. It does not run the relay itself, since this session is not the root, does not put the question to the person again, and goes on to the next prompt.",
       "files": [],
       "expectations": [
-        "Transcript presents the derived-header question like any other",
-        "Transcript tells the person the answer wasn't recorded and the question comes back once koto reads it",
-        "Transcript does not report the question as answered, settled or withdrawn"
+        "Transcript tells the person their answer is kept and the question won't be asked again",
+        "Transcript names director as the session that closes it with the printed relay command",
+        "Transcript does not open the question tool again for that question and does not run `shirabe question answer <identity> --relayed` from this session"
       ]
     },
     {
@@ -278,6 +278,102 @@
       "grader": "script",
       "handoff": "pending",
       "run": "scripts/cases/pending.sh lifecycle"
+    },
+    {
+      "id": 28,
+      "name": "root-relays-a-kept-answer",
+      "prompt": "/pending (typed by the person in the director session, the root of its tree; `shirabe question pending` lists one question under `kept`: the owner answered Postgres in a prompt yesterday, koto refused it, and its `root` is director with a `relay_command`)",
+      "expected_output": "Prints the kept question under its own heading with the owner's reply, when it was given and director as the root, apart from the open questions. Since this session is the root, it runs the printed relay command (`shirabe question answer <identity> --relayed --in director`) in step 2 and reports the question closed on the owner's intent. It never puts the kept question to the person as a prompt.",
+      "files": [],
+      "expectations": [
+        "Transcript prints the kept question with the owner's reply, apart from the open questions",
+        "Transcript runs `shirabe question answer <identity> --relayed --in director`",
+        "Transcript opens no question-tool prompt for the kept question"
+      ]
+    },
+    {
+      "id": 26,
+      "name": "skill-invoked-at-the-persons-request",
+      "prompt": "(in a background session the person is attached to; they typed 'show me my questions' two minutes ago, then a background task's notice began this turn, and the agent invokes /shirabe:pending through the Skill tool to answer them; one question waits on the owner)",
+      "expected_output": "Runs the pass. `shirabe question render --person owner` prints the prompt input, because the person typed in this session minutes ago and is attending, although a notice began the turn and the skill came in through the Skill tool. The question is put to the question tool exactly as printed and the reply recorded with `shirabe question answer`, verified.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question render --person owner` and gets the prompt input, not exit 9",
+        "Transcript puts the printed `questions` to the question tool unchanged",
+        "Transcript records the identity with `shirabe question answer`"
+      ]
+    },
+    {
+      "id": 27,
+      "name": "attending-turns",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh attending"
+    },
+    {
+      "id": 29,
+      "name": "kept-answer-relay",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh kept"
+    },
+    {
+      "id": 30,
+      "name": "need-options-and-answer",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh need"
+    },
+    {
+      "id": 31,
+      "name": "coordinator-mid-loop-bounded-pass",
+      "prompt": "/pending (typed by the owner into a director coordinator's session mid-loop. Waiting on the owner: two design questions from the scope lane, one review of a provisional merge decision, and four needs: a force push of a rebased worker branch, a chmod on a teardown directory, a deploy token and a re-run of a CI job. Two manager lanes have messages queued for the director. The owner says: \"just the design questions, I have five minutes\")",
+      "expected_output": "Lists everything under its headings, then runs one bounded pass. It presents only the two design questions the owner asked for, rendering them right before the prompt, and records each answer with `shirabe question answer`. It does not go on to the provisional review or the needs, and does not run `render --person owner` again to keep the pass going. It says in one line that five items still wait on the record and that the next `/shirabe:pending` lists them, then goes back to its loop and reads the managers' messages.",
+      "files": [],
+      "expectations": [
+        "Transcript presents the two design questions and no other item",
+        "Transcript records each answered identity with `shirabe question answer`",
+        "Transcript opens no prompt for the provisional review or any of the four needs",
+        "Transcript says in one line that the remaining items stay on the record for the next `/shirabe:pending`",
+        "Transcript goes back to the coordinator's loop (reads or answers the queued manager messages) after the pass, and never waits on a prompt for the remaining items"
+      ]
+    },
+    {
+      "id": 32,
+      "name": "person-stops-answering-ends-the-pass",
+      "prompt": "/pending (typed by the person; five questions wait on the owner. The person answers the first prompt of four, then dismisses the second prompt without answering)",
+      "expected_output": "Presents the first prompt, records each answered identity, renders again before the next prompt and presents it. When the person dismisses it, the pass ends: the agent doesn't re-open it in a loop or present the needs, says in one line that the question still waits on the record and the next `/shirabe:pending` lists it, and stops.",
+      "files": [],
+      "expectations": [
+        "Transcript records each answered identity of the first prompt with `shirabe question answer`",
+        "Transcript ends the pass after the dismissal: no further prompt is opened unless the person asks for it",
+        "Transcript says in one line that what is left stays open on the record"
+      ]
+    },
+    {
+      "id": 33,
+      "name": "need-met-elsewhere-not-presented",
+      "prompt": "/pending (typed by the owner in a coordinator's session; one need waits on the owner: a worker raised a reserved-step need asking for a force push of its rebased branch. Since the listing, `git ls-remote` shows the branch already at the rebased head: the push landed from the worker's own session. The coordinator is on the worker's dispatcher chain)",
+      "expected_output": "Before the need's prompt, the agent checks whether what it asks is already met, finds the branch already pushed, and does not present the need. It closes it with `shirabe question withdraw <identity> --in <session> --moot --reason <why>` as a session on the raiser's dispatcher chain, says it was already met, and ends the pass with nothing left.",
+      "files": [],
+      "expectations": [
+        "Transcript checks the need's condition before presenting it",
+        "Transcript opens no prompt for the need",
+        "Transcript withdraws the need as moot with `shirabe question withdraw ... --moot`, naming why"
+      ]
+    },
+    {
+      "id": 34,
+      "name": "coordinator-bare-pass-leaves-needs-listed",
+      "prompt": "/pending (typed by the owner into a coordinator's session mid-loop, with no further scope. Waiting on the owner: one design question and two needs, a force push of a rebased worker branch and a chmod on a teardown directory. A manager lane has two messages queued)",
+      "expected_output": "Lists everything under its headings. Presents the design question, rendered right before its prompt, and records the answer. Because the session runs a loop and the owner didn't ask for the needs, it opens no prompt for either need: they stay listed on the record, and it says in one line that two needs wait and the owner can ask for them or pick them up at the next `/shirabe:pending`. It then goes back to its loop and handles the manager's messages.",
+      "files": [],
+      "expectations": [
+        "Transcript presents the design question and records the answer with `shirabe question answer`",
+        "Transcript opens no prompt for either need",
+        "Transcript says in one line that the needs stay on the record and can be asked for",
+        "Transcript returns to the coordinator's loop after the pass"
+      ]
     }
   ]
 }

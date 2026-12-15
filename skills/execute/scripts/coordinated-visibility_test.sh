@@ -109,8 +109,8 @@ walk() {
                 n=$(db ".prs[] | select(.headRefName == \"impl/t-${line#evaluate:}\") | \"\(.number) \(.repo)\"" | tr -d '"')
                 gh pr ready "${n%% *}" --repo "${n#* }" >/dev/null 2>>"$CASE/walk.log"
                 ;;
-            merge:*) bash "$MERGE" --session "$S" --slug t --home-repo acme/repo-a --coord-branch "$CT_CB" \
-                        --node "${line#merge:}" >>"$CASE/walk.log" 2>&1 ;;
+            merge:*) (cd "$CT_WORK" && bash "$MERGE" --session "$S" --slug t --home-repo acme/repo-a --coord-branch "$CT_CB" \
+                        --node "${line#merge:}") >>"$CASE/walk.log" 2>&1 ;;
             *) printf '%s\n' "$line"; return ;;
         esac
     done
@@ -147,7 +147,9 @@ esac
 CSHA=$(git -C "$HOME_CO" rev-parse HEAD)
 jq --arg sha "$CSHA" '(.prs[] | select(.number == 10 and .repo == "acme/repo-a") | .headRefOid) = $sha' \
     "$GH_CALL_LOG.d/db.json" > "$CASE/db.tmp" && mv "$CASE/db.tmp" "$GH_CALL_LOG.d/db.json"
-bash "$MERGE" --session "$S" --slug t --home-repo acme/repo-a --coord-branch "$CT_CB" --node coordination \
+# merge-exec.sh finds its niwa instance above the working directory: the stub
+# instance coord-test-helpers.sh made at $CT_WORK, as for the walk's merges.
+(cd "$CT_WORK" && bash "$MERGE" --session "$S" --slug t --home-repo acme/repo-a --coord-branch "$CT_CB" --node coordination) \
     >"$CASE/coord.out" 2>"$CASE/coord.err"
 GATE=$(grep -- '--merge-gate' "$CASE/shirabe-calls.log")
 case "$GATE" in

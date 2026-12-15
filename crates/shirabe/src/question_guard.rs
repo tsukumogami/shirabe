@@ -811,8 +811,9 @@ pub fn should_deny(input: &[u8], env: &Env) -> bool {
 }
 
 /// Whether a question prompt may open in `turn`. `shirabe question render`
-/// and `answer` apply it outside an unattended session; in one, they apply a
-/// stricter rule (`question::session::person_can_answer`).
+/// and `answer` apply the same rule in every run mode
+/// (`question::session::person_can_answer`), so a prompt the guard lets open
+/// is one whose answer they record.
 pub fn turn_allows_prompt(
     turn: &Turn,
     run_mode: RunMode,
