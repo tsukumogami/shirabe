@@ -2973,7 +2973,10 @@ record changed underneath). Don't repair a record by hand: the human decides.
 From `off_path_facts`, a pull request changed between the off-path write and
 record's check (a new one, a state, a draft flag, a merge commit, or whether
 that commit is on the default branch; `coord/record_confirm.json` names it),
-and `teardown_topic` is already cleared. `--off-path --withdraw` puts back the
+or, with GitHub unchanged, the unit's row became neither the cells the check
+read nor the pair the write puts there, or the Side effects merge row a
+`landed` write drops changed before the write. `teardown_topic` is already
+cleared. `--off-path --withdraw` puts back the
 row's Pull request and Verified head cells and the Side effects merge row the
 write dropped, from the sealed capture, and appends one
 `off-path <unit>: withdrawn` entry; it removes no entry. It exits 0 with

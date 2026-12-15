@@ -588,7 +588,14 @@ none open, goes to `record`. There, `state-holding.sh --session <s> --topic
 when any of those pull requests changed since the check, and writes the
 outcome: the row's merged pair (Pull request blank, Verified head the head
 GitHub merged by the later merge) and one `off-path` entry
-(`references/state-keys.md`, The off-path entry). The record check reads
+(`references/state-keys.md`, The off-path entry). A row that was already the
+merged pair when the check read it gets only the entry, and the check orders
+the outcome by the entry's time, since no record write happened. It also
+refuses (exit 65, nothing written) when the unit's row, or the Side effects
+merge row the write drops, changed since the check; tick `record` then: its
+check reads a row that is neither what the check read nor what the write puts
+there, or a changed merge row before the write, as a conflict, and the run
+goes to `record_conflict`. The record check reads
 `off-path-closed` and the run goes to `teardown`, as a `retire` would: tick
 `removed` when the instance and job are already gone, `stopped` after
 stopping a live worker. The teardown pass and `--retire` end the holding, and

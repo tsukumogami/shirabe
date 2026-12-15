@@ -101,7 +101,11 @@
 #                   by the entry's time alone. GitHub is read again
 #                   (unit-prs.sh); an outcome it no longer gives, or a pull
 #                   request it rests on that changed, is a
-#                   conflict. Confirmed, the verdict is off-path-closed: on
+#                   conflict. So is a row that is neither the cells the
+#                   check read nor the pair the write puts there, and,
+#                   before a landed write, a Side effects merge row other
+#                   than prior.merge_row: the write refuses those, and
+#                   nothing else could end the wait. Confirmed, the verdict is off-path-closed: on
 #                   to teardown
 #   finding_open    (`queued`) a Deferrals row whose Deferral starts
 #                   `misbehavior: ` (an observation GitHub couldn't take, or
@@ -624,8 +628,43 @@ off_path_facts)
         *) lib_die2 "$UP_WHY" ;;
     esac
     up_entry_text "$T/opf.json" > "$T/entry.txt" || lib_die2 "cannot build the off-path entry"
+    # The row as the write leaves it, or as the check read it before the
+    # write: anything else changed under the run while GitHub didn't, and
+    # state-holding.sh --off-path refuses to write over it, so waiting here
+    # could never end. The change is a conflict, which record_conflict
+    # repairs.
+    PRIOR_CELL=$(jq -r '.prior.pr_cell // ""' "$T/opf.json") PRIOR_HEAD=$(jq -r '.prior.verified_head // ""' "$T/opf.json")
     if [ "$UP_WORD" = landed ]; then
-        HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')
+        PAIR_HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""') PAIR_CELL=
+    else
+        PAIR_HEAD=$PRIOR_HEAD PAIR_CELL=$PRIOR_CELL
+    fi
+    jq -c --arg t "$UNIT" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/rec.json" > "$T/oprow.json" || lib_die2 "jq failed"
+    [ -s "$T/oprow.json" ] || { VERDICT=conflict; REASON="the Holdings row for $UNIT is gone since off_path_facts read it"; finish; }
+    CUR_CELL=$(jq -r '.pull_request // ""' "$T/oprow.json") CUR_HEAD=$(jq -r '.verified_head // ""' "$T/oprow.json")
+    if { [ "$CUR_CELL" != "$PRIOR_CELL" ] || [ "$CUR_HEAD" != "$PRIOR_HEAD" ]; } \
+        && { [ "$CUR_CELL" != "$PAIR_CELL" ] || [ "$CUR_HEAD" != "$PAIR_HEAD" ]; }; then
+        VERDICT=conflict
+        REASON="the Holdings row for $UNIT changed since off_path_facts read it (Pull request [$PRIOR_CELL], Verified head [$PRIOR_HEAD]; now [$CUR_CELL], [$CUR_HEAD]), and it isn't the pair the off-path write puts there"
+        finish
+    fi
+    # Before a landed write, the Side effects merge row it drops must still be
+    # the one the check kept (prior.merge_row), as state-holding.sh computes
+    # it; a blank captured cell links no pull request, so no merge row is kept.
+    if [ "$UP_WORD" = landed ] && [ -n "$PRIOR_CELL" ] && [ "$CUR_CELL" = "$PRIOR_CELL" ] && [ "$CUR_HEAD" = "$PRIOR_HEAD" ]; then
+        lib_pr_link "$PRIOR_CELL" || { VERDICT=conflict; REASON="the captured Pull request cell for $UNIT is not a link"; finish; }
+        jq -c --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$PAIR_HEAD" \
+            "$LIB_MERGE_ROW_JQ"' [(.side_effects // []) | to_entries[] | select(.value | merge_row($re; $pr; $sha)) | {at: .key, row: .value}]
+             | if length == 0 then null elif length == 1 then .[0] else . end' \
+            "$T/rec.json" > "$T/mr-now.json" || lib_die2 "jq failed"
+        if ! jq -e --slurpfile n "$T/mr-now.json" '.prior.merge_row == $n[0]' "$T/opf.json" > /dev/null; then
+            VERDICT=conflict
+            REASON="the Side effects merge row for $LINK_REPO#$LINK_NUM changed since off_path_facts read it, and the off-path write is not done"
+            finish
+        fi
+    fi
+    if [ "$UP_WORD" = landed ]; then
+        HEAD=$PAIR_HEAD
         EXPECT="the Holdings row for $UNIT with its Pull request cell blank and Verified head $HEAD, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
         holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == "" and .verified_head == $h)' --arg t "$UNIT" --arg h "$HEAD" || OKX=0
         # The row was already the merged pair when the check read it (an

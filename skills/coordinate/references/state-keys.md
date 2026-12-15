@@ -998,8 +998,14 @@ control characters and `;` become spaces, and it's cut to 200 bytes; the
 decision's reason, decider and surface are kept the same way, with `"` a
 space too. For `landed` the same write puts the row's merged pair in place,
 so the record step's check (`off-path-closed`) finds both, written after the
-capture; for `ended` and `handled` the row keeps the cells the check read
-and the check finds the entry alone.
+capture; a row that was already the merged pair when the check read it is
+not rewritten, the write adds only the entry, and the check orders it by the
+entry's time. For `ended` and `handled` the row keeps the cells the check
+read and the check finds the entry alone. A row that is neither the cells
+the check read nor the pair the write puts there, or, before a `landed`
+write, a Side effects merge row other than the one the check kept, is a
+conflict for the record step's check: `--off-path` refuses to write over it
+(exit 65), and ticking `record` sends the run to `record_conflict`.
 
 The facts also keep, as `prior`, what the write may change: the row's Pull
 request and Verified head cells as the check read them, and for `landed` the
