@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   On a busy host, coordinate workflow steps fail because they run out of
   time, not because anything is wrong. The person running a manager re-runs
@@ -16,7 +16,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -118,13 +118,3 @@ maintainer adds the read and the step still completes under load.
   work is changing at the same time
 - Lowering the manager's token cost per unit, even where fewer reads would
   help it
-
-## Open Questions
-
-- Whether long steps should run as the engine's detached background steps, or
-  under a longer per-step limit the engine would gain, or both, is for the
-  PRD and design to settle.
-- Whether "holds" means the step stays in place for a retry or moves to a
-  named waiting state is for the PRD to define.
-
-None of these questions block the brief.
