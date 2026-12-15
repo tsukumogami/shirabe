@@ -45,6 +45,11 @@ case "$*" in
 esac
 [ -f "$CK/$f.json" ] || { echo "HTTP 502: stand-in failure" >&2; exit 1; }
 cat "$CK/$f.json"
+# After answering the watcher, ring the run's wake file (its path in
+# $CK/ring), so a read that emits nothing ends the watch at its next slice.
+if [ "$f" = watch ] && [ -s "$CK/ring" ]; then
+    W=$(cat "$CK/ring"); mkdir -p "$(dirname "$W")" && printf 'checks-route.%s\n' "$$" >> "$W"
+fi
 EOF
 chmod +x "$T/cbin/gh"
 PATH="$T/cbin:$PATH"
@@ -77,9 +82,17 @@ checks_tick() { # checks_tick <line>: the state the tick lands on
 ctx() { (cd "$WD" && koto context exists "$S" "$1" >/dev/null 2>&1 && koto context get "$S" "$1" 2>/dev/null); }
 cj() { ctx coord/checks.json | jq -r "$1"; }
 calls() { cat "$CK/calls" 2>/dev/null | grep -c . ; }
-watcher() { # watcher: the line wait-watch.sh prints within a 3-second bound
-    (cd "$WD" && WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$PS/wait-watch.sh" --session "$S" --bound-secs 3 2>/dev/null) \
+# watcher: the line wait-watch.sh prints. Its first GitHub read answers from
+# $CK/watch.json and then rings the run's wake file, so the watcher ends on
+# that read: cause=checks when the read found a finish not yet seen, else
+# cause=ring at the next slice, which says a read was made and emitted
+# nothing. Neither waits on the bound, which is long (60 seconds) so a loaded
+# host can't end the watch before its first read; cause=bound is a failure.
+watcher() {
+    printf '%s/.koto/wakes/%s' "$HOME" "$S" > "$CK/ring"
+    (cd "$WD" && WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$PS/wait-watch.sh" --session "$S" --bound-secs 60 2>/dev/null) \
         | sed 's/ cursor=.*//'
+    : > "$CK/ring"
 }
 
 echo "== a run at wait with feat-1 on acme/widgets#12 =="
@@ -113,7 +126,7 @@ esac
 SIG="acme/widgets#12 $H failed 2026-12-01T10:00:00Z"
 eq "  ... the signature is in wait/checks_seen" "$SIG" "$(ctx wait/checks_seen)"
 watch OPEN "$H" FAILURE 2026-12-01T10:00:00Z
-eq "  ... the watcher doesn't exit on the line checks-facts.sh wrote" "cause=bound" "$(watcher)"
+eq "  ... the watcher doesn't exit on the line checks-facts.sh wrote" "cause=ring" "$(watcher)"
 watch OPEN "$H" FAILURE 2026-12-01T11:00:00Z
 eq "  ... a re-run's later completion wakes it" "cause=checks unit=feat-1 pr=$URL head=$H result=failed" "$(watcher)"
 eq "told: sent goes to wait" wait "$(at --with-data '{"told":"sent"}')"
@@ -173,7 +186,7 @@ eq "the second counts two" "unreadable 2 false" "$(checks_tick "$(line "$H" fail
 eq "the third gives the finish up" "unreadable true" "$(checks_tick "$(line "$H" failed)" >/dev/null; cj '"\(.verdict) \(.given_up)"')"
 eq "  ... wait/checks_seen marks it given up" "$SIG given-up" "$(ctx wait/checks_seen)"
 watch OPEN "$H" FAILURE 2026-12-01T10:00:00Z
-eq "  ... and the watcher no longer exits on it" "cause=bound" "$(watcher)"
+eq "  ... and the watcher no longer exits on it" "cause=ring" "$(watcher)"
 
 echo "== bounds =="
 snap_load base
