@@ -304,14 +304,18 @@
 # worker is not retired and nothing is launched: the coordinator messages its
 # session the brief, to run its entry point again on the new leg. A leg still
 # open, or one holding a promoted result (the worker reported), is not spent
-# early: exit 9 with nothing written. Two legs a nested coordinator answers are
-# re-legged all the same (shirabe#2681): one koto reads `bound_superseded`,
-# whose request is abandoned with the rationale `superseded` and whose new
-# leg's key holds no identity, and one whose promoted result is
-# `outcome: handed_over` naming a valid successor topic and harness id, whose
-# new leg's key holds the successor's id and which prints `successor=<topic>`
-# before `brief=`. A coordinate holding is re-rendered as held, so its brief
-# takes no role.
+# early: exit 9 with nothing written. Three legs are re-legged all the same.
+# One holds a promoted result the owner refused at origin_hold, whose leg key
+# reads origin_answer refuse (origin-hold.sh settle; shirabe#2682): the result
+# stays on koto's record and the unit goes out on a new leg. The other two are
+# legs a nested coordinator answers (shirabe#2681): one koto reads
+# `bound_superseded`, whose request is abandoned with the rationale
+# `superseded` and whose new leg's key holds no identity, and one whose
+# promoted result is `outcome: handed_over` naming a valid successor topic and
+# harness id, whose new leg's key holds the successor's id and which prints
+# `successor=<topic>` before `brief=`. A refused result is re-legged as
+# refused, even when it names a successor. A coordinate holding is re-rendered
+# as held, so its brief takes no role.
 #
 # Every leg this script opens is written to the coordinator's own session as
 # the key legs/<request>/<leg> (dispatch-common.sh dc_leg_put), state `open`,
@@ -1877,6 +1881,18 @@ if [ "$RELEG" = 1 ]; then
     # the work was done another way. A leg koto no longer has is missing,
     # which counts as spent.
     SPENT=$(leg_state "$OLD_REQ" "$OLD_LEG") || exit 2
+    # A promoted result the owner refused at origin_hold (origin-hold.sh
+    # settle wrote origin_answer refuse on the coordinator's own leg key) is
+    # not the delegate's report as far as the run goes: the unit goes out on
+    # a new leg, and the result stays on koto's record (shirabe#2682).
+    if [ "$SPENT" = promoted ]; then
+        OKEY=$(dc_leg_get "$SESSION" "$OLD_REQ" "$OLD_LEG")
+        case "$?" in
+            0) [ "$(dc_leg_field "$OKEY" origin_answer 2>/dev/null)" = refuse ] && SPENT=origin-refused ;;
+            1) ;;
+            *) die 2 "cannot read the leg key for $OLD_RP" ;;
+        esac
+    fi
     RELEG_WHY="the leg $OLD_RP of $TOPIC was spent before the worker reported; it is replaced"
     case "$SPENT" in
         open | bound) die 9 "the leg $OLD_RP of $TOPIC is still open: nothing to replace" ;;

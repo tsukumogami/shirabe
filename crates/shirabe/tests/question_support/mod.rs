@@ -165,7 +165,7 @@ impl Drop for Standin {
 
 /// The koto version the stand-in reports for a listing test: the first
 /// release with the combined read.
-pub const FLEET_KOTO: &str = "0.48.0";
+pub const FLEET_KOTO: &str = "0.49.0";
 
 /// One item of the combined read: `identity` raised by `raised_by` on
 /// `machine`, waiting on `waiting_on`, open, its raiser running.

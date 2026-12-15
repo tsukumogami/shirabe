@@ -44,6 +44,15 @@
 #     koto-open.sh is handed --event-field unit.mode=issue_backed when an
 #     ISSUE_NUMBER --var is given and unit.mode=free_form otherwise, with and
 #     without --koto-leg (a copy of the script beside a stand-in koto-open.sh)
+#     the claim read (a gh stand-in from scripts/lib/gh-issue-testlib.sh): an
+#     issue assigned to another account, to the login and another account, or
+#     with a non-collaborator's open closing pull request prints refused=held
+#     with holder=, issue= and next=; a closed or merged issue refused=done; a
+#     rate-limited read refused=unreadable with reason= and next=, never free;
+#     each exits 2 with no koto call, one gh read and no gh write, with and
+#     without --koto-leg; a free issue, the login's own, and one whose closing
+#     pull request is the login's open as before; --continue-waiting reads
+#     nothing
 #
 #   engine-backed (the real koto; skipped, loudly, when koto is absent):
 #     an issue-backed run opened under --koto-leg is bound to the leg, driven
@@ -59,6 +68,8 @@
 #       rebound rather than refused
 #     a leg pinning another ISSUE_NUMBER: koto's input check refuses, the
 #       refusal is recorded on the leg, and no session is left behind
+#     a held issue: declined with no session left behind; a free one opens at
+#       entry with one claim read and no write
 #     a retained terminal session: koto's session_terminal refusal, recorded
 #       on the leg
 #     a live session whose level read fails: the open stops before koto
@@ -127,6 +138,12 @@ mkdir -p "$FIXREPO"
 # koto admits a variable value only inside its allowlist, and no case here runs
 # a gate or action that needs the real plugin root, so a clean stand-in does.
 export CLAUDE_PLUGIN_ROOT=/koto-probe
+
+# Every issue-backed open reads the issue's claim first (unit-claim.sh read).
+# A gh stand-in answers it free, so the cases below open as they did before the
+# read existed; the claim cases set their own answers in their own stand-in.
+. "$REPO_ROOT/scripts/lib/gh-issue-testlib.sh"
+gh_issue_stand_in "$WORK/claim-gh"
 
 # tokens <json array> -- a tokens file in a private directory outside the work
 # tree, as SKILL.md has the agent write it.
@@ -499,6 +516,8 @@ MODE_TREE="$WORK/mode-tree"
 mkdir -p "$MODE_TREE/skills/work-on/scripts" "$MODE_TREE/skills/work-on/koto-templates" "$MODE_TREE/scripts/lib"
 cp "$OPEN" "$MODE_TREE/skills/work-on/scripts/work-on-open.sh"
 cp "$REPO_ROOT/scripts/lib/verification-deferral.sh" "$REPO_ROOT/scripts/lib/dispatch-link.sh" "$MODE_TREE/scripts/lib/"
+# The claim read an issue-backed open makes first, answered free by the stand-in.
+cp "$REPO_ROOT/scripts/unit-claim.sh" "$MODE_TREE/scripts/" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$MODE_TREE/scripts/lib/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/review-level.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/fix-kind.sh"
 cat > "$MODE_TREE/scripts/koto-open.sh" <<'STUB'
@@ -760,6 +779,112 @@ dispatch_refusal "--dispatched-by -x" --dispatched-by -x
 dispatch_refusal "--dispatched-by naming the run itself" --dispatched-by issue_7
 dispatch_refusal "--dispatched-by given twice" --dispatched-by a1 --dispatched-by a2
 
+# --- the claim read: an issue held elsewhere is declined before any session ---
+#
+# Each case gives the claim read its own answer through a gh stand-in of its
+# own (scripts/lib/gh-issue-testlib.sh), with the logging koto stub first on
+# PATH: a decline makes no koto call at all, so no session can exist, and the
+# stand-in's call log shows the one read and no write.
+CLAIM_GH="$WORK/claim-cases-gh"
+(gh_issue_stand_in "$CLAIM_GH")
+claim_open() { # claim_open [opener args]...: an issue-backed open of issue_7
+    : > "$WORK/stub.log"
+    : > "$CLAIM_GH/calls.log"
+    tokens '["7"]'
+    [ "$#" -gt 0 ] || set -- --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7
+    OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$CLAIM_GH:$PATH" \
+        bash "$OPEN" --workflow issue_7 "$@" "$TOKENS" 2>"$WORK/stderr")
+    RC=$?
+    KOTO_CALLS=$(cat "$WORK/stub.log")
+    GH_READS=$(grep -c '^api graphql' "$CLAIM_GH/calls.log")
+    GH_WRITES=$(gh_issue_writes "$CLAIM_GH")
+    TOKENS_LEFT=$(ls -A "$(dirname "$TOKENS")" 2>/dev/null)
+}
+# declined <label> <want stdout>: exit 2, that output, no koto call, one gh
+# read, no gh write, and the tokens file and its directory removed.
+declined() {
+    eq "$1: exit 2" 2 "$RC"
+    eq "$1: the refusal" "$2" "$OUT"
+    eq "$1: no koto call, so no session" "" "$KOTO_CALLS"
+    eq "$1: one claim read" 1 "$GH_READS"
+    eq "$1: no gh write" "" "$GH_WRITES"
+    eq "$1: the tokens file is removed" "" "$TOKENS_LEFT"
+}
+
+gh_issue_claim "$CLAIM_GH" '{"assignees":["someone-else"]}'
+claim_open
+declined "an issue assigned to another account" "refused=held
+holder=someone-else
+issue=acme/widgets#7
+next=ask @someone-else to unassign acme/widgets#7, or reassign it on GitHub, then re-run"
+
+claim_open --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7 --var ISSUE_REPO=acme/tracker
+eq "an issue in another repository is read there" 1 \
+    "$(grep -c -- '-f owner=acme -f repo=tracker' "$CLAIM_GH/calls.log")"
+eq "an issue in another repository held elsewhere: refused=held" "2|refused=held" "$RC|$(sed -n 1p <<<"$OUT")"
+
+gh_issue_claim "$CLAIM_GH" '{"assignees":["someone-else"]}'
+tokens '["7","--koto-leg=r1:work-on"]'
+: > "$WORK/stub.log"
+OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$CLAIM_GH:$PATH" \
+    bash "$OPEN" --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7 "$TOKENS" 2>/dev/null)
+eq "under --koto-leg a held issue is declined the same way, with no koto call" "2|refused=held|" \
+    "$?|$(sed -n 1p <<<"$OUT")|$(cat "$WORK/stub.log")"
+
+gh_issue_claim "$CLAIM_GH" '{"assignees":["me","someone-else"]}'
+claim_open
+declined "an issue assigned to the login and another account" "refused=held
+holder=someone-else
+issue=acme/widgets#7
+next=unassign one of @me, @someone-else on acme/widgets#7, then re-run"
+
+gh_issue_claim "$CLAIM_GH" '{"closing":[{"number":12,"author":"outsider","association":"NONE"}]}'
+claim_open
+declined "an unassigned issue with a non-collaborator's open closing pull request" "refused=held
+holder=outsider
+issue=acme/widgets#7
+next=acme/widgets#7 has open pull request https://github.com/acme/widgets/pull/12 by @outsider, not a collaborator; a person closes it or assigns the issue, then re-run"
+
+gh_issue_claim "$CLAIM_GH" '{"state":"CLOSED"}'
+claim_open
+declined "a closed issue" "refused=done
+issue=acme/widgets#7
+next=acme/widgets#7 is closed or merged; pick another unit"
+
+gh_issue_claim "$CLAIM_GH" '{"closing":[{"state":"MERGED","merged":true}]}'
+claim_open
+declined "an issue a merged pull request closed" "refused=done
+issue=acme/widgets#7
+next=acme/widgets#7 is closed or merged; pick another unit"
+
+gh_issue_claim_fail "$CLAIM_GH" "GraphQL: API rate limit exceeded for user ID 1."
+claim_open
+declined "a rate-limited read" "refused=unreadable
+issue=#7
+reason=GitHub's rate limit refused the read: GraphQL: API rate limit exceeded for user ID 1. 
+next=re-run after the rate limit resets (gh api rate_limit shows when): unit-claim.sh read --issue 7"
+case "$OUT" in *claim=free*|*session=*) fail "a rate-limited read opened or read free: [$OUT]" ;;
+    *) pass "a rate-limited read is never free and opens nothing" ;; esac
+
+# A free issue and the login's own: the read passes and the open goes on to
+# koto exactly as before (the stub's refusal is what the plain open passes on).
+for spec in '{}' '{"assignees":["me"]}' '{"closing":[{"author":"me"}]}'; do
+    gh_issue_claim "$CLAIM_GH" "$spec"
+    claim_open
+    case "$OUT" in refused=held*|refused=done*|refused=unreadable*)
+        fail "the claim $spec was declined: [$OUT]" ;;
+        *) pass "the claim $spec is not declined" ;; esac
+    eq "the claim $spec: koto init is reached" 1 "$(grep -c '^init issue_7' "$WORK/stub.log")"
+    eq "the claim $spec: one claim read, no write" "1|" "$GH_READS|$GH_WRITES"
+done
+
+# A continued run reads no claim: it already started on the issue.
+: > "$CLAIM_GH/calls.log"
+tokens '["7"]'
+(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$CLAIM_GH:$PATH" \
+    bash "$OPEN" --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7 --continue-waiting "$TOKENS" >/dev/null 2>&1)
+eq "--continue-waiting makes no claim read" "" "$(cat "$CLAIM_GH/calls.log")"
+
 # --- engine-backed ------------------------------------------------------------
 
 if ! command -v koto >/dev/null 2>&1 || ! koto init --help 2>/dev/null | grep -q -- '--koto-leg'; then
@@ -878,6 +1003,23 @@ eq "the refusal is recorded on the leg" '"refused"' "$(leg "$REQ" .result_source
 eq "the recorded outcome is refused" '"refused"' "$(leg "$REQ" .result.payload.outcome)"
 eq "the recorded reason" '"input-mismatch"' "$(leg "$REQ" .result.payload.reason)"
 eq "no session is left behind" none "$(state_of issue_9)"
+
+# A held issue against the real koto: declined, and no session exists. The
+# same open of a free issue creates the session, with one read and no write.
+gh_issue_claim "$CLAIM_GH" '{"assignees":["someone-else"]}'
+: > "$CLAIM_GH/calls.log"
+PATH="$CLAIM_GH:$PATH" run_open issue_31 '["31"]' --var ISSUE_NUMBER=31 --var ARTIFACT_PREFIX=issue_31
+eq "a held issue against koto: exit 2 and refused=held" "2|refused=held" "$RC|$(sed -n 1p <<<"$OUT")"
+eq "a held issue against koto: no session is left behind" none "$(state_of issue_31)"
+eq "a held issue against koto: no gh write" "" "$(gh_issue_writes "$CLAIM_GH")"
+gh_issue_claim "$CLAIM_GH" '{}'
+: > "$CLAIM_GH/calls.log"
+PATH="$CLAIM_GH:$PATH" run_open issue_32 '["32"]' --var ISSUE_NUMBER=32 --var ARTIFACT_PREFIX=issue_32
+case "$RC:$OUT" in 0:opened=new*session=issue_32) pass "a free issue against koto opens as before" ;;
+    *) fail "a free issue against koto: exit $RC, [$OUT] [$ERR]" ;; esac
+eq "a free issue against koto: the session is at entry" entry "$(state_of issue_32)"
+eq "a free issue against koto: one claim read and no write" "1|" \
+    "$(grep -c '^api graphql' "$CLAIM_GH/calls.log")|$(gh_issue_writes "$CLAIM_GH")"
 
 # A retained terminal session: session_terminal, recorded on the leg.
 REQ=$(new_request '{"ISSUE_NUMBER":"7"}')

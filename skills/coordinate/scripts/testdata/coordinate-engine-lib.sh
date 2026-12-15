@@ -45,6 +45,9 @@ unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/board/helpers.sh"
 mkdir -p "$T/bin"
 export GH_BOARD_DIR="$T/ghb" COORD_TESTDATA="$HERE/testdata"
+# A fixed harness id for this run and the stand-in workers it launches; a
+# suite that plays two sessions exports its own.
+export CLAUDE_CODE_SESSION_ID=a1b2c3d4e5f60718
 mkdir -p "$GH_BOARD_DIR"
 
 # `gh` is testdata/gh (the DB stand-in) for everything but the board reads
@@ -53,7 +56,8 @@ mkdir -p "$GH_BOARD_DIR"
 # GraphQL query but the author/editor one) and the REST reads only the board
 # makes (runs, jobs, rules, branch, the ref, files, checks), and the merge
 # confirmation's reads (the pull request's record, the repository, and the
-# comparison of the default branch with the merge commit) when the case
+# comparison of the default branch with the merge commit, and the off-path
+# exit's list of the pull requests from a branch) when the case
 # directory holds them. The DB stand-in is sourced rather than started, and
 # the case directory is read with a glob rather than ls, so a call costs one
 # shell.
@@ -80,6 +84,7 @@ case "${1-} ${2-}" in
             repos/*/*) key=repo ;;
         esac ;;
     "pr view") key="prview-${3-}" ;;
+    "pr list") key=prlist ;;
 esac
 if [ -n "$key" ] && has "$GH_BOARD_DIR/$key."; then exec "$COORD_TESTDATA/gh-board" "$@"; fi
 # The stand-in runs in this shell, so it starts with none of this wrapper's
@@ -287,12 +292,22 @@ empty_row() {
 
 # empty_run <name> [return path]: a run at wait whose one holding has no pull
 # request yet; acme/widgets#12 is open on feat/w-head, board complete.
+# keep_leg <request> <leg> [topic]: the leg key a launch leaves, keeping the
+# harness id of the worker it launched: this session's, which the stand-in
+# workers these suites run share, so leg_origin confirms their results.
+keep_leg() {
+    jq -cn --arg r "$1" --arg l "$2" --arg t "${3:-feat-1}" --arg h "$CLAUDE_CODE_SESSION_ID" \
+        '{request: $r, leg: $l, topic: $t, state: "open", harness_id: $h}' |
+        (cd "$WD" && koto context add "$S" "legs/$1/$2" >/dev/null)
+}
+
 empty_run() {
     db '.prs = [{repo: "acme/widgets", number: 12, title: "feat", body: "", state: "OPEN", isDraft: false,
         isCrossRepository: false, baseRefName: "main", headRefName: "feat/w-head", headRefOid: $h, author: "alice",
         mergeStateStatus: "CLEAN"}]' --arg h "$H"
     bt_board complete-board
     to_pick "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(empty_row "${2-}")" '.holdings = [$h]')" || return 1
+    case "${2-}" in leg\ *:*) local r=${2#leg }; keep_leg "${r%%:*}" "${r#*:}" ;; esac
     [ "$(at --with-data '{"choice":"hold"}')" = wait ]
 }
 

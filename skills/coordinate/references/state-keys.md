@@ -977,6 +977,54 @@ created; at most one post per outward entry stays far inside it, and a refused p
 (exit 14, the entry written but not posted) is finished once, later, with
 `state-entry.sh --repost <n> --on <item>`, never in a loop.
 
+### The off-path entry
+
+A unit closed through the off-path exit (`references/loop.md`, The Off-Path
+Exit) leaves one `off-path` entry. Only `state-holding.sh --off-path` writes
+the kind; `state-entry.sh` refuses it from anyone else (exit 64). It reads:
+
+```
+off-path <unit>: <landed|ended|handled>; merged: <owner/repo>#<n> <merge commit> by <login>[, ...]|none; closed: <owner/repo>#<n>[ into <base>][, ...]|none; instance: <present|gone>; reason: <text>[; decided by <person|session> <decider> via <surface> (<session> <id>): "<decision reason>"]
+```
+
+`closed:` lists the pull requests that didn't merge onto the default branch:
+closed unmerged, or merged into another base, named after `into`. The
+decision clause follows when the event cited a decision, which the citation
+names by its subject pointer `unit:<unit>`.
+
+The facts come from `coord/off_path_facts.json`, which `off_path_facts`
+key-seals to its visit. The reason is the manager's `report`, kept as data:
+control characters and `;` become spaces, and it's cut to 200 bytes; the
+decision's reason, decider and surface are kept the same way, with `"` a
+space too. For `landed` the same write puts the row's merged pair in place,
+so the record step's check (`off-path-closed`) finds both, written after the
+capture; a row that was already the merged pair when the check read it is
+not rewritten, the write adds only the entry, and the check orders it by the
+entry's time. For `ended` and `handled` the row keeps the cells the check
+read and the check finds the entry alone. A row that is neither the cells
+the check read nor the pair the write puts there, or, before a `landed`
+write, a Side effects merge row other than the one the check kept, is a
+conflict for the record step's check: `--off-path` refuses to write over it
+(exit 65), and ticking `record` sends the run to `record_conflict`.
+
+The facts also keep, as `prior`, what the write may change: the row's Pull
+request and Verified head cells as the check read them, and for `landed` the
+Side effects merge row the write drops, `{at, row}` with its index, or
+`null` (`state-holding.sh --merge-row` reads it). A pull request that
+changes after the write sends the run from `record` to `record_conflict`,
+where `state-holding.sh --off-path --withdraw` puts those back and appends
+the withdrawal, the same kind from the same writer:
+
+```
+off-path <unit>: withdrawn
+```
+
+once per capture; a second run, or one where nothing was written, appends
+nothing. No entry is removed, so the account keeps both the outcome and its
+withdrawal. After it, `--off-path` refuses (exit 65) the same capture, and
+`--retire` doesn't take the row on the withdrawn entry: the unit closes only
+through a new off-path event.
+
 ### The alignment entry
 
 A director's call on a lane pull request is an `alignment` entry. It stays in
@@ -1172,6 +1220,21 @@ execution sent), the new
 key gets both ids copied from the old one; a dispatch to a new worker writes
 that worker's own. Neither id goes into the brief, the holding or the record,
 and no niwa caller key, nor a hash of one, is ever written to a leg key.
+
+`wait_leg` compares them with koto's stamps on the leg before a promoted
+result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
+worker attached itself `bound_by`, must carry the kept `harness_id`, and koto
+must not mark a different driver. A confirmed result goes to `take_report`.
+One that is unchecked (the key kept no id), not confirmed, or unreadable goes
+to `origin_hold`, which writes the context key `origin_hold` (`{topic,
+request, leg, status, reason, phrase, answer}`, once per leg) and one record
+entry naming the topic and the phrase, "not confirmed as the delegate's" or
+"origin unchecked", never an id. The owner's question's identity goes in
+`origin_question`. Once the owner answers, `origin-hold.sh settle` writes
+`origin_answer` (`accept` or `refuse`) on the leg key and in `origin_hold`:
+accept lands the result with its status kept on the record, and refuse
+abandons the request and lets `dispatch-worker.sh --releg` replace the leg,
+the one promoted leg it replaces.
 
 A leg's result whose payload carries `question` (one question identity, or
 several separated by spaces) is a worker's run waiting on the questions it

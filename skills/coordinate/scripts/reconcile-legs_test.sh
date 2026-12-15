@@ -26,6 +26,8 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 # The skills tree, copied, with dispatch-worker.sh as a stand-in: RELEG_RC is
 # its exit code, and on 0 it prints the new leg as the real one does.
 cp -R "$(cd "$HERE/../.." && pwd -P)" "$T/skills"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/scripts/lib/"
 SC="$T/skills/coordinate/scripts"
 cat > "$SC/dispatch-worker.sh" <<'STUB'
 #!/usr/bin/env bash
