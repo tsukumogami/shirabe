@@ -296,6 +296,24 @@ lib_drop_disposed() {
 
 lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# lib_row_seat <row>: the seat a Run reports-to row names, into ROW_SEAT:
+# `coordinator <name>` for `<name> at <address>`, empty for a bare `<name>`
+# (a person, or the REPORTS_TO fallback lib_escalation_target takes). Returns
+# 1, ROW_SEAT empty, for a name the target can't hold. state-stored-set.sh
+# compares two rows' seats with it, so the target and the write guard read a
+# row the same way.
+lib_row_seat() {
+    local name
+    ROW_SEAT=
+    case "$1" in
+        *" at "*)
+            name=${1% at *}
+            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] || return 1
+            ROW_SEAT="coordinator $name" ;;
+    esac
+    return 0
+}
+
 # lib_escalation_target: the seat this run's escalations go to, into TARGET:
 # `coordinator <name>` or `a person` (state-schema.jq's decisions.target). The
 # record's Run reports-to row names it (shirabe#1742): `<name> at <address>`
@@ -308,8 +326,15 @@ lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # a run's target switching between them stops matching entries already
 # escalated under the other. A read that fails, or
 # a name the target can't hold, is an error (exit 2).
+#
+# The row is read live, so the seat it names must not move on the
+# coordinator's word alone (shirabe#2726): state-stored-set.sh refuses a
+# rewrite naming another seat without --intervention dispatcher|person, a
+# change from above that its entry records. OPEN_TARGET is the seat from the
+# REPORTS_TO variable alone, fixed when the run opened: an entry recorded
+# with no target of its own falls back to it, never to a row written since.
 lib_escalation_target() {
-    local d row name rt
+    local d row rt
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
     rs_key "$SESSION" record/run "$d/run"
     case $? in
@@ -321,15 +346,10 @@ lib_escalation_target() {
         *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
     esac
     rm -rf "$d"
-    case "$row" in
-        *" at "*)
-            name=${row% at *}
-            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] \
-                || lib_die2 "the reports-to row's name ($name) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
-            TARGET="coordinator $name"; return 0 ;;
-    esac
+    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
     rt=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
-    if [ -n "$rt" ]; then TARGET="coordinator $rt"; else TARGET="a person"; fi
+    if [ -n "$rt" ]; then OPEN_TARGET="coordinator $rt"; else OPEN_TARGET="a person"; fi
+    if [ -n "$ROW_SEAT" ]; then TARGET=$ROW_SEAT; else TARGET=$OPEN_TARGET; fi
 }
 
 # ---- reads run together ------------------------------------------------------

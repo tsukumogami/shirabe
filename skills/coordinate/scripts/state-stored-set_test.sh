@@ -53,6 +53,13 @@
 # write, told by the run entry and then the rule entry, and a bad cap or a
 # What over 400 bytes writing neither. Every record is the session's; nothing
 # is written on GitHub.
+# --run reports-to's seat: a person's row rewritten to a seat, plain or
+# --inferred, a seat's row to another seat or to a person's, and a first row
+# naming a seat while an entry went to another, each refused (65) writing
+# nothing; a person's row renamed and a new address for the same seat
+# written; --intervention person and dispatcher moving the seat, the entry
+# naming old, new, source and seat; --intervention with another source or on
+# --run cap a usage error (64).
 # --intake: without --by, with --what, with --source, with no label or a
 # label `-x`, a usage error (64) that reads and writes nothing; a record/host
 # with no briefs:<label>, or one naming a relative path, refused (65), and a
@@ -1116,7 +1123,7 @@ usage_case "--intervention on --run cap is usage, 64" "--intervention goes only 
     --run cap 2 --by x --intervention person
 # With no row yet, the first row writes as before, unless an entry was
 # already escalated to another seat: that entry's target is the run's seat.
-ESC_TWO=$(printf '%s' "$TWO" | jq -c '.decisions = {next: 2, entries: [{decision: "1", round: "1", question: "Ship?", options: "", state: "escalated",
+ESC_TWO=$(printf '%s' "$TWO" | jq -c '.decisions = {next: 2, entries: [{decision: "1", round: "1", question: "Ship?", options: "ship\nwait", state: "escalated",
     source: "self [20260925T080000Z raise 3]", updated: "2026-09-26T07:00Z", verdict: "escalate", recommendation: "wait", reason: "r",
     context: "c", problem: "p", grounds: "scope", target: "a person", owed: "", asked: "2026-09-26T07:30Z"}]}')
 seed "$ESC_TWO"

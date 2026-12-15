@@ -934,8 +934,9 @@ evidence|answer)
         # decided_by names the seat the entry went to, as a field; a final
         # decider further up is kept in the evidence line (shirabe#1742). An
         # entry escalated before entries carried a Target falls back to the
-        # run's current one, the only seat there is to name.
-        BY=$(SEC | jq -r --arg n "$N" --arg t "$TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
+        # seat the run opened with (OPEN_TARGET), never to a reports-to row
+        # written since (shirabe#2726).
+        BY=$(SEC | jq -r --arg n "$N" --arg t "$OPEN_TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
         [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && FINAL_NOTE="; final decider: $FINAL"
         if has_entry "$N" ".state == \"escalated\" and .round == \"$RND\""; then
             if [ -z "$REASON" ]; then

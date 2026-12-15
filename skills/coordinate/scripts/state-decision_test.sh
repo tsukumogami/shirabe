@@ -35,7 +35,11 @@
 # ground refusing the coordinator's own settle or answer; a withdrawal reaching
 # the entry by its identity; --list failing on a queued entry with no time;
 # raise times ordered as instants; --open-questions; the restart's attempt
-# line; SHIRABE_BIN.
+# line; SHIRABE_BIN. A coordinator's own rewrite of a person's reports-to row
+# to a seat, plain or --inferred, refused, so the pass-up keeps --to
+# person:owner, outside-scope stays refused and the send keeps --route
+# record; an entry with no stored target falling back to the REPORTS_TO
+# seat, not the row (shirabe#2726).
 #
 # Usage: bash skills/coordinate/scripts/state-decision_test.sh
 set -uo pipefail
@@ -364,8 +368,9 @@ route "escalate 1" escalate
 log_capture "$S" ESCALATE_MESSAGE "$(bash "$HERE/decision-render.sh" --session "$S" --state escalate --kind escalation 2>"$T/render.err")"
 to escalate_send
 KOTO_RUN_MODE=unattended rd --sent --route record
-eq "--sent: after a refused rewrite, an escalation to a person is still marked --route record, not forced to a message" \
-    "0 waiting" "$RC $(case "$(f 1 evidence)" in *"waiting on the record"*) echo waiting ;; *) echo "$(cat "$T/err")" ;; esac)"
+wrote "--sent: after a refused rewrite, an escalation to a person is still marked --route record, not forced to a message"
+case "$(f 1 evidence)" in *": waiting on the record"*) ok "  ... recorded as waiting on the record" ;;
+    *) bad "  ... recorded as waiting on the record" "$(f 1 evidence)" ;; esac
 # An entry with no identity is refused until it holds one this session raised.
 setup "[$(E 1 coordinator-verdict)]"
 route "verdict 1" decision_verdict

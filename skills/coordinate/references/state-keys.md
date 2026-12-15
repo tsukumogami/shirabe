@@ -490,6 +490,7 @@ written to the state and then told as an entry:
 state-stored-set.sh --session S --run arguments|cap|coordinator <value> --by <who>
 state-stored-set.sh --session S --run rules|briefs|friction|reports-to <value> --by <who>
 state-stored-set.sh --session S --run role manager|director --by <who> [--intervention dispatcher|person]
+state-stored-set.sh --session S --run reports-to <value> --by <who> --intervention dispatcher|person
 state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded <topic> --by <run>    (dispatch-worker.sh's)
 state-stored-set.sh --session S --successor clear --by <who>    (the successor's opener's)
 state-stored-set.sh --session S --host <key> <value> [--host <key> <value>]...
@@ -865,6 +866,18 @@ succession keeps while it rewrites the address, is what entries match on. A
 bare `<name>`, or no row, falls back to the REPORTS_TO variable
 (`coordinator <topic>`), and to `a person` without one. An answer's Decided by
 is that seat alone; a final decider further up is kept in its evidence line.
+An entry recorded with no Target falls back to the seat from REPORTS_TO
+alone, fixed when the run opened, never to the row.
+
+The seat doesn't move on the coordinator's own word. `state-stored-set.sh
+--run reports-to` refuses (65) a write whose seat differs from the recorded
+row's: another name with an address, or a bare name turned into one with an
+address or back, `--inferred` included. A new address for the same seat (an
+alignment call's succession) and a bare name renamed keep the seat and write.
+With no row yet, a first row naming a seat is refused when an entry was
+already escalated to another. `--intervention dispatcher|person` takes a
+change from above: its `run` entry names the old row, the new one, the source
+and the seat escalations now go to.
 
 **The release.** Up to four entries are in State `escalated` for one target at a time.
 Each write releases queued entries held by a question into free places, most

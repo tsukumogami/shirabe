@@ -3043,6 +3043,14 @@ names the address, or `koto session link <this run> --dispatched-by
 <address>` when that session did dispatch the run. Don't rewrite the row to a
 person's name to clear it.
 
+Once the row names a seat, it is where your escalations go, and you can't
+move it yourself: a write naming another seat (another name, or a person's
+row turned into a coordinator's or back) is refused, `--inferred` or not. A
+new address for the same seat writes as before. When the dispatcher or a
+person moves the run to another seat, write it with
+`--intervention dispatcher` or `--intervention person` beside
+`--run reports-to`, which records the change from above in the run entry.
+
 A brief you started from goes in through the intake. The opener records a
 dispatched start's brief when its command passes the brief path; a
 dispatcher-sourced `reports-to` row with no `briefs:` row is reported as
