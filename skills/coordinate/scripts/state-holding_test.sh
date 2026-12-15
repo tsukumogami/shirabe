@@ -757,6 +757,37 @@ op --off-path; eq "--off-path with the merge row changed since the check is refu
 grep -q 'Side effects merge row for acme/widgets#12 changed' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
 eq "  ... nothing written" "$SNAP " "$(session_snapshot "$SO") $(op_entries)"
 
+echo "== --off-path, landed, with a blank Pull request cell =="
+# The row's cell is blank, so off-path-facts.sh reads the unit's pull
+# requests from its branch and keeps no merge row (prior.merge_row null):
+# the write has no cell to link a merge row to, and drops none.
+OPREC_LINKED=$OPREC
+OPREC=$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1 '{"pull_request": ""}')" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')
+op_db; op_run
+eq "landed with a blank Pull request cell: off_path_facts reads landed, prior.merge_row null" "landed feat-1 keyseal null" \
+    "$(printf '%s' "$OPTOK" | cut -d: -f1) $(koto context get "$SO" coord/off_path_facts.json | jq -c '.prior.merge_row')"
+BEFORE=$(op_rec)
+op --off-path; eq "landed with a blank Pull request cell: --off-path writes the outcome" 0 $?
+eq "  ... the row holds the merged pair" "[] [$OPH]" "$(op_row)"
+eq "  ... Side effects as they were" "$(jq -c '.side_effects' <<< "$BEFORE")" "$(op_rec | jq -c '.side_effects')"
+eq "  ... and the entry is written" "off-path feat-1: landed" "$(op_entries)"
+op --off-path --withdraw; eq "landed with a blank Pull request cell: --withdraw puts it back" 0 $?
+eq "  ... the record before the write" "$BEFORE" "$(op_rec)"
+eq "  ... the entries are the outcome, then its withdrawal" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+# The row already in the merged pair when the check read it (an earlier
+# write): only the entry is owed, and the withdrawal only appends its own.
+OPREC=$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1 "$(jq -nc --arg h "$OPH" '{pull_request: "", verified_head: $h}')")" \
+    --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')
+op_db; op_run
+BEFORE=$(op_rec)
+op --off-path; eq "landed, the row already the merged pair: --off-path writes the entry" 0 $?
+eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
+eq "  ... with the entry" "off-path feat-1: landed" "$(op_entries)"
+op --off-path --withdraw; eq "landed, the row already the merged pair: --withdraw exits 0" 0 $?
+eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
+eq "  ... with the withdrawn entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+OPREC=$OPREC_LINKED
+
 echo "== a partial off-path write finishes, or is refused, on a re-run =="
 # The row written and the entry not (exit 14): a re-run reads GitHub again
 # before it writes only the entry, and writes none when GitHub changed.

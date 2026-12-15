@@ -852,7 +852,7 @@ op_written() {
     op_db "${1-}"
     OPN=$((OPN + 1))
     S=coordinate-roadmap-off-path-20261201T08$(printf '%02d' "$OPN")00Z
-    seed_session "$S" "$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1)" '.holdings = [$h]')"
+    seed_session "$S" "$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1 "${OP_HOLD-}")" '.holdings = [$h]')"
     found_session "$S" "$(roadmap_vars off-path)"
     log_to "$S" reconcile wait 2026-12-01T09:00:00.000Z
     log_evidence "$S" wait '{"event":"off-path","unit":"feat-1","report":"merged by hand"}' 2026-12-01T09:00:01.000Z
@@ -884,6 +884,11 @@ op_written closed
 eq "off_path_facts: ended, written: off-path-closed" off-path-closed "$(confirm)"
 db '.prs[0].state = "OPEN"'
 eq "off_path_facts: ended, its pull request reopened: conflict" conflict "$(confirm)"
+# The row was already the merged pair, with a blank Pull request cell, when
+# the check read it: the write adds only the entry and rewrites no record, so
+# the record's Written stays before the capture and the entry orders it.
+OP_HOLD='{"pull_request": "", "verified_head": "3333333333333333333333333333333333333333"}' op_written
+eq "off_path_facts: landed, a blank Pull request cell already the merged pair, entry written: off-path-closed" off-path-closed "$(confirm)"
 
 tokens_ok state-confirm
 done_tests state-confirm
