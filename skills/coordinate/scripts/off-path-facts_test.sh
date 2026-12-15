@@ -128,6 +128,12 @@ at_facts "" "[]" ""
 run
 eq "no pull request at all: ended" "0 ended" "$RC ${OUT%% feat-1*}"
 
+unreadable() { # unreadable <label> <why-fragment>
+    run
+    eq "$1: unreadable, exit 0" "0 unreadable feat-1" "$RC ${OUT% sealed:*}"
+    sealed && ok "$1: sealed to off_path_facts" || bad "$1: sealed to off_path_facts" "$OUT"
+    eq "$1: the stored reason says why" "unreadable true" "$(facts | jq -r --arg w "$2" '"\(.verdict) \(.why | contains($w))"')"
+}
 echo "== unmerged-work: a live worker's branch holds work no merge carries =="
 HB=3333333333333333333333333333333333333333
 live() { echo '[{"session_name": "feat_1-0a1b2c3d", "path": "/w/feat_1-0a1b2c3d"}]' > "$T/niwa-list"; }
@@ -209,12 +215,6 @@ eq "  ... the stored reason says why" "true" "$(facts | jq -r '.why | contains("
 unset OFF_PATH_PROVENANCE
 
 echo "== unreadable =="
-unreadable() { # unreadable <label> <why-fragment>
-    run
-    eq "$1: unreadable, exit 0" "0 unreadable feat-1" "$RC ${OUT% sealed:*}"
-    sealed && ok "$1: sealed to off_path_facts" || bad "$1: sealed to off_path_facts" "$OUT"
-    eq "$1: the stored reason says why" "unreadable true" "$(facts | jq -r --arg w "$2" '"\(.verdict) \(.why | contains($w))"')"
-}
 at_facts "$(pr 12 MERGED | jq -c '.headRefName = "other"')" "[]"
 unreadable "a cell naming a pull request whose head isn't the unit's branch" "is not the unit's branch"
 at_facts "" "[]" '[#12](https://github.com/other/widgets/pull/12)'
