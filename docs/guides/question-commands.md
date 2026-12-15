@@ -35,8 +35,8 @@ with `field` and `check` present only when known.
 Every koto call but the combined read `pending` and `render --person owner`
 make is bounded at 10 seconds; that one has 25 by default, and
 `SHIRABE_KOTO_READ_TIMEOUT` changes it (see [When a read is slow](#when-a-read-is-slow)).
-A call still running then, most likely blocked on a store lock or scanning a
-large store, is stopped; the command exits 6 with a message naming the koto
+A call still running then, most likely reading a large store slowly, is
+stopped; the command exits 6 with a message naming the koto
 command and writes nothing further. There are four exceptions. `raise`: once
 the `escalate` is recorded, a timeout on the content write or its read-back
 withdraws the `escalate`, as a failed content write does, and the error

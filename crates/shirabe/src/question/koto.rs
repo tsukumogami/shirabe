@@ -236,9 +236,8 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
 }
 
 /// The longest any one koto call may take. koto's calls here are local reads
-/// and small writes, so a call still running after this is blocked, most
-/// likely on a store lock or a scan of a large store, and is stopped rather
-/// than waited on.
+/// and small writes, so a call still running after this is most likely
+/// reading a large store slowly, and is stopped rather than waited on.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 // koto's own per-call read deadline (tsukumogami/koto#855). koto takes it as
@@ -533,13 +532,13 @@ fn command_line(args: &[&str]) -> String {
 fn timed_out(args: &[&str], bound: Duration) -> Refused {
     let error = if bound >= CALL_TIMEOUT {
         format!(
-            "`{}` did not finish within {} seconds and was stopped (koto may be waiting on a store lock); nothing further was written",
+            "`{}` did not finish within {} seconds and was stopped (koto's read of the store was slow); nothing further was written",
             command_line(args),
             bound.as_secs()
         )
     } else {
         format!(
-            "`{}` did not finish within {:.1} seconds, the time left before the deadline these reads share, and was stopped (koto may be waiting on a store lock)",
+            "`{}` did not finish within {:.1} seconds, the time left before the deadline these reads share, and was stopped (koto's read of the store was slow)",
             command_line(args),
             bound.as_secs_f64()
         )
