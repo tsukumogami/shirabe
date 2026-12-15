@@ -32,7 +32,7 @@ state stays blocked. Every gate in the template is non-overridable, so there
 is no evidence the manager can submit to get past it.
 
 Managers have adapted, and the adaptation is the problem. In the runs measured
-from 2026-12-12 to 2026-12-15, three managers made 56 merges and recorded 26
+from 2026-12-12 to 2026-12-15 (UTC), three managers made 56 merges and recorded 26
 landings. In one of them, 23 of 41 merges ran while the workflow sat in its
 waiting or picking step, and most worker teardowns were done by hand from the
 waiting step. The work happens beside the workflow, so its record of which
