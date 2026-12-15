@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   shirabe's test results can report success when nothing was checked. A suite
   that skipped itself, an eval run that executed no case, and a skill whose
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-shirabe-no-silent-skip.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
