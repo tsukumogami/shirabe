@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# off-path-facts.sh -- the check action of off_path_facts: a unit ended some
+# way the workflow doesn't list; what do GitHub and niwa say it came to?
+# Read-only.
+#
+# Usage: off-path-facts.sh --session S
+#
+# The unit and the reason come from the evidence that led into this visit,
+# never from an argument: the latest `wait` evidence whose event is
+# `off-path`, taken only when it was submitted after the visit before this one
+# (so a refused visit's evidence is never read twice) and before this entry
+# into off_path_facts. Its `unit` is the holding's Worker and its `report` the
+# manager's reason, kept as data: cut to 200 bytes, control characters and
+# `;` stripped, so it can't forge a field of the entry it ends up in.
+#
+# The holding is read through state-holding.sh --read, its pull request
+# through unit-prs.sh (the row's own Pull request cell), and its worker's
+# instance through niwa's listing at the workspace root (dispatch-common.sh
+# dc_find_session): `present` or `gone`.
+#
+# Outcome: `landed` when the pull request merged onto the repository's
+# default branch. Any other reading holds the state for now (exit 2, the
+# reason on stderr); the exit's other outcomes and refusals come with its
+# later rows.
+#
+# On `landed` the facts are stored, key-sealed to this visit, in context key
+# coord/off_path_facts.json:
+#
+#   {verdict, unit, visit, prs: [...unit-prs.sh's records], instance,
+#    decision: null, reason, prior: {pr_cell, verified_head}}
+#
+# where `visit` is the log position of this entry into off_path_facts and
+# `prior` the row's cells before any write, and the token
+# `landed <unit> keyseal:<seq>:<sha256>` is printed sealed to this visit
+# (captured as OFF_PATH_FACTS). state-holding.sh --off-path and
+# state-confirm.sh read the facts only through that key seal.
+#
+# Exit codes: 0 a token printed; 2 a read failed, or the facts reach no
+# outcome yet (tick again once the cause is fixed); 64 usage.
+set -uo pipefail
+
+PROG=off-path-facts
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/board-lib.sh"
+. "$HERE/unit-prs.sh"
+
+usage() { sed -n '/^# Usage:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+SESSION=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
+        *) usage ;;
+    esac
+done
+bl_session_ok "$SESSION" || usage
+die2() { echo "$PROG: $*" >&2; exit 2; }
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/off-path-facts.XXXXXX") || exit 2
+trap 'rm -rf "$T"' EXIT
+
+# This visit, and the one before it.
+CUR=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state off_path_facts 2>/dev/null) \
+    || die2 "the log has no entry into off_path_facts"
+CUR=${CUR%% *}
+PREV=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state off_path_facts --before "$CUR" 2>/dev/null)
+case $? in 0) PREV=${PREV%% *} ;; 1) PREV=0 ;; *) die2 "cannot read the session log" ;; esac
+EV=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --after "$PREV" --before "$CUR" --where event=off-path 2>/dev/null)
+case $? in 0) ;; 1) die2 "no off-path event at wait led into this visit" ;; *) die2 "cannot read the session log" ;; esac
+UNIT=$(printf '%s' "$EV" | jq -r '.fields.unit // "" | tostring')
+bl_topic_ok "$UNIT" || die2 "the off-path event's unit [${UNIT:0:80}] is not a dispatch topic"
+# The reason, as data: no control character and no `;`, at most 200 bytes.
+REASON=$(printf '%s' "$EV" | jq -r 'def cut: if utf8bytelength > 200 then .[0:length - 1] | cut else . end;
+    .fields.report // "" | tostring | .[0:200]
+    | explode | map(if . < 32 or . == 127 or . == 59 then 32 else . end) | implode
+    | gsub(" +"; " ") | ltrimstr(" ") | rtrimstr(" ") | cut')
+[ -n "$REASON" ] || die2 "the off-path event carries no reason (report)"
+
+ROW=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$UNIT" --read)
+case $? in
+    0) ;;
+    1) die2 "no holding's Worker is $UNIT" ;;
+    *) die2 "the holding read failed" ;;
+esac
+PR_CELL=$(printf '%s' "$ROW" | jq -r '.pull_request // ""')
+PRIOR_HEAD=$(printf '%s' "$ROW" | jq -r '.verified_head // ""')
+
+up_unit_prs "$PR_CELL" "$T/prs.json" || die2 "$UP_WHY"
+
+# The worker's instance, in niwa's listing at the workspace root.
+ROOT=$(dc_workspace_root) || die2 "no workspace root to look for $UNIT's instance from"
+dc_find_session "$ROOT" "$UNIT" >/dev/null
+case $? in
+    0) INSTANCE=present ;;
+    1) INSTANCE=gone ;;
+    *) die2 "niwa's listing can't be read, so $UNIT's instance can't be told" ;;
+esac
+
+VERDICT=$(up_outcome "$T/prs.json") \
+    || die2 "$UNIT's pull request $(jq -r '.[0] | "\(.repo)#\(.number) is \(.state)"' "$T/prs.json") and did not merge onto its default branch; only a merged one closes through the exit yet"
+
+jq -n --arg v "$VERDICT" --arg u "$UNIT" --argjson visit "$CUR" --slurpfile p "$T/prs.json" \
+    --arg i "$INSTANCE" --arg r "$REASON" --arg c "$PR_CELL" --arg h "$PRIOR_HEAD" \
+    '{verdict: $v, unit: $u, visit: $visit, prs: $p[0], instance: $i, decision: null, reason: $r,
+      prior: {pr_cell: $c, verified_head: $h}}' > "$T/facts.json" || die2 "cannot build the facts"
+echo "$PROG: $VERDICT: $UNIT ($(up_merged_list "$T/prs.json")); instance $INSTANCE" >&2
+KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state off_path_facts --file "$T/facts.json" --key coord/off_path_facts.json) \
+    || die2 "cannot store the facts"
+bl_seal "$SESSION" off_path_facts "$VERDICT $UNIT keyseal:${KS#sealed:}" 0 || exit 2

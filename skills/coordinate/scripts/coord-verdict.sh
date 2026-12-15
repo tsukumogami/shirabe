@@ -67,6 +67,8 @@ case "$WORD" in
     verdict-owed) exit 49 ;;
     # record, verified_confirm ("waiting" holds the state: exit 4 below)
     confirmed) exit 50 ;; conflict) exit 52 ;; moved) exit 53 ;; directed) exit 54 ;;
+    # record (an off-path outcome written and confirmed, on to teardown)
+    off-path-closed) exit 55 ;;
     # report_facts
     holding) exit 60 ;; unknown) exit 61 ;; refused) exit 62 ;; link) exit 63 ;; progress) exit 64 ;;
     # verify_board
@@ -106,6 +108,8 @@ case "$WORD" in
     finding-new) exit 220 ;; ask-owed) exit 221 ;; ask-pending) exit 222 ;; account-in) exit 223 ;;
     ask-expired) exit 224 ;; fix-pending) exit 225 ;; closable) exit 226 ;; stopgap-live) exit 227 ;;
     settled) exit 228 ;; fix-in) exit 229 ;; person-owed) exit 230 ;;
+    # off_path_facts
+    landed) exit 240 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;

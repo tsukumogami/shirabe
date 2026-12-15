@@ -570,6 +570,31 @@ its issue, a roadmap can close with it, and the closing lines count it in
 `findings_open=`. A stopgap's rule row ends only once a release holds the
 fix (`references/state-keys.md`, Rule rows).
 
+## The Off-Path Exit
+
+A unit can end some way the workflow doesn't list: a person merges its pull
+request by hand, outside the merge step, and its worker's instance is gone.
+Tick `wait` with `event: off-path`, the holding's Worker as `unit` and why it
+ended that way, in a sentence, as `report`. The edge writes `teardown_topic`
+and nothing else; `off_path_facts` reads the holding's own pull request on
+GitHub and the worker's instance in niwa's listing, and key-seals what it read
+in `coord/off_path_facts.json`.
+
+`landed`, the pull request merged onto its repository's default branch, goes
+to `record`. There, `state-holding.sh --session <s> --topic <unit> --off-path`
+reads GitHub again and writes the outcome: the row's merged pair (Pull
+request blank, Verified head the head GitHub merged) and one `off-path` entry
+(`references/state-keys.md`, The off-path entry). The record check reads
+`off-path-closed` and the run goes to `teardown`, as a `retire` would: tick
+`removed` when the instance and job are already gone, `stopped` after
+stopping a live worker. The teardown pass and `--retire` end the holding, and
+`record` confirms on to `pick_facts`. From the event to `pick_facts` the run
+passes eight states: `off_path_facts`, `record`, the five teardown states and
+`record` again.
+
+Any other reading holds `off_path_facts`, with the reason in the action's
+output: only a merged pull request closes through the exit so far.
+
 ## Counting Wakes
 
 Each wake counts for the record: a holding's Work row carries its Wakes,

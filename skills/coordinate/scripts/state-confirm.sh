@@ -89,6 +89,14 @@
 #                   and the reopen's roadmap pull request: roadmap-status.sh
 #                   --reopen writes it before the evidence, compared with the
 #                   step's start
+#   off_path_facts  (`landed`) the facts the check key-sealed to its visit
+#                   (OFF_PATH_FACTS): the unit's row with its Pull request cell
+#                   blank and the merged head as Verified head, and the
+#                   unit's `off-path` entry, both written after the capture
+#                   (state-holding.sh --off-path). GitHub is read again
+#                   (unit-prs.sh); an outcome it no longer gives is a
+#                   conflict. Confirmed, the verdict is off-path-closed: on
+#                   to teardown
 #   finding_open    (`queued`) a Deferrals row whose Deferral starts
 #                   `misbehavior: ` (an observation GitHub couldn't take, or
 #                   `misbehavior: security`), raised at or after the step's
@@ -109,7 +117,7 @@
 # different repositories can both hold #12: its row is the unit's row, and its
 # repository is the one in that row's full Pull request URL.
 #
-# Verdict tokens: confirmed | waiting (no route: the state stays blocked until
+# Verdict tokens: confirmed | off-path-closed (from off_path_facts) | waiting (no route: the state stays blocked until
 # the coordinator writes the record and ticks) | conflict (the record is
 # missing or doesn't read back, or the log gives nothing to confirm) | moved (--verified) |
 # directed (the run has a `koto next --to`).
@@ -124,7 +132,8 @@
 # Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
 #
 # The record is read through state-read.sh. GitHub reads: with --verified,
-# gh pr view <pr> --repo <the unit's row's repository> --json headRefOid.
+# gh pr view <pr> --repo <the unit's row's repository> --json headRefOid;
+# from off_path_facts, unit-prs.sh's reads of the unit's pull request.
 #
 # The session log is read only through coord-log.sh.
 set -uo pipefail
@@ -150,6 +159,7 @@ done
 [ -n "$SESSION" ] || usage
 # board-lib.sh sources state-common.sh, and adds the holds evaluation.
 . "$HERE/board-lib.sh"
+. "$HERE/unit-prs.sh"
 lib_facts
 STATE_NAME=record
 [ "$VERIFIED" = 1 ] && STATE_NAME=verified_confirm
@@ -346,6 +356,17 @@ merge_confirm|merged_facts)
     KIND=${1-} PR=${2-} SHA=${3-}
     case "$KIND" in merged|unconfirmed) ;; *) VERDICT=conflict; REASON="$CAPNAME is $KIND, not merged or unconfirmed"; finish ;; esac
     if ! [[ $PR =~ $RE_NUM ]] || ! [[ $SHA =~ $RE_SHA ]]; then VERDICT=conflict; REASON="$CAPNAME is not <verdict> <pr> <sha>"; finish; fi
+    ;;
+off_path_facts)
+    # The facts the check stored, read only through their key seal, sealed
+    # to the visit that led here (unit-prs.sh up_sealed_facts).
+    up_sealed_facts "$SESSION" "$T/opf.json"
+    case $? in
+        0) ;;
+        1) VERDICT=conflict; REASON="$UP_WHY"; finish ;;
+        *) lib_die2 "$UP_WHY" ;;
+    esac
+    EVT=$UP_CAP_TIME
     ;;
 *)
     VERDICT=conflict; REASON="nothing to confirm after ${SOURCE:-no state}"; finish ;;
@@ -575,9 +596,32 @@ merge_confirm|merged_facts)
         DURABLE=1
     fi
     ;;
+off_path_facts)
+    # The outcome off_path_facts read, written by state-holding.sh
+    # --off-path: the row's merged pair (its Pull request cell blank, its
+    # Verified head the head GitHub merged) and the unit's `off-path` entry,
+    # both after the capture. GitHub is read again: an outcome it no longer
+    # gives is a conflict, never a close.
+    UNIT=$UP_UNIT
+    up_unit_prs "$(jq -r '.prior.pr_cell' "$T/opf.json")" "$T/prs.json" || lib_die2 "the pull request could not be read again: $UP_WHY"
+    NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
+    jq '.prs' "$T/opf.json" > "$T/was.json" || lib_die2 "jq failed"
+    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_merged_list "$T/prs.json")" != "$(up_merged_list "$T/was.json")" ]; then
+        VERDICT=conflict; REASON="off_path_facts read $UNIT as $UP_WORD, and GitHub now gives $NOW_WORD (merged: $(up_merged_list "$T/prs.json"))"; finish
+    fi
+    HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')
+    up_entry_text "$T/opf.json" > "$T/entry.txt" || lib_die2 "cannot build the off-path entry"
+    EXPECT="the Holdings row for $UNIT with its Pull request cell blank and Verified head $HEAD, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
+    holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == "" and .verified_head == $h)' --arg t "$UNIT" --arg h "$HEAD" || OKX=0
+    ENTRIES=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2> /dev/null) || lib_die2 "cannot list the entries"
+    printf '%s' "$ENTRIES" | jq -e --rawfile x "$T/entry.txt" --arg c "${EVT:0:19}Z" \
+        'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= $c)' > /dev/null || OKX=0
+    ;;
 esac
 
-if [ "$OKX" = 1 ] && [ "$DURABLE" = 1 ]; then
+if [ "$OKX" = 1 ] && [ "$SOURCE" = off_path_facts ] && later "$WRITTEN" "$EVT"; then
+    VERDICT=off-path-closed; REASON="$EXPECT, written $WRITTEN"
+elif [ "$OKX" = 1 ] && [ "$DURABLE" = 1 ]; then
     VERDICT=confirmed; REASON="$EXPECT, a merge already made, so held whenever written (record written $WRITTEN)"
 elif [ "$OKX" = 1 ] && later "$WRITTEN" "$EVT"; then
     VERDICT=confirmed; REASON="$EXPECT, written $WRITTEN"

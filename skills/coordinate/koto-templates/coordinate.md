@@ -103,7 +103,7 @@ version: "1.0"
 #                               reads it for the leg the wait read. Rewriting
 #                               them can hide or re-offer a leg, never make a
 #                               leg report pass: koto's record is the check
-#   teardown_topic              wait's retire edge; the inventory locates the
+#   teardown_topic              wait's retire and off-path edges; the inventory locates the
 #                               instance by it, and teardown-verdict.sh
 #                               refuses a sealed verdict for any other topic
 #   teardown_verdict            the sealed inventory, read only through the
@@ -707,6 +707,12 @@ states:
       - target: record_conflict
         when:
           gates.record_verdict.exit_code: 54  # directed
+      # An off-path outcome written and confirmed: the unit's instance goes
+      # through the teardown pass, teardown_topic kept from wait's off-path
+      # edge.
+      - target: teardown
+        when:
+          gates.record_verdict.exit_code: 55  # off-path-closed
 
   wait:
     # The hub. No action, no gate and no details: an idle tick appends nothing,
@@ -718,15 +724,15 @@ states:
     accepts:
       event:
         type: enum
-        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior, director-hold]
+        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior, director-hold, off-path]
         required: true
         description: What arrived, or what is due. misbehavior for anything about a session's behavior (a worker's or this coordinator's) that a rule row or a brief line alone would otherwise answer, and for each step of a misbehavior finding after that (see finding).
       unit:
         type: string
-        description: The dispatch topic the event is about, when it is about one (a holding's Worker, never the unit's tag or title). A merged event whose unit names no holding with a pull request is refused as unknown-topic, with the reason in coord/merged_facts.json, and comes back here. With landed or failure, the heading tag of the feature or milestone instead (MV2, Feature 7).
+        description: The dispatch topic the event is about, when it is about one (a holding's Worker, never the unit's tag or title). A merged event whose unit names no holding with a pull request is refused as unknown-topic, with the reason in coord/merged_facts.json, and comes back here. With landed or failure, the heading tag of the feature or milestone instead (MV2, Feature 7). With off-path, the holding's Worker whose unit ended some way the workflow doesn't list.
       report:
         type: string
-        description: With a report or progress event, the worker's message as it arrived, its result block whole (the land step reads the worker's review round from it).
+        description: With a report or progress event, the worker's message as it arrived, its result block whole (the land step reads the worker's review round from it). With an off-path event, why the unit ended that way, in a sentence; it is kept as data in the unit's off-path entry.
       pull_request:
         type: string
         description: With a report or progress event whose message names the worker's pull request, that pull request as its URL or as owner/repo#number. report_facts has it written onto a holding that has none yet, after checking it on GitHub.
@@ -805,6 +811,15 @@ states:
       - target: teardown
         when:
           event: retire
+        context_assignments:
+          teardown_topic: "${evidence.unit}"
+      # A unit that ended some way the workflow doesn't list (a pull request
+      # merged by hand, an instance gone): off_path_facts reads what GitHub
+      # and niwa say it came to. teardown_topic is written here, so the
+      # teardown the close ends in tears down this unit's instance.
+      - target: off_path_facts
+        when:
+          event: off-path
         context_assignments:
           teardown_topic: "${evidence.unit}"
       - target: decision_answer
@@ -1938,6 +1953,28 @@ states:
       - target: wait
         when:
           gates.merged_facts_verdict.exit_code: 46  # unknown-topic
+
+  # The off-path exit (docs/designs/DESIGN-cf2-off-path-exit.md):
+  # off-path-facts.sh reads the unit wait's off-path event names, its
+  # holding's pull request on GitHub and its instance in niwa's listing, and
+  # key-seals the facts to this visit. `landed`, a pull request merged onto
+  # its default branch, goes to record, whose directive writes the outcome
+  # (state-holding.sh --off-path) before state-confirm.sh confirms it.
+  off_path_facts:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/off-path-facts.sh" --session "{{SESSION_NAME}}"'
+      capture_stdout_as: OFF_PATH_FACTS
+      fallback: >-
+        The read failed or the facts reach no outcome yet; the action's own output above says why. Fix the cause (a gh, niwa or koto error, a network failure) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      off_path_facts_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state off_path_facts --capture "{{OFF_PATH_FACTS}}"'
+        overridable: false
+    transitions:
+      - target: record
+        when:
+          gates.off_path_facts_verdict.exit_code: 240  # landed
 
   # A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
   # finding_facts reads the finding's issue through scripts/misbehavior.sh
@@ -3466,6 +3503,15 @@ prints its line (`unchanged`, `closed`, `reopened`). An
 `issue-sync-failed <tag> <reason> -- <command>` line doesn't block this step:
 the row is gone, so run the printed command later to move the issue.
 
+Coming from `off_path_facts`, the one write is
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session {{SESSION_NAME}} --topic <the unit> --off-path`:
+it reads GitHub again, writes the holding's merged pair and the unit's
+`off-path` entry, and nothing else does. Exit 14 means the row was written and
+the entry wasn't: run it again. Exit 65 means GitHub or the row changed since
+the check read them, and nothing was written; the check confirms nothing then,
+and the run goes on from what the record says. Confirmed, the run goes to
+`teardown` for the unit's instance, as a `retire` would.
+
 ## wait
 
 First, every time you are here, check that this run has reconciled on this
@@ -4688,6 +4734,21 @@ held, by <login>` (the login `gh pr view <n> --repo <owner/repo> --json
 mergedBy` reads), with the time and the reason as far as you know it. The
 record step waits for one per standing hold: a merge the human made never went
 through `land-merge.sh`'s re-read, so every hold standing on it needs its row.
+
+## off_path_facts
+
+Reading what a unit that ended off the workflow's path came to. koto runs
+`off-path-facts.sh` itself: it reads the holding's pull request on GitHub and
+the worker's instance in niwa's listing, and stores the facts, sealed to this
+visit, in `coord/off_path_facts.json`.
+
+<!-- details -->
+
+`landed` is a pull request merged onto its repository's default branch: the
+run goes to `record`, whose directive writes the outcome. Any other reading
+holds this state, with the reason in the action's output: a read that failed
+is fixed and ticked again, and only a merged pull request closes through the
+exit so far.
 
 ## finding_facts
 

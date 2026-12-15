@@ -977,6 +977,22 @@ created; at most one post per outward entry stays far inside it, and a refused p
 (exit 14, the entry written but not posted) is finished once, later, with
 `state-entry.sh --repost <n> --on <item>`, never in a loop.
 
+### The off-path entry
+
+A unit closed through the off-path exit (`references/loop.md`, The Off-Path
+Exit) leaves one `off-path` entry. Only `state-holding.sh --off-path` writes
+the kind; `state-entry.sh` refuses it from anyone else (exit 64). It reads:
+
+```
+off-path <unit>: <landed>; merged: <owner/repo>#<n> <merge commit> by <login>[, ...]|none; closed: none; instance: <present|gone>; reason: <text>
+```
+
+The facts come from `coord/off_path_facts.json`, which `off_path_facts`
+key-seals to its visit. The reason is the manager's `report`, kept as data:
+control characters and `;` become spaces, and it's cut to 200 bytes. The same
+write puts the row's merged pair in place, so the record step's check
+(`off-path-closed`) finds both, written after the capture.
+
 ### The alignment entry
 
 A director's call on a lane pull request is an `alignment` entry. It stays in

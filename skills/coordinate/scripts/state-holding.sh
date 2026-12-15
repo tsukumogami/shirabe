@@ -18,6 +18,8 @@
 #                                                           teardown is confirmed,
 #                                                           or a dispatch-failed
 #                                                           one with no worker
+#   state-holding.sh --session S --topic T --off-path      write the outcome
+#                                                           off_path_facts read
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                             (tests)
 #
@@ -127,6 +129,27 @@
 # was removed but the entry wasn't written, it exits 14 with the entry's text,
 # as it does for a holding torn down outside the run.
 #
+# --off-path is the manager's one write at `record` after off_path_facts
+# (docs/designs/DESIGN-cf2-off-path-exit.md). It reads the facts the latest
+# visit to off_path_facts stored, only through their key seal (unit-prs.sh
+# up_sealed_facts), and refuses (65) a capture from an earlier visit, one
+# whose unit isn't T, or a T that isn't teardown_topic. It re-reads the pull
+# request through unit-prs.sh and refuses (65) without writing anything when
+# GitHub no longer gives the captured outcome, or when the row's Pull request
+# and Verified head cells are no longer the ones the check read. Then, for
+# `landed`, it writes the row's merged pair, the pair a merge_confirm landing
+# writes: the Pull request cell blank and the Verified head the head GitHub
+# merged, of the latest merge by merge time (dropping the Side effects merge
+# row at that head, as that write does). And it writes the `off-path` entry,
+#
+#   off-path <unit>: landed; merged: <repo>#<n> <sha> by <login>[, ...];
+#   closed: none; instance: <present|gone>; reason: <text>
+#
+# the one kind state-entry.sh takes only from here. The row and the entry are
+# two keys: when the row was written and the entry wasn't, it exits 14, and a
+# run again finds the row already written, writes only the entry, and prints
+# nothing new when the entry is there too. --off-path needs --session.
+#
 # Exit codes: 0 written (prints the session holding the record) or printed; 1
 # no row for the topic (--read only); 2 a read failed, --retire's teardown
 # check couldn't run, or its worker listing couldn't be read; 10 refused (no found
@@ -198,6 +221,7 @@ while [ $# -gt 0 ]; do
         --list) [ -z "$MODE" ] || usage; MODE=list; shift ;;
         --strand) [ -z "$MODE" ] || usage; MODE=strand; shift ;;
         --retire) [ -z "$MODE" ] || usage; MODE=retire; shift ;;
+        --off-path) [ -z "$MODE" ] || usage; MODE=offpath; shift ;;
         --skip-session-checks) SKIP_CHECKS=1; shift ;;
         *) usage ;;
     esac
@@ -205,10 +229,18 @@ done
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
     pushed|read|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    offpath) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
     list) [ -z "$TOPIC" ] || usage ;;
     *) usage ;;
 esac
-. "$HERE/state-common.sh"
+if [ "$MODE" = offpath ]; then
+    # board-lib.sh sources state-common.sh, and adds the bounded GitHub read
+    # unit-prs.sh re-reads the pull request with.
+    . "$HERE/board-lib.sh"
+    . "$HERE/unit-prs.sh"
+else
+    . "$HERE/state-common.sh"
+fi
 # The topic is a Worker cell: the dispatch-topic shape.
 if [ -n "$TOPIC" ] && ! [[ $TOPIC =~ $RE_TOPIC ]]; then usage; fi
 lib_facts
@@ -367,6 +399,47 @@ strand|retire)
         jq --arg t "$TOPIC" '.holdings |= map(select(.worker != $t))' "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
     fi
     ;;
+offpath)
+    up_sealed_facts "$SESSION" "$T/facts.json"
+    case $? in 0) ;; 1) echo "$PROG: refused: $UP_WHY" >&2; exit 65 ;; *) lib_die2 "$UP_WHY" ;; esac
+    [ "$UP_UNIT" = "$TOPIC" ] || { echo "$PROG: refused: off_path_facts read $UP_UNIT, not $TOPIC" >&2; exit 65; }
+    NOW_TOPIC=$("$KOTO" context get "$SESSION" teardown_topic 2>/dev/null) || lib_die2 "cannot read teardown_topic"
+    [ "$NOW_TOPIC" = "$TOPIC" ] || { echo "$PROG: refused: teardown_topic is [$NOW_TOPIC], not $TOPIC" >&2; exit 65; }
+    [ "$UP_WORD" = landed ] || { echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome this write doesn't take" >&2; exit 65; }
+    ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
+    # GitHub again: the outcome and the merges must be the ones the check read.
+    up_unit_prs "$(jq -r '.prior.pr_cell' "$T/facts.json")" "$T/prs.json" || lib_die2 "the pull request could not be read again: $UP_WHY"
+    NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
+    jq '.prs' "$T/facts.json" > "$T/was.json" || lib_die2 "jq failed"
+    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_merged_list "$T/prs.json")" != "$(up_merged_list "$T/was.json")" ]; then
+        echo "$PROG: refused: the pull request changed since off_path_facts read it ($UP_WORD, now $NOW_WORD; merged: $(up_merged_list "$T/prs.json")); nothing was written. Tick the off-path event again from wait." >&2
+        exit 65
+    fi
+    LATEST=$(up_latest_merge "$T/prs.json")
+    HEAD=$(printf '%s' "$LATEST" | jq -r '.head_oid // ""')
+    [[ $HEAD =~ $RE_SHA ]] || lib_die2 "the latest merge carries no head sha"
+    jq -r '.prior.pr_cell' "$T/facts.json" > "$T/prior.cell"
+    if lib_row_merged "$ROW" && [ "$(jq -r '.verified_head' <<< "$ROW")" = "$HEAD" ]; then
+        # The row was written by an earlier run of this write: only the entry
+        # is owed.
+        OFFPATH_ROW_DONE=1
+    elif [ "$(jq -r '.pull_request // ""' <<< "$ROW")" != "$(cat "$T/prior.cell")" ] \
+        || [ "$(jq -r '.verified_head // ""' <<< "$ROW")" != "$(jq -r '.prior.verified_head' "$T/facts.json")" ]; then
+        echo "$PROG: refused: $TOPIC's row changed since off_path_facts read it; nothing was written" >&2
+        exit 65
+    fi
+    up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
+    jq --arg t "$TOPIC" --arg h "$HEAD" '.holdings |= map(if .worker == $t then .pull_request = "" | .verified_head = $h else . end)' \
+        "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
+    # The merged pair settles the merge's Side effects row at that head, as
+    # the cleared cell after a confirmed merge does.
+    lib_pr_link "$(cat "$T/prior.cell")" || lib_die2 "the captured Pull request cell is not a link"
+    jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$HEAD" \
+        "$LIB_MERGE_ROW_JQ"' .side_effects |= map(select(merge_row($re; $pr; $sha) | not))' \
+        "$T/next.json" > "$T/settled.json" || lib_die2 "jq failed"
+    mv "$T/settled.json" "$T/next.json"
+    ;;
 write)
     jq -e 'type == "object"' "$ROWFILE" > /dev/null 2>&1 || { echo "$PROG: refused: the row file is not a JSON object" >&2; exit 65; }
     W=$(jq -r '.worker // ""' "$ROWFILE")
@@ -413,9 +486,27 @@ if [ "$OVERRIDE" = 1 ]; then
     set -- "$@" --scope "$SCOPE" --name "$NAME" --repo "$REPO"
     [ "$SKIP_CHECKS" = 1 ] && set -- "$@" --skip-session-checks
 fi
-bash "$HERE/state-write.sh" "$@"
-RC=$?
+if [ "${OFFPATH_ROW_DONE:-0}" = 1 ]; then
+    RC=0
+else
+    bash "$HERE/state-write.sh" "$@"
+    RC=$?
+fi
 [ "$RC" = 0 ] || exit "$RC"
+# The off-path entry, the record's marker of the outcome; written once.
+if [ "$MODE" = offpath ]; then
+    HAVE=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2>/dev/null) || lib_die2 "the entries can't be listed"
+    if printf '%s' "$HAVE" | jq -e --rawfile x "$T/offpath-entry" --arg c "$UP_CAP_TIME" \
+        'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= ($c[0:19] + "Z"))' > /dev/null; then
+        exit 0
+    fi
+    if ! STATE_ENTRY_OFF_PATH=state-holding bash "$HERE/state-entry.sh" --session "$SESSION" --kind off-path \
+        --text-file "$T/offpath-entry" > /dev/null; then
+        echo "$PROG: the row was written, but its off-path entry wasn't; run state-holding.sh --off-path --topic $TOPIC again" >&2
+        exit 14
+    fi
+    exit 0
+fi
 # A holding torn down outside the run, or one whose unit ended with no pull
 # request (shirabe#1075): once the row is gone, a leg-bound one's open
 # request is abandoned, as dispatch-worker.sh abandons a spent
