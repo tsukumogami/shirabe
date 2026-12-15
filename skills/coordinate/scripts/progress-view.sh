@@ -79,7 +79,10 @@
 #                            key (need-lib.sh need_key, the key need-raise.sh
 #                            raised it under): its Status reads `blocked;
 #                            question <identity>` when an open need carries
-#                            the key, and `blocked; not yet backed (<why>)`
+#                            the key, `met-pending-withdraw; question
+#                            <identity> was last found met` when the need
+#                            under the key was last found met (pending's
+#                            `met`), and `blocked; not yet backed (<why>)`
 #                            when the read can't confirm one (no queue
 #                            session, a read that failed, timed out or came
 #                            back partial, no such need). The table is never
@@ -330,8 +333,10 @@ if [ "$PERSON" != '{}' ]; then
         | (($q.incomplete // []) | if type == "array" and length > 0 then "the question queue read was partial" else "" end) as $part
         | $p | with_entries(.value as $key
             | ([($q.needs // [])[] | select(.key == $key) | .identity | strings][0] // null) as $id
+            | ([($q.met // [])[] | select(.key == $key) | .identity | strings][0] // null) as $met
             | .value = {key: $key} + (if $why != "" then {why: $why}
                         elif $id != null then {question: $id}
+                        elif $met != null then {question: $met, met: true}
                         elif $part != "" then {why: "\($part); no open need under \($key) was seen"}
                         else {why: "no open need under \($key); raise it with need-raise.sh"} end))') \
         || refuse "the question queue's backing could not be read"
@@ -476,6 +481,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
         | ($backing[$w] // null) as $bq
         | row("Blocked on you"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
               (if $bq == null then "blocked"
+               elif ($bq.met // false) then "met-pending-withdraw; question `\($bq.question)` was last found met"
                elif ($bq.question // null) != null then "blocked; question `\($bq.question)`"
                else "blocked; not yet backed (\($bq.why))" end);
               $blocked[$w]; [$called[$w] // empty, ($bq // {}).question // empty, ($bq // {}).key // empty])),
