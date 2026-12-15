@@ -1669,30 +1669,68 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
     // where it could read a record that said no, or in an unattended session,
     // so with no variables at all, or attended with a harness id whose record
     // doesn't exist, it wrote the adoption.
-    let attended = [("CLAUDE_CODE_SESSION_ATTENDED", "1"), ("CLAUDE_CODE_SESSION_ID", HID)];
+    let attended = [
+        ("CLAUDE_CODE_SESSION_ATTENDED", "1"),
+        ("CLAUDE_CODE_SESSION_ID", HID),
+    ];
     let cases: Vec<(&str, Option<&str>, Vec<(&str, &str)>)> = vec![
         ("no variables at all", None, vec![]),
-        ("attended, a harness id with no record", None, attended.to_vec()),
-        ("attended, a task notification soon after a typed turn", Some("notify-after-typed"), attended.to_vec()),
-        ("attended, another session's message", Some("peer-after-typed"), attended.to_vec()),
-        ("attended, a hook's continuation", Some("hook-after-typed"), attended.to_vec()),
-        ("attended, a dispatch brief", Some("dispatch-brief"), attended.to_vec()),
+        (
+            "attended, a harness id with no record",
+            None,
+            attended.to_vec(),
+        ),
+        (
+            "attended, a task notification soon after a typed turn",
+            Some("notify-after-typed"),
+            attended.to_vec(),
+        ),
+        (
+            "attended, another session's message",
+            Some("peer-after-typed"),
+            attended.to_vec(),
+        ),
+        (
+            "attended, a hook's continuation",
+            Some("hook-after-typed"),
+            attended.to_vec(),
+        ),
+        (
+            "attended, a dispatch brief",
+            Some("dispatch-brief"),
+            attended.to_vec(),
+        ),
         (
             "unattended, a typed later turn in a record answer can't read",
             Some("typed-later-turn"),
-            vec![("CLAUDE_CODE_SESSION_ATTENDED", "0"), ("CLAUDE_CODE_SESSION_ID", HID)],
+            vec![
+                ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
+                ("CLAUDE_CODE_SESSION_ID", HID),
+            ],
         ),
         (
             "KOTO_RUN_MODE unattended",
             Some("typed-later-turn"),
-            vec![("KOTO_RUN_MODE", "unattended"), ("CLAUDE_CODE_SESSION_ID", HID)],
+            vec![
+                ("KOTO_RUN_MODE", "unattended"),
+                ("CLAUDE_CODE_SESSION_ID", HID),
+            ],
         ),
     ];
     for (what, fixture, env) in cases {
         let s = Standin::new();
         let out = adopt_in(&s, fixture, &env);
-        assert_eq!(out.status.code(), Some(9), "{what}: {}", String::from_utf8_lossy(&out.stdout));
-        assert_eq!(json(&out.stdout)["error"]["code"], json!("no_person_turn"), "{what}");
+        assert_eq!(
+            out.status.code(),
+            Some(9),
+            "{what}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert_eq!(
+            json(&out.stdout)["error"]["code"],
+            json!("no_person_turn"),
+            "{what}"
+        );
         assert!(
             s.log().iter().all(|l| !l.starts_with("session link")),
             "{what}: {:?}",
@@ -1705,19 +1743,38 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
     let s = Standin::new();
     s.write("version", "0.47.0");
     let out = adopt_in(&s, Some("typed-later-turn"), &attended);
-    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stdout));
-    let msg = json(&out.stdout)["error"]["message"].as_str().unwrap().to_string();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let msg = json(&out.stdout)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(msg.contains("0.47.0") && msg.contains("0.48.0"), "{msg}");
-    assert!(s.log().iter().all(|l| l.starts_with("version")), "{:?}", s.log());
+    assert!(
+        s.log().iter().all(|l| l.starts_with("version")),
+        "{:?}",
+        s.log()
+    );
 
     // A later turn the owner typed, in an attended session: the link is
     // written (the stand-in doesn't serve it, so the call is all there is
     // to see).
     let s = Standin::new();
     let out = adopt_in(&s, Some("typed-later-turn"), &attended);
-    assert_ne!(out.status.code(), Some(9), "{}", String::from_utf8_lossy(&out.stdout));
+    assert_ne!(
+        out.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
     assert!(
-        s.log().iter().any(|l| l.starts_with("session link --adopted-by top stray")),
+        s.log()
+            .iter()
+            .any(|l| l.starts_with("session link --adopted-by top stray")),
         "{:?}",
         s.log()
     );

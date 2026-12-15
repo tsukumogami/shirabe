@@ -599,7 +599,9 @@ pub fn no_owner_typed_turn() -> Option<&'static str> {
         own_record().or_else(answer_record)
     };
     let Some(path) = record else {
-        return Some("no harness record of this session can be read to show a turn the owner typed");
+        return Some(
+            "no harness record of this session can be read to show a turn the owner typed",
+        );
     };
     (!owner_typed(&latest_turn_in(&path)))
         .then_some("the latest turn of this session is not one the owner typed")

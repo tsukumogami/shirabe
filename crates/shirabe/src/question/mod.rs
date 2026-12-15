@@ -1726,16 +1726,24 @@ const PREDECESSOR_READS: usize = 3;
 /// Earlier runs past the nearest `PREDECESSOR_READS` are named in `unread`.
 /// A session with no chain koto can read (no successor record at all, which
 /// is most sessions) is listed as koto read it.
-fn with_succession(mut v: Value, position: &str, own: &str, started: Instant, cap: Duration) -> Value {
+fn with_succession(
+    mut v: Value,
+    position: &str,
+    own: &str,
+    started: Instant,
+    cap: Duration,
+) -> Value {
     let Some((older, newer)) = koto::succession(own) else {
         return v;
     };
     let waits_on = |item: &Value, names: &[&str]| {
-        item.get("waiting_on").and_then(Value::as_str).is_some_and(|w| {
-            names
-                .iter()
-                .any(|n| w == format!("session:{n}") || w == format!("anchor:{n}"))
-        })
+        item.get("waiting_on")
+            .and_then(Value::as_str)
+            .is_some_and(|w| {
+                names
+                    .iter()
+                    .any(|n| w == format!("session:{n}") || w == format!("anchor:{n}"))
+            })
     };
     let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
     if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
@@ -1749,14 +1757,21 @@ fn with_succession(mut v: Value, position: &str, own: &str, started: Instant, ca
         .map(Vec::as_slice)
         .unwrap_or(&[])
         .iter()
-        .filter_map(|i| i.get("identity").and_then(Value::as_str).map(str::to_string))
+        .filter_map(|i| {
+            i.get("identity")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .collect();
     let mut added = Vec::new();
     let mut unread = Vec::new();
     for pred in older.iter().rev().take(PREDECESSOR_READS) {
         let left = cap.saturating_sub(started.elapsed());
         let read = if left.is_zero() {
-            Err(format!("no time was left of the {}-second cap to read it", cap.as_secs()))
+            Err(format!(
+                "no time was left of the {}-second cap to read it",
+                cap.as_secs()
+            ))
         } else {
             koto::fleet_read(OWNER, pred, left).map_err(|r| r.error)
         };
