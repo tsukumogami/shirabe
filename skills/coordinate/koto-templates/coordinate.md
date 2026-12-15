@@ -4201,14 +4201,15 @@ they stand (up to four, unchanged), record each reply with `shirabe question
 answer <identity> --in {{SESSION_NAME}}` for each of its `identities`, run
 `--sent --route tool`, and submit `sent: sent`: `decision_next` sends each
 answered entry to `decision_answer` to settle from koto, then brings the next
-four here, in the same turn, until nothing owed to the owner is left. Otherwise open no prompt: in a
+four here, in the same turn, while the person keeps answering. Otherwise open no prompt: in a
 session koto reads as unattended, in a turn the person didn't start, and
-whenever the tool is unavailable, is refused or times out, run `--sent
+whenever the tool is unavailable, is refused, is dismissed or times out, run `--sent
 --route record`, submit `sent: sent`,
 and keep coordinating. The questions wait on the record for the owner's next
 turn. When the person asks what is waiting, run `/shirabe:pending`: it lists
 what waits at and below this session and on the owner, and puts the owner's
-questions to them only in a turn they typed.
+questions to them only in a turn they typed, for one bounded pass, never as
+a standing wait.
 
 <!-- details -->
 

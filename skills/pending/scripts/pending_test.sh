@@ -72,11 +72,18 @@
 #     relay from the harness session driving director closes it as
 #     settled-on-intent, the owner's open read drops it and the kept answer
 #     is spent
+#   stale: a question solo raised, listed and rendered, then withdrawn
+#     before its prompt, is no longer printed by the render right before the
+#     prompt; a need worker raised, listed at manager and rendered, then
+#     withdrawn as moot by manager because it was met elsewhere, is refused
+#     by `render --need` (exit 1, field need) with no prompt printed, and the
+#     next listing drops it
 #
 # Usage: bash skills/pending/scripts/pending_test.sh [PART]
 #   PART runs the shared setup (the sessions, qw, qm and qs) and one group:
 #   listing, settle, no-prompt, attending, four-then-two, bare, answer,
-#   provisional, need or kept. With none, every group runs, in that order.
+#   provisional, need, kept or stale. With none, every group runs, in that
+#   order.
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
 #   koto on PATH, at least the minimum assert-koto-floor.sh names; jq.
 #
@@ -88,7 +95,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
-PARTS="listing settle no-prompt attending four-then-two bare answer provisional need kept"
+PARTS="listing settle no-prompt attending four-then-two bare answer provisional need kept stale"
 ONLY=${1:-}
 if [ -n "$ONLY" ]; then
     case " $PARTS " in
@@ -1086,6 +1093,67 @@ if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/kz.out")" = kept ]; then
     pass "the kept answer is spent: relaying again finds nothing"
 else
     fail "second relay: exit $RC: $(cat "$T/kz.out")"
+fi
+
+fi
+
+# --- closed between the listing and the prompt ---------------------------------
+if want stale; then
+
+# A question pending lists, closed before its prompt: the render right before
+# the prompt no longer prints it.
+raise solo "stale store" "Which store should the stale runner use?"
+QX=$RID
+q pending --in solo >"$T/sx-p.out" 2>>"$T/stderr.log"
+q render --person owner --in solo >"$T/sx-r1.out" 2>>"$T/stderr.log"
+listed_x=$(in_list "$T/sx-p.out" "$QX")
+shown_x=$(jq --arg q "$QX" '[.prompts[].identities[] | select(. == $q)] | length' "$T/sx-r1.out" 2>>"$T/stderr.log")
+q withdraw "$QX" --in solo --reason "settled in another session" >"$T/sx-w.out" 2>"$T/sx-w.err"
+WRC=$?
+q render --person owner --in solo >"$T/sx-r2.out" 2>"$T/sx-r2.err"
+RC=$?
+if [ -n "$QX" ] && [ "$listed_x" = 1 ] && [ "$shown_x" = 1 ] && [ "$WRC" -eq 0 ] && [ "$RC" -eq 0 ] \
+    && jq -e --arg q "$QX" '[.prompts[].identities[], (.listed // [])[].identity] | index($q) == null' "$T/sx-r2.out" >/dev/null; then
+    pass "a question closed between the listing and its prompt is not presented by the render before the prompt"
+else
+    fail "stale question $QX: listed $listed_x, shown $shown_x, withdraw $WRC, render $RC: $(cat "$T/sx-w.out" "$T/sx-w.err" "$T/sx-r2.err"; jq -c '{ids: [.prompts[].identities[]]}' "$T/sx-r2.out" 2>>"$T/stderr.log")"
+fi
+
+# A need worker raised, listed at manager and renderable for the owner, then
+# met elsewhere: manager, on the raiser's dispatcher chain, withdraws it as
+# moot, and `render --need` refuses it, printing no prompt.
+jq -n '{
+    context: "The release branch was rebased onto main after an overlap.",
+    problem: "The rebased branch needs a force push, which the hook holds for a person.",
+    question: "Run the force push of the release branch?",
+    need: "reserved-step",
+    needed: "The rebased release branch pushed with --force-with-lease.",
+    ground: "The workspace hook reserves a force push to a person.",
+    waiting: ["issue-21"],
+    label: "release force push"
+}' > "$T/sneed.json"
+q raise --in worker --content "$T/sneed.json" >"$T/sn-raise.out" 2>"$T/sn-raise.err"
+QF=$(jq -r '.identity // empty' "$T/sn-raise.out")
+q pending --in manager >"$T/sn-p.out" 2>>"$T/stderr.log"
+listed_f=$(jq --arg q "$QF" '[(.needs // [])[] | select(.identity == $q)] | length' "$T/sn-p.out" 2>>"$T/stderr.log")
+q render --need "$QF" >"$T/sn-r1.out" 2>>"$T/stderr.log"
+R1=$?
+q withdraw "$QF" --in manager --moot --reason "the force push landed from the worker's own session" >"$T/sn-w.out" 2>"$T/sn-w.err"
+WRC=$?
+q render --need "$QF" >"$T/sn-r2.out" 2>"$T/sn-r2.err"
+RC=$?
+if [ -n "$QF" ] && [ "$listed_f" = 1 ] && [ "$R1" -eq 0 ] && [ "$WRC" -eq 0 ] && [ "$RC" -eq 1 ] \
+    && [ "$(jq -r '.error.field // empty' "$T/sn-r2.out")" = need ] \
+    && [ "$(jq '(.prompts // []) | length' "$T/sn-r2.out")" = 0 ]; then
+    pass "a need met elsewhere and withdrawn as moot between the listing and its prompt is refused by render --need, with no prompt printed"
+else
+    fail "stale need $QF: listed $listed_f, first render $R1, withdraw $WRC, render $RC: $(cat "$T/sn-raise.err" "$T/sn-w.out" "$T/sn-w.err" "$T/sn-r2.out" "$T/sn-r2.err")"
+fi
+q pending --in manager >"$T/sn-p2.out" 2>>"$T/stderr.log"
+if [ "$(jq --arg q "$QF" '[(.needs // [])[] | select(.identity == $q)] | length' "$T/sn-p2.out")" = 0 ]; then
+    pass "the next listing no longer shows the withdrawn need"
+else
+    fail "withdrawn need $QF still listed at manager: $(jq -c .needs "$T/sn-p2.out")"
 fi
 
 fi
