@@ -812,7 +812,10 @@ claim_rm() { # claim_rm [<roadmap issue>]: frontmatter issue: when given
 }
 CLAIM_NOW=$(jq -n '"2026-09-30T00:00:00Z" | fromdateiso8601')
 # cissue <n> <extra-json>: an open issue in acme/widgets with its claim facts
-cissue() { db '.issues += [{repo: "acme/widgets", number: $n, title: "i", body: "", state: "open"} + $x]' --argjson n "$1" --argjson x "${2:-{\}}"; }
+# The defaults are held in variables: bash 3.2 keeps the backslash of a quoted
+# `\}` inside a ${2:-...} default, where later bashes drop it.
+CISSUE_NONE='{}'
+cissue() { db '.issues += [{repo: "acme/widgets", number: $n, title: "i", body: "", state: "open"} + $x]' --argjson n "$1" --argjson x "${2:-$CISSUE_NONE}"; }
 # claims [<roadmap issue>]: run pick-facts on claim_rm with the issues seeded
 claims() {
     db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(claim_rm "${1:-}")"
@@ -820,7 +823,8 @@ claims() {
     reset_calls
     OUT=$(UNIT_CLAIM_NOW=$CLAIM_NOW bash "$PF" --session "$S" 2>"$T/err"); RC=$?
 }
-cf() { facts | jq -c --arg u "$1" ".units[] | select(.unit == \$u) | ${2:-{claim, holders, claim_via, pr_open\}}"; }
+CF_FIELDS='{claim, holders, claim_via, pr_open}'
+cf() { facts | jq -c --arg u "$1" ".units[] | select(.unit == \$u) | ${2:-$CF_FIELDS}"; }
 no_writes() { grep -qE '^(issue (edit|comment|close|reopen)|pr (edit|comment|close)|label )|--method (POST|PATCH|PUT|DELETE)|-X (POST|PATCH|PUT|DELETE)' "$GH_DB.calls" \
     && bad "$1" "$(calls)" || ok "$1"; }
 seed "$(record_json roadmap plugin-system)"

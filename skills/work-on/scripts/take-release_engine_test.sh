@@ -98,7 +98,10 @@ open_run() {
     N=$((N + 1))
     SESS="take-$N"
     rm -f "$GHD/edit.drop" "$GHD/edit.crowd"
-    gh_issue_claim "$GHD" "${1:-{\}}"
+    # The default is a variable: bash 3.2 keeps the backslash of a quoted `\}`
+    # inside a ${1:-...} default, where later bashes drop it.
+    local free='{}'
+    gh_issue_claim "$GHD" "${1:-$free}"
     : > "$GHD/calls.log"
     k init "$SESS" --template "$TEMPLATE" --var ARTIFACT_PREFIX="issue_42_$N" --var ISSUE_NUMBER=42 \
         --var PLUGIN_ROOT="$ROOT" >/dev/null 2>"$T/init.err" || { fail "init $SESS: $(cat "$T/init.err")"; return 1; }
