@@ -1440,6 +1440,15 @@ tick --with-data '{"event":"report","unit":"w65","report":"PR #31 is ready; CI i
 eq  "spent: a later message, the leg's result accepted at the hold, reaches report_facts" report_facts "$(at)"
 eq  "  ... as progress: the leg result's accept admits no message" progress "$(ctx report_source)"
 eq  "  ... its text kept for report_facts to read as progress" "PR #31 is ready; CI is green." "$(ctx worker_report)"
+# Like any message, one with no text is withdrawn to the hub, never progress.
+start
+put origin_hold "$HOLD65"
+put "legs/$REQ65/scope" "$KEY65"
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"report","unit":"w65","report":"   "}'
+eq  "spent: a message with no text holds at take_report, not report_facts" take_report "$(at)"
+tick --with-data '{"withdrawn":"withdrawn"}'
+eq  "spent: withdrawn returns it to the hub" wait "$(at)"
 
 # The leg's request isn't in this host's store: real koto's request get exits
 # 2 for it, as on a host the coordinator moved to.
@@ -1469,6 +1478,16 @@ tick
 eq  "off host: the accepted message lands at report_facts" report_facts "$(at)"
 eq  "  ... as the message report it was" message "$(ctx report_source)"
 eq  "  ... its text" "PR #32 is ready; CI is green." "$(ctx worker_report)"
+
+# An off-host message with no text asks the owner nothing: withdrawn.
+start
+HOLDB=$(ctx origin_hold)
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"report","unit":"w70","report":"   "}'
+eq  "off host: a message with no text holds at take_report, not origin_hold" take_report "$(at)"
+eq  "  ... the hold unchanged" "$HOLDB" "$(ctx origin_hold)"
+tick --with-data '{"withdrawn":"withdrawn"}'
+eq  "off host: withdrawn returns it to the hub" wait "$(at)"
 
 start
 tick --with-data '{"go":"wait"}'

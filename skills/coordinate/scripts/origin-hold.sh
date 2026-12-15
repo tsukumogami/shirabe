@@ -65,6 +65,10 @@
 # origin_answer refuse on the key and on origin_hold, and a record entry
 # saying the owner refused it, the result kept on koto's record and the unit
 # going out on a new leg. Running it again after it settled writes nothing.
+# A held message (reason request_not_on_host) settles the same way, except
+# that its accept leaves the leg key alone: --releg reads origin_answer
+# accept there as the owner's accept of the leg result's origin, and this
+# accept is of the worker's messages. Its entries say message.
 # Exit 0 settled; 1 no usable answer yet; 2 a read or write failed.
 #
 # No output, entry, content or key this script writes carries a harness id
@@ -216,6 +220,10 @@ owner_answer() {
 
 case "$MODE" in
 enter)
+    # report_source names the path that came here: take_report's exit 5 edge
+    # leaves it at message, as wait's report edge wrote it, and every
+    # wait_leg edge into origin_hold writes leg. A new edge into origin_hold
+    # must set it too, or a leg result would be read as a held message.
     SRC=$(ctx report_source) || die 2 "cannot read report_source"
     if [ "$SRC" = message ]; then
         # A message held from take_report: the leg is the holding's own, read
@@ -236,8 +244,15 @@ enter)
         dc_valid_topic "$TOPIC" || die 2 "wait_target names no leg-bound topic"
         [[ $REQ =~ $DC_RE_REQ ]] && [[ $LEG =~ $DC_RE_LEG ]] || die 2 "wait_target names no valid leg"
     fi
+    # A hold already recorded for this leg is kept only when it is the same
+    # kind: a held message (reason request_not_on_host) never reuses a leg
+    # result's hold on the same leg, nor the other way round, since
+    # report-source.sh admits a message only on a request_not_on_host accept.
     OLD=$(ctx origin_hold) || die 2 "cannot read origin_hold"
-    if [ -n "$OLD" ] && jq -e --arg r "$REQ" --arg l "$LEG" '.request == $r and .leg == $l' <<<"$OLD" >/dev/null; then
+    MSG=false
+    [ "$SRC" = message ] && MSG=true
+    if [ -n "$OLD" ] && jq -e --arg r "$REQ" --arg l "$LEG" --argjson m "$MSG" \
+        '.request == $r and .leg == $l and ((.reason == "request_not_on_host") == $m)' <<<"$OLD" >/dev/null; then
         exit 0
     fi
     STATUS=unreadable REASON="" PHRASE="origin unchecked"
@@ -317,8 +332,16 @@ settle)
     esac
     [ "$SETTLED" = "$ANSWER" ] && { printf 'settled=%s\n' "$ANSWER"; exit 0; }
     [ -z "$SETTLED" ] || die 2 "origin_hold already records $SETTLED, not $ANSWER"
+    # A held message (reason request_not_on_host) is about the worker's
+    # messages, not a leg result: its accept is not written onto the leg key,
+    # whose origin_answer accept --releg reads as the owner's accept of the
+    # leg result's origin. A refusal is written, since the unit is re-legged
+    # as refused either way.
+    WHAT="leg result"
+    MSGHOLD=$(jq -r '.reason // "" | strings' <<<"$HOLD")
+    [ "$MSGHOLD" = request_not_on_host ] && WHAT="message"
     if [ "$ANSWER" = refuse ]; then
-        "$KOTO" request abandon-request "$REQ" --rationale "the owner refused the leg result for $TOPIC, which is $PHRASE; the unit goes out on a new leg" \
+        "$KOTO" request abandon-request "$REQ" --rationale "the owner refused the $WHAT for $TOPIC, which is $PHRASE; the unit goes out on a new leg" \
             </dev/null >/dev/null 2>"$WD/abandon.err" ||
             printf '%s: request %s was not abandoned here (%s); dispatch-worker.sh --releg abandons it\n' "$PROG" "$REQ" "$(head -n 1 "$WD/abandon.err")" >&2
     fi
@@ -326,7 +349,9 @@ settle)
     # answer; origin_hold keeps it, and --releg replaces a leg koto no longer
     # holds as a missing one.
     KEY=$(dc_leg_get "$SESSION" "$REQ" "$LEG")
-    case "$?" in
+    RCK=$?
+    [ "$WHAT" = message ] && [ "$ANSWER" = accept ] && [ "$RCK" = 0 ] && RCK=1
+    case "$RCK" in
         0) KEY=$(dc_leg_field "$KEY" origin_answer "$ANSWER") || die 2 "cannot set origin_answer on the leg key"
            dc_leg_put "$SESSION" "$REQ" "$LEG" "$KEY" || die 2 "cannot write the leg key for $REQ:$LEG" ;;
         1) ;;
@@ -334,9 +359,9 @@ settle)
     esac
     put origin_hold "$(jq -c --arg a "$ANSWER" '.answer = $a' <<<"$HOLD")" || die 2 "cannot write origin_hold"
     if [ "$ANSWER" = accept ]; then
-        entry "Origin: $TOPIC -- the owner accepted the leg result, which stays $PHRASE; it lands."
+        entry "Origin: $TOPIC -- the owner accepted the $WHAT, which stays $PHRASE; it lands."
     else
-        entry "Origin: $TOPIC -- the owner refused the leg result, which stays $PHRASE and stays on koto's record; its request is abandoned and the unit goes out on a new leg."
+        entry "Origin: $TOPIC -- the owner refused the $WHAT, which stays $PHRASE and stays on koto's record; its request is abandoned and the unit goes out on a new leg."
     fi
     printf 'settled=%s\n' "$ANSWER"
     exit 0

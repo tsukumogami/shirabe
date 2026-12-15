@@ -290,13 +290,22 @@ esac
 # is spent, so its message is never its result. report_source is written
 # only by template transitions, here take_report's, never by a report. It
 # reads as progress and, whatever pull request it names, links none. A key
-# that isn't there is a report take_report didn't demote.
+# that isn't there (koto context exists exits 1) is a report take_report
+# didn't demote; a read that fails any other way stops here, since reading
+# it as not demoted could link the pull request a demoted message names.
 if [ -z "$UNIT_LEG" ] && [ "$PROGRESS" = 0 ]; then
-    bounded src "$KOTO" context get "$SESSION" report_source
+    bounded srcx "$KOTO" context exists "$SESSION" report_source
     case $? in
-        0) [ "$(cat "$T/src.out")" = progress ] && PROGRESS=1 DEMOTED=1 ;;
+        0)
+            bounded src "$KOTO" context get "$SESSION" report_source
+            case $? in
+                0) [ "$(cat "$T/src.out")" = progress ] && PROGRESS=1 DEMOTED=1 ;;
+                124) late "the report_source read" ;;
+                *) lib_die2 "cannot read report_source: $(lib_scrub < "$T/src.err")" ;;
+            esac ;;
+        1) ;;
         124) late "the report_source read" ;;
-        *) ;;
+        *) lib_die2 "cannot tell whether report_source is set: $(lib_scrub < "$T/srcx.err")" ;;
     esac
 fi
 holdings_list

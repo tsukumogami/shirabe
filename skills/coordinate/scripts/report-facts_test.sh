@@ -249,6 +249,26 @@ eq "  ... and no pull request in its facts" null "$(facts | jq -c '.pull_request
 printf message > "$KOTO_STORE/context/$S/report_source"
 report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
 eq "a message take_report admitted still links" "link 20 zeta" "${OUT% sealed:*}"
+# A report_source that is there but can't be read stops the action (exit 2):
+# reading it as not demoted could link the pull request a demoted message
+# names. Both the read and the existence check are covered.
+printf progress > "$KOTO_STORE/context/$S/report_source"
+mkdir -p "$T/srcfail"
+cat > "$T/srcfail/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${4:-}" = "\${SRCFAIL_ON:-} report_source" ]; then
+    echo "koto stub: read failed" >&2
+    exit 3
+fi
+exec "$HERE/testdata/koto" "\$@"
+EOF
+chmod +x "$T/srcfail/koto"
+: > "$KOTO_STORE/calls"
+SRCFAIL_ON="context get" PATH="$T/srcfail:$PATH" report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a report_source that can't be read exits 2" 2 "$RC"
+eq "  ... with no record/holdings write" 0 "$(grep -c "^context add $S record/holdings" "$KOTO_STORE/calls")"
+SRCFAIL_ON="context exists" PATH="$T/srcfail:$PATH" report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a report_source whose presence can't be told exits 2" 2 "$RC"
 rm -f "$KOTO_STORE/context/$S/report_source"
 
 echo "== failures =="

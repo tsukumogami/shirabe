@@ -179,17 +179,24 @@ DISPATCH=$(jq -r '.states as $st
       (if ([$st.wait_leg.transitions[] | select(.target == "origin_hold") | .when["gates.leg_origin.exit_code"]] | sort) != [2,3,4] then "wait_leg: origin_hold not on unreadable, unchecked and not confirmed" else empty end),
       (if ($st.origin_hold.gates.origin_answer.command | test("origin-hold\\.sh\" answer --session \"\\{\\{SESSION_NAME\\}\\}\"$") | not) then "origin_hold: not origin-hold.sh answer" else empty end),
       (if (($st.origin_hold.accepts // {}) | keys) != ["owner","question"] then "origin_hold: accepts other than owner and question" else empty end),
-      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 4) | [.target, (.context_assignments // {})]]
-           != [["report_facts", {"report_source": "progress"}]]) then "take_report: a spent leg's message (exit 4) not to report_facts as progress" else empty end),
-      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 5) | [.target, (.context_assignments // null)]]
-           != [["origin_hold", null]]) then "take_report: a message whose request isn't on this host (exit 5) not to origin_hold" else empty end),
+      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 4)
+            | [.target, .when["gates.report_present.matches"], (.when.withdrawn // null), (.context_assignments // {})]]
+           != [["report_facts", true, null, {"report_source": "progress"}], ["wait", false, "withdrawn", {"worker_report": "", "report_topic": ""}]])
+          then "take_report: a message on a spent leg (exit 4) not to report_facts as progress with text, withdrawn to wait without" else empty end),
+      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 5)
+            | [.target, .when["gates.report_present.matches"], (.when.withdrawn // null), (.context_assignments // null)]]
+           != [["origin_hold", true, null, null], ["wait", false, "withdrawn", {"worker_report": "", "report_topic": ""}]])
+          then "take_report: a message whose request is not on this host (exit 5) not to origin_hold with text, withdrawn to wait without" else empty end),
       (if ($st.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session") | not) then "teardown_inventory: not teardown-verdict.sh gate" else empty end),
       (if $st.teardown_inventory.accepts != null then "teardown_inventory: has accepts" else empty end),
       ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold" or .key == "teardown_inventory") | .key as $s | .value
         | (if (.default_action.polling // null) != null then "\($s): polls" else empty end),
           (if (.default_action.requires_confirmation // false) then "\($s): requires confirmation" else empty end),
           ((.gates // {}) | to_entries[] | select(.value.overridable != false) | "\($s).\(.key): overridable")) ] | .[]' "$J")
-[ -z "$DISPATCH" ] && pass "the dispatch path's action states keep theirs" || fail "the dispatch path's action states keep theirs" "$DISPATCH"
+# DRC guards the check itself: a jq program that fails to run (a quote in a
+# message ends it early) yields no lines, which would read as a pass.
+DRC=$?
+[ "$DRC" -eq 0 ] && [ -z "$DISPATCH" ] && pass "the dispatch path's action states keep theirs" || fail "the dispatch path's action states keep theirs" "rc=$DRC $DISPATCH"
 
 # The removed route: teardown takes `removed` into the same inventory as
 # `stopped`; the inventory's gate passes --absent-route, and its two absent

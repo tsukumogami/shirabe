@@ -392,6 +392,30 @@ history answered sid-owner 000000000004 accept; show sid-owner 000000000004 pers
 run settle
 eq  "message held, accept with no leg key: exit 0" 0 "$RC"
 eq  "message held, accept with no leg key: origin_hold records it" accept "$(field answer)"
+# An accept of a held message leaves the leg key alone: --releg reads
+# origin_answer accept there as the owner's accept of a leg result's origin.
+message_held
+run enter
+printf '%s' "$Q" >"$ST/ctx/origin_question"; : >"$ST/entries.log"
+history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person verified
+run settle
+eq  "message held, accept with a leg key: exit 0" 0 "$RC"
+eq  "message held, accept with a leg key: origin_hold records it" accept "$(field answer)"
+eq  "message held, accept with a leg key: no origin_answer on the key" null "$(jq -c '.origin_answer' "$ST/ctx/legs/req_a/work-on")"
+has "message held, accept with a leg key: the entry says message" "$(cat "$ST/entries.log")" "accepted the message"
+# A hold of the other kind already on this leg is replaced, never reused: a
+# leg result's settled accept would loop take_report, which admits a message
+# only on a request_not_on_host accept.
+message_held
+jq -cn '{topic:"alpha", request:"req_a", leg:"work-on", status:"not_confirmed", reason:"id_differs", answer:"accept"}' >"$ST/ctx/origin_hold"
+run enter
+eq  "message held over a leg result's hold: exit 0" 0 "$RC"
+eq  "message held over a leg result's hold: reason request_not_on_host" request_not_on_host "$(field reason)"
+eq  "message held over a leg result's hold: no answer carried over" "" "$(field answer)"
+message_held
+jq -cn '{topic:"alpha", request:"req_a", leg:"work-on", status:"not_confirmed", reason:"request_not_on_host", answer:"accept"}' >"$ST/ctx/origin_hold"
+run enter
+eq  "message held again on its own settled hold: kept" "request_not_on_host accept" "$(field reason) $(field answer)"
 message_held
 jq -cn '{worker:"alpha", dispatch_status:"dispatched", return_path:"message"}' >"$ST/rows/alpha.json"
 run enter
