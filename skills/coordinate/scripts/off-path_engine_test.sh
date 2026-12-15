@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# off-path_engine_test.sh -- the off-path exit (docs/designs/DESIGN-cf2-off-path-exit.md),
+# off-path_engine_test.sh -- the off-path exit (docs/designs/current/DESIGN-cf2-off-path-exit.md),
 # driven through the shipped coordinate.md on real koto, from a run
 # coordinate-open.sh opens (testdata/coordinate-engine-lib.sh).
 #

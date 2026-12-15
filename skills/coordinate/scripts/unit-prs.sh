@@ -253,7 +253,7 @@ up_branch_ahead() {
 # decision cited to close <unit> as handled, read through
 # standing-provenance.sh (OFF_PATH_PROVENANCE names a stand-in, for tests)
 # with --writer <manager-session> and --kind, and judged by the off-path
-# exit's rules (docs/designs/DESIGN-cf2-off-path-exit.md, Decision 2). It is
+# exit's rules (docs/designs/current/DESIGN-cf2-off-path-exit.md, Decision 2). It is
 # refused when koto can't find or read it (not-found), when it is reversed
 # (reversed) or refused (refused), when it isn't a settled `judgment`
 # (not-settled), when it names no decider (no-decider), when its subject's

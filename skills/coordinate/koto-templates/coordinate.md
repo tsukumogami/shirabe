@@ -1963,7 +1963,7 @@ states:
         when:
           gates.merged_facts_verdict.exit_code: 46  # unknown-topic
 
-  # The off-path exit (docs/designs/DESIGN-cf2-off-path-exit.md):
+  # The off-path exit (docs/designs/current/DESIGN-cf2-off-path-exit.md):
   # off-path-facts.sh reads the unit wait's off-path event names, its
   # holding's pull requests on GitHub, its instance in niwa's listing and any
   # decision the event cites, and key-seals the facts to this visit.

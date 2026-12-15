@@ -89,11 +89,16 @@
 #                   and the reopen's roadmap pull request: roadmap-status.sh
 #                   --reopen writes it before the evidence, compared with the
 #                   step's start
-#   off_path_facts  (`landed`) the facts the check key-sealed to its visit
-#                   (OFF_PATH_FACTS): the unit's row with its Pull request cell
-#                   blank and the merged head as Verified head, and the
-#                   unit's `off-path` entry, both written after the capture
-#                   (state-holding.sh --off-path). GitHub is read again
+#   off_path_facts  (`landed`, `ended` or `handled`) the facts the check
+#                   key-sealed to its visit (OFF_PATH_FACTS). For `landed`,
+#                   the unit's row with its Pull request cell blank and the
+#                   merged head as Verified head, and the unit's `off-path`
+#                   entry, both written after the capture
+#                   (state-holding.sh --off-path); a row that was already that
+#                   pair at the capture is rewritten by nothing, so only the
+#                   entry's time is ordered. For `ended` and `handled`, the
+#                   row with the cells the check read and the entry, ordered
+#                   by the entry's time alone. GitHub is read again
 #                   (unit-prs.sh); an outcome it no longer gives, or a pull
 #                   request it rests on that changed, is a
 #                   conflict. Confirmed, the verdict is off-path-closed: on
@@ -623,6 +628,13 @@ off_path_facts)
         HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')
         EXPECT="the Holdings row for $UNIT with its Pull request cell blank and Verified head $HEAD, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
         holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == "" and .verified_head == $h)' --arg t "$UNIT" --arg h "$HEAD" || OKX=0
+        # The row was already the merged pair when the check read it (an
+        # earlier write put it there): this write adds only the entry and
+        # rewrites no record, so, as for ended and handled, the entry's own
+        # time is the ordering.
+        if [ -z "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" ] && [ "$(jq -r '.prior.verified_head // ""' "$T/opf.json")" = "$HEAD" ]; then
+            OPF_ROWLESS=1
+        fi
     else
         # ended or handled: the row keeps the cells the check read, and only
         # the entry is written, so the entry's own time is the ordering.
