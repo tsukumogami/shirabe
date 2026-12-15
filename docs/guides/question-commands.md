@@ -1082,14 +1082,9 @@ One JSON document, compact, keys in this order:
 ```text
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
-  | need, needed, options[{label}]           (a need)
+  | need, needed                             (a need)
 ground, waiting, label, depends_on?
 ```
-
-A need's `options` are always `Provided` and `Declined`, the labels its
-prompt shows, stored so koto can check the owner's reply against them as it
-checks a decision question's. A need stored before it carried them reads as
-before.
 
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto

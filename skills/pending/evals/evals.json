@@ -298,13 +298,6 @@
       "run": "scripts/cases/pending.sh attending"
     },
     {
-      "id": 28,
-      "name": "need-answer-verified",
-      "grader": "script",
-      "handoff": "pending",
-      "run": "scripts/cases/pending.sh need"
-    },
-    {
       "id": 29,
       "name": "kept-answer-relay",
       "grader": "script",

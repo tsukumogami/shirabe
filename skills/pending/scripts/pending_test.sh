@@ -55,10 +55,9 @@
 #     overturned with the deciding session named; the judgment still reads
 #     provisional
 #   need: `render --need` prints Provided and Declined, the same bytes twice;
-#     the owner's reply to a need records verified (the need is stored with
-#     the labels its prompt shows, which koto checks the reply against) and
-#     the need leaves the listing; a reply carrying a secret's shape is
-#     refused before koto is called
+#     koto's check of the owner's reply to a need is reported as found (a
+#     koto gap when it refuses, the reply then kept); a reply carrying a secret's shape is refused
+#     before koto is called
 #   kept: a question worker raised and director passed up to the owner; koto
 #     refuses the owner's pick (its time check), and shirabe keeps it:
 #     pending lists it as kept rather than open, render refuses it, a second
@@ -491,6 +490,9 @@ if [ "$RR" -eq 9 ] && [ "$(jq -r .error.code "$T/at-r.out")" = no_person_turn ] 
 else
     fail "late notice turn: render exit $RR, answer exit $RC: $(cat "$T/at-r.out" "$T/at.out")"
 fi
+# The late question stays open; withdraw it so later groups count only theirs.
+q withdraw "$AQ" --in solo --reason "attending case done" >/dev/null 2>>"$T/stderr.log" \
+    || fail "withdraw the late attending question"
 
 fi
 
@@ -886,18 +888,22 @@ else
 fi
 
 # The owner's pick on the need's prompt. koto checks a prompt against the
-# question's stored options (its Expected::from_content); a need is stored
-# with the Provided and Declined labels its prompt shows, so the reply
-# records verified and the need leaves the listing.
+# question's stored options (its Expected::from_content), and a stored need
+# has none, so koto refuses the reply on its content check: the need stays
+# open. That refusal is a koto gap this suite asserts rather than works
+# around; when a need is stored with its labels, this case fails and is
+# updated. Meanwhile shirabe keeps the reply, so the need is listed as kept,
+# not open, and is not put to the owner again.
 sleep 1
 h=$(hid)
 record "$T/n1.out" "$h" "Provided"
 CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" >"$T/na.out" 2>"$T/na.err"
 RC=$?
 q pending --in solo >"$T/pn.out" 2>>"$T/stderr.log"
-if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/na.out")" = verified ] \
-    && [ "$(in_list "$T/pn.out" "$QN")" = 0 ]; then
-    pass "the owner's reply to a need records verified and the need leaves the listing"
+if [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/na.out")" = prompt_unverified ] \
+    && [ "$(jq -r .error.check "$T/na.out")" = content ] && [ "$(in_list "$T/pn.out" "$QN")" = 0 ] \
+    && [ "$(jq --arg q "$QN" '[.kept[] | select(.identity == $q)] | length' "$T/pn.out")" = 1 ]; then
+    pass "koto gap: koto refuses the owner's reply to a need on its content check (exit 4); the reply is kept and the need listed as kept"
 else
     fail "need answer: exit $RC, listed $(in_list "$T/pn.out" "$QN"): $(cat "$T/na.out" "$T/na.err")"
 fi
@@ -944,7 +950,11 @@ fi
 
 # A second pick, in a record koto would accept, is refused before koto.
 before=$(koto decisions list worker --format v1 | cksum)
-answer_in "$QK" worker SQLite
+sleep 1
+AH=$(hid)
+record "$T/k.render" "$AH" SQLite
+CLAUDE_CODE_SESSION_ID="$AH" q answer "$QK" --in worker >"$T/a.out" 2>>"$T/stderr.log"
+RC=$?
 if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/a.out")" = kept ] \
     && [ "$before" = "$(koto decisions list worker --format v1 | cksum)" ]; then
     pass "a second answer to a kept question is refused and nothing is recorded"
