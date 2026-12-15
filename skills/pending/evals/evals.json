@@ -265,6 +265,13 @@
       "grader": "script",
       "handoff": "pending",
       "run": "scripts/cases/pending.sh lifecycle"
+    },
+    {
+      "id": 25,
+      "name": "need-options-and-answer",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh need"
     }
   ]
 }

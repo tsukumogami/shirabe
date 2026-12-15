@@ -221,8 +221,8 @@ message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
 A question raised on this machine needs no key.
 
-For each entry under `needs`, render its own two-option prompt and record
-the reply the same way:
+For each entry under `needs`, render its own prompt, whose options each say
+what happens next, and record the reply the same way:
 
 ```bash
 shirabe question render --need <identity>

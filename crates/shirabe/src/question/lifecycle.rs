@@ -163,7 +163,8 @@ pub fn check_key(raiser: &str, key: &str, links_to: Option<&str>) -> Result<(), 
                 "the key {key} is already open in this tree as {id}, raised by {}; raise it again with --links-to {id} to link to it, or answer that one. Nothing was recorded.",
                 untrusted::text(&by)
             ),
-        )),
+        )
+        .with("open", json!(id))),
         _ => Ok(()),
     }
 }

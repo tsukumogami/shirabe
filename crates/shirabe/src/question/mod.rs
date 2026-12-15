@@ -357,8 +357,9 @@ struct RenderArgs {
     /// Refused (exit 9) where the question guard would deny a prompt.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
-    /// Render the two-option prompt, `Provided` or `Declined`, for this
-    /// owner-addressed need. Refused (exit 9) as --person is.
+    /// Render the prompt for this owner-addressed need: its context,
+    /// problem and question, and its options, each saying what happens
+    /// next. Refused (exit 9) as --person is.
     #[arg(long, value_name = "IDENTITY")]
     need: Option<String>,
     /// The session the person is in. With --person, the questions it sent
@@ -2919,7 +2920,7 @@ fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
         || element.get("passed_up") == Some(&Value::Bool(true))
 }
 
-/// The two-option prompt for one need open for the owner. "Open for the
+/// The prompt for one need open for the owner, with its options. "Open for the
 /// owner" is koto's own read, `decisions open --person owner`, so a need
 /// still waiting on a session is refused rather than put to the person.
 fn render_need(identity: &str) -> Result<Value, Failure> {
@@ -3229,10 +3230,8 @@ fn locate_call(
     };
     match read_stored(identity, h.packet().as_deref())? {
         Stored::Good(c) => {
-            let labels: Vec<&str> = match &c.body {
-                Body::Options(o) => o.iter().map(|o| o.label.as_str()).collect(),
-                Body::Need { .. } => render::NEED_OPTIONS.iter().map(|(l, _)| *l).collect(),
-            };
+            let opts = c.prompt_options();
+            let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
             match answer::find_call_by_text(path, &c.question_text(), &labels) {
                 Some(b) if b.ambiguous => by_header(),
                 Some(b) => Ok(b.latest),

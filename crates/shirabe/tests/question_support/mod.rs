@@ -218,7 +218,7 @@ pub fn stored_of(v: &Value) -> Vec<u8> {
     undecided_attempt(&s, "solo");
     let path = s.file("content.json", serde_json::to_vec(v).unwrap());
     let mut args = vec!["raise", "--in", "solo", "--content", path.as_str()];
-    if v.get("options").is_some() {
+    if v.get("options").is_some() && v.get("need").is_none() {
         args.extend(["--attempt", "000000000001"]);
     }
     let out = s.cmd(&args).assert().success().get_output().clone();

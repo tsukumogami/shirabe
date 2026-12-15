@@ -245,8 +245,8 @@ marks standing, or one that is empty, holds a control character or runs over
 400 bytes; text shaped like a secret, from the list in
 `scripts/lib/secret-shapes.ere`, the same list the public-content check
 keeps (the matched text is never printed); a
-`depends_on` naming no question, or one whose chain comes back round; both
-`options` and a need.
+`depends_on` naming no question, or one whose chain comes back round; a
+need option carrying a standing mark or a `rule`.
 
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
@@ -498,8 +498,16 @@ prompt by mistake; the guard, which reads the record at the prompt, is the
 stop.
 
 `--need` renders one open need addressed to the owner as a prompt of one
-question: the stored question text, with two constant options, `Provided`
-and `Declined`. The same need renders the same bytes every time. A decision
+question: the stored question text (context, problem and question) with the
+need's stored options, each description saying what happens next, the first
+opening with `Recommended.`. A need raised with no options was stored with
+`Done`, `Can't do it` and `Do it another way`; a need stored before needs
+carried options has none stored, and its prompt offers those three, though
+koto has no stored options to check the owner's pick against, so the answer
+is refused on koto's `content` check. The question tool adds a free-text
+answer beside the options. The plain `text` lists the options as
+`Recommended:` and `Alternative:` lines after the `Needed` line. The same
+need renders the same bytes every time. A decision
 question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
@@ -1060,9 +1068,14 @@ One JSON document, compact, keys in this order:
 ```text
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
-  | need, needed                             (a need)
+  | need, needed, options[{label, reason}]?  (a need)
 ground, waiting, label, depends_on?
 ```
+
+A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
+another way` when it gave none, filled in at raise so koto can check the
+owner's pick against them. A need stored before needs carried options has no
+`options` key and reads back as stored.
 
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto

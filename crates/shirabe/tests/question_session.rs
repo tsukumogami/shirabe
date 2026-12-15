@@ -757,9 +757,18 @@ fn render_in_an_unattended_session_prints_no_prompt_input() {
 // A need's prompt
 
 fn owner_need(s: &Standin) -> String {
+    owner_need_with(s, None)
+}
+
+/// An owner-addressed need, stored with `options` when given (else with the
+/// default ones `raise` fills in).
+fn owner_need_with(s: &Standin, options: Option<Value>) -> String {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
     o.remove("options");
+    if let Some(opts) = options {
+        o.insert("options".into(), opts);
+    }
     o.insert("need".into(), json!("credential"));
     o.insert(
         "needed".into(),
@@ -774,7 +783,44 @@ fn owner_need(s: &Standin) -> String {
 }
 
 #[test]
-fn the_need_prompt_has_the_stored_question_and_provided_and_declined() {
+fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
+    let s = Standin::new();
+    let identity = owner_need_with(
+        &s,
+        Some(json!([
+            {"label": "I run the install", "reason": "The walkthrough goes on once it is there."},
+            {"label": "Run it in a VM", "reason": "The walkthrough moves to a VM on this host."},
+            {"label": "Skip it", "reason": "The work goes on without the walkthrough."}
+        ])),
+    );
+    let out = s
+        .cmd(&["render", "--need", &identity])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let j = json(&out);
+    let q = &j["prompts"][0]["questions"][0];
+    assert_eq!(
+        q["options"],
+        json!([
+            {"label": "I run the install", "description": "Recommended. The walkthrough goes on once it is there."},
+            {"label": "Run it in a VM", "description": "The walkthrough moves to a VM on this host."},
+            {"label": "Skip it", "description": "The work goes on without the walkthrough."}
+        ])
+    );
+    let text = j["prompts"][0]["text"].as_str().unwrap();
+    assert!(text
+        .contains("Recommended: I run the install -- The walkthrough goes on once it is there."));
+    assert!(text.contains("Alternative: Run it in a VM -- "));
+    assert!(text.contains("Alternative: Skip it -- "));
+    assert!(text.contains("Needed (credential): "));
+    assert!(text.contains("Or answer in your own words."));
+}
+
+#[test]
+fn the_need_prompt_has_the_stored_question_and_the_default_options() {
     let s = Standin::new();
     let identity = owner_need(&s);
     let run = || {
@@ -795,7 +841,7 @@ fn the_need_prompt_has_the_stored_question_and_provided_and_declined() {
         .iter()
         .map(|o| o["label"].as_str().unwrap())
         .collect();
-    assert_eq!(labels, ["Provided", "Declined"]);
+    assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
     assert!(q["question"]
         .as_str()
         .unwrap()
