@@ -37,14 +37,17 @@
 #            (the MANIFEST's own digest, `<sha256>  MANIFEST`) and a README;
 #            the job's tmp/ is copied without its build trees (below);
 #            before those koto sessions are copied, every open question
-#            they raised is withdrawn in its raiser with a reason naming the
-#            unit's retirement (teardown-questions.sh), so /shirabe:pending
-#            stops listing it and koto stops keeping the session for it; a
-#            question it can't withdraw (raised outside the unit, or by a
-#            session a later one replaced) refuses the pass at step
-#            `questions`, naming it and, for one waiting on a session, that
-#            session's moot close. A withdrawal made before a later refusal
-#            stands: the verdict already says the unit is over;
+#            they raised or that waits on one of them is carried to the
+#            unit's dispatcher, this coordinator's session (<s>), with a
+#            reason naming the unit's retirement (teardown-questions.sh):
+#            one koto `carried` event per question, recorded in <s>, so
+#            /shirabe:pending at <s> lists it waiting on <s>, still raised by
+#            the worker, answerable and settleable there. A carry that fails,
+#            or a question that isn't the unit's (raised and waiting outside
+#            it), refuses the pass at step `questions`, naming the question,
+#            before anything is removed; that question keeps its holder. A
+#            carry made before a later refusal stands: the verdict already
+#            says the unit is over;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
 #            entry on the record and unit-cost.json in the archive, under its
 #            own deadline, with no stream of the pass's and its status
@@ -198,7 +201,7 @@
 # the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
 #
-# Environment: NIWA, CLAUDE_CLI, GH, KOTO and SHIRABE name the tools (tests);
+# Environment: NIWA, CLAUDE_CLI, GH and KOTO name the tools (tests);
 # TEARDOWN_CLAUDE_HOME (default $HOME/.claude), TEARDOWN_KOTO_SESSIONS (default
 # $HOME/.koto/sessions), TEARDOWN_ARCHIVE_DIR (default
 # ${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive), TEARDOWN_FETCH_SECS
@@ -218,7 +221,6 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/archive-common.sh"
 
 KOTO="${KOTO:-koto}"
-SHIRABE="${SHIRABE:-shirabe}"
 GH="${GH:-gh}"
 NIWA="${NIWA:-niwa}"
 CLAUDE_CLI="${CLAUDE_CLI:-claude}"
@@ -681,9 +683,11 @@ else
     J="$IPATH" JTMP="$IPATH"
 fi
 ac_koto_find "$T" "$KOTO_SESSIONS" "$IPATH" "$JTMP" "$J/tmp"
-# Step 4's questions: before the sessions are copied, so the archive holds
-# the withdrawals (teardown-questions.sh says what it closes and what it
-# names). A question left open refuses the pass here, before any destroy.
+# Step 4's questions: before the sessions are copied and before any destroy,
+# each open question of the unit's sessions is carried to this coordinator's
+# session, the unit's dispatcher (teardown-questions.sh says what it carries
+# and what it names). The carries are recorded in the coordinator's session,
+# not in the archived ones. A question it can't carry refuses the pass here.
 STEP=questions
 : >"$T/ksess.names"
 while IFS= read -r d; do
@@ -691,12 +695,12 @@ while IFS= read -r d; do
 done <"$T/koto.dirs"
 if [ -s "$T/ksess.names" ]; then
     # shellcheck disable=SC2046 # one session name per line, checked by the script
-    KOTO="$KOTO" SHIRABE="$SHIRABE" bash "$HERE/teardown-questions.sh" \
-        --reason "the unit $TOPIC was retired at teardown, so no session will act on the answer" \
+    KOTO="$KOTO" bash "$HERE/teardown-questions.sh" --to "$SESSION" \
+        --reason "the unit $TOPIC was retired at teardown, so the question moves to $SESSION, which dispatched it" \
         $(cat "$T/ksess.names") >"$T/questions.out" 2>"$T/questions.err"
     QRC=$?
     while IFS= read -r l; do say "$l"; done <"$T/questions.out"
-    [ "$QRC" -eq 0 ] || refused "a question of the unit is still open: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
+    [ "$QRC" -eq 0 ] || refused "a question of the unit wasn't carried: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
 fi
 STEP=preserve
 ac_koto_copy "$ARCH" "$T" || refused "$AC_WHY"
