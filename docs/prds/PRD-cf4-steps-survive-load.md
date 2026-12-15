@@ -97,116 +97,164 @@ to the background the same way a slow script is.
 - As a maintainer of the coordinate skill adding one more GitHub read to an
   existing step, I want the step's time allowance to fit the work it does,
   so that I add the read without splitting the step into pending passes.
+- As the owner of a manager whose holdings record or niwa listing stops
+  answering, I want the same named hold as for GitHub, so that a stuck
+  dependency on the host is told apart from a slow one.
 
 ## Requirements
+
+Throughout, "a loaded host" means a host whose one-minute load average stays
+between 25 and 35 for the whole run, and "external read" means a call a
+coordinate script makes to GitHub (through `gh`), to niwa, or to the holdings
+record. Reads of the koto session log go through koto on the same host and
+count as external reads too.
 
 ### Functional
 
 - **R1. Steps complete under load.** Every state in the coordinate template
-  that runs a command (an action or a command gate) completes on a host at
-  load average 25 or more when its dependencies answer. No step on a unit's
-  path from dispatch to worker removal ends in a koto timeout, an action
-  failure caused by a budget running out, or an unmatched gate exit code.
+  that runs a command (an action or a command gate) completes on a loaded
+  host when its dependencies answer. On a unit's path from dispatch to worker
+  removal, no step produces a timeout, meaning any of: a koto `timed_out`
+  result, a gate exit code of -1, an action failure or error verdict caused
+  by a script budget running out (including the teardown scan's
+  out-of-budget error verdict), or a gate exit code no transition matches.
 - **R2. Bounded tick.** Every `koto next` on a coordinate session returns
-  within 90 seconds of wall time on a host at load average 25 or more,
-  across the whole auto-advance chain of that tick. Work that can't fit runs
-  outside the tick (koto reports it running and the manager ticks again)
-  rather than lengthening it.
-- **R3. Bounded manager commands.** Every command the coordinate directives
-  or its skill tell the manager to run in its own shell (dispatching a
-  worker, merging, destroying a worker, recording to the holdings record)
-  returns within 90 seconds on a host at load average 25 or more, or is
-  started in a form that returns at once and is collected by a later step.
-- **R4. A read that never returns is named.** Each external read a step makes
-  (GitHub, niwa, the koto session store or the holdings record) has a bound.
-  When a read passes its bound, the step reports which dependency did not
-  answer and what was being read (for example, the pull request whose checks
-  were being listed), in the response the manager receives from that tick.
+  within 90 seconds of wall time on a loaded host, across the whole
+  auto-advance chain of that tick, including a tick on which a read is held
+  (R5). Work that can't fit runs outside the tick (koto reports it as running
+  and the manager ticks again) rather than lengthening it. Where a read's
+  bound (R7) would push a tick past 90 seconds, the read runs outside the
+  tick; the tick bound wins.
+- **R3. Bounded manager commands.** Each command the coordinate directives or
+  skill tell the manager to run in its own shell (dispatching a worker,
+  merging a pull request, destroying a worker, writing to the holdings
+  record) returns within 90 seconds on a loaded host, or returns at once
+  having started the work, with a later step collecting the result.
+- **R4. A read that never returns is named.** Every external read has a bound
+  (R7). When a read passes its bound, the tick's response names the
+  dependency that did not answer (GitHub, niwa, the holdings record or the
+  koto session store) and what was being read (for example, the checks of
+  pull request 123), in the directive text the manager receives.
 - **R5. The step holds.** A step whose read did not return stays in the same
-  state, reported to the manager as something to wait on rather than
-  something to fix. It writes no partial change to the holdings record, and
-  it doesn't move the run to the waiting state or to the owner's surface on
-  that ground alone.
-- **R6. One prompt resumes.** Once the dependency answers again, one prompt
-  to the manager, which ticks with no evidence, carries the run on from the
-  held step. Resuming needs no override, no evidence, no edit of the
-  holdings record and no re-run of an earlier step.
-- **R7. Slow is not missing.** A read's bound is long enough that a read
-  which is only slow on a host at load average 25 or more completes inside
-  it. Only a read that passes the bound is treated as not returned.
-- **R8. Budgets follow the step's real limit.** Every time budget whose only
-  purpose is to finish inside koto's 30-second limit is removed or
-  re-derived from the limit the step runs under after this change. No script
-  comment or directive gives the 30-second action limit as the reason for a
-  budget. An environment override that could only lower a constant beneath
-  a 30-second-derived cap no longer carries that cap.
+  state. koto reports it as a condition to wait on (a temporal blocking
+  condition, or a running background action), not as a corrective one, and
+  the response carries no instruction to fix anything. The step writes no
+  partial change to the holdings record, including when the read that hangs
+  comes after an earlier write in the same step: either the whole change
+  lands on a later tick or none of it does. It doesn't move the run to the
+  waiting state or put a question on the owner's surface on that ground,
+  however many times it is ticked.
+- **R6. One prompt resumes.** Once the dependency answers again, the first
+  `koto next` the manager runs with no evidence, on whatever single turn the
+  owner or a watcher starts, carries the run on from the held step. Resuming
+  needs no override, no evidence, no edit of the holdings record and no
+  re-run of an earlier step.
+- **R7. Slow is not missing.** Each external read's bound is at least three
+  times that read's median duration measured on a loaded host, and never
+  less than 60 seconds. A read that finishes inside its bound is used, not
+  reported as missing. Only a read that passes its bound is treated as not
+  returned.
+- **R8. Budgets follow the step's real limit.** Every time budget in the
+  coordinate scripts whose only purpose is to finish inside koto's 30-second
+  limit is removed or re-derived from the bound the step runs under after
+  this change (R2, R7). No script comment or directive gives the 30-second
+  action limit as the reason for a budget. An environment override whose
+  accepted range was capped to fit 30 seconds (such as
+  `BOARD_DEADLINE_SECS`, accepted only from 1 to 24 today) accepts values up
+  to the new bound.
 - **R9. Pending passes go where they exist only for the limit.** A
   multi-visit "pending" protocol that exists only because a step couldn't
-  finish in 30 seconds is retired, or kept only as a fallback that a step on
-  a host at load average 25 or more doesn't reach. A pass that waits for
-  something real (a niwa listing re-read after a delay, a worker's answer)
-  stays.
-- **R10. Reads that do no work go.** The design lists each step's external
-  reads on the unit path. A read whose result the step doesn't use, or
-  already holds from earlier in the same visit, is removed.
-- **R11. Host prerequisites are checked up front.** If the change relies on
-  koto background runs and the host has them disabled or unsupported, the
-  manager says so when it starts, naming the setting, before it touches any
-  unit.
-- **R12. koto changes ship with a floor.** If the design needs a koto change,
-  it lands in the koto repository first and shirabe raises its minimum koto
-  version in the same change that starts relying on it.
+  finish in 30 seconds is retired; a step on a loaded host finishes in one
+  visit. A pass that waits for something outside the host's speed (a niwa
+  listing re-read after a delay, a worker's answer) stays.
+- **R10. No wasted reads.** No step on a unit's path makes an external read
+  whose result it doesn't use, or repeats a read it already made earlier in
+  the same visit to that state.
+- **R11. Host prerequisites are checked up front.** The design records
+  whether the change relies on koto background runs. If it does, a manager
+  on a host where they are disabled (`[background] enabled = false`) or
+  unsupported (a platform koto doesn't run them on) says so when it starts,
+  naming the setting or the platform, and stops before it touches any unit.
+- **R12. koto changes ship with a floor.** The design records whether it
+  needs a koto change. If it does, the change lands in the koto repository
+  first, and shirabe raises its minimum koto version in the same pull
+  request that starts relying on it.
 
 ### Non-Functional
 
 - **R13. Tested without a loaded host.** The repository's tests cover R4 to
-  R6 with a stand-in GitHub that never answers, and R2 with a check of the
-  template's per-tick bound, so the behavior is checked in CI rather than
-  only on a loaded machine.
+  R6 with stand-ins for GitHub, niwa and the holdings record that never
+  answer, and cover R2 with a static check: for every chain of
+  auto-advancing states in the coordinate template, the sum of the longest
+  time each in-tick action and gate may run stays under 90 seconds.
 - **R14. Concurrent work is left alone.** The change doesn't restructure the
   shared helpers that count a manager's capacity, check whether a worker has
   stopped, or join workers to their records by name, and doesn't change how
-  the manager's waiting state ends. Where it touches a script those helpers
-  live in, it changes only time bounds and how a late read is reported.
+  the manager's waiting state ends. Their existing tests pass unchanged, and
+  the waiting state's transitions in the template are identical before and
+  after.
 
 ## Acceptance Criteria
 
-- [ ] In a sandbox workspace on a host held at load average 25 or more, a
-      manager with five open units takes one unit from dispatch to worker
-      removal, and no step reports a timeout (R1).
-- [ ] In the same run, the session log shows no coordinate command moved to
-      the background by the session for running too long, and every
-      `koto next` returned within 90 seconds (R2, R3).
+The first five criteria are a manual acceptance run in a sandbox workspace,
+separate from CI, with the host held between load average 25 and 35 by a
+CPU and disk stress tool plus the manager's own dispatched workers, and the
+load average sampled every 30 seconds into the run's log.
+
+- [ ] A manager with five open units takes one unit from dispatch to worker
+      removal, including the teardown scan, and no step produces a timeout
+      as R1 defines it (R1).
+- [ ] In the same run, every `koto next` returned within 90 seconds, each
+      manager command (dispatch, merge, worker destroy, holdings write)
+      returned within 90 seconds or returned at once, and the session log
+      shows no coordinate command moved to the background for running too
+      long (R2, R3).
 - [ ] With the host's access to GitHub blocked during a step that reads it,
-      the tick's response names GitHub and the read that did not return, and
-      the session stays in that state (R4, R5).
-- [ ] While GitHub is blocked, repeated ticks keep the session in the held
-      state and the holdings record is byte-for-byte unchanged (R5).
-- [ ] After access is restored, one prompt to the manager advances the run
-      past the held step with no override, evidence or record edit (R6).
-- [ ] A read that takes longer than the old budget but less than its new
-      bound completes and the step advances, rather than being reported as
-      not returned (R7).
-- [ ] No coordinate script or template directive names koto's 30-second
-      action limit as the reason for a budget, and each remaining time
-      constant's comment says what it bounds (R8).
-- [ ] On a host at load average 25 or more, the reconcile pass, the board
-      check and the cut capture finish in one visit, without a pending
-      re-visit caused by a budget (R9).
-- [ ] The design lists each unit-path step's external reads, and every read
-      it marks removable is gone from the scripts (R10).
-- [ ] With koto background runs disabled on the host (if the design uses
-      them), the manager's start reports the setting and stops before any
-      unit work (R11).
-- [ ] If koto changed, shirabe's minimum koto version is the release that
-      carries the change, in the same pull request that relies on it (R12).
-- [ ] A test with a stand-in GitHub that never answers shows a held, named
-      step that resumes on the next tick once the stand-in answers, and a
-      test fails if a template state's bounds could let one tick exceed 90
-      seconds (R13).
-- [ ] The diff to the capacity-count, stopped-check and name-join helpers is
-      limited to time bounds and late-read reporting, and the waiting state's
-      transitions are unchanged (R14).
+      the tick returns within 90 seconds, its directive names GitHub and the
+      read, koto reports a temporal condition or a running action rather
+      than a corrective one, and the session is still in that state (R2, R4,
+      R5).
+- [ ] While GitHub stays blocked, five further ticks keep the session in the
+      held state, never in the waiting state, with no question raised to the
+      owner, and the holdings record byte-for-byte unchanged (R5).
+- [ ] After access is restored, the first tick with no evidence advances the
+      run past the held step with no override, evidence or record edit (R6).
+- [ ] Tests with a stand-in that never answers, one each for GitHub, niwa
+      and the holdings record, show the held step named for that dependency
+      and resuming on the first tick after the stand-in answers (R4, R5, R6,
+      R13).
+- [ ] A test in which the holdings read hangs after the step has made an
+      earlier write shows the record either unchanged or fully written once
+      the step resumes, never half-written (R5).
+- [ ] A test that delays a read to just under its bound shows the step
+      advancing with the read's result, and a test that delays it past the
+      bound shows it reported as not returned (R7).
+- [ ] Each bound in the scripts is at least 60 seconds and at least three
+      times the median the design records for that read on a loaded host
+      (R7).
+- [ ] A search of the coordinate skill's scripts and template for comments or
+      directives that cite the 30-second action limit finds none, and setting
+      `BOARD_DEADLINE_SECS` and every other formerly capped override above its
+      old cap takes effect (R8).
+- [ ] In the manual run, no response carries a pending marker for a budget
+      reason, and no state is visited twice in a row except to wait on a
+      worker or a delayed niwa re-read (R9).
+- [ ] Tests that count each unit-path step's external reads with stubs show
+      every read's result used and no read repeated within a visit, against
+      a read inventory committed with the tests (R10).
+- [ ] The design states whether it relies on background runs and whether it
+      changes koto. If it relies on background runs, a manager started with
+      them disabled reports `[background] enabled` and stops before any unit
+      work; otherwise this criterion is marked not applicable in the pull
+      request (R11).
+- [ ] If the design changes koto, shirabe's minimum koto version is the
+      release that carries the change, in the pull request that relies on
+      it; otherwise this criterion is marked not applicable (R12).
+- [ ] A test computes, from the template, the longest total in-tick bound of
+      every auto-advance chain, and fails if any is 90 seconds or more (R13).
+- [ ] The capacity-count, stopped-check and name-join helpers' existing tests
+      pass unchanged, and the waiting state's transitions are identical
+      before and after (R14).
 
 ## Out of Scope
 
