@@ -249,3 +249,8 @@ cost	teardown-questions_engine_test.sh	2
 # pause-cite_engine_test.sh was measured alone in one run (11.9 user plus
 # 23.4 system CPU seconds), rounded.
 cost	pause-cite_engine_test.sh	35
+# leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
+# run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
+# rounded.
+cost	leg-origin_test.sh	4
+cost	origin-hold_test.sh	9
