@@ -1443,7 +1443,7 @@ eq  "  ... its text kept for report_facts to read as progress" "PR #31 is ready;
 
 # The leg's request isn't in this host's store: real koto's request get exits
 # 2 for it, as on a host the coordinator moved to.
-GONE=req-0a1b2c3d-0000-4000-8000-000000000070
+GONE=req-not-on-this-host-70
 rows "[{\"worker\":\"w70\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $GONE:scope\"}]"
 : >"$ST/entries.log"
 start
