@@ -1076,6 +1076,55 @@ rule_case "  ... a cap outside 1-99 with --inferred is refused, 65, writing neit
 rule_case "  ... and so is a What over 400 bytes" 65 "a rule row's What is at most 400 bytes; this one is 401" \
     --run cap 2 --inferred "$(printf '%401s' '' | tr ' ' a)" --by x
 
+echo "== --run reports-to: the escalation seat changes only through an intervention =="
+# shirabe#2726: once the row names a seat, a rewrite that names another seat
+# (another name, or a person's row turned into a coordinator's or back) is
+# refused, 65, and the record is left as it was; the escalation target
+# follows the row, so the coordinator can't move it on its own. A new address
+# for the same seat (alignment-call.sh's succession) and a person's row
+# renamed still write, and --intervention dispatcher|person takes a change from
+# above, its entry naming the old row, the new one and the source.
+rt_row() { live | jq -r '[.run[] | select(.key == "reports-to") | .value][0] // ""'; }
+seed "$TWO"
+bash "$RS" "${W[@]}" --run reports-to "the human" --by "the human" >/dev/null 2>"$T/err"
+SNAP=$(session_snapshot "$SR")
+rule_case "a person's row rewritten to a seat is refused, 65, nothing written" 65 \
+    "names no seat (REPORTS_TO, else a person), and this write names the seat deputy" \
+    --run reports-to "deputy at deputy-lead" --by "the coordinator"
+rule_case "  ... and so is the same rewrite with --inferred, neither row written" 65 \
+    "a recorded escalation seat changes only through --intervention dispatcher|person" \
+    --run reports-to "deputy at deputy-lead" --inferred "Report to deputy-lead: worked out from the lane." --by "the coordinator"
+eq "  ... the record as it was" "$SNAP" "$(session_snapshot "$SR")"
+bash "$RS" "${W[@]}" --run reports-to "the owner" --by "the human" >/dev/null 2>"$T/err"
+eq "a person's row renamed to another person still writes" "0 the owner" "$? $(rt_row)"
+bash "$RS" "${W[@]}" --run reports-to "director at coord-lead" --by x --intervention person >/dev/null 2>"$T/err"
+eq "--intervention person moves a person's row to a seat" "0 director at coord-lead" "$? $(rt_row)"
+eq "  ... its entry naming the old row, the new one and the source" \
+    "run Run reports-to changed from the owner to director at coord-lead by x, an intervention from above; source: person. Escalations now go to the seat director." \
+    "$(entries | jq -r '.[-1] | "\(.kind) \(.text)"')"
+bash "$RS" "${W[@]}" --run reports-to "director at coord-lead-2" --by "director at coord-lead-2" >/dev/null 2>"$T/err"
+eq "a new address for the same seat (a succession) writes with no intervention" "0 director at coord-lead-2" "$? $(rt_row)"
+rule_case "a seat's row rewritten to another seat is refused" 65 \
+    "names the seat director, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
+rule_case "  ... and so is a seat's row rewritten to a person's" 65 \
+    "names the seat director, and this write names no seat (REPORTS_TO, else a person)" --run reports-to "the human" --by x
+bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by x --intervention dispatcher >/dev/null 2>"$T/err"
+eq "--intervention dispatcher moves a seat to another" "0 deputy at deputy-lead" "$? $(rt_row)"
+usage_case "--intervention with another source on reports-to is usage, 64" "--intervention takes dispatcher or person" \
+    --run reports-to "the human" --by x --intervention self
+usage_case "--intervention on --run cap is usage, 64" "--intervention goes only with --run role or --run reports-to" \
+    --run cap 2 --by x --intervention person
+# With no row yet, the first row writes as before, unless an entry was
+# already escalated to another seat: that entry's target is the run's seat.
+ESC_TWO=$(printf '%s' "$TWO" | jq -c '.decisions = {next: 2, entries: [{decision: "1", round: "1", question: "Ship?", options: "", state: "escalated",
+    source: "self [20260925T080000Z raise 3]", updated: "2026-09-26T07:00Z", verdict: "escalate", recommendation: "wait", reason: "r",
+    context: "c", problem: "p", grounds: "scope", target: "a person", owed: "", asked: "2026-09-26T07:30Z"}]}')
+seed "$ESC_TWO"
+rule_case "a first row naming a seat while an entry went to a person is refused" 65 \
+    "an entry already went to a person, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
+bash "$RS" "${W[@]}" --run reports-to "the human" --by x >/dev/null 2>"$T/err"
+eq "  ... a first row naming a person still writes" "0 the human" "$? $(rt_row)"
+
 echo "== --intake usage and refusals =="
 # The design's Decision 10: the brief intake's usage is checked before
 # anything is read, and a brief record/host doesn't name, or names a file

@@ -335,6 +335,37 @@ qready
 route "verdict 1" decision_verdict
 rd --escalate "${ESC_ARGS[@]}"
 eq "--escalate: a seat name of several words is kept whole" "coordinator the lane manager" "$(f 1 target)"
+# A coordinator's own mid-run rewrite of the reports-to row doesn't move the
+# escalation (shirabe#2726): state-stored-set.sh refuses a row that names
+# another seat, an --inferred one included, so a run that reports to a person
+# keeps the --to person:owner route, the outside-scope refusal and the
+# question-tool and record routes.
+rewrite_row() { # rewrite_row <row> [args...]: the coordinator's own write
+    RS_SESSION=$S bash "$HERE/state-stored-set.sh" --scope roadmap --name feat --repo "$REPO" --skip-session-checks \
+        --run reports-to "$@" > /dev/null 2> "$T/rewrite.err"
+    RW_RC=$?
+}
+RT_ROW="the human" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+rewrite_row "deputy at deputy-lead" --by "the coordinator"
+eq "--escalate: the coordinator's rewrite of a person's row to a seat is refused" 65 "$RW_RC"
+rewrite_row "deputy at deputy-lead" --inferred "Report to deputy-lead: worked out from the lane." --by "the coordinator"
+eq "  ... and so is the same rewrite as an --inferred rule row" 65 "$RW_RC"
+route "verdict 1" decision_verdict
+refused "  ... so outside-scope is still never passed up to a person" --escalate --grounds outside-scope --attempt 000000000005
+rd --escalate "${ESC_ARGS[@]}"
+eq "  ... and the escalation still goes to a person" "escalated|a person" "$(f 1 state)|$(f 1 target)"
+eq "  ... passed up with the --to person:owner route kept" \
+    "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005 --to person:owner" "$(shirabe_calls pass-up)"
+# The send keeps a person's routes: a rewrite doesn't force the message route.
+RT_ROW="the human" setup "[$(E 1 escalated "$UNSENT_HELD")]"; qready
+rewrite_row "deputy at deputy-lead" --by "the coordinator"
+route "escalate 1" escalate
+log_capture "$S" ESCALATE_MESSAGE "$(bash "$HERE/decision-render.sh" --session "$S" --state escalate --kind escalation 2>"$T/render.err")"
+to escalate_send
+KOTO_RUN_MODE=unattended rd --sent --route record
+eq "--sent: after a refused rewrite, an escalation to a person is still marked --route record, not forced to a message" \
+    "0 waiting" "$RC $(case "$(f 1 evidence)" in *"waiting on the record"*) echo waiting ;; *) echo "$(cat "$T/err")" ;; esac)"
 # An entry with no identity is refused until it holds one this session raised.
 setup "[$(E 1 coordinator-verdict)]"
 route "verdict 1" decision_verdict
@@ -486,6 +517,14 @@ case "$(f 1 evidence)" in *"final decider: a person"*) ok "  ... the final decid
 setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator old-seat\"}")]" 10 ws
 ans 1 --outcome wait
 eq "--answer: decided_by is the entry's own target, not the run's current one" "coordinator old-seat" "$(f 1 decided_by)"
+# An entry recorded with no target falls back to the seat the run opened
+# with (REPORTS_TO, else a person), never to a reports-to row written since
+# (shirabe#2726): the same answer again still reads as the same.
+RT_ROW="deputy at deputy-lead" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "a person"}')]"
+ans 1 --outcome wait
+eq "--answer: an entry with no stored target doesn't fall back to a rewritten reports-to row" "settled|a person" "$(f 1 state)|$(f 1 decided_by)"
+case "$(f 1 evidence)" in *"answer for round 1 again: wait"*) ok "  ... the same answer again reads as the same" ;;
+    *) bad "  ... the same answer again reads as the same" "$(f 1 evidence)" ;; esac
 setup "[$(E 1 escalated "$ESCALATED")]"
 to escalate_send
 log_evidence "$S" escalate_send '{"sent":"answered","decision":"1","round":"1"}'
