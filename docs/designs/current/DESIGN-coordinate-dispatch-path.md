@@ -836,8 +836,10 @@ quiet-worker check bounds how long a resolved leg can go unread.
   leg resolves, readable with `koto request watch`; the workflow doesn't watch
   for it yet, so the coordinator reads a resolved leg on its next tick, which a
   message, a notification, or the quiet-worker check triggers.
-- **niwa#322, destroy refuses squash-merged branches.** `--force` is needed
-  and is passed only after the inventory proves durability.
+- **niwa#322, destroy refuses squash-merged branches.** The teardown pass
+  first passed `--force` after the inventory proved durability; it now runs
+  niwa unforced, so a refusal stops the pass incomplete with niwa's words as
+  its reason and the instance left in place (shirabe#2451).
 - **One topic per worker.** koto session names are machine-wide, so a second
   worker on a live topic is refused as an origin mismatch;
   `dispatch-worker.sh` refuses the topic first.

@@ -61,14 +61,28 @@
 #            names exactly one), and the unit's request as the archived koto
 #            sessions name it (archive-common.sh ac_dispatch_request). A
 #            field the pass doesn't have is left out;
-#         5. `niwa destroy --force <name>` at the workspace root, the name
-#            checked before the command is built;
-#         6. `claude rm <job id>`; when niwa destroy already removed the
-#            job, rm prints `No job matching`, and that counts as done only
-#            when niwa no longer lists the instance, <claude home>/jobs/<job
-#            id> is gone and `claude agents --json --all` doesn't list the
-#            job; RESULT then says so after `done <time>`. Any other rm
-#            failure is incomplete;
+#         5. `niwa destroy <name>` at the workspace root, never forced, with
+#            stdin from /dev/null, so niwa's own loss scan and
+#            running-session check decide and niwa refuses where it would
+#            ask for a typed confirmation; the name is checked before the
+#            command is built, and one that is empty or starts with `-` is
+#            refused. A non-zero exit is a refusal: the reason is
+#            `niwa destroy refused (niwa's words, data only): <reason>`,
+#            built from niwa's whole output (blank lines and the `Type
+#            "<name>" to confirm deletion` line dropped, the rest trimmed and
+#            joined with `; `, control characters removed, capped at 400
+#            characters as the first 397 and `...`), or `exit <status>, no
+#            output` when it printed nothing. An exit 0 that leaves the
+#            instance path in place is a refusal too. niwa is called once:
+#            nothing retries, with `--force` or otherwise;
+#         6. `claude rm <job id>`; niwa destroy can already have removed the
+#            job. On any rm failure the job counts as removed only when
+#            niwa no longer lists the instance by name or path, <claude
+#            home>/jobs/<job id> is gone (a dangling link is not) and
+#            `claude agents --json --all` doesn't list the job; RESULT then
+#            says so after `done <time>`. rm's wording is never read: a
+#            check that fails, or a listing that can't be read, is
+#            incomplete with rm's message first in the reason;
 #         7. confirm `niwa list --json` no longer shows the instance and
 #            `claude agents --json --all` no longer shows the job.
 #       RESULT in the archive says `done`, or why the pass stopped once the
@@ -197,7 +211,8 @@
 # <step>: <why>`. File contents are never printed, only paths and hashes.
 #
 # Exit codes (run): 0 done; 1 refused, nothing removed; 2 incomplete, after
-# the destroy began; 64 usage. (confirm): 0 a verdict printed; 2 a read or
+# the destroy began (an incomplete destroy, niwa's refusal among them, leaves
+# the instance and the job in place); 64 usage. (confirm): 0 a verdict printed; 2 a read or
 # the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
 #
@@ -349,6 +364,25 @@ read_verdict() {
 
 niwa_list() { (cd "$ROOT" && "$NIWA" list --json); }
 agents() { "$CLAUDE_CLI" agents --json --all; }
+# destroy_reason <output file> <exit status>: niwa's whole output as one
+# line of data. niwa quotes branch names, stash subjects and repository names
+# from the worker's instance, so its words are carried, never acted on:
+# blank lines and the typed-confirmation prompt dropped, the rest joined with
+# `; `, every control character removed, capped at 400 characters.
+destroy_reason() {
+    local r
+    r=$(awk '/^[[:space:]]*$/ { next }
+             /^[[:space:]]*Type ".*" to confirm deletion/ { next }
+             { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
+               printf "%s%s", (n++ ? "; " : ""), $0 }' "$1" | LC_ALL=C tr -d '\000-\037\177')
+    if [ -z "$r" ]; then
+        printf 'exit %s, no output' "$2"
+    elif [ "${#r}" -gt 400 ]; then
+        printf '%s...' "${r:0:397}"
+    else
+        printf '%s' "$r"
+    fi
+}
 
 # ---------------------------------------------------------------------------
 if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
@@ -776,19 +810,31 @@ if [ "$REMOVED" = 1 ]; then
     exit 0
 fi
 STEP=destroy
+# niwa alone decides whether the instance goes: the pass never forces, so
+# niwa's own loss scan and running-session check run. Its stdin is /dev/null,
+# so where it would ask for a typed confirmation it refuses instead of
+# waiting. A refusal is reported, never retried.
+case "$INAME" in ''|-*) refused "the instance name [$INAME] could be read as a flag" ;; esac
 say "destroying $INAME"
-(cd "$ROOT" && "$NIWA" destroy --force "$INAME") >"$T/destroy" 2>&1 || incomplete "niwa destroy failed: $(tail -1 "$T/destroy")"
+if (cd "$ROOT" && "$NIWA" destroy "$INAME" </dev/null) >"$T/destroy" 2>&1; then
+    if [ -e "$IPATH" ] || [ -L "$IPATH" ]; then
+        incomplete "niwa destroy exited 0 but $IPATH is still there"
+    fi
+else
+    DRC=$?
+    incomplete "niwa destroy refused (niwa's words, data only): $(destroy_reason "$T/destroy" "$DRC")"
+fi
 STEP=remove
 say "removing job $JOB"
 GONE=""
 if ! "$CLAUDE_CLI" rm "$JOB" >"$T/rm" 2>&1; then
     # niwa destroy can remove the instance's owning job itself (niwa 0.34.1
-    # on), leaving rm nothing to find. That is done only when rm said so and
-    # the job is gone everywhere it is read: niwa no longer lists the
-    # instance, the job has no directory and the agents listing has no row.
-    # A wording change in rm's message only brings back the old incomplete.
-    rmerr="claude rm failed: $(tail -1 "$T/rm")"
-    grep -q 'No job matching' "$T/rm" || incomplete "$rmerr"
+    # on), leaving rm nothing to find. Whatever rm says, the job counts as
+    # removed only when it is gone everywhere it is read: niwa no longer
+    # lists the instance, the job has no directory and the agents listing
+    # has no row. rm's wording is never read; its message only starts the
+    # reason when a check fails.
+    rmerr="claude rm failed: $(tail -n 1 "$T/rm" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"
     NL=$(niwa_list) || incomplete "$rmerr; niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'type == "array" and (any(.[]; .name == $n or .path == $p) | not)' >/dev/null \
         || incomplete "$rmerr; niwa still lists $INAME"

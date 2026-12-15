@@ -38,11 +38,22 @@
 # `questions`, naming it and koto's reason, with no destroy; an open read that
 # fails refuses with nothing carried.
 #
-# And the remove step after niwa destroy took the job itself: `claude rm`
-# printing No job matching for a job with no directory and no row ends the
-# pass done, RESULT saying destroy already removed it; the same rm while the
-# job's directory or its row is still there, or niwa still lists the
-# instance, or any other rm failure, ends it incomplete at remove.
+# And the remove step after niwa destroy took the job itself: a failed
+# `claude rm`, whatever it printed (No job matching, No session matching,
+# permission denied), for a job with no directory and no row that niwa no
+# longer lists ends the pass done, RESULT saying destroy already removed it;
+# the same rm while the job's directory, a dangling link in its place or its
+# row is still there, or niwa still lists the instance by name or by path, or
+# either listing can't be read, ends it incomplete at remove, rm's message
+# first in the reason.
+#
+# And the destroy itself: niwa gets `destroy <name>`, never forced, with
+# stdin /dev/null though the pass's own stdin holds a typed confirmation.
+# niwa's loss-scan refusal, its running-session refusal, a one-line refusal,
+# a 600-character one (capped at 400 with `...`), a refusal with no output,
+# and an exit 0 that leaves the instance directory each end the pass
+# incomplete at destroy, exit 2, the reason on RESULT's one line, niwa called
+# once, no claude rm, the instance listed and on disk and the job kept.
 #
 # And the retired event, through a stand-in for scripts/emit-event.sh in the
 # whole passes' plugin tree: one call, before niwa destroy, naming the topic,
@@ -242,16 +253,47 @@ EOF
 cat >"$B2/niwa" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-    list) cat "$ST/niwa.json" ;;
+    list) [ -f "$ST/list-fails" ] && { echo "niwa stand-in: list failed" >&2; exit 1; }
+          cat "$ST/niwa.json" ;;
     destroy)
-        echo "niwa $*" >>"$ST/log"; echo '[]' >"$ST/niwa.json"
+        echo "niwa $*" >>"$ST/log"
+        # Its argv, and whether its stdin is /dev/null, one pair per call.
+        { printf '%s\n' "$*"; if [ /dev/fd/0 -ef /dev/null ]; then echo stdin=devnull; else echo stdin=other; fi; } >>"$ST/destroy.calls"
+        # $ST/destroy-mode makes it refuse as unforced niwa does, removing
+        # nothing: its loss scan, its running-session check, a one-line
+        # refusal, a 600-character one, a refusal with no output, or an exit
+        # 0 that leaves the instance directory where it was.
+        case "$(cat "$ST/destroy-mode" 2>/dev/null)" in
+            scan)
+                echo
+                echo "  acme-widgets: 1 stash (stash@{0}: WIP on feat/w5)" >&2
+                echo 'Type "tsuku+w5" to confirm deletion (or Ctrl-C to abort):' >&2
+                echo "Error: tsuku+w5 holds work that would be lost; nothing was destroyed" >&2
+                exit 1 ;;
+            session)
+                echo "niwa: tsuku+w5 is still needed:" >&2
+                echo "  - session 9f1c2e7a-0d4b-4e55-8a31-5b2c7d9e1f00 is running" >&2
+                echo "1 instance kept; nothing was destroyed"
+                exit 1 ;;
+            short) echo "Error: tsuku+w5 is locked by another niwa command" >&2; exit 1 ;;
+            long) printf '%0600d\n' 0 | tr 0 x >&2; exit 1 ;;
+            silent) exit 3 ;;
+            stays) exit 0 ;;
+        esac
+        echo '[]' >"$ST/niwa.json"
+        rm -rf "$IP"
         # niwa 0.34.1 on: destroy removes the instance's owning job too, its
         # directory and its row; a case can leave the row behind.
         [ -f "$ST/destroy-takes-job" ] && [ ! -f "$ST/dir-stays" ] && rm -rf "$HOME/.claude/jobs/$JID"
         [ -f "$ST/destroy-takes-job" ] && [ ! -f "$ST/row-stays" ] && echo '[]' >"$ST/agents.json"
+        # Or leave a dangling link where the job's directory was.
+        [ -f "$ST/dir-dangles" ] && ln -s "$ST/no-such-job" "$HOME/.claude/jobs/$JID"
         # And a case can have the instance outlive its destroy: the
         # listing it saved there is put back.
         [ -f "$ST/instance-stays" ] && cp "$ST/instance-stays" "$ST/niwa.json"
+        # Or have a listing fail to be read from here on.
+        [ -f "$ST/list-fails-after" ] && : >"$ST/list-fails"
+        [ -f "$ST/agents-fails-after" ] && : >"$ST/agents-fails"
         : ;;
     *) exit 64 ;;
 esac
@@ -259,7 +301,8 @@ EOF
 cat >"$B2/claude" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-    agents) cat "$ST/agents.json" ;;
+    agents) [ -f "$ST/agents-fails" ] && { echo "claude stand-in: agents failed" >&2; exit 1; }
+            cat "$ST/agents.json" ;;
     rm)
         echo "claude $*" >>"$ST/log"
         [ -f "$ST/rm-says" ] && { cat "$ST/rm-says" >&2; exit 1; }
@@ -308,8 +351,9 @@ echo "emit-event stand-in: stderr" >&2
 exit "$(cat "$ST/emit.rc" 2>/dev/null || echo 0)"
 EOF
 
-IP="$T/inst/w5"
-# Exported: the niwa stand-in's destroy removes this job's directory.
+# Exported: the niwa stand-in's destroy removes the instance directory
+# and this job's directory.
+export IP="$T/inst/w5"
 export JID=4b3597d2
 SID=$JID-6184-4a48
 # Claude Code's project directories: the instance's own (ENC), a worktree's
@@ -356,8 +400,10 @@ setup_run() {
     cp "$T/unit-cost.real" "$P2/unit-cost.sh"
 }
 # run_pass: one pass; RC, OUT (stdout), ERR (stderr), LAST, ARCHD, RES.
+# Its stdin holds a typed confirmation, so a niwa that read the pass's stdin
+# would take it; the pass must give niwa /dev/null instead.
 run_pass() {
-    OUT=$(cd "$T/ws" && PATH="$B2:$PATH" bash "$P2/teardown-pass.sh" run --session s --keyseal "$KS" 2>"$ST/err")
+    OUT=$(printf 'tsuku+w5\n' | (cd "$T/ws" && PATH="$B2:$PATH" bash "$P2/teardown-pass.sh" run --session s --keyseal "$KS" 2>"$ST/err"))
     RC=$?
     ERR=$(cat "$ST/err")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1)
@@ -398,10 +444,13 @@ BASE_LAST="teardown-pass: done $ARCHD"
 [ "$RC" = 0 ] && [ "$LAST" = "$BASE_LAST" ] && [ "$RES" = "done" ] && ok "the pass is done" || bad "the pass is done" "exit $RC: $OUT $ERR"
 [ -z "$ERR" ] && ok "a capture that posts prints no warning" || bad "a capture that posts prints no warning" "$ERR"
 POST=$(line_of 'gh api --method POST repos/acme/widgets/issues/7/comments')
-DESTROY=$(line_of 'niwa destroy --force tsuku+w5')
+DESTROY=$(line_of 'niwa destroy tsuku+w5')
 [ -n "$POST" ] && [ -n "$DESTROY" ] && [ "$POST" -lt "$DESTROY" ] && ok "the comment POST comes before niwa destroy" \
     || bad "the comment POST comes before niwa destroy" "$(cat "$ST/log")"
 eq_() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want [$2], got [$3]"; }
+eq_ "niwa destroy gets the name alone and stdin /dev/null, though the pass's stdin holds a typed confirmation" \
+    "destroy tsuku+w5|stdin=devnull" "$(tr '\n' '|' <"$ST/destroy.calls" 2>&1 | sed 's/|$//')"
+[ ! -e "$IP" ] && ok "  ... and the instance directory is gone" || bad "  ... and the instance directory is gone" "$IP"
 eq_ "the archive keeps unit-cost.json, keyed by its name" "unit-cost/1 ${ARCHD##*/} issue" \
     "$(jq -r '"\(.schema) \(.key) \(.plan_shape.value)"' "$ARCHD/unit-cost.json" 2>&1)"
 grep -qxF '`unit-cost.json`, when present, is the cost capture'"'"'s derived summary and is not in the MANIFEST.' "$ARCHD/README.md" \
@@ -460,7 +509,7 @@ eq_ "retired: one event, every field the pass has, the koto dir the workspace ro
         unit.pr=github.com/acme/widgets#600 --)" \
     "$(emits)"
 SENT=$(line_of 'emit-event event --scope unit-cost --kind retired')
-DESTROY=$(line_of 'niwa destroy --force tsuku+w5')
+DESTROY=$(line_of 'niwa destroy tsuku+w5')
 [ -n "$SENT" ] && [ -n "$DESTROY" ] && [ "$SENT" -lt "$DESTROY" ] && ok "  ... sent before niwa destroy" \
     || bad "  ... sent before niwa destroy" "$(cat "$ST/log")"
 setup_run
@@ -555,8 +604,9 @@ case "$(cat "$ARCHD/RESULT" 2>&1)" in
     "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
     *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
 esac
-# rm_fails <label> <reason>: rm printed No job matching, but the job isn't
-# gone everywhere (or rm said something else): the pass stays incomplete.
+# rm_fails <label> <reason>: rm failed and the job isn't gone everywhere it
+# is read, or a listing can't be read: the pass stays incomplete, rm's
+# message first in the reason, whatever rm said.
 rm_fails() {
     run_pass
     [ "$RC" = 2 ] && ok "$1: incomplete, exit 2" || bad "$1: incomplete, exit 2" "exit $RC: $OUT $ERR"
@@ -581,10 +631,73 @@ printf "No job matching '%s'\n" "$JID" >"$ST/rm-says"
 : >"$ST/destroy-takes-job"
 cp "$ST/niwa.json" "$ST/instance-stays"
 rm_fails "rm finds no job while niwa still lists the instance" "niwa still lists tsuku+w5"
+# rm's wording is never read: any failure, the job gone everywhere, is done.
 setup_run
 : >"$ST/destroy-takes-job"
 printf 'permission denied\n' >"$ST/rm-says"
-rm_fails "any other rm failure, the job gone" "permission denied"
+run_pass
+[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done $ARCHD" ] && [ "$RES" = "done" ] \
+    && ok "any other rm failure, the job gone everywhere: the pass is done" \
+    || bad "any other rm failure, the job gone everywhere: the pass is done" "exit $RC: $LAST"
+case "$(cat "$ARCHD/RESULT" 2>&1)" in
+    "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
+    *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
+esac
+# The same checks under the harness's present wording, one failing at a time.
+NSM="No session matching '$JID'"
+rm_case() { setup_run; printf '%s\n' "$NSM" >"$ST/rm-says"; : >"$ST/destroy-takes-job"; }
+rm_case; : >"$ST/row-stays"
+rm_fails "No session matching while the agents listing still has the job" "$NSM; claude agents still lists job $JID"
+rm_case; jq -nc '[{name: "tsuku+w5", path: "/elsewhere/w5"}]' >"$ST/instance-stays"
+rm_fails "No session matching while niwa still lists the instance by name" "$NSM; niwa still lists tsuku+w5"
+rm_case; jq -nc --arg p "$IP" '[{name: "tsuku+other", path: $p}]' >"$ST/instance-stays"
+rm_fails "No session matching while niwa still lists the instance by path" "$NSM; niwa still lists tsuku+w5"
+rm_case; : >"$ST/dir-stays"
+rm_fails "No session matching while the job directory is still there" "$NSM; $HOME/.claude/jobs/$JID is still there"
+rm_case; : >"$ST/dir-dangles"
+rm_fails "No session matching while a dangling link stands for the job directory" "$NSM; $HOME/.claude/jobs/$JID is still there"
+rm_case; : >"$ST/agents-fails-after"
+rm_fails "No session matching while the agents listing can't be read" "$NSM; claude agents could not be read"
+rm_case; : >"$ST/list-fails-after"
+rm_fails "No session matching while the niwa listing can't be read" "$NSM; niwa list could not be read"
+
+# The destroy is never forced and niwa decides: its argv is the name alone,
+# its stdin /dev/null though the pass's stdin holds a typed confirmation, and
+# any refusal leaves the instance and the job where they were, with niwa's
+# words carried as data on RESULT's one line.
+echo "== niwa destroy refuses =="
+# refuses_destroy <label> <reason>: incomplete at destroy, exit 2, niwa called
+# once, no claude rm, the instance still listed and on disk, the job kept.
+refuses_destroy() {
+    run_pass
+    [ "$RC" = 2 ] && ok "$1: incomplete, exit 2" || bad "$1: incomplete, exit 2" "exit $RC: $OUT $ERR"
+    eq_ "  ... the last line carries the reason" "teardown-pass: incomplete at destroy: $2" "$LAST"
+    eq_ "  ... RESULT carries it on one line" "incomplete at destroy: $2" "$(cat "$ARCHD/RESULT" 2>&1)"
+    eq_ "  ... niwa destroy is called once, unforced, stdin /dev/null" "destroy tsuku+w5|stdin=devnull" "$(tr '\n' '|' <"$ST/destroy.calls" 2>&1 | sed 's/|$//')"
+    [ -z "$(line_of 'claude rm')" ] && ok "  ... no claude rm" || bad "  ... no claude rm" "$(cat "$ST/log")"
+    if [ -d "$IP" ] && [ -d "$HOME/.claude/jobs/$JID" ] && jq -e --arg p "$IP" 'any(.[]; .path == $p)' "$ST/niwa.json" >/dev/null; then
+        ok "  ... the instance is still listed and on disk, the job kept"
+    else
+        bad "  ... the instance is still listed and on disk, the job kept" "$(cat "$ST/niwa.json")"
+    fi
+}
+LBL="niwa destroy refused (niwa's words, data only): "
+setup_run; echo scan >"$ST/destroy-mode"
+refuses_destroy "a loss-scan refusal" \
+    "${LBL}acme-widgets: 1 stash (stash@{0}: WIP on feat/w5); Error: tsuku+w5 holds work that would be lost; nothing was destroyed"
+setup_run; echo session >"$ST/destroy-mode"
+refuses_destroy "a running-session refusal" \
+    "${LBL}niwa: tsuku+w5 is still needed:; - session 9f1c2e7a-0d4b-4e55-8a31-5b2c7d9e1f00 is running; 1 instance kept; nothing was destroyed"
+setup_run; echo short >"$ST/destroy-mode"
+refuses_destroy "a one-line refusal" "${LBL}Error: tsuku+w5 is locked by another niwa command"
+setup_run; echo long >"$ST/destroy-mode"
+refuses_destroy "a 600-character refusal" "${LBL}$(printf '%0397d' 0 | tr 0 x)..."
+R=${LAST#"teardown-pass: incomplete at destroy: $LBL"}
+eq_ "  ... capped at exactly 400 characters" 400 "${#R}"
+setup_run; echo silent >"$ST/destroy-mode"
+refuses_destroy "a refusal with no output" "${LBL}exit 3, no output"
+setup_run; echo stays >"$ST/destroy-mode"
+refuses_destroy "an exit 0 that leaves the instance directory" "niwa destroy exited 0 but $IP is still there"
 
 echo "== a crashing capture =="
 setup_run
@@ -643,7 +756,7 @@ run_pass
 [ "$RC" = 0 ] && [ "$RES" = done ] && ok "a worker with three open questions: the pass is done" || bad "a worker with three open questions: the pass is done" "exit $RC: $OUT $ERR"
 C1=$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000004")
 C2=$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000006")
-DESTROY=$(line_of 'niwa destroy --force tsuku+w5')
+DESTROY=$(line_of 'niwa destroy tsuku+w5')
 [ -n "$C1" ] && [ -n "$C2" ] && [ -n "$DESTROY" ] && [ "$C2" -lt "$DESTROY" ] \
     && ok "  ... the two not waiting on the coordinator are each carried to it, recorded in its session, the reason naming the retirement, before niwa destroy" \
     || bad "  ... the two not waiting on the coordinator are each carried to it, recorded in its session, the reason naming the retirement, before niwa destroy" "$(cat "$ST/log")"
@@ -1236,7 +1349,7 @@ setup_run
 nopr_verdict none
 run_pass
 [ "$RC" = 0 ] && [ "$RES" = done ] && ok "no branch: the pass is done" || bad "no branch: the pass is done" "exit $RC: $OUT $ERR"
-[ -n "$(line_of 'niwa destroy --force tsuku+w5')" ] && [ -n "$(line_of 'claude rm 4b3597d2')" ] && ok "  ... the instance and the job are removed" \
+[ -n "$(line_of 'niwa destroy tsuku+w5')" ] && [ -n "$(line_of 'claude rm 4b3597d2')" ] && ok "  ... the instance and the job are removed" \
     || bad "  ... the instance and the job are removed" "$(cat "$ST/log")"
 eq_ "  ... no pull request or branch is read" "" "$(line_of 'gh pr view 600 --repo acme/widgets --json state,mergeCommit')$(line_of 'git/ref')"
 [ -n "$(line_of 'gh api repos/acme/widgets/issues/comments/1')" ] && ok "  ... the handoff comment is read again" || bad "  ... the handoff comment is read again" "$(cat "$ST/log")"
