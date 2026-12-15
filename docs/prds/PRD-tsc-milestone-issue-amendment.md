@@ -14,7 +14,8 @@ goals: |
   pull requests elsewhere never name or close it; the roadmap's own
   repository decides when a milestone is done. The author answers no
   placement question, and running the issue sync again changes nothing.
-upstream: docs/briefs/BRIEF-tsc-milestone-issue-amendment.md
+absorbed:
+  - docs/briefs/BRIEF-tsc-milestone-issue-amendment.md
 ---
 
 # PRD: Milestone issues live with their roadmap
@@ -22,6 +23,25 @@ upstream: docs/briefs/BRIEF-tsc-milestone-issue-amendment.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-tsc-milestone-issue-amendment](docs/briefs/BRIEF-tsc-milestone-issue-amendment.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a roadmap's milestone issues end up spread
+across repositories, chosen one milestone at a time: the roadmap issue
+doesn't show all its milestones, a work pull request in another repository
+closes a milestone it doesn't own, and the author has to say where work
+lands before anyone knows.
+
+The outcome wanted is a roadmap issue with every milestone beneath it in
+the roadmap's repository, a milestone that closes only through that
+repository, and an author who is never asked where work lands. The
+journeys behind it (a maintainer following a roadmap from GitHub, an
+author activating a roadmap whose work spans repositories, a coordinator
+handing a milestone to a worker elsewhere, an owner re-running the sync)
+are the User Stories below, and the brief's boundary is the Requirements
+and the Out of Scope list.
 
 ## Problem Statement
 
@@ -56,10 +76,10 @@ describe the old placement and have to change with the code.
 
 ## Goals
 
-The outcome is the one the brief states: a maintainer finds every milestone
-beneath the roadmap issue in the roadmap's repository, a milestone closes
-only through the roadmap's own repository, and the author never says where
-work lands. Two more goals follow from it:
+A maintainer finds every milestone beneath the roadmap issue in the
+roadmap's repository, a milestone closes only through the roadmap's own
+repository, and the author never says where work lands. Two more goals
+follow from it:
 
 - An issue is never more visible than its roadmap, by construction rather
   than by a check on the text.
@@ -68,7 +88,7 @@ work lands. Two more goals follow from it:
 
 ## User Stories
 
-These carry the brief's four journeys, plus one the research added.
+The first four are the framing's journeys; the last came from research.
 
 - As a maintainer following a roadmap from GitHub, I want every unfinished
   milestone listed as a sub-issue of the roadmap issue in the roadmap's
