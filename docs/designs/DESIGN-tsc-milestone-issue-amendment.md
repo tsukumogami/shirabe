@@ -110,19 +110,332 @@ The requirements this design answers:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where a milestone issue goes, and what a non-pointer Issue line means
+
+Resolved inline.
+
+`ensure` today reads the target from the `**Issue:**` line when it holds a
+bare `owner/repo`. The requirement is one target for every new milestone
+issue, and older roadmaps carry bare lines written under the old rule.
+
+Key assumptions:
+
+- `ROADMAP_REPO` already resolves from `--repo`, else from `gh repo view`
+  run in the roadmap's directory, and nothing about that changes.
+- The edits pass already rewrites an existing `**Issue:**` line in place
+  (`set<TAB>line<TAB>text`), so replacing a bare value needs no new code.
+
+#### Chosen: Always the roadmap's repository; anything but a pointer is unpaired
+
+`TARGET` is `$ROADMAP_REPO` for every unfinished milestone without a
+recorded pointer. A value `ri_pointer_ok` rejects (bare `owner/repo`,
+empty, `#n`, a URL) is unpaired, and the issue `ensure` creates or adopts
+replaces the line through the existing `set` edit. The `OWNER` comparison,
+the `ri_repo_ok` target branch and the `owner` and `visibility` refusals
+go. The author never has to touch a stale line: the next `ensure` fixes it.
+
+#### Alternatives Considered
+
+**Refuse a bare `owner/repo` until the author deletes it.** Rejected: a
+line the old rule told authors to write would stop `ensure` on every older
+roadmap, and the fix is an edit the script can make itself.
+
+**Honor a bare `owner/repo` only when it equals the roadmap's repository.**
+Rejected: it keeps a second meaning for the line and a branch to test, with
+no behavior a reader gains from.
+
+**Keep the bare line and add a separate pointer line.** Rejected: two
+`**Issue:**` lines under one milestone, which FC21 and `state-common.sh`
+both read as a single field.
+
+### Decision 2: The visibility and leak machinery, and the link rule
+
+Resolved inline.
+
+The publish route, its leak check, `check`'s `leak-drift`, the
+roadmap-visibility refusal and `link_repair`'s owner-and-visibility
+condition all exist for milestones in other repositories, which the new
+rule no longer creates.
+
+Key assumptions:
+
+- Nothing outside `roadmap-issues.sh`, its library and their tests calls
+  `ri_visibility` or the `ri_leak*` functions (a `git grep` confirms it).
+- GitHub links a sub-issue within one repository whatever that
+  repository's visibility, so creation needs no visibility read.
+
+#### Chosen: Delete it; link every roadmap-repository issue, repair only those
+
+Remove `ri_visibility`, `ri_leak_terms`, `ri_leak_run` and the perl leak
+rules from `roadmap-issues-lib.sh`, the `public_title` and `public_text`
+fields from `ri_milestones`, `drift()` and its `leak-drift` output from
+`check`, the `PUBLISH` branch and the roadmap-visibility refusal from
+`ensure`. Every issue `ensure` creates is linked; an adopted one is linked
+unless it already has a parent. `link_repair` links a recorded issue nobody
+parents only when its repository is the roadmap issue's repository
+(`${1%%#*} = ${PARENT%%#*}`), which needs no GitHub call beyond the issue
+read it already follows.
+
+#### Alternatives Considered
+
+**Keep the library functions, unused, for a later private-to-public
+route.** Rejected: dead code with live tests, and that route is out of
+scope and would need its own design.
+
+**Keep the refusal for a roadmap in an internal repository.** Rejected: it
+existed because internal didn't fit the public/private pairing. With no
+pairing, an internal roadmap's issues simply live in that internal
+repository.
+
+**Keep repairing links for issues in other repositories of the same
+owner.** Rejected: it brings back the cross-repository link the amendment
+removes, and it reads another repository.
+
+### Decision 3: How the worker's brief stops naming the milestone issue
+
+Resolved inline.
+
+The pick has to keep requiring a paired unit, and the claim and take reads
+still read the milestone issue, but the brief must name it in no form.
+
+Key assumptions:
+
+- `dispatch-worker.sh` is the only thing that writes `issue` into a brief
+  input; nothing documents a hand-written brief using it.
+- `pick-facts.sh` keeps `issue` in its units for the claim and take reads,
+  independent of the brief.
+
+#### Chosen: Stop writing it in, and remove the brief field
+
+Delete the block in `dispatch-worker.sh` that copies the unit's issue into
+the brief input; the unpaired refusal just above it stays word for word.
+Remove the `issue` field from `render-brief.sh`: its header entry, its
+validation line and the Goal line it renders. The unit facts keep `issue`,
+so pick, claim and take behave as before.
+
+#### Alternatives Considered
+
+**Keep the field and render a neutral line ("tracked by owner/repo#n; don't
+close it").** Rejected: it still names the issue, which the requirement
+forbids, and invites a `Part of` reference.
+
+**Keep the field for hand-written briefs.** Rejected: its only meaning is
+"the issue this unit's pull request closes", which is exactly the behavior
+being removed; a field with no producer and a forbidden meaning is a trap.
+
+### Decision 4: What the validator and the format docs accept
+
+Resolved inline.
+
+FC21 accepts `owner/repo` and `owner/repo#n` on a milestone's `**Issue:**`
+line, and the parser tracks the two public fields to report a repeat.
+
+Key assumptions:
+
+- No committed roadmap outside test fixtures and the format reference's
+  example carries a bare `owner/repo` line (a `git grep` confirms it), so
+  tightening FC21 breaks no roadmap in the repository.
+
+#### Chosen: Only `owner/repo#n`, and no public fields
+
+`issue_value_ok` loses its `pointer_only` switch and requires `#n` for both
+callers. The FC21 message says the line records the issue `ensure` makes in
+the roadmap's repository. `features.rs` drops `PublicTitle`, `PublicText`,
+`public_title`, `public_text` and `public_repeats`, so a leftover line is an
+ordinary unrecognized field line. `roadmap-format.md`,
+`phases/phase-4-validate.md` and the roadmap skill's evals drop the
+landing-repository and public-field text.
+
+#### Alternatives Considered
+
+**Warn rather than error on a bare `owner/repo`.** Rejected: the line would
+mean nothing while still reading like an instruction. An error points the
+author at `ensure`, which rewrites it.
+
+**Keep parsing the public fields to warn they are obsolete.** Rejected:
+code for a field one format briefly had, which a leftover line doesn't need
+to be correct.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The four decisions remove one idea, the per-milestone landing repository,
+from every place it reached. `ensure` places every new milestone issue in
+the roadmap's repository and rewrites any `**Issue:**` value that isn't a
+pointer (Decision 1). With no issue ever created elsewhere, the
+visibility reads, the publish route and the leak check have nothing left to
+guard, so they go, and linking becomes unconditional inside the roadmap's
+repository (Decision 2). The validator agrees with the script about what
+the line may hold (Decision 4). On the coordinator's side, the brief stops
+carrying the issue at all (Decision 3), so no worker's pull request can
+close or name a milestone issue; the issue closes only when `sync` sees a
+closing status on the default branch or a pull request in the roadmap's
+repository closes it.
+
+Two things stay deliberately. Pointers already recorded in other
+repositories keep working for state sync, because `check` and `sync` read
+any recorded issue and only `link_repair` and creation are narrowed. And the
+merge-closed `awaiting-verdict` agreement rule stays: a pull request in the
+roadmap's repository can still close a milestone issue before its verdict
+lands, and the rule is what keeps `sync` from reopening it.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The change is subtractive. One placement rule replaces three branches in
+`ensure`, a set of library functions and one `check` output are deleted,
+link repair gets a same-repository condition, one brief field and its
+producer are deleted, and the validator's accepted shape narrows.
+
+### Components
+
+- `skills/roadmap/scripts/roadmap-issues.sh`
+  - `ensure`: drop the roadmap-visibility read and refusal; in the
+    milestone loop, `TARGET=$ROADMAP_REPO`, and delete the `ri_repo_ok`,
+    `OWNER`, `TVIS`/`PUBLISH` and public-field branches. Legacy adoption
+    compares `${LEGACY%%#*}` with `$ROADMAP_REPO`. Title search uses the
+    milestone's own title. The body is always the Outcome and Evidence.
+    Linking runs for every created issue and every adopted one with no
+    parent.
+  - `link_repair`: the condition becomes "nobody parents it and it is in
+    `${PARENT%%#*}`", with no `ri_visibility` call.
+  - `check`/`sync`: delete `drift()`, its call, and `ROADMAP_VIS`.
+  - Header comment: rewrite the placement, linking, adoption, refusal and
+    output paragraphs; `leak-drift` and the four refusal reasons leave the
+    output list. The merge-closed paragraph says "a merged pull request in
+    the roadmap's repository".
+- `skills/roadmap/scripts/roadmap-issues-lib.sh`: delete `ri_visibility`,
+  `ri_leak_terms`, `ri_leak_run` and the perl rules; `ri_milestones` stops
+  emitting `public_title` and `public_text`. `ri_repo_ok` stays, since
+  `skills/work-on/scripts/run-cascade.sh` uses it to skip a bare value that
+  names no issue; that comment drops "landing repository".
+- `skills/coordinate/scripts/dispatch-worker.sh`: delete the block that
+  writes the unit's `issue` into the brief input, and the header sentence
+  about it. The `unpaired` refusal is untouched.
+- `skills/coordinate/scripts/render-brief.sh`: delete the `issue` header
+  entry, its validation line and its Goal line.
+- `skills/coordinate/scripts/state-common.sh`: rule 8's comment drops "a
+  line naming only the repository the issue will land in"; the reading is
+  unchanged (anything but a pointer is null).
+- `skills/coordinate/references/landing-milestone-roadmap.md`: the
+  milestone-issue section says the issue closes through `sync` or a pull
+  request in the roadmap's repository, not through the work's merge.
+- `crates/shirabe-validate`: `checks.rs` `issue_value_ok` requires `#n`;
+  FC21's message changes; `features.rs` drops the public fields; tests in
+  `validate.rs` move to the new shape.
+- `skills/roadmap/references/roadmap-format.md` (Issue pointers, FC21) and
+  `skills/roadmap/references/phases/phase-4-validate.md`: the landing
+  repository and public fields leave the format.
+- `docs/prds/PRD-roadmap-milestone-issues.md` and
+  `docs/designs/current/DESIGN-roadmap-milestone-issues.md`: amended in
+  place, keeping status and path.
+
+### Key Interfaces
+
+- **`**Issue:**` line.** `owner/repo#n` only. `ensure` writes it; anything
+  else is unpaired and overwritten by the next `ensure`; FC21 reports it.
+- **`ensure` output.** `created`, `adopted`, `not-adopted`, `linked`,
+  `unchanged`, `recorded`, `pr`, `pending`, `refused <TAG|roadmap>
+  ambiguous -- <edit>`, `failed <what> ... -- <rerun>`. Exit codes stay:
+  0 clean, 2 refused, 4 a failed GitHub or git step.
+- **`check` output.** `awaiting-verdict`, `disagree`, `missing`; no
+  `leak-drift`.
+- **Brief input.** No `issue` field. The unit facts `dispatch-worker.sh`
+  reads from pick keep `issue` and `unpaired`.
+
+### Data Flow
+
+1. `ensure` resolves `ROADMAP_REPO`, reads or adopts or creates the roadmap
+   issue (`PARENT`), as today.
+2. For each unfinished milestone: a recorded pointer is read; if it is in
+   the roadmap's repository and nobody parents it, it is linked, otherwise
+   it is `unchanged`. Any other milestone adopts a legacy entry in the
+   roadmap's repository, or one same-title issue the caller opened there
+   (two or more refuse it as `ambiguous`), or creates one there; the
+   pointer goes into the edits list and the issue is linked unless an
+   adopted issue already has a parent. A failed link stops the loop with
+   `failed link` after the pointer is queued.
+3. The edits are written, and without `--no-pr` the pointer pull request is
+   opened in the roadmap's repository, as today.
+4. The coordinator's pick offers only paired units; `dispatch-worker.sh`
+   renders the brief with no issue in it; the worker's pull request lands
+   in its work repository and touches no milestone issue.
+5. The verdict's roadmap edit lands on the default branch;
+   `roadmap-status.sh --confirm` runs `sync --tag <TAG> --confirmed`, which
+   closes or reopens the milestone issue in the roadmap's repository.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+All phases land in one pull request; they are ordered so each commit
+leaves its own tests passing.
+
+### Phase 1: Placement and linking in roadmap-issues.sh
+
+Rewrite target selection, delete the publish branch, the roadmap-visibility
+refusal and `drift()`, and narrow `link_repair`. Delete the library's
+visibility and leak functions and the public fields.
+
+Deliverables:
+
+- `skills/roadmap/scripts/roadmap-issues.sh`, `roadmap-issues-lib.sh`
+- `skills/roadmap/scripts/roadmap-issues_test.sh`: remove the cases that
+  pin the override, publishing, refusals other than `ambiguous`, the leak
+  check and `leak-drift`; add cases for M2 with a bare other-owner or
+  same-owner repository landing in the roadmap's repository and linked,
+  two such milestones, an internal roadmap paired, a private roadmap with
+  leftover public fields, a legacy entry elsewhere reported `not-adopted`,
+  two same-title issues refused `ambiguous`, an adopted issue with a parent
+  left unlinked, a failed link that exits 4 and is repaired next run, a
+  legacy pointer elsewhere left alone but synced, a second run that changes
+  nothing, and a call-log assertion that no `repos/<owner>/<repo>`
+  visibility read happens.
+- Fixtures `testdata/roadmap-issues/ROADMAP-two.md` and
+  `ROADMAP-private.md` reworked or replaced.
+- `scripts/cases/roadmap-private-pointer-pr.sh` and evals 22 and 23 in
+  `skills/roadmap/evals/evals.json` rewritten for the new placement.
+
+### Phase 2: The worker brief
+
+Delete the issue injection in `dispatch-worker.sh` and the `issue` field in
+`render-brief.sh`.
+
+Deliverables:
+
+- `skills/coordinate/scripts/dispatch-worker.sh`, `render-brief.sh`
+- `render-brief_test.sh`: the issue-field cases go; `dispatch-worker_test.sh`
+  asserts a paired unit's brief has none of `acme/widgets#11`, `#11`,
+  `/work-on`, `Closes`, `Fixes`, `Resolves` or `Part of`, and keeps the
+  unpaired refusal cases.
+- `scripts/cases/coordinate-unpaired.sh` header comment.
+
+### Phase 3: Validator and format
+
+Narrow FC21 and drop the public fields.
+
+Deliverables:
+
+- `crates/shirabe-validate/src/checks.rs`, `features.rs`, `validate.rs`
+  tests (bare, empty, `#4`, URL refused; `acme/search#4` accepted; a
+  repeated `**Public title:**` not reported).
+- `skills/roadmap/references/roadmap-format.md`,
+  `phases/phase-4-validate.md`.
+
+### Phase 4: Docs and comments
+
+Bring every remaining description in line.
+
+Deliverables:
+
+- `skills/coordinate/references/landing-milestone-roadmap.md`,
+  `state-common.sh` rule 8 comment, `run-cascade.sh` comment.
+- `docs/prds/PRD-roadmap-milestone-issues.md` and
+  `docs/designs/current/DESIGN-roadmap-milestone-issues.md`, each item the
+  amendment PRD lists, statuses Done and Current kept.
+- A final `git grep` over `skills/roadmap`, `skills/coordinate`,
+  `scripts/cases`, `crates/shirabe-validate` and the two documents for
+  `Public title`, `Public text`, `leak-drift`, `public-field-missing`,
+  `landing repository`, `where its work lands` and `where the work lands`,
+  with only fixtures that exercise ignored fields left.
 
 ## Security Considerations
 
@@ -130,4 +443,35 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A roadmap issue lists every milestone created from now on as a sub-issue,
+  so its progress reads from one place.
+- No work pull request in another repository can close a milestone issue,
+  so a milestone closes only when its verdict says so.
+- `ensure` makes fewer GitHub calls (no visibility reads) and has one
+  refusal left, so it fails in fewer ways.
+- A few hundred lines of visibility and leak code, and their tests,
+  are gone.
+
+### Negative
+
+- Milestone issues for public work tracked by a private roadmap are no
+  longer visible to anyone outside the private repository.
+- Roadmaps with pointers already in other repositories stay split until
+  someone moves those issues by hand; they are never linked again.
+- A worker no longer sees which issue tracks its milestone, so it can't
+  cite it for context.
+- An adopted issue under another parent stays there, so a roadmap issue can
+  still miss a milestone the author adopted from elsewhere.
+
+### Mitigations
+
+- Publishing a private roadmap's milestone publicly is out of scope here
+  and would need its own design; the removal leaves no half-working path.
+- `check` and `sync` keep holding legacy pointers' states to the roadmap,
+  so a split roadmap still reports and repairs drift.
+- The brief still names the unit and its goal, which is what the worker
+  needs; the milestone's state is the coordinator's concern.
+- `adopted` prints the issue, so the author sees an adoption and can
+  re-parent it by hand.
