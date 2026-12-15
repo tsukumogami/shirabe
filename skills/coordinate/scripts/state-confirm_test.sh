@@ -33,7 +33,10 @@
 # --off-path confirms as off-path-closed while GitHub is as the check read
 # it, and each pull request change after the write (a new one, a state, a
 # draft flag, a merge commit, the merge commit off the default branch, an
-# ended unit's pull request reopened) is a conflict, its detail naming it. The
+# ended unit's pull request reopened) is a conflict, its detail naming it.
+# Before the write, with GitHub unchanged, an untouched record waits, and a
+# row changed or gone since the check, or a changed Side effects merge row the
+# landed write would drop, is a conflict, its detail naming it. The
 # record is the run's session's, its Written: time record/meta's.
 #
 # Usage: bash skills/coordinate/scripts/state-confirm_test.sh
@@ -860,9 +863,17 @@ op_written() {
     log_capture "$S" OFF_PATH_FACTS "$(cd "$OPWS" && NIWA="$T/niwa-none" bash "$HERE/off-path-facts.sh" --session "$S" 2>"$T/opf.err")" 2026-12-01T09:00:02.000Z
     log_to "$S" off_path_facts record 2026-12-01T09:00:02.000Z
     printf 'feat-1' | koto context add "$S" teardown_topic
+    [ "${OP_NOWRITE:-0}" = 1 ] && return 0
     bash "$HERE/state-holding.sh" --session "$S" --topic feat-1 --off-path > /dev/null 2>"$T/opw.err" \
         || echo "the off-path write failed: $(cat "$T/opw.err")" >&2
 }
+# op_edit <jq program> [args...]: the run's record changed by hand, written
+# after the capture.
+op_edit() {
+    local p=$1; shift
+    seed_session "$S" "$(session_state "$S" | jq -c "$@" "$p")" 2026-12-01T09:00:05Z
+}
+op_reason() { jq -r '"\(.verdict) \(.reason)"' "$KOTO_STORE/context/$S/coord/record_confirm.json"; }
 op_written
 eq "off_path_facts: landed, written, GitHub as the check read it: off-path-closed" off-path-closed "$(confirm)"
 op_conflict() { # op_conflict <label> <db program> [args...]: GitHub changed after the write
@@ -889,6 +900,37 @@ eq "off_path_facts: ended, its pull request reopened: conflict" conflict "$(conf
 # the record's Written stays before the capture and the entry orders it.
 OP_HOLD='{"pull_request": "", "verified_head": "3333333333333333333333333333333333333333"}' op_written
 eq "off_path_facts: landed, a blank Pull request cell already the merged pair, entry written: off-path-closed" off-path-closed "$(confirm)"
+OP_HOLD=
+
+# Nothing written yet, and the record changed by hand since the check read it
+# while GitHub didn't: state-holding.sh --off-path refuses to write, so record
+# would wait with nothing that can end the wait. A row that is neither the
+# cells the check read nor the pair the write puts there, or a merge row the
+# write would drop that changed, is a conflict, which goes to record_conflict.
+OP_NOWRITE=1 op_written
+eq "off_path_facts: landed, nothing written and nothing changed: waiting" waiting "$(confirm)"
+op_edit '.holdings[0].verified_head = $h' --arg h "$SHA_OTHER"
+eq "off_path_facts: landed, a changed row before the write: conflict" conflict "$(confirm)"
+bash "$C" --session "$S" > /dev/null 2>"$T/err"
+op_reason | grep -q "^conflict the Holdings row for feat-1 changed since off_path_facts read it" \
+    && ok "  ... the sealed detail names the row" || bad "  ... the sealed detail names the row" "$(op_reason)"
+OP_NOWRITE=1 op_written
+op_edit '.holdings[0].pull_request = ""'
+eq "off_path_facts: landed, a changed row (its cell cleared, its head not the merge's): conflict" conflict "$(confirm)"
+OP_NOWRITE=1 op_written
+op_edit '.side_effects += [{action: "merge", target: "acme/widgets#12", verified_head: $h, attempted: "2026-12-01T09:00Z",
+    how_to_confirm: "gh pr view 12 --repo acme/widgets --json mergeCommit"}]' --arg h 3333333333333333333333333333333333333333
+eq "off_path_facts: landed, a changed Side effects merge row before the write: conflict" conflict "$(confirm)"
+bash "$C" --session "$S" > /dev/null 2>"$T/err"
+op_reason | grep -q "^conflict the Side effects merge row for acme/widgets#12 changed since off_path_facts read it" \
+    && ok "  ... the sealed detail names the merge row" || bad "  ... the sealed detail names the merge row" "$(op_reason)"
+OP_NOWRITE=1 op_written closed
+eq "off_path_facts: ended, nothing written and nothing changed: waiting" waiting "$(confirm)"
+op_edit '.holdings[0].verified_head = $h' --arg h "$SHA_OTHER"
+eq "off_path_facts: ended, a changed row before the entry: conflict" conflict "$(confirm)"
+OP_NOWRITE=1 op_written
+op_edit '.holdings = []'
+eq "off_path_facts: landed, the row gone: conflict" conflict "$(confirm)"
 
 tokens_ok state-confirm
 done_tests state-confirm
