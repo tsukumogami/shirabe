@@ -10,6 +10,8 @@
 #   SKILL.md names each command the pass runs: shirabe question pending,
 #     settle, attempt, pass-up, render, answer, seen and provisional
 #   SKILL.md never says "escalat"
+#   SKILL.md says the question tool blocks the session and the pass is
+#     bounded, and never says to render until nothing is left
 #   the frontmatter has a name, a description with a "Do NOT use" clause, an
 #     argument-hint, allowed-tools and the preflight line, and does not turn
 #     off model invocation
@@ -83,6 +85,25 @@ done
 
 c=$(grep -ci 'escalat' "$SKILL")
 [ "$c" = 0 ] && pass "SKILL.md never says escalat" || fail "SKILL.md says escalat $c time(s)"
+
+# The pass is bounded: SKILL.md says the question tool blocks the session,
+# that a coordinator never runs the pass as a standing wait, and that what is
+# left stays on the record; it never sends the agent back to render until
+# nothing is left.
+SKILL_FLAT=$(flat "$SKILL")
+for phrase in "The question tool blocks this session" "one bounded pass" \
+    "never as a standing wait" "stay open on the record"; do
+    case "$SKILL_FLAT" in
+        *"$phrase"*) pass "SKILL.md says: $phrase" ;;
+        *) fail "SKILL.md no longer says \"$phrase\"" ;;
+    esac
+done
+for phrase in "stop when it prints no prompt" "until no prompt is left" "until nothing is left"; do
+    case "$SKILL_FLAT" in
+        *"$phrase"*) fail "SKILL.md sends the agent round until the queue is empty: \"$phrase\"" ;;
+        *) pass "SKILL.md has no unbounded loop: $phrase" ;;
+    esac
+done
 
 # The frontmatter: the block between the first two --- lines, in a file of
 # its own so each check reads it whole.

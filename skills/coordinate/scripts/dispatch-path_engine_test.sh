@@ -29,7 +29,10 @@
 # worker goes back to wait, and one with no text holds until withdrawn; a
 # leg-bound worker's progress message passes take_report as progress and
 # leaves its leg open, and the leg's later result still arrives through
-# wait_leg (shirabe#491);
+# wait_leg (shirabe#491); an /explore, /decision or /release worker opened
+# through the shipped skill-session.sh on its leg can't close without the
+# field its outcome needs, which leaves the leg open, and its close with it
+# reaches report_facts with no message (shirabe#2680);
 # teardown inventories only after the session is stopped, hands only a
 # durable instance on to teardown_handoff (teardown-pass_engine_test.sh runs
 # the pass from there), sends a unique one to promote, and no override record can
@@ -186,7 +189,7 @@ SRC="$HERE/../koto-templates/coordinate.md"
 UNDER="dispatch wait leg_pick wait_leg leg_spent take_report teardown teardown_inventory promote"
 # Every state an UNDER state routes to that isn't under test, as a terminal.
 ENDS="record failure report_facts surface teardown_handoff pick_facts quiet_check decision_apply merged_facts rotation_end done_stopped roadmap_status milestone_reopen
-decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold checks_facts"
+decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold off_path_facts checks_facts"
 # block <state>: the state's YAML block, from its `  <state>:` line to the next
 # state's.
 block() {
@@ -803,6 +806,48 @@ rm -f "$LANDLIB/state-holding.sh"; cp "$S/state-holding.sh" "$LANDLIB/state-hold
 EV=$(cd "$W" && HERE=$LANDLIB PROG=land-round KOTO_BIN=koto bash -c '. "$HERE/board-lib.sh"; bl_review_evidence "$1" acme/widgets 40' _ "$SESS" 2>"$T/land.err")
 eq  "fix round: the land step reads the round from the fix round's session" "session issue_40-fix-1 ok" \
     "$(jq -r '"\(.source) \(.session) \(.status)"' <<<"$EV" 2>/dev/null)"
+fi
+
+if section "" "/explore, /decision and /release answer their legs at the close"; then
+# shirabe#2680: a worker on one of the three skills that run the shared
+# skill-session.md opens its session through the shipped skill-session.sh with
+# the leg its brief names, and closes with its result. The template's
+# leg_result_fields gate (scripts/skill-result.sh) refuses a close missing the
+# field the outcome needs, leaving the leg open, and the wait holds; the close
+# that names it promotes the result, and the wait takes it through take_report
+# to report_facts with no message, the leg's fields in the report.
+SS="$HERE/../../../scripts/skill-session.sh"
+n=50
+for leg in "explore spike-report artifact docs/spikes/SPIKE-q.md" \
+           "decision confirmed artifact decision-q:work/report.md" \
+           "release published version v0.25.0"; do
+    set -- $leg
+    skill=$1 outcome=$2 field=$3 value=$4
+    n=$((n + 1))
+    REQS=$(koto request create --with-data "{\"legs\":[{\"name\":\"$skill\",\"role\":\"$skill\",\"template\":\"skill-session.md\",\"inputs\":{}}]}" \
+        --requested-by coord --coordinator-of-record "coordinate-w$n" | jq -r .request_id)
+    rows "[{\"worker\":\"w$n\",\"entry_point\":\"$skill\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQS:$skill\"}]"
+    WR="$T/w$n-repo"
+    git init -q -b main "$WR" && git -C "$WR" commit -q --allow-empty -m base
+    (cd "$WR" && bash "$SS" open "$skill" "q$n" --koto-leg "$REQS:$skill" >"$T/ss-open.out" 2>&1) ||
+        fail "$skill: the worker's session binds its leg" "$(cat "$T/ss-open.out")"
+    (cd "$WR" && bash "$SS" close "$skill-q$n" done --outcome "$outcome" --reason "the run ended there" >"$T/ss-close.out" 2>&1)
+    eq  "$skill: a close without its $field is refused" "refused=leg_result_fields" "$(head -1 "$T/ss-close.out")"
+    start
+    tick --with-data '{"go":"wait"}'
+    tick --with-data '{"event":"leg"}'
+    eq  "$skill: the refused close leaves the leg open, and the wait holds" wait_leg "$(at)"
+    tick --with-data '{"watch":"back"}'
+    (cd "$WR" && bash "$SS" close "$skill-q$n" done --outcome "$outcome" "--$field" "$value" --reason "the run ended there" >"$T/ss-close.out" 2>&1)
+    eq  "$skill: the close with its $field goes through" "closed=done" "$(head -1 "$T/ss-close.out")"
+    tick --with-data '{"event":"leg"}'
+    eq  "$skill: the result reaches report_facts with no message" report_facts "$(at)"
+    eq  "$skill: report_source is leg" leg "$(ctx report_source)"
+    case "$(ctx worker_report)" in
+        *"final state done; outcome $outcome;"*"$field $value;"*) pass "$skill: the report carries the outcome and the $field" ;;
+        *) fail "$skill: the report carries the outcome and the $field" "$(ctx worker_report)" ;;
+    esac
+done
 fi
 
 if section "deliver execute scope work-on" "leg_spent: surface"; then

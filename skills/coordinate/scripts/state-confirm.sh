@@ -89,6 +89,24 @@
 #                   and the reopen's roadmap pull request: roadmap-status.sh
 #                   --reopen writes it before the evidence, compared with the
 #                   step's start
+#   off_path_facts  (`landed`, `ended` or `handled`) the facts the check
+#                   key-sealed to its visit (OFF_PATH_FACTS). For `landed`,
+#                   the unit's row with its Pull request cell blank and the
+#                   merged head as Verified head, and the unit's `off-path`
+#                   entry, both written after the capture
+#                   (state-holding.sh --off-path); a row that was already that
+#                   pair at the capture is rewritten by nothing, so only the
+#                   entry's time is ordered. For `ended` and `handled`, the
+#                   row with the cells the check read and the entry, ordered
+#                   by the entry's time alone. GitHub is read again
+#                   (unit-prs.sh); an outcome it no longer gives, or a pull
+#                   request it rests on that changed, is a
+#                   conflict. So is a row that is neither the cells the
+#                   check read nor the pair the write puts there, and,
+#                   before a landed write, a Side effects merge row other
+#                   than prior.merge_row: the write refuses those, and
+#                   nothing else could end the wait. Confirmed, the verdict is off-path-closed: on
+#                   to teardown
 #   finding_open    (`queued`) a Deferrals row whose Deferral starts
 #                   `misbehavior: ` (an observation GitHub couldn't take, or
 #                   `misbehavior: security`), raised at or after the step's
@@ -109,7 +127,7 @@
 # different repositories can both hold #12: its row is the unit's row, and its
 # repository is the one in that row's full Pull request URL.
 #
-# Verdict tokens: confirmed | waiting (no route: the state stays blocked until
+# Verdict tokens: confirmed | off-path-closed (from off_path_facts) | waiting (no route: the state stays blocked until
 # the coordinator writes the record and ticks) | conflict (the record is
 # missing or doesn't read back, or the log gives nothing to confirm) | moved (--verified) |
 # directed (the run has a `koto next --to`).
@@ -124,7 +142,8 @@
 # Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
 #
 # The record is read through state-read.sh. GitHub reads: with --verified,
-# gh pr view <pr> --repo <the unit's row's repository> --json headRefOid.
+# gh pr view <pr> --repo <the unit's row's repository> --json headRefOid;
+# from off_path_facts, unit-prs.sh's reads of the unit's pull requests.
 #
 # The session log is read only through coord-log.sh.
 set -uo pipefail
@@ -150,6 +169,7 @@ done
 [ -n "$SESSION" ] || usage
 # board-lib.sh sources state-common.sh, and adds the holds evaluation.
 . "$HERE/board-lib.sh"
+. "$HERE/unit-prs.sh"
 lib_facts
 STATE_NAME=record
 [ "$VERIFIED" = 1 ] && STATE_NAME=verified_confirm
@@ -346,6 +366,17 @@ merge_confirm|merged_facts)
     KIND=${1-} PR=${2-} SHA=${3-}
     case "$KIND" in merged|unconfirmed) ;; *) VERDICT=conflict; REASON="$CAPNAME is $KIND, not merged or unconfirmed"; finish ;; esac
     if ! [[ $PR =~ $RE_NUM ]] || ! [[ $SHA =~ $RE_SHA ]]; then VERDICT=conflict; REASON="$CAPNAME is not <verdict> <pr> <sha>"; finish; fi
+    ;;
+off_path_facts)
+    # The facts the check stored, read only through their key seal, sealed
+    # to the visit that led here (unit-prs.sh up_sealed_facts).
+    up_sealed_facts "$SESSION" "$T/opf.json"
+    case $? in
+        0) ;;
+        1) VERDICT=conflict; REASON="$UP_WHY"; finish ;;
+        *) lib_die2 "$UP_WHY" ;;
+    esac
+    EVT=$UP_CAP_TIME
     ;;
 *)
     VERDICT=conflict; REASON="nothing to confirm after ${SOURCE:-no state}"; finish ;;
@@ -575,9 +606,91 @@ merge_confirm|merged_facts)
         DURABLE=1
     fi
     ;;
+off_path_facts)
+    # The outcome off_path_facts read, written by state-holding.sh
+    # --off-path: the row's merged pair (its Pull request cell blank, its
+    # Verified head the head GitHub merged) and the unit's `off-path` entry,
+    # both after the capture. GitHub is read again: an outcome it no longer
+    # gives is a conflict, never a close.
+    UNIT=$UP_UNIT
+    up_read "$(jq -r '.prior.repo // ""' "$T/opf.json")" "$(jq -r '.prior.branch // ""' "$T/opf.json")" \
+        "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
+    NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
+    jq '.prs' "$T/opf.json" > "$T/was.json" || lib_die2 "jq failed"
+    if [ "$NOW_WORD" != "$(up_base_word "$UP_WORD")" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
+        VERDICT=conflict; REASON="off_path_facts read $UNIT as $UP_WORD, and GitHub now gives $NOW_WORD (merged: $(up_merged_list "$T/prs.json"))"; finish
+    fi
+    # A cited decision, judged again: one that no longer holds is a conflict.
+    up_decision_check "$T/opf.json" "$SESSION"
+    case $? in
+        0) ;;
+        1) VERDICT=conflict; REASON="the decision off_path_facts read for $UNIT no longer holds: $UP_WHY"; finish ;;
+        *) lib_die2 "$UP_WHY" ;;
+    esac
+    up_entry_text "$T/opf.json" > "$T/entry.txt" || lib_die2 "cannot build the off-path entry"
+    # The row as the write leaves it, or as the check read it before the
+    # write: anything else changed under the run while GitHub didn't, and
+    # state-holding.sh --off-path refuses to write over it, so waiting here
+    # could never end. The change is a conflict, which record_conflict
+    # repairs.
+    PRIOR_CELL=$(jq -r '.prior.pr_cell // ""' "$T/opf.json") PRIOR_HEAD=$(jq -r '.prior.verified_head // ""' "$T/opf.json")
+    if [ "$UP_WORD" = landed ]; then
+        PAIR_HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""') PAIR_CELL=
+    else
+        PAIR_HEAD=$PRIOR_HEAD PAIR_CELL=$PRIOR_CELL
+    fi
+    jq -c --arg t "$UNIT" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/rec.json" > "$T/oprow.json" || lib_die2 "jq failed"
+    [ -s "$T/oprow.json" ] || { VERDICT=conflict; REASON="the Holdings row for $UNIT is gone since off_path_facts read it"; finish; }
+    CUR_CELL=$(jq -r '.pull_request // ""' "$T/oprow.json") CUR_HEAD=$(jq -r '.verified_head // ""' "$T/oprow.json")
+    if { [ "$CUR_CELL" != "$PRIOR_CELL" ] || [ "$CUR_HEAD" != "$PRIOR_HEAD" ]; } \
+        && { [ "$CUR_CELL" != "$PAIR_CELL" ] || [ "$CUR_HEAD" != "$PAIR_HEAD" ]; }; then
+        VERDICT=conflict
+        REASON="the Holdings row for $UNIT changed since off_path_facts read it (Pull request [$PRIOR_CELL], Verified head [$PRIOR_HEAD]; now [$CUR_CELL], [$CUR_HEAD]), and it isn't the pair the off-path write puts there"
+        finish
+    fi
+    # Before a landed write, the Side effects merge row it drops must still be
+    # the one the check kept (prior.merge_row), as state-holding.sh computes
+    # it; a blank captured cell links no pull request, so no merge row is kept.
+    if [ "$UP_WORD" = landed ] && [ -n "$PRIOR_CELL" ] && [ "$CUR_CELL" = "$PRIOR_CELL" ] && [ "$CUR_HEAD" = "$PRIOR_HEAD" ]; then
+        lib_pr_link "$PRIOR_CELL" || { VERDICT=conflict; REASON="the captured Pull request cell for $UNIT is not a link"; finish; }
+        jq -c --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$PAIR_HEAD" \
+            "$LIB_MERGE_ROW_JQ"' [(.side_effects // []) | to_entries[] | select(.value | merge_row($re; $pr; $sha)) | {at: .key, row: .value}]
+             | if length == 0 then null elif length == 1 then .[0] else . end' \
+            "$T/rec.json" > "$T/mr-now.json" || lib_die2 "jq failed"
+        if ! jq -e --slurpfile n "$T/mr-now.json" '.prior.merge_row == $n[0]' "$T/opf.json" > /dev/null; then
+            VERDICT=conflict
+            REASON="the Side effects merge row for $LINK_REPO#$LINK_NUM changed since off_path_facts read it, and the off-path write is not done"
+            finish
+        fi
+    fi
+    if [ "$UP_WORD" = landed ]; then
+        HEAD=$PAIR_HEAD
+        EXPECT="the Holdings row for $UNIT with its Pull request cell blank and Verified head $HEAD, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
+        holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == "" and .verified_head == $h)' --arg t "$UNIT" --arg h "$HEAD" || OKX=0
+        # The row was already the merged pair when the check read it (an
+        # earlier write put it there): this write adds only the entry and
+        # rewrites no record, so, as for ended and handled, the entry's own
+        # time is the ordering.
+        if [ -z "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" ] && [ "$(jq -r '.prior.verified_head // ""' "$T/opf.json")" = "$HEAD" ]; then
+            OPF_ROWLESS=1
+        fi
+    else
+        # ended or handled: the row keeps the cells the check read, and only
+        # the entry is written, so the entry's own time is the ordering.
+        OPF_ROWLESS=1
+        EXPECT="the Holdings row for $UNIT with the cells off_path_facts read, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
+        holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == $c and (.verified_head // "") == $h)' --arg t "$UNIT" \
+            --arg c "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" --arg h "$(jq -r '.prior.verified_head // ""' "$T/opf.json")" || OKX=0
+    fi
+    ENTRIES=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2> /dev/null) || lib_die2 "cannot list the entries"
+    printf '%s' "$ENTRIES" | jq -e --rawfile x "$T/entry.txt" --arg c "${EVT:0:19}Z" \
+        'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= $c)' > /dev/null || OKX=0
+    ;;
 esac
 
-if [ "$OKX" = 1 ] && [ "$DURABLE" = 1 ]; then
+if [ "$OKX" = 1 ] && [ "$SOURCE" = off_path_facts ] && { [ "${OPF_ROWLESS:-0}" = 1 ] || later "$WRITTEN" "$EVT"; }; then
+    VERDICT=off-path-closed; REASON="$EXPECT, written $WRITTEN"
+elif [ "$OKX" = 1 ] && [ "$DURABLE" = 1 ]; then
     VERDICT=confirmed; REASON="$EXPECT, a merge already made, so held whenever written (record written $WRITTEN)"
 elif [ "$OKX" = 1 ] && later "$WRITTEN" "$EVT"; then
     VERDICT=confirmed; REASON="$EXPECT, written $WRITTEN"

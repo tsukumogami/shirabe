@@ -596,7 +596,8 @@ or a session continuing it, no longer needs answered, and takes a reason.
 `question provisional` lists the provisional decisions at and below a session
 with their review, and with `--review` raises the question that asks the owner
 to confirm or overturn one. `render --need` gives a need addressed to the owner
-its prompt, `Provided` or `Declined`. `--in` can be left off: a command then
+its prompt: the need's options, each saying what happens next, or done, can't
+do it and do it another way when the raiser gave none. `--in` can be left off: a command then
 runs in the one workflow session the harness session drives, or in the harness
 session's anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in

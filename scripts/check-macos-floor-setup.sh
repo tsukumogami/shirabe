@@ -377,10 +377,20 @@ if mode == "workflows":
 with open(action_file) as fh:
     action = json.load(fh) or {}
 # What each input of setup-suites stands for. koto installs tsuku too and
-# asserts the floor.
+# asserts the floor. tools is a list, not a switch: tools_input reads it.
 INPUT_TOOLS = {"jq": {"jq"}, "yq": {"yq"}, "rust": {"rust"}, "cargo-cache": {"cargo-cache"},
                "shirabe": {"shirabe"}, "tsuku": {"tsuku"},
-               "koto": {"tsuku", "koto", "koto-floor"}}
+               "koto": {"tsuku", "koto", "koto-floor"}, "tools": set()}
+
+
+def tools_input(value):
+    """What setup-suites' tools input installs: tsuku and one install:<target>
+    per listed target; None when the value is an expression, which differs
+    by run and so matches nothing."""
+    if isinstance(value, bool) or "${{" in str(value):
+        return None
+    targets = {line.strip() for line in str(value).splitlines() if line.strip()}
+    return ({"tsuku"} | {f"install:{t}" for t in targets}) if targets else set()
 declared = set((action.get("inputs") or {}).keys())
 if declared != set(INPUT_TOOLS):
     print(f"check-macos-floor-setup: setup-suites declares the inputs {sorted(declared)}, "
@@ -450,10 +460,13 @@ def read_setup(steps):
     tools, rest = set(), []
     for step in steps:
         if str(step.get("uses") or "") == SETUP_SUITES:
-            values = {k: literal(v) for k, v in (step.get("with") or {}).items()}
+            given = step.get("with") or {}
+            values = {k: (tools_input(v) if k == "tools" else literal(v)) for k, v in given.items()}
             if all(v is not None for v in values.values()) and set(values) <= set(INPUT_TOOLS):
                 for k, v in values.items():
-                    if v:
+                    if k == "tools":
+                        tools |= v
+                    elif v:
                         tools |= INPUT_TOOLS[k]
                 continue
             rest.append(norm(step))
@@ -541,6 +554,16 @@ def job_setup(job_name, job, floor_at, runs, per_suite):
                 if key not in INPUT_TOOLS:
                     problems.append(("(any)", f"step \"{label}\" gives setup-suites the input "
                                      f"{key!r}, which it doesn't declare"))
+                    continue
+                if key == "tools":
+                    listed = tools_input(value)
+                    if listed is None:
+                        problems.append(("(any)", f"step \"{label}\": input tools is {value!r}; "
+                                         "list the targets literally and limit the step to "
+                                         "its suites with its condition"))
+                        continue
+                    for s in applies:
+                        have[s][0].update(listed)
                     continue
                 lit = literal(value)
                 if lit is not None:

@@ -643,6 +643,89 @@ one silent wait until that minute, which prints one line only then, is the
 one wait besides the watcher. Arm nothing else: no timer, scheduled wake,
 check-in or polling loop.
 
+## The Off-Path Exit
+
+A unit can end some way the workflow doesn't list: a person merges its pull
+request by hand, outside the merge step, and its worker's instance is gone.
+Tick `wait` with `event: off-path`, the holding's Worker as `unit` and why it
+ended that way, in a sentence, as `report`. The edge writes `teardown_topic`
+and nothing else; `off_path_facts` reads every pull request tied to the
+unit (the holding's own, and every one from its branch in its repository;
+a fork's from a branch of the same name doesn't count) and the worker's
+instance in niwa's listing, and key-seals what it read in
+`coord/off_path_facts.json`.
+
+`landed`, a pull request merged onto its repository's default branch and
+none open, goes to `record`. There, `state-holding.sh --session <s> --topic
+<unit> --off-path` reads GitHub again, refuses (exit 65, nothing written)
+when any of those pull requests changed since the check, and writes the
+outcome: the row's merged pair (Pull request blank, Verified head the head
+GitHub merged by the later merge) and one `off-path` entry
+(`references/state-keys.md`, The off-path entry). A row that was already the
+merged pair when the check read it gets only the entry, and the check orders
+the outcome by the entry's time, since no record write happened. It also
+refuses (exit 65, nothing written) when the unit's row, or the Side effects
+merge row the write drops, changed since the check; tick `record` then: its
+check reads a row that is neither what the check read nor what the write puts
+there, or a changed merge row before the write, as a conflict, and the run
+goes to `record_conflict`. The record check reads
+`off-path-closed` and the run goes to `teardown`, as a `retire` would: tick
+`removed` when the instance and job are already gone, `stopped` after
+stopping a live worker. The teardown pass and `--retire` end the holding, and
+`record` confirms on to `pick_facts`. From the event to `pick_facts` the run
+passes eight states: `off_path_facts`, `record`, the five teardown states and
+`record` again.
+
+The write and the record check are two reads of GitHub, and a pull request
+can still change between them. Then the check reads `conflict` and the run
+goes to `record_conflict` with `teardown_topic` cleared. There, before the
+usual repair, run `state-holding.sh --session <s> --topic <unit> --off-path
+--withdraw`: from the sealed capture alone, it puts back the row's Pull
+request and Verified head cells and the Side effects merge row the write
+dropped, and appends `off-path <unit>: withdrawn`. It is safe to run again
+(exit 0, nothing changed), exits 14 when the row went back but its entry
+didn't (run it again), and refuses (exit 65, nothing written) a row that is
+neither what the check read nor what the write put there. When the write
+itself stopped halfway (exit 14: the row written, its entry not), running
+`--off-path` again reads GitHub once more and writes only the entry, or
+refuses (exit 65) with no entry when GitHub no longer gives the outcome; the
+record check then reads the same change and the withdrawal undoes the row.
+
+A unit that ended with nothing merged onto its default branch (its pull
+requests closed unmerged or merged into another base, or none at all)
+closes the same way as `ended`, or as `handled` when the event also cites,
+as `decision`, a koto decision that the unit was handled: `<session> <id>`,
+the session that recorded it and its 12-digit id. The cited decision has to
+be a settled judgment with a decider, whose subject pointer is
+`unit:<unit>`, recorded after the unit was dispatched by a session outside
+this run. Record it from the deciding session with `koto decisions record
+<session> --kind judgment --outcome settled --by <decider> --subject
+what=<what> --subject pointer=unit:<unit>`. For `ended` and `handled`,
+`--off-path` leaves the row's cells as they were and writes only the
+entry; after the teardown pass, `--retire` ends the unmerged row on that
+entry, refusing (exit 65) while a pull request of the unit is open or once
+one has merged onto the default branch. A cited decision beside `landed` is
+checked the same way and quoted in its entry.
+
+Five readings refuse, back to `wait` with `teardown_topic` cleared and
+nothing written, the reason stored in `coord/off_path_facts.json`'s `why`:
+`unknown-topic`, a `unit` no Holdings row's Worker names; `open-pr`, a pull
+request tied to the unit still open or a draft, named in the reason;
+`unreadable`, a read that can't be trusted (a Pull request cell that isn't
+the unit's own, a branch name git wouldn't take, a list that may be cut
+short, a response that isn't JSON or lacks a field asked for, a read that
+failed or ran past its deadline); `bad-decision`, a cited decision that
+doesn't hold (malformed, not found or unreadable, reversed, refused, not a
+settled judgment, with no decider, about another unit, recorded before the
+dispatch, or decided by this run); and `unmerged-work`, a unit with nothing
+merged onto its default branch whose instance is still present and whose
+branch holds commits no merged pull request carries, which teardown wouldn't
+remove. None of them closes the unit: a read the exit can't trust is never
+taken for an `ended` one. Every GitHub read names the unit's repository
+itself, so it never resolves against the checkout's remote. `--retire` of a
+row whose teardown was outside the run refuses (exit 65) while a pull
+request of its unit is open.
+
 ## Counting Wakes
 
 Each wake counts for the record: a holding's Work row carries its Wakes,

@@ -31,6 +31,7 @@
 #   api --method GET repos/R/issues/<n>                     issue-<n>
 #   api --method GET repos/R                                repo
 #   pr view <n> --repo R --json ...                         prview-<n>
+#   pr list --repo R --head B ...                           prlist
 #
 # It exits 9, loudly, on anything else: a search form (a `search` command,
 # --search, -S, a search/ path), a REST call without `--method GET`, a
@@ -100,6 +101,9 @@ case "${1-} ${2-}" in
         ;;
     "pr view")
         key="prview-${3-}"
+        ;;
+    "pr list")
+        key=prlist
         ;;
     *) refuse "unexpected call: $*" ;;
 esac
