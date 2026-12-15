@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# need-raise_test.sh -- every "Blocked on you" row the progress table prints
+# need-raise_engine_test.sh -- every "Blocked on you" row the progress table prints
 # is backed by an entry `shirabe question pending` lists, against real koto
 # and a real shirabe:
 #   - need-raise.sh raises a need with a full question and options that say
@@ -13,7 +13,7 @@
 #     yet backed, and so is every row a failed, partial or slow queue read
 #     can't confirm.
 #
-# Usage: bash skills/coordinate/scripts/need-raise_test.sh
+# Usage: bash skills/coordinate/scripts/need-raise_engine_test.sh
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
 #   koto on PATH; jq.
 set -uo pipefail

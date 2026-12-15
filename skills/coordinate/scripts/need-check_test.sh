@@ -173,7 +173,7 @@ eq "a teardown (the #2667 row) is raised as a need" "accepted reserved-step coor
 : > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z"
 eq "a forced --to on a run (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
 eq "  ... worded for its row" "transition coordinate-manager-a-20260926T080000Z, reserved for a person" "$(cell)"
-: > "$SHIRABE_LOG"; check "reserved-step host /Users/me/dev/ws/instance-3"
+: > "$SHIRABE_LOG"; check "reserved-step host /srv/ws/instance-3"
 eq "a host change teardown refused (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
 for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "reserved-step transition 'x y'" "reserved-step transition"; do
     check "$bad"

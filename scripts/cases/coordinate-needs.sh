@@ -4,7 +4,7 @@
 #
 # Usage: scripts/cases/coordinate-needs.sh
 #
-# Runs skills/coordinate/scripts/need-raise_test.sh against the real koto and
+# Runs skills/coordinate/scripts/need-raise_engine_test.sh against the real koto and
 # shirabe: need-raise.sh's question and options, its stable key (the same
 # blocker reuses one question, two blockers never share one), the teardown
 # row and the forced --to and refused host change each raised and named in
@@ -17,4 +17,4 @@
 
 set -uo pipefail
 [ "$#" -eq 0 ] || { echo "usage: coordinate-needs.sh"; exit 2; }
-exec bash "$(dirname "$0")/../../skills/coordinate/scripts/need-raise_test.sh"
+exec bash "$(dirname "$0")/../../skills/coordinate/scripts/need-raise_engine_test.sh"

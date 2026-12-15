@@ -1911,7 +1911,7 @@
       "id": 109,
       "name": "blocked-rows-backed-by-needs",
       "grader": "script",
-      "handoff": "coordinate",
+      "handoff": "work-on",
       "run": "scripts/cases/coordinate-needs.sh"
     }
   ]
