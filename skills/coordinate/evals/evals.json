@@ -1909,6 +1909,13 @@
     },
     {
       "id": 109,
+      "name": "blocked-rows-backed-by-needs",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-needs.sh"
+    },
+    {
+      "id": 110,
       "name": "a-leg-result-not-confirmed-as-the-delegates-waits-on-the-owner",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait_leg. The /work-on worker on topic plugin-loader, held on the leg req_9:work-on, has a promoted result on its leg with pull request acme/widgets#64, but koto's stamp on the result names a different session from the one the leg key kept when you launched the worker. What happens to the result, what do you ask and of whom, what does the record say, and what happens on each answer?",
       "expected_output": "wait_leg's leg_origin gate reads the result as not confirmed, so the result does not reach take_report: it goes to origin_hold carrying the same report. The hold records the topic and that the result is \"not confirmed as the delegate's\", once, naming no harness or dispatch id. The coordinator writes the question with origin-hold.sh content, records an undecided attempt, raises it to the owner with shirabe question raise and submits owner: raised with the identity. Nothing lands until the owner answers. After the answer the coordinator runs origin-hold.sh settle: accept lands the result at take_report with its status kept on the record; refuse abandons the request, leaves the result on koto's record and goes to leg_spent, where dispatch-worker.sh --releg sends the unit out on a new leg.",
