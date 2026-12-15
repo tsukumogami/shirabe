@@ -95,7 +95,7 @@ up_unit_prs() {
             UP_WHY="$repo#$num could not be read ($(cat "$d/pr.fail" 2>/dev/null))"
             rm -rf "$d"; return 1
         fi
-        rec=$(jq -c --argjson n "$num" --arg r "$repo" "$UP_REC_JQ"' up_rec($r) | select(.number == $n)' "$d/pr" 2>/dev/null)
+        rec=$(jq -c --argjson n "$num" --arg r "$repo" "$UP_REC_JQ"' up_rec($r) | select(.number == $n)' "$d/pr")
         [ -n "$rec" ] || { UP_WHY="$repo#$num's record is not the shape asked for"; rm -rf "$d"; return 1; }
         if [ "$(printf '%s' "$rec" | jq -r '.cross')" != false ] \
             || [ "$(printf '%s' "$rec" | jq -r '.head_branch')" != "$branch" ]; then
@@ -110,10 +110,10 @@ up_unit_prs() {
             UP_WHY="the pull requests from $repo's $branch could not be listed ($(cat "$d/pl.fail" 2>/dev/null))"
             rm -rf "$d"; return 1
         fi
-        n=$(jq -r 'if type == "array" then length else "x" end' "$d/pl" 2>/dev/null)
+        n=$(jq -r 'if type == "array" then length else "x" end' "$d/pl")
         [[ $n =~ ^[0-9]+$ ]] || { UP_WHY="the pull requests from $repo's $branch are not a list"; rm -rf "$d"; return 1; }
         [ "$n" -lt "$UP_LIMIT" ] || { UP_WHY="the pull requests from $repo's $branch came back $n long, so the list may be cut short"; rm -rf "$d"; return 1; }
-        jq -c --arg r "$repo" "$UP_REC_JQ"' [.[] | up_rec($r)]' "$d/pl" > "$d/list" 2>/dev/null \
+        jq -c --arg r "$repo" "$UP_REC_JQ"' [.[] | up_rec($r)]' "$d/pl" > "$d/list" \
             && [ "$(jq length "$d/list")" = "$n" ] \
             || { UP_WHY="a pull request from $repo's $branch is not the shape asked for"; rm -rf "$d"; return 1; }
         # The unit's own: from its own repository and its own branch.
@@ -125,7 +125,7 @@ up_unit_prs() {
         fi
     fi
     # The row's own record wins over its list entry: it was read on its own.
-    jq -c -s '(.[0] + .[1]) | group_by(.number) | map(.[0] | del(.cross))' "$d/own" "$d/list" > "$out" 2>/dev/null \
+    jq -c -s '(.[0] + .[1]) | group_by(.number) | map(.[0] | del(.cross))' "$d/own" "$d/list" > "$out" \
         || { UP_WHY="cannot write the pull requests read"; rm -rf "$d"; return 1; }
     rm -rf "$d"
 }
@@ -134,7 +134,7 @@ up_unit_prs() {
 up_mark_default() {
     local f=$1 d def mc st n num head repo
     UP_WHY=
-    n=$(jq '[.[] | select(.state == "MERGED")] | length' "$f" 2>/dev/null) || { UP_WHY="cannot read the pull requests read"; return 1; }
+    n=$(jq '[.[] | select(.state == "MERGED")] | length' "$f") || { UP_WHY="cannot read the pull requests read"; return 1; }
     [ "$n" -gt 0 ] || return 0
     d=$(mktemp -d "${TMPDIR:-/tmp}/unit-prs.XXXXXX") || { UP_WHY="cannot make a temporary directory"; return 1; }
     repo=$(jq -r '[.[] | select(.state == "MERGED")][0].repo' "$f")
@@ -142,7 +142,7 @@ up_mark_default() {
         UP_WHY="$repo could not be read ($(cat "$d/repo.fail" 2>/dev/null))"
         rm -rf "$d"; return 1
     fi
-    def=$(jq -r '.default_branch // ""' "$d/repo" 2>/dev/null)
+    def=$(jq -r '.default_branch // ""' "$d/repo")
     bl_branch_ok "$def" || { UP_WHY="$repo's default branch [${def:0:80}] is not a branch name"; rm -rf "$d"; return 1; }
     cp "$f" "$d/prs"
     while IFS='	' read -r num mc head; do
@@ -154,7 +154,7 @@ up_mark_default() {
             UP_WHY="the comparison of $repo's $def with #$num's merge commit could not be read ($(cat "$d/cmp.fail" 2>/dev/null))"
             rm -rf "$d"; return 1
         fi
-        st=$(jq -r '.status // ""' "$d/cmp" 2>/dev/null)
+        st=$(jq -r '.status // ""' "$d/cmp")
         case "$st" in
             behind|identical)
                 jq -c --argjson n "$num" 'map(if .number == $n then .on_default = true else . end)' "$d/prs" > "$d/p2" && mv "$d/p2" "$d/prs" \
@@ -176,8 +176,8 @@ up_read() { up_unit_prs "$@" && up_mark_default "$4"; }
 # prints nothing and returns 1; the other outcomes come with the exit's later
 # rows.
 up_outcome() {
-    if jq -e 'any(.[]; .state == "OPEN")' "$1" >/dev/null 2>&1; then echo open-pr; return 0; fi
-    jq -e 'any(.[]; .state == "MERGED" and .on_default)' "$1" >/dev/null 2>&1 || return 1
+    if jq -e 'any(.[]; .state == "OPEN")' "$1" >/dev/null; then echo open-pr; return 0; fi
+    jq -e 'any(.[]; .state == "MERGED" and .on_default)' "$1" >/dev/null || return 1
     echo landed
 }
 
@@ -240,7 +240,7 @@ up_sealed_facts() {
     esac
     jq -e --arg v "$UP_WORD" --arg u "$UP_UNIT" --argjson n "$UP_VISIT" \
         '.verdict == $v and .unit == $u and .visit == $n and (.prs | type) == "array" and (.prior | type) == "object"' \
-        "$out" >/dev/null 2>&1 || { UP_WHY="the stored off-path facts don't name the token's verdict, unit and visit"; return 1; }
+        "$out" >/dev/null || { UP_WHY="the stored off-path facts don't name the token's verdict, unit and visit"; return 1; }
     UP_CAP_TIME=$(bash "$HERE/coord-log.sh" captures --session "$s" --name OFF_PATH_FACTS --after "$((UP_VISIT - 1))" 2>/dev/null \
         | tail -1 | jq -r '.timestamp // ""')
     [ -n "$UP_CAP_TIME" ] || { UP_WHY="the OFF_PATH_FACTS capture has no time in the log"; return 2; }

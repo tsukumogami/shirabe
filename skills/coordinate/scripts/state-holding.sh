@@ -420,7 +420,7 @@ offpath)
     up_sealed_facts "$SESSION" "$T/facts.json"
     case $? in 0) ;; 1) echo "$PROG: refused: $UP_WHY" >&2; exit 65 ;; *) lib_die2 "$UP_WHY" ;; esac
     [ "$UP_UNIT" = "$TOPIC" ] || { echo "$PROG: refused: off_path_facts read $UP_UNIT, not $TOPIC" >&2; exit 65; }
-    NOW_TOPIC=$("$KOTO" context get "$SESSION" teardown_topic 2>/dev/null) || lib_die2 "cannot read teardown_topic"
+    NOW_TOPIC=$("$KOTO" context get "$SESSION" teardown_topic) || lib_die2 "cannot read teardown_topic"
     [ "$NOW_TOPIC" = "$TOPIC" ] || { echo "$PROG: refused: teardown_topic is [$NOW_TOPIC], not $TOPIC" >&2; exit 65; }
     [ "$UP_WORD" = landed ] || { echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome this write doesn't take" >&2; exit 65; }
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
