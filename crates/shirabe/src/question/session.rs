@@ -171,6 +171,27 @@ pub fn discard_unused(r: &Resolved) -> bool {
     empty && koto::run_raw(&["session", "cleanup", "--", &r.name]).is_ok()
 }
 
+/// Whether the calling harness session holds `name`: its anchor (or a
+/// successor of it), or a live workflow session holding a held-by link to
+/// it. koto stamps a write's writer from the session `--in` names and can't
+/// tell who called, so this is the one check that the caller is the session
+/// it names. `None` when no harness session (CLAUDE_CODE_SESSION_ID) is set.
+pub fn caller_holds(name: &str) -> Result<Option<bool>, Failure> {
+    let Some(id) = harness_id() else {
+        return Ok(None);
+    };
+    if anchor_rank(name, &id).is_some() {
+        return Ok(Some(true));
+    }
+    let Some(anchor) = existing_anchor(&id)? else {
+        return Ok(Some(false));
+    };
+    if anchor == name {
+        return Ok(Some(true));
+    }
+    Ok(Some(driven(&anchor)?.iter().any(|d| d == name)))
+}
+
 /// The live workflow sessions holding a held-by link to `anchor`.
 fn driven(anchor: &str) -> Result<Vec<String>, Failure> {
     let h = koto::run(&["session", "hierarchy", "--json", "--", anchor])?;

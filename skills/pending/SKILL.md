@@ -174,9 +174,9 @@ shirabe question answer <identity> --relayed --in <root>
 
 It closes the question on the owner's intent, as the close above does,
 quoting their reply and the prompt it came from. Only the root of the
-question's tree can do this; from any other session the command is refused
-naming the root, so tell the person which session closes it and leave it
-there.
+question's tree can do this, run from the root's own session; from any
+other session the command is refused naming the root, even with `--in`
+naming it, so tell the person which session closes it and leave it there.
 
 This step opens no prompt.
 

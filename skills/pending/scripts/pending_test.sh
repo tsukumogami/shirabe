@@ -62,7 +62,9 @@
 #     refuses the owner's pick (its time check), and shirabe keeps it:
 #     pending lists it as kept rather than open, render refuses it, a second
 #     answer is refused before koto is asked; manager's relay is refused
-#     naming director, the root; director's relay closes it as
+#     naming director, the root; `--in director` from a harness session that
+#     drives manager, and from none, is refused with nothing written; the
+#     relay from the harness session driving director closes it as
 #     settled-on-intent, the owner's open read drops it and the kept answer
 #     is spent
 #
@@ -972,7 +974,30 @@ else
     fail "manager relay: exit $RC: $(cat "$T/kx.out")"
 fi
 
-q answer "$QK" --relayed --in director >"$T/ky.out" 2>"$T/ky.err"
+# `--in director` names the root, but koto stamps the writer from that name,
+# so shirabe asks which harness session is calling: one that drives manager,
+# or none at all, is refused and nothing is written.
+drive() { koto session anchor open --harness-session="$1" --source=other >/dev/null 2>>"$T/stderr.log" \
+    && KOTO_ANCHOR="anchor-$1" koto next "$2" >/dev/null 2>>"$T/stderr.log"; }
+MH=$(hid) DH=$(hid)
+drive "$MH" manager || fail "manager's harness session couldn't drive manager"
+drive "$DH" director || fail "director's harness session couldn't drive director"
+before=$(koto decisions list director --format v1 | cksum)
+CLAUDE_CODE_SESSION_ID="$MH" q answer "$QK" --relayed --in director >"$T/kw.out" 2>>"$T/stderr.log"
+RW=$?
+q answer "$QK" --relayed --in director >"$T/kv.out" 2>>"$T/stderr.log"
+RV=$?
+q pending --in director >"$T/ku.out" 2>>"$T/stderr.log"
+if [ "$RW" -eq 1 ] && [ "$(jq -r .error.field "$T/kw.out")" = in ] && [ "$(jq -r .error.root "$T/kw.out")" = director ] \
+    && [ "$RV" -eq 1 ] && [ "$(jq -r .error.field "$T/kv.out")" = in ] \
+    && [ "$before" = "$(koto decisions list director --format v1 | cksum)" ] \
+    && [ "$(jq --arg q "$QK" '[.kept[] | select(.identity == $q)] | length' "$T/ku.out")" = 1 ]; then
+    pass "--in director from a session that isn't director is refused, nothing written, and the answer stays kept"
+else
+    fail "non-root caller: exits $RW and $RV: $(cat "$T/kw.out" "$T/kv.out")"
+fi
+
+CLAUDE_CODE_SESSION_ID="$DH" q answer "$QK" --relayed --in director >"$T/ky.out" 2>"$T/ky.err"
 RC=$?
 q pending --in director >"$T/kq.out" 2>>"$T/stderr.log"
 open_owner=$(koto decisions open --person owner | jq --arg q "$QK" '[.questions[] | select(.identity == $q)] | length')
@@ -985,7 +1010,7 @@ else
     fail "director relay: exit $RC, open for the owner $open_owner: $(cat "$T/ky.out" "$T/ky.err") $(jq -c '{kept, settled_on_intent}' "$T/kq.out")"
 fi
 
-q answer "$QK" --relayed --in director >"$T/kz.out" 2>>"$T/stderr.log"
+CLAUDE_CODE_SESSION_ID="$DH" q answer "$QK" --relayed --in director >"$T/kz.out" 2>>"$T/stderr.log"
 RC=$?
 if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/kz.out")" = kept ]; then
     pass "the kept answer is spent: relaying again finds nothing"

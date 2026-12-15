@@ -3730,6 +3730,25 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
         .with("root", json!(root))
         .with("relay_command", json!(relay_command(&a.identity, &root))));
     }
+    // `--in` alone proves nothing: koto records the writer as the session it
+    // names. The caller's own harness session has to hold the root.
+    match session::caller_holds(&root)? {
+        Some(true) => {}
+        held => {
+            let why = if held.is_none() {
+                "no harness session (CLAUDE_CODE_SESSION_ID) says which session is calling"
+            } else {
+                "this harness session doesn't drive it"
+            };
+            return Err(Failure::refused(
+                "in",
+                format!("a kept answer closes {} only when the root of its tree, {root}, records it, and {why}; nothing was written. Run the relay from the session that drives {root}: {}", a.identity, relay_command(&a.identity, &root)),
+            )
+            .with("identity", json!(a.identity))
+            .with("root", json!(root))
+            .with("relay_command", json!(relay_command(&a.identity, &root))));
+        }
+    }
     let words = match &k.reply {
         Some(r) => format!("{r} (the owner's answer in the question prompt on {}, kept after koto refused it)", k.kept_at),
         None => format!("the owner answered in the question prompt on {}; koto refused it and the reply could not be read back", k.kept_at),

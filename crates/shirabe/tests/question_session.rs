@@ -1363,8 +1363,33 @@ fn only_the_root_of_the_tree_relays_a_kept_answer() {
         s.writes()
     );
 
+    // `--in manager` from a caller that isn't manager is refused: with no
+    // harness session, and from a harness session driving another session.
+    listed_anchor(&s);
+    holds(&s, &["worker"]);
+    for hid in [None, Some(HID)] {
+        let mut c = s.cmd(&["answer", &identity, "--relayed", "--in", "manager"]);
+        match hid {
+            Some(h) => c.env("CLAUDE_CODE_SESSION_ID", h),
+            None => c.env_remove("CLAUDE_CODE_SESSION_ID"),
+        };
+        let out = c.assert().code(1).get_output().clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("in"), "{hid:?}: {j}");
+        assert_eq!(j["error"]["root"], json!("manager"), "{hid:?}: {j}");
+    }
+    assert!(
+        !s.writes()
+            .iter()
+            .any(|l| l.starts_with("decisions settle-on-intent")),
+        "{:?}",
+        s.writes()
+    );
+
+    holds(&s, &["manager"]);
     let out = s
         .cmd(&["answer", &identity, "--relayed", "--in", "manager"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
         .assert()
         .success()
         .get_output()
@@ -1392,6 +1417,7 @@ fn only_the_root_of_the_tree_relays_a_kept_answer() {
     // The kept answer is spent: relaying again finds nothing to relay.
     let out = s
         .cmd(&["answer", &identity, "--relayed", "--in", "manager"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
         .assert()
         .code(1)
         .get_output()

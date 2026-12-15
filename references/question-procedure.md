@@ -269,9 +269,10 @@ shirabe question answer <identity> --relayed --in <root>
 ```
 
 That records the session's settle on the owner's intent with the prompt it
-came from as its source, which koto accepts only from the root of the tree. A
+came from as its source, which koto counts only from the root of the tree. A
 later verified answer from the owner replaces it. From any other session the
-relay is refused naming the root.
+relay is refused naming the root, and so is `--in <root>` run from a session
+that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never

@@ -665,9 +665,14 @@ shirabe question answer <identity> --relayed --in <root>
 
 It records koto's settle on the owner's intent (`decisions settle-on-intent
 --by=session`), quoting the kept reply and when it was given, with the
-prompt pointer as its source, then removes the kept answer. koto accepts
-that write only from the root of the question's tree, and `--in` naming any
-other session is refused before koto is called, naming the root. A later
+prompt pointer as its source, then removes the kept answer. koto counts
+that close only when its writer is the root of the question's tree, and it
+takes the writer from `--in`, so shirabe checks the caller before koto is
+called: `--in` naming any session but the root is refused, naming the root,
+and so is a caller whose harness session (`CLAUDE_CODE_SESSION_ID`) is
+neither the root's anchor nor drives the root, or that has no harness
+session at all. Nothing is written on a refusal and the answer stays kept.
+A later
 verified answer from the owner replaces it. With no kept answer for the
 identity it is refused (`field` `kept`). Kept answers are per machine: a
 pick kept on one host can't be relayed from another.
