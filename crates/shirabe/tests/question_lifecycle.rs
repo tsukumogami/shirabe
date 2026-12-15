@@ -51,7 +51,7 @@ fn an_older_koto_is_refused_naming_the_version_for_raise_key() {
     s.write("version", "0.47.0");
     let j = failed(&mut raise_key(&s), 3);
     let msg = j["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("0.47.0") && msg.contains("0.48.0"), "{msg}");
+    assert!(msg.contains("0.47.0") && msg.contains("0.49.0"), "{msg}");
 
     // `koto version` is the only call it made.
     assert!(
@@ -92,7 +92,7 @@ fn an_older_koto_is_refused_naming_the_version_for_moot_on_intent_and_a_cross_ma
         let j = failed(&mut s.cmd(args), 3);
         let msg = j["error"]["message"].as_str().unwrap();
         assert!(
-            msg.contains("0.47.0") && msg.contains("0.48.0"),
+            msg.contains("0.47.0") && msg.contains("0.49.0"),
             "{args:?}: {msg}"
         );
     }

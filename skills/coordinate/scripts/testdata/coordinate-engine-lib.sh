@@ -45,6 +45,9 @@ unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/board/helpers.sh"
 mkdir -p "$T/bin"
 export GH_BOARD_DIR="$T/ghb" COORD_TESTDATA="$HERE/testdata"
+# A fixed harness id for this run and the stand-in workers it launches; a
+# suite that plays two sessions exports its own.
+export CLAUDE_CODE_SESSION_ID=a1b2c3d4e5f60718
 mkdir -p "$GH_BOARD_DIR"
 
 # `gh` is testdata/gh (the DB stand-in) for everything but the board reads
@@ -289,12 +292,22 @@ empty_row() {
 
 # empty_run <name> [return path]: a run at wait whose one holding has no pull
 # request yet; acme/widgets#12 is open on feat/w-head, board complete.
+# keep_leg <request> <leg> [topic]: the leg key a launch leaves, keeping the
+# harness id of the worker it launched: this session's, which the stand-in
+# workers these suites run share, so leg_origin confirms their results.
+keep_leg() {
+    jq -cn --arg r "$1" --arg l "$2" --arg t "${3:-feat-1}" --arg h "$CLAUDE_CODE_SESSION_ID" \
+        '{request: $r, leg: $l, topic: $t, state: "open", harness_id: $h}' |
+        (cd "$WD" && koto context add "$S" "legs/$1/$2" >/dev/null)
+}
+
 empty_run() {
     db '.prs = [{repo: "acme/widgets", number: 12, title: "feat", body: "", state: "OPEN", isDraft: false,
         isCrossRepository: false, baseRefName: "main", headRefName: "feat/w-head", headRefOid: $h, author: "alice",
         mergeStateStatus: "CLEAN"}]' --arg h "$H"
     bt_board complete-board
     to_pick "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(empty_row "${2-}")" '.holdings = [$h]')" || return 1
+    case "${2-}" in leg\ *:*) local r=${2#leg }; keep_leg "${r%%:*}" "${r#*:}" ;; esac
     [ "$(at --with-data '{"choice":"hold"}')" = wait ]
 }
 

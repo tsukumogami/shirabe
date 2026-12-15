@@ -1753,7 +1753,7 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(msg.contains("0.47.0") && msg.contains("0.48.0"), "{msg}");
+    assert!(msg.contains("0.47.0") && msg.contains("0.49.0"), "{msg}");
     assert!(
         s.log().iter().all(|l| l.starts_with("version")),
         "{:?}",
