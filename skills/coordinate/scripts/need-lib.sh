@@ -85,7 +85,7 @@ need_parse() {
                 *) NERR="reserved-step is merge, release, close, teardown, transition or host"; return 1 ;;
             esac
             NARG="$NSTEP $NTARGET" NCELL="$NSTEP $NTARGET, reserved for a person" ;;
-        *) NERR="a need is credential <name>, access <owner/repo> or reserved-step <step> <target>; a decision is raised, never a need"; return 1 ;;
+        *) NERR="a need is credential <name>, access <owner/repo> or reserved-step <step> <target>; a decision is raised as an entry, never as a need"; return 1 ;;
     esac
     return 0
 }

@@ -3608,11 +3608,9 @@ were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
-accepted the need (its worded cell is in `coord/need.json`): before anything
-else, report it up with the progress table, `--blocked <session>=<the
-need>` and `--queue {{SESSION_NAME}}`: no other step shows it to whoever
-holds what the worker needs. The row names the question `/shirabe:pending`
-lists for it, or says it isn't backed yet and why.
+accepted the need: before anything else, report it up with the progress
+table, `--blocked <session>=<the need>` and `--queue {{SESSION_NAME}}`:
+nothing else shows it to whoever holds what the worker needs.
 
 <!-- details -->
 
