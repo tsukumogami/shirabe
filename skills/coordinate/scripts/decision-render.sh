@@ -271,6 +271,12 @@ elif [ "$KIND" = escalation ]; then
         done < "$T/batch.tsv"
         "$SHIRABE" question pending --in "$SESSION" > "$T/pending.json" 2> "$T/shirabe.err" \
             || { lib_scrub < "$T/shirabe.err" >&2; echo >&2; lib_die2 "cannot read shirabe question pending"; }
+        # A null question list is koto's combined read stopped at its cap:
+        # what waits on the owner is unknown, not none, so nothing is ordered
+        # on it.
+        jq -e '.questions != null' "$T/pending.json" > /dev/null \
+            || { jq -r '.tree_error.message // empty' "$T/pending.json" | lib_scrub >&2; echo >&2
+                 lib_die2 "shirabe question pending couldn't read what waits on the owner; run it again once koto's read comes back"; }
         jq -r --slurpfile p "$T/pending.json" '[(($p[0].questions // []) + ($p[0].needs // []))[].identity] as $o
             | sort_by(.id as $i | (($o | index($i)) // 1000000), .id) | .[].id' "$T/batch.json" > "$T/ordered" \
             || lib_die2 "cannot order the escalated questions"
