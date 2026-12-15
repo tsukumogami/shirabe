@@ -46,7 +46,7 @@ eval run on `main` reported success for weeks while grading nothing
 (shirabe#2561).
 
 Finally, a case disabled inside a suite is invisible. Case 15 of the
-coordinate successor-handover engine suite is switched off while
+coordinate successor-handover engine suite is disabled while
 shirabe#2546, a real race in the coordinator's reconcile pass, stays open. The
 suite prints a lower-case "skip" line that no runner counts, so the summary
 shows a clean pass, and nothing will notice when #2546 is fixed and the case
@@ -70,8 +70,7 @@ posing as tests without the behaviour they describe being lost.
 Someone who disables a case inside a suite has a sanctioned way to do it that
 keeps the case on the books: the runner's summary shows how many cases are
 disabled and which issue each one waits on, and when that issue closes the run
-fails and points at the case to turn back on. A disabled case becomes a
-tracked debt rather than a silent hole.
+fails and points at the case to turn back on.
 
 ## User Journeys
 
@@ -92,20 +91,21 @@ evals-exist check lists the skill as having nineteen evals. With this feature
 the run states that no case ran, and neither the runner nor the evals-exist
 check counts the skill as covered by cases that never execute.
 
-### A coordinator reads the coordinate suites' summary
+### A coordinate maintainer reads the coordinate suites' summary
 
 A maintainer reviewing a coordinate change reads the summary of the coordinate
 engine suites. Today it shows every suite passed, with no mention that case 15
-is switched off. With this feature the summary shows one disabled case naming
+is disabled. With this feature the summary shows one disabled case naming
 shirabe#2546, so the gap is in view on every run.
 
 ### The issue a disabled case waits on gets fixed
 
-Someone fixes the reconcile-pass race and closes shirabe#2546. Today the
-disabled case stays disabled forever because nothing connects it to the
-issue. With this feature the next run of the suite fails, naming the case and
-the closed issue, so whoever is on the hook re-enables the case or records why
-it stays off.
+A contributor to the coordinate skill fixes the reconcile-pass race and closes
+shirabe#2546. Today the disabled case stays disabled forever because nothing
+connects it to the issue. With this feature the next CI run of the suite
+fails, naming the case and the closed issue, so the contributor or the
+maintainer reviewing their next change re-enables the case or records why it
+stays off.
 
 ## Scope Boundary
 
