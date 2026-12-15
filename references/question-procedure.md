@@ -219,6 +219,16 @@ leaves the question waiting and carries on with work that does not depend on
 it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.
 
+The question tool blocks the session that opens it: until the person answers
+or dismisses the prompt, nothing else runs there and no message is read. So a
+pass that presents questions is bounded. It puts decision questions before
+needs, reads each item again right before its prompt and drops one that is
+closed, settled or already met elsewhere, and ends when the person stops
+answering or has answered what they came for. What is left stays open on the
+record for the next pass. A session whose work is reacting to messages, a
+coordinator above all, never holds a prompt open as a standing wait: what
+needs the owner waits on the record while the session carries on.
+
 A question whose answer is no longer needed is closed, not left open:
 `shirabe question withdraw <identity> --in <session> --reason <why>`. koto
 keeps a session that holds an open question past cleanup, so a waiting run

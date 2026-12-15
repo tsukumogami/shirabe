@@ -142,7 +142,10 @@ holds your role; read its list and the shared one.
 - Decide which of your lanes advance, within your worker budget, and say so.
 - Be the owner funnel: route and verify what reaches the owner. Never block
   on the owner from a turn the owner didn't start. `/shirabe:pending` lists
-  what waits.
+  what waits. The question tool blocks your whole loop while a prompt is
+  open, so run its prompts only when the owner is present and asks, for one
+  bounded pass, never as a standing wait. What needs the owner stays on the
+  record, and you go on with the loop.
 
 ## Reporting
 
