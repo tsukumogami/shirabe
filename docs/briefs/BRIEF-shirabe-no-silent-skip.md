@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A green run of shirabe's tests can mean "checked and fine" or "checked
   nothing", and a reader can't tell which. A suite that skipped itself, an
@@ -15,7 +15,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -143,13 +143,3 @@ stays off.
   result can be trusted.
 - Running model-graded evals again in CI: the project decided they don't run on
   any path, and this feature doesn't reopen that.
-
-## Open Questions
-
-- Whether the refused model-graded cases are deleted, converted to
-  script-graded cases or kept as descriptive text that the runner doesn't
-  count. The design settles it.
-- Whether a suite skip on a developer's host fails the run or is reported
-  without failing it. The design settles it.
-
-None of these questions block the brief.
