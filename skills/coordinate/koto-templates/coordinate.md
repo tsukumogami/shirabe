@@ -3561,6 +3561,7 @@ tick `moved` before anything else, and take the event you came with on the
 tick after the reconcile. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
 for owed answers.
+Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
@@ -3646,24 +3647,21 @@ redispatch` again at `failure`.
 **Questions addressed here** (`wait_target`'s `unentered`): tick `leg` for a
 leg-bound worker's; `references/loop.md`, "Questions Addressed to This Run".
 
-**Waking.** Ask for no wake you don't need. The wakes are a worker's message
-(a checkpoint, a ready report, a question, a blocker) and your teardown
-agent's report; tick each as its event. While any leg-bound worker's leg is
-open, keep one background `koto request watch --session {{SESSION_NAME}}
---timeout-secs 7200`, passing the cursor the last one printed as `--since`
-(hold it in your own turn, never in the record or a file): `woke: true` ticks
-`leg`, and tick `leg` again until `leg_pick` offers none; `woke: false` is the
-bound, and ticks `quiet`. Re-arm it after a tick it brought, and arm a new
-one if it has died, so exactly one runs while a leg is open. After a
-takeover (the opener printed `outcome=continued`), arm the first watch on
-the `session=` the opener printed, in the same turn and before the first
-tick; on `leg_wake=supported` it also hears the legs earlier members opened. A message-path
-worker needs no wait: its message is the wake. While a `time`
-pause stands, one silent wait until its minute, which prints one line only
-then, brings the `resume` tick. Never arm a short watch that notifies on
-expiry, a polling loop or a check-in timer, and set a keep-alive only when the
-person asks for one. The quiet check runs on the first wake after a worker has
-been silent for 30 minutes; nothing is armed to make that wake happen.
+**Waking.** While any holding is in flight, leg-bound or message-path, one
+background watcher waits for the run. On `armed=no` from the check above, run
+the `arm:` line it printed, in the background, adding `--since` with the
+`cursor=` of the last line a watcher printed (hold it in your turn, never in
+the record or a file); on `armed=extra`, run its `stop:` line. The watcher
+prints one line when something needs you; tick it with `wake` set to its
+cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
+`wake`, until `leg_pick` offers none; `cause=checks` ticks `checks` with its
+`unit` and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
+(without it a quiet tick isn't a wake); `cause=superseded` is Taken over,
+below. A non-zero exit: arm again. A worker's message is its own wake: tick
+its event with `wake: message`. After a takeover (`outcome=continued`), arm
+the first watcher on the `session=` the opener printed, before the first
+tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
+`references/loop.md`, "The Wait", has the rest.
 
 **Taken over.** When `koto next`, a write script or a watch on this run answers
 `session_superseded`, another session has taken the run over and koto refuses
@@ -3709,7 +3707,7 @@ has none, and comes back here: it changes no phase, is never classified, and
 never stands in for a leg's result, which is still read only through
 `wait_leg`. A progress message that asks something, or says the worker is done
 or blocked, is a `report`. koto 0.14.0 records a wake when a leg this session
-requested resolves (koto#250); the leg watch above is how you hear it.
+requested resolves (koto#250); the watcher above is how you hear it.
 
 Each wake counts for its holding's Work row (`references/loop.md`, "Counting
 Wakes"): name the `unit` on each event when there is one.

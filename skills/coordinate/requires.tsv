@@ -179,9 +179,9 @@ koto	session hierarchy	-	mode:takeover
 # machine.id`, to tell a predecessor last written from another host, and
 # leg_wake= reads `koto version`.
 koto	config get	-	mode:takeover
-# The agent, not a script, arms the run's one leg watch, `koto request watch
-# --session <run> --timeout-secs 7200 [--since <cursor>]`: at the hub, and
-# after a takeover on the session= the opener printed, before the first tick.
+# The run's one watcher, scripts/wait-watch.sh, which the agent arms at the
+# hub and after a takeover, runs `koto request watch --session <run>
+# --timeout-secs <slice> [--since <cursor>]` one slice at a time.
 koto	request watch	--session,--timeout-secs,--since	always
 # The carry (core_carry in state-write-core.sh, which coordinate-open.sh runs
 # when a start carries a run's record into a new one) makes its adds into the
