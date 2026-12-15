@@ -273,9 +273,9 @@ if [ -n "$REAL_KOTO" ]; then
              == {"resume": 0, "stop": null}'
         holds "decide_first's four gates cannot be overridden" \
             '[.states.decide_first.gates[] | .overridable] | length == 4 and all(. == false)'
-        holds "park_own goes on once the question is recorded and the steps parked, and back to the check when the question closed first" \
+        holds "park_own goes on (through claim_check) once the question is recorded and the steps parked, and back to the check when the question closed first" \
             '(.states.park_own.transitions | map({(.target): .when}) | add) as $p
-             | $p.spawn_and_await == {"gates.question_recorded.exit_code": 0, "gates.own_parked.exists": true}
+             | $p.claim_check == {"gates.question_recorded.exit_code": 0, "gates.own_parked.exists": true}
                and $p.worktree_discipline_check == {"gates.question_recorded.exit_code": 1}'
         holds "escalate_parked escalates whether or not the questions could be read" \
             '.states.escalate_parked.transitions == [{"target": "escalate"}] or (.states.escalate_parked.transitions | length == 1 and .[0].target == "escalate" and ((.[0].when // {}) == {}))'
@@ -293,10 +293,12 @@ if [ -n "$REAL_KOTO" ]; then
             '[.states.spawn_and_await.transitions[] | select(.target == "escalate_upstream_drift")]
              | length == 1 and .[0].when.parked_next == "stop" and .[0].when["gates.parked_stop.exit_code"] == 0
                and .[0].when["gates.parked_state.exit_code"] == 4'
-        holds "waiting_record: questions to done_waiting, none back to spawn_and_await" \
+        holds "waiting_record: questions to done_waiting, none back to spawn_and_await through claim_check" \
             '(.states.waiting_record.transitions | map({(.target): .when}) | add) as $w
              | $w.done_waiting["gates.none_open.matches"] == false and $w.done_waiting["gates.questions_written.exists"] == true
-               and $w.spawn_and_await["gates.none_open.matches"] == true'
+               and $w.claim_check["gates.none_open.matches"] == true'
+        holds "claim_check goes on to spawn_and_await on a decided read (0) and a failed one (2) alone" \
+            '[.states.claim_check.transitions[] | select(.target == "spawn_and_await") | .when["gates.claims_read.exit_code"]] | sort == [0, 2]'
         holds "done_waiting is a failure terminal whose result is outcome waiting and the questions" \
             '.states.done_waiting.terminal == true and .states.done_waiting.failure == true
              and .states.done_waiting.result.question == "${context.waiting_questions}"

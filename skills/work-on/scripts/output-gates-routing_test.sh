@@ -411,7 +411,7 @@ build_chain() {
     local state block targets t st
     state=${states%% *}
     block=$(for st in $states; do stub_block "$(extract_state "$st")" "$@"; done)
-    targets=$(printf '%s\n' "$block" | awk '/^      - target:/ { print $3 }' | sort -u)
+    targets=$(printf '%s\n' "$block" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
     for st in $states; do
         targets=$(printf '%s\n' "$targets" | grep -vx "$st")
     done
@@ -431,6 +431,10 @@ build_chain() {
             'states:' '  start:' '    transitions:' "      - target: $state"
         printf '%s\n' "$block"
         for t in $targets; do
+            # release_issue, the hand-back, passes straight to done_blocked.
+            if [ "$t" = release_issue ]; then
+                printf '%s\n' "  $t:" '    transitions:' '      - target: done_blocked'; continue
+            fi
             printf '%s\n' "  $t:" '    terminal: true'
             if [ "$t" = done_blocked ]; then
                 printf '%s\n' '    failure: true' '    accepts:' '      failure_reason:' '        type: string'
@@ -667,7 +671,7 @@ RR_DIR="$WORKDIR/rr-fixture"
 mkdir -p "$RR_DIR"
 RR_VER=$(stub_block "$(extract_state verification)")
 RR_IMPL=$(stub_block "$(extract_state implementation)")
-RR_TARGETS=$(printf '%s\n%s\n' "$RR_VER" "$RR_IMPL" | awk '/^      - target:/ { print $3 }' | sort -u)
+RR_TARGETS=$(printf '%s\n%s\n' "$RR_VER" "$RR_IMPL" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
     printf '%s\n' '---' 'name: output-gates-routing-rerun-fixture' 'version: "1.0"' \
         'description: Fixture driving a verification re-run through the shipped states.' 'initial_state: start' \
@@ -687,6 +691,10 @@ RR_TARGETS=$(printf '%s\n%s\n' "$RR_VER" "$RR_IMPL" | awk '/^      - target:/ { 
     printf '%s\n' '  changed_paths_record:' '    transitions:' '      - target: verification'
     for t in $RR_TARGETS; do
         case "$t" in verification|implementation|changed_paths_record) continue ;; esac
+        # release_issue, the hand-back, passes straight to done_blocked.
+        if [ "$t" = release_issue ]; then
+            printf '%s\n' "  $t:" '    transitions:' '      - target: done_blocked'; continue
+        fi
         printf '%s\n' "  $t:" '    terminal: true'
         if [ "$t" = done_blocked ]; then
             printf '%s\n' '    failure: true' '    accepts:' '      failure_reason:' '        type: string'
@@ -977,7 +985,7 @@ GO_DIR="$WORKDIR/go-fixture"
 mkdir -p "$GO_DIR"
 GO_READY=$(stub_block "$(extract_state verification_ready)")
 GO_VER=$(stub_block "$(extract_state verification)")
-GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ { print $3 }' | sort -u)
+GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
     printf '%s\n' '---' 'name: output-gates-routing-go-fixture' 'version: "1.0"' \
         'description: Fixture driving the go through the shipped states.' 'initial_state: start' \
@@ -993,6 +1001,10 @@ GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ {
     printf '%s\n' "$GO_VER"
     for t in $GO_TARGETS; do
         case "$t" in verification|verification_ready) continue ;; esac
+        # release_issue, the hand-back, passes straight to done_blocked.
+        if [ "$t" = release_issue ]; then
+            printf '%s\n' "  $t:" '    transitions:' '      - target: done_blocked'; continue
+        fi
         printf '%s\n' "  $t:" '    terminal: true'
         if [ "$t" = done_blocked ]; then
             printf '%s\n' '    failure: true' '    accepts:' '      failure_reason:' '        type: string'
@@ -1234,7 +1246,7 @@ if [ -n "$COMPILED" ] && [ -f "$COMPILED" ]; then
         | select(.target != "check_exit") | "\($s)->\(.target)"' "$COMPILED")
     [ -z "$bad" ] && pass "every check_unsatisfiable edge targets check_exit" || fail "check_unsatisfiable edges elsewhere: $bad"
     exits=$(jq -r '.states.check_exit.transitions | map(.target) | join(" ")' "$COMPILED")
-    [ "$exits" = done_blocked ] && pass "check_exit's only edge is to done_blocked" || fail "check_exit targets [$exits]"
+    [ "$exits" = release_issue ] && pass "check_exit's only edge is to release_issue, the hand-back before done_blocked" || fail "check_exit targets [$exits]"
     have=$(jq -r '.states | to_entries[] | .key as $s | .value.transitions[]?
         | (.when // {}) | to_entries[] | select(.value == "check_unsatisfiable") | "\($s):\(.key)"' "$COMPILED" | sort -u | tr '\n' ' ')
     table=$(grep -o 'SHIRABE_GATE_EXITS="[^"]*"' "$TEMPLATE" | sort -u)
