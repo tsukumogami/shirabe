@@ -785,26 +785,66 @@ run_pass
     && ok "an open read that fails refuses the pass, naming the session" || bad "an open read that fails refuses the pass, naming the session" "exit $RC: $LAST"
 [ -z "$(line_of 'koto decisions carry')" ] && [ -z "$(line_of 'niwa destroy')" ] && ok "  ... with nothing carried or destroyed" || bad "  ... with nothing carried or destroyed" "$(cat "$ST/log")"
 
+# twenty_hung_links: link pull requests 610 to 629 after 601 and make their
+# reads hang, for the two cases below.
+twenty_hung_links() {
+    for n in 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629; do
+        printf '{"type":"pr-link","prNumber":%s,"prRepository":"acme/widgets","timestamp":"2026-10-01T10:00:20.000Z"}\n' "$n" >>"$TR"
+    done
+    : >"$ST/slow"
+}
+# timed_capture: run unit-cost.sh through a wrapper that writes the capture's
+# own seconds to $ST/capture-secs, so the pass's other steps aren't counted.
+timed_capture() {
+    cp "$T/unit-cost.real" "$P2/unit-cost-timed.sh"
+    printf '#!/usr/bin/env bash\ns=$(date +%%s)\nbash "%s/unit-cost-timed.sh" "$@"\nrc=$?\necho $(($(date +%%s) - s)) >"%s/capture-secs"\nexit $rc\n' \
+        "$P2" "$ST" >"$P2/unit-cost.sh"
+}
+
 echo "== credit reads that hang =="
 setup_run
-for n in 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629; do
-    printf '{"type":"pr-link","prNumber":%s,"prRepository":"acme/widgets","timestamp":"2026-10-01T10:00:20.000Z"}\n' "$n" >>"$TR"
-done
-: >"$ST/slow"
-START=$(date +%s)
+twenty_hung_links
+timed_capture
 TEARDOWN_CAPTURE_SECS=12 UNIT_COST_BUDGET_SECS=5 run_pass
-ELAPSED=$(($(date +%s) - START))
+CAPTURE=$(cat "$ST/capture-secs" 2>/dev/null)
 [ "$RC" = 0 ] && [ "$RES" = done ] && ok "twenty hung credit reads: the pass is done" || bad "twenty hung credit reads: the pass is done" "exit $RC: $OUT $ERR"
 [ -z "$ERR" ] && ok "  ... the capture ended inside TEARDOWN_CAPTURE_SECS: no warning" || bad "  ... the capture ended inside TEARDOWN_CAPTURE_SECS: no warning" "$ERR"
-[ "$ELAPSED" -lt 12 ] && ok "  ... in ${ELAPSED}s" || bad "  ... the capture ended inside TEARDOWN_CAPTURE_SECS" "${ELAPSED}s"
-# The first linked pull request (601) is unreadable, so its reason comes
-# first; each hung read is cut at its own bound, and the budget stops the rest.
-eq_ "  ... the entry keeps one pulls reason, the first: read failed" "read failed" \
-    "$(jq -r '[.missing[] | select(.figure == "pulls") | .reason] | join(",")' "$ARCHD/unit-cost.json" 2>&1)"
+# The capture alone, not the whole pass: the pass's setup and its other steps
+# run on the same loaded runner and aren't what this bound is about.
+[ -n "$CAPTURE" ] && [ "$CAPTURE" -lt 12 ] && ok "  ... the capture took ${CAPTURE}s" \
+    || bad "  ... the capture ended inside TEARDOWN_CAPTURE_SECS" "capture ${CAPTURE:-not recorded}s"
+# One pulls reason, whichever came first. Which one that is depends on how much
+# of the 5-second budget the capture spent before its first read, so the case
+# below checks the order with a budget no runner spends first.
+eq_ "  ... the entry keeps one pulls reason" "1" \
+    "$(jq -r '[.missing[] | select(.figure == "pulls")] | length' "$ARCHD/unit-cost.json" 2>&1)"
 STARTED=$(grep -c . "$ST/pids")
 [ "$STARTED" -lt 21 ] && ok "  ... the budget stopped the credit reads ($STARTED of 21 hung reads began)" \
     || bad "  ... the budget stopped the credit reads" "$STARTED of 21 began"
 [ -s "$ST/posted.txt" ] && ok "  ... and posted" || bad "  ... and posted" ""
+tries=0
+while :; do
+    left=""
+    for p in $(cat "$ST/pids"); do kill -0 "$p" 2>/dev/null && left="$left $p"; done
+    [ -z "$left" ] || [ "$tries" -ge 20 ] && break
+    tries=$((tries + 1))
+    sleep 0.1
+done
+[ -z "$left" ] && ok "  ... no read left running" || { bad "  ... no read left running" "$left"; for p in $left; do kill "$p" 2>/dev/null; done; }
+
+echo "== an unreadable pull request before hung reads =="
+# 601 is read first and fails. Each hung read after it is cut at its own
+# 2-second bound, and the 20-second budget runs out partway through them, so a
+# time limit follows the read failure. The entry keeps the first reason. The
+# budget is several times what a loaded runner spends before the first read,
+# which is what makes the order this case checks hold on any runner.
+setup_run
+twenty_hung_links
+UNIT_COST_BUDGET_SECS=20 UNIT_COST_FETCH_SECS=2 run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "an unreadable pull request before hung reads: the pass is done" \
+    || bad "an unreadable pull request before hung reads: the pass is done" "exit $RC: $OUT $ERR"
+eq_ "  ... the entry keeps one pulls reason, the first: read failed" "read failed" \
+    "$(jq -r '[.missing[] | select(.figure == "pulls") | .reason] | join(",")' "$ARCHD/unit-cost.json" 2>&1)"
 tries=0
 while :; do
     left=""
