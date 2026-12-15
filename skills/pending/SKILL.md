@@ -205,7 +205,8 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
 
 - **Order.** The owner's decision questions first (`render --person owner`),
   then the needs (`render --need`). In a session that runs a loop (one that
-  has to keep reading messages and reports, as a coordinator does), a pass the person didn't scope stops after the
+  has to keep reading messages and reports, as a coordinator does), a pass
+  the person didn't scope, such as a bare "what's pending?", stops after the
   decision questions: the needs stay listed, and one is put to the person
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
@@ -224,9 +225,9 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   raised it or sits on its raiser's dispatcher chain, and otherwise send its
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
   it. Either way it leaves the pass.
-- **Stop.** The pass ends when the person dismisses a prompt, says they're
-  done or stops answering; when the items they came for are answered; or
-  when nothing is left. Don't render again to carry the pass past that. Say
+- **Stop.** The pass ends when the person stops answering: they dismiss a
+  prompt, type something other than a pick, or say they're done. It also
+  ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
   in one line how many items still wait and that they stay open on the
   record, where the next `/shirabe:pending` lists them. A session that runs a
   loop, a coordinator above all, then goes back to it: it runs this pass only
