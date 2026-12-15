@@ -83,17 +83,24 @@ Every one of these turns a broken check into a green one.
 ## User Stories
 
 - As a reviewer of a contributor's pull request whose CI ran on an image
-  missing a tool a suite needs, I want that suite's row to read skipped and
-  the job to fail, so that I see which suite didn't run and why instead of a
-  green check.
+  missing a tool a suite needs, I want that suite's row to read
+  `self-skipped` and the job to fail, so that I see which suite didn't run and
+  why instead of a green check.
 - As a developer running suites on my own machine without koto installed, I
-  want the suites that skipped to show as skipped in the summary without the
-  run failing, so that I can work on a change that doesn't need koto and
-  still see what didn't run.
+  want the suites that skipped to show as `self-skipped` in the summary
+  without the run failing, so that I can work on a change that doesn't need
+  koto and still see what didn't run.
+- As a CI maintainer whose bash-floor leg has no koto by design, I want to
+  declare, with a reason, that the leg's engine suites skip there, so that the
+  leg passes while its summary still shows those suites as declared skips.
 - As a maintainer checking a skill's evals before a release, I want a run for
   `brief` to say that no case ran and exit non-zero, and the release's
   all-skills check to name every uncovered skill, so that nobody reads
   "0 of 0 passed" as coverage.
+- As a contributor adding a new skill with only model-graded cases, I want
+  the shape check to make me mark them as descriptions and the evals-exist
+  check to stop me until I add a script-graded case or list the skill as
+  uncovered, so that a new gap is a recorded choice and not an accident.
 - As a coordinate maintainer reading the coordinate suites' summary, I want it
   to show one disabled case naming shirabe#2546, so that the gap is in view on
   every run.
@@ -110,34 +117,43 @@ Every one of these turns a broken check into a green one.
 
 - **R1. A whole-suite skip is a signal, not a line of prose.** A suite that
   decides not to run its cases says so in one machine-readable way that every
-  launcher can recognise and that a per-case skip line never matches. The
-  signal carries a one-line reason. Its form (a reserved line, a reserved exit
-  code, or both) is settled in the design.
+  launcher can recognise. The signal carries a one-line reason. No per-case
+  skip line and no disabled-case marker (R14) can match it. Its form (a
+  reserved line, a reserved exit code, or both) is settled in the design.
 - **R2. Every existing whole-suite skip uses the signal.** Every suite under
   `scripts/` and `skills/` that today exits 0 after deciding not to run its
   cases emits the R1 signal instead, including the forms that never print
-  SKIP (the "koto is not installed; skipped" engine suite, the load suite's
-  zero-case pass, and the Python unittest skip in the ablation tests). A
-  per-case skip line stays as it is and never counts as a whole-suite skip.
+  SKIP (the "koto is not installed; skipped" engine suite
+  `review-level-rules_engine_test.sh`, the zero-case pass of
+  `coordinate-takeover-load_engine_test.sh`, and the Python unittest skip in
+  `scripts/ablation/ablation_test.py`). A per-case skip line stays as it is
+  and never counts as a whole-suite skip. A static check, whose detection rule
+  the design defines, fails on a suite file that has a whole-suite skip path
+  without the signal.
 - **R3. All four launchers report it.** The shared suite engine (and so
   `run-suites.sh` and every CI suite list), `check-skill.sh`'s suite step for
   every skill, `check-bash-floor.sh`, and coordinate's `run-tests.sh` report a
-  suite that gave the R1 signal with a result word that is neither `passed`
-  nor the word the engine already uses for a suite it didn't select. The
-  summary table shows that word and the suite's reason.
+  suite that gave the R1 signal with the result word `self-skipped`, never
+  `passed` and never `skipped`, which the engine keeps for a suite it didn't
+  select. The summary each launcher prints shows the word and the suite's
+  reason. Coordinate's `run-tests.sh` judges skips by the R1 signal like the
+  others, in place of its current match on lines that start with `SKIP`.
 - **R4. CI fails on a skip; a developer's host reports it.** When the `CI`
-  environment variable is set and non-empty, a skipped suite makes the
-  launcher exit non-zero. When `CI` is unset or empty, the launcher reports
-  the skip in its summary and its exit code doesn't change because of it.
-  Coordinate's `run-tests.sh` keeps the behaviour it has today under this
-  same rule.
+  environment variable is set to any non-empty value, a `self-skipped` suite
+  that isn't declared (R5) makes the launcher exit non-zero. When `CI` is
+  unset or empty, the launcher reports the skip in its summary and its exit
+  code doesn't change because of it. This replaces coordinate's current
+  exception, which applies only under `--suite`.
 - **R5. Deliberate CI skips are declared and shown.** A skip that a CI job
   expects by design (for example a bash-floor leg whose image has no koto, or
-  a suite that runs only on one job) is declared next to the job's list entry
-  or in the suite's own declaration, with a reason. A declared skip doesn't
-  fail the job, and it still shows in the summary as skipped with its reason
-  and a mark that it was declared. A skip that isn't declared fails the job
-  under R4.
+  a suite that runs only on one job) is declared in the repository, naming
+  the suite, the job or list it applies to, and a reason. The declaration's
+  file and syntax are settled in the design; there is one form for all four
+  launchers. A declaration with no reason is rejected by the launcher that
+  reads it. A declared skip doesn't fail the job, and it shows in the summary
+  as `self-skipped (declared)` with its reason. A declared suite that ran
+  instead of skipping is reported in the summary as a stale declaration and
+  doesn't fail the job.
 - **R6. The hand-off check's skip handling is pinned.** `check-handoff.sh`'s
   test has a case that fails when the branch that reports a skipped route
   suite is removed, independently of the branch that reports a suite with no
@@ -151,22 +167,26 @@ Every one of these turns a broken check into a green one.
   that declares neither a runnable grader nor the description marker, so a new
   case has to choose.
 - **R8. The runner names descriptions and doesn't count them.** The eval
-  runner lists descriptions under a word other than refused, and they never
+  runner lists descriptions under a word other than `REFUSED`, and they never
   count toward a run's case total, its pass count or its exit code. A case the
   runner refuses for any other reason (an unknown grader, a containment
-  refusal) stays a refusal.
+  refusal) is still listed as `REFUSED` and still affects the exit code as it
+  does today.
 - **R9. A selection that ran no case doesn't exit 0.** When `run-evals.sh`
   runs one skill, or a `--scenario` selection, and no case runs, it prints a
   line saying no case ran and exits with a non-zero code of its own, distinct
   from the code for a failing case and from the codes for usage and
-  environment errors.
+  environment errors. The design assigns the number. The manual eval workflow
+  (`.github/workflows/run-evals.yml`) fails when dispatched for such a skill.
+  The scheduled eval runner is already retired and isn't changed.
 - **R10. An all-skills run names its uncovered skills.** A `--all` run prints
-  each skill that ran no case by name on a line of its own, and the run's
-  summary record marks each such skill as uncovered. Its exit code is decided
-  by its cases as today: an uncovered skill alone doesn't make `--all` exit
-  non-zero. The release's eval check prints the uncovered skills next to its
-  existing "model-graded cases: not run" line and doesn't stop the release on
-  them.
+  each skill that ran no case by name on a line of its own, and the summary
+  JSON the runner writes with `--summary-out` marks each such skill as
+  uncovered in a per-skill field. Its exit code is decided by its cases as
+  today: an uncovered skill alone doesn't make `--all` exit non-zero, and a
+  failing case still does. `scripts/release-eval-check.sh` prints the
+  uncovered skills next to its existing "model-graded cases: not run" line
+  and doesn't stop the release on them.
 - **R11. The per-skill gate's hand-off step keeps its exit.**
   `check-skill.sh`'s step that runs the hand-off cases touching a skill keeps
   exiting 0 when no case touches it, and prints that none does in place of
@@ -182,27 +202,35 @@ Every one of these turns a broken check into a green one.
 - **R13. The unreachable model-graded path is gone.** The eval runner keeps
   only what can run: the hand-off to the script-case runner, the `--withhold`
   hand-off to the ablation harness, and a `--list` that works without the
-  claude CLI. Code, tests and fixtures that serve only the model-graded path
-  are removed, and the `--withhold` hand-off behaves exactly as before.
+  claude CLI. Removed: `run_skill_evals` and every function only it or the
+  other unreachable branches call, the `--validate`, `--list-changed` and
+  `--prep-only` options, `scripts/lib/classify-eval-session.py`, the session
+  transcripts under `scripts/run-evals/fixtures/`, the graded
+  `run-evals-summary/v1` branch of `scripts/lib/eval-pass-rates.py`, and the
+  tests and CI path entries that serve only those. The `--withhold` hand-off
+  behaves exactly as before.
 
 **Disabled cases**
 
 - **R14. One sanctioned marker.** A case disabled inside a suite is marked by
   one machine-readable form that names the case and the issue it waits on, as
   `<owner>/<repo>#<n>` or `#<n>` for this repository. The form is distinct
-  from both the whole-suite signal and a per-case skip line. Case 15 of the
-  successor-handover engine suite uses it.
+  from both the whole-suite signal and a per-case skip line: neither can be
+  counted as a disabled case. Case 15 of the successor-handover engine suite
+  uses it.
 - **R15. Disabled cases are counted and shown.** Each launcher in R3 counts
   the disabled-case markers a suite printed and shows, in its summary, the
   number of disabled cases with the case and issue each names. A disabled case
-  doesn't fail the suite or the launcher.
+  doesn't fail the suite or the launcher. Markers a suite printed before it
+  gave the skip signal are still counted.
 - **R16. A closed issue fails the run.** A check that runs in CI on every pull
   request and on every push to `main` finds every disabled-case marker in the
-  committed suites, reads each named issue's state from GitHub, and fails when
-  any named issue is closed, naming the suite, the case and the issue. It
-  fails, naming the marker, when a marker names no issue or one it can't
-  parse, and when it can't read an issue's state. The test suites themselves
-  stay offline.
+  committed suites, reads each named issue's state from GitHub with the
+  workflow's own read token, and fails when any named issue is closed, naming
+  the suite, the case and the issue for every closed one. It fails, naming the
+  marker, when a marker names no issue or one it can't parse, and when any
+  lookup of an issue's state doesn't succeed. With no markers it passes. The
+  test suites themselves stay offline.
 
 **Test gaps**
 
@@ -229,50 +257,75 @@ Every one of these turns a broken check into a green one.
 
 ## Acceptance Criteria
 
-Each criterion names the requirement it verifies.
+Each criterion names the requirement it verifies. Criteria that mention the
+skip signal, the disabled-case marker, the declaration or the no-case exit
+code are checked against the form the design settles for each.
+
+Suites:
 
 - [ ] With `jq` removed from PATH and `CI=true`, a suite that needs `jq` run
-  through `run-suites.sh` shows a result other than `passed` in the summary
-  table, with its reason, and `run-suites.sh` exits non-zero (R1, R3, R4).
-- [ ] The same run with `CI` unset shows the suite as skipped with its reason,
-  and `run-suites.sh` exits 0 when every other suite passed (R4).
-- [ ] With `jq` removed from PATH and `CI=true`, `check-skill.sh` for a skill
-  whose suites have no runner of their own (for example `scope`) reports the
-  skipped suite as not passed and exits non-zero (R3, R4).
-- [ ] A bash-floor leg run through `check-bash-floor.sh` reports a suite that
-  gave the skip signal as skipped, not passed (R3).
+  through `run-suites.sh` shows `self-skipped` and its reason in the summary
+  table, and `run-suites.sh` exits non-zero (R1, R3, R4).
+- [ ] The same run with `CI` unset, and again with `CI=""`, shows the suite as
+  `self-skipped` with its reason, and `run-suites.sh` exits 0 when every other
+  suite passed (R4).
+- [ ] With `jq` removed from PATH and `CI=true`, `check-skill.sh scope`
+  reports the skipped suite as `self-skipped` and exits non-zero (R3, R4).
+- [ ] A coordinate suite that gives the skip signal is reported
+  `self-skipped` by `run-tests.sh`; with `CI=true` the run exits non-zero,
+  and with `CI` unset it exits 0 when every other suite passed, with and
+  without `--suite` (R3, R4).
+- [ ] A bash-floor leg run through `check-bash-floor.sh` with `CI=true`
+  reports an undeclared suite that gave the skip signal as `self-skipped` and
+  exits non-zero; with the skip declared for that leg it exits 0 and shows
+  `self-skipped (declared)` and the reason (R3, R4, R5).
 - [ ] A suite that prints a per-case `SKIP:` line and then passes its other
-  cases is reported as passed by every launcher (R2).
-- [ ] The engine suite that today prints "koto is not installed; skipped", the
-  load suite's zero-case run on a koto without `--supersede`, and the
-  ablation unittest run without koto each give the skip signal, and a launcher
-  reports each as skipped (R2).
-- [ ] A test fails if any `*_test.sh` or Python test under `scripts/` or
-  `skills/` exits 0 after printing a line that starts with `SKIP` and running
-  no case without giving the skip signal (R2).
+  cases is reported as `passed` by all four launchers (R2, R3).
+- [ ] `review-level-rules_engine_test.sh` and the ablation unittest run
+  without koto, and `coordinate-takeover-load_engine_test.sh` on a koto
+  without `--supersede`, each give the skip signal, and a launcher reports
+  each as `self-skipped` (R2).
+- [ ] The R2 static check passes on the committed tree, fails on a fixture
+  suite that prints `SKIP: x not on PATH` and exits 0 without the signal,
+  passes on a fixture suite that prints a per-case `SKIP:` line and runs its
+  other cases, and fails on a fixture Python test that skips its whole class
+  without the signal (R2).
 - [ ] A skip declared for a CI job with a reason doesn't fail that job, and
-  the summary shows it as skipped, declared, with the reason; the same skip
-  without the declaration fails the job (R5).
+  the summary shows `self-skipped (declared)` with the reason; the same skip
+  without the declaration fails the job; a declaration with no reason is
+  rejected with a message naming it; a declared suite that ran is shown as a
+  stale declaration and the job's result is unchanged by it (R5).
 - [ ] With the skip branch of `check-handoff.sh` removed and the no-passing-case
   branch kept, `check-handoff_test.sh` fails (R6).
+
+Evals:
+
 - [ ] The shape check rejects an `evals.json` case that declares neither a
   runnable grader nor the description marker, and accepts all 745 committed
   cases (R7).
 - [ ] The text of every model-graded case except the added description marker
   is byte-identical before and after the change (R7).
 - [ ] `run-evals.sh brief` lists nineteen descriptions under a word other than
-  REFUSED, prints a line saying no case ran, and exits with the no-case code,
-  which is neither 0, the failing-case code, nor a usage or environment code
-  (R8, R9).
+  `REFUSED`, prints a line saying no case ran, and exits with the no-case
+  code, which is neither 0, the failing-case code, nor a usage or environment
+  code (R8, R9).
 - [ ] `run-evals.sh deliver --scenario <a description's name>` prints that no
-  case ran and exits with the no-case code (R9).
+  case ran and exits with the no-case code; `run-evals.sh <unknown skill>`
+  exits with the usage code, not the no-case code (R9).
 - [ ] `run-evals.sh deliver` runs its script-graded cases, lists its
-  descriptions without counting them, and exits 0 when those cases pass (R8).
-- [ ] `run-evals.sh --all` prints each of the ten uncovered skills by name,
-  its summary record marks each as uncovered, and it exits 0 when every
-  script-graded case passes (R10).
-- [ ] The release's eval check, run on the current tree, prints the uncovered
-  skills next to "model-graded cases: not run" and doesn't stop on them (R10).
+  descriptions without counting them in the total or the pass count, and
+  exits 0 when those cases pass (R8).
+- [ ] A fixture skill with one case whose grader is unknown prints it as
+  `REFUSED` and the run's exit code is the one it gets today for that refusal
+  (R8).
+- [ ] Dispatching the manual eval workflow for `brief` fails the job (R9).
+- [ ] `run-evals.sh --all --summary-out <file>` prints each of the ten
+  uncovered skills by name, the file marks each as uncovered and no other
+  skill as uncovered, and the run exits 0 when every script-graded case
+  passes; with one script-graded case made to fail, it exits non-zero (R10).
+- [ ] `scripts/release-eval-check.sh`, run on the current tree, prints the
+  ten uncovered skills next to "model-graded cases: not run" and doesn't stop
+  on them (R10).
 - [ ] `check-skill.sh brief` passes its hand-off step and prints that no case
   touches the skill, not "0 of 0 passed" (R11).
 - [ ] `check-evals-exist.sh` on the current tree passes and prints, for each
@@ -283,33 +336,49 @@ Each criterion names the requirement it verifies.
   the skill (R12).
 - [ ] Adding a script-graded case to a skill on the uncovered list, without
   removing the skill from the list, makes `check-evals-exist.sh` fail naming
-  the skill (R12).
+  the skill; removing the skill from the list as well makes it pass (R12).
 - [ ] `run-evals.sh --list` exits 0 and lists the skills with evals on a PATH
   with no `claude` command (R13).
-- [ ] The ablation hand-off test (`run-evals-unchanged`) passes unchanged, and
-  no file in the repository references a model-graded-only function, script
-  or fixture that was removed (R13).
+- [ ] The ablation hand-off test (`run-evals-unchanged`) passes unchanged;
+  none of the items R13 names as removed exists in the tree, and `git grep`
+  for `run_skill_evals`, `classify-eval-session`, `--list-changed`,
+  `--prep-only` and `run-evals-summary/v1` finds no live reference outside
+  docs that record history (R13).
+
+Disabled cases:
+
 - [ ] Coordinate's suites' summary shows one disabled case naming case 15 and
   shirabe#2546, and the suite's result is unchanged by it (R14, R15).
-- [ ] A suite that prints two disabled-case markers is shown with a count of
-  two and both cases and issues in the summary of the shared runner,
-  `check-skill.sh` and `run-tests.sh` (R15).
+- [ ] A fixture suite that prints two disabled-case markers, one as `#<n>` and
+  one as `<owner>/<repo>#<n>`, is shown with a count of two and both cases and
+  issues in the summary of each of the four launchers (R14, R15).
+- [ ] A fixture suite that prints per-case `SKIP:` lines and the whole-suite
+  signal is shown with zero disabled cases (R14).
 - [ ] With a stand-in for GitHub that reports shirabe#2546 open, the
   closed-issue check passes; with one that reports it closed, the check fails
   naming the suite, case 15 and the issue (R16).
+- [ ] With two markers naming two closed issues, one in another repository,
+  the closed-issue check fails naming both; with no markers in the tree it
+  passes (R16).
 - [ ] The closed-issue check fails naming the marker when a marker has no
-  issue or an unparseable one, and fails when the stand-in for GitHub can't
-  answer (R16).
+  issue or an unparseable one, and fails when the stand-in for GitHub returns
+  an error for a lookup (R16).
 - [ ] The closed-issue check runs in CI on pull requests and on pushes to
-  `main`, and no test suite reaches a real `gh` (R16, R19).
+  `main` (R16).
+
+Test gaps, scope and docs:
+
 - [ ] With the teardown check changed to make a seal call on its read-only
   path, the teardown-pass suite fails, whether or not the stand-in echoes the
   seal word (R17).
 - [ ] The change's diff touches no `SKILL.md`, no file under a skill's
   `references/`, no koto template and no source of the shirabe binary (R18).
-- [ ] `CLAUDE.md` and `AGENTS.md` describe descriptions, script-graded cases
-  and coverage, and contain no instruction that depends on the removed
-  model-graded harness (R20).
+- [ ] Every suite in the CI lists runs on a PATH with no `gh` and no
+  `GH_TOKEN` or `GITHUB_TOKEN` set without reaching GitHub (R16, R19).
+- [ ] `CLAUDE.md`'s "Skill Evals" section and `AGENTS.md` use the words
+  "description", "script-graded" and "uncovered" for the states this change
+  defines, and neither file contains `grading.json`, `benchmark.json`,
+  `with_skill/` or `EVAL_MODEL` (R20).
 
 ## Out of Scope
 
@@ -339,7 +408,12 @@ Each criterion names the requirement it verifies.
   then fails the next pull request or push to `main`, which may belong to
   someone working on something unrelated.
 - The closed-issue check depends on GitHub answering. While GitHub can't
-  answer, the check fails and blocks merges until it can.
+  answer, the check fails and blocks merges until it can. A marker that names
+  an issue in a private repository the workflow's token can't read fails the
+  same way, so markers name issues in public repositories.
+- The four launchers' result words change for skipped suites, so anything
+  outside shirabe that parses their summary tables for `passed` sees a new
+  word.
 - Ten skills stay uncovered after this change. The feature makes that visible
   rather than fixing it.
 
