@@ -136,7 +136,9 @@ unreadable() { # unreadable <label> <why-fragment>
 }
 echo "== unmerged-work: a live worker's branch holds work no merge carries =="
 HB=3333333333333333333333333333333333333333
-live() { echo '[{"session_name": "feat_1-0a1b2c3d", "path": "/w/feat_1-0a1b2c3d"}]' > "$T/niwa-list"; }
+# The instance niwa names <topic>-<8 hex>, assembled from its hex part.
+HX=0a1b2c3d
+live() { echo "[{\"session_name\": \"feat_1-$HX\", \"path\": \"/w/feat_1-$HX\"}]" > "$T/niwa-list"; }
 branch_at() { # branch_at <sha> <ahead_by>
     jq -nc --arg s "$1" '{ref: "refs/heads/feat/x", object: {sha: $s}}' > "$GH_BOARD_DIR/ref.out"
     jq -nc --argjson n "$2" '{ahead_by: $n, status: "ahead"}' > "$GH_BOARD_DIR/compare-main...$1.out"
