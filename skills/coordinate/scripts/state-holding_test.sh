@@ -238,9 +238,16 @@ echo "== retired after a teardown outside the run (shirabe#1196) =="
 # entry says the teardown was not the run's own; without the marker, or
 # unconfirmed, it stays.
 OUTSIDE_ENTRY="retired after a teardown that was not this run's own: its instance and job were removed outside the run's teardown pass, which archived only what survived and removed nothing."
+# dbpr <n> <state> [branch]: a same-repository pull request from the branch
+# (feat/x) into main.
+dbpr() { db '.prs += [{repo: "acme/widgets", number: ($n | tonumber), state: $s, isDraft: false, isCrossRepository: false,
+    baseRefName: "main", headRefName: $b, headRefOid: "3333333333333333333333333333333333333333", title: "t", body: "", author: "alice"}]' \
+    --arg n "$1" --arg s "$2" --arg b "${3:-feat/x}"; }
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
     --argjson d "$(holding delta '{"return_path": "leg req_7:work-on", "entry_point": "/shirabe:work-on", "pull_request": "[#768](https://github.com/acme/widgets/pull/768)"}')" \
     --argjson g "$(holding gamma "$MERGED")" '.holdings = [$a, $d, $g]')"
+# GitHub has delta's #768 closed and the branch's #12 merged: none open.
+dbpr 768 CLOSED; dbpr 12 MERGED
 : >"$CHECK_LOG"
 : >"$CHECK_MSG"
 SNAP=$(session_snapshot "$SR")
@@ -283,6 +290,7 @@ eq "  ... the writes go to the session, nothing to GitHub" "" "$(gh_writes)"
 # exit is 0, and stderr and the entry say how to release the leg by hand.
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
     --argjson e "$(holding epsilon '{"return_path": "leg req_5:work-on", "entry_point": "/shirabe:work-on"}')" '.holdings = [$a, $e]')"
+dbpr 12 CLOSED
 : >"$KOTO_STORE/calls"
 KOTO_ABANDON_FAIL=1 hr --topic epsilon --retire >/dev/null 2>"$T/err"; rc=$?
 eq "--retire whose leg's abandon fails still exits 0" 0 "$rc"
@@ -293,6 +301,17 @@ grep -q '^state-holding: .*req_5' "$T/err" && ok "  ... and stderr names the req
 eq "  ... and the entry says the release failed and how to finish it" \
     "entry|Holding epsilon (unit $(holding epsilon | jq -r .unit)) $OUTSIDE_ENTRY The release of its leg req_5:work-on failed; abandon it with koto request abandon-request req_5." \
     "$(koto context get "$SR" record/entries/000001 | jq -r '"\(.kind)|\(.text)"')"
+# A row removed outside the run whose pull request is still open stays:
+# a merge could still land after the retirement (exit 65, the row kept).
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson e "$(holding epsilon '{"return_path": "leg req_5:work-on", "entry_point": "/shirabe:work-on"}')" '.holdings = [$a, $e]')"
+dbpr 12 MERGED; dbpr 13 OPEN
+SNAP=$(session_snapshot "$SR")
+: >"$KOTO_STORE/calls"
+hr --topic epsilon --retire >/dev/null 2>"$T/err"; eq "--retire refuses a row removed outside the run whose pull request is open" 65 $?
+grep -q 'acme/widgets#13 is still open' "$T/err" && ok "  ... and names it" || bad "  ... and names it" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
+eq "  ... and no leg was released" "" "$(grep request "$KOTO_STORE/calls")"
 : >"$CHECK_MSG"
 
 echo "== retired after a unit that ended with no pull request (shirabe#1075) =="
@@ -564,6 +583,8 @@ gone workindex req_24 work-on /shirabe:work-on "Feature 7" "[#802](https://githu
 gone worksearch req_25 work-on /shirabe:work-on "Feature 8" ""
 gone reviewfix req_26 work-on /shirabe:work-on "Feature 9" "[#803](https://github.com/acme/widgets/pull/803)"
 seed "$(record_json roadmap plugin-system | jq -c --argjson g "$GONE_ROWS" '.holdings = $g')"
+# GitHub has the three linked pull requests closed unmerged.
+dbpr 801 CLOSED feat/workdocs; dbpr 802 CLOSED feat/workindex; dbpr 803 CLOSED feat/reviewfix
 : >"$KOTO_STORE/calls"
 (cd "$TW" && gone_env && hw --topic scopeauth --strand) >/dev/null 2>"$T/err"
 eq "--strand still refuses a leg-bound holding whose worker is gone" 65 $?

@@ -1957,7 +1957,9 @@ states:
   # The off-path exit (docs/designs/DESIGN-cf2-off-path-exit.md):
   # off-path-facts.sh reads the unit wait's off-path event names, its
   # holding's pull request on GitHub and its instance in niwa's listing, and
-  # key-seals the facts to this visit. `landed`, a pull request merged onto
+  # key-seals the facts to this visit. `open-pr` (a pull request of the unit
+  # still open) and `unreadable` (facts that can't be trusted) go back to
+  # wait with nothing written. `landed`, a pull request merged onto
   # its default branch, goes to record, whose directive writes the outcome
   # (state-holding.sh --off-path) before state-confirm.sh confirms it.
   off_path_facts:
@@ -1975,6 +1977,19 @@ states:
       - target: record
         when:
           gates.off_path_facts_verdict.exit_code: 240  # landed
+      # A refusal: an open or draft pull request tied to the unit, or facts
+      # that can't be trusted. Back to the hub with nothing written, and
+      # teardown_topic cleared so no teardown takes the unit.
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 241  # open-pr
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 172  # unreadable
+        context_assignments:
+          teardown_topic: ""
 
   # A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
   # finding_facts reads the finding's issue through scripts/misbehavior.sh
@@ -4738,17 +4753,25 @@ through `land-merge.sh`'s re-read, so every hold standing on it needs its row.
 ## off_path_facts
 
 Reading what a unit that ended off the workflow's path came to. koto runs
-`off-path-facts.sh` itself: it reads the holding's pull request on GitHub and
-the worker's instance in niwa's listing, and stores the facts, sealed to this
+`off-path-facts.sh` itself: it reads the unit's pull requests on GitHub (the
+holding's own and every one from its branch in its repository) and the
+worker's instance in niwa's listing, and stores the facts, sealed to this
 visit, in `coord/off_path_facts.json`.
 
 <!-- details -->
 
-`landed` is a pull request merged onto its repository's default branch: the
-run goes to `record`, whose directive writes the outcome. Any other reading
-holds this state, with the reason in the action's output: a read that failed
-is fixed and ticked again, and only a merged pull request closes through the
-exit so far.
+`landed` is a pull request merged onto its repository's default branch, with
+none of the unit's pull requests still open: the run goes to `record`, whose
+directive writes the outcome. Two readings send the run back to `wait` with
+nothing written and `teardown_topic` cleared, the reason in
+`coord/off_path_facts.json` (`why`): `open-pr`, a pull request of the unit
+still open or a draft, named in the token, which is merged or closed before
+the unit can close this way; and `unreadable`, facts that can't be trusted
+(a Pull request cell that isn't the unit's own pull request in its own
+repository and branch, a read that failed, a list that may be cut short).
+Any other reading holds this state, with the reason in the action's output:
+a pull request merged into a base other than the default branch doesn't
+close the unit yet.
 
 ## finding_facts
 

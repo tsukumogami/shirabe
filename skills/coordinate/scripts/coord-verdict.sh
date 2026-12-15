@@ -92,7 +92,7 @@ case "$WORD" in
     carry) exit 150 ;; unrecorded-open) exit 151 ;; unrecorded-answer) exit 152 ;; unrecorded-evidence) exit 153 ;;
     unrecorded-raise) exit 154 ;; withdraw) exit 155 ;; reply) exit 156 ;; redirect) exit 157 ;;
     escalate) exit 158 ;; take) exit 159 ;; verdict) exit 160 ;; clear) exit 161 ;; clear-report) exit 162 ;;
-    # report_questions (with none 11)
+    # report_questions (with none 11), off_path_facts (unreadable)
     questions) exit 170 ;; overflow) exit 171 ;; unreadable) exit 172 ;;
     # escalate, decision_withdraw, decision_reply, decision_redirect (with refused 62)
     message) exit 180 ;;
@@ -108,8 +108,8 @@ case "$WORD" in
     finding-new) exit 220 ;; ask-owed) exit 221 ;; ask-pending) exit 222 ;; account-in) exit 223 ;;
     ask-expired) exit 224 ;; fix-pending) exit 225 ;; closable) exit 226 ;; stopgap-live) exit 227 ;;
     settled) exit 228 ;; fix-in) exit 229 ;; person-owed) exit 230 ;;
-    # off_path_facts
-    landed) exit 240 ;;
+    # off_path_facts (with unreadable 172)
+    landed) exit 240 ;; open-pr) exit 241 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;

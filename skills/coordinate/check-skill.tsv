@@ -128,6 +128,7 @@ cost	handover-classify_engine_test.sh	19
 cost	state-holding_test.sh	17
 cost	state-write-race_test.sh	17
 cost	legacy-import-takeover_engine_test.sh	17
+cost	off-path_engine_test.sh	17
 cost	state-find_test.sh	16
 cost	dispatch-path_engine_test.sh	15
 cost	merged-facts_test.sh	15
@@ -138,7 +139,6 @@ cost	unit-cost-on_test.sh	14
 cost	coord-log_test.sh	13
 cost	roadmap-features_test.sh	13
 cost	unit-removed_test.sh	12
-cost	off-path_engine_test.sh	12
 cost	posture-read_test.sh	11
 cost	state-entry-on_test.sh	11
 cost	merge-confirm_test.sh	10

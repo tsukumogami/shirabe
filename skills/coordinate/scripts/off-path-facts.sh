@@ -13,30 +13,45 @@
 # manager's reason, kept as data: cut to 200 bytes, control characters and
 # `;` stripped, so it can't forge a field of the entry it ends up in.
 #
-# The holding is read through state-holding.sh --read, its pull request
-# through unit-prs.sh (the row's own Pull request cell), and its worker's
-# instance through niwa's listing at the workspace root (dispatch-common.sh
-# dc_find_session): `present` or `gone`.
+# The holding is read through state-holding.sh --read; its pull requests
+# through unit-prs.sh (the row's own Pull request cell, and every pull request
+# from the row's Branch in the row's Repo whose head is that repository
+# itself); and its worker's instance through niwa's listing at the workspace
+# root (dispatch-common.sh dc_find_session): `present` or `gone`.
 #
-# Outcome: `landed` when the pull request merged onto the repository's
-# default branch. Any other reading holds the state for now (exit 2, the
-# reason on stderr); the exit's other outcomes and refusals come with its
-# later rows.
+# Outcomes, in order:
+#
+#   unreadable  the pull requests can't be trusted (a cell that isn't the
+#               unit's own pull request, a read that failed, a list that may
+#               be cut short, a record outside the shape asked for);
+#   open-pr     one of them is open or a draft, named in the token
+#               (`open-pr <unit> <repo>/pull/<n>[+...]`, in the characters
+#               a koto capture takes) and in the stored reason (`<repo>#<n>`);
+#   landed      one merged onto the repository's default branch.
+#
+# `unreadable` and `open-pr` are refusals: they send the run back to `wait`
+# with nothing written to the record, the reason stored as data in context key
+# coord/off_path_facts.json ({verdict, unit, visit, why}). A unit whose pull
+# requests reach none of the three (a merge into another base, say) holds the
+# state for now (exit 2, the reason on stderr, nothing stored); the exit's
+# other outcomes come with its later rows.
 #
 # On `landed` the facts are stored, key-sealed to this visit, in context key
 # coord/off_path_facts.json:
 #
 #   {verdict, unit, visit, prs: [...unit-prs.sh's records], instance,
-#    decision: null, reason, prior: {pr_cell, verified_head}}
+#    decision: null, reason, prior: {pr_cell, verified_head, repo, branch}}
 #
 # where `visit` is the log position of this entry into off_path_facts and
-# `prior` the row's cells before any write, and the token
+# `prior` the row's cells before any write (the re-reads take the repository,
+# branch and cell from there, since the write blanks the cell), and the token
 # `landed <unit> keyseal:<seq>:<sha256>` is printed sealed to this visit
 # (captured as OFF_PATH_FACTS). state-holding.sh --off-path and
 # state-confirm.sh read the facts only through that key seal.
 #
-# Exit codes: 0 a token printed; 2 a read failed, or the facts reach no
-# outcome yet (tick again once the cause is fixed); 64 usage.
+# Exit codes: 0 a token printed; 2 the holding or niwa's listing couldn't be
+# read, or the facts reach no outcome yet (tick again once the cause is
+# fixed); 64 usage.
 set -uo pipefail
 
 PROG=off-path-facts
@@ -83,8 +98,28 @@ case $? in
 esac
 PR_CELL=$(printf '%s' "$ROW" | jq -r '.pull_request // ""')
 PRIOR_HEAD=$(printf '%s' "$ROW" | jq -r '.verified_head // ""')
+UREPO=$(printf '%s' "$ROW" | jq -r '.repo // "" | tostring')
+UBRANCH=$(printf '%s' "$ROW" | jq -r '.branch // "" | tostring')
 
-up_unit_prs "$PR_CELL" "$T/prs.json" || die2 "$UP_WHY"
+# refuse <word> <why> [<more>]: a refusal back to wait. The reason is stored
+# as data in coord/off_path_facts.json (no key seal: no write takes it), and
+# the token `<word> <unit> [<more>]` is printed sealed to this visit.
+refuse() {
+    jq -n --arg v "$1" --arg u "$UNIT" --argjson visit "$CUR" --arg w "$2" \
+        '{verdict: $v, unit: $u, visit: $visit, why: $w}' > "$T/refusal.json" || die2 "cannot build the refusal"
+    "$KOTO" context add "$SESSION" coord/off_path_facts.json --from-file "$T/refusal.json" >/dev/null \
+        || die2 "cannot store the refusal"
+    echo "$PROG: $1: $UNIT: $2" >&2
+    bl_seal "$SESSION" off_path_facts "$1 $UNIT${3:+ $3}" 0 || exit 2
+    exit 0
+}
+
+# GitHub's facts: a read that can't be trusted is refused, never a hold that
+# might later read as a close.
+up_read "$UREPO" "$UBRANCH" "$PR_CELL" "$T/prs.json" || refuse unreadable "$UP_WHY"
+OPEN=$(up_open_list "$T/prs.json")
+[ -z "$OPEN" ] || refuse open-pr "$OPEN is still open; a unit with an open or draft pull request isn't closed through the exit" \
+    "$(jq -r '[.[] | select(.state == "OPEN") | "\(.repo)/pull/\(.number)"] | join("+")' "$T/prs.json")"
 
 # The worker's instance, in niwa's listing at the workspace root.
 ROOT=$(dc_workspace_root) || die2 "no workspace root to look for $UNIT's instance from"
@@ -96,12 +131,13 @@ case $? in
 esac
 
 VERDICT=$(up_outcome "$T/prs.json") \
-    || die2 "$UNIT's pull request $(jq -r '.[0] | "\(.repo)#\(.number) is \(.state)"' "$T/prs.json") and did not merge onto its default branch; only a merged one closes through the exit yet"
+    || die2 "none of $UNIT's pull requests ($(jq -r 'map("\(.repo)#\(.number) \(.state)\(if .state == "MERGED" then " into \(.base)" else "" end)") | join(", ") | if . == "" then "none" else . end' "$T/prs.json")) merged onto its default branch; only a merged one closes through the exit yet"
 
 jq -n --arg v "$VERDICT" --arg u "$UNIT" --argjson visit "$CUR" --slurpfile p "$T/prs.json" \
     --arg i "$INSTANCE" --arg r "$REASON" --arg c "$PR_CELL" --arg h "$PRIOR_HEAD" \
+    --arg repo "$UREPO" --arg b "$UBRANCH" \
     '{verdict: $v, unit: $u, visit: $visit, prs: $p[0], instance: $i, decision: null, reason: $r,
-      prior: {pr_cell: $c, verified_head: $h}}' > "$T/facts.json" || die2 "cannot build the facts"
+      prior: {pr_cell: $c, verified_head: $h, repo: $repo, branch: $b}}' > "$T/facts.json" || die2 "cannot build the facts"
 echo "$PROG: $VERDICT: $UNIT ($(up_merged_list "$T/prs.json")); instance $INSTANCE" >&2
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state off_path_facts --file "$T/facts.json" --key coord/off_path_facts.json) \
     || die2 "cannot store the facts"

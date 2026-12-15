@@ -576,14 +576,18 @@ A unit can end some way the workflow doesn't list: a person merges its pull
 request by hand, outside the merge step, and its worker's instance is gone.
 Tick `wait` with `event: off-path`, the holding's Worker as `unit` and why it
 ended that way, in a sentence, as `report`. The edge writes `teardown_topic`
-and nothing else; `off_path_facts` reads the holding's own pull request on
-GitHub and the worker's instance in niwa's listing, and key-seals what it read
-in `coord/off_path_facts.json`.
+and nothing else; `off_path_facts` reads every pull request tied to the
+unit (the holding's own, and every one from its branch in its repository;
+a fork's from a branch of the same name doesn't count) and the worker's
+instance in niwa's listing, and key-seals what it read in
+`coord/off_path_facts.json`.
 
-`landed`, the pull request merged onto its repository's default branch, goes
-to `record`. There, `state-holding.sh --session <s> --topic <unit> --off-path`
-reads GitHub again and writes the outcome: the row's merged pair (Pull
-request blank, Verified head the head GitHub merged) and one `off-path` entry
+`landed`, a pull request merged onto its repository's default branch and
+none open, goes to `record`. There, `state-holding.sh --session <s> --topic
+<unit> --off-path` reads GitHub again, refuses (exit 65, nothing written)
+when any of those pull requests changed since the check, and writes the
+outcome: the row's merged pair (Pull request blank, Verified head the head
+GitHub merged by the later merge) and one `off-path` entry
 (`references/state-keys.md`, The off-path entry). The record check reads
 `off-path-closed` and the run goes to `teardown`, as a `retire` would: tick
 `removed` when the instance and job are already gone, `stopped` after
@@ -592,8 +596,15 @@ stopping a live worker. The teardown pass and `--retire` end the holding, and
 passes eight states: `off_path_facts`, `record`, the five teardown states and
 `record` again.
 
-Any other reading holds `off_path_facts`, with the reason in the action's
-output: only a merged pull request closes through the exit so far.
+Two readings refuse, back to `wait` with `teardown_topic` cleared and
+nothing written, the reason stored in `coord/off_path_facts.json`'s `why`:
+`open-pr`, a pull request tied to the unit still open or a draft, named in
+the reason; and `unreadable`, a read that can't be trusted (a Pull request
+cell that isn't the unit's own, a list that may be cut short, a failed
+read). A merge into another base reaches no outcome and holds
+`off_path_facts`, with the reason in the action's output. `--retire` of a
+row whose teardown was outside the run refuses (exit 65) while a pull
+request of its unit is open.
 
 ## Counting Wakes
 

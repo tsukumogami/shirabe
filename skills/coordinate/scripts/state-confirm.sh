@@ -94,7 +94,8 @@
 #                   blank and the merged head as Verified head, and the
 #                   unit's `off-path` entry, both written after the capture
 #                   (state-holding.sh --off-path). GitHub is read again
-#                   (unit-prs.sh); an outcome it no longer gives is a
+#                   (unit-prs.sh); an outcome it no longer gives, or a pull
+#                   request it rests on that changed, is a
 #                   conflict. Confirmed, the verdict is off-path-closed: on
 #                   to teardown
 #   finding_open    (`queued`) a Deferrals row whose Deferral starts
@@ -133,7 +134,7 @@
 #
 # The record is read through state-read.sh. GitHub reads: with --verified,
 # gh pr view <pr> --repo <the unit's row's repository> --json headRefOid;
-# from off_path_facts, unit-prs.sh's reads of the unit's pull request.
+# from off_path_facts, unit-prs.sh's reads of the unit's pull requests.
 #
 # The session log is read only through coord-log.sh.
 set -uo pipefail
@@ -603,10 +604,11 @@ off_path_facts)
     # both after the capture. GitHub is read again: an outcome it no longer
     # gives is a conflict, never a close.
     UNIT=$UP_UNIT
-    up_unit_prs "$(jq -r '.prior.pr_cell' "$T/opf.json")" "$T/prs.json" || lib_die2 "the pull request could not be read again: $UP_WHY"
+    up_read "$(jq -r '.prior.repo // ""' "$T/opf.json")" "$(jq -r '.prior.branch // ""' "$T/opf.json")" \
+        "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
     NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
     jq '.prs' "$T/opf.json" > "$T/was.json" || lib_die2 "jq failed"
-    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_merged_list "$T/prs.json")" != "$(up_merged_list "$T/was.json")" ]; then
+    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
         VERDICT=conflict; REASON="off_path_facts read $UNIT as $UP_WORD, and GitHub now gives $NOW_WORD (merged: $(up_merged_list "$T/prs.json"))"; finish
     fi
     HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')

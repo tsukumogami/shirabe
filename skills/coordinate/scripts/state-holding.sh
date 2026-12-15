@@ -85,7 +85,11 @@
 # that retirement is also told as an `entry` entry naming the topic. Without
 # the marker only a merged row goes. --retire refuses (65) a row the check
 # doesn't confirm, and an unmerged one whose confirmed teardown isn't a
-# removed one, with the check's reason.
+# removed one, with the check's reason. Before it retires a row through the
+# marker it reads the unit's pull requests through unit-prs.sh (the row's own
+# and every one from its branch in its repository): one still open or a draft
+# is refused (65), naming it, since a unit with open work isn't finished
+# whatever happened to its worker; a read that can't rule one out exits 2.
 #
 # A leg-bound holding retired through that marker (Return path `leg
 # <req>:<leg>`), its worker removed outside the run before or after anything
@@ -133,10 +137,13 @@
 # (docs/designs/DESIGN-cf2-off-path-exit.md). It reads the facts the latest
 # visit to off_path_facts stored, only through their key seal (unit-prs.sh
 # up_sealed_facts), and refuses (65) a capture from an earlier visit, one
-# whose unit isn't T, or a T that isn't teardown_topic. It re-reads the pull
-# request through unit-prs.sh and refuses (65) without writing anything when
-# GitHub no longer gives the captured outcome, or when the row's Pull request
-# and Verified head cells are no longer the ones the check read. Then, for
+# whose unit isn't T, or a T that isn't teardown_topic. It re-reads the unit's
+# pull requests through unit-prs.sh, from the repository, branch and cell the
+# facts name, and refuses (65) without writing anything when GitHub no longer
+# gives the captured outcome or any pull request it rests on changed (a new
+# one, a state, a draft flag, a merge commit, or whether that is on the
+# default branch), or when the row's Pull request and Verified head cells are
+# no longer the ones the check read. Then, for
 # `landed`, it writes the row's merged pair, the pair a merge_confirm landing
 # writes: the Pull request cell blank and the Verified head the head GitHub
 # merged, of the latest merge by merge time (dropping the Side effects merge
@@ -233,9 +240,10 @@ case "$MODE" in
     list) [ -z "$TOPIC" ] || usage ;;
     *) usage ;;
 esac
-if [ "$MODE" = offpath ]; then
+if [ "$MODE" = offpath ] || [ "$MODE" = retire ]; then
     # board-lib.sh sources state-common.sh, and adds the bounded GitHub read
-    # unit-prs.sh re-reads the pull request with.
+    # unit-prs.sh reads the unit's pull requests with (--off-path's re-read,
+    # and --retire's check for an open one).
     . "$HERE/board-lib.sh"
     . "$HERE/unit-prs.sh"
 else
@@ -363,6 +371,15 @@ strand|retire)
                 0)
                     case "$CHECK_OUT" in
                         *"teardown-confirmed: removed outside the run: "*)
+                            # A unit whose pull request is still open isn't
+                            # finished, whatever happened to its worker: the
+                            # row stays, naming it. A read that can't rule
+                            # one out retires nothing either.
+                            up_unit_prs "$(jq -r '.repo // "" | tostring' <<< "$ROW")" "$(jq -r '.branch // "" | tostring' <<< "$ROW")" \
+                                "$(jq -r '.pull_request // "" | tostring' <<< "$ROW")" "$T/prs.json" \
+                                || lib_die2 "$TOPIC's pull requests can't be read, so an open one can't be ruled out: $UP_WHY"
+                            OPEN=$(up_open_list "$T/prs.json")
+                            [ -z "$OPEN" ] || { echo "$PROG: refused: $TOPIC's pull request $OPEN is still open; a holding torn down outside the run is retired only once none of its pull requests is open" >&2; exit 65; }
                             # Nothing else in the record says the teardown
                             # wasn't the run's own, so the retirement says it.
                             # The entry is finished after the write, once the
@@ -408,12 +425,17 @@ offpath)
     [ "$UP_WORD" = landed ] || { echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome this write doesn't take" >&2; exit 65; }
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
-    # GitHub again: the outcome and the merges must be the ones the check read.
-    up_unit_prs "$(jq -r '.prior.pr_cell' "$T/facts.json")" "$T/prs.json" || lib_die2 "the pull request could not be read again: $UP_WHY"
+    # GitHub again, from the repository, branch and cell the check read: the
+    # outcome and every pull request it rests on must be as the check found
+    # them.
+    jq -e '(.prior.repo | type) == "string" and (.prior.branch | type) == "string" and (.prior.pr_cell | type) == "string"' \
+        "$T/facts.json" >/dev/null 2>&1 || { echo "$PROG: refused: the stored off-path facts name no repository, branch and cell" >&2; exit 65; }
+    up_read "$(jq -r '.prior.repo' "$T/facts.json")" "$(jq -r '.prior.branch' "$T/facts.json")" \
+        "$(jq -r '.prior.pr_cell' "$T/facts.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
     NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
     jq '.prs' "$T/facts.json" > "$T/was.json" || lib_die2 "jq failed"
-    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_merged_list "$T/prs.json")" != "$(up_merged_list "$T/was.json")" ]; then
-        echo "$PROG: refused: the pull request changed since off_path_facts read it ($UP_WORD, now $NOW_WORD; merged: $(up_merged_list "$T/prs.json")); nothing was written. Tick the off-path event again from wait." >&2
+    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
+        echo "$PROG: refused: the pull requests changed since off_path_facts read them ($UP_WORD, now $NOW_WORD; merged: $(up_merged_list "$T/prs.json")$(o=$(up_open_list "$T/prs.json"); [ -z "$o" ] || printf '; open: %s' "$o")); nothing was written. Tick the off-path event again from wait." >&2
         exit 65
     fi
     LATEST=$(up_latest_merge "$T/prs.json")
