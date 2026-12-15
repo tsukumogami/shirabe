@@ -106,6 +106,8 @@ case "$WORD" in
     finding-new) exit 220 ;; ask-owed) exit 221 ;; ask-pending) exit 222 ;; account-in) exit 223 ;;
     ask-expired) exit 224 ;; fix-pending) exit 225 ;; closable) exit 226 ;; stopgap-live) exit 227 ;;
     settled) exit 228 ;; fix-in) exit 229 ;; person-owed) exit 230 ;;
+    # checks_facts (with closed 135, unreadable 172)
+    failed) exit 240 ;; passed-early) exit 241 ;; passed-ready) exit 242 ;; stale) exit 243 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;
