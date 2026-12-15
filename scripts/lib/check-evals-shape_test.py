@@ -572,11 +572,11 @@ class RealTreeTest(unittest.TestCase):
 
     def test_a_declared_target_must_take_a_leg(self):
         self.edit_evals("coordinate", lambda e: e + [{
-            "id": 99, "name": "handoff-explore-contract", "grader": "script",
-            "handoff": "explore", "run": "scripts/check-handoff.sh coordinate explore"}])
+            "id": 99, "name": "handoff-plan-contract", "grader": "script",
+            "handoff": "plan", "run": "scripts/check-handoff.sh coordinate plan"}])
         rc, out = self.check_copy("coordinate")
         self.assertEqual(rc, 1, out)
-        self.assertIn("declares `explore` for the templated leg, but skills/explore/SKILL.md "
+        self.assertIn("declares `plan` for the templated leg, but skills/plan/SKILL.md "
                       "doesn't declare --koto-leg", out)
 
     def test_handoff_and_run_agree_on_the_real_cases(self):
