@@ -662,10 +662,13 @@ INVOCATION=$(dc_invocation "$INPUT" "$RETURN_PATH") || { printf '%s: jq failed b
 # entry point whose own opener takes --dispatched-by, its brief shows that
 # open (dispatch-common.sh dc_opener); for any other, dc_opener prints
 # nothing and the brief shows no step, since koto records the dispatcher
-# when the worker's session opens.
+# when the worker's session opens. A /coordinate worker on its `coordinate`
+# leg (shirabe#2681) keeps the open all the same: its args file carries
+# --koto-leg, so the one command binds the leg, links the dispatcher and
+# records the brief, which only coordinate-open.sh records.
 OPENER_KIND=""
 OPENER=""
-if [ "$RETURN_PATH" = message ]; then
+if [ "$RETURN_PATH" = message ] || [ "$(jq -r '.entry_point // "" | strings' "$INPUT")" = coordinate ]; then
     OPENER=$(dc_opener "$INPUT") || { printf '%s: could not build the opener invocation\n' "$PROG" >&2; exit 2; }
     if [ -n "$OPENER" ]; then
         OPENER_KIND=${OPENER%%	*}

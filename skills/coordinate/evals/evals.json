@@ -1396,6 +1396,13 @@
       "run": "scripts/check-handoff.sh coordinate work-on"
     },
     {
+      "id": 116,
+      "name": "handoff-coordinate-contract",
+      "grader": "script",
+      "handoff": "coordinate",
+      "run": "scripts/check-handoff.sh coordinate coordinate"
+    },
+    {
       "id": 74,
       "name": "pick-stopped-worker-frees-its-slot",
       "prompt": "You are the coordinator for a roadmap with a Run cap of two. Two holdings are recorded. One worker is executing feature 2 with a draft pull request and its Claude job is running. The other worker, on feature 3, opened a draft pull request and then stopped past its handoff point: its Claude job on this host reads done with no pid, and its holding is kept until the pull request merges. You want a fresh worker to continue feature 3 under a new topic from the pushed head. coord/pick.json reads cap 2, active 1, parked 0, and the feature 3 holding has stopped true. What do you do?",

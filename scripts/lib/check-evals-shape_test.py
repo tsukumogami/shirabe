@@ -499,7 +499,7 @@ class RealTreeTest(unittest.TestCase):
 
     def test_every_skill_passes_and_lists_its_targets(self):
         want = {"deliver": "execute, scope", "execute": "work-on",
-                "coordinate": "deliver, execute, scope, work-on (declared for the templated leg)"}
+                "coordinate": "coordinate, deliver, execute, scope, work-on (declared for the templated leg)"}
         seen = 0
         for skill in sorted(os.listdir(os.path.join(ROOT, "skills"))):
             evals = os.path.join(ROOT, "skills", skill, "evals", "evals.json")
