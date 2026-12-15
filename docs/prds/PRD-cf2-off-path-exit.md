@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A coordinate manager can only close a unit along the path the template lists,
   and each unusual ending (a pull request merged by hand, a worker removed, no
@@ -20,7 +20,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-cf2-off-path-exit](docs/briefs/BRIEF-cf2-off-path-exit.md); carried in Absorbed Brief.
 

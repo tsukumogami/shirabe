@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   The coordinate template closes a unit only along its listed path, and each
   unusual ending has its own verdict word in the one state that knows it. A
@@ -35,7 +35,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
