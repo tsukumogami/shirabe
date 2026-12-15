@@ -93,8 +93,13 @@
 # koto is ${KOTO_BIN:-koto}.
 #
 # Usage:
-#   standing-provenance.sh [--writer <session>] <session> <id>
+#   standing-provenance.sh [--writer <session>] [--kind] <session> <id>
 #   standing-provenance.sh --record <file> [--writer <session>]
+#
+# --kind adds the decision's own `kind` and `outcome`, as koto recorded them
+# (null when either isn't a string), to the one-decision answer. The off-path
+# exit (unit-prs.sh up_decision) reads it to accept only a settled judgment;
+# without it the answer is as above.
 #
 # --record reads a record's JSON (state-read.sh's, a `standing` array) and
 # prints one object keyed "<session> <id>", the facts of each distinct
@@ -129,15 +134,16 @@ RE_ID='^[0-9]{12}$'
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
 DEADLINE=5
 usage() {
-    echo "usage: $PROG [--writer <session>] <session> <id> | --record <file> [--writer <session>]" >&2
+    echo "usage: $PROG [--writer <session>] [--kind] <session> <id> | --record <file> [--writer <session>]" >&2
     exit 64
 }
 # The arguments: --writer and --record at most once each, and either --record
 # with no other argument or exactly two. bash 3.2 can't expand an empty array
 # under set -u, so the two arguments are kept by count.
-WRITER='' HAS_WRITER=0 RECORD='' HAS_RECORD=0 NPOS=0 A1='' A2=''
+WRITER='' HAS_WRITER=0 RECORD='' HAS_RECORD=0 NPOS=0 A1='' A2='' HAS_KIND=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --kind) [ "$HAS_KIND" = 0 ] || usage; HAS_KIND=1; shift ;;
         --writer) [ "$#" -ge 2 ] && [ "$HAS_WRITER" = 0 ] || usage; HAS_WRITER=1; WRITER=$2; shift 2 ;;
         --record) [ "$#" -ge 2 ] && [ "$HAS_RECORD" = 0 ] || usage; HAS_RECORD=1; RECORD=$2; shift 2 ;;
         *) NPOS=$((NPOS + 1))
@@ -145,7 +151,7 @@ while [ "$#" -gt 0 ]; do
            shift ;;
     esac
 done
-if [ "$HAS_RECORD" = 1 ]; then [ "$NPOS" = 0 ] || usage; else [ "$NPOS" = 2 ] || usage; fi
+if [ "$HAS_RECORD" = 1 ]; then [ "$NPOS" = 0 ] && [ "$HAS_KIND" = 0 ] || usage; else [ "$NPOS" = 2 ] || usage; fi
 if [ "$HAS_WRITER" = 1 ] && ! [[ $WRITER =~ $RE_SESSION ]]; then
     echo "$PROG: --writer takes a koto session name" >&2
     exit 64
@@ -419,7 +425,8 @@ if [ "$HAS_WRITER" = 1 ] && jq -e '.decision.decider | .kind == "session" and (.
 fi
 
 # ---- the answer --------------------------------------------------------------
-jq -c --slurpfile content "$D/content" --slurpfile writer "$D/writer" --arg q "$QUESTION" '
+jq -c --slurpfile content "$D/content" --slurpfile writer "$D/writer" --arg q "$QUESTION" \
+    --argjson kind "$([ "$HAS_KIND" = 1 ] && echo true || echo false)" '
     def clean: if type == "string" then explode | map(select(. >= 32 and (. < 127 or . > 159))) | implode | .[0:200] else null end;
     def str: if type == "string" then . else null end;
     def decider:
@@ -466,5 +473,7 @@ jq -c --slurpfile content "$D/content" --slurpfile writer "$D/writer" --arg q "$
     }
     + (if $writer[0] == null then {} else
         {reason_full: ($d.reason | if type == "string" then explode | map(select(. >= 32 and (. < 127 or . > 159))) | implode else null end),
-         writer: $writer[0]} end)' "$D/show" > "$D/out" || unreadable "the decision's facts can't be put together"
+         writer: $writer[0]} end)
+    + (if $kind then {kind: ($d.kind | str), outcome: ($d.outcome | str)} else {} end)' \
+    "$D/show" > "$D/out" || unreadable "the decision's facts can't be put together"
 cat "$D/out"
