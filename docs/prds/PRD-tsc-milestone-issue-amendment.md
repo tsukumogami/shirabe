@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A roadmap's milestone issues are opened wherever a per-milestone line says
   the work will land, a private roadmap can publish a milestone into a public
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-tsc-milestone-issue-amendment](docs/briefs/BRIEF-tsc-milestone-issue-amendment.md); carried in Absorbed Brief.
 
