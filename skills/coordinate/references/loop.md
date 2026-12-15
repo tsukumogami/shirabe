@@ -787,6 +787,37 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
 
+A coordinator dispatched as a parent's worker carries
+`--koto-leg=<request-id>:coordinate` on its brief's invocation line. The
+opener binds the run to that leg at a fresh open, after a takeover, or on a
+resume, and refuses any other leg name before koto runs, binding nothing. A
+takeover or resume whose bind koto refuses still opens the run, printing
+`leg_refused=<code>` with koto's words on stderr: report it up, since the run
+then answers no leg. Every terminal answers the leg with `outcome`, `scope`,
+`host` and `record`.
+
+A coordinator on its parent's `coordinate` leg hands its leg over too. The
+`--successor` dispatch keeps the successor's topic and harness id in the
+run's context (`coord/successor`, `coord/successor_id`), and the run's close,
+from `wait`'s `end`, `rotation_end` or `roadmap_close_step`, ends at
+`done_succeeded`: its leg result is `outcome: handed_over` with `successor`
+and `successor_id`. The id stays out of every report, message and record
+entry. koto refuses the successor its predecessor's leg, so the parent opens
+a new one: its `wait_leg` passes on the promoted result, and
+`dispatch-worker.sh --session <run> --releg` on that holding opens a new
+`coordinate` leg whose key holds the successor's harness id, prints
+`successor=<topic>`, `brief=` and `leg=`, and the parent messages the
+successor its brief. A dispatch the launch can't confirm from niwa's output
+keeps no id, and the run closes as before.
+
+A parent whose nested coordinator was superseded by a session nobody
+dispatched sees the leg `superseded` (koto's `bound_superseded`, from koto
+0.49.0): `--releg` closes the request with the rationale `superseded` and
+opens a new leg whose key holds no identity. A new dispatch that `continues`
+a stranded holding closes that holding's open leg the same way before its
+own leg opens, so a result the stranded worker promotes later never passes
+the wait.
+
 Message each worker you hold whose brief carries a context-size line that
 size lines in their briefs no longer apply: it compacts in place and hands
 over only for a reason above.

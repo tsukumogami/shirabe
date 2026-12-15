@@ -791,6 +791,14 @@ states:
         type: enum
         values: [ring, checks, bound, message]
         description: What woke you for this tick, so the run's log is its wake record (coord-log.sh wake-record). ring, checks or bound for the watcher's cause; message for a worker's message that arrived as its own turn. Leave it off the follow-up leg ticks after a ring, and off a tick nothing woke you for.
+    gates:
+      # A successor this run dispatched (dispatch-worker.sh --successor kept
+      # its harness id in coord/successor_id): the run's close answers its
+      # leg handed_over, naming the successor, and never closed or stopped.
+      successor_kept:
+        type: context-exists
+        key: coord/successor_id
+        overridable: false
     transitions:
       # A director's hold, lift or address message, on a manager's run: the
       # copy is recorded at director_hold. Its unit is the Worker topic of the
@@ -921,6 +929,7 @@ states:
           event: end
           vars.DISCIPLINE:
             is_set: false
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: stopped
       # A checks finish the watcher (wait-watch.sh) saw: the tick carries the
@@ -931,6 +940,14 @@ states:
           event: checks
         context_assignments:
           report_topic: "${evidence.unit}"
+      - target: done_succeeded
+        when:
+          event: end
+          vars.DISCIPLINE:
+            is_set: false
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
 
   leg_pick:
     # Which worker's request leg to watch: wait-target.sh reads every
@@ -2854,49 +2871,112 @@ states:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
         overridable: false
+      # A successor this run dispatched (dispatch-worker.sh --successor kept
+      # its harness id in coord/successor_id): the run's close answers its
+      # leg handed_over, naming the successor, and never closed or stopped.
+      successor_kept:
+        type: context-exists
+        key: coord/successor_id
+        overridable: false
     transitions:
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: 0
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: -1
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: 1
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: 126
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: 127
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: 137
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
           gates.cut_capture_close.exit_code: 143
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 0
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: -1
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 1
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 126
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 127
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 137
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+      - target: done_succeeded
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 143
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
       - target: release_roadmap_handed_over
         when:
           step: handed_over
@@ -2964,13 +3044,28 @@ states:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
         overridable: false
+      # A successor this run dispatched (dispatch-worker.sh --successor kept
+      # its harness id in coord/successor_id): the run's close answers its
+      # leg handed_over, naming the successor, and never closed or stopped.
+      successor_kept:
+        type: context-exists
+        key: coord/successor_id
+        overridable: false
     transitions:
       - target: done
         when:
           reasoning: written
           gates.reasoning_written.exit_code: 0
+          gates.successor_kept.exists: false
         context_assignments:
           outcome: closed
+      - target: done_succeeded
+        when:
+          reasoning: written
+          gates.reasoning_written.exit_code: 0
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
 
   # The roadmap's own issue (its frontmatter `issue:`, which start stored as
   # coord/roadmap_issue) is taken before anything else runs: free goes to the
@@ -3178,6 +3273,19 @@ states:
       scope: "{{SCOPE}}"
       host: "{{HOST_REPO}}"
       record: "${context.record_url}"
+
+  # A run that handed over to a successor it dispatched: outcome
+  # handed_over, with the successor's topic and harness id, which koto keeps
+  # in the leg's result for the parent to open the successor's leg with.
+  done_succeeded:
+    terminal: true
+    result:
+      outcome: "${context.outcome}"
+      scope: "{{SCOPE}}"
+      host: "{{HOST_REPO}}"
+      record: "${context.record_url}"
+      successor: "${context.coord/successor}"
+      successor_id: "${context.coord/successor_id}"
 
   done_stopped:
     terminal: true
@@ -6344,7 +6452,9 @@ To hand the run to a successor from here, before the submit, add
 which `<roadmap or discipline name>-successor-<n>` suits, and no role, scope
 or repository) and run `dispatch-worker.sh --session {{SESSION_NAME}}
 --successor` (see Roles). Owner answers you haven't marked seen go in it as
-`unseen_answers`, as `rotation_end` says; they don't hold the handover.
+`unseen_answers`, as `rotation_end` says; they don't hold the handover. Once that dispatch keeps the successor's harness id, the run ends at
+`done_succeeded` instead, answering a caller's `coordinate` leg
+`handed_over` (`references/loop.md`, "Handing over").
 
 ## rotation_end
 
@@ -6355,7 +6465,9 @@ context (a brief input with its `topic`, which `<roadmap or discipline
 name>-successor-<n>` suits, and no role, scope or repository) and run
 `dispatch-worker.sh --session {{SESSION_NAME}} --successor` (see Roles)
 first: submit `reasoning: written` only after the successor dispatch, since a
-run at `done` takes no record write.
+run at `done` takes no record write. Once that dispatch keeps the successor's harness id, the run ends at
+`done_succeeded` instead, answering a caller's `coordinate` leg
+`handed_over` (`references/loop.md`, "Handing over").
 
 ```bash
 "{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session "{{SESSION_NAME}}" --reasoning-file <reasoning.md>
@@ -6423,6 +6535,13 @@ The scope is done. Print the report with `coordinate-report.sh`.
 The last finishing step is handed over: to the coordinator that dispatched you
 when your session is bound, and to a person only when you are a root
 coordinator. Print the report with `coordinate-report.sh`.
+
+## done_succeeded
+
+The run handed over to the successor it dispatched. Its leg, when it has one,
+is answered `handed_over` with the successor's topic; the parent opens the
+successor's own leg from it. Print the report with `coordinate-report.sh`,
+naming the successor by its topic only.
 
 ## done_stopped
 

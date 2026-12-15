@@ -14,7 +14,7 @@ description: >-
   use it for a single feature (`/deliver`), a single issue (`/work-on`), only
   the documents for one feature (`/scope`), or a PLAN that already exists
   (`/execute`).
-argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [-- decisions...]'
+argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [--koto-leg=<request-id>:coordinate] [-- decisions...]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
