@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A roadmap's milestone issues end up spread across repositories, picked one
   milestone at a time, so the roadmap issue on GitHub doesn't show all of
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
