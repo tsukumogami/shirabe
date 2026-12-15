@@ -833,7 +833,10 @@ if ! "$CLAUDE_CLI" rm "$JOB" >"$T/rm" 2>&1; then
     # removed only when it is gone everywhere it is read: niwa no longer
     # lists the instance, the job has no directory and the agents listing
     # has no row. rm's wording is never read; its message only starts the
-    # reason when a check fails.
+    # reason when a check fails. That message is the harness's text, not
+    # ours: control characters are removed and it is cut to 300 characters
+    # so it can't break the one-line RESULT or crowd out the check that
+    # failed, the same handling niwa's refusal gets.
     rmerr="claude rm failed: $(tail -n 1 "$T/rm" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"
     NL=$(niwa_list) || incomplete "$rmerr; niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'type == "array" and (any(.[]; .name == $n or .path == $p) | not)' >/dev/null \
