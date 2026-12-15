@@ -366,7 +366,7 @@ KEY=${ARCH##*/}
 WD=$(mktemp -d "${TMPDIR:-/tmp}/unit-cost.XXXXXX") || exit 1
 # UC_LOCK is the post lock once this capture holds it; leaving releases it.
 UC_LOCK=""
-trap 'rm -rf "$WD"; [ -z "$UC_LOCK" ] || ac_unlock "$UC_LOCK"' EXIT
+trap 'cd /; rm -rf "$WD"; [ -z "$UC_LOCK" ] || ac_unlock "$UC_LOCK"' EXIT
 WD=$(cd "$WD" && pwd -P) || exit 1
 cp "$PRS_FILE" "$WD/prs" 2>/dev/null || { say "the pull request file can't be read"; exit 64; }
 [ -z "$UNIT_JSON" ] || cp "$UNIT_JSON" "$WD/unit.json" 2>/dev/null || { say "the unit file can't be read"; exit 64; }
