@@ -30,6 +30,7 @@ class	engine	skills/coordinate/scripts/merged-facts.sh
 class	engine	skills/coordinate/scripts/need-check.sh
 class	engine	skills/coordinate/scripts/need-lib.sh
 class	engine	skills/coordinate/scripts/need-raise.sh
+class	engine	skills/coordinate/scripts/off-path-facts.sh
 class	engine	skills/coordinate/scripts/origin-hold.sh
 class	engine	skills/coordinate/scripts/pick-facts.sh
 class	engine	skills/coordinate/scripts/posture-read.sh
@@ -53,6 +54,7 @@ class	engine	skills/coordinate/scripts/teardown-inventory.sh
 class	engine	skills/coordinate/scripts/teardown-pass.sh
 class	engine	skills/coordinate/scripts/teardown-questions.sh
 class	engine	skills/coordinate/scripts/teardown-verdict.sh
+class	engine	skills/coordinate/scripts/unit-prs.sh
 class	engine	skills/coordinate/scripts/wait-target.sh
 class	engine	skills/deliver/scripts/deliver-absent.sh
 class	engine	skills/deliver/scripts/deliver-execute-leg.sh

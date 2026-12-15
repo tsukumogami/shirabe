@@ -59,7 +59,7 @@ case "$WORD" in
     # dispatch_check
     ok) exit 40 ;; deferral-open) exit 41 ;; record-changed) exit 42 ;; at-cap) exit 43 ;; duplicate-topic) exit 44 ;;
     decision-owed) exit 45 ;;
-    # dispatch_check and merged_facts: the evidence's unit is no topic they can act on
+    # dispatch_check, merged_facts and off_path_facts: the evidence's unit is no topic they can act on
     unknown-topic) exit 46 ;; unresolved-topic) exit 47 ;;
     # dispatch_check and land: a pause in the record holds the dispatch or the merge
     paused) exit 48 ;;
@@ -67,6 +67,8 @@ case "$WORD" in
     verdict-owed) exit 49 ;;
     # record, verified_confirm ("waiting" holds the state: exit 4 below)
     confirmed) exit 50 ;; conflict) exit 52 ;; moved) exit 53 ;; directed) exit 54 ;;
+    # record (an off-path outcome written and confirmed, on to teardown)
+    off-path-closed) exit 55 ;;
     # report_facts
     holding) exit 60 ;; unknown) exit 61 ;; refused) exit 62 ;; link) exit 63 ;; progress) exit 64 ;;
     # verify_board
@@ -90,7 +92,7 @@ case "$WORD" in
     carry) exit 150 ;; unrecorded-open) exit 151 ;; unrecorded-answer) exit 152 ;; unrecorded-evidence) exit 153 ;;
     unrecorded-raise) exit 154 ;; withdraw) exit 155 ;; reply) exit 156 ;; redirect) exit 157 ;;
     escalate) exit 158 ;; take) exit 159 ;; verdict) exit 160 ;; clear) exit 161 ;; clear-report) exit 162 ;;
-    # report_questions (with none 11)
+    # report_questions (with none 11), off_path_facts (unreadable)
     questions) exit 170 ;; overflow) exit 171 ;; unreadable) exit 172 ;;
     # escalate, decision_withdraw, decision_reply, decision_redirect (with refused 62)
     message) exit 180 ;;
@@ -106,6 +108,9 @@ case "$WORD" in
     finding-new) exit 220 ;; ask-owed) exit 221 ;; ask-pending) exit 222 ;; account-in) exit 223 ;;
     ask-expired) exit 224 ;; fix-pending) exit 225 ;; closable) exit 226 ;; stopgap-live) exit 227 ;;
     settled) exit 228 ;; fix-in) exit 229 ;; person-owed) exit 230 ;;
+    # off_path_facts (with unreadable 172)
+    landed) exit 240 ;; open-pr) exit 241 ;; ended) exit 242 ;; handled) exit 243 ;; bad-decision) exit 244 ;;
+    unmerged-work) exit 245 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;

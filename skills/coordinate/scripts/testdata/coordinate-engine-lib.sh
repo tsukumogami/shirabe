@@ -56,7 +56,8 @@ mkdir -p "$GH_BOARD_DIR"
 # GraphQL query but the author/editor one) and the REST reads only the board
 # makes (runs, jobs, rules, branch, the ref, files, checks), and the merge
 # confirmation's reads (the pull request's record, the repository, and the
-# comparison of the default branch with the merge commit) when the case
+# comparison of the default branch with the merge commit, and the off-path
+# exit's list of the pull requests from a branch) when the case
 # directory holds them. The DB stand-in is sourced rather than started, and
 # the case directory is read with a glob rather than ls, so a call costs one
 # shell.
@@ -83,6 +84,7 @@ case "${1-} ${2-}" in
             repos/*/*) key=repo ;;
         esac ;;
     "pr view") key="prview-${3-}" ;;
+    "pr list") key=prlist ;;
 esac
 if [ -n "$key" ] && has "$GH_BOARD_DIR/$key."; then exec "$COORD_TESTDATA/gh-board" "$@"; fi
 # The stand-in runs in this shell, so it starts with none of this wrapper's
