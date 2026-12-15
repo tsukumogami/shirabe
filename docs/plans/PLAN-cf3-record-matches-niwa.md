@@ -1,0 +1,129 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-cf3-record-matches-niwa.md
+milestone: "The coordinator's record matches niwa and GitHub"
+step_count: 8
+---
+
+# PLAN: The coordinator's record matches niwa and GitHub
+
+## Status
+
+Active
+
+## Scope Summary
+
+The coordinate skill's scripts keep each worker's niwa identity beside its
+holding and pair holdings with workers through one sourced library,
+`worker-join.sh`. It reads niwa once per workspace root per script run under a
+shared budget and answers live, gone or unknown, so a worker removed with niwa
+frees its cap slot and two topics with a long shared prefix are told apart. At
+`pick_facts` the same library refreshes each holding's branch and pull request
+from GitHub, writes the record only on drift, and marks a unit whose pull
+request ended outside the run for the existing off-path exit rather than closing
+it itself.
+
+The plan also gives the record a route when a holding's leg resolved for a
+reason other than the worker's result (a refused `koto init`, a retired
+`/execute` batch), and fixes a redispatch from `failure` that checked the brief
+against the previous pick's topic (shirabe#2756). Some related work stays
+outside it. A unit scoped alone whose scoping pull request merges last
+(shirabe#2755) needs a new template route and belongs to its own change to the
+coordinate template. The `/execute` fix that stops a retired batch resolving its
+leg is shirabe#2759 itself; step 7 covers legs already spent that way. koto's
+refusal written onto a leg already bound to a live session, and its import
+refusal for a scope session with critic children, belong in koto.
+
+No coordinate template, `coordinate.compat.json` or structure-test list changes.
+The parallel wait-state change, which lands first, also edits `state-common.sh`;
+this plan's edits there stay in `lib_parked` and `lib_worker_finished`.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 dispatches one unit through the niwa stand-in, keeps
+the identity niwa returns on its holding, and has `pick_facts` and the dispatch
+check read the listing through the new library: when the worker leaves the
+listing its slot frees, and when the listing can't be read the slot stays taken.
+Step 2 widens the pairing (topic fallback, text capture, message path, rebind).
+Later steps move finished-job pairing and the remaining readers onto the
+library, add the GitHub refresh and its off-path routing, render the result,
+re-leg a spent leg whose worker is live, and fix the redispatch topic.
+
+## Steps
+
+### Step 1: a worker removed with niwa frees its cap slot at the next pick_facts
+
+**Goal**: The leg-path dispatch takes the worker's identity from `niwa dispatch --detach --json` and keeps it on the holding. `pick_facts` and `deferral-check` read `niwa list --json` once each, through the new sourced library `worker-join.sh`, and count the holding active only while its worker reads live or unknown. The skeleton crosses dispatch, record, listing read and cap count, and it runs on one unit dispatched against the testdata niwa stand-in.
+
+**Acceptance Criteria**:
+
+- [ ] When one unit is dispatched on the leg path through `dispatch-worker.sh` with the niwa stand-in printing a `niwa.dispatch/v1` document for `--json`, `state-holding.sh --read` prints that holding's `identity` with the worker's `dispatch_id`, `instance_name`, `session_name`, `session_id` and `workspace_root`. The leg key's `harness_id` and `dispatch_id` keep being updated the way they are today.
+- [ ] If the stand-in's JSON document has an identity field that fails its shape check (a non-UUID `dispatch_id`, a session name that isn't `<slug>-<8hex>`, a relative `workspace_root` or one with a newline), `--read` prints the identity without that field and keeps the others. `state-holding.sh --identity` given `{}` prints an empty identity and leaves every other cell of the row unchanged.
+- [ ] With the dispatched worker's row in a good listing, `pick-facts.sh` writes `coord/pick.json` with that holding at `liveness: "live"`, and `active` includes it.
+- [ ] When the listing exits zero and prints a JSON array with no row pairing with the holding, `coord/pick.json` shows the holding at `liveness: "gone"`, and `active` is one lower than in the live run. There is no retire, no record write and no message to the worker.
+- [ ] When the listing exits non-zero, sleeps past `COORD_READ_DEADLINE`, or prints something other than a JSON array, the holding reads `liveness: "unknown"` with `reason` set to `listing-failed`, `listing-timeout` or `listing-invalid`, and `active` matches the live run. With `COORD_READ_BUDGET` used up before the read, it reads `listing-timeout`, and the stand-in's call log shows no `list` call.
+- [ ] The `pick-facts_test.sh` case "a topic with no job seen on this host still counts as active" splits in two. With a good listing that lacks the worker, the holding reads gone and leaves `active`. With a failed listing, it stays active as unknown. Each `pick-facts.sh` run shows exactly one `list --json` call per workspace root in the stand-in's log.
+- [ ] For each of the live, gone and failed listings, `deferral-check.sh` writes `coord/dispatch_check.json` with the same `active` count that `pick-facts.sh` put in `coord/pick.json`.
+- [ ] The skeleton case in `pick-facts_test.sh`, "skeleton: a worker removed with niwa frees its slot", runs on one input. It dispatches one unit through `dispatch-worker.sh` on the leg path with `--json` against the niwa stand-in. It then runs `pick-facts.sh` and `deferral-check.sh` against three listings. With the worker listed, the holding reads live and is counted in `active`. With the worker missing, it reads gone and `active` is one lower. With a failing listing, it reads unknown with reason `listing-failed` and `active` is unchanged. For each listing, `coord/dispatch_check.json` has the same `active` as `coord/pick.json`.
+
+**Check**: Run `bash skills/coordinate/scripts/pick-facts_test.sh` from the repo root. It uses only the `testdata` stand-ins, with `NIWA` pointed at the niwa stand-in, and needs no network. It must exit with status 0, and its output must include the pass line for "skeleton: a worker removed with niwa frees its slot", which the report quotes.
+
+**Dependencies**: None
+
+**Files**: `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/reconcile-deps.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/state-write.sh`, `skills/coordinate/scripts/state-write-core.sh`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/deferral-check.sh`, `skills/coordinate/scripts/deferral-check_test.sh`, `skills/coordinate/scripts/testdata/`
+
+### Step 2: two topics sharing 40 characters each pair with their own worker, on every return path
+
+**Goal**: A holding with no kept identity pairs only with a listing row whose session name, or instance name after the `+`, is its full reduced topic plus `-` and eight lowercase hex digits, and reads unknown with reason *ambiguous* when more than one row matches. Every way a holding gets a worker keeps or replaces its identity: the leg path, the message return path, a rebind, and an older niwa without `--json`, where one listing read on the exact `session name:` value fills in the rest. A fallback holding with exactly one safe match has that row's identity stored at pick time. Two or more rows pairing with one identity read *ambiguous*. The "already live" check before a launch and the settle after it ask worker-join's liveness instead of taking `dc_find_session`'s first match.
+
+**Acceptance Criteria**:
+
+- [ ] With the niwa stand-in listing live workers for two holdings whose topics share their first 40 characters and differ after, and neither holding has a kept identity, `coord/pick.json` shows each holding live with its own session name, and both holdings count as active.
+- [ ] A holding with no kept identity and two listing rows matching its full topic shows liveness `unknown` with reason `ambiguous` in `coord/pick.json`, still counts as active, and has no identity stored afterwards.
+- [ ] A holding with no kept identity and exactly one matching row that carries a top-level `dispatch_id` and `session_name` and no parent field naming another session reads live, and `state-holding.sh --read` then prints that row's `dispatch_id` and `session_name` under `identity`. The same row with a parent field naming a different session, or without a top-level `dispatch_id`, also reads live, but no identity is printed afterwards.
+- [ ] A holding with a kept identity and two listing rows pairing with it (by `dispatch_id`, `authority.dispatch_id` or `name`) shows liveness `unknown` with reason `ambiguous`.
+- [ ] Against a niwa stand-in whose `dispatch --help` doesn't list `--json`, a leg-path dispatch keeps the harness id from `Dispatched session` and the session name from the `session name:` line. The `dispatch_id` and `instance_name` come from the listing row with exactly that session name, not from a row matching only the topic prefix. A value the stand-in doesn't provide is missing from `identity`, with no empty string stored in its place.
+- [ ] A confirmed dispatch on the message return path, with `--json` and with the text fallback, leaves the holding with the same five identity values as a leg-path dispatch. A rebind of that holding replaces the kept `dispatch_id`, `session_name` and `session_id` with the new worker's, and none of the old values remain.
+- [ ] When another holding's worker shares its first 40 characters with the topic being dispatched, `dispatch-worker.sh` launches the new worker and doesn't report it as already live. When the listing has two rows pairing with the topic, it refuses to launch and reports the topic as ambiguous. After the launch, the settle records the new worker's row, not the earlier sibling's.
+- [ ] `pick-facts.sh` and `deferral-check.sh` run against one stand-in listing give the same active count for the shared-prefix and ambiguous cases.
+
+**Check**: Run `bash skills/coordinate/scripts/dispatch-worker_test.sh`, `bash skills/coordinate/scripts/pick-facts_test.sh` and `bash skills/coordinate/scripts/worker-join_test.sh` from the repository root, using only the `testdata` stand-ins for niwa, gh and claude: no network and nothing downloaded and run. In the output, the shared-40-character case should show each holding's own session name in `coord/pick.json`, the duplicate-match case should show `unknown` with reason `ambiguous`, and the rebind case should show the kept `dispatch_id` replaced by the new worker's. All three scripts exit 0.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/deferral-check.sh`, `skills/coordinate/scripts/deferral-check_test.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/testdata/`
+
+### Step 3: a holding whose paired Claude job finished reads stopped and leaves the cap count
+
+Finished-job pairing goes by the kept session name or session id (the full-topic match without an identity), and a gone worker counts as finished at handover.
+
+### Step 4: reconcile, handover, teardown, retire, rebrief and the off-path check give the same liveness as the cap count
+
+Every other reader asks worker-join.sh, off-path-facts.sh included (live is present, gone is gone, unknown is its can't-read refusal), teardown proceeds only on gone with the instance directory absent and no unfinished job, and one listing with one holding gives one answer everywhere.
+
+### Step 5: pick_facts shows each holding's live branch and pull request, records drift, and routes ended units to the off-path exit
+
+One open pull request list per repository, judged by unit-prs.sh's record shape, gives each holding same, link, replace, merged-outside, closed, conflict or stale; drift is written through state-holding.sh with an entry, merged-outside and a closed one with a gone worker are marked route off-path and never closed here, and a failed read marks stale instead of exiting.
+
+### Step 6: the progress table shows session, liveness and live pull request, and a report names its unit by sender
+
+The table renders session name, liveness, reason, pull request state and orphans, and loop.md has the manager resolve a message report's unit with state-holding.sh --by-session.
+
+### Step 7: a leg spent early while its worker reads live can be re-legged even with a linked pull request
+
+leg_spent_early and dispatch-worker.sh --releg accept a leg resolved without the worker's promoted result (a refused koto init, a retired execute batch as in shirabe#2759) whenever wj_liveness reads the worker live, linked pull request or not, and keep refusing a promoted result, a hand-made success and a leg still open or bound.
+
+### Step 8: a redispatch from failure dispatches the failing unit, not the last unit pick chose
+
+dispatch-worker.sh takes its topic from the sealed coord/dispatch_check.json, checking dispatch_topic only on visits from pick, so a failure redispatch no longer refuses its brief as naming another topic (shirabe#2756).
+
+## Implementation Sequence
+
+The steps run in order in one pull request. Step 3 and step 7 need only step 1
+and step 2 respectively, and step 8 needs nothing, so each could run beside the
+step before it; step 8 sits last so the identity work in `dispatch-worker.sh`
+lands first.
