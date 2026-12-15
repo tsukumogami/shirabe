@@ -47,6 +47,16 @@ The listing is koto's combined read of this session's tree (`at` names the
 position), across every machine koto reaches: a question raised on another
 machine is listed like one raised here.
 
+When `unread` names `tree` and `questions` is null, koto's combined read
+itself didn't come back, so nothing in the tree was read and `tree_unread`
+is null too. Say first that the listing is partial, and give the person
+`tree_error`'s message as printed: it says how long the read ran against its
+cap, that their answers can't be taken until the read succeeds, and how to
+widen the cap. Print no question headings, since what waits is unknown, not
+none. Print `provisional`, `answered` and `unseen` as below, then end the
+pass: `render --person owner` reads the same tree and would stop the same
+way.
+
 When `listing` is `partial`, say so first, in plain words, before any part:
 the listing is incomplete, and it names each part in `unread` with the
 message from its `<part>_error`. When `unread` names `tree`, `tree_unread`

@@ -746,22 +746,27 @@ fn pending_gives_a_person_addressee_no_standing() {
 }
 
 #[test]
-fn a_koto_call_that_hangs_is_stopped_and_exits_6() {
+fn a_combined_read_that_hangs_is_stopped_at_the_default_cap() {
     let s = fleet_with(&[]);
     s.write("sleep", "decisions open\n");
     let t = std::time::Instant::now();
     let out = s
         .cmd(&["pending", "--in", "manager"])
         .assert()
-        .code(6)
+        .success()
         .get_output()
         .clone();
-    // The combined read is held past koto's own 20-second bound, to 25.
-    assert!(t.elapsed() < std::time::Duration::from_secs(40));
+    // The combined read is held past koto's own 20-second bound, to 25 by
+    // default, and the listing goes on with the tree unread.
+    let took = t.elapsed();
+    assert!(took >= std::time::Duration::from_secs(25), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(40), "{took:?}");
     let j = json(&out.stdout);
-    assert_eq!(j["error"]["code"], json!("koto_timeout"));
-    let msg = j["error"]["message"].as_str().unwrap();
+    assert_eq!(j["listing"], json!("partial"), "{j}");
+    assert_eq!(j["tree_error"]["code"], json!("koto_timeout"), "{j}");
+    let msg = j["tree_error"]["message"].as_str().unwrap();
     assert!(msg.contains("koto decisions open"), "{msg}");
+    assert!(msg.contains("25-second cap"), "{msg}");
     assert!(s.writes().is_empty());
 }
 
