@@ -37,10 +37,10 @@ something tells it. When a worker is removed with niwa, nothing does: the path
 that used to report a reaped instance back to the record is gone, and the
 manager counts a worker as active until it sees that worker's Claude job
 finish. A worker removed outright has no job to see, so it holds its cap slot
-forever. In measured runs one manager sat at its cap for about seven and a half
-hours with no live worker behind the slot it was waiting on (shirabe#2664), and
-another reported a holding out of step with its worker about 23 times over a few
-days.
+forever. One manager sat at its cap for about seven and a half hours with no
+live worker behind the slot it was waiting on (shirabe#2664). Others keep
+reporting units whose recorded worker no longer matches the worker actually
+on them.
 
 The record also matches a worker to its unit by a shortened form of the topic,
 lowercased and cut to the first 40 characters, copied from the way niwa shortens
