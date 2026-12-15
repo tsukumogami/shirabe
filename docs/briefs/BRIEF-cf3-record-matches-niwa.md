@@ -65,8 +65,63 @@ without a cross-check.
 
 ## User Journeys
 
-<Phase 3 will name the concrete journeys that exercise the feature.>
+### A removed worker frees its slot
+
+A manager is at its cap of active workers, with more units waiting. The person
+running the workspace removes one of those workers with niwa, because it was
+stuck or no longer needed, and says nothing to the manager. On its next prompt
+the manager sees that niwa no longer lists the worker, stops counting it as
+active, and dispatches the next waiting unit. The slot is free within one step,
+not hours later and not after someone notices the stall.
+
+### Two workers with nearly the same name
+
+A roadmap has two units whose topics begin with the same long phrase and differ
+only in their last words, and the manager dispatches both. Each worker finishes
+and reports. Each report lands on the unit its own worker holds, the other unit
+is left alone, and the progress table shows two separate rows with their own
+workers.
+
+### Reading the progress table mid-run
+
+Partway through a run, a person opens the manager's progress table and checks it
+against `niwa list` and against the pull requests on GitHub. Every worker the
+table names is one niwa lists as this manager's, no worker niwa lists as the
+manager's is missing, and each row's branch and pull request are the ones GitHub
+shows for that unit, including a pull request a worker opened or replaced since
+the manager last heard from it.
+
+### A manager picks up a run it didn't start
+
+A manager restarts after a crash, or a successor takes over the run. Before it
+dispatches anything, its view of the run's workers, branches and pull requests
+comes from niwa and GitHub as they stand, so workers that disappeared while no
+manager was watching don't hold slots and nobody has to correct the record by
+hand first.
 
 ## Scope Boundary
 
-<Phase 3 will record what this feature holds in and pushes out.>
+**In scope:**
+
+- How the manager decides which workers count against its cap, including a
+  worker whose instance niwa no longer lists.
+- How the manager matches a unit to the worker holding it, and a worker's report
+  to its unit, so that topics sharing a long prefix stay apart.
+- Where each unit's branch and pull request come from when the manager acts on
+  them or shows them in its progress table.
+- The same view for a manager that restarts or takes over a run.
+
+**Out of scope:**
+
+- Why a finished worker's koto session can still read as running. That is a
+  separate fault in how a worker's end is recorded, and other work owns it.
+- The teardown pass that removes a finished worker's instance. This feature
+  makes the manager notice a removal, not perform one.
+- A general way out for units that ended somewhere other than the expected
+  path, such as a worker that stopped without reporting. That is a separate
+  design.
+- How a manager's wait ends when the event it waits for arrives. The manager
+  still checks on its own prompts here; waking it early is other work.
+- Changes to niwa. Its listing already reports each dispatched instance's
+  identity and the session that dispatched it, so the work is on the
+  coordinator's side.
