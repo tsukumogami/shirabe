@@ -211,9 +211,9 @@
 # <step>: <why>`. File contents are never printed, only paths and hashes.
 #
 # Exit codes (run): 0 done; 1 refused, nothing removed; 2 incomplete, after
-# the destroy began (an incomplete destroy, niwa's refusal among them, leaves
-# the instance and the job in place); 64 usage. (confirm): 0 a verdict printed; 2 a read or
-# the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
+# the destroy began; 64 usage. An incomplete destroy, niwa's refusal among
+# them, leaves the instance and the job in place. (confirm): 0 a verdict
+# printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
 #
 # Environment: NIWA, CLAUDE_CLI, GH and KOTO name the tools (tests);
