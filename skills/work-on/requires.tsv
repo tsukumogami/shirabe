@@ -127,7 +127,7 @@
 #not-a-call-site	skills/work-on/scripts/check-pr-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #not-a-call-site	skills/work-on/scripts/check-branch-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #
-# The koto floor. /work-on needs koto 0.48.0, shirabe's koto minimum
+# The koto floor. /work-on needs koto 0.49.0, shirabe's koto minimum
 # (scripts/assert-koto-floor.sh). 0.37.0 is the release whose `overrides
 # record` takes a decider (`--by`, `--surface`, `--link`, declared below).
 # 0.15.0 is the release whose value routing and

@@ -406,6 +406,8 @@ fn rendered_text_from_another_session_is_escaped_capped_and_the_tool_input_kept(
 
 #[test]
 fn a_koto_without_the_combined_read_is_refused_naming_the_release() {
+    // shirabe's koto minimum is past the combined read's release, so the
+    // refusal names the minimum.
     let s = Standin::new();
     s.write("version", "0.47.0");
     for args in [
@@ -418,7 +420,7 @@ fn a_koto_without_the_combined_read_is_refused_naming_the_release() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(all.contains("0.48.0"), "{args:?}: {all}");
+        assert!(all.contains("0.49.0"), "{args:?}: {all}");
     }
     assert!(
         !s.log().iter().any(|l| l.starts_with("decisions open")),
