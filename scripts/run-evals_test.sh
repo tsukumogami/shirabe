@@ -531,6 +531,81 @@ else
   fail "runner started claude: $(cat "$RECORD")"
 fi
 
+# -- a cloud store in the caller's shell --------------------------------------
+
+# A shell that exports koto's cloud settings and starts the runner must not
+# send a case's koto sessions to that bucket. The runner hands a case only
+# PATH, LANG, TMPDIR, a fresh HOME and KOTO_HOME (scripts/lib/script-cases.py),
+# so the settings never reach the case's koto. Shown here with a listener on a
+# local port as the endpoint: a case runs the real koto (init and a tick) with
+# the cloud backend, the bucket, the endpoint and both credential pairs
+# exported in the runner's shell, and no request reaches the listener.
+REAL_KOTO=$(command -v koto 2>/dev/null || true)
+if [ -z "$REAL_KOTO" ]; then
+  pass "cloud settings in the runner's shell: not checked, koto isn't on PATH"
+else
+  mkdir -p "$TREE/skills/cloud/evals"
+  case_script scripts/cases/koto-run.sh 'd=$(mktemp -d) || exit 1
+printf -- "---\nname: probe\nversion: \"1.0\"\ndescription: Two states.\ninitial_state: work\nstates:\n  work:\n    transitions:\n      - target: done\n  done:\n    terminal: true\n---\n\n## work\n\nWork.\n\n## done\n\nDone.\n" > "$d/probe.md"
+cd "$d" && git init -q . || exit 1
+koto init cloud-probe --template "$d/probe.md" || exit 1
+koto next cloud-probe --no-cleanup || exit 1
+echo "koto ran"'
+  cat > "$TREE/skills/cloud/evals/evals.json" <<'EOF'
+{"skill_name": "cloud", "evals": [
+  {"id": 1, "name": "koto-under-cloud-shell", "grader": "script", "handoff": "cloud", "run": "scripts/cases/koto-run.sh"}
+]}
+EOF
+  git_in "$TREE" add -A
+  git_in "$TREE" commit -q -m "cloud fixture"
+  LISTEN_LOG="$T/listener.log"
+  : > "$LISTEN_LOG"
+  python3 -I -c '
+import socket, sys, threading
+log = sys.argv[1]
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(16)
+print(s.getsockname()[1], flush=True)
+while True:
+    c, _ = s.accept()
+    with open(log, "a") as f:
+        f.write("request\n")
+    try:
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+    finally:
+        c.close()
+' "$LISTEN_LOG" > "$T/listener.port" 2>/dev/null &
+  LISTENER=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -s "$T/listener.port" ] && break
+    sleep 0.1
+  done
+  PORT=$(head -n 1 "$T/listener.port" 2>/dev/null)
+  if [ -z "$PORT" ]; then
+    fail "cloud settings in the runner's shell: the local listener didn't start"
+  else
+    ( export KOTO_SESSION_BACKEND=cloud KOTO_SESSION_CLOUD_BUCKET=fixture-bucket \
+        KOTO_SESSION_CLOUD_ENDPOINT="http://127.0.0.1:$PORT" KOTO_SESSION_CLOUD_REGION=us-east-1 \
+        KOTO_SESSION_CLOUD_ACCESS_KEY=fixture-key KOTO_SESSION_CLOUD_SECRET_KEY=fixture-secret \
+        AWS_ACCESS_KEY_ID=fixture-key AWS_SECRET_ACCESS_KEY=fixture-secret \
+        AWS_ENDPOINT_URL="http://127.0.0.1:$PORT"
+      run_tree cloud
+      printf '%s\n' "$RC" > "$T/cloud.rc"; printf '%s\n' "$OUT" > "$T/cloud.out" )
+    RC=$(cat "$T/cloud.rc"); OUT=$(cat "$T/cloud.out")
+    if [ "$RC" -eq 0 ] && has "PASS 1 koto-under-cloud-shell"; then
+      pass "cloud settings in the runner's shell: the case's koto runs"
+    else
+      fail "cloud settings in the runner's shell: the case's koto runs (rc=$RC): $OUT"
+    fi
+    if [ ! -s "$LISTEN_LOG" ]; then
+      pass "cloud settings in the runner's shell: no request reaches the exported endpoint"
+    else
+      fail "cloud settings in the runner's shell: $(wc -l < "$LISTEN_LOG" | tr -d ' ') request(s) reached the exported endpoint"
+    fi
+  fi
+  kill "$LISTENER" 2>/dev/null; wait "$LISTENER" 2>/dev/null
+fi
+
 # -- the shirabe a case runs --------------------------------------------------
 
 # A tree that is shirabe's source (crates/shirabe/Cargo.toml) hands its cases

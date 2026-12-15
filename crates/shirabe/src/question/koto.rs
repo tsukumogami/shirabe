@@ -563,6 +563,10 @@ fn no_time(args: &[&str]) -> Refused {
     }
 }
 
+/// The code a refusal carries when koto exited non-zero without printing a
+/// `code` of its own (or couldn't be run at all).
+pub const NO_CODE: &str = "koto_failed";
+
 /// The code a koto call that ran past `CALL_TIMEOUT` carries.
 pub const TIMEOUT_CODE: &str = "koto_timeout";
 
@@ -599,16 +603,21 @@ impl Refused {
         self.code == TIMEOUT_CODE
     }
 
-    /// koto's own answer that the thing asked for is not there:
-    /// `decision_not_found` for a question or its content. koto 0.42.0 gives
-    /// a missing session no code, only `session '<name>' does not exist`, so
-    /// that message is read too. Every other failure, a timeout included, is
-    /// koto not answering, and the command stops on it.
+    /// koto's own answer that the thing asked for is not there, read from
+    /// the `code` koto printed: `decision_not_found` for a question or its
+    /// content, `session_not_found` for a session. Any other code, a timeout
+    /// or `session_lookup_failed` included, is koto not answering, and the
+    /// command stops on it, whatever its message says. The message is read
+    /// only when koto printed no code ([`NO_CODE`]): koto 0.51.0 and older
+    /// answer a missing session with `session '<name>' does not exist` alone.
     pub fn not_found(&self) -> bool {
-        self.code == "decision_not_found"
-            || (self.code == "koto_failed"
-                && self.error.starts_with("session '")
-                && self.error.ends_with("' does not exist"))
+        match self.code.as_str() {
+            "decision_not_found" | "session_not_found" => true,
+            NO_CODE => {
+                self.error.starts_with("session '") && self.error.ends_with("' does not exist")
+            }
+            _ => false,
+        }
     }
 }
 
@@ -639,7 +648,7 @@ fn refusal(args: &[&str], out: &Output) -> Refused {
         }
     });
     Refused {
-        code: get("code").unwrap_or_else(|| "koto_failed".into()),
+        code: get("code").unwrap_or_else(|| NO_CODE.into()),
         field: get("field"),
         check: check_of(&error),
         error,
@@ -780,6 +789,50 @@ mod tests {
         for (args, words) in takes {
             assert_eq!(takes_deadline(args), words, "{args:?}");
         }
+    }
+
+    /// koto's refusal as `refusal` reads it from one JSON object on stdout.
+    fn refused_from(obj: &str) -> Refused {
+        let out = Output {
+            ok: false,
+            code: Some(2),
+            stdout: obj.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        refusal(&["session", "origin", "--", "s"], &out)
+    }
+
+    #[test]
+    fn not_found_follows_the_code_not_the_message() {
+        // The code says not found: the message doesn't matter.
+        for obj in [
+            r#"{"error":"session 's' does not exist","code":"decision_not_found"}"#,
+            r#"{"error":"the bucket could not be reached","code":"decision_not_found"}"#,
+            r#"{"error":"anything at all","code":"session_not_found"}"#,
+        ] {
+            assert!(refused_from(obj).not_found(), "{obj}");
+        }
+        // The same messages with another code are koto not answering.
+        for obj in [
+            r#"{"error":"session 's' does not exist","code":"session_lookup_failed","reason":"unreachable"}"#,
+            r#"{"error":"session 's' does not exist","code":"push_owed","owed":[{"object":"state_log"}]}"#,
+            r#"{"error":"decision not found","code":"store_mismatch"}"#,
+        ] {
+            assert!(!refused_from(obj).not_found(), "{obj}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_without_a_code_is_read_by_its_message() {
+        // koto 0.51.0 and older print no code for a missing session.
+        let r =
+            refused_from(r#"{"command":"session origin","error":"session 's' does not exist"}"#);
+        assert_eq!(r.code, NO_CODE);
+        assert!(r.not_found());
+        let r = refused_from(
+            r#"{"command":"session origin","error":"the bucket could not be reached"}"#,
+        );
+        assert!(!r.not_found());
     }
 
     #[test]
