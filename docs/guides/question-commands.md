@@ -82,9 +82,10 @@ the store, a person waits at most about 30 seconds for `answer` or `settle`
 `render --person owner` the combined read's cap plus the 20-second budget,
 about 45 at the default cap.
 
-**Widening the combined read's cap.** On a busy store koto can wait well
-past 25 seconds for the combined read while doing little work, and every
-`pending` and `render --person owner` then stops at the cap. Set
+**Widening the combined read's cap.** On a large store the combined read
+can take well past 25 seconds: koto reads the store's buckets one after
+another, and where the aimed-index marker is missing it sweeps every session.
+Every `pending` and `render --person owner` then stops at the cap. Set
 `SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
 give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
 combined read's cap; every other bound above stays as it is. Anything else

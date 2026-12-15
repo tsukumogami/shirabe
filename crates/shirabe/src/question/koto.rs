@@ -226,7 +226,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
         field: None,
         check: None,
         error: format!(
-            "`{}` was stopped after {:.1} seconds of wall time, at its {}-second cap (koto may be waiting on a store lock). What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            "`{}` was stopped after {:.1} seconds of wall time, at its {}-second cap (koto's read of the store was slow; a missing aimed index makes it sweep every session). What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
             command_line(args),
             wall.as_secs_f64(),
             cap.as_secs(),
