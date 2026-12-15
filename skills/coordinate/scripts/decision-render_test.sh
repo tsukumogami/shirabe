@@ -139,6 +139,14 @@ eq "escalation: rendered in pending's order, the unlisted after by identity" "qu
 PENDING="{\"questions\":[{\"identity\":\"$QB\",\"waiting\":2}],\"needs\":[{\"identity\":\"$QD\",\"waiting\":5}],\"v\":1}"
 case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB"), $(HELD 5 "$QC"), $(HELD 6 "$QD"), $(HELD 7 "$QE")]" "escalate 5" escalate escalation
 eq "escalation: one pending lists under needs follows its questions, before the unlisted" "question render $QB $QD $QA $QC --in $S" "$(calls render)"
+# A pending whose question lists are null (koto's combined read stopped at its
+# cap) stops the render, naming why, rather than ordering on an empty list.
+PENDING='{"questions":null,"needs":null,"listing":"partial","unread":["tree"],"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"},"v":1}'
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 3" escalate escalation
+eq "escalation: a null question list from pending stops it with exit 2" 2 "$RC"
+eq "  ... and renders nothing" "" "$(calls render)"
+case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
+    *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
 PENDING=
 
 refused() { # refused <name> <entry-json-array> <token> <state> <kind> [reports-to]
