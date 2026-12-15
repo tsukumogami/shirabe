@@ -88,7 +88,7 @@ them names has nowhere to go.
 
 ### Decision 1: Where the exit sits in the template
 
-Every option pays two shared costs. `record` sends `confirmed` only to
+Delegated to /decision. Every option pays two shared costs. `record` sends `confirmed` only to
 `pick_facts`, so reaching teardown needs a new record verdict and arm, and
 koto doesn't allow `${context.*}` in a transition's context assignments, so
 `teardown_topic` has to be set on the edge that takes the manager's evidence.
@@ -123,7 +123,7 @@ Alternatives considered:
 
 ### Decision 2: Which record supplies a handled unit's decision
 
-**Chosen: a koto decision cited by session and 12-digit id, read through the
+Delegated to /decision. **Chosen: a koto decision cited by session and 12-digit id, read through the
 existing `standing-provenance.sh`.** The decision is a `judgment` recorded
 `settled`, by the deciding session or, for a person's word, with
 `--by person:<handle>` and its surface and link, and it carries
@@ -148,7 +148,7 @@ Alternatives considered:
 
 ### Decision 3: What happens to the routes the exit makes redundant
 
-**Chosen: keep them all in this work, name them, and propose retiring
+Delegated to /decision. **Chosen: keep them all in this work, name them, and propose retiring
 `merged` and `merged_facts` as follow-up.** Removing `merged` would change
 `wait`'s accepts a second time while the other change is editing `wait`, and
 the `pr none` and removed-outside-the-run retirements are still what teardown
@@ -167,7 +167,7 @@ Alternatives considered:
 
 ### Decision 4: Where the race between read and write is closed
 
-**Chosen: the manager's one write re-reads the pull requests before it
+Delegated to /decision. **Chosen: the manager's one write re-reads the pull requests before it
 writes, and the record check re-reads them again after.** The manager writes
 with one new subcommand, `state-holding.sh --off-path`, which reads the
 check's capture, re-reads the pull requests through `unit-prs.sh`, and
