@@ -274,10 +274,12 @@ esac
 case "$TOKEN" in
     verified\ *)
         if [ "$CHECKS_BIND" = 1 ]; then
-            CK=$("$KOTO" context get "$SESSION" coord/checks.json </dev/null 2>/dev/null) || CK=
+            CK=$("$KOTO" context get "$SESSION" coord/checks.json </dev/null 2> "$T.ck") || CK=
             if ! printf '%s' "$CK" | jq -e --arg u "$ARRIVAL_UNIT" --arg pr "$PR" --arg h "$H" \
                     '.verdict == "passed-ready" and .unit == $u and (.number | tostring) == $pr and .head == $h' >/dev/null 2>&1; then
-                jq --arg d "the board is green at $H, which is not the head coord/checks.json's passing checks cover" \
+                WHY="the board is green at $H, which is not the head coord/checks.json's passing checks cover"
+                [ -n "$CK" ] || [ ! -s "$T.ck" ] || WHY="$WHY (coord/checks.json could not be read: $(lib_scrub < "$T.ck"))"
+                jq --arg d "$WHY" \
                     '.reasons += [{code: "checks-head", detail: $d}]' "$T" > "$T.c" && mv "$T.c" "$T"
                 TOKEN="pending $PR none"
             fi

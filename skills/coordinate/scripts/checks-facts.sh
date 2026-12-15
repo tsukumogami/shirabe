@@ -99,14 +99,14 @@ printf '[]' > "$D/failed.json"
 
 # ---- the previous detail's counts ---------------------------------------------
 
-"$KOTO" context exists "$SESSION" coord/checks.json </dev/null >/dev/null 2>&1
+"$KOTO" context exists "$SESSION" coord/checks.json </dev/null >/dev/null 2> "$D/k.err"
 case $? in
-    0) "$KOTO" context get "$SESSION" coord/checks.json </dev/null > "$D/prev.json" 2>/dev/null \
-           || { echo "$PROG: coord/checks.json could not be read" >&2; exit 2; }
+    0) "$KOTO" context get "$SESSION" coord/checks.json </dev/null > "$D/prev.json" 2> "$D/k.err" \
+           || { echo "$PROG: coord/checks.json could not be read: $(lib_scrub < "$D/k.err")" >&2; exit 2; }
        jq -c '(.unreadable_counts // {}) | if type == "object" then with_entries(select(.value | type == "number")) else {} end' \
            "$D/prev.json" > "$D/counts.json" 2>/dev/null || printf '{}' > "$D/counts.json" ;;
     1) printf '{}' > "$D/counts.json" ;;
-    *) echo "$PROG: coord/checks.json could not be read" >&2; exit 2 ;;
+    *) echo "$PROG: coord/checks.json could not be read: $(lib_scrub < "$D/k.err")" >&2; exit 2 ;;
 esac
 
 # ---- writes --------------------------------------------------------------------
@@ -114,12 +114,12 @@ esac
 # seen_append <line>: append one line to wait/checks_seen, unless a line with
 # the same first four words is already there; keep the newest SEEN_KEEP.
 seen_append() {
-    "$KOTO" context exists "$SESSION" wait/checks_seen </dev/null >/dev/null 2>&1
+    "$KOTO" context exists "$SESSION" wait/checks_seen </dev/null >/dev/null 2> "$D/k.err"
     case $? in
-        0) "$KOTO" context get "$SESSION" wait/checks_seen </dev/null > "$D/seen" 2>/dev/null \
-               || { echo "$PROG: wait/checks_seen could not be read" >&2; exit 2; } ;;
+        0) "$KOTO" context get "$SESSION" wait/checks_seen </dev/null > "$D/seen" 2> "$D/k.err" \
+               || { echo "$PROG: wait/checks_seen could not be read: $(lib_scrub < "$D/k.err")" >&2; exit 2; } ;;
         1) : > "$D/seen" ;;
-        *) echo "$PROG: wait/checks_seen could not be read" >&2; exit 2 ;;
+        *) echo "$PROG: wait/checks_seen could not be read: $(lib_scrub < "$D/k.err")" >&2; exit 2 ;;
     esac
     if awk -v s="$SIG" '{ split($0, f, " "); if (f[1] " " f[2] " " f[3] " " f[4] == s) { found = 1; exit } } END { exit !found }' "$D/seen"; then
         return 0
