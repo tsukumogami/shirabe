@@ -12,7 +12,8 @@ goals: |
   its waiting state. The record says what was found or who decided, the run
   moves on with nobody typing a command, and a unit with an open pull request
   is never recorded as landed.
-upstream: docs/briefs/BRIEF-cf2-off-path-exit.md
+absorbed:
+  - docs/briefs/BRIEF-cf2-off-path-exit.md
 ---
 
 # PRD: Off-Path Exit for a Coordinate Unit
@@ -20,6 +21,31 @@ upstream: docs/briefs/BRIEF-cf2-off-path-exit.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-cf2-off-path-exit](docs/briefs/BRIEF-cf2-off-path-exit.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a coordinate unit that ends some way the workflow
+doesn't list can't be recorded in the run. The step blocks with no override,
+so managers merge and tear down beside the workflow, or the owner types a
+koto command to move the run on, and the record of which units landed drifts
+from what merged. This document's Problem Statement states that in full,
+with the figures.
+
+The outcome it asked for is that a manager whose unit ended off the listed
+path records what happened, with the evidence and, when a person decided,
+who and why, and the run moves on in one step: nobody types a koto command,
+nothing happens outside the workflow, and an open pull request is never
+recorded as landed. That is this document's Goals. Its five journeys (a pull
+request merged by hand, a worker's instance gone, an owner saying a unit was
+handled outside the run, a unit with no pull request or several, and the
+refusal on an open pull request) are the User Stories.
+
+Its boundary kept the feature to the exit and its record: the teardown pass,
+a new kind of authority, the wait mechanism, keeping the worker record in
+step with niwa, and background actions stayed outside, and so did removing
+the per-case routes the exit replaces. That is this document's Out of Scope.
 
 ## Problem Statement
 
