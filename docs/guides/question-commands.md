@@ -321,7 +321,9 @@ aged by the same clock), `recipient`, `addressee` (who it waits on now),
 is for raised it, `at`, or another session in the tree did, `below`),
 `for_owner`, `other_person` (waits on a person other than `owner`), `standing`,
 `unlinked`, `depends_on`, `held`, `passed_up` (the session the listing is for
-recorded a pass-up of it), `stored`, and what koto's combined read says of it:
+recorded a pass-up of it), `stored`, `unanswerable` (only on a need stored
+before needs carried options, which is never put to the person; its value
+says the raiser must raise it again), and what koto's combined read says of it:
 `raised_by`, `machine` (where it was raised), `waiting_on`, `kind` (`open`,
 `carried` or `settled-on-intent`), `raiser_ended` (the session that raised it
 has finished; `answer` and `settle` don't refuse because of it), `key` and
@@ -558,7 +560,8 @@ with `Recommended.` and every marked option with `This answer sets a standing
 rule.`, or, on a question whose options carry rule texts, with `This answer
 sets the standing rule "<rule>".` for an option with one and `This answer sets
 no standing rule.` for one without. A prompt holds at most four questions; a need is never in one and comes
-under `requests`.
+under `requests`. A request for a need stored before needs carried options
+carries `unanswerable`, as in `pending`: it is not put to the person.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content

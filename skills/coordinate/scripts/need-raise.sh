@@ -24,9 +24,9 @@
 # open question). An open question under the key that was raised before
 # needs carried options (pending lists it `unanswerable`, since koto would
 # refuse any answer to it) is withdrawn and raised again with its options:
-# `raised <the new identity>`, with the withdrawal said on stderr. Exit codes: 0 one of those; 1 the need is not in the
-# grammar, or reads as a decision; 2 the raise failed, its message on stderr;
-# 64 usage. shirabe is SHIRABE_BIN when set, the one on PATH else.
+# `raised <the new identity>`, with the withdrawal said on stderr.
+# Exit codes: 0 one of those; 1 the need is not in the grammar, or reads as a
+# decision; 2 the raise failed, its message on stderr; 64 usage. shirabe is SHIRABE_BIN when set, the one on PATH else.
 set -uo pipefail
 
 PROG=need-raise
@@ -130,14 +130,20 @@ if [ -n "$OPEN" ]; then
     # the same key with none stored, so koto would refuse any answer to it
     # and pending lists it as unanswerable. Withdraw it and raise it again,
     # with its options, under the same key.
-    UNA=$("$SHIRABE" question pending --in "$SESSION" 2> /dev/null < /dev/null \
-        | jq -r --arg q "$OPEN" '[(.needs // [])[] | select(.identity == $q) | .unanswerable // empty | strings][0] // empty' 2> /dev/null)
+    # A failed listing reuses the open question, as before, and says so.
+    if "$SHIRABE" question pending --in "$SESSION" > "$T/pending.json" 2> /dev/null < /dev/null; then
+        UNA=$(jq -r --arg q "$OPEN" '[(.needs // [])[] | select(.identity == $q) | .unanswerable // empty | strings][0] // empty' "$T/pending.json" 2> /dev/null)
+    else
+        UNA=''
+        echo "$PROG: could not list $SESSION's open needs, so $OPEN is reused without checking that it carries options" >&2
+    fi
     if [ -z "$UNA" ]; then
         echo "reused $OPEN"; exit 0
     fi
     if ! "$SHIRABE" question withdraw "$OPEN" --in "$SESSION" \
             --reason "raised before needs carried options; raised again with them" > "$T/wd" 2> "$T/err" < /dev/null; then
-        echo "$PROG: $OPEN has no options, so koto refuses any answer to it, and withdrawing it failed: $(jq -r '.error.message // empty' "$T/wd" 2> /dev/null | head -c 400)" >&2
+        WHY=$( (jq -r '.error.message // empty' "$T/wd" 2> /dev/null; head -c 400 "$T/err") | head -c 400)
+        echo "$PROG: $OPEN has no options, so no answer to it can be recorded, and withdrawing it failed: $WHY" >&2
         exit 2
     fi
     WITHDRAWN=$OPEN
@@ -146,6 +152,12 @@ if [ -n "$OPEN" ]; then
         echo "$PROG: withdrew $WITHDRAWN, raised before needs carried options, and raised it again with them" >&2
         echo "raised $ID"; exit 0
     fi
+    if [ -n "$OPEN" ]; then
+        # Another raiser took the key between the withdrawal and this raise.
+        echo "$PROG: withdrew $WITHDRAWN, raised before needs carried options; $OPEN was raised under its key meanwhile" >&2
+        echo "reused $OPEN"; exit 0
+    fi
+    echo "$PROG: withdrew $WITHDRAWN, raised before needs carried options, but raising it again failed; the need is not in the queue until it is raised again" >&2
 fi
 MSG=$(printf '%s' "$OUT" | jq -r '.error.message // empty | strings' 2> /dev/null)
 echo "$PROG: shirabe question raise failed (exit $RC): ${MSG:-$(head -c 400 "$T/err")}" >&2

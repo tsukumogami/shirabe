@@ -249,6 +249,10 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
                 if source == Source::Untrusted {
                     request["untrusted"] = json!(UNTRUSTED_REQUEST);
                 }
+                // As in `pending`: koto would refuse any answer to it.
+                if item.content.need_without_options() {
+                    request["unanswerable"] = json!(super::content::NEED_WITHOUT_OPTIONS);
+                }
                 requests.push(request);
             }
         }
