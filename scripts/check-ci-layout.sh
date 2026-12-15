@@ -55,11 +55,30 @@
 #     removed, so the same expression spaced another way is still caught; a
 #     group written as a different expression of the same value is not.
 #
-#   - reusable-concurrency: a workflow with a workflow_call trigger has no
-#     concurrency block. Inside a called workflow github.workflow is the
-#     caller's name, so the same block in caller and callee is one group and
-#     the callee would wait on, or cancel, its own caller. Such a file is not
-#     asked for the pull-request block either, whatever else triggers it.
+#   - reusable-concurrency: in a workflow with a workflow_call trigger, no
+#     concurrency block's group names github.workflow. Inside a called
+#     workflow github.workflow is the caller's name, so the same block in
+#     caller and callee is one group and the callee would wait on, or
+#     cancel, its own caller. Such a file writes its own `name:` out
+#     instead. One a pull request also triggers carries, at the top level
+#     and verbatim, the pull-request block with that name in place of
+#     `${{ github.workflow }}`:
+#
+#       concurrency:
+#         group: <its name:>-${{ github.event.pull_request.number || github.run_id }}
+#         cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+#
+#     so its own runs are grouped exactly as the plain block groups them.
+#
+#   - reusable-calls: a job that calls one of this repository's workflows
+#     (`uses: ./.github/workflows/<file>`) passes no `secrets: inherit`, and
+#     when it declares `permissions:` of its own they are exactly the scopes
+#     the called file declares, its workflow-level and job-level scopes
+#     together (the higher level where two name one scope). A called
+#     workflow's token can't exceed its caller's, so less would fail the
+#     callee's steps, and more would be held for nothing. This holds in
+#     every workflow, and such a job is not held to the permissions rule
+#     below; one with no `permissions:` of its own still is.
 #
 #   - unique-names: no two workflow files have the same `name:`. The group is
 #     keyed on the name, so two files sharing one would cancel each other's
@@ -165,7 +184,9 @@
 #         reviewer sees.
 #
 #     A job with no `permissions:` on the job or the workflow fails in both
-#     cases: it would get the repository's default token.
+#     cases: it would get the repository's default token. A job that calls
+#     one of this repository's workflows and declares `permissions:` of its
+#     own is reusable-calls' instead.
 #     cancel-closed-pr-macos-runs.yml and macos-floor-watchdog.yml need write
 #     scopes and are left out.
 #
@@ -318,12 +339,22 @@ def concurrency_blocks(wf):
             yield f"job {job_name}", job["concurrency"]
 
 
+def called_group(wf):
+    """The pull-request group of a called workflow: its own name written out,
+    since github.workflow there is the caller's."""
+    title = wf.get("name")
+    if title in (None, ""):
+        return None
+    return f"{title}-${{{{ github.event.pull_request.number || github.run_id }}}}"
+
+
 def check_concurrency_block(workflows):
     for name, raw, wf in workflows:
         on = triggers(wf)
         # pull_request_target alone is left out: the header says why.
-        if "workflow_call" in on or "pull_request" not in on:
+        if "pull_request" not in on:
             continue
+        called = "workflow_call" in on
         if "pull_request_target" in on:
             # No block is right for both events: the header says why.
             yield (name, "concurrency-block",
@@ -332,7 +363,15 @@ def check_concurrency_block(workflows):
                    "group, where they are never cancelled, and without it the pull_request "
                    "runs are never superseded. Give each event its own workflow file")
             continue
-        group = EXCEPTION_GROUP if name == EXCEPTION else GROUP
+        if called and called_group(wf) is None:
+            yield (name, "concurrency-block",
+                   "the workflow runs on a pull request and has a workflow_call trigger, so its "
+                   "group must name it, and it has no `name:`; give it one")
+            continue
+        if called:
+            group = called_group(wf)
+        else:
+            group = EXCEPTION_GROUP if name == EXCEPTION else GROUP
         want = block_text(group)
         # Parsed, so the block is the workflow's own top-level key and nothing
         # else is in it; raw, so the text is the one copy, byte for byte.
@@ -346,6 +385,9 @@ def check_concurrency_block(workflows):
             what = "the workflow-level concurrency block is not the expected one"
         if name == EXCEPTION:
             what += "; this file is the named exception and carries its own block, verbatim:"
+        elif called:
+            what += ("; it has a workflow_call trigger, so it must carry this block, with its "
+                     "name written out, verbatim:")
         else:
             what += "; it must carry this block, verbatim:"
         yield name, "concurrency-block", what + "\n" + indented(want).rstrip("\n")
@@ -389,11 +431,72 @@ def check_reusable_concurrency(workflows):
     for name, _raw, wf in workflows:
         if "workflow_call" not in triggers(wf):
             continue
-        for where, _block in concurrency_blocks(wf):
-            yield (name, "reusable-concurrency",
-                   f"the workflow has a workflow_call trigger and {where} has a concurrency "
-                   "block; a called workflow sees its caller's github.workflow, so the block "
-                   "would share the caller's group. Remove it: the caller carries the block")
+        for where, block in concurrency_blocks(wf):
+            group = block.get("group") if isinstance(block, dict) else block
+            if "github.workflow" in unspaced(group):
+                yield (name, "reusable-concurrency",
+                       f"the workflow has a workflow_call trigger and the concurrency group of "
+                       f"{where} names github.workflow; a called workflow sees its caller's "
+                       "github.workflow, so the block would share the caller's group. Write "
+                       "the workflow's own `name:` in its place")
+
+
+# The level a scope is held at, to take the higher of two.
+LEVELS = {"none": 0, "read": 1, "write": 2}
+
+
+def declared_scopes(wf):
+    """Every scope a workflow declares, its own and its jobs', at the higher
+    level where two name one scope; None when one of them isn't a map."""
+    found = {}
+    blocks = [wf.get("permissions")] if "permissions" in wf else []
+    blocks += [job.get("permissions") for job in (wf.get("jobs") or {}).values()
+               if isinstance(job, dict) and "permissions" in job]
+    for block in blocks:
+        if not isinstance(block, dict):
+            return None
+        for scope, level in block.items():
+            if LEVELS.get(level, -1) > LEVELS.get(found.get(scope), -1):
+                found[scope] = level
+    return found
+
+
+LOCAL_CALL = "./.github/workflows/"
+
+
+def check_reusable_calls(workflows):
+    files = {name: wf for name, _raw, wf in workflows}
+    for name, _raw, wf in workflows:
+        for job_name, job in wf["jobs"].items():
+            uses = job.get("uses") if isinstance(job, dict) else None
+            if not isinstance(uses, str) or not uses.startswith(LOCAL_CALL):
+                continue
+            if job.get("secrets") == "inherit":
+                yield (name, "reusable-calls",
+                       f"job {job_name} passes `secrets: inherit` to {uses}; pass the called "
+                       "workflow only the secrets it needs, by name")
+            # A job with no `permissions:` of its own runs on the workflow's
+            # (the permissions rule holds that); one that declares them
+            # declares the callee's.
+            if "permissions" not in job:
+                continue
+            callee = files.get(uses[len(LOCAL_CALL):].split("@")[0])
+            if callee is None:
+                yield (name, "reusable-calls",
+                       f"job {job_name} calls {uses}, which is not a workflow here")
+                continue
+            want = declared_scopes(callee)
+            if want is None:
+                yield (name, "reusable-calls",
+                       f"job {job_name} calls {uses}, whose `permissions:` aren't all maps of "
+                       "scopes, so there is nothing to hold the job's to")
+                continue
+            have = job.get("permissions")
+            if have != want:
+                yield (name, "reusable-calls",
+                       f"job {job_name} calls {uses} and declares `permissions: "
+                       f"{json.dumps(have)}`; the called workflow declares "
+                       f"{json.dumps(want, sort_keys=True)}, and the job must hold exactly that")
 
 
 def check_unique_names(workflows):
@@ -841,6 +944,10 @@ def check_permissions(workflows, tree):
         for job_name, job in wf["jobs"].items():
             if (name, job_name) in recorded or not isinstance(job, dict):
                 continue
+            # reusable-calls holds a job that calls a workflow of this tree
+            # and declares its own permissions.
+            if str(job.get("uses") or "").startswith(LOCAL_CALL) and "permissions" in job:
+                continue
             merged = runs_suite_list(job)
             if "permissions" in job:
                 where, scopes = "the job", job["permissions"]
@@ -881,6 +988,7 @@ CHECKS = [
     check_concurrency_sha,
     check_job_concurrency,
     check_reusable_concurrency,
+    check_reusable_calls,
     check_unique_names,
 ]
 

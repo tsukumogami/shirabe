@@ -29,7 +29,8 @@ If the user picks filing an issue, follow `phase-5-produce-file-an-issue.md`.
 Both of those files close the session. On "Stop here", close it here:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome deferred --reason "<one sentence: why the work stops here>"
 ```
 
 ## Artifact State

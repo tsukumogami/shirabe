@@ -1307,9 +1307,6 @@ dispatch_leg() {
         # /work-on answers its leg only for an issue or a task, never for a
         # PLAN path.
         work-on) case "$2" in *PLAN-*.md) leg=- ;; esac ;;
-        # skill-session.sh open binds these legs, but the skills don't pass
-        # --koto-leg on to it yet (shirabe#2680).
-        explore | decision | release) leg=- ;;
     esac
     printf '%s\n' "$leg"
 }

@@ -25,7 +25,9 @@ competitive question with the author, and produces the document.
 When `/comp` returns, close the session:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome comp --artifact docs/competitive/COMP-<topic>.md \
+  --reason "<one sentence: what the survey found>"
 ```
 
 ## Artifact State

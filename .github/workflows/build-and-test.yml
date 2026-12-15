@@ -68,7 +68,19 @@ on:
   # The release dispatches this on its ref when the release commit lacks one
   # of its required checks (prepare-release.yml); a dispatch runs the push
   # entries, with nothing to diff against, so nothing is path-skipped.
+  #
+  # A hand-triggered dispatch with inject-download-failure set is the proof
+  # run: every covered tool download fails its first attempt on purpose, in
+  # this workflow and in the nine the proof-* jobs below call, and the run
+  # passes only if each retry then succeeds. The release's dispatch gives no
+  # input, so it runs no proof job and injects nothing.
   workflow_dispatch:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, here and in the called workflows, to prove the retries'
+        type: boolean
+        required: false
+        default: false
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled. The group is this workflow plus the pull request; any other
@@ -76,6 +88,11 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# What .github/actions/setup-suites/retry-download.sh and the guarded pairs
+# in the setup actions read: `true` only on a dispatch that asks for it.
+env:
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 jobs:
   build-and-test:
@@ -122,7 +139,8 @@ jobs:
       # jq and the pinned yq for the suites, the Rust toolchain
       # (rust-toolchain.toml names the channel) and the cargo cache for the
       # build, and the newest koto the project manifest allows, checked
-      # against the floor. tsuku and koto are installed once, with one retry.
+      # against the floor. tsuku and koto are installed once, each download
+      # retried as setup-suites retries it.
       - name: Set up the tools, the toolchain and the newest koto
         if: steps.signoff.outputs.all_signed_off != 'true'
         uses: ./.github/actions/setup-suites
@@ -283,12 +301,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Two attempts, no more.
-          if ! tsuku install -y tsukumogami/niwa; then
-            echo "::warning title=build-and-test-hosted::installing niwa failed; trying once more"
-            sleep 10
-            tsuku install -y tsukumogami/niwa
-          fi
+          . .github/actions/setup-suites/retry-download.sh
+          retry_download tsukumogami/niwa latest tsuku install -y tsukumogami/niwa
 
       # The koto releases some entries are pinned to: the contract suite's
       # (KOTO_PREINDEX_RELEASE and KOTO_RELEASES) and the one the offload
@@ -303,6 +317,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          . .github/actions/setup-suites/retry-download.sh
           pins="$RUNNER_TEMP/koto-pins"
           home="$RUNNER_TEMP/koto-pins-tsuku"
           baseline=$(jq -r .koto_version docs/measurement/offload-baseline/template-pin.json)
@@ -310,12 +325,7 @@ jobs:
             if [ -e "$pins/$v/koto" ]; then
               continue
             fi
-            # Two attempts, no more.
-            if ! TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"; then
-              echo "::warning title=build-and-test-hosted::installing koto $v failed; trying once more"
-              sleep 10
-              TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"
-            fi
+            retry_download koto "$v" env TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"
             bin="$home/tools/koto-$v/bin/koto"
             if [ ! -x "$bin" ]; then
               echo "no koto binary at $bin" >&2
@@ -359,16 +369,14 @@ jobs:
           esac
           dir="$SHIRABE_KOTO_PINS/floor"
           mkdir -p "$dir"
+          # One attempt: the download and its checksum check, so a corrupt
+          # download is retried like a failed one.
           fetch_floor() {
-            curl -fsSL -o "$dir/koto" "https://github.com/tsukumogami/koto/releases/download/v${KOTO_FLOOR_RELEASE}/koto-linux-amd64" \
-              && echo "$KOTO_SHA256  $dir/koto" | sha256sum -c -
+            curl -fsSL -o "$dir/koto" "https://github.com/tsukumogami/koto/releases/download/v${KOTO_FLOOR_RELEASE}/koto-linux-amd64" || return 1
+            echo "$KOTO_SHA256  $dir/koto" | sha256sum -c - || return 1
           }
-          # Two attempts, no more.
-          if ! fetch_floor; then
-            echo "::warning title=build-and-test-hosted::downloading koto $KOTO_FLOOR_RELEASE failed; trying once more"
-            sleep 10
-            fetch_floor
-          fi
+          . .github/actions/setup-suites/retry-download.sh
+          retry_download koto "$KOTO_FLOOR_RELEASE" fetch_floor
           chmod +x "$dir/koto"
           echo "$dir/koto is the floor, $KOTO_FLOOR_RELEASE"
           echo "KOTO_FLOOR_RELEASE=$KOTO_FLOOR_RELEASE" >> "$GITHUB_ENV"
@@ -387,7 +395,8 @@ jobs:
         run: |
           set -euo pipefail
           home="$RUNNER_TEMP/shirabe-latest-tsuku"
-          TSUKU_HOME="$home" tsuku install -y tsukumogami/shirabe
+          . .github/actions/setup-suites/retry-download.sh
+          retry_download tsukumogami/shirabe latest env TSUKU_HOME="$home" tsuku install -y tsukumogami/shirabe
           echo "SHIRABE_LATEST_HOME=$home" >> "$GITHUB_ENV"
 
       # Some suites commit in scratch repositories.
@@ -427,3 +436,94 @@ jobs:
       - name: Report every suite as not run
         if: failure() && steps.suites.outcome == 'skipped'
         run: bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list --report-not-run
+
+  # The proof jobs. Each calls one of the nine other workflows whose jobs
+  # download tools, passing the input on, so one dispatch of this workflow
+  # with inject-download-failure set shows every covered download failing
+  # its first attempt and then succeeding. They run on that dispatch alone:
+  # a pull request, a push and the release's dispatch (no input) skip every
+  # one. Each holds exactly the permissions its callee declares, and none
+  # gets a secret; scripts/check-ci-layout.sh holds both.
+  proof-check-skill-gate:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-skill-gate.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  proof-check-koto-open:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-koto-open.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  proof-check-preflight-scripts:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-preflight-scripts.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  proof-check-skill-session:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-skill-session.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  proof-run-evals:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+    uses: ./.github/workflows/run-evals.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  # The report job's scopes are in the callee's report job, which files the
+  # tracking issue only when a floor suite fails.
+  proof-macos-floor:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    uses: ./.github/workflows/macos-floor.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  # The one proof job with a write scope, because its callee's job declares
+  # it. On this event the callee installs yq and skips its cancel step, so
+  # nothing is cancelled.
+  proof-cancel-closed-pr-macos-runs:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/cancel-closed-pr-macos-runs.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  proof-ci-static:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+      statuses: read
+      checks: read
+    uses: ./.github/workflows/ci-static.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}
+
+  proof-check-koto-entry-floor:
+    if: github.event_name == 'workflow_dispatch' && inputs.inject-download-failure
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-koto-entry-floor.yml
+    with:
+      inject-download-failure: ${{ inputs.inject-download-failure }}

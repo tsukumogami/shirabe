@@ -197,14 +197,17 @@ owner's.
 
 ### 5. Present it only while the person is there, or leave it waiting
 
-A question prompt opens only where the person can answer it: in a turn that
-began with a message the person typed, or in a turn no person typed (a
-background task's notice, a message from another session, a hook's
-continuation) shortly after the person typed in that session. A dispatched
-brief is not the person typing, and a subagent never opens a prompt. The
-question guard's rule decides it, and `shirabe question render --person
-owner` and `--need` apply the same rule and exit 9 where it would deny
-(`README.md`, The question guard). List what is open with
+A question prompt opens only where a person is attending to answer it: in a
+turn that began with a message the person typed, or in a turn no person typed
+(a background task's notice, a message from another session, a wake-up, a
+hook's continuation, or a skill the agent invoked at their request) shortly
+after the person typed in that session. What started the turn doesn't decide
+it; whether the person is there does, and a background session they are
+attached to counts the same. A dispatched brief is not the person typing, and
+a subagent never opens a prompt. The question guard's rule decides it, and
+every form of `shirabe question render` and `shirabe question answer` apply
+the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
+The question guard). List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to
@@ -242,15 +245,34 @@ the question's text and options and hands koto the pointer; koto checks the call
 the stored question and records `person:owner` only if it matches. Nothing
 else can record the owner's answer: the command takes no answer text, and it
 records only a pick made in the session's latest turn, where `render` would
-have printed the prompt. In a run it can tell is unattended, from
+have printed the prompt, and only while a person is attending, by the same
+rule as step 5. In a run it can tell is unattended, from
 `KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
-session reads that way even while a person is attached), that turn must be one
-a person typed after the session's opening turn: a pick made in a turn a
-notification, another session's message, a wake-up, a hook or a dispatch brief
-started is refused, and so is any pick when the record can't be read. It
-doesn't read koto's recorded run mode, and it can't see a skill's own
+session reads that way even while a person is attached), any pick is refused
+when the record can't be read. It doesn't read koto's recorded run mode, and it can't see a skill's own
 non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
+
+When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
+exit 4) for a reason about the pick itself, it would refuse the same pick
+again, so the answer is never dropped
+and the owner is never asked again. `answer` keeps the pick on this machine,
+by question identity, and says so in the refusal's `kept`, naming the
+`root` of the question's tree and the `relay_command` that closes it.
+`pending` and `render --person owner` list it under `kept` and never prompt
+it, and a second `answer`, `render <identity>` or `render --need` for it
+is refused. The root closes it by quoting the
+kept reply:
+
+```bash
+shirabe question answer <identity> --relayed --in <root>
+```
+
+That records the session's settle on the owner's intent with the prompt it
+came from as its source, which koto counts only from the root of the tree. A
+later verified answer from the owner replaces it. From any other session the
+relay is refused naming the root, and so is `--in <root>` run from a session
+that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
