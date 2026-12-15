@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The coordinate template closes a unit only along its listed path, and each
   unusual ending has its own verdict word in the one state that knows it. A
@@ -9,14 +9,33 @@ problem: |
   non-overridable step blocked. Managers then merge and tear down beside the
   workflow, and the removed-outside-the-run retirement can retire a unit whose
   pull request is still open.
+decision: |
+  One new event on wait, `off-path`, leads to one new check state,
+  `off_path_facts`, whose script reads every pull request tied to the unit,
+  whether its worker instance exists, and any cited koto decision, and prints
+  landed, ended or handled, or refuses (open-pr, unmerged-work, unknown-topic,
+  bad-decision, unreadable) back to wait with the record unchanged. The
+  manager writes the outcome with one call that re-reads GitHub first; the
+  existing record step confirms it and a new verdict sends the unit to the
+  existing teardown. The removed-outside-the-run retirement learns to refuse
+  an open pull request, and no existing route is retired yet.
+rationale: |
+  It changes wait by one event and one edge, leaves state-common.sh,
+  merged-facts.sh and the teardown chain alone, and keeps the template's rule
+  that a check reads and the manager writes. Widening merged_facts would
+  rewrite the listed merge path and a shared record case, and a teardown mode
+  would make the manager submit twice before anything is read. Reading the
+  decision through the existing provenance script reuses the record of who
+  decided rather than adding one.
 upstream: docs/prds/PRD-cf2-off-path-exit.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Off-Path Exit for a Coordinate Unit
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
