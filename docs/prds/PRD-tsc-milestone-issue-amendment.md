@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A roadmap's milestone issues are opened wherever a per-milestone line says
   the work will land, a private roadmap can publish a milestone into a public
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-tsc-milestone-issue-amendment.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
