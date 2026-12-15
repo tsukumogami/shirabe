@@ -315,23 +315,23 @@ authored it and the record doesn't list it, `other` otherwise), and prints
 `pr=<owner/repo#n> class=<class> silent=<yes|no>` line each. `free` needs no
 closing pull request and no assignee or only the fleet's login.
 
-A milestone with no claim of its own inherits its roadmap's. The caller passes
-the milestone's roadmap issue as `--roadmap owner/repo#R`, read from the link
-the issue work (roadmap-milestone-issues) keeps between them; a caller with
-no link omits the flag, and the output is then unchanged. A `--roadmap` under
-a different owner than the milestone's is ignored. When the milestone issue
-has no assignee and no open closing pull request of class `mine`, `other` or
-`cant-tell`, the same query reads the roadmap issue's open closing pull
-requests and classes them the same way, fork and foreign-owner ones holding
-nothing: any of class `mine` makes the milestone `holder=mine`, as at issue
-level; otherwise any of class `other` or `cant-tell` makes it `holder=other`;
-none leaves it `free`. Each inherited line keeps the issue-level shape with a
-suffix, `pr=<owner/repo#n> class=<class> silent=<yes|no> via=roadmap`, and a
-silent inherited claim is reported like any other, never taken.
-A milestone with an assignee or its own open closing pull request, such as one
-delegated to a worker, is read by its own issue and the roadmap isn't
-consulted. This is a read only: nothing is written to GitHub, and opening the
-roadmap's held pull request is the later roadmap-level work's.
+A milestone with no claim of its own inherits its roadmap's. A milestone's
+issue lives in the repository that holds the roadmap, as a GitHub sub-issue of
+the roadmap's issue, so the same query reads the issue's `parent` and needs no
+argument for it; an issue with no parent, or one whose parent is in another
+repository, reads by its own issue alone. When the milestone issue has no
+assignee and no open closing pull request of class `mine`, `other` or
+`cant-tell`, the query reads the parent issue's open closing pull requests and
+classes them the same way, fork and foreign-owner ones holding nothing: any of
+class `mine` makes the milestone `holder=mine`, as at issue level; otherwise any
+of class `other` or `cant-tell` makes it `holder=other`; none leaves it `free`.
+Each inherited line keeps the issue-level shape with a suffix,
+`pr=<owner/repo#n> class=<class> silent=<yes|no> via=roadmap`, and a silent
+inherited claim is reported like any other, never taken. A milestone with an
+assignee or its own open closing pull request, such as one delegated to a
+worker, is read by its own issue and the parent isn't consulted. This is a read
+only: nothing is written to GitHub, and opening the roadmap's held pull request
+is the later roadmap-level work's.
 
 The held pull request always opens in the issue's own repository. Two fleets
 racing for one unit therefore open their pull requests in one repository, where
@@ -427,6 +427,33 @@ its first step and never creates a second pull request for the unit:
 
 A plan worked one issue at a time by independent `/work-on` sessions holds
 nothing at the plan level: each session holds its own issue.
+
+**A milestone is held in the roadmap's repository.** A milestone's issue lives
+in the repository that holds the roadmap, as a sub-issue of the roadmap's
+issue, and only a pull request in that repository closes it. Taking a
+milestone runs `held-open.sh` against that repository: a draft whose only
+commit is the start commit and whose body closes the milestone's issue. When
+the current checkout isn't that repository, `held-open.sh` makes the branch
+and the start commit through GitHub's git data API (a ref at the default
+branch tip, an empty commit on the tip's tree), so a worker needs no clone of
+it and writes nothing else there. Until the milestone ends the pull request
+touches nothing outside that milestone's section of the roadmap document. At
+the end `roadmap-status.sh` puts the milestone's done edit (the Status line
+its confirmed verdict sets) on that pull request instead of opening a status
+pull request of its own, marks it ready, and it merges then, closing the
+issue.
+
+The milestone's work is a different unit. A plan delivered for it in a work
+repository holds its own pull requests: its coordination pull request holds
+the implementation issues `/plan` files there, or, at tracking level `none`,
+the plan through its `plan` entry alone, and closes no milestone issue. No
+work pull request closes, or names, a milestone's issue in the roadmap's
+repository, so a public work repository never points into a private one.
+`/scope` and `/deliver` handed a milestone's issue that lives in another
+repository check that this fleet holds it (`holder=mine`) and open no pull
+request that closes it. A milestone published to a work repository, a later
+step this design doesn't add, is held by the pull request that does its work,
+as any issue there is.
 
 #### Alternatives Considered
 
@@ -678,7 +705,7 @@ what a person does.
 | Script | Success output | Exits |
 |---|---|---|
 | `held-setting.sh` | `held=on\|off` | 0; 2 bad value |
-| `held-read.sh --issue R#N [--roadmap R#M]` | `holder=`, one `pr=` per closing pull request (`via=roadmap` when inherited) | 0; 2 read failed |
+| `held-read.sh --issue R#N` | `holder=`, one `pr=` per closing pull request (`via=roadmap` when inherited from the parent issue) | 0; 2 read failed |
 | `held-open.sh --issue R#N --branch B` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free; 4 withdrew (`yielded_to=`) |
 | `held-check.sh --pr R#n` | `state=held` | 0; 2 read failed; 4 withdrew |
 | `held-withdraw.sh --pr R#n --to R#m` | `state=withdrawn`, `yielded_to=` | 4; 2 close failed |
@@ -748,6 +775,11 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
   closing links show one pull request from pickup; the node pull requests close
   nothing of the unit's; `held-plan.sh merge-ready` prints `ready=no` until
   both have merged.
+- A milestone is held in the roadmap's repository: the milestone issue's
+  closing links show one draft pull request there from the take, its diff
+  touches only that milestone's section of the roadmap, the done edit is a
+  commit on it rather than a separate status pull request, and no work pull
+  request lists the milestone issue among the issues it closes.
 - One pull request stays open from scoping to merge: the issue's closing links
   show the same number at every hop commit, the first implementation push and
   the merge.
@@ -835,8 +867,9 @@ Deliverables:
   `node-push.sh` adds node pull requests; `coord-merge.sh` waits on
   `merge-ready`
 - `skills/coordinate/scripts/roadmap-status.sh`: reads a milestone's held pull
-  request through `held-read.sh`, a narrow change on top of the issue work's
-  status read
+  request through `held-read.sh`, and with the setting on puts the milestone's
+  done edit on that pull request instead of a status pull request of its own, a
+  narrow change on top of the issue work's status read
 
 ### Phase 6: The coordinator's content and branch names
 
@@ -890,7 +923,10 @@ removed with the old readers.
 
 **Writes are limited to the fleet's own pull requests.** The new GitHub writes
 are `gh pr create --draft`, `gh pr edit`, `gh pr ready` and `gh pr close` on a
-pull request the record lists as held by this fleet. No script closes, edits
+pull request the record lists as held by this fleet, plus, for a milestone
+taken from outside the roadmap's repository, one new branch ref and one empty
+start commit through GitHub's git data API, refused when the ref already
+exists. No script closes, edits
 or comments on a pull request classed `other`, `cant-tell`, `fork` or `foreign-owner`. Pushes
 never use a force option. The scripts use the existing `gh` authentication and
 add no token, and none prints or logs a credential or an `Authorization`

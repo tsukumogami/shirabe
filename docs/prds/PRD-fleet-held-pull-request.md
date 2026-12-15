@@ -109,9 +109,10 @@ fleets by hand.
 - As a contributor whose two fleets grab the same free unit within moments, I
   want the fleet whose pull request has the higher number to close it and pick
   something else, so that exactly one keeps the unit without my stepping in.
-- As a contributor delivering a whole milestone, I want one pull request open
-  from the start of scoping to the merge, so that the unit never looks free in
-  between.
+- As a contributor whose fleet takes a milestone, I want one draft pull
+  request in the roadmap's repository holding it from the take to its done
+  edit, so that the milestone never looks free in between and its work lands
+  in the repositories it belongs to.
 - As a contributor delivering a plan that lands in two repositories, I want one
   pull request holding the plan from the start, merging after the others.
 - As a contributor whose fleet restarted with its earlier local state gone, I
@@ -176,13 +177,23 @@ without finishing.
   milestone reads as held by this fleet; otherwise, when the roadmap's issue has
   an open closing pull request that holds and isn't in this fleet's record, the
   milestone reads as held by someone else, as R5 says; when it has none, the
-  milestone reads as R6 says. A roadmap issue under a different owner than the
-  milestone's, or a milestone with no roadmap link, reads by its own issue
-  alone. A milestone
+  milestone reads as R6 says. The roadmap's issue is the milestone issue's
+  parent: a milestone's issue is a GitHub sub-issue of the roadmap's issue, in
+  the same repository. A milestone whose issue has no parent, or a parent in
+  another repository, reads by its own issue alone, and so does a milestone
   with an assignee or its own open closing pull request, such as one delegated
-  to a worker, reads by its own issue alone. This is a reading rule only: it
-  writes nothing to GitHub, and the roadmap's held pull request itself is the
-  later roadmap-level work's.
+  to a worker. This is a reading rule only: it writes nothing to GitHub, and
+  the roadmap's held pull request itself is the later roadmap-level work's.
+- **R25.** A milestone is held in the repository that holds its roadmap. With
+  the setting on, taking a milestone opens a draft pull request in that
+  repository that closes the milestone's issue, even when the fleet works from
+  another repository's checkout. Until the milestone ends the pull request
+  changes nothing outside that milestone's section of the roadmap document; at
+  the end it carries the milestone's done edit, and merges then. The work for
+  the milestone lands in its own pull requests in the work repositories, a
+  different unit: none of them closes or names the milestone's issue, and a
+  plan's coordination pull request there holds that plan's own implementation
+  issues.
 
 ### Taking and releasing a unit (setting on)
 
@@ -208,7 +219,8 @@ without finishing.
 - **R12.** A unit delivered from scoping to merge, or a plan executed as a
   whole, holds one pull request for its whole life. The scoping documents and,
   for a plan landing in one pull request, the implementation land on it. It
-  turns from draft to ready when the work is done, as today.
+  turns from draft to ready when the work is done, as today. A milestone is
+  held as R25 says.
 - **R13.** A plan landing in several repositories holds one pull request,
   opened when the unit is taken, that closes the unit's issue and merges after
   every other pull request of the plan. The plan's other pull requests don't
@@ -318,10 +330,13 @@ The reading rule and taking:
 
 One pull request for a unit's life:
 
-- [ ] A milestone delivered from scoping to merge has exactly one closing pull
-  request, the same number each time, when its issue is read after the pull
-  request is opened, after each scoping hop's commit, after the first
-  implementation push, and just before the merge.
+- [ ] A milestone taken with the setting on has exactly one closing pull
+  request, in the roadmap's repository and the same number each time, when its
+  issue is read after the take, after the first push of the milestone's work in
+  a work repository, and just before the done edit merges; that pull request's
+  diff touches only the milestone's section, the done edit is a commit on it,
+  and no pull request in a work repository closes or names the milestone's
+  issue.
 - [ ] A plan landing in two repositories has one held pull request from the
   moment it's taken: it closes the unit's issue, it is the only open pull
   request of the run in its repository at setup, the plan's other pull
@@ -367,6 +382,8 @@ Working without a person:
 - Review or approval between fleets, a fleet taking over a silent claim, and a
   manager handing milestones to people.
 - Release, deployment, merge ordering across units, and freezes.
+- Publishing a milestone to a work repository. A published milestone is held
+  by the pull request that does its work, as any issue there is.
 
 ## Known Limitations
 
