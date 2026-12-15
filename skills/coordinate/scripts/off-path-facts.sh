@@ -11,47 +11,63 @@
 # (so a refused visit's evidence is never read twice) and before this entry
 # into off_path_facts. Its `unit` is the holding's Worker and its `report` the
 # manager's reason, kept as data: cut to 200 bytes, control characters and
-# `;` stripped, so it can't forge a field of the entry it ends up in.
+# `;` stripped, so it can't forge a field of the entry it ends up in. Its
+# `decision`, when set, cites a koto decision as `<session> <12-digit id>`.
 #
 # The holding is read through state-holding.sh --read; its pull requests
 # through unit-prs.sh (the row's own Pull request cell, and every pull request
 # from the row's Branch in the row's Repo whose head is that repository
-# itself); and its worker's instance through niwa's listing at the workspace
-# root (dispatch-common.sh dc_find_session): `present` or `gone`.
+# itself); its worker's instance through niwa's listing at the workspace
+# root (dispatch-common.sh dc_find_session): `present` or `gone`; and a cited
+# decision through standing-provenance.sh (unit-prs.sh up_decision).
 #
 # Outcomes, in order:
 #
-#   unreadable  the pull requests can't be trusted (a cell that isn't the
-#               unit's own pull request, a read that failed, a list that may
-#               be cut short, a record outside the shape asked for);
-#   open-pr     one of them is open or a draft, named in the token
-#               (`open-pr <unit> <repo>/pull/<n>[+...]`, in the characters
-#               a koto capture takes) and in the stored reason (`<repo>#<n>`);
-#   landed      one merged onto the repository's default branch.
+#   unreadable     the pull requests can't be trusted (a cell that isn't the
+#                  unit's own pull request, a read that failed, a list that
+#                  may be cut short, a record outside the shape asked for);
+#   open-pr        one of them is open or a draft, named in the token
+#                  (`open-pr <unit> <repo>/pull/<n>[+...]`, in the characters
+#                  a koto capture takes) and in the stored reason
+#                  (`<repo>#<n>`);
+#   bad-decision   a decision is cited and doesn't hold (`bad-decision <unit>
+#                  <reason>`: malformed, not-found, reversed, refused,
+#                  not-settled, no-decider, wrong-unit, before-dispatch or
+#                  self-decided; up_decision has the rules);
+#   landed         one merged onto the repository's default branch (a cited
+#                  decision is recorded with it);
+#   unmerged-work  no merge onto the default branch, the instance is present,
+#                  and the branch holds commits beyond the default branch
+#                  that no merged pull request carries
+#                  (`unmerged-work <unit> <branch>`): teardown_handoff would
+#                  refuse to remove that worker after the record was written;
+#   handled        no merge onto the default branch, with a cited decision;
+#   ended          no merge onto the default branch, and no decision: every
+#                  pull request closed unmerged or merged into another base,
+#                  or none at all.
 #
-# `unreadable` and `open-pr` are refusals: they send the run back to `wait`
-# with nothing written to the record, the reason stored as data in context key
-# coord/off_path_facts.json ({verdict, unit, visit, why}). A unit whose pull
-# requests reach none of the three (a merge into another base, say) holds the
-# state for now (exit 2, the reason on stderr, nothing stored); the exit's
-# other outcomes come with its later rows.
+# `unreadable`, `open-pr`, `bad-decision` and `unmerged-work` are refusals:
+# they send the run back to `wait` with nothing written to the record, the
+# reason stored as data in context key coord/off_path_facts.json ({verdict,
+# unit, visit, why}).
 #
-# On `landed` the facts are stored, key-sealed to this visit, in context key
-# coord/off_path_facts.json:
+# On `landed`, `ended` or `handled` the facts are stored, key-sealed to this
+# visit, in context key coord/off_path_facts.json:
 #
 #   {verdict, unit, visit, prs: [...unit-prs.sh's records], instance,
-#    decision: null, reason, prior: {pr_cell, verified_head, repo, branch}}
+#    decision: null | {session, id, decider_kind, decider, surface, reading,
+#    reason, time}, reason, prior: {pr_cell, verified_head, repo, branch}}
 #
 # where `visit` is the log position of this entry into off_path_facts and
 # `prior` the row's cells before any write (the re-reads take the repository,
 # branch and cell from there, since the write blanks the cell), and the token
-# `landed <unit> keyseal:<seq>:<sha256>` is printed sealed to this visit
+# `<verdict> <unit> keyseal:<seq>:<sha256>` is printed sealed to this visit
 # (captured as OFF_PATH_FACTS). state-holding.sh --off-path and
 # state-confirm.sh read the facts only through that key seal.
 #
-# Exit codes: 0 a token printed; 2 the holding or niwa's listing couldn't be
-# read, or the facts reach no outcome yet (tick again once the cause is
-# fixed); 64 usage.
+# Exit codes: 0 a token printed; 2 the holding, niwa's listing or the
+# manager's log couldn't be read (tick again once the cause is fixed); 64
+# usage.
 set -uo pipefail
 
 PROG=off-path-facts
@@ -89,6 +105,8 @@ REASON=$(printf '%s' "$EV" | jq -r 'def cut: if utf8bytelength > 200 then .[0:le
     | explode | map(if . < 32 or . == 127 or . == 59 then 32 else . end) | implode
     | gsub(" +"; " ") | ltrimstr(" ") | rtrimstr(" ") | cut')
 [ -n "$REASON" ] || die2 "the off-path event carries no reason (report)"
+# The cited decision, when there is one: `<session> <12-digit id>`.
+CITE=$(printf '%s' "$EV" | jq -r '.fields.decision // "" | tostring')
 
 ROW=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$UNIT" --read)
 case $? in
@@ -121,6 +139,20 @@ OPEN=$(up_open_list "$T/prs.json")
 [ -z "$OPEN" ] || refuse open-pr "$OPEN is still open; a unit with an open or draft pull request isn't closed through the exit" \
     "$(jq -r '[.[] | select(.state == "OPEN") | "\(.repo)/pull/\(.number)"] | join("+")' "$T/prs.json")"
 
+# The cited decision, judged before any outcome stands on it.
+echo null > "$T/decision.json"
+if [ -n "$CITE" ]; then
+    RE_CITE='^([A-Za-z0-9][A-Za-z0-9._-]{0,127}) ([0-9]{12})$'
+    [[ $CITE =~ $RE_CITE ]] \
+        || refuse bad-decision "the decision citation [${CITE:0:80}] is not <session> <12-digit id>" malformed
+    up_decision "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$UNIT" "$SESSION" "$T/decision.json"
+    case $? in
+        0) ;;
+        1) refuse bad-decision "$UP_WHY" "$UP_DEC_SLUG" ;;
+        *) die2 "$UP_WHY" ;;
+    esac
+fi
+
 # The worker's instance, in niwa's listing at the workspace root.
 ROOT=$(dc_workspace_root) || die2 "no workspace root to look for $UNIT's instance from"
 dc_find_session "$ROOT" "$UNIT" >/dev/null
@@ -130,15 +162,26 @@ case $? in
     *) die2 "niwa's listing can't be read, so $UNIT's instance can't be told" ;;
 esac
 
-VERDICT=$(up_outcome "$T/prs.json") \
-    || die2 "none of $UNIT's pull requests ($(jq -r 'map("\(.repo)#\(.number) \(.state)\(if .state == "MERGED" then " into \(.base)" else "" end)") | join(", ") | if . == "" then "none" else . end' "$T/prs.json")) merged onto its default branch; only a merged one closes through the exit yet"
+VERDICT=$(up_outcome "$T/prs.json") || die2 "the pull requests read are not a list"
+if [ "$VERDICT" = ended ]; then
+    # A live worker whose branch holds work no merge carries: teardown
+    # wouldn't remove it, so the unit can't close as ended or handled yet.
+    if [ "$INSTANCE" = present ] && [ -n "$UBRANCH" ]; then
+        up_branch_ahead "$UREPO" "$UBRANCH" "$T/prs.json" > "$T/ahead" || refuse unreadable "$UP_WHY"
+        AHEAD=$(cat "$T/ahead")
+        [ "$AHEAD" = 0 ] || refuse unmerged-work \
+            "$UBRANCH in $UREPO holds $AHEAD commits beyond the default branch that no merged pull request carries, and $UNIT's instance is present; get the work into a pull request, or have the worker removed, and tick the off-path event again" \
+            "$UBRANCH"
+    fi
+    jq -e '. != null' "$T/decision.json" >/dev/null && VERDICT=handled
+fi
 
 jq -n --arg v "$VERDICT" --arg u "$UNIT" --argjson visit "$CUR" --slurpfile p "$T/prs.json" \
     --arg i "$INSTANCE" --arg r "$REASON" --arg c "$PR_CELL" --arg h "$PRIOR_HEAD" \
-    --arg repo "$UREPO" --arg b "$UBRANCH" \
-    '{verdict: $v, unit: $u, visit: $visit, prs: $p[0], instance: $i, decision: null, reason: $r,
+    --arg repo "$UREPO" --arg b "$UBRANCH" --slurpfile dec "$T/decision.json" \
+    '{verdict: $v, unit: $u, visit: $visit, prs: $p[0], instance: $i, decision: $dec[0], reason: $r,
       prior: {pr_cell: $c, verified_head: $h, repo: $repo, branch: $b}}' > "$T/facts.json" || die2 "cannot build the facts"
-echo "$PROG: $VERDICT: $UNIT ($(up_merged_list "$T/prs.json")); instance $INSTANCE" >&2
+echo "$PROG: $VERDICT: $UNIT (merged: $(up_merged_list "$T/prs.json"); closed: $(up_closed_list "$T/prs.json")); instance $INSTANCE" >&2
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state off_path_facts --file "$T/facts.json" --key coord/off_path_facts.json) \
     || die2 "cannot store the facts"
 bl_seal "$SESSION" off_path_facts "$VERDICT $UNIT keyseal:${KS#sealed:}" 0 || exit 2

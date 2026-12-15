@@ -172,13 +172,165 @@ up_read() { up_unit_prs "$@" && up_mark_default "$4"; }
 
 # up_outcome <prs-file>: the outcome the pull requests give, printed:
 # open-pr when any of them is open or a draft (it is refused, whatever else
-# merged), else landed when one merged onto the default branch. Anything else
-# prints nothing and returns 1; the other outcomes come with the exit's later
-# rows.
+# merged), else landed when one merged onto the default branch, else ended
+# (every one closed unmerged or merged into another base, or none at all). A
+# cited decision turns ended into handled; that is off-path-facts.sh's call,
+# not this one's. Returns 1, printing nothing, only when the file isn't a
+# list of records.
 up_outcome() {
+    jq -e 'type == "array"' "$1" >/dev/null || return 1
     if jq -e 'any(.[]; .state == "OPEN")' "$1" >/dev/null; then echo open-pr; return 0; fi
-    jq -e 'any(.[]; .state == "MERGED" and .on_default)' "$1" >/dev/null || return 1
-    echo landed
+    if jq -e 'any(.[]; .state == "MERGED" and .on_default)' "$1" >/dev/null; then echo landed; return 0; fi
+    echo ended
+}
+
+# up_base_word <word>: the word up_outcome gives for facts that read <word>:
+# handled is ended with a decision, so a re-read that gives ended still
+# holds a handled close.
+up_base_word() { case "$1" in handled) echo ended ;; *) echo "$1" ;; esac; }
+
+# up_closed_list <prs-file>: the entry's `closed:` value, every pull request
+# closed unmerged as `<repo>#<n>` and every one merged into a base other than
+# the default branch as `<repo>#<n> into <base>`, by number, comma separated,
+# or `none`.
+up_closed_list() {
+    jq -r '[.[] | select(.state == "CLOSED" or (.state == "MERGED" and (.on_default | not)))] | sort_by(.number)
+        | if length == 0 then "none"
+          else map("\(.repo)#\(.number)\(if .state == "MERGED" then " into \(.base)" else "" end)") | join(", ") end' "$1"
+}
+
+# up_branch_ahead <repo> <branch> <prs-file>: how many commits the unit's
+# branch holds beyond <repo>'s default branch that no merged pull request
+# carries, printed. A branch GitHub doesn't have holds none, and so does one
+# whose head is the head of a pull request in <prs-file> that merged (into
+# any base): that merge carries every commit on it. Otherwise the count is
+# GitHub's comparison of the default branch with the branch's head commit
+# (its ahead_by), the test teardown-handoff.sh's dc_branch_ahead applies
+# before it removes a worker. Returns 0 printed; 1 a read failed or came
+# back outside the shape asked for, the reason in UP_WHY.
+up_branch_ahead() {
+    local repo=$1 br=$2 f=$3 d sha def n
+    UP_WHY=
+    up_branch_ok "$br" || { UP_WHY="the branch [${br:0:80}] is not a branch name"; return 1; }
+    d=$(mktemp -d "${TMPDIR:-/tmp}/unit-prs.XXXXXX") || { UP_WHY="cannot make a temporary directory"; return 1; }
+    if ! bl_gh "$d/ref" api --method GET "repos/$repo/git/ref/heads/$br"; then
+        if [ "$(cat "$d/ref.fail" 2>/dev/null)" = notfound ]; then rm -rf "$d"; echo 0; return 0; fi
+        UP_WHY="$repo's branch $br could not be read ($(cat "$d/ref.fail" 2>/dev/null))"
+        rm -rf "$d"; return 1
+    fi
+    sha=$(jq -r '.object.sha // "" | tostring' "$d/ref")
+    bl_sha_ok "$sha" || { UP_WHY="$repo's branch $br names no commit"; rm -rf "$d"; return 1; }
+    if jq -e --arg h "$sha" 'any(.[]; .state == "MERGED" and .head_oid == $h)' "$f" >/dev/null; then
+        rm -rf "$d"; echo 0; return 0
+    fi
+    if ! bl_gh "$d/repo" api --method GET "repos/$repo"; then
+        UP_WHY="$repo could not be read ($(cat "$d/repo.fail" 2>/dev/null))"; rm -rf "$d"; return 1
+    fi
+    def=$(jq -r '.default_branch // ""' "$d/repo")
+    bl_branch_ok "$def" || { UP_WHY="$repo's default branch [${def:0:80}] is not a branch name"; rm -rf "$d"; return 1; }
+    if ! bl_gh "$d/cmp" api --method GET "repos/$repo/compare/$def...$sha"; then
+        UP_WHY="the comparison of $repo's $def with $br could not be read ($(cat "$d/cmp.fail" 2>/dev/null))"
+        rm -rf "$d"; return 1
+    fi
+    n=$(jq -r '.ahead_by // "" | tostring' "$d/cmp")
+    [[ $n =~ ^[0-9]+$ ]] || { UP_WHY="the comparison of $repo's $def with $br gives no commit count"; rm -rf "$d"; return 1; }
+    rm -rf "$d"
+    echo "$n"
+}
+
+# up_decision <cite-session> <cite-id> <unit> <manager-session> <out>: a
+# decision cited to close <unit> as handled, read through
+# standing-provenance.sh (OFF_PATH_PROVENANCE names a stand-in, for tests)
+# with --writer <manager-session> and --kind, and judged by the off-path
+# exit's rules (docs/designs/DESIGN-cf2-off-path-exit.md, Decision 2). It is
+# refused when koto can't find or read it (not-found), when it is reversed
+# (reversed) or refused (refused), when it isn't a settled `judgment`
+# (not-settled), when it names no decider (no-decider), when its subject's
+# pointer isn't exactly `unit:<unit>` (wrong-unit; koto's judgment takes no
+# `unit` subject field, so the pointer carries it), when it was recorded at
+# or before the holding's dispatch (before-dispatch), and when a session
+# decided it that is the manager's own or one of its run (self-decided).
+#
+# The dispatch time is the latest `dispatch` evidence naming <unit> in the
+# manager's log; a holding with none there was carried in from an earlier
+# run, dispatched before this one started, so the run's own start stands in
+# for it, a later and so stricter bound. Nothing the manager writes in the
+# record decides it.
+#
+# Returns 0 accepted, writing {session, id, decider_kind, decider, surface,
+# reading, reason, time} to <out>; 1 refused, the short reason in
+# UP_DEC_SLUG and the whole one in UP_WHY; 2 the manager's log can't be read.
+UP_TS_JQ='def ts: if type != "string" then null
+    else ([capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<f>\\.[0-9]+)?(Z|\\+00:00)$")][0]
+        | if . == null then null else ((.s + "Z") | fromdateiso8601) + ("0\(.f // ".0")" | tonumber) end) end;'
+up_decision() {
+    local cs=$1 cid=$2 unit=$3 mgr=$4 out=$5 d floor p
+    UP_WHY= UP_DEC_SLUG=
+    p=${OFF_PATH_PROVENANCE:-$HERE/standing-provenance.sh}
+    d=$(mktemp -d "${TMPDIR:-/tmp}/unit-prs.XXXXXX") || { UP_WHY="cannot make a temporary directory"; return 2; }
+    floor=$(bash "$HERE/coord-log.sh" evidence --session "$mgr" --state dispatch --where "topic=$unit" 2>/dev/null)
+    case $? in
+        0) floor=$(printf '%s' "$floor" | jq -r '.timestamp // ""') ;;
+        1) floor=$(bash "$HERE/coord-log.sh" run-start --session "$mgr" 2>/dev/null) || floor= ;;
+        *) floor= ;;
+    esac
+    [ -n "$floor" ] || { UP_WHY="the manager's log gives no time the holding was dispatched"; rm -rf "$d"; return 2; }
+    bash "$p" --writer "$mgr" --kind "$cs" "$cid" > "$d/prov" < /dev/null
+    if ! jq -e 'type == "object"' "$d/prov" >/dev/null; then
+        UP_DEC_SLUG=not-found UP_WHY="the decision $cs $cid could not be read"; rm -rf "$d"; return 1
+    fi
+    UP_DEC_SLUG=$(jq -r --arg u "unit:$unit" --arg floor "$floor" "$UP_TS_JQ"'
+        if .status == "reversed" then "reversed"
+        elif .status == "refused" then "refused"
+        elif .status != "in-effect" then "not-found"
+        elif .kind != "judgment" or .outcome != "settled" then "not-settled"
+        elif (.decider.kind | IN("session", "person") | not)
+            or (.decider.kind == "session" and ((.decider.session // "") == ""))
+            or (.decider.kind == "person" and ((.quoted.handle // "") == "")) then "no-decider"
+        elif (.quoted.subject.pointer // null) != $u then "wrong-unit"
+        elif (.time | ts) == null or ($floor | ts) == null or ((.time | ts) <= ($floor | ts)) then "before-dispatch"
+        elif .decider.kind == "session" and ((.writer.run // null) | type) != "array" then "not-found"
+        elif .decider.kind == "session" and (.decider.session as $s | any(.writer.run[]; . == $s)) then "self-decided"
+        else "" end' "$d/prov") || UP_DEC_SLUG=not-found
+    case "$UP_DEC_SLUG" in
+        "") ;;
+        not-found) UP_WHY="koto can't find or read the decision $cs $cid ($(jq -r '.why // "no reason given" | tostring | .[0:200]' "$d/prov"))" ;;
+        reversed) UP_WHY="the decision $cs $cid is reversed" ;;
+        refused) UP_WHY="the decision $cs $cid is refused" ;;
+        not-settled) UP_WHY="the decision $cs $cid is a $(jq -r '"\(.kind // "kind koto doesn'"'"'t name") \(.outcome // "")"' "$d/prov"), not a settled judgment" ;;
+        no-decider) UP_WHY="the decision $cs $cid names no decider" ;;
+        wrong-unit) UP_WHY="the decision $cs $cid's subject pointer is [$(jq -r '.quoted.subject.pointer // "" | tostring' "$d/prov")], not unit:$unit" ;;
+        before-dispatch) UP_WHY="the decision $cs $cid was recorded at $(jq -r '.time // "no time" | tostring' "$d/prov"), not after $unit was dispatched ($floor)" ;;
+        self-decided) UP_WHY="the decision $cs $cid was decided by $(jq -r '.decider.session' "$d/prov"), the manager's own session or one of its run; a manager can't authorize its own closure" ;;
+        *) UP_DEC_SLUG=not-found UP_WHY="the decision $cs $cid could not be judged" ;;
+    esac
+    if [ -n "$UP_DEC_SLUG" ]; then rm -rf "$d"; return 1; fi
+    # Every text the entry quotes is data: control characters, `;` and `"`
+    # become spaces, and the reason is cut to 200 bytes, as the report is.
+    jq -c 'def clean: tostring | explode | map(if . < 32 or . == 127 or . == 59 or . == 34 then 32 else . end) | implode
+            | gsub(" +"; " ") | ltrimstr(" ") | rtrimstr(" ");
+        def cut: if utf8bytelength > 200 then .[0:length - 1] | cut else . end;
+        {session, id, decider_kind: .decider.kind,
+        decider: ((if .decider.kind == "session" then .decider.session else .quoted.handle end) | clean),
+        surface: ((if .decider.kind == "session" then "session" else (.decider.surface // "unknown") end) | clean),
+        reading, reason: (.quoted.reason // "" | .[0:200] | clean | cut), time}' "$d/prov" > "$out" \
+        || { UP_DEC_SLUG=not-found UP_WHY="the decision $cs $cid's facts can't be put together"; rm -rf "$d"; return 1; }
+    rm -rf "$d"
+}
+
+# up_decision_check <facts-file> <manager-session>: the decision the facts
+# cite, judged again now (up_decision), so one reversed or otherwise no longer
+# holding after the check doesn't stand. Facts with no decision pass. Returns
+# as up_decision.
+up_decision_check() {
+    local f=$1 mgr=$2 cs cid
+    UP_WHY= UP_DEC_SLUG=
+    jq -e '.decision == null' "$f" >/dev/null && return 0
+    cs=$(jq -r '.decision.session // ""' "$f"); cid=$(jq -r '.decision.id // ""' "$f")
+    up_decision "$cs" "$cid" "$(jq -r '.unit' "$f")" "$mgr" "$f.dec"
+    local rc=$?
+    rm -f "$f.dec"
+    return $rc
 }
 
 # up_open_list <prs-file>: the open pull requests, `<repo>#<n>` (with
@@ -248,10 +400,16 @@ up_sealed_facts() {
 
 # up_entry_text <facts-file>: the `off-path` entry the facts call for:
 #   off-path <unit>: <outcome>; merged: <...|none>; closed: <...|none>;
-#   instance: <present|gone>; reason: <text>
+#   instance: <present|gone>; reason: <text>[; decided by <decider> via
+#   <surface> (<session> <id>): "<the decision's reason>"]
+# The decision clause comes only with a cited decision, after the manager's
+# reason, which carries no `;` and so can't forge it.
 up_entry_text() {
-    local merged
-    merged=$(jq '.prs' "$1" > "$1.prs" && up_merged_list "$1.prs") || return 1
+    local merged closed
+    jq '.prs' "$1" > "$1.prs" || return 1
+    merged=$(up_merged_list "$1.prs") && closed=$(up_closed_list "$1.prs") || { rm -f "$1.prs"; return 1; }
     rm -f "$1.prs"
-    jq -r --arg m "$merged" '"off-path \(.unit): \(.verdict); merged: \($m); closed: none; instance: \(.instance); reason: \(.reason)"' "$1"
+    jq -r --arg m "$merged" --arg c "$closed" '"off-path \(.unit): \(.verdict); merged: \($m); closed: \($c); instance: \(.instance); reason: \(.reason)"
+        + (if .decision == null then ""
+           else .decision | "; decided by \(.decider_kind) \(.decider) via \(.surface) (\(.session) \(.id)): \"\(.reason)\"" end)' "$1"
 }

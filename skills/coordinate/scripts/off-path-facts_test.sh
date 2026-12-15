@@ -9,8 +9,11 @@
 # a draft from the unit's branch, naming it in the token and the stored
 # reason, sealed and with no key seal; a fork's pull request from the same
 # branch name ignored, so the unit reads landed; two merges read landed, both
-# in the facts; a merge into a base other than the default branch holds the
-# state (exit 2), printing no token and storing nothing; and a Pull request
+# in the facts; ended for a merge into another base, a closed pull request or
+# none at all; unmerged-work for a live worker whose branch is ahead with no
+# merge carrying its head, and unreadable when that branch can't be read;
+# handled for an ended unit citing a settled judgment, a cited decision kept
+# beside landed, and bad-decision for each way a citation fails; and a Pull request
 # cell whose head isn't the unit's branch, or that names another repository,
 # read as unreadable, sealed, with the reason stored.
 #
@@ -34,7 +37,7 @@ PERMIT="readable merge:permit close:permit teardown:permit release:permit"
 WS="$T/ws"
 mkdir -p "$WS/.niwa"
 : > "$WS/.niwa/workspace.toml"
-printf '#!/usr/bin/env bash\n[ "$1 ${2-}" = "list --json" ] || exit 2\necho "[]"\n' > "$T/bin/niwa"
+printf '#!/usr/bin/env bash\n[ "$1 ${2-}" = "list --json" ] || exit 2\ncat "%s" 2>/dev/null || echo "[]"\n' "$T/niwa-list" > "$T/bin/niwa"
 chmod +x "$T/bin/niwa"
 export NIWA="$T/bin/niwa"
 
@@ -110,13 +113,100 @@ run
 eq "two merges, none open: landed" "0 landed" "$RC ${OUT%% feat-1*}"
 eq "  ... both in the facts" "12 15" "$(facts | jq -r '[.prs[] | select(.state == "MERGED" and .on_default) | .number] | join(" ")')"
 
-echo "== a merge into another base holds, storing nothing =="
+echo "== ended: nothing merged onto the default branch =="
 at_facts "$(merged 12 $MC12 | jq -c '.baseRefName = "release"')" "[$(merged 12 $MC12 | jq -c '.baseRefName = "release"')]"
 reach $MC12 diverged
 run
-eq "exit 2, no token" "2 " "$RC $OUT"
-eq "  ... and nothing stored" "" "$(facts)"
-grep -q 'MERGED into release' "$T/err" && ok "  ... saying where it merged" || bad "  ... saying where it merged" "$(cat "$T/err")"
+eq "a merge into release, the instance gone: ended, exit 0" "0 ended feat-1 keyseal" "$RC $(printf '%s' "$OUT" | cut -d: -f1)"
+sealed && ok "  ... sealed to off_path_facts" || bad "  ... sealed to off_path_facts" "$OUT"
+eq "  ... the facts keep it, with no decision" "ended release null" "$(facts | jq -r '"\(.verdict) \(.prs[0].base) \(.decision)"')"
+grep -q 'closed: acme/widgets#12 into release' "$T/err" && ok "  ... saying where it merged" || bad "  ... saying where it merged" "$(cat "$T/err")"
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"
+run
+eq "the holding's pull request closed unmerged: ended" "0 ended" "$RC ${OUT%% feat-1*}"
+at_facts "" "[]" ""
+run
+eq "no pull request at all: ended" "0 ended" "$RC ${OUT%% feat-1*}"
+
+echo "== unmerged-work: a live worker's branch holds work no merge carries =="
+HB=3333333333333333333333333333333333333333
+live() { echo '[{"session_name": "feat_1-0a1b2c3d", "path": "/w/feat_1-0a1b2c3d"}]' > "$T/niwa-list"; }
+branch_at() { # branch_at <sha> <ahead_by>
+    jq -nc --arg s "$1" '{ref: "refs/heads/feat/x", object: {sha: $s}}' > "$GH_BOARD_DIR/ref.out"
+    jq -nc --argjson n "$2" '{ahead_by: $n, status: "ahead"}' > "$GH_BOARD_DIR/compare-main...$1.out"
+}
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; live; branch_at $HB 2
+run
+eq "a closed pull request, the instance present, two commits ahead: unmerged-work" "0 unmerged-work feat-1 feat/x" "$RC ${OUT% sealed:*}"
+sealed && ok "  ... sealed to off_path_facts" || bad "  ... sealed to off_path_facts" "$OUT"
+case "$OUT" in *keyseal*) bad "  ... no key seal" "$OUT" ;; *) ok "  ... no key seal" ;; esac
+eq "  ... the stored reason counts the commits" "unmerged-work true" "$(facts | jq -r '"\(.verdict) \(.why | contains("holds 2 commits"))"')"
+at_facts "$(merged 12 $MC12 $HB | jq -c '.baseRefName = "release"')" "[$(merged 12 $MC12 $HB | jq -c '.baseRefName = "release"')]"
+reach $MC12 diverged; live; branch_at $HB 2
+run
+eq "the branch's head carried by a merge into release: ended" "0 ended" "$RC ${OUT%% feat-1*}"
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; live; branch_at $HB 0
+run
+eq "a live branch with nothing beyond the default branch: ended" "0 ended" "$RC ${OUT%% feat-1*}"
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; live
+echo 'gh: server error (HTTP 502)' > "$GH_BOARD_DIR/ref.err"; echo 1 > "$GH_BOARD_DIR/ref.rc"
+unreadable "a branch read that fails, the instance present" "could not be read"
+rm -f "$T/niwa-list"
+
+echo "== handled: ended with a decision that holds =="
+# A stand-in for standing-provenance.sh --writer --kind: prints $T/prov.
+printf '#!/usr/bin/env bash\ncat "%s"\n' "$T/prov" > "$T/prov.sh"
+export OFF_PATH_PROVENANCE="$T/prov.sh"
+prov() { # prov [jq edit]: a settled judgment by person bob, pointer unit:feat-1, after the run started
+    jq -nc '{session: "dir-1", id: "000000000004", status: "in-effect", kind: "judgment", outcome: "settled",
+        time: "2026-12-02T10:00:00.000Z", reading: null,
+        decider: {kind: "person", surface: "relay"}, writer: {run: ["coordinate-demo-x"]},
+        quoted: {subject: {what: "close", pointer: "unit:feat-1"}, reason: "dropped by the owner", handle: "bob"}}' \
+        | jq -c "${1:-.}" > "$T/prov"
+}
+# at_decided <cite>: an ended unit (its pull request closed) whose event cites <cite>.
+at_decided() {
+    at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"
+    jq -nc --arg d "$1" '{event: "off-path", unit: "feat-1", report: "dropped", decision: $d}' > "$T/ev"
+    bt_evidence "$S" wait "$(cat "$T/ev")"
+    bt_enter "$S" off_path_facts
+}
+prov; at_decided "dir-1 000000000004"
+run
+eq "a closed pull request with a settled judgment by bob: handled" "0 handled feat-1 keyseal" "$RC $(printf '%s' "$OUT" | cut -d: -f1)"
+sealed && ok "  ... sealed to off_path_facts" || bad "  ... sealed to off_path_facts" "$OUT"
+eq "  ... the facts keep the decision" "dir-1 000000000004 person bob relay" \
+    "$(facts | jq -r '.decision | "\(.session) \(.id) \(.decider_kind) \(.decider) \(.surface)"')"
+prov '.quoted.reason = "drop it; \"now\"\nplease"'; at_decided "dir-1 000000000004"
+run
+eq "a decision reason with ; \" and a newline is kept as data" 'drop it now please' "$(facts | jq -r '.decision.reason')"
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; reach $MC12 behind
+bt_evidence "$S" wait '{"event":"off-path","unit":"feat-1","report":"merged","decision":"dir-1 000000000004"}'
+bt_enter "$S" off_path_facts
+run
+eq "a decision cited beside a merge onto main: still landed" "0 landed" "$RC ${OUT%% feat-1*}"
+eq "  ... with the decision in the facts" "bob" "$(facts | jq -r '.decision.decider')"
+
+echo "== bad-decision =="
+# bad <label> <slug> <cite> [prov jq edit]
+bad_dec() {
+    prov "${4:-.}"; at_decided "$3"
+    run
+    eq "$1: bad-decision $2" "0 bad-decision feat-1 $2" "$RC ${OUT% sealed:*}"
+    case "$OUT" in *keyseal*) bad "$1: no key seal" "$OUT" ;; *) ok "$1: no key seal" ;; esac
+}
+bad_dec "a citation that isn't <session> <id>" malformed "dir-1 4"
+bad_dec "a decision koto can't find" not-found "dir-1 000000000004" '{why: "no such decision"}'
+bad_dec "a reversed decision" reversed "dir-1 000000000004" '.status = "reversed"'
+bad_dec "a refused decision" refused "dir-1 000000000004" '.status = "refused"'
+bad_dec "a provisional state choice" not-settled "dir-1 000000000004" '.kind = "state-choice" | .outcome = "provisional"'
+bad_dec "a decision with no decider" no-decider "dir-1 000000000004" '.quoted.handle = ""'
+bad_dec "a decision about another unit" wrong-unit "dir-1 000000000004" '.quoted.subject.pointer = "unit:feat-2"'
+bad_dec "a decision recorded before the run started" before-dispatch "dir-1 000000000004" '.time = "2026-09-01T10:00:00.000Z"'
+bad_dec "a decision by the manager's own run" self-decided "dir-1 000000000004" \
+    '.decider = {kind: "session", session: "coordinate-demo-x", surface: "session"}'
+eq "  ... the stored reason says why" "true" "$(facts | jq -r '.why | contains("authorize its own closure")')"
+unset OFF_PATH_PROVENANCE
 
 echo "== unreadable =="
 unreadable() { # unreadable <label> <why-fragment>

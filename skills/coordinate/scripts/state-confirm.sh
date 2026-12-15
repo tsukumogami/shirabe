@@ -608,20 +608,36 @@ off_path_facts)
         "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
     NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
     jq '.prs' "$T/opf.json" > "$T/was.json" || lib_die2 "jq failed"
-    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
+    if [ "$NOW_WORD" != "$(up_base_word "$UP_WORD")" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
         VERDICT=conflict; REASON="off_path_facts read $UNIT as $UP_WORD, and GitHub now gives $NOW_WORD (merged: $(up_merged_list "$T/prs.json"))"; finish
     fi
-    HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')
+    # A cited decision, judged again: one that no longer holds is a conflict.
+    up_decision_check "$T/opf.json" "$SESSION"
+    case $? in
+        0) ;;
+        1) VERDICT=conflict; REASON="the decision off_path_facts read for $UNIT no longer holds: $UP_WHY"; finish ;;
+        *) lib_die2 "$UP_WHY" ;;
+    esac
     up_entry_text "$T/opf.json" > "$T/entry.txt" || lib_die2 "cannot build the off-path entry"
-    EXPECT="the Holdings row for $UNIT with its Pull request cell blank and Verified head $HEAD, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
-    holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == "" and .verified_head == $h)' --arg t "$UNIT" --arg h "$HEAD" || OKX=0
+    if [ "$UP_WORD" = landed ]; then
+        HEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')
+        EXPECT="the Holdings row for $UNIT with its Pull request cell blank and Verified head $HEAD, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
+        holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == "" and .verified_head == $h)' --arg t "$UNIT" --arg h "$HEAD" || OKX=0
+    else
+        # ended or handled: the row keeps the cells the check read, and only
+        # the entry is written, so the entry's own time is the ordering.
+        OPF_ROWLESS=1
+        EXPECT="the Holdings row for $UNIT with the cells off_path_facts read, and its off-path entry (state-holding.sh --off-path --topic $UNIT)"
+        holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == $c and (.verified_head // "") == $h)' --arg t "$UNIT" \
+            --arg c "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" --arg h "$(jq -r '.prior.verified_head // ""' "$T/opf.json")" || OKX=0
+    fi
     ENTRIES=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2> /dev/null) || lib_die2 "cannot list the entries"
     printf '%s' "$ENTRIES" | jq -e --rawfile x "$T/entry.txt" --arg c "${EVT:0:19}Z" \
         'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= $c)' > /dev/null || OKX=0
     ;;
 esac
 
-if [ "$OKX" = 1 ] && [ "$SOURCE" = off_path_facts ] && later "$WRITTEN" "$EVT"; then
+if [ "$OKX" = 1 ] && [ "$SOURCE" = off_path_facts ] && { [ "${OPF_ROWLESS:-0}" = 1 ] || later "$WRITTEN" "$EVT"; }; then
     VERDICT=off-path-closed; REASON="$EXPECT, written $WRITTEN"
 elif [ "$OKX" = 1 ] && [ "$DURABLE" = 1 ]; then
     VERDICT=confirmed; REASON="$EXPECT, a merge already made, so held whenever written (record written $WRITTEN)"

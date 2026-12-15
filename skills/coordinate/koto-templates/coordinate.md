@@ -738,7 +738,7 @@ states:
         description: With a report or progress event whose message names the worker's pull request, that pull request as its URL or as owner/repo#number. report_facts has it written onto a holding that has none yet, after checking it on GitHub.
       decision:
         type: string
-        description: Required with an answer or evidence event, which does not leave wait without it; the decision entry it names, as a plain number.
+        description: Required with an answer or evidence event, which does not leave wait without it; the decision entry it names, as a plain number. With an off-path event, optionally, a koto decision that the unit was handled, cited as `<session> <12-digit id>`.
       round:
         type: string
         description: Required with an answer event, which does not leave wait without it; the round it names, as a plain number.
@@ -1956,12 +1956,16 @@ states:
 
   # The off-path exit (docs/designs/DESIGN-cf2-off-path-exit.md):
   # off-path-facts.sh reads the unit wait's off-path event names, its
-  # holding's pull request on GitHub and its instance in niwa's listing, and
-  # key-seals the facts to this visit. `open-pr` (a pull request of the unit
-  # still open) and `unreadable` (facts that can't be trusted) go back to
-  # wait with nothing written. `landed`, a pull request merged onto
-  # its default branch, goes to record, whose directive writes the outcome
-  # (state-holding.sh --off-path) before state-confirm.sh confirms it.
+  # holding's pull requests on GitHub, its instance in niwa's listing and any
+  # decision the event cites, and key-seals the facts to this visit.
+  # `open-pr` (a pull request of the unit still open), `unreadable` (facts
+  # that can't be trusted), `bad-decision` (a cited decision that doesn't
+  # hold) and `unmerged-work` (a live worker's branch holding work no merge
+  # carries) go back to wait with nothing written. `landed` (a pull request
+  # merged onto its default branch), `ended` (none merged there) and
+  # `handled` (none merged there, on a cited decision) go to record, whose
+  # directive writes the outcome (state-holding.sh --off-path) before
+  # state-confirm.sh confirms it.
   off_path_facts:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/off-path-facts.sh" --session "{{SESSION_NAME}}"'
@@ -1977,8 +1981,15 @@ states:
       - target: record
         when:
           gates.off_path_facts_verdict.exit_code: 240  # landed
-      # A refusal: an open or draft pull request tied to the unit, or facts
-      # that can't be trusted. Back to the hub with nothing written, and
+      - target: record
+        when:
+          gates.off_path_facts_verdict.exit_code: 242  # ended
+      - target: record
+        when:
+          gates.off_path_facts_verdict.exit_code: 243  # handled
+      # A refusal: an open or draft pull request tied to the unit, facts
+      # that can't be trusted, a cited decision that doesn't hold, or a live
+      # worker's unmerged work. Back to the hub with nothing written, and
       # teardown_topic cleared so no teardown takes the unit.
       - target: wait
         when:
@@ -1988,6 +1999,16 @@ states:
       - target: wait
         when:
           gates.off_path_facts_verdict.exit_code: 172  # unreadable
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 244  # bad-decision
+        context_assignments:
+          teardown_topic: ""
+      - target: wait
+        when:
+          gates.off_path_facts_verdict.exit_code: 245  # unmerged-work
         context_assignments:
           teardown_topic: ""
 
@@ -3520,12 +3541,14 @@ the row is gone, so run the printed command later to move the issue.
 
 Coming from `off_path_facts`, the one write is
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session {{SESSION_NAME}} --topic <the unit> --off-path`:
-it reads GitHub again, writes the holding's merged pair and the unit's
-`off-path` entry, and nothing else does. Exit 14 means the row was written and
-the entry wasn't: run it again. Exit 65 means GitHub or the row changed since
-the check read them, and nothing was written; the check confirms nothing then,
-and the run goes on from what the record says. Confirmed, the run goes to
-`teardown` for the unit's instance, as a `retire` would.
+it reads GitHub again (and any cited decision), writes the holding's merged
+pair for `landed`, leaves the row's cells as they are for `ended` and
+`handled`, writes the unit's `off-path` entry, and nothing else does. Exit 14
+means the row was written and the entry wasn't: run it again. Exit 65 means
+GitHub, the row or the cited decision changed since the check read them, and
+nothing was written; the check confirms nothing then, and the run goes on
+from what the record says. Confirmed, the run goes to `teardown` for the
+unit's instance, as a `retire` would.
 
 ## wait
 
@@ -4754,24 +4777,31 @@ through `land-merge.sh`'s re-read, so every hold standing on it needs its row.
 
 Reading what a unit that ended off the workflow's path came to. koto runs
 `off-path-facts.sh` itself: it reads the unit's pull requests on GitHub (the
-holding's own and every one from its branch in its repository) and the
-worker's instance in niwa's listing, and stores the facts, sealed to this
-visit, in `coord/off_path_facts.json`.
+holding's own and every one from its branch in its repository), the
+worker's instance in niwa's listing and any decision the event cites, and
+stores the facts, sealed to this visit, in `coord/off_path_facts.json`.
 
 <!-- details -->
 
-`landed` is a pull request merged onto its repository's default branch, with
-none of the unit's pull requests still open: the run goes to `record`, whose
-directive writes the outcome. Two readings send the run back to `wait` with
-nothing written and `teardown_topic` cleared, the reason in
+Three readings go to `record`, whose directive writes the outcome, when none
+of the unit's pull requests is still open: `landed`, a pull request merged
+onto its repository's default branch; `ended`, none merged there (each closed
+unmerged or merged into another base, or none at all); and `handled`, the
+same with a cited decision that holds. Four readings send the run back to
+`wait` with nothing written and `teardown_topic` cleared, the reason in
 `coord/off_path_facts.json` (`why`): `open-pr`, a pull request of the unit
 still open or a draft, named in the token, which is merged or closed before
-the unit can close this way; and `unreadable`, facts that can't be trusted
-(a Pull request cell that isn't the unit's own pull request in its own
-repository and branch, a read that failed, a list that may be cut short).
-Any other reading holds this state, with the reason in the action's output:
-a pull request merged into a base other than the default branch doesn't
-close the unit yet.
+the unit can close this way; `unreadable`, facts that can't be trusted (a
+Pull request cell that isn't the unit's own pull request in its own
+repository and branch, a read that failed, a list that may be cut short);
+`bad-decision`, a cited decision koto can't find, reversed or refused, not a
+settled judgment, with no decider, whose subject pointer isn't
+`unit:<the unit>`, recorded before the unit was dispatched, or decided by
+this run itself; and `unmerged-work`, a unit with nothing merged onto its
+default branch whose worker is still live and whose branch, named in the
+token, holds commits no merged pull request carries, which teardown wouldn't
+remove: get that work into a pull request, or have the worker removed, and
+tick the event again.
 
 ## finding_facts
 

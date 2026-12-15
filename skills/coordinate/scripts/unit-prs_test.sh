@@ -8,7 +8,10 @@
 # branch, reads as open-pr and is named; a fork's pull request from a branch
 # of the same name is dropped, so it reads neither open nor landed; two merges
 # read landed, the later by merge time giving the head and the entry listing
-# both; a merge into a base other than the default branch is no outcome; a
+# both; a merge into a base other than the default branch, a closed one and
+# none at all read ended, listed under closed with their base; the commits a
+# branch holds beyond the default branch, and a merge that carries them; the
+# entry's closed list and decision clause; a
 # cell naming a pull request in another repository, a fork's, or one whose
 # head isn't the unit's branch, a list of 100, a list that leaves out the
 # row's own, and a branch git wouldn't take are each a read that can't be
@@ -108,13 +111,74 @@ eq "landed" landed "$(up_outcome "$T/prs.json")"
 eq "the head comes from the later merge, #15" "15 $H15" "$(up_latest_merge "$T/prs.json" | jq -r '"\(.number) \(.head_oid)"')"
 eq "the merged list names both, in merge order" "acme/widgets#12 $MC12 by alice, acme/widgets#15 $MC15 by alice" "$(up_merged_list "$T/prs.json")"
 
-echo "== a merge into another base is no outcome =="
+echo "== a merge into another base reads ended, listed as closed with its base =="
 fresh "$(merged 12 $MC16 $H12 2026-12-01T10:00:00Z | jq -c '.baseRefName = "release"')" \
     "[$(merged 12 $MC16 $H12 2026-12-01T10:00:00Z | jq -c '.baseRefName = "release"')]"
 reach $MC16 diverged
 read_all; eq "a merge into release reads" 0 $?
-up_outcome "$T/prs.json" > "$T/out"; eq "and reaches no outcome, printing nothing" "1 " "$? $(cat "$T/out")"
+eq "and reads ended" ended "$(up_outcome "$T/prs.json")"
 eq "it isn't on the default branch" false "$(jq -r '.[0].on_default' "$T/prs.json")"
+eq "the merged list is none" none "$(up_merged_list "$T/prs.json")"
+eq "the closed list names it with its base" "acme/widgets#12 into release" "$(up_closed_list "$T/prs.json")"
+fresh "$(merged 12 $MC16 $H12 2026-12-01T10:00:00Z | jq -c '.baseRefName = "release"')" \
+    "[$(merged 12 $MC16 $H12 2026-12-01T10:00:00Z | jq -c '.baseRefName = "release"'), $(merged 15 $MC15 $H15 2026-12-02T09:00:00Z)]"
+reach $MC16 diverged; reach $MC15 behind
+read_all; eq "a release merge beside a main merge reads" 0 $?
+eq "and reads landed" landed "$(up_outcome "$T/prs.json")"
+eq "the merged list names the main merge" "acme/widgets#15 $MC15 by alice" "$(up_merged_list "$T/prs.json")"
+eq "the closed list names the release merge" "acme/widgets#12 into release" "$(up_closed_list "$T/prs.json")"
+
+echo "== closed unmerged, or none at all, reads ended =="
+fresh "" "[$(pr 21 CLOSED), $(pr 19 CLOSED)]"
+read_all feat/x ''; eq "two closed pull requests read" 0 $?
+eq "ended" ended "$(up_outcome "$T/prs.json")"
+eq "the closed list names both, by number" "acme/widgets#19, acme/widgets#21" "$(up_closed_list "$T/prs.json")"
+fresh "" "[]"
+read_all feat/x ''; eq "a branch with no pull request reads" 0 $?
+eq "ended" ended "$(up_outcome "$T/prs.json")"
+eq "the closed list is none" none "$(up_closed_list "$T/prs.json")"
+echo 'not json' > "$T/bad.json"
+up_outcome "$T/bad.json" > "$T/out"; eq "a file that isn't a list reaches no outcome" "1 " "$? $(cat "$T/out")"
+eq "handled compares as ended" ended "$(up_base_word handled)"
+eq "landed compares as itself" landed "$(up_base_word landed)"
+
+echo "== the branch's commits beyond the default branch =="
+HB=3333333333333333333333333333333333333333
+ahead() { # ahead <prs-json> -> AH, AHRC
+    printf '%s\n' "$1" > "$T/ab.json"
+    BL_START=$SECONDS; up_branch_ahead acme/widgets feat/x "$T/ab.json" > "$T/ah.out"; AHRC=$?; AH=$(cat "$T/ah.out")
+}
+fresh "" "[]"
+jq -nc --arg s "$HB" '{ref: "refs/heads/feat/x", object: {sha: $s}}' > "$GH_BOARD_DIR/ref.out"
+echo '{"ahead_by": 3, "status": "ahead"}' > "$GH_BOARD_DIR/compare-main...$HB.out"
+ahead '[]'; eq "a branch three commits ahead, no merge carrying them" "0 3" "$AHRC $AH"
+grep -q -- "^api --method GET repos/acme/widgets/git/ref/heads/feat/x$" "$GH_BOARD_DIR/calls" \
+    && ok "  ... read by the branch's exact ref" || bad "  ... read by the branch's exact ref" "$(calls)"
+ahead "[$(merged 12 $MC16 $HB 2026-12-01T10:00:00Z | jq -c '{number, state, head_oid: .headRefOid}')]"
+eq "a merged pull request whose head is the branch's head carries them" "0 0" "$AHRC $AH"
+fresh "" "[]"
+echo 'gh: Not Found (HTTP 404)' > "$GH_BOARD_DIR/ref.err"; echo 1 > "$GH_BOARD_DIR/ref.rc"
+ahead '[]'; eq "a branch GitHub doesn't have holds none" "0 0" "$AHRC $AH"
+fresh "" "[]"
+echo 'gh: server error (HTTP 502)' > "$GH_BOARD_DIR/ref.err"; echo 1 > "$GH_BOARD_DIR/ref.rc"
+ahead '[]'; eq "a ref read that fails is no count" 1 "$AHRC"
+case "$UP_WHY" in *"could not be read"*) ok "  ... saying why" ;; *) bad "  ... saying why" "$UP_WHY" ;; esac
+fresh "" "[]"
+jq -nc --arg s "$HB" '{object: {sha: $s}}' > "$GH_BOARD_DIR/ref.out"
+echo '{"status": "ahead"}' > "$GH_BOARD_DIR/compare-main...$HB.out"
+ahead '[]'; eq "a comparison with no count is no count" 1 "$AHRC"
+
+echo "== the entry's closed list and decision clause =="
+jq -nc '{verdict: "handled", unit: "feat-1", instance: "gone", reason: "dropped by the owner",
+    prs: [{repo: "acme/widgets", number: 12, state: "CLOSED", base: "main", on_default: false, merge_commit: "", merged_by: "", merged_at: ""}],
+    decision: {session: "dir-1", id: "000000000004", decider_kind: "person", decider: "bob", surface: "relay",
+        reading: null, reason: "not needed any more", time: "2026-12-02T10:00:00.000Z"}}' > "$T/f.json"
+eq "a handled entry carries the closed list and the decision" \
+    'off-path feat-1: handled; merged: none; closed: acme/widgets#12; instance: gone; reason: dropped by the owner; decided by person bob via relay (dir-1 000000000004): "not needed any more"' \
+    "$(up_entry_text "$T/f.json")"
+jq -c '.verdict = "ended" | .decision = null | .prs = []' "$T/f.json" > "$T/g.json"
+eq "an ended entry with no pull request" \
+    'off-path feat-1: ended; merged: none; closed: none; instance: gone; reason: dropped by the owner' "$(up_entry_text "$T/g.json")"
 
 echo "== reads that can't be trusted =="
 # untrusted <label> <why-pattern> [branch [cell]]: up_read returns 1, UP_WHY saying why.

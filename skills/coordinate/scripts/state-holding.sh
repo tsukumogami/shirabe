@@ -143,16 +143,23 @@
 # gives the captured outcome or any pull request it rests on changed (a new
 # one, a state, a draft flag, a merge commit, or whether that is on the
 # default branch), or when the row's Pull request and Verified head cells are
-# no longer the ones the check read. Then, for
+# no longer the ones the check read, or when a decision the facts cite no
+# longer holds (unit-prs.sh up_decision_check). Then, for
 # `landed`, it writes the row's merged pair, the pair a merge_confirm landing
 # writes: the Pull request cell blank and the Verified head the head GitHub
 # merged, of the latest merge by merge time (dropping the Side effects merge
-# row at that head, as that write does). And it writes the `off-path` entry,
+# row at that head, as that write does); for `ended` and `handled`, nothing
+# merged onto the default branch, the row keeps its cells. And it writes the
+# `off-path` entry,
 #
-#   off-path <unit>: landed; merged: <repo>#<n> <sha> by <login>[, ...];
-#   closed: none; instance: <present|gone>; reason: <text>
+#   off-path <unit>: <landed|ended|handled>; merged: <repo>#<n> <sha> by
+#   <login>[, ...]|none; closed: <repo>#<n>[ into <base>][, ...]|none;
+#   instance: <present|gone>; reason: <text>[; decided by ...]
 #
-# the one kind state-entry.sh takes only from here. The row and the entry are
+# the one kind state-entry.sh takes only from here. --retire takes a row
+# that isn't merged once its unit's latest off-path entry closed it as ended
+# or handled, re-reading its pull requests and refusing (65) one open or one
+# merged onto the default branch since. The row and the entry are
 # two keys: when the row was written and the entry wasn't, it exits 14, and a
 # run again finds the row already written, writes only the entry, and prints
 # nothing new when the entry is there too. --off-path needs --session.
@@ -173,7 +180,7 @@ set -uo pipefail
 
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= OUTSIDE_TEXT= MERGED=0 NOPR_END=0
+SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
 SKIP_CHECKS=0
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -398,8 +405,37 @@ strand|retire)
                                 <<< "$ROW") || lib_die2 "jq failed"
                             ;;
                         *)
-                            [ "$MERGED" = 1 ] \
-                                || { echo "$NOT_RETIRED; $TOPIC is $ST and its teardown check confirms no removed teardown" >&2; exit 65; }
+                            # An unmerged row whose unit closed through the
+                            # off-path exit as ended or handled: its latest
+                            # off-path entry says so, and nothing merged
+                            # onto the default branch to mark the row. Its
+                            # pull requests are read again first: one now
+                            # open, or now merged onto the default branch,
+                            # isn't the outcome the entry recorded.
+                            if [ "$MERGED" = 0 ]; then
+                                if [ "$OVERRIDE" = 1 ]; then
+                                    ENT=$(bash "$HERE/state-entry.sh" --scope "$SCOPE" --name "$NAME" --repo "$REPO" --list) \
+                                        || lib_die2 "the entries can't be listed"
+                                else
+                                    ENT=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list) || lib_die2 "the entries can't be listed"
+                                fi
+                                OFFPATH_END=$(printf '%s' "$ENT" | jq -r --arg p "off-path $TOPIC: " \
+                                    '[.[] | select(.kind == "off-path" and (.text | type) == "string" and (.text | startswith($p)))]
+                                     | last // {} | .text // "" | ltrimstr($p) | split(";")[0]')
+                                case "$OFFPATH_END" in
+                                    ended|handled) ;;
+                                    *) echo "$NOT_RETIRED; $TOPIC is $ST, its teardown check confirms no removed teardown, and no off-path entry closed it as ended or handled" >&2; exit 65 ;;
+                                esac
+                                up_read "$(jq -r '.repo // "" | tostring' <<< "$ROW")" "$(jq -r '.branch // "" | tostring' <<< "$ROW")" \
+                                    "$(jq -r '.pull_request // "" | tostring' <<< "$ROW")" "$T/prs.json" \
+                                    || lib_die2 "$TOPIC's pull requests can't be read, so an open one can't be ruled out: $UP_WHY"
+                                OPEN=$(up_open_list "$T/prs.json")
+                                [ -z "$OPEN" ] || { echo "$PROG: refused: $TOPIC's pull request $OPEN is open; its off-path entry closed it as $OFFPATH_END, which no longer holds" >&2; exit 65; }
+                                MERGES=$(up_merged_list "$T/prs.json")
+                                [ "$MERGES" = none ] || { echo "$PROG: refused: $TOPIC's pull request $MERGES merged onto the default branch; its off-path entry closed it as $OFFPATH_END, which no longer holds" >&2; exit 65; }
+                                OUTSIDE_TEXT=$(jq -r --arg o "$OFFPATH_END" '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit closed through the off-path exit as \($o), with nothing merged onto its default branch."' \
+                                    <<< "$ROW") || lib_die2 "jq failed"
+                            fi
                             ;;
                     esac
                     ;;
@@ -422,7 +458,10 @@ offpath)
     [ "$UP_UNIT" = "$TOPIC" ] || { echo "$PROG: refused: off_path_facts read $UP_UNIT, not $TOPIC" >&2; exit 65; }
     NOW_TOPIC=$("$KOTO" context get "$SESSION" teardown_topic) || lib_die2 "cannot read teardown_topic"
     [ "$NOW_TOPIC" = "$TOPIC" ] || { echo "$PROG: refused: teardown_topic is [$NOW_TOPIC], not $TOPIC" >&2; exit 65; }
-    [ "$UP_WORD" = landed ] || { echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome this write doesn't take" >&2; exit 65; }
+    case "$UP_WORD" in
+        landed|ended|handled) ;;
+        *) echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome this write doesn't take" >&2; exit 65 ;;
+    esac
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
     # GitHub again, from the repository, branch and cell the check read: the
@@ -434,33 +473,55 @@ offpath)
         "$(jq -r '.prior.pr_cell' "$T/facts.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
     NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
     jq '.prs' "$T/facts.json" > "$T/was.json" || lib_die2 "jq failed"
-    if [ "$NOW_WORD" != "$UP_WORD" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
+    if [ "$NOW_WORD" != "$(up_base_word "$UP_WORD")" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
         echo "$PROG: refused: the pull requests changed since off_path_facts read them ($UP_WORD, now $NOW_WORD; merged: $(up_merged_list "$T/prs.json")$(o=$(up_open_list "$T/prs.json"); [ -z "$o" ] || printf '; open: %s' "$o")); nothing was written. Tick the off-path event again from wait." >&2
         exit 65
     fi
-    LATEST=$(up_latest_merge "$T/prs.json")
-    HEAD=$(printf '%s' "$LATEST" | jq -r '.head_oid // ""')
-    [[ $HEAD =~ $RE_SHA ]] || lib_die2 "the latest merge carries no head sha"
+    # A cited decision, judged again: one reversed, or otherwise no longer
+    # holding, since the check doesn't stand.
+    up_decision_check "$T/facts.json" "$SESSION"
+    case $? in
+        0) ;;
+        1) echo "$PROG: refused: the cited decision no longer holds: $UP_WHY; nothing was written. Tick the off-path event again from wait." >&2; exit 65 ;;
+        *) lib_die2 "$UP_WHY" ;;
+    esac
     jq -r '.prior.pr_cell' "$T/facts.json" > "$T/prior.cell"
-    if lib_row_merged "$ROW" && [ "$(jq -r '.verified_head' <<< "$ROW")" = "$HEAD" ]; then
-        # The row was written by an earlier run of this write: only the entry
-        # is owed.
+    if [ "$UP_WORD" != landed ]; then
+        # ended or handled: nothing merged onto the default branch, so the
+        # row's cells stay as the check read them and only the entry is
+        # written.
+        if [ "$(jq -r '.pull_request // ""' <<< "$ROW")" != "$(cat "$T/prior.cell")" ] \
+            || [ "$(jq -r '.verified_head // ""' <<< "$ROW")" != "$(jq -r '.prior.verified_head' "$T/facts.json")" ]; then
+            echo "$PROG: refused: $TOPIC's row changed since off_path_facts read it; nothing was written" >&2
+            exit 65
+        fi
+        up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
         OFFPATH_ROW_DONE=1
-    elif [ "$(jq -r '.pull_request // ""' <<< "$ROW")" != "$(cat "$T/prior.cell")" ] \
-        || [ "$(jq -r '.verified_head // ""' <<< "$ROW")" != "$(jq -r '.prior.verified_head' "$T/facts.json")" ]; then
-        echo "$PROG: refused: $TOPIC's row changed since off_path_facts read it; nothing was written" >&2
-        exit 65
+        cp "$T/parsed.json" "$T/next.json" || lib_die2 "cannot copy the record"
+    else
+        LATEST=$(up_latest_merge "$T/prs.json")
+        HEAD=$(printf '%s' "$LATEST" | jq -r '.head_oid // ""')
+        [[ $HEAD =~ $RE_SHA ]] || lib_die2 "the latest merge carries no head sha"
+        if lib_row_merged "$ROW" && [ "$(jq -r '.verified_head' <<< "$ROW")" = "$HEAD" ]; then
+            # The row was written by an earlier run of this write: only the entry
+            # is owed.
+            OFFPATH_ROW_DONE=1
+        elif [ "$(jq -r '.pull_request // ""' <<< "$ROW")" != "$(cat "$T/prior.cell")" ] \
+            || [ "$(jq -r '.verified_head // ""' <<< "$ROW")" != "$(jq -r '.prior.verified_head' "$T/facts.json")" ]; then
+            echo "$PROG: refused: $TOPIC's row changed since off_path_facts read it; nothing was written" >&2
+            exit 65
+        fi
+        up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
+        jq --arg t "$TOPIC" --arg h "$HEAD" '.holdings |= map(if .worker == $t then .pull_request = "" | .verified_head = $h else . end)' \
+            "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
+        # The merged pair settles the merge's Side effects row at that head, as
+        # the cleared cell after a confirmed merge does.
+        lib_pr_link "$(cat "$T/prior.cell")" || lib_die2 "the captured Pull request cell is not a link"
+        jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$HEAD" \
+            "$LIB_MERGE_ROW_JQ"' .side_effects |= map(select(merge_row($re; $pr; $sha) | not))' \
+            "$T/next.json" > "$T/settled.json" || lib_die2 "jq failed"
+        mv "$T/settled.json" "$T/next.json"
     fi
-    up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
-    jq --arg t "$TOPIC" --arg h "$HEAD" '.holdings |= map(if .worker == $t then .pull_request = "" | .verified_head = $h else . end)' \
-        "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
-    # The merged pair settles the merge's Side effects row at that head, as
-    # the cleared cell after a confirmed merge does.
-    lib_pr_link "$(cat "$T/prior.cell")" || lib_die2 "the captured Pull request cell is not a link"
-    jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$HEAD" \
-        "$LIB_MERGE_ROW_JQ"' .side_effects |= map(select(merge_row($re; $pr; $sha) | not))' \
-        "$T/next.json" > "$T/settled.json" || lib_die2 "jq failed"
-    mv "$T/settled.json" "$T/next.json"
     ;;
 write)
     jq -e 'type == "object"' "$ROWFILE" > /dev/null 2>&1 || { echo "$PROG: refused: the row file is not a JSON object" >&2; exit 65; }
@@ -544,6 +605,7 @@ if [ -n "$OUTSIDE_TEXT" ]; then
     # one (`; handoff <url>`, a `pr none` verdict with a link; shirabe#1075).
     RATIONALE="$TOPIC was retired after its worker was removed outside the run"
     [ "$NOPR_END" = 1 ] && RATIONALE="$TOPIC was retired after its unit ended with no pull request"
+    [ -n "$OFFPATH_END" ] && RATIONALE="$TOPIC was retired after its unit closed through the off-path exit as $OFFPATH_END"
     RE_HANDOFF='; handoff (https://github\.com/[^ ]+#issuecomment-[0-9]+)'
     [[ $CHECK_OUT =~ $RE_HANDOFF ]] && RATIONALE="$RATIONALE; handoff ${BASH_REMATCH[1]}"
     if [[ $RP =~ $RE_LEG_RP ]]; then

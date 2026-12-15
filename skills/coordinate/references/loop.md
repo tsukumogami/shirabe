@@ -596,15 +596,35 @@ stopping a live worker. The teardown pass and `--retire` end the holding, and
 passes eight states: `off_path_facts`, `record`, the five teardown states and
 `record` again.
 
-Two readings refuse, back to `wait` with `teardown_topic` cleared and
+A unit that ended with nothing merged onto its default branch (its pull
+requests closed unmerged or merged into another base, or none at all)
+closes the same way as `ended`, or as `handled` when the event also cites,
+as `decision`, a koto decision that the unit was handled: `<session> <id>`,
+the session that recorded it and its 12-digit id. The cited decision has to
+be a settled judgment with a decider, whose subject pointer is
+`unit:<unit>`, recorded after the unit was dispatched by a session outside
+this run. Record it from the deciding session with `koto decisions record
+<session> --kind judgment --outcome settled --by <decider> --subject
+what=<what> --subject pointer=unit:<unit>`. For `ended` and `handled`,
+`--off-path` leaves the row's cells as they were and writes only the
+entry; after the teardown pass, `--retire` ends the unmerged row on that
+entry, refusing (exit 65) while a pull request of the unit is open or once
+one has merged onto the default branch. A cited decision beside `landed` is
+checked the same way and quoted in its entry.
+
+Four readings refuse, back to `wait` with `teardown_topic` cleared and
 nothing written, the reason stored in `coord/off_path_facts.json`'s `why`:
 `open-pr`, a pull request tied to the unit still open or a draft, named in
-the reason; and `unreadable`, a read that can't be trusted (a Pull request
+the reason; `unreadable`, a read that can't be trusted (a Pull request
 cell that isn't the unit's own, a list that may be cut short, a failed
-read). A merge into another base reaches no outcome and holds
-`off_path_facts`, with the reason in the action's output. `--retire` of a
-row whose teardown was outside the run refuses (exit 65) while a pull
-request of its unit is open.
+read); `bad-decision`, a cited decision that doesn't hold (malformed, not
+found, reversed, refused, not a settled judgment, with no decider, about
+another unit, recorded before the dispatch, or decided by this run); and
+`unmerged-work`, a unit with nothing merged onto its default branch whose
+instance is still present and whose branch holds commits no merged pull
+request carries, which teardown wouldn't remove. `--retire` of a row whose
+teardown was outside the run refuses (exit 65) while a pull request of its
+unit is open.
 
 ## Counting Wakes
 

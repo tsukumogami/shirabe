@@ -984,14 +984,22 @@ Exit) leaves one `off-path` entry. Only `state-holding.sh --off-path` writes
 the kind; `state-entry.sh` refuses it from anyone else (exit 64). It reads:
 
 ```
-off-path <unit>: <landed>; merged: <owner/repo>#<n> <merge commit> by <login>[, ...]|none; closed: none; instance: <present|gone>; reason: <text>
+off-path <unit>: <landed|ended|handled>; merged: <owner/repo>#<n> <merge commit> by <login>[, ...]|none; closed: <owner/repo>#<n>[ into <base>][, ...]|none; instance: <present|gone>; reason: <text>[; decided by <person|session> <decider> via <surface> (<session> <id>): "<decision reason>"]
 ```
+
+`closed:` lists the pull requests that didn't merge onto the default branch:
+closed unmerged, or merged into another base, named after `into`. The
+decision clause follows when the event cited a decision, which the citation
+names by its subject pointer `unit:<unit>`.
 
 The facts come from `coord/off_path_facts.json`, which `off_path_facts`
 key-seals to its visit. The reason is the manager's `report`, kept as data:
-control characters and `;` become spaces, and it's cut to 200 bytes. The same
-write puts the row's merged pair in place, so the record step's check
-(`off-path-closed`) finds both, written after the capture.
+control characters and `;` become spaces, and it's cut to 200 bytes; the
+decision's reason, decider and surface are kept the same way, with `"` a
+space too. For `landed` the same write puts the row's merged pair in place,
+so the record step's check (`off-path-closed`) finds both, written after the
+capture; for `ended` and `handled` the row keeps the cells the check read
+and the check finds the entry alone.
 
 ### The alignment entry
 

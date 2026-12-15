@@ -132,8 +132,12 @@ stateDiagram-v2
     milestone_verdict --> record : evidence.unit: present, verdict: recorded
     milestone_verdict --> wait : verdict: deferred
     off_path_facts --> record : gates.off_path_facts_verdict.exit_code: 240
+    off_path_facts --> record : gates.off_path_facts_verdict.exit_code: 242
+    off_path_facts --> record : gates.off_path_facts_verdict.exit_code: 243
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 241
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 172
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 244
+    off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 245
     pick --> dispatch_check : choice: dispatch
     pick --> dispatch_check : choice: scope
     pick --> dispatch_check : choice: scope_ahead

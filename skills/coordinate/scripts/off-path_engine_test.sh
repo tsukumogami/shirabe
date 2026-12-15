@@ -19,7 +19,15 @@
 #   - record reads `off-path-closed` and goes to teardown; `removed` takes
 #     the run through the teardown pass, --retire removes the row, and record
 #     confirms on to pick_facts with teardown_topic empty;
-#   - the states between wait and pick_facts are the eight the design counts.
+#   - the states between wait and pick_facts are the eight the design counts;
+#   - a merge into another base closes as ended, and a closed pull request
+#     citing another session's settled judgment about the unit as handled:
+#     --off-path writes only the entry, leaving the row's cells, and --retire
+#     removes the unmerged row after the teardown pass, refusing while a pull
+#     request is open;
+#   - a decision about another unit or one koto can't find reads
+#     bad-decision, and a live worker whose branch is ahead with no merge
+#     carrying it reads unmerged-work, each back at wait with nothing written.
 #
 # Needs koto, jq and git; SKIPs (exit 0) without koto, which
 # run-tests.sh --engine turns into a failure.
@@ -37,7 +45,7 @@ mkdir -p "$X"
 cat > "$X/niwa" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 ${2-}" = "list --json" ] || exit 2
-echo '[]'
+cat "$OP_NIWA_LIST" 2>/dev/null || echo '[]'
 EOF
 cat > "$X/claude" <<'EOF'
 #!/usr/bin/env bash
@@ -52,14 +60,14 @@ if [ "${1-} ${2-}" = "pr list" ]; then
     b= jqf=
     while [ $# -gt 0 ]; do case "$1" in --head) b=$2; shift ;; --jq) jqf=$2; shift ;; esac; shift; done
     out='[]'
-    [ "$b" = feat/x ] && out=$(jq -nc --arg m "$OP_MC" '[{number: 12, mergeCommit: {oid: $m}, headRepositoryOwner: {login: "acme"}}]')
+    [ "$b" = feat/x ] && [ -z "${OP_NOMERGE-}" ] && out=$(jq -nc --arg m "$OP_MC" '[{number: 12, mergeCommit: {oid: $m}, headRepositoryOwner: {login: "acme"}}]')
     if [ -n "$jqf" ]; then printf '%s' "$out" | jq -r "$jqf"; else printf '%s\n' "$out"; fi
     exit 0
 fi
 exec "$OP_GH" "$@"
 EOF
 chmod +x "$X"/*
-export NIWA="$X/niwa" CLAUDE_CLI="$X/claude" GH="$X/gh" OP_GH="$T/bin/gh" OP_MC="$BT_MC"
+export NIWA="$X/niwa" CLAUDE_CLI="$X/claude" GH="$X/gh" OP_GH="$T/bin/gh" OP_MC="$BT_MC" OP_NIWA_LIST="$T/niwa-list"
 # The worker's own koto session survives the removal, and names the instance
 # path, so the teardown recovers it; its last event is long past.
 export TEARDOWN_KOTO_SESSIONS="$T/worker-koto"
@@ -207,18 +215,112 @@ if snap_load opwait; then
     refused_back "a cell whose pull request is a fork's" unreadable "a fork"
 fi
 
-echo "== a merge into another base stores nothing =="
-if snap_load opwait; then
-    jq -c '.baseRefName = "release"' "$GH_BOARD_DIR/prview-12.out" > "$T/pr12" && cp "$T/pr12" "$GH_BOARD_DIR/prview-12.out"
+echo "== a unit that ended with nothing merged onto main closes as ended =="
+# closed12 [base]: #12 merged into <base> (closed unmerged when empty), and
+# the teardown's merged-pull-request list empty.
+closed12() {
+    if [ -n "${1-}" ]; then
+        jq -c --arg b "$1" '.baseRefName = $b' "$GH_BOARD_DIR/prview-12.out" > "$T/pr12"
+        bt_reach diverged
+    else
+        jq -c '.state = "CLOSED" | .mergeCommit = null | .mergedBy = null | .mergedAt = null' "$GH_BOARD_DIR/prview-12.out" > "$T/pr12"
+    fi
+    cp "$T/pr12" "$GH_BOARD_DIR/prview-12.out"
     jq -c '[.]' "$T/pr12" > "$GH_BOARD_DIR/prlist.out"
-    bt_reach diverged
-    SUM=$(record_sum)
-    off_path > /dev/null
-    eq "the run holds at off_path_facts" off_path_facts "$(now_at)"
-    eq "  ... with no OFF_PATH_FACTS token" "" "$(cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name OFF_PATH_FACTS --state off_path_facts 2>/dev/null)"
-    eq "  ... and no facts stored" "" "$(ctx coord/off_path_facts.json | jq -r '.verdict // empty' 2>/dev/null)"
-    eq "  ... and the record unchanged" "$SUM" "$(record_sum)"
+    export OP_NOMERGE=1
+}
+off_path_cite() { at --with-data "$(jq -nc --arg r "$REASON" --arg d "$1" '{event: "off-path", unit: "feat-1", report: $r, decision: $d}')"; }
+entries_offpath() { cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list | jq -r '[.[] | select(.kind == "off-path") | .text] | join("\n")'; }
+# closes_to_pick <label> <verdict> <entry>: from record, --off-path writes only
+# the entry, and the run goes through the teardown pass and --retire to pick_facts.
+closes_to_pick() {
+    local prior
+    prior=$(row)
+    eq "$1: off_path_facts printed $2, key-sealed" "$2 feat-1 keyseal" \
+        "$(cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name OFF_PATH_FACTS | cut -d: -f1)"
+    sleep 1
+    write_as_agent state-holding.sh --topic feat-1 --off-path
+    eq "$1: state-holding.sh --off-path writes the entry" 0 $?
+    eq "$1: the row's cells are as they were" "$prior" "$(row)"
+    eq "$1: the off-path entry" "$3" "$(entries_offpath)"
+    echo "     entry: $3"
+    eq "$1: record reads off-path-closed and goes to teardown" teardown "$(at)"
+    eq "$1: removed goes to destroy" destroy "$(at --with-data '{"teardown":"removed"}')"
+    KSEAL=$(cd "$WD" && bash "$PS/teardown-handoff.sh" read --session "$S" 2>"$T/read.err" | sed -n 's/^keyseal //p')
+    (cd "$WD" && bash "$PS/teardown-pass.sh" run --session "$S" --keyseal "$KSEAL" > "$T/pass.out" 2>&1)
+    eq "$1: the teardown pass is done" 0 $?
+    cp "$GH_BOARD_DIR/prlist.out" "$T/prlist.keep"
+    open13
+    write_as_agent state-holding.sh --topic feat-1 --retire
+    eq "$1: --retire with a pull request opened since: refused" 65 $?
+    grep -q 'acme/widgets#13' "$T/w.err" && ok "$1:   ... naming it" || bad "$1:   ... naming it" "$(cat "$T/w.err")"
+    cp "$T/prlist.keep" "$GH_BOARD_DIR/prlist.out"
+    write_as_agent state-holding.sh --topic feat-1 --retire
+    eq "$1: --retire removes the unmerged row" '0 "none"' "$? $(row)"
+    sleep 1
+    eq "$1: destroyed goes on to pick_facts" pick_facts "$(at --with-data '{"destroyed":"destroyed"}')"
+    eq "$1: no directed transition" 0 "$(directed)"
+}
+if snap_load opwait; then
+    closed12 release
+    eq "a merge into release: off_path_facts reads ended and goes on to record" record "$(off_path)"
+    closes_to_pick "merged into release" ended \
+        "off-path feat-1: ended; merged: none; closed: acme/widgets#12 into release; instance: gone; reason: merged by hand on the release day the worker was gone"
+    unset OP_NOMERGE
+fi
+
+echo "== a unit closed with a cited decision closes as handled =="
+# A decision another session recorded, after the run opened: a settled
+# judgment by bob about unit feat-1.
+printf -- '---\nname: dir\nversion: "1.0"\ninitial_state: open\nstates:\n  open:\n    transitions:\n      - target: done\n  done:\n    terminal: true\n---\n## open\nOpen.\n## done\nDone.\n' > "$T/dir.md"
+decide() { # decide <session> <pointer>: prints the decision's id
+    (cd "$WD" && { koto status "$1" > /dev/null 2>&1 || koto init "$1" --template "$T/dir.md" > /dev/null; } \
+        && koto decisions record "$1" --kind judgment --outcome settled --by person:bob --surface relay \
+            --link 'https://github.com/acme/widgets/issues/1#issuecomment-1' --reason "not needed any more" \
+            --subject what=close --subject "pointer=$2") | jq -r '.id // .decision.id // empty'
+}
+if snap_load opwait; then
+    closed12
+    DID=$(decide dir-op unit:feat-1)
+    [ -n "$DID" ] && ok "a decision recorded in dir-op ($DID)" || bad "a decision recorded in dir-op" "$DID"
+    eq "a closed pull request citing it: off_path_facts reads handled and goes on to record" record "$(off_path_cite "dir-op $DID")"
+    closes_to_pick "closed, with the decision" handled \
+        "off-path feat-1: handled; merged: none; closed: acme/widgets#12; instance: gone; reason: merged by hand on the release day the worker was gone; decided by person bob via relay (dir-op $DID): \"not needed any more\""
+    unset OP_NOMERGE
+fi
+
+echo "== a decision that doesn't hold is refused back to wait =="
+if snap_load opwait; then
+    closed12
+    DID=$(decide dir-op2 unit:feat-2)
+    sum=$(record_sum)
+    eq "a decision about another unit: back at wait" wait "$(off_path_cite "dir-op2 $DID")"
+    eq "  ... bad-decision wrong-unit" "bad-decision feat-1 wrong-unit" \
+        "$(cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name OFF_PATH_FACTS | sed 's/ sealed:.*//')"
+    eq "  ... teardown_topic is empty" "" "$(ctx teardown_topic)"
+    eq "  ... the record and its entries are byte-identical" "$sum" "$(record_sum)"
     eq "  ... no directed transition" 0 "$(directed)"
+    unset OP_NOMERGE
+fi
+if snap_load opwait; then
+    closed12
+    sum=$(record_sum)
+    eq "a decision koto can't find: back at wait" wait "$(off_path_cite "dir-none 000000000009")"
+    eq "  ... bad-decision not-found" "bad-decision feat-1 not-found" \
+        "$(cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name OFF_PATH_FACTS | sed 's/ sealed:.*//')"
+    eq "  ... the record and its entries are byte-identical" "$sum" "$(record_sum)"
+    unset OP_NOMERGE
+fi
+
+echo "== a live worker's unmerged branch is refused back to wait =="
+if snap_load opwait; then
+    closed12
+    echo "[{\"session_name\": \"feat_1-$HX\", \"path\": \"$INST\"}]" > "$T/niwa-list"
+    jq -nc '{ref: "refs/heads/feat/x", object: {sha: "3333333333333333333333333333333333333333"}}' > "$GH_BOARD_DIR/ref.out"
+    echo '{"ahead_by": 2, "status": "ahead"}' > "$GH_BOARD_DIR/compare-main...3333333333333333333333333333333333333333.out"
+    refused_back "a closed pull request, the instance present and its branch two ahead" unmerged-work "holds 2 commits"
+    rm -f "$T/niwa-list"
+    unset OP_NOMERGE
 fi
 
 echo "== --off-path refuses what no longer holds =="
