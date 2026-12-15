@@ -249,3 +249,8 @@ cost	teardown-questions_engine_test.sh	2
 # pause-cite_engine_test.sh was measured alone in one run (11.9 user plus
 # 23.4 system CPU seconds), rounded.
 cost	pause-cite_engine_test.sh	35
+# unit-prs_test.sh (3.8 user plus 5.8 system CPU seconds) and
+# off-path-facts_test.sh (8.2 user plus 13.5 system) were each measured alone
+# in one run on a loaded host, rounded up.
+cost	unit-prs_test.sh	10
+cost	off-path-facts_test.sh	22
