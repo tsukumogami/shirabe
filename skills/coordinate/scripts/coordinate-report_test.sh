@@ -27,6 +27,15 @@ case_ "a handed-over rotation" '{outcome: "handed-over", scope: "discipline", ho
 scope=discipline
 host=acme/widgets
 record=https://github.com/acme/widgets/pull/9"
+# A run that handed over to the successor it dispatched (done_succeeded,
+# shirabe#2681): the outcome and the successor's topic print, its harness id
+# never does, and a successor that isn't a topic is dropped.
+case_ "a run handed over to its successor" '{outcome: "handed_over", scope: "roadmap", host: "acme/widgets", record: "coordinate-roadmap-widgets-20261101T090000Z", successor: "widgets-successor-1", successor_id: "c0ffee00-1111-2222-3333-444455556666"}' "outcome=handed_over
+scope=roadmap
+host=acme/widgets
+record=coordinate-roadmap-widgets-20261101T090000Z
+successor=widgets-successor-1"
+case_ "a successor that isn't a topic is dropped" '{outcome: "handed_over", successor: "Widgets; rm"}' "outcome=handed_over"
 case_ "an unknown outcome is dropped" '{outcome: "merged everything!", scope: "roadmap"}' "scope=roadmap"
 case_ "a value with a newline is dropped" '{outcome: "closed\noutcome=stopped", scope: "roadmap"}' "scope=roadmap"
 case_ "a foreign record URL is dropped" '{outcome: "stopped", record: "https://evil.example/acme/widgets/issues/1"}' "outcome=stopped"

@@ -1883,9 +1883,12 @@ if [ "$RELEG" = 1 ]; then
     RELEG_WHY="the leg $OLD_RP of $TOPIC was spent before the worker reported; it is replaced"
     case "$SPENT" in
         open | bound) die 9 "the leg $OLD_RP of $TOPIC is still open: nothing to replace" ;;
-        # A bound session superseded by one nobody dispatched: the leg can
-        # never be answered. open_leg abandons its request with the
-        # rationale `superseded`, and the new key holds no identity.
+        # A bound session superseded by one nobody dispatched, for any
+        # worker's leg (a nested coordinator's first among them): the leg
+        # can never be answered. RELEG_WHY is the rationale koto's
+        # abandon-request records, and the bare word `superseded` is the one
+        # the parent and the leg view read as this close (shirabe#2681), so
+        # it is a value here, not prose. The new key holds no identity.
         superseded)
             RELEG_WHY=superseded
             LEG_IDENTITY=none ;;

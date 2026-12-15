@@ -69,6 +69,9 @@ A coordinator dispatched as a parent's worker carries
 `--koto-leg=<request-id>:coordinate` from its brief's invocation line. The
 opener binds the run to that leg (at a fresh open, after a takeover, or on a
 resume) and refuses any other leg name before koto runs, binding nothing.
+A takeover or resume whose bind koto refuses still opens the run, printing
+`leg_refused=<code>` with koto's words on stderr: report it up, since the
+run then answers no leg.
 Every terminal then answers the leg with `outcome`, `scope`, `host` and
 `record`. A run that dispatched its successor ends `handed_over`, naming the
 successor's topic; the successor's harness id rides in the result for the
