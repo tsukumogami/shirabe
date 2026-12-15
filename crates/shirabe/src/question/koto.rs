@@ -236,8 +236,8 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
 }
 
 /// The longest any one koto call may take. koto's calls here are local reads
-/// and small writes, so a call still running after this is most likely
-/// reading a large store slowly, and is stopped rather than waited on.
+/// and small writes, so a call still running after this has taken longer
+/// than shirabe waits, and is stopped rather than waited on.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 // koto's own per-call read deadline (tsukumogami/koto#855). koto takes it as
@@ -532,7 +532,7 @@ fn command_line(args: &[&str]) -> String {
 fn timed_out(args: &[&str], bound: Duration) -> Refused {
     let error = if bound >= CALL_TIMEOUT {
         format!(
-            "`{}` did not finish within {} seconds and was stopped (koto's read of the store was slow); nothing further was written",
+            "`{}` did not finish within {} seconds and was stopped (koto took longer than shirabe waits); nothing further was written",
             command_line(args),
             bound.as_secs()
         )
@@ -837,8 +837,12 @@ mod tests {
         let r = timed_out(&["decisions", "list"], Duration::from_millis(2500));
         assert!(r.error.contains("within 2.5 seconds"), "{}", r.error);
         assert!(r.error.contains("deadline"), "{}", r.error);
+        assert!(r.error.contains("read of the store was slow"), "{}", r.error);
+        // The full bound covers writes too, so its message names no read.
         let r = timed_out(&["decisions", "list"], CALL_TIMEOUT);
         assert!(r.error.contains("within 10 seconds"), "{}", r.error);
+        assert!(r.error.contains("koto took longer than shirabe waits"), "{}", r.error);
+        assert!(!r.error.contains("read"), "{}", r.error);
     }
 
     #[test]
