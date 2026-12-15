@@ -8,10 +8,10 @@ problem: |
   listed leaves a non-overridable step blocked, so managers merge and tear down
   beside the workflow, and the record of which units landed goes wrong.
 goals: |
-  A manager closes any unit that ended off the listed path in one step from its
-  waiting state. The record says what was found or who decided, the run moves
-  on with nobody typing a koto command, and a unit with an open pull request is
-  never recorded as landed.
+  A manager closes any unit that has no open pull request in one action from
+  its waiting state. The record says what was found or who decided, the run
+  moves on with nobody typing a command, and a unit with an open pull request
+  is never recorded as landed.
 upstream: docs/briefs/BRIEF-cf2-off-path-exit.md
 ---
 
@@ -25,9 +25,14 @@ Draft
 
 `/shirabe:coordinate` runs a manager session that dispatches one worker per
 unit, waits for it, verifies and lands its pull request, and retires the
-worker. The template walks each unit through a fixed path, and every check
-state prints one verdict word from a script; the word picks the next state.
-There are 104 such words today, and every one of the template's 48 gates is
+worker. The manager keeps a record (its state file): one holding per open
+unit, naming the worker, its branch and its pull request, and a landing for
+each unit whose pull request merged. The number of holdings is what the
+manager's worker cap counts.
+
+The template walks each unit through a fixed path, and every check state
+prints one verdict word from a script; the word picks the next state. There
+are 104 such words today, and every one of the template's 48 gates is
 non-overridable. A word the state doesn't route leaves it blocked, with no
 evidence the manager can submit and no override to record.
 
@@ -36,33 +41,35 @@ hit them: `merged` from the waiting state for a person's merge of a pull
 request the run handed over, a `removed` teardown mode for a worker torn down
 outside the run, a `pr none` retirement for a unit that ended with no pull
 request, `not-open` and `no-pr` at the board check, `worker_gone` at a
-re-brief. Each one handles a single case and needs the case to arrive at the
-state that knows it. A pull request merged by hand before the run verified it,
-a unit with two pull requests, or something the owner decides is finished for
-reasons the template never imagined has no such route.
+re-brief. Each handles a single case and needs the case to arrive at the
+state that knows it. A pull request merged by hand before the run verified
+it, a unit with two pull requests, or a unit the owner decides is finished
+for reasons the template never imagined has no route.
 
-The cost shows up in the record. In the runs measured from 2026-12-12 to
-2026-12-15 (UTC), three managers made 56 merges and recorded 26 landings; in
-one lane 23 of 41 merges ran while the workflow sat in its waiting or picking
-step, and most teardowns were done by hand from the waiting step. When a
-manager can't work around a blocked step, the owner has to type a directed
-`koto next --to` transition (issue #2634), and nothing records why the run
-jumped or what it skipped. There is also a gap in the guard: the
-removed-outside-the-run retirement reads no pull request state, so a unit
-whose worker was removed while its pull request was still open can be retired
-as if it were finished.
+The cost shows up in the record. In the manager records of three runs over
+the three days ending 2026-12-15 (UTC), the managers made 56 merges and
+recorded 26 landings; in one run 23 of 41 merges happened while the workflow
+sat in its waiting or picking step, and most teardowns were done by hand from
+the waiting step. When a manager can't work around a blocked step, the owner
+has to type a directed `koto next --to` transition (issue #2634), and nothing
+records why the run jumped or what it skipped. There is also a gap in the
+guard: the removed-outside-the-run retirement reads no pull request state, so
+a unit whose worker was removed while its pull request was still open can be
+retired as if it were finished.
 
 ## Goals
 
-- A manager can close a unit that ended off the listed path, including an
-  ending nobody has listed yet, in one step it starts from its waiting state.
+- A manager can close any unit that has no open pull request, whatever way it
+  ended, in one action it starts from its waiting state. The class is defined
+  by the facts, not by a list of endings, so an ending nobody has named yet is
+  covered.
 - The record of a unit closed this way says what happened: the merges that
   were found, the reason it ended, and, when a person decided, who decided and
   on what authority.
-- The record's landings match the merges that happened: no merge exists that
-  the record doesn't know about.
-- Nobody types a koto command, and no merge or teardown has to happen beside
-  the workflow because it had no route.
+- Every merge the manager knows about appears as a landing in its record.
+- Nobody types a command (a koto command or a shell command), and no merge or
+  teardown has to happen beside the workflow because it had no route. Telling
+  the manager something in conversation is not a command.
 - An open, unmerged pull request is never recorded as landed.
 
 ## User Stories
@@ -74,117 +81,168 @@ as if it were finished.
 - As a manager whose worker's niwa instance was removed while its unit was
   open, I want to record that the unit ended and why, so that the worker stops
   counting against my cap and I can dispatch the next unit.
-- As an owner who knows a unit was handled some way the workflow can't see, I
-  want to tell the manager to treat it as handled outside the run, so that the
-  run continues and the record shows the reason and that I decided it.
+- As an owner, or a coordinator above the manager, who knows a unit was
+  handled some way the workflow can't see, I want to record that decision and
+  have the manager close the unit on it, so that the run continues and the
+  record shows the reason and who decided.
 - As a manager whose unit produced no pull request, or two, I want to close it
   with what it actually produced, so that the workflow doesn't insist on
   exactly one pull request first.
+- As a manager told to close a unit whose pull request is still open, I want
+  the workflow to refuse and name that pull request, so that I don't record
+  work as finished while it's still in review.
 - As an owner reading a manager's record afterwards, I want a unit closed off
   the listed path to say so, so that I can tell it from one that walked the
-  listed path and can see what was found or who decided.
+  listed path and see what was found or who decided.
 
 ## Requirements
 
 ### Functional
 
-- **R1. One general exit.** The coordinate workflow offers one step, reachable
-  from its waiting state, that closes a named unit whose ending the listed path
-  doesn't cover. It takes the unit and the manager's reason. It isn't specific
-  to any one kind of ending.
-- **R2. The workflow reads the facts, not the manager.** The exit decides how
-  the unit ended from what GitHub and niwa report at the time it runs: every
-  pull request tied to the unit (the one on its holding and any opened from its
-  branch), whether each is open, merged or closed unmerged, and whether the
-  unit's worker instance still exists. What the manager writes in its reason is
-  recorded but never decides the outcome.
-- **R3. Landed when something merged and nothing is open.** When at least one
-  of the unit's pull requests merged and none is open, the exit records the
-  unit as landed, naming every merged pull request with its merge commit and
-  who merged it. This is the same landing the listed path would record, so
-  anything that reads landings counts it.
-- **R4. Ended when nothing merged and nothing is open.** When none of the
-  unit's pull requests merged and none is open (it had none, or each closed
-  unmerged), the exit records the unit as ended, with the manager's reason and
-  what was found (no pull request, closed unmerged pull requests, worker
-  instance gone).
-- **R5. Handled outside the run, on a named decision.** The manager can ask to
-  close a unit as handled outside the run. The exit accepts that only when the
-  decision is recorded with who made it and on what authority, in the shape the
-  workspace already uses for recording a decision and its decider. The record
-  of the closed unit carries the reason and names the decider. A request with
-  no recorded decider is refused.
+- **R1. One general exit.** The coordinate workflow offers one exit, started
+  by a single manager action from its waiting state, that closes a named unit.
+  The manager supplies the unit, a reason, and optionally a recorded decision
+  (R5). The exit isn't specific to any one kind of ending. Inside, it may be
+  several template states (R12); "one action" means the manager does nothing
+  between starting it and the run continuing.
+- **R2. The facts decide the outcome.** The exit decides how the unit ended
+  from what GitHub and niwa report when it runs: every pull request tied to
+  the unit, the state of each (open, draft, merged or closed unmerged), and
+  whether the unit's worker instance still exists. A pull request is tied to
+  the unit when it is the one on the unit's holding, or when its head branch
+  is the unit's branch in the unit's repository. The manager's reason is
+  recorded but never changes the outcome.
+- **R3. Outcome rule.** The outcome follows this table. Draft pull requests
+  count as open.
+
+  | Pull requests found | No decision supplied | Decision supplied |
+  |---------------------|----------------------|-------------------|
+  | any open | refused (R6) | refused (R6) |
+  | at least one merged, none open | landed | landed, decision recorded with it |
+  | none merged, none open | ended | handled |
+
+- **R4. What each outcome records.** A landed unit records every merged pull
+  request with its merge commit and who merged it, and lists any closed
+  unmerged ones; it is a landing like the one the listed path records, so
+  anything that counts landings counts it. An ended unit records the reason
+  and what was found: no pull request, the closed unmerged ones, and whether
+  the worker instance was gone. A handled unit records the same as ended plus
+  the decision: its reason, who decided, and the authority it was given on.
+- **R5. A decision must be recorded, and must name this unit.** A decision is
+  accepted only when it was recorded before the exit runs, through the record
+  the workspace already keeps of a decision, its decider (a person or a
+  session) and the authority it was given on, and when it names this unit.
+  The exit checks that those fields are present and that the unit matches; it
+  does not judge whether the decider was allowed to decide. A supplied
+  decision that is missing, lacks a decider, or names another unit is refused,
+  and the refusal says which.
 - **R6. Refuse an open pull request.** When any pull request tied to the unit
-  is open and unmerged, the exit refuses to close the unit, whatever the
-  manager asked for (landed, ended or handled). The refusal names each open
-  pull request, the record is unchanged, and the unit stays open.
+  is open or draft, the exit refuses whatever the manager supplied. The
+  refusal names each open pull request, the record is unchanged, and the unit
+  stays open.
 - **R7. Refuse what it can't establish.** The exit refuses, naming the reason,
-  when the unit isn't one the record holds, or when a GitHub or niwa read it
-  needs doesn't return. A refusal leaves the record unchanged and returns the
-  run to its waiting state.
-- **R8. Move on in one step.** After the exit records a unit, the run continues
-  without another command from anyone: a unit whose worker instance still
-  exists goes on to the existing teardown, and a unit whose instance is gone is
-  retired from the record directly, freeing its slot.
-- **R9. No directed transition and no owner-typed command.** Every path through
-  the exit is reachable by ordinary workflow evidence. Nothing in it needs a
-  directed koto transition or a command the owner types.
-- **R10. Close the open-pull-request gap in retirement.** Retiring a unit whose
-  worker was removed outside the run checks its pull requests the same way R6
-  does, so no route retires a unit with an open pull request.
+  when the record holds no such unit (including a unit already closed), or
+  when a GitHub or niwa read fails or doesn't finish within the time the
+  workflow gives a check. Every refusal leaves the record unchanged and
+  returns the run to its waiting state, where the manager can try again.
+- **R8. Move on without another action.** After the exit records a unit, the
+  run continues on its own. A unit whose worker instance still exists goes to
+  the existing teardown, whatever its outcome. A unit whose instance is gone
+  has its holding removed through the existing retirement route, which frees
+  its slot in the cap.
+- **R9. No directed transition and no command.** Every path through the exit
+  is reachable by ordinary workflow evidence. Nothing in it needs a directed
+  koto transition or a command the owner types.
+- **R10. Close the open-pull-request gap in retirement.** The existing route
+  that retires a unit whose worker was removed outside the run applies R6's
+  check before it retires: a unit with an open or draft pull request is
+  refused, the refusal names the pull request, and the record is unchanged.
+  A removed-worker unit with merged or no pull requests retires as it does
+  today.
 - **R11. Say what it replaces.** The design names which of today's per-case
-  verdict words and routes the exit makes redundant, says whether each is kept
-  or retired, and says how many states a unit walks through for each of the
-  endings above, before and after.
+  verdict words and routes the exit makes redundant and says whether each is
+  kept or retired. For each of these endings, it gives the number of states
+  the unit walks through from the waiting state until its holding is removed,
+  before and after: a pull request merged by hand; a worker instance removed
+  with no pull request; a unit handled on an owner's decision; a unit with
+  two merged pull requests.
 
 ### Non-functional
 
-- **R12. Fits the template's existing rules.** The exit keeps the template's
-  rule that a check reads and the manager writes: the facts are read by a check
-  state, and the record is written by the manager and then confirmed by the
-  existing record step.
-- **R13. Readable record.** A person reading the record can tell a unit closed
-  by the exit from one that walked the listed path, and can see, for each, what
-  was found or who decided, without reading the workflow log.
-- **R14. Bounded reads.** The exit's reads finish within the time the workflow
-  allows a check (koto's action limit), or hold and retry the way the
-  template's other checks do; a slow read doesn't fail the step.
+- **R12. Check reads, manager writes.** The exit keeps the template's rule
+  that a check reads and the manager writes: the facts are read by a check
+  state, the manager writes the record, and the existing record step confirms
+  the write. The record step reads the pull requests again and refuses a write
+  whose outcome no longer matches them, so a pull request that opens or
+  merges between the read and the write can't produce a wrong record.
+- **R13. Readable record.** Each unit closed by the exit carries a marker in
+  the record that names the exit and its outcome (landed, ended or handled),
+  next to what was found or who decided. A unit that walked the listed path
+  carries no such marker.
+- **R14. Bounded reads.** The exit's reads finish within the time koto gives a
+  check action, or the check returns the unreadable refusal of R7 rather than
+  blocking the step.
 - **R15. Named surface.** The design lists every coordinate template state and
   script the exit changes, so it can be built beside other work on the same
   template.
 
 ## Acceptance Criteria
 
-- [ ] In a sandbox workspace with a manager holding one worker, a reviewer
-  merges the worker's pull request by hand on GitHub and prompts the manager
-  once. The record shows the unit landed with that merge and who merged it,
-  the run goes on to retire the worker, and no step stays blocked.
-- [ ] The reviewer removes a second worker's instance with niwa while its unit
-  is open and its pull request was never opened, and prompts the manager once.
-  The record shows the unit ended with the reason, the holding is gone, and the
-  worker no longer counts against the cap.
-- [ ] The reviewer records a decision, naming themselves as decider, that a
-  third unit was handled outside the run, and tells the manager. The record
-  shows the unit closed as handled, with the reason and the decider, and the
-  run continues.
-- [ ] The reviewer tells the manager to close as handled a unit with no
-  recorded decision. The manager refuses, naming the missing decider, and the
-  unit stays open.
-- [ ] A unit with two merged pull requests closes as landed and the record
+The criteria run in a sandbox workspace with a manager and its workers. "The
+record" means the manager's state file; "the unit stays open" means its
+holding is still there afterwards; the cap is read from the number of
+holdings. The workflow log is the manager's koto session.
+
+- [ ] A reviewer merges a worker's pull request by hand on GitHub and prompts
+  the manager once. The record shows a landing for the unit with that merge
+  commit and the merger, marked as closed by the exit, and the manager's next
+  state is the existing teardown for that worker.
+- [ ] A worker opens no pull request, the reviewer removes its instance with
+  niwa, and prompts the manager once. The record shows the unit ended, with
+  the reason, "no pull request" and "instance gone", the holding is gone, and
+  the holding count is one lower.
+- [ ] A unit has one merged and one closed unmerged pull request. It closes as
+  landed; the record names the merged one as the landing and lists the closed
+  one.
+- [ ] A unit has two merged pull requests. It closes as landed and the record
   names both merges.
-- [ ] A unit with no pull request and a gone worker closes as ended.
-- [ ] The reviewer tells the manager to treat as landed a unit whose pull
-  request is open and unmerged. The manager refuses, the refusal names that
-  pull request, the record is unchanged, and the unit stays open. The same
-  holds when the manager asks for ended or handled.
+- [ ] A unit's only pull request was closed unmerged and its worker instance
+  still exists. It closes as ended and the manager's next state is the
+  existing teardown.
+- [ ] The reviewer opens a pull request from a unit's branch without linking
+  it to the holding, merges it, and prompts the manager. The unit closes as
+  landed with that merge.
+- [ ] The reviewer records a decision, naming themselves as decider, that a
+  unit with no pull request was handled outside the run, and tells the
+  manager. The record shows the unit handled, with the reason and the
+  decider, and the run continues.
+- [ ] The reviewer tells the manager to close as handled a unit with no
+  recorded decision, then with a decision that names a different unit. Each
+  time the manager's run refuses, naming the problem, and the unit stays open.
+- [ ] A unit's pull request is open. The manager is told to close it with no
+  decision, and again with a recorded decision. Each time the run refuses,
+  the refusal names that pull request, the record is unchanged, and the unit
+  stays open. The same holds when the pull request is a draft, and when the
+  unit has one merged and one open pull request.
+- [ ] The manager is told to close a unit the record doesn't hold. The run
+  refuses, the record is unchanged, and the manager is back in its waiting
+  state.
+- [ ] With GitHub unreachable from the sandbox, the manager starts the exit.
+  The run refuses as unreadable, the record is unchanged, and the manager is
+  back in its waiting state.
+- [ ] The reviewer opens a pull request between the exit's read and the
+  manager's write. The record step refuses the write and the record is
+  unchanged.
 - [ ] A unit whose worker was removed while its pull request is open can't be
-  retired by the removed-outside-the-run route either; the refusal names the
-  pull request.
+  retired by the removed-outside-the-run route; the refusal names the pull
+  request. The same route still retires a removed-worker unit whose pull
+  request merged.
+- [ ] A unit that walked the listed path carries no exit marker in the record.
 - [ ] Across all of the above, the workflow log shows no directed transition
   and no command typed by the owner.
-- [ ] The design lists the verdict words and routes the exit makes redundant,
-  states whether the per-unit path gets shorter for each ending above, and
-  lists every template state and script it changes.
+- [ ] Review of the design confirms it lists the redundant verdict words and
+  routes, the before and after state counts for each ending in R11, and every
+  template state and script it changes.
 
 ## Out of Scope
 
@@ -207,9 +265,11 @@ as if it were finished.
 
 - The exit trusts GitHub's report of who merged a pull request. A merge made
   through an automation account names that account.
-- A unit's tie to a pull request it never linked comes from the unit's branch.
-  A pull request opened from a different branch for the same work isn't found,
-  and the manager has to link it first through the existing report path.
+- A pull request from a fork, or from a branch other than the unit's, isn't
+  tied to the unit. If it holds the unit's work, the manager links it to the
+  holding first through the existing report path, or closes the unit as
+  handled on a recorded decision.
+- A branch reused across two units ties its pull requests to both.
 
 ## Decisions and Trade-offs
 
@@ -217,12 +277,20 @@ as if it were finished.
   case is how the template reached 104 of them, and the next unlisted case
   still wedges. A single exit whose outcome comes from what GitHub and niwa
   report covers listed and unlisted endings alike.
-- **Refuse every close while a pull request is open, not only "landed".** The
-  alternative was to let "ended" or "handled" close a unit with an open pull
+- **The manager can't pick landed or ended.** The alternative was to let the
+  manager name the outcome and have the exit check it. The facts already say
+  which it is, so asking the manager adds a way to be wrong and nothing else.
+  The one thing the facts can't supply is a person's decision, so that is the
+  one input that changes the outcome (ended becomes handled).
+- **Refuse every close while a pull request is open, not only landed.** The
+  alternative was to let ended or handled close a unit with an open pull
   request left for someone else. That leaves a live pull request with no unit
-  behind it, which is exactly the drift the exit is meant to stop; closing or
+  behind it, which is the drift the exit is meant to stop; closing or
   re-dispatching it first is one more step and keeps the record honest.
 - **The decider comes from a recorded decision, not from the manager's text.**
   A relayed "the owner said" in a message isn't a decision in this workspace;
   the record of who decided and on what authority already exists, and the exit
   reads it rather than inventing a second one.
+- **A slow read refuses rather than holds.** Holding the step to retry would
+  keep the run in a state the manager can't leave. A refusal returns it to the
+  waiting state, where the manager can try again or do other work.
