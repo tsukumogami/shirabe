@@ -111,6 +111,10 @@ version: "1.0"
 #                               They are writable by the coordinator, unlike
 #                               the log report_facts derives the unit from:
 #                               shirabe#475 moves this gate onto the log too
+#   origin_hold,                origin_hold: the held leg's origin status
+#   origin_question             (origin-hold.sh enter) and the owner's
+#                               question's identity (the raised edge);
+#                               origin_answer reads both
 #   wait_target, taken_legs,    wait-target.sh's bookkeeping; leg_target
 #   leg_consumed                routes on wait_target, and report_source_ok
 #                               reads it for the leg the wait read. Rewriting
@@ -960,10 +964,15 @@ states:
     # One leg, read through a request-leg gate. wait-target.sh leg names it
     # (a capture carries one value, so the request id came from leg_pick),
     # writes report_topic, and marks the leg taken once it is no longer open.
-    # Only a result the worker's own session promoted reaches take_report; an
-    # explicit or refused result, or an abandoned or missing leg, means the
-    # worker recorded no result: the leg was spent early, and leg_spent
-    # decides whether to replace it or take it to the human.
+    # Only a result the worker's own session promoted reaches take_report,
+    # and only once leg_origin confirms it came from the worker this run
+    # launched: koto's stamps on the leg against the harness id the leg key
+    # kept (leg-origin.sh --gate, shirabe#2682). A promoted result whose
+    # origin is unchecked, not confirmed, or can't be read goes to
+    # origin_hold, which asks the owner. An explicit or refused result, or an
+    # abandoned or missing leg, means the worker recorded no result: the leg
+    # was spent early, and leg_spent decides whether to replace it or take it
+    # to the human.
     # Every edge that consumes the leg sets leg_consumed, and leg_pick marks
     # the leg taken from it: an evidence tick here doesn't run the action, so
     # the action alone can't mark a leg that resolved between two ticks.
@@ -978,6 +987,12 @@ states:
         request: "{{WAIT_REQ}}"
         leg: "{{WAIT_LEG}}"
         overridable: false
+      # 0 confirmed, 3 unchecked, 4 not confirmed, 2 unreadable. Only the
+      # promoted edges read it; on an open leg it holds nothing.
+      leg_origin:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/leg-origin.sh" "{{SESSION_NAME}}" "{{WAIT_REQ}}:{{WAIT_LEG}}" --gate'
+        overridable: false
     accepts:
       watch:
         type: enum
@@ -988,11 +1003,45 @@ states:
         when:
           gates.leg_result.disposition: resolved
           gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 0
         # report-source.sh rebuilds this exact text from koto's record of the
         # leg to check it; change one and the other in the same commit. Twelve
         # slots, every one present and empty when unset. The payload's
         # successor_id is left out on purpose, so a harness id never reaches
         # worker_report.
+        context_assignments:
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
+          report_source: leg
+          leg_consumed: "yes"
+      - target: origin_hold
+        when:
+          gates.leg_result.disposition: resolved
+          gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 3  # unchecked
+        # The same text take_report checks, so an accepted result lands as a
+        # confirmed one would.
+        context_assignments:
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
+          report_source: leg
+          leg_consumed: "yes"
+      - target: origin_hold
+        when:
+          gates.leg_result.disposition: resolved
+          gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 4  # not confirmed
+        # The same text take_report checks, so an accepted result lands as a
+        # confirmed one would.
+        context_assignments:
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
+          report_source: leg
+          leg_consumed: "yes"
+      - target: origin_hold
+        when:
+          gates.leg_result.disposition: resolved
+          gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 2  # unreadable
+        # The same text take_report checks, so an accepted result lands as a
+        # confirmed one would.
         context_assignments:
           worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
           report_source: leg
@@ -1030,6 +1079,67 @@ states:
         context_assignments:
           worker_report: ""
           report_topic: ""
+
+  origin_hold:
+    # A promoted leg result whose origin wait_leg's leg_origin didn't confirm
+    # (shirabe#2682). Nothing lands until the owner answers. The action
+    # records the status once per leg (origin-hold.sh enter: origin_hold and
+    # one record entry naming the topic and the phrase, never an id); the
+    # agent raises one question to the owner and submits its identity as
+    # raised. origin_answer reads the answer: accept, once origin-hold.sh
+    # settle recorded it, lands the result at take_report with the status
+    # kept on the record; refuse, settled the same way, abandons the request
+    # and goes to leg_spent, whose --releg sends the unit out on a new leg
+    # (the leg key's origin_answer refuse lets it replace a promoted leg).
+    # The wording never goes past "not confirmed as the delegate's" or
+    # "origin unchecked".
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" enter --session "{{SESSION_NAME}}"'
+      fallback: >-
+        The hold could not record the leg's origin; the action's own output above says why. Fix the cause and tick again with no evidence: the action re-runs on entry.
+    gates:
+      # 0 accepted and settled, 3 refused and settled, 1 waiting (no question,
+      # still open, or answered but not settled), 4 closed with no usable
+      # answer, 2 unreadable.
+      origin_answer:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" answer --session "{{SESSION_NAME}}"'
+        overridable: false
+    accepts:
+      owner:
+        type: enum
+        values: [raised, unreadable]
+        description: raised once shirabe question raise printed the question's identity, given as question; unreadable when the answer can never be read, which goes to the human.
+      question:
+        type: string
+        description: With raised, the identity shirabe question raise printed (<session>/<id>).
+    transitions:
+      - target: origin_hold
+        when:
+          gates.origin_answer.exit_code: 1
+          owner: raised
+        context_assignments:
+          origin_question: "${evidence.question}"
+      - target: origin_hold
+        when:
+          gates.origin_answer.exit_code: 4
+          owner: raised
+        context_assignments:
+          origin_question: "${evidence.question}"
+      - target: take_report
+        when:
+          gates.origin_answer.exit_code: 0
+      - target: leg_spent
+        when:
+          gates.origin_answer.exit_code: 3
+        context_assignments:
+          worker_report: ""
+      - target: surface
+        when:
+          gates.origin_answer.exit_code: 2
+          owner: unreadable
+        context_assignments:
+          worker_report: ""
 
   leg_spent:
     # A leg spent before its worker reported (cancelled, refused at the entry
@@ -4111,7 +4221,10 @@ resolved, or `watch: back` to return to the hub.
 A promoted result moves on to `take_report` with the leg's status, final
 state and the result's named fields (outcome, step, reason, pull request,
 artifact, version, scope, host, record and successor, each slot present and
-empty when the worker left it out) as the report. An explicit or
+empty when the worker left it out) as the report, once `leg_origin` confirms
+the session that wrote it is the worker this run launched. One whose origin
+is unchecked, not confirmed, or can't be read carries the same report to
+`origin_hold`, which asks the owner before anything lands. An explicit or
 refused result, or an abandoned or missing leg, means the worker's session
 recorded no result: the leg was spent early, and `leg_spent` follows. A leg is read once:
 `wait-target.sh` marks it taken, so a report routed to a fix or to the human
@@ -4125,6 +4238,43 @@ question it names open, the leg is passed over, listed under `waiting` in
 `question` again while one of its questions is listed under `wait_target`'s
 `unentered` (open here, with no Decisions entry). Once koto reads one closed,
 the leg is offered again with disposition `answered`.
+
+## origin_hold
+
+The leg result for `report_topic` reached the leg, but the coordinator can't
+confirm it came from the worker it launched: the record now says it is "not
+confirmed as the delegate's" or "origin unchecked". Nothing lands until the
+owner answers. Write the question with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" content --session
+"{{SESSION_NAME}}" --out <file>`, record an undecided attempt (`shirabe
+question attempt --in {{SESSION_NAME}} --what <the hold> --result
+undecided`), raise it with `shirabe question raise --in {{SESSION_NAME}} --to
+person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
+the `question` identity it printed. When the owner has answered, run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" settle --session
+"{{SESSION_NAME}}"` and tick with no evidence: accept lands the result,
+refuse goes to `leg_spent`.
+
+<!-- details -->
+
+`origin_answer` reads the question's answer. It waits (exit 1) while no
+question is raised, while the question is open, and while an answer is
+there that `settle` hasn't recorded. It counts a verified person's answer in
+effect, or a settle whose basis holds one; anything else (withdrawn, answered
+by a session, or text that is neither `accept` nor `refuse`) is exit 4: raise
+the question again and submit `owner: raised` with the new identity. `settle`
+on accept writes `origin_answer accept` on the leg key and a record entry
+that the owner accepted the result, its status kept; on refuse it abandons
+the leg's request, writes `origin_answer refuse` and an entry that the
+result stays on koto's record. At `leg_spent`, `dispatch-worker.sh --releg`
+replaces the refused leg like a spent one. An answer that can never be read
+(exit 2 that keeps coming back) goes to the human with `owner: unreadable`.
+
+Say what the record says and no more: the result is "not confirmed as the
+delegate's" or "origin unchecked". Don't name a harness id or a dispatch id
+in the question, the record, or a message, and don't call the result's
+writer anything else. The check is of the result's origin on the leg; it is
+not a judgment of who sent any message.
 
 ## leg_spent
 

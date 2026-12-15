@@ -264,3 +264,8 @@ cost	unit-prs_test.sh	10
 cost	off-path-facts_test.sh	25
 cost	checks-route_engine_test.sh	20
 cost	wait-watch_test.sh	15
+# leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
+# run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
+# rounded.
+cost	leg-origin_test.sh	4
+cost	origin-hold_test.sh	9
