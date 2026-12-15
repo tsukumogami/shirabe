@@ -1729,7 +1729,7 @@ for c in \
     "scope|scope 72 decide-first-routes;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;coordinate 70 handoff-deliver-contract;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|coordinate 70 handoff-deliver-contract;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs" \
-    "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer" \
+    "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
     "plan|"; do
     skill=${c%%|*}
     want=${c#*|}
