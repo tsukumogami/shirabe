@@ -18,6 +18,9 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
+# The fixtures name koto as a tool to install; nothing here runs it, but the
+# guard keeps any later case that does off the caller's koto store.
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 CHECK="$HERE/check-tsuku-install-token.sh"
@@ -31,7 +34,8 @@ command -v yq >/dev/null 2>&1 || { echo "check-tsuku-install-token_test: yq (mik
 command -v jq >/dev/null || { echo "check-tsuku-install-token_test: jq is required" >&2; exit 1; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-tsuku-install-token-test.XXXXXX") || { echo "check-tsuku-install-token_test: no temporary directory" >&2; exit 1; }
-trap 'rm -rf "$T"' EXIT
+cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
+ktg_on_exit cleanup
 
 # expect <label> <want exit> <text the output must name, or ""> [<text it must not name>] -- <file>...
 expect() {

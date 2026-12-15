@@ -119,7 +119,7 @@ unset CI_INJECT_DOWNLOAD_FAILURE
 # Escaping of %, CR and LF in the tool and version.
 run_case 0 'to%ol' $'1.0\r\n::error::forged' flaky
 expect_eq "escaping" "$(printf '%s\n' "$out" | tail -n 1)" "::error title=download::downloading to%25ol 1.0%0D%0A::error::forged failed after 3 attempts"
-if printf '%s\n' "$out" | grep -q '^::error::forged'; then
+if grep -q '^::error::forged' <<<"$out"; then
   fail "a version with a newline started a second workflow command"
 else
   pass "a version with a newline starts no second workflow command"
