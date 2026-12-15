@@ -49,6 +49,10 @@
 #   counter, in the session its --in names)
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
+#   trust.json         the JSON `owner trust --list` prints (default: the
+#                      machine this-host with an owner key enrolled, so an
+#                      answer needs no combined read; a test makes the call
+#                      fail with a `fail` line "owner trust")
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
 #                      matched against the call as `log` records it
 #   slow               one line per call prefix that answers late,
@@ -281,6 +285,11 @@ case "${1:-} ${2:-}" in
                 cat "$D/content/$key"
                 ;;
         esac
+        ;;
+    "owner trust")
+        if [ -f "$D/trust.json" ]; then cat "$D/trust.json"; else
+            echo '{"v":1,"machine":"this-host","own":{"fingerprint":"standin"},"trusted":[],"removed":[]}'
+        fi
         ;;
     "decisions history")
         key="${3/\//_}"

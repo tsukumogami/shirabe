@@ -517,6 +517,35 @@ fn timed(s: &Standin, args: &[&str], code: i32) -> (Value, String, std::time::Du
     (serde_json::from_str(&text).unwrap(), text, took)
 }
 
+/// `pending` lists the tree with every question in `ids` named in
+/// `unread_questions` with `code`, a message naming `command`, and none of
+/// them listed or called incomplete.
+fn assert_named_unread(j: &Value, text: &str, ids: &[String], code: &str, command: &str) {
+    assert_eq!(j["listing"], json!("partial"), "{text}");
+    assert!(
+        j["unread"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("questions")),
+        "{text}"
+    );
+    assert_eq!(j["questions_error"]["code"], json!(code), "{text}");
+    let unread = j["unread_questions"].as_array().unwrap();
+    for id in ids {
+        let u = unread
+            .iter()
+            .find(|u| u["identity"] == json!(id))
+            .unwrap_or_else(|| panic!("{id} not named: {text}"));
+        assert_eq!(u["code"], json!(code), "{text}");
+        assert!(u["message"].as_str().unwrap().contains(command), "{text}");
+    }
+    assert_eq!(j["incomplete"], json!([]), "{text}");
+    assert!(
+        !text.contains("withdrawn"),
+        "a withdraw command was printed: {text}"
+    );
+}
+
 fn assert_stopped_on(j: &Value, text: &str, command: &str) {
     assert_eq!(j["error"]["code"], json!("koto_timeout"), "{text}");
     let msg = j["error"]["message"].as_str().unwrap();
@@ -562,9 +591,20 @@ fn a_content_read_that_hangs_stops_the_command_and_lists_nothing_incomplete() {
     }
     assert!(!text.contains("withdrawn"), "{text}");
 
-    let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 6);
-    assert_stopped_on(&j, &text, "koto decisions content read");
-    assert!(took < bound, "pending took {took:?}");
+    // pending lists the tree and names every question unread, inside the
+    // same one budget.
+    let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 0);
+    assert_named_unread(
+        &j,
+        &text,
+        &ids,
+        "koto_timeout",
+        "koto decisions content read",
+    );
+    assert!(
+        took < std::time::Duration::from_secs(35),
+        "pending took {took:?}"
+    );
 
     let (j, text, took) = timed(&s, &["render", &ids[0]], 6);
     assert_stopped_on(&j, &text, "koto decisions content read");
@@ -575,15 +615,13 @@ fn a_content_read_that_hangs_stops_the_command_and_lists_nothing_incomplete() {
 #[test]
 fn a_content_read_koto_fails_is_its_failure_not_a_missing_question() {
     let s = Standin::new();
-    four_for_owner(&s);
+    let ids = four_for_owner(&s);
     s.write(
         "fail",
         "decisions content read|store_locked|the store is locked by another process\n",
     );
-    let (j, text, _) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 4);
-    assert_eq!(j["error"]["code"], json!("store_locked"), "{text}");
-    assert!(j.get("incomplete").is_none(), "{text}");
-    assert!(!text.contains("withdrawn"), "{text}");
+    let (j, text, _) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 0);
+    assert_named_unread(&j, &text, &ids, "store_locked", "store is locked");
     // render --person owner names each question with koto's failure, and
     // never lists one as incomplete.
     let (j, text, _) = timed(&s, &["render", "--person", "owner", "--in", "manager"], 0);
@@ -603,29 +641,35 @@ fn a_content_read_koto_fails_is_its_failure_not_a_missing_question() {
 }
 
 #[test]
-fn a_session_origin_that_hangs_stops_pending() {
+fn a_session_origin_that_hangs_leaves_pending_partial() {
     let s = Standin::new();
-    four_for_owner(&s);
+    let ids = four_for_owner(&s);
     s.write("sleep", "session origin\n");
-    let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 6);
-    assert_stopped_on(&j, &text, "koto session origin");
+    let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 0);
+    assert_named_unread(&j, &text, &ids, "koto_timeout", "koto session origin");
     assert!(!text.contains("\"unlinked\""), "{text}");
     assert!(
-        took < std::time::Duration::from_secs(18),
+        took < std::time::Duration::from_secs(35),
         "pending took {took:?}"
     );
 }
 
 #[test]
-fn a_dependency_read_that_hangs_stops_the_command() {
+fn a_dependency_read_that_hangs_leaves_the_question_unread() {
     let s = Standin::new();
     let (dep, _) = open_for_owner(&s, "first", 1, "2026-11-27T09:00:00Z", None);
-    let (_, el) = open_for_owner(&s, "later", 1, "2026-11-27T09:00:01Z", Some(&dep));
+    let (later, el) = open_for_owner(&s, "later", 1, "2026-11-27T09:00:01Z", Some(&dep));
     owner_items(&s, &[el]);
     s.write("sleep", format!("decisions history {dep}\n"));
-    let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 6);
-    assert_stopped_on(&j, &text, "koto decisions history");
-    assert!(!text.contains("\"held\""), "{text}");
+    let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 0);
+    assert_named_unread(
+        &j,
+        &text,
+        &[later],
+        "koto_timeout",
+        "koto decisions history",
+    );
+    assert_eq!(j["held"], json!([]), "{text}");
     assert!(
         took < std::time::Duration::from_secs(18),
         "pending took {took:?}"

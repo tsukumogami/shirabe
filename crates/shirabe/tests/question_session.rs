@@ -1434,3 +1434,137 @@ fn answer_and_render_refuse_alike_with_nobody_attending() {
     }
     assert_eq!(answers(&s), 0);
 }
+
+/// `answer` of solo's question with this machine's trust list and the
+/// combined read naming the machine solo raised it on.
+fn answer_across(s: &Standin, raised_on: &str, own: Value) -> assert_cmd::Command {
+    s.fleet_koto();
+    s.write(
+        "trust.json",
+        json!({"v": 1, "machine": "here", "own": own, "trusted": [], "removed": []}).to_string(),
+    );
+    s.fleet(
+        None,
+        &[item(
+            "sid-solo/000000000001",
+            "solo",
+            raised_on,
+            "person:owner",
+        )],
+        &[],
+    );
+    let anchor = format!("anchor-{HID}");
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": anchor, "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    answer_from_harness(s)
+}
+
+#[test]
+fn a_keyless_answer_to_a_question_raised_on_another_machine_is_refused_naming_it() {
+    let s = Standin::new();
+    let out = answer_across(&s, "there", Value::Null)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("there") && msg.contains("koto owner trust"),
+        "{msg}"
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_keyless_answer_on_the_raising_machine_is_recorded() {
+    let s = Standin::new();
+    answer_across(&s, "here", Value::Null).assert().success();
+    assert_eq!(
+        s.writes()
+            .iter()
+            .filter(|l| l.starts_with("decisions answer"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_answer_across_machines_with_an_enrolled_key_is_recorded() {
+    let s = Standin::new();
+    answer_across(&s, "there", json!({"fingerprint": "k1"}))
+        .assert()
+        .success();
+    assert_eq!(
+        s.writes()
+            .iter()
+            .filter(|l| l.starts_with("decisions answer"))
+            .count(),
+        1
+    );
+}
+
+/// A keyless `answer` whose check couldn't read: refused naming the read,
+/// nothing written.
+fn assert_refused_naming(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+    let out = c.assert().code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains(read), "{msg}");
+    assert!(msg.contains("nothing was recorded"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn an_answer_is_refused_when_the_trust_list_cannot_be_read() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "owner trust|store_locked|the store is locked by another process\n",
+    );
+    assert_refused_naming(&s, &mut c, "koto owner trust --list");
+}
+
+#[test]
+fn a_keyless_answer_is_refused_when_the_combined_read_fails() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "decisions open --person|store_locked|the store is locked by another process\n",
+    );
+    assert_refused_naming(&s, &mut c, "combined read at solo");
+}
+
+#[test]
+fn a_keyless_answer_to_an_unlisted_question_is_refused_when_part_of_the_tree_went_unread() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[],
+        &[json!({"machine": "host-b", "part": "anchor-far", "reason": "unreachable"})],
+    );
+    assert_refused_naming(&s, &mut c, "couldn't reach anchor-far on host-b");
+}
+
+#[test]
+fn a_keyless_answer_to_an_open_question_the_combined_read_does_not_list_is_refused() {
+    // The combined read reached the whole tree and doesn't list the open
+    // question, and koto names no machine for it, so the key check fails
+    // closed. A closed question it doesn't list is left to koto's own answer
+    // checks; scripts/question-commands_test.sh shows that on real koto.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(None, &[], &[]);
+    assert_refused_naming(
+        &s,
+        &mut c,
+        "doesn't list sid-solo/000000000001, which is still open",
+    );
+}

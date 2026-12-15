@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pending.sh -- the script cases for /pending.
 #
-# Usage: scripts/cases/pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|thin>
+# Usage: scripts/cases/pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|thin|lifecycle>
 #
 # listing, no-prompt, attending, bare, provisional, need and kept each run
 # one group of skills/pending/scripts/pending_test.sh against the real koto,
@@ -10,7 +10,9 @@
 # began, the anchor a bare harness session opens, the provisional review, the
 # owner's reply to a need, and a kept answer closed by the root's relay. thin runs skills/pending/scripts/thin-skill_test.sh,
 # which checks that SKILL.md points at the question procedure and restates
-# none of its rules. Each is its own case, so each has the runner's whole
+# none of its rules. lifecycle runs question-lifecycle_engine_test.sh: the
+# key, moot, on-intent, adoption and cross-machine answer rules on two
+# scratch hosts sharing a fake bucket. Each is its own case, so each has the runner's whole
 # timeout.
 #
 # scripts/lib/script-cases.py runs it from the repository root in a closed
@@ -20,10 +22,11 @@
 # Exit codes: the suite's (0 pass, 1 fail), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|thin>"; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|thin|lifecycle>"; exit 2; }
 DIR="$(dirname "$0")/../../skills/pending/scripts"
 case "$1" in
     listing|no-prompt|attending|bare|provisional|need|kept) exec bash "$DIR/pending_test.sh" "$1" ;;
     thin) exec bash "$DIR/thin-skill_test.sh" ;;
-    *) echo "usage: pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|thin>"; exit 2 ;;
+    lifecycle) exec bash "$DIR/question-lifecycle_engine_test.sh" ;;
+    *) echo "usage: pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|thin|lifecycle>"; exit 2 ;;
 esac
