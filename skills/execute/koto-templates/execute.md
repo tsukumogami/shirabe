@@ -48,6 +48,13 @@ description: >
   and decides from a recorded verdict whether the PR merges.
 initial_state: write_set_record
 
+# koto runs gates and actions in a cleared environment. claim_check's gate
+# runs claim-check.sh, which reads the PLAN through plan-to-tasks.sh, and that
+# script takes the shirabe binary from SHIRABE_BIN before PATH. Without the
+# name here a SHIRABE_BIN the caller set is dropped, and on a host whose
+# shirabe is reached only through it the gate can't read the PLAN.
+pass_env: [SHIRABE_BIN]
+
 variables:
   PLAN_DOC:
     description: Path to the PLAN.md document driving this orchestration run
