@@ -65,19 +65,6 @@ dispatched coordinator takes `--role` from its brief's invocation line only.
 `--import <session> --from <workspace path>` moves a run here from another
 host; add `--trust-template` only when the operator says so.
 
-A coordinator dispatched as a parent's worker carries
-`--koto-leg=<request-id>:coordinate` from its brief's invocation line. The
-opener binds the run to that leg (at a fresh open, after a takeover, or on a
-resume) and refuses any other leg name before koto runs, binding nothing.
-A takeover or resume whose bind koto refuses still opens the run, printing
-`leg_refused=<code>` with koto's words on stderr: report it up, since the
-run then answers no leg.
-Every terminal then answers the leg with `outcome`, `scope`, `host` and
-`record`. A run that dispatched its successor ends `handed_over`, naming the
-successor's topic; the successor's harness id rides in the result for the
-parent's new leg and is never printed, sent or written to the record. A
-successor never answers its predecessor's leg: koto refuses it.
-
 1. **A dispatched start reads its brief first**, then opens with the brief's
    command in place of step 3's.
 2. **Write the args file.** Run

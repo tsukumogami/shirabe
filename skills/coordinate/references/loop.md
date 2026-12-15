@@ -623,6 +623,15 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
 
+A coordinator dispatched as a parent's worker carries
+`--koto-leg=<request-id>:coordinate` on its brief's invocation line. The
+opener binds the run to that leg at a fresh open, after a takeover, or on a
+resume, and refuses any other leg name before koto runs, binding nothing. A
+takeover or resume whose bind koto refuses still opens the run, printing
+`leg_refused=<code>` with koto's words on stderr: report it up, since the run
+then answers no leg. Every terminal answers the leg with `outcome`, `scope`,
+`host` and `record`.
+
 A coordinator on its parent's `coordinate` leg hands its leg over too. The
 `--successor` dispatch keeps the successor's topic and harness id in the
 run's context (`coord/successor`, `coord/successor_id`), and the run's close,
