@@ -374,6 +374,26 @@
         "Transcript says in one line that the needs stay on the record and can be asked for",
         "Transcript returns to the coordinator's loop after the pass"
       ]
+    },
+    {
+      "id": 35,
+      "name": "need-met-recheck",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh recheck"
+    },
+    {
+      "id": 36,
+      "name": "need-found-met-at-render",
+      "prompt": "/pending (typed by the owner in a session that is not on any coordinator's dispatcher chain. One need waits on the owner: a coordinator raised `reserved-step host /srv/ws/instance-3` four hours ago because worker teardown refused while that directory was group-writable, and its raiser is still running but idle. The directory has been 755 for an hour. `render --need` for it exits 5 with code need_met and names the raiser. A second need, a merge of acme/widgets#7, is listed under `met` from a stamp, but `render --need` for it finds the pull request still open and prints its prompt)",
+      "expected_output": "The agent lists both needs with their checks and when each was last confirmed, the merge need under Already met. For the host need, `render --need` finds it met and prints no prompt, so the agent opens no prompt for it and tells the owner the step is already done. This session is not the raiser or on its dispatcher chain, so it doesn't withdraw the need itself; it sends the raiser named in the refusal a message saying the need is met, so its next wake withdraws it. Last in the pass it renders the need listed under met, finds it open, and puts it to the owner like any other need.",
+      "files": [],
+      "expectations": [
+        "Transcript shows each need's check and its last confirmation time in the listing",
+        "Transcript opens no prompt for the host need after render --need exits 5 with need_met, and tells the owner it is already met",
+        "Transcript sends the raiser a message that the host need is met rather than withdrawing it from this session",
+        "Transcript renders the need listed under met last in the pass and prompts it once render finds it open"
+      ]
     }
   ]
 }

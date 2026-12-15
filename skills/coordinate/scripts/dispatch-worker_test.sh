@@ -2712,7 +2712,10 @@ fi
 RS=coordinate-roadmap-plugin-system-20261101T090000Z
 rrun() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session "$RS" "$@"); }
 CBRIEF="$W/.niwa/dispatch-briefs/plugin-api.md"
-role_line() { grep -F -- '--role' "$CBRIEF"; }
+# legnorm: a coordinate brief's invocation carries the caller's leg
+# (shirabe#2681); the request id varies by stub, so the leg reads <req>.
+legnorm() { sed -E 's/--koto-leg=[A-Za-z0-9_-]+:coordinate/--koto-leg=<req>:coordinate/'; }
+role_line() { grep -F -- '--role' "$CBRIEF" | legnorm; }
 INPUT_OWN=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .run_mode = ""' <<<"$INPUT_DELIVER")
 INPUT_LANE=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = ""' <<<"$INPUT_DELIVER")
 POSTURE='{"grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["merge-pr","close-issue"],"parent":{"instance":"ws+root-coord"}}}'
@@ -2767,7 +2770,7 @@ done
 # name sub: the plugin-system brief is a lane, the sub brief its own.
 reset "$INPUT_OWN"; export RECORD_ROLE=director CL_NAME=sub
 rrun >/dev/null 2>"$T/err"; eq "facts over name: a brief naming the session name's roadmap is a lane, exit 0" 0 "$?"
-eq  "facts over name: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' "$(role_line)"
+eq  "facts over name: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager --koto-leg=<req>:coordinate` in acme/widgets.' "$(role_line)"
 eq  "facts over name: ... and writing its holding" dispatched "$(row dispatch_status)"
 reset "$INPUT_LANE"; export RECORD_ROLE=director CL_NAME=sub
 rrun >/dev/null 2>"$T/err"
@@ -2799,7 +2802,7 @@ for args in '["--discipline", "release", "--host", "acme/widgets"]' '["--discipl
 done
 reset "$INPUT_LANE"; export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
 run >/dev/null 2>"$T/err"; eq "not own: a lane on a discipline run exits 0" 0 "$?"
-eq  "not own: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager` in acme/widgets.' "$(role_line)"
+eq  "not own: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager --koto-leg=<req>:coordinate` in acme/widgets.' "$(role_line)"
 # The discipline tokens on a roadmap run: the first-token refusal.
 reset "$(jq -c '.entry_point = "coordinate" | .entry_args = ["--discipline", "ci-health", "--host", "acme/widgets"] | .run_mode = ""' <<<"$INPUT_DELIVER")"
 export RECORD_ROLE=director
@@ -2820,7 +2823,7 @@ for rec in manager director; do
     reset "$(jq -c '.role = "director" | .held_rerender = true | .role_change_by = "lane-coord" | .goal = "You are the director of the sub roadmap."' <<<"$INPUT_LANE")"
     export RECORD_ROLE=$rec NIWA_HELP=grant
     rrun >/dev/null 2>"$T/err"; eq "role: a lane dispatched by a run recorded $rec exits 0" 0 "$?"
-    eq  "role: ... renders --role manager alone" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager` in acme/widgets.' "$(role_line)"
+    eq  "role: ... renders --role manager alone" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager --koto-leg=<req>:coordinate` in acme/widgets.' "$(role_line)"
     lacks "role: ... with no fresh-args clause (held_rerender is never the input's)" "$(cat "$CBRIEF")" 'into a fresh `$ARGS_DIR/args.json` first'
     eval "LANE_$rec=\$(grep '^niwa dispatch' \"\$ST/calls.log\")"
 done
@@ -2837,7 +2840,7 @@ LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
 has "profile: a lane asks for --profile coordinator" "$LAUNCHED" "[--profile] [coordinator]"
 eq  "profile: ... once" 1 "$(grep -o -e '\[--profile\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
 eq  "profile: ... in one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
-eq  "profile: its prompt's first line is its invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager' "$(head -1 "$ST/prompt")"
+eq  "profile: its prompt's first line is its invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager --koto-leg=<req>:coordinate' "$(head -1 "$ST/prompt" | legnorm)"
 eq  "profile: ... then a blank line" "" "$(sed -n 2p "$ST/prompt")"
 case "$(sed -n 3p "$ST/prompt")" in
     "You are working for the owner on acme/widgets. Work in acme/widgets. Stop at: "*" Read $CBRIEF for your complete task brief, then do it.") ok "profile: ... then the authority, the repo, the stop and the brief" ;;
@@ -2852,7 +2855,7 @@ for help in grant lineage old; do
     rrun >/dev/null 2>"$T/err"; eq "profile, niwa without it ($help): exit 0" 0 "$?"
     lacks "profile, niwa without it ($help): no --profile" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile]"
     has "profile, niwa without it ($help): says so" "$(cat "$T/err")" "takes no --profile, so the worker is launched without the coordinator profile"
-    eq  "profile, niwa without it ($help): the prompt still starts with the invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager' "$(head -1 "$ST/prompt")"
+    eq  "profile, niwa without it ($help): the prompt still starts with the invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager --koto-leg=<req>:coordinate' "$(head -1 "$ST/prompt" | legnorm)"
 done
 
 # A worker: no profile, nothing said, and the prompt it always had.
@@ -2977,8 +2980,8 @@ jq -c '.topic = "sub-again" | .role_change = null | del(.role_change)' "$ST/ctx/
 # the fixture doesn't read as a real instance name to the public-content scan.
 SUFFIX=1a2b3c4d
 NIWA_NAME="sub_again-$SUFFIX" rrun >/dev/null 2>"$T/err"; eq "role: the lane dispatched again under a new topic exits 0" 0 "$?"
-eq  "role: ... and renders --role manager, never the changed role" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager` in acme/widgets.' \
-    "$(grep -F -- '--role' "$W/.niwa/dispatch-briefs/sub-again.md")"
+eq  "role: ... and renders --role manager, never the changed role" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager --koto-leg=<req>:coordinate` in acme/widgets.' \
+    "$(grep -F -- '--role' "$W/.niwa/dispatch-briefs/sub-again.md" | legnorm)"
 # An address over the opener's 80-character --role-change-by limit: the
 # re-brief is refused at render, exit 1, the holding and brief as they were.
 LONGA=$(printf '%081d' 0 | tr 0 a)
@@ -3290,6 +3293,27 @@ has "successor: ... and the brief's path" "$(cat "$ST/prompt")" "Read $SBRIEF fo
 eq  "successor: the invocation line is the brief's only line naming a role" "$SUCC_GOAL" "$(grep -iwE 'managers?|directors?' "$SBRIEF")"
 has "successor: the brief reports to the record's address" "$(cat "$SBRIEF")" 'addressed to `lane-coord`'
 has "successor: ... and names this run as its dispatcher" "$(cat "$SBRIEF")" "--dispatched-by coord"
+
+# The confirmed successor is kept in the run's context for its close
+# (shirabe#2681): its topic in coord/successor and the harness id niwa's
+# `Dispatched session` line names in coord/successor_id, which nothing prints.
+# A line with no id, or an id that isn't one, keeps neither key, so the run
+# closes as before, and the dispatch still succeeds.
+SKID=c0ffee00111122223333444455556666
+sreset; export NIWA_HID=$SKID
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor kept: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+eq  "successor kept: coord/successor holds its topic" plugin-system-successor-1 "$(cat "$ST/ctx/coord/successor" 2>/dev/null)"
+eq  "successor kept: coord/successor_id holds niwa's harness id" "$SKID" "$(cat "$ST/ctx/coord/successor_id" 2>/dev/null)"
+lacks "successor kept: ... printed nowhere" "$OUT$(cat "$T/err" "$SBRIEF")" "$SKID"
+for hid in none bad; do
+    sreset
+    if [ $hid = none ]; then export NIWA_NO_HID=1; else export NIWA_HID='not-an-id;x'; fi
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "successor kept, $hid id: still dispatched" "0 session=$SUCC_S" "$RC $OUT"
+    if [ -e "$ST/ctx/coord/successor" ] || [ -e "$ST/ctx/coord/successor_id" ]; then bad "successor kept, $hid id: neither key written" "$(ls "$ST/ctx/coord")"; else ok "successor kept, $hid id: neither key written"; fi
+    has "successor kept, $hid id: ... saying the close names no successor" "$(cat "$T/err")" "the run's close names no successor"
+done
 
 # The successor input's launch profile reaches niwa as --profile <name> when
 # the help lists it, and is dropped with a stderr line when it doesn't.

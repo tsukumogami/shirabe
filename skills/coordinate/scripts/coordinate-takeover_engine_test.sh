@@ -756,8 +756,8 @@ if OPEN_ROLE=director open_run tk-d && [ "$(at)" = reconcile ]; then
         if [ "$RD2" = dispatch ]; then
             dispatch_as_agent "$(cinput lane-l2 "Feature 2" tk-l)"
             NBF="$T/work/.niwa/dispatch-briefs/lane-l2.md"
-            eq "11: the lane dispatched again renders --role manager" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager\` in acme/widgets." \
-                "$DW_RC $(grep -F -- '--role' "$NBF")"
+            eq "11: the lane dispatched again renders --role manager, on its coordinate leg" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager --koto-leg=<req>:coordinate\` in acme/widgets." \
+                "$DW_RC $(grep -F -- '--role' "$NBF" | sed -E 's/--koto-leg=[A-Za-z0-9_-]+:coordinate/--koto-leg=<req>:coordinate/')"
             LSNAP=$(tsnap "$L")
             bopen "$NBF" "$T/work2" "$B_ID"
             eq "11:   ... and its start is refused role-mismatch" "2 refused role-mismatch" "$ORC $(line outcome) $(line reason)"
