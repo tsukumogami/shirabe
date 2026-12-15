@@ -63,16 +63,31 @@
 #                            two or more are ready, and must name each exactly
 #                            once
 #   --blocked T=NEED         a holding blocked on the human and what it needs
-#                            (repeatable; a ready session is not blocked), one
-#                            of: credential <name>, reserved-step
+#                            (repeatable; a ready session is not blocked), in
+#                            need-lib.sh's closed grammar: credential <name>,
+#                            access <owner/repo>, or reserved-step
 #                            <merge|release|close|teardown> <pull request or
-#                            issue link>, access <owner/repo>. A release may
-#                            name instead the repository's releases page,
-#                            https://github.com/<owner>/<repo>/releases, or
-#                            the tag it will have, .../releases/tag/<tag>,
-#                            since an undrafted release has no pull request
-#                            or issue (#2660). The cell is worded from the
-#                            kind; anything else is refused
+#                            issue link>, transition <session> (a forced
+#                            `koto next --to`) or host <absolute path> (a host
+#                            change teardown refused). A release may name
+#                            instead the repository's releases page or the
+#                            tag it will have (#2660). The cell is worded
+#                            from the kind; anything else is refused. A row a
+#                            person is asked to act on (every need but a
+#                            merge, release or close --dispatcher routes) is
+#                            looked up in the question queue under the need's
+#                            key (need-lib.sh need_key, the key need-raise.sh
+#                            raised it under): its Status reads `blocked;
+#                            question <identity>` when an open need carries
+#                            the key, and `blocked; not yet backed (<why>)`
+#                            when the read can't confirm one (no queue
+#                            session, a read that failed, timed out or came
+#                            back partial, no such need). The table is never
+#                            refused for it. One `shirabe question pending`
+#                            read (SHIRABE_BIN when set), bounded by
+#                            PROGRESS_QUEUE_DEADLINE seconds (default 8)
+#   --queue NAME             the session the needs were raised in (the
+#                            coordinator's own); --session when left out
 #   --called T=HEAD          a director's called head for T's `reserved-step
 #                            merge` need (#1519): needs --session, and T's
 #                            --blocked need naming the pull request as a URL
@@ -147,7 +162,7 @@ PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 KOTO=${KOTO_BIN:-koto}
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' SESSION=''
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' SESSION='' QUEUE=''
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -170,6 +185,10 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || usage
             [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
             SESSION=$2; shift 2 ;;
+        --queue)
+            [ $# -ge 2 ] || usage
+            [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
+            QUEUE=$2; shift 2 ;;
         -*) usage ;;
         *) [ "$IN" = /dev/stdin ] && [ -r "$1" ] || usage; IN=$1; shift ;;
     esac
@@ -210,60 +229,87 @@ not_a_decision() {
     phrase_match decision "$2"
     case $? in 0) refuse "$1 reads as a decision; raise it as a decision entry instead" ;; 1) ;; *) refuse "the phrasing list can't be read" ;; esac
 }
-# A need is one of the closed kinds, worded here for its cell, so there is
-# no free sentence left to put a decision in.
-RE_NAME='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
-RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
-RE_DOTS='(^|/)\.\.?(/|$)'
-RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
-# A release that waits on a person's grant may not be drafted yet, so it has
-# no pull request or issue: it names the repository's releases page or the tag
-# it will have (#2660). Only a release takes these links.
-RE_RELEASE_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases(/tag/([A-Za-z0-9][A-Za-z0-9_.+-]*))?$'
-WORDED='{}'
+# A need is one of the closed kinds (need-lib.sh), worded here for its cell,
+# so there is no free sentence left to put a decision in.
+. "$HERE/need-lib.sh"
+WORDED='{}' PERSON='{}'
 while IFS= read -r k; do
     [ -n "$k" ] || continue
     NEED=$(jq -r --arg k "$k" '.[$k]' <<< "$BLOCKED")
-    case "$NEED" in *$'\n'*|*$'\r'*) refuse "$k: a need is one line" ;; esac
-    set -f; set -- $NEED; set +f
-    case "${1-}" in
-        credential) [ $# -eq 2 ] && [[ $2 =~ $RE_NAME ]] || refuse "$k: credential takes one name"
-            CELL="credential: $2" ARG=$2 ;;
-        reserved-step) [ $# -eq 3 ] || refuse "$k: reserved-step takes a step and a link"
-            case "$2" in merge|release|close|teardown) ;; *) refuse "$k: reserved-step is merge, release, close or teardown" ;; esac
-            if [ "$2" = release ] && ! [[ $3 =~ $RE_LINK ]]; then
-                RREPO= RTAG=
-                if [[ $3 =~ $RE_RELEASE_LINK ]]; then RREPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" RTAG="${BASH_REMATCH[4]-}"; fi
-                [ -n "$RREPO" ] && ! [[ $RREPO =~ $RE_DOTS ]] && [[ $RTAG != *..* ]] \
-                    || refuse "$k: reserved-step release names a pull request, an issue, the releases page or a release tag"
-            else
-                [[ $3 =~ $RE_LINK ]] || refuse "$k: reserved-step names a pull request or an issue"
-            fi
-            STEP="$2 $3" ARG="$2 $3"
-            CH=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$CALLED")
-            if [ -n "$CH" ]; then
-                [ "$2" = merge ] || refuse "$k: --called goes with a reserved-step merge"
-                [ -n "$SESSION" ] || refuse "$k: --called needs --session, the run whose call it checks"
-                if [[ $3 =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$ ]]; then ON="${BASH_REMATCH[1]}#${BASH_REMATCH[2]}"
-                elif [[ $3 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$ ]]; then ON=$3
-                else refuse "$k: --called needs the pull request as a URL or owner/repo#n"; fi
-                RQ=$(bash "$HERE/alignment-call.sh" --session "$SESSION" --require --on "$ON" 2> /dev/null < /dev/null | head -1)
-                [ "$RQ" = "pass $CH" ] || refuse "$k: alignment-call.sh --require on $ON doesn't pass at $CH (${RQ:-no answer})"
-                STEP="$2 $3 at $CH"
-            fi
-            CELL="$STEP, reserved for a person"
-            if [ -n "$DISPATCHER" ] && [ "$2" != teardown ]; then
-                if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
-            fi ;;
-        access) [ $# -eq 2 ] && [[ $2 =~ $RE_REPO ]] && ! [[ $2 =~ $RE_DOTS ]] || refuse "$k: access takes one owner/repo"
-            CELL="access to $2" ARG=$2 ;;
-        *) refuse "$k: a need is credential <name>, reserved-step <step> <link> or access <owner/repo>; a decision is raised as an entry" ;;
-    esac
+    need_parse "$NEED" || refuse "$k: $NERR"
+    CELL=$NCELL ARG=$NARG OWNER_BOUND=1
+    if [ "$NK" = reserved-step ]; then
+        STEP="$NSTEP $NTARGET"
+        CH=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$CALLED")
+        if [ -n "$CH" ]; then
+            [ "$NSTEP" = merge ] || refuse "$k: --called goes with a reserved-step merge"
+            [ -n "$SESSION" ] || refuse "$k: --called needs --session, the run whose call it checks"
+            if [[ $NTARGET =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$ ]]; then ON="${BASH_REMATCH[1]}#${BASH_REMATCH[2]}"
+            elif [[ $NTARGET =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$ ]]; then ON=$NTARGET
+            else refuse "$k: --called needs the pull request as a URL or owner/repo#n"; fi
+            RQ=$(bash "$HERE/alignment-call.sh" --session "$SESSION" --require --on "$ON" 2> /dev/null < /dev/null | head -1)
+            [ "$RQ" = "pass $CH" ] || refuse "$k: alignment-call.sh --require on $ON doesn't pass at $CH (${RQ:-no answer})"
+            STEP="$STEP at $CH"
+        fi
+        CELL="$STEP, reserved for a person"
+        if [ -n "$DISPATCHER" ] && ! need_person_step "$NSTEP"; then
+            OWNER_BOUND=0
+            if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
+        fi
+    fi
     # The list's patterns are phrases: read the token's separators as spaces.
     not_a_decision "$k's need" "$(printf '%s' "$ARG" | tr '_.-' '   ')"
     WORDED=$(jq -c --arg k "$k" --arg v "$CELL" '. + {($k): $v}' <<< "$WORDED")
+    [ "$OWNER_BOUND" = 0 ] || PERSON=$(jq -c --arg k "$k" --arg v "$(need_key "$NEED")" '. + {($k): $v}' <<< "$PERSON")
 done < <(jq -r 'keys[]' <<< "$BLOCKED")
 BLOCKED=$WORDED
+# Each row a person is asked to act on is backed by a need in the question
+# queue (need-raise.sh raised it under the need's own key): one `shirabe
+# question pending --in <queue>` read, bounded by PROGRESS_QUEUE_DEADLINE
+# seconds (default 8), finds the open need with each row's key, and the row's
+# Status names its question. The table is never refused for this: a row the
+# read can't confirm (no queue session, a read that failed, timed out or came
+# back partial, or no open need under its key) reads `blocked; not yet backed
+# (<why>)`, so the person sees the gap rather than no table.
+BACKING='{}'
+if [ "$PERSON" != '{}' ]; then
+    QUEUE=${QUEUE:-$SESSION}
+    QWHY= PENDING=
+    if [ -z "$QUEUE" ]; then
+        QWHY="no --queue session to read the question queue in"
+    else
+        QSECS=${PROGRESS_QUEUE_DEADLINE:-8}
+        [[ $QSECS =~ ^[1-9][0-9]?$ ]] || QSECS=8
+        QOUT=$(mktemp "${TMPDIR:-/tmp}/progress-view-queue.XXXXXX") || refuse "a temporary file can't be made"
+        "${SHIRABE_BIN:-shirabe}" question pending --in "$QUEUE" > "$QOUT" 2> /dev/null < /dev/null &
+        QPID=$! QN=0
+        while kill -0 "$QPID" 2> /dev/null && [ "$QN" -lt $((QSECS * 10)) ]; do sleep 0.1; QN=$((QN + 1)); done
+        if kill -0 "$QPID" 2> /dev/null; then
+            pkill -TERM -P "$QPID" 2> /dev/null; kill -TERM "$QPID" 2> /dev/null; wait "$QPID" 2> /dev/null
+            QWHY="the question queue read timed out after ${QSECS}s"
+        else
+            wait "$QPID"; QRC=$?
+            if [ "$QRC" -ne 0 ] && ! jq -e '.needs | type == "array"' "$QOUT" > /dev/null 2>&1; then
+                QWHY="the question queue read failed (exit $QRC)"
+            elif ! jq -e '.needs | type == "array"' "$QOUT" > /dev/null 2>&1; then
+                QWHY="the question queue read printed no needs"
+            else
+                PENDING=$(cat "$QOUT")
+            fi
+        fi
+        rm -f "$QOUT"
+    fi
+    BACKING=$(jq -nc --argjson p "$PERSON" --arg why "$QWHY" --argjson q "${PENDING:-null}" '
+        ($q // {}) as $q
+        | (($q.incomplete // []) | if type == "array" and length > 0 then "the question queue read was partial" else "" end) as $part
+        | $p | with_entries(.value as $key
+            | ([($q.needs // [])[] | select(.key == $key) | .identity | strings][0] // null) as $id
+            | .value = {key: $key} + (if $why != "" then {why: $why}
+                        elif $id != null then {question: $id}
+                        elif $part != "" then {why: "\($part); no open need under \($key) was seen"}
+                        else {why: "no open need under \($key); raise it with need-raise.sh"} end))') \
+        || refuse "the question queue's backing could not be read"
+fi
 K=$(jq -r --argjson b "$BLOCKED" '[keys[] | select(in($b) | not)][0] // empty' <<< "$CALLED")
 [ -z "$K" ] || refuse "$K: --called names a session --blocked doesn't"
 while IFS= read -r k; do
@@ -301,7 +347,7 @@ while read -r qi qsub; do
     jq -c --argjson i "$qi" --argjson k "$QF" '.decisions[$i].koto = $k' "$F" > "$T" && cat "$T" > "$F" \
         || refuse "koto's read of decision entry $((qi + 1))'s question could not be attached"
 done <<< "$QREADS"
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
@@ -381,7 +427,12 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                elif .phase == "held" then "checks passed; merge held by your direction" else "checks passed, ready to merge" end);
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
-        | row("Blocked on you"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w)); "blocked"; $blocked[$w]; [$called[$w] // empty])),
+        | ($backing[$w] // null) as $bq
+        | row("Blocked on you"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
+              (if $bq == null then "blocked"
+               elif ($bq.question // null) != null then "blocked; question `\($bq.question)`"
+               else "blocked; not yet backed (\($bq.why))" end);
+              $blocked[$w]; [$called[$w] // empty, ($bq // {}).question // empty, ($bq // {}).key // empty])),
       # An entry held by a question has no Recommendation: its options are
       # held by koto. The cell gives koto'"'"'s wording when the read brought it
       # (shirabe#2333), else names the question rather than print an empty

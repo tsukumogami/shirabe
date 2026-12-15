@@ -151,5 +151,43 @@ eq "an answered not-dispatched lookup is a root coordinator: a person's" "merge 
 checkr "$SKIPPED" "../x; rm at y" "reserved-step merge #12"
 eq "a reports-to name that isn't one: a person's" "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
 
+# A need a person is asked to act on goes into the question queue
+# (need-raise.sh, through a shirabe stand-in that logs its arguments), and
+# the stored need names the question; one routed to a dispatcher or by
+# reports-to raises nothing.
+cat > "$T/shirabe" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SHIRABE_LOG"
+[ -z "${SHIRABE_FAIL:-}" ] || { echo '{"error":{"code":"refused","field":"in","message":"koto is down"}}'; exit 1; }
+echo '{"identity":"coord-sid/000000000007"}'
+EOS
+chmod +x "$T/shirabe"
+export SHIRABE_BIN="$T/shirabe" SHIRABE_LOG="$T/shirabe.log"
+q_of() { koto context get "$S" coord/need.json | jq -r '.question // .unbacked // "none"'; }
+: > "$SHIRABE_LOG"; check "credential NPM_TOKEN"
+eq "a credential is raised as a need and the stored need names its question" "accepted credential coord-sid/000000000007" "$(w) $(q_of)"
+grep -q -- "question raise --in $S --content .* --key need/credential-[0-9a-f]\{32\}$" "$SHIRABE_LOG" \
+    && ok "  ... raised in the coordinator's session under the need's own key" || bad "  ... raised under the need's key" "$(cat "$SHIRABE_LOG")"
+: > "$SHIRABE_LOG"; check "reserved-step teardown https://github.com/acme/widgets/pull/12"
+eq "a teardown (the #2667 row) is raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+: > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z"
+eq "a forced --to on a run (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+eq "  ... worded for its row" "transition coordinate-manager-a-20260926T080000Z, reserved for a person" "$(cell)"
+: > "$SHIRABE_LOG"; check "reserved-step host /Users/me/dev/ws/instance-3"
+eq "a host change teardown refused (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "reserved-step transition 'x y'" "reserved-step transition"; do
+    check "$bad"
+    eq "refused: [$bad]" "refused" "$(w | cut -d' ' -f1)"
+done
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
+eq "a merge routed to the dispatcher raises nothing" "0 none" "$(wc -l < "$SHIRABE_LOG" | tr -d ' ') $(q_of)"
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z"
+eq "a forced --to stays a person's under a bound grant, and is raised" "transition coordinate-manager-a-20260926T080000Z, reserved for a person coord-sid/000000000007" "$(cell) $(q_of)"
+SHIRABE_FAIL=1; export SHIRABE_FAIL
+check "credential NPM_TOKEN"
+eq "a raise that fails doesn't refuse the need" "0 accepted credential" "$RC $(w)"
+case "$(q_of)" in "the need could not be raised: "*"koto is down"*) ok "  ... the stored need says why it is unbacked" ;; *) bad "  ... the stored need says why it is unbacked" "$(q_of)" ;; esac
+unset SHIRABE_FAIL SHIRABE_BIN
+
 tokens_ok need-check
 done_tests need-check

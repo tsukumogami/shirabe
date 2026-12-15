@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# need-raise.sh -- put a need that blocks coordinated work on the owner in
+# the question queue, so `/shirabe:pending` lists what the progress table's
+# "Blocked on you" row says. The row and the queue come from this one raise.
+#
+# Usage: need-raise.sh --session S --need "<need>" [--cell TEXT] [--waiting ITEM]
+#
+#   --session S   the coordinator's koto session, which raises the need
+#   --need NEED   the need, in the closed grammar of need-lib.sh
+#   --cell TEXT   the words the progress table's row gives the need (the
+#                 need's `needed`); need-lib.sh's wording when left out
+#   --waiting I   the work item waiting on it (the blocked holding's session)
+#
+# The need is raised with `shirabe question raise --in S --key <need_key>`
+# (need-lib.sh): the key is the need's own, so the same need raised twice,
+# from surface_check and again from a later pass, reuses the question already
+# open, and two different needs never share one. Its content is a full
+# question: context, problem and question, and options naming the real ways
+# the step can go, each saying what happens next, the step done first.
+# A secret never goes into it: a credential is supplied outside the prompt.
+#
+# Output, one line: `raised <identity>` for a new question, `reused
+# <identity>` when the key was already open (raise refuses it and names the
+# open question). Exit codes: 0 one of those; 1 the need is not in the
+# grammar, or reads as a decision; 2 the raise failed, its message on stderr;
+# 64 usage. shirabe is SHIRABE_BIN when set, the one on PATH else.
+set -uo pipefail
+
+PROG=need-raise
+HERE=$(cd "$(dirname "$0")" && pwd)
+SHIRABE=${SHIRABE_BIN:-shirabe}
+SESSION= NEED= CELL= WAITING=
+usage() { sed -n '/^# Usage:/,/^# The need is raised/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
+        --need) [ $# -ge 2 ] || usage; NEED=$2; shift 2 ;;
+        --cell) [ $# -ge 2 ] || usage; CELL=$2; shift 2 ;;
+        --waiting) [ $# -ge 2 ] || usage; WAITING=$2; shift 2 ;;
+        *) usage ;;
+    esac
+done
+[ -n "$SESSION" ] && [ -n "$NEED" ] || usage
+. "$HERE/need-lib.sh"
+. "$HERE/phrasing-lib.sh"
+need_parse "$NEED" || { echo "$PROG: refused: $NERR" >&2; exit 1; }
+phrase_match decision "$(printf '%s' "$NARG" | tr '_.-' '   ')"
+case $? in 0) echo "$PROG: refused: the need reads as a decision; raise it as a decision instead" >&2; exit 1 ;; 1) ;; *) echo "$PROG: the phrasing list can't be read" >&2; exit 2 ;; esac
+[ -n "$CELL" ] || CELL=$NCELL
+KEY=$(need_key "$NEED")
+
+ANOTHER="Say how in your own words; the coordinator follows that instead."
+case "$NK" in
+    credential)
+        CONTEXT="Coordinated work is held: it needs the credential $NARG, which only you hold."
+        PROBLEM="The coordinator never handles a secret, so the work waits until you put $NARG where the worker reads it, outside this prompt."
+        QUESTION="Will you supply $NARG?"
+        O1="I supplied it|You put $NARG where the worker reads it; the coordinator tells the worker to go on."
+        O2="I won't supply it|The work that needs $NARG stops, and the coordinator reports its unit as blocked." ;;
+    access)
+        CONTEXT="Coordinated work is held: it needs access to $NARG, which only you can grant."
+        PROBLEM="The worker can't read or push to $NARG until it has access, and the coordinator can't grant it."
+        QUESTION="Will you grant access to $NARG?"
+        O1="I granted it|The coordinator tells the worker to go on with $NARG."
+        O2="I won't grant it|The work that needs $NARG stops, and the coordinator reports its unit as blocked." ;;
+    reserved-step)
+        case "$NSTEP" in
+            merge|release|close)
+                DONE=${NSTEP}d
+                [ "$NSTEP" = merge ] && DONE=merged
+                CONTEXT="Coordinated work is held at the $NSTEP of $NTARGET."
+                PROBLEM="The workspace reserves the $NSTEP for a person, so the coordinator can't take it."
+                QUESTION="Will you $NSTEP $NTARGET?"
+                O1="I $DONE it|The coordinator sees it at its next pass and goes on with the work after it."
+                O2="Don't $NSTEP it|$NTARGET stays as it is and its unit is held; the coordinator reports it as held by your direction." ;;
+            teardown)
+                CONTEXT="Coordinated work is held at the teardown of $NTARGET's worker."
+                PROBLEM="The workspace reserves a teardown for a person, so the coordinator can't tear the worker down."
+                QUESTION="Will you tear down the worker of $NTARGET?"
+                O1="I tore it down|The coordinator reads the worker as gone at its next pass and frees its slot."
+                O2="Keep it|The worker stays; the coordinator moves on without tearing it down and reports it as kept." ;;
+            transition)
+                CONTEXT="Coordinated work is held: the run $NTARGET is stuck and needs a forced \`koto next $NTARGET --to <state>\`."
+                PROBLEM="The skill reserves a forced transition for a person, so the coordinator can't move the run."
+                QUESTION="Will you move $NTARGET with a forced transition?"
+                O1="I moved it|You ran the forced transition; the coordinator reads $NTARGET at its next pass and goes on."
+                O2="Leave it|$NTARGET stays where it is, and the coordinator reports it as stuck." ;;
+            host)
+                CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
+                PROBLEM="Only you can make that change on this host, so the teardown waits on it."
+                QUESTION="Will you make the change on $NTARGET?"
+                O1="I changed it|The coordinator runs the teardown again at its next pass."
+                O2="Leave it|The worker's instance is kept, and the coordinator reports it as not torn down." ;;
+        esac ;;
+esac
+NEED_KIND=credential
+[ "$NK" = reserved-step ] && NEED_KIND=reserved-step
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise.XXXXXX") || { echo "$PROG: cannot make a temporary directory" >&2; exit 2; }
+trap 'rm -rf "$T"' EXIT
+jq -n --arg context "$CONTEXT" --arg problem "$PROBLEM" --arg question "$QUESTION" \
+    --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$NEED" --arg waiting "$WAITING" \
+    --arg o1 "$O1" --arg o2 "$O2" --arg o3 "Do it another way|$ANOTHER" '
+    def opt: index("|") as $i | {label: .[:$i], reason: .[$i + 1:]};
+    {context: $context, problem: $problem, question: $question,
+     need: $kind, needed: $needed,
+     options: [($o1 | opt), ($o2 | opt), ($o3 | opt)],
+     ground: "A step reserved to the owner: the coordinator may not take it.",
+     waiting: (if $waiting == "" then [] else [$waiting] end),
+     label: $label}' > "$T/content.json" || { echo "$PROG: cannot build the content" >&2; exit 2; }
+OUT=$("$SHIRABE" question raise --in "$SESSION" --content "$T/content.json" --key "$KEY" 2> "$T/err" < /dev/null)
+RC=$?
+ID=$(printf '%s' "$OUT" | jq -r '.identity // empty | strings' 2> /dev/null)
+if [ "$RC" -eq 0 ] && [ -n "$ID" ]; then
+    echo "raised $ID"; exit 0
+fi
+OPEN=$(printf '%s' "$OUT" | jq -r 'select(.error.field == "key") | .error.open // empty | strings' 2> /dev/null)
+if [ -n "$OPEN" ]; then
+    echo "reused $OPEN"; exit 0
+fi
+MSG=$(printf '%s' "$OUT" | jq -r '.error.message // empty | strings' 2> /dev/null)
+echo "$PROG: shirabe question raise failed (exit $RC): ${MSG:-$(head -c 400 "$T/err")}" >&2
+exit 2

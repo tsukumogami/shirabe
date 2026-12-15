@@ -56,8 +56,8 @@ grep -qF '| [#14](https://github.com/acme/widgets/pull/14) |' <<<"$OUT" \
 grep -qF '| merge 1 of 2 |' <<<"$OUT" && ok "a ready row says its merge position" || bad "a ready row says its merge position" "$OUT"
 grep -qF '| `plugin-sandbox` | [#14](https://github.com/acme/widgets/pull/14) | checks passed, ready to merge | merge 1 of 2 |' <<<"$OUT" \
     && ok "a ready row says its checks passed" || bad "a ready row says its checks passed" "$OUT"
-grep -qF '| blocked | credential: NPM_TOKEN |' <<<"$OUT" \
-    && ok "a blocked row says what it needs" || bad "a blocked row says what it needs" "$OUT"
+grep -qF '| blocked; not yet backed (no --queue session to read the question queue in) | credential: NPM_TOKEN |' <<<"$OUT" \
+    && ok "a blocked row says what it needs, and that no queue was read to back it" || bad "a blocked row says what it needs" "$OUT"
 grep -qF '| `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | scoping ahead |' <<<"$OUT" \
     && ok "an ongoing row carries its link and status" || bad "an ongoing row carries its link and status" "$OUT"
 # A merged row waiting for teardown: ongoing, merged, its worker torn down next.
@@ -164,7 +164,7 @@ eq_ "a reserved release still takes a pull request" "release acme/widgets#14, re
 for need in "reserved-step merge https://github.com/acme/widgets/releases" \
     "reserved-step close https://github.com/acme/widgets/releases/tag/v1.4.0" \
     "reserved-step teardown https://github.com/acme/widgets/releases"; do
-    refused "a releases link goes with a release only: [$need]" "reserved-step names a pull request or an issue" \
+    refused "a releases link goes with a release only: [$need]" "names a pull request or an issue" \
         --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=$need" "$F"
 done
 for need in "reserved-step release https://github.com/acme/widgets/releases/tag/" \
