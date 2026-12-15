@@ -339,16 +339,7 @@ const MAX_LINE: u64 = question_guard::MAX_LINE as u64;
 fn own_record() -> Option<PathBuf> {
     let id = harness_id()?;
     let dir = question_guard::Env::from_process().harness_dir?;
-    let projects = dir.join("projects");
-    let name = format!("{id}.jsonl");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&projects)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path().join(&name))
-        .filter(|p| p.is_file())
-        .collect();
-    found.sort();
-    let path = found.pop()?;
+    let path = answer::newest_record(&dir.join("projects"), &format!("{id}.jsonl"))?;
     question_guard::checked_record_path(path.to_str()?, Some(&dir))
 }
 

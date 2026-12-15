@@ -1724,8 +1724,9 @@ const PREDECESSOR_READS: usize = 3;
 ///   as nothing carried in.
 ///
 /// Earlier runs past the nearest `PREDECESSOR_READS` are named in `unread`.
-/// A session with no chain koto can read (no successor record at all, which
-/// is most sessions) is listed as koto read it.
+/// A koto with no `session chain` command lists the session as koto read it;
+/// a chain read that fails is named in `unread`, so a question carried in
+/// from an earlier run is never dropped without a word.
 fn with_succession(
     mut v: Value,
     position: &str,
@@ -1733,8 +1734,20 @@ fn with_succession(
     started: Instant,
     cap: Duration,
 ) -> Value {
-    let Some((older, newer)) = koto::succession(own) else {
-        return v;
+    let (older, newer) = match koto::succession(own) {
+        Ok(Some(chain)) => chain,
+        Ok(None) => return v,
+        Err(why) => {
+            add_unread(
+                &mut v,
+                vec![json!({
+                    "machine": "this machine",
+                    "part": format!("the succession chain of {own}"),
+                    "reason": why,
+                })],
+            );
+            return v;
+        }
     };
     let waits_on = |item: &Value, names: &[&str]| {
         item.get("waiting_on")
@@ -1810,15 +1823,21 @@ fn with_succession(
     if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
         items.extend(added);
     }
-    if !unread.is_empty() {
-        if !v.get("unread").is_some_and(Value::is_array) {
-            v["unread"] = json!([]);
-        }
-        if let Some(u) = v.get_mut("unread").and_then(Value::as_array_mut) {
-            u.extend(unread);
-        }
-    }
+    add_unread(&mut v, unread);
     v
+}
+
+/// Append `unread` parts to a listing's `unread` array, making it if absent.
+fn add_unread(v: &mut Value, unread: Vec<Value>) {
+    if unread.is_empty() {
+        return;
+    }
+    if !v.get("unread").is_some_and(Value::is_array) {
+        v["unread"] = json!([]);
+    }
+    if let Some(u) = v.get_mut("unread").and_then(Value::as_array_mut) {
+        u.extend(unread);
+    }
 }
 
 /// The open questions in koto's combined read (`read_fleet`), each with its
@@ -3219,8 +3238,9 @@ fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
 }
 
 /// The prompt for one need open for the owner, with its options. "Open for the
-/// owner" is koto's own read, `decisions open --person owner`, so a need
-/// still waiting on a session is refused rather than put to the person.
+/// owner" is koto's own read, `decisions open --person owner`, or a need
+/// carried while it waited on the owner; a need still waiting on a session
+/// for any other reason is refused rather than put to the person.
 fn render_need(identity: &str) -> Result<Value, Failure> {
     let o = koto::run(&["decisions", "open", "--person=owner"])?;
     let for_owner = o
@@ -3230,6 +3250,13 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
             qs.iter()
                 .any(|q| q.get("identity").and_then(Value::as_str) == Some(identity))
         });
+    // koto lists a need carried while it waited on the owner as waiting on
+    // the session that holds it now, but it is still the owner's to answer.
+    let for_owner = for_owner || {
+        let h = koto::History::read(identity)?;
+        h.raw.get("open").and_then(Value::as_bool) == Some(true)
+            && h.carried_from_person(&format!("person:{OWNER}"))
+    };
     if !for_owner {
         return Err(Failure::refused(
             "need",
