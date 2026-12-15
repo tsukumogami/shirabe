@@ -49,9 +49,9 @@ repository that doesn't hold the roadmap that says what done means. And the
 publish route is the one place where an issue can be more visible than the
 roadmap it belongs to, held safe only by a text check.
 
-This amends the milestone-issue behavior that shipped recently. Its
-requirements document (`docs/prds/PRD-roadmap-milestone-issues.md`) and
-design (`docs/designs/current/DESIGN-roadmap-milestone-issues.md`) still
+This amends the milestone-issue behavior that shipped in pull request
+#2705. Its requirements document
+(`docs/prds/PRD-roadmap-milestone-issues.md`) and design (`docs/designs/current/DESIGN-roadmap-milestone-issues.md`) still
 describe the old placement and have to change with the code.
 
 ## Goals
@@ -68,40 +68,59 @@ work lands. Two more goals follow from it:
 
 ## User Stories
 
-The brief's four journeys (a maintainer following a roadmap from GitHub, an
-author activating a roadmap whose work spans repositories, a coordinator
-handing a milestone to a worker in another repository, and an owner
-re-running the sync) are this PRD's stories; the requirements below cite
-them by name rather than restating them. One more story comes from the
-research:
+These carry the brief's four journeys, plus one the research added.
 
+- As a maintainer following a roadmap from GitHub, I want every unfinished
+  milestone listed as a sub-issue of the roadmap issue in the roadmap's
+  repository, so that I don't have to search other repositories to see how
+  far the roadmap has come.
+- As a roadmap author activating a roadmap whose work will be built in other
+  repositories, I want to be asked nothing about where any milestone lands,
+  so that I write milestones and nothing else.
+- As a coordinator handing a milestone to a worker in another repository, I
+  want the worker's brief and pull request to leave the milestone issue
+  alone, so that merging one piece of work doesn't close the milestone.
+- As an owner re-running the issue sync after an edit or a failed run, I
+  want it to find what already exists and create nothing twice, so that I
+  can run it whenever I'm unsure.
 - As the owner of a roadmap that already recorded milestone issues in other
   repositories under the old rule, I want the next sync to leave those
-  issues alone and keep their states in step with the roadmap, so that the
-  amendment doesn't move, duplicate or re-link issues people already watch.
+  issues where they are and keep their states in step with the roadmap, so
+  that the amendment doesn't move, duplicate or re-link issues people
+  already watch.
 
 ## Requirements
+
+A few terms: a milestone is **paired** when its `**Issue:**` line records an
+issue (`owner/repo#n`), and **unpaired** otherwise. The **roadmap's
+repository** is the one `--repo` names, else the one `gh repo view`
+resolves from the roadmap file's directory, the rule `ensure` uses today.
+The **caller** is the GitHub login `gh` is authenticated as.
 
 ### Functional
 
 **R1. Milestone issues are created in the roadmap's repository.** When
-`ensure` creates or adopts an issue for an unfinished milestone, the target
-is the roadmap's own repository (the one `--repo` names, else the one the
-roadmap's directory belongs to), for public and private roadmaps alike.
-Nothing in the roadmap document changes the target.
+`ensure` creates or adopts an issue for an unfinished, unpaired milestone,
+the target is the roadmap's repository, for public, private and internal
+repositories alike. Nothing in the roadmap document changes the target.
 
 **R2. Every created milestone issue is a sub-issue of the roadmap issue.**
-After `ensure` creates or adopts a milestone issue, the issue is a sub-issue
-of the roadmap's issue. No visibility comparison is made. An adopted issue
-that already has a parent keeps it, as today.
+After `ensure` creates or adopts a milestone issue, it links the issue as a
+sub-issue of the roadmap's issue. No visibility comparison is made. An
+adopted issue that already has a parent keeps it, and no link call is made
+for it. When the link call fails, the pointer is still recorded, `ensure`
+prints `failed link <TAG> <owner/repo#n> -- <command>` and exits 4, as it
+does today.
 
 **R3. The `**Issue:**` line only records.** A milestone's `**Issue:**` line
-holds the recorded pointer, `owner/repo#n`. A value without an issue number
-no longer names a repository: `ensure` treats the milestone as unpaired,
-creates its issue in the roadmap's repository, and rewrites the line with
-the new pointer. `shirabe validate` reports a milestone `**Issue:**` value
-that isn't `owner/repo#n` as an FC21 error whose message says the line
-records the issue `ensure` makes in the roadmap's repository.
+holds the recorded pointer, `owner/repo#n`. Any other value (a bare
+`owner/repo`, an empty value, `#n` alone, a URL) no longer names a
+repository: `ensure` treats the milestone as unpaired, creates its issue in
+the roadmap's repository, and rewrites the line with the new pointer.
+`shirabe validate` reports a milestone `**Issue:**` value that isn't
+`owner/repo#n` as an FC21 error whose message says the line records the
+issue `ensure` makes in the roadmap's repository. The rule covers milestone
+sections only; the roadmap's frontmatter `issue:` keeps its current check.
 
 **R4. The private-to-public route is gone.** `ensure` reads no
 `**Public title:**` or `**Public text:**` field and runs no leak check.
@@ -114,42 +133,52 @@ unrecognized field line.
 
 **R5. Adoption searches only the roadmap's repository.** Before creating a
 milestone issue, `ensure` adopts an existing one only from the roadmap's
-repository: a legacy `## Implementation Issues` entry pointing there, or one
-issue the caller opened there with exactly the milestone's title. A legacy
-entry pointing anywhere else is reported `not-adopted` as today.
+repository: a legacy `## Implementation Issues` entry pointing there, or the
+one issue, open or closed, that the caller opened there with exactly the
+milestone's title. Two or more such issues refuse the milestone as
+`ambiguous`, naming each. A legacy entry pointing at any other repository
+is reported `not-adopted <TAG> <owner/repo#n>` and a new issue is created in
+the roadmap's repository.
 
-**R6. Re-running is idempotent.** A second `ensure` or `sync` on a roadmap
-whose issues and links all exist creates no issue, adds no sub-issue link,
-edits no roadmap line and opens no pointer pull request. A recorded issue
-that is nobody's sub-issue (a link that failed earlier) is linked on the
-next run if it's in the roadmap's repository.
+**R6. Re-running is idempotent.** Run again on a roadmap whose unfinished
+milestones are all paired, and whose issues in the roadmap's repository are
+all linked, `ensure` and `sync` create no issue, make no sub-issue link
+call, edit no roadmap line and open no pointer pull request. Pointers in
+other repositories (R7) don't count against this. A recorded issue in the
+roadmap's repository that is nobody's sub-issue (a link that failed
+earlier) is linked on the next `ensure` or `sync`.
 
 **R7. Pointers recorded under the old rule stay as they are.** A milestone
-whose `**Issue:**` line already records an issue in another repository keeps
-it. `ensure` doesn't move, recreate or re-adopt it, and doesn't link it.
-`check` and `sync` keep reading it and holding its state to the milestone's
-status, as for any recorded issue.
+whose `**Issue:**` line already records an issue in another repository
+keeps it. `ensure` doesn't move, recreate or re-adopt it, doesn't rewrite
+its line, and doesn't link it. `check` and `sync` keep reading its state and
+holding it to the milestone's status, as for any recorded issue.
 
 **R8. A worker's brief doesn't name the milestone issue.** The brief the
-coordinator renders for a roadmap unit contains no reference to the
-milestone issue: no `/work-on` command on it, no closing reference and no
-`Part of` line. The worker's pull request in a work repository therefore
-neither names nor closes the milestone issue. Its own implementation issue,
-when it has one, lives in the work repository, as `/plan` and free-form
-`/work-on` already file it.
+coordinator renders for a roadmap unit contains no form of the milestone
+issue's reference (`owner/repo#n`, `#n`, or its URL), no `/work-on` command
+on it, no `Closes`, `Fixes` or `Resolves` line, and no `Part of` line. The
+worker's pull request in a work repository therefore has nothing telling it
+to name or close the milestone issue. Its own implementation issue, when it
+has one, lives in the work repository, as `/plan` and free-form `/work-on`
+already file it.
 
 **R9. The pick still needs a paired unit.** The coordinator still offers
-only roadmap units whose milestone records an issue, and `dispatch-worker.sh`
-still refuses to dispatch an unpaired one; the claim and take reads still
-use the milestone issue.
+only paired roadmap units, `dispatch-worker.sh` still refuses an unpaired
+one with `refused: unit <TAG> has no issue; run roadmap-issues.sh ensure
+<roadmap>`, and the claim and take reads still read the milestone issue.
 
 **R10. The roadmap's repository closes a milestone issue.** A milestone
-issue closes when its milestone's status closes it in the roadmap on the
-default branch, through `sync` after the verdict's roadmap edit lands, or
-when a pull request in the roadmap's own repository closes it. The
-agreement rule that accepts an issue closed by a merged pull request while
-its verdict is owed stays, and its wording no longer assumes the pull
-request carried the milestone's work in a work repository.
+issue closes in two ways only. `sync` closes it when the milestone's status
+on the default branch is one the status table closes (Done, Shipped,
+Closed, Completed and Verified as completed; Dropped as not planned), which
+happens after a verdict's roadmap edit lands. Or a pull request in the
+roadmap's own repository closes it. The existing agreement rule stays: an
+In progress milestone whose issue a merged pull request closed reads as
+`awaiting-verdict` in `check`, and `sync --confirmed` leaves it closed after
+a verdict that closes the milestone and reopens it after one that doesn't.
+Docs and script comments describe that pull request as one in the roadmap's
+repository, not as the one carrying the milestone's work.
 
 **R11. /roadmap asks nothing about where work lands.** No `/roadmap` phase,
 prompt or format guidance asks the author for, or documents, a landing
@@ -157,91 +186,129 @@ repository, a per-milestone target or public fields.
 
 **R12. The earlier requirements and design describe the new placement.**
 `PRD-roadmap-milestone-issues.md` and `DESIGN-roadmap-milestone-issues.md`
-are amended in place, in the same pull request as the code: every
-requirement, acceptance criterion, story, decision and section that states
-the landing-repository target, the `**Issue:** owner/repo` override, the
-publish route, the visibility-match link rule, or a worker pull request
-closing the milestone issue is rewritten or removed. They keep their
-statuses and locations.
+are amended in place, in the same pull request as the code. In the PRD:
+the goals, R3, R4, R5, R6, R7, R9, R11, R12, R13, R14 and R18, the
+status-table In progress row, the stories about landing repositories and
+public readers, the placement, visibility, coordinator and issue-state
+acceptance criteria, and the decisions on where issues live, linking across
+visibility and when a milestone issue closes. In the DESIGN: the `decision`
+and `rationale` frontmatter, Decisions 1, 3, 4, 5 and 6, Decision Outcome,
+the components, roadmap fields, refusal reasons, brief input and data flow
+in Solution Architecture, Implementation Approach phases 2 and 4, Security
+Considerations and Consequences. Both keep their statuses (Done, Current)
+and paths.
 
 **R13. Tests pin the new placement and nothing pins the old.** Tests,
 fixtures, script cases and evals that assert the override, the publish
 route, the visibility-match link rule, the leak check, `leak-drift`, or a
 brief telling a worker to close the milestone issue are removed or
-rewritten. A test shows a roadmap whose milestone work lands in other
-repositories getting every milestone issue in the roadmap's repository as a
-sub-issue of the roadmap issue.
+rewritten. A test runs `ensure` on a roadmap with at least two milestones
+whose `**Issue:**` lines name other repositories and shows every milestone
+issue created in the roadmap's repository as a sub-issue of the roadmap
+issue.
 
 ### Non-functional
 
-**R14. Nothing written identifies a tool, a fleet or a run.** Issue titles,
-issue bodies, pull request titles and bodies, and commit messages the
-changed code writes name no tool, coordinator, worker or run.
+**R14. Nothing written identifies a tool, a fleet or a run.** Issue titles
+and bodies, pull request titles and bodies, and commit messages the changed
+code writes contain none of `shirabe`, `koto`, `niwa`, `claude`,
+`roadmap-issues`, `coordinator`, `worker`, `fleet`, or a run id.
 
-**R15. No new GitHub calls for placement.** `ensure`, `check` and `sync`
-make no call that reads another repository's visibility or metadata to
-decide placement or linking.
+**R15. No reads of other repositories to place or link.** `ensure`,
+`check` and `sync` make no GitHub call that reads a repository's visibility
+(`gh api repos/<owner>/<repo>` or equivalent), for any repository, and no
+call against a repository other than the roadmap's except reading and
+setting the state of an issue recorded there (R7).
 
 ## Acceptance Criteria
 
 Placement and linking:
 
-- [ ] `ensure` on a public roadmap whose M2 carries `**Issue:** acme/secret`
-  creates M2's issue in the roadmap's repository, links it under the roadmap
-  issue, records `**Issue:** <roadmap-repo>#n` on M2, and makes no GitHub
-  call naming `acme/secret`. (R1, R2, R3, R15)
-- [ ] The same run with `**Issue:** other/widgets` (another owner) behaves
-  the same way, with no `owner` refusal. (R1, R4)
+- [ ] `ensure` on a public roadmap with M1 unpaired and M2 carrying
+  `**Issue:** acme/secret` creates both milestone issues in the roadmap's
+  repository, links each under the roadmap issue, records
+  `**Issue:** <roadmap-repo>#n` on each, and the stub's call log has no call
+  naming `acme/secret`. (R1, R2, R3, R13, R15)
+- [ ] The same run with M2 carrying `**Issue:** other/widgets` (another
+  owner) behaves the same, prints no `refused` line and exits 0. (R1, R4)
 - [ ] `ensure` on a private roadmap whose M2 carries a bare public
   repository and `**Public title:**`/`**Public text:**` lines creates M2's
-  issue in the private roadmap's repository from its Outcome and Evidence,
-  links it, and ignores the public fields. (R1, R2, R4)
-- [ ] An own issue titled exactly like M2 in another repository isn't
-  adopted; one in the roadmap's repository is. (R5)
+  issue in the roadmap's repository with the Outcome and Evidence as its
+  body, links it, and neither the title nor the body contains the public
+  fields' text. (R1, R2, R4)
+- [ ] With `--repo` given, issues land in that repository; without it, in
+  the repository `gh repo view` resolves from the roadmap's directory. (R1)
 - [ ] `ensure` on a roadmap in an internal repository pairs it rather than
   refusing it. (R4)
+- [ ] An adopted issue that already has another parent keeps it: the call
+  log shows no sub-issue POST for it. (R2)
+- [ ] When the stub fails the sub-issue POST, `ensure` records the pointer,
+  prints `failed link`, exits 4, and the next `ensure` links it. (R2, R6)
+- [ ] The stub's call log for `ensure`, `check` and `sync` over every case
+  above contains no `repos/<owner>/<repo>` visibility read. (R15)
+
+Adoption and refusals:
+
+- [ ] An issue the caller opened with exactly M2's title in another
+  repository isn't adopted; one in the roadmap's repository is, printing
+  `adopted M2 <roadmap-repo>#n`. (R5)
+- [ ] Two such issues in the roadmap's repository print `refused M2
+  ambiguous` naming both, and exit 2. (R4, R5)
+- [ ] A legacy `## Implementation Issues` entry pointing at the roadmap's
+  repository is adopted; one pointing at another repository prints
+  `not-adopted` and a new issue is created in the roadmap's repository. (R5)
+- [ ] No run over any fixture prints `refused` with `owner`, `visibility`,
+  `public-field-missing` or `leak:`, and `check` prints no `leak-drift`. (R4)
 
 Re-runs and older roadmaps:
 
 - [ ] A second `ensure` on the roadmap from the first criterion prints only
   `unchanged` lines, makes no create or sub-issue POST, and leaves the
   roadmap file byte-for-byte unchanged. (R6)
-- [ ] A recorded milestone issue in the roadmap's repository with no parent
-  is linked by the next `ensure` or `sync`; one recorded in another
-  repository is not linked, and its state is still synced. (R6, R7)
+- [ ] A milestone recording `acme/build-kit#5` (another repository, no
+  parent) is left as is by `ensure`: no create, no sub-issue POST, its line
+  unchanged. `sync` moves its state to match its status. (R7)
 
 Validator and documents:
 
-- [ ] `shirabe validate` reports FC21 on a milestone `**Issue:** acme/search`
-  line and accepts `**Issue:** acme/search#4`. (R3)
-- [ ] `shirabe validate` doesn't report a repeated `**Public title:**` line.
-  (R4)
-- [ ] A search of `skills/roadmap`, `skills/coordinate`, `scripts/cases`,
-  `crates/shirabe-validate` and the two amended documents finds no
-  `Public title`, `Public text`, `leak-drift`, `public-field-missing`, or
-  description of a milestone issue landing in a repository other than the
-  roadmap's. (R4, R11, R12, R13)
-- [ ] The amended PRD and DESIGN keep their statuses (Done, Current) and
-  paths, and `shirabe validate --lifecycle .` passes on the branch. (R12)
+- [ ] `shirabe validate` reports FC21 on milestone `**Issue:**` values
+  `acme/search`, an empty value, `#4` and an issue URL, and accepts
+  `acme/search#4`. (R3)
+- [ ] `shirabe validate` doesn't report a repeated `**Public title:**`
+  line. (R4)
+- [ ] Outside test fixtures that exercise ignored public fields, `git grep`
+  over `skills/roadmap`, `skills/coordinate`, `scripts/cases`,
+  `crates/shirabe-validate` and the two amended documents finds none of
+  `Public title`, `Public text`, `leak-drift`, `public-field-missing`,
+  `landing repository`, `where its work lands` or `where the work lands`.
+  (R4, R11, R12, R13)
+- [ ] The `/roadmap` phase files ask no question about a repository. (R11)
+- [ ] Each item R12 lists in the two documents no longer states the
+  landing-repository target, the `**Issue:** owner/repo` override, the
+  publish route, visibility-matched linking or a worker pull request closing
+  the milestone issue; the documents keep statuses Done and Current and
+  their paths, and `shirabe validate --lifecycle .` passes. (R12)
 
 Coordinator:
 
-- [ ] A brief rendered for a paired roadmap unit contains neither the
-  milestone issue's reference nor `Closes` nor `Part of`. (R8)
-- [ ] Dispatching an unpaired unit is still refused with the same message.
-  (R9)
-- [ ] `roadmap-issues.sh check` on a milestone still In progress whose issue
-  a merged pull request in the roadmap's repository closed prints
-  `awaiting-verdict`, and `sync --confirmed` after a verified verdict leaves
-  it closed. (R10)
+- [ ] A brief rendered for a paired roadmap unit whose issue is
+  `acme/widgets#42` contains none of `acme/widgets#42`, `#42`, the issue's
+  URL, `/work-on acme/widgets#42`, `Closes`, `Fixes`, `Resolves` or
+  `Part of`. (R8)
+- [ ] Dispatching an unpaired unit is refused with `refused: unit <TAG> has
+  no issue; run roadmap-issues.sh ensure <roadmap>`, as the existing
+  dispatch-worker test asserts. (R9)
+- [ ] `sync` closes a milestone issue as completed once the roadmap marks
+  the milestone Done, and as not planned once it marks it Dropped. (R10)
+- [ ] `check` on an In progress milestone whose issue a merged pull request
+  in the roadmap's repository closed prints `awaiting-verdict`, and
+  `sync --confirmed` after a closing verdict leaves it closed. (R10)
 
-Text and CI:
+Text:
 
-- [ ] The pointer pull request's title, body and commit message, and every
-  milestone issue's title and body, contain no tool name, `coordinator`,
-  `worker` or run id. (R14)
-- [ ] CI is green on the pull request, including the lifecycle check. (R12,
-  R13)
+- [ ] Over every fixture run above, the pointer pull request's title, body
+  and commit message, and every milestone issue's title and body, contain
+  none of the strings R14 lists. (R14)
 
 ## Out of Scope
 
