@@ -36,7 +36,8 @@
 #            anything else, or the flag given twice, is a usage error (exit
 #            64) before anything starts. koto's own refusal of the bind (a leg
 #            already bound, a template or input the leg doesn't admit) fails
-#            the init, exit 2, and nothing is started.
+#            the init, exit 2, and nothing is started. The request's owner
+#            is checked first (wrong-owner, below).
 #
 #   --fix-report  the round's own report: the CI failure or review finding
 #            that caused it. It becomes the round's FIX_REPORT in place of the
@@ -59,8 +60,13 @@
 #
 # Refused (exit 1, a `refused=<reason>` line on stdout, nothing written):
 #
-#   not-done         the original isn't at `done`. A run at `done_blocked`
-#                    walks back with `koto rewind`, as its directive says.
+#   not-done         the original isn't at `done` or `done_already_complete`.
+#                    A run at `done_blocked` walks back with `koto rewind`, as
+#                    its directive says. A run at `done_already_complete` gets
+#                    a round like one at `done` (shirabe#2731): a coordinator
+#                    that classifies its report needs_fix re-briefs it onto a
+#                    new leg, and the round is the one way onto it. Such a run
+#                    has no verdicts, so its round reviews in full.
 #   round-open       the last fix round hasn't reached a terminal state. One
 #                    round at a time: finish it, or end it, first. Two open
 #                    rounds on one branch would each take the other's commits
@@ -73,6 +79,16 @@
 #   child            --koto-leg on a run that has a parent. A child's result
 #                    goes to its parent, which reads its round as one of its
 #                    children; a leg would be a second reader.
+#   wrong-owner      --koto-leg on a leg whose request names another worker
+#                    (shirabe#2731). A coordinator's re-brief writes the
+#                    session bound to the spent leg into the new request's own
+#                    inputs as `owner_run`; koto doesn't compare those against
+#                    a session's variables, so the check is here. The round
+#                    may bind only when `owner_run` is the original run or one
+#                    of the rounds its fix_rounds.jsonl records. A request
+#                    with no `owner_run`, opened before the field existed,
+#                    binds as before. A request koto can't read, or an
+#                    `owner_run` that isn't a session name, exits 2.
 #
 # The round inherits the verdicts already given. The ledger of the run the
 # round follows (the last earlier round, else the original run) is copied into
@@ -190,7 +206,10 @@ fi
 
 STATUS=$(koto status "$ORIG") || die 2 "could not read the status of $ORIG"
 STATE=$(printf '%s' "$STATUS" | jq -r '.current_state // empty')
-[ "$STATE" = done ] || refuse not-done "$ORIG is at ${STATE:-an unknown state}, not done"
+case "$STATE" in
+    done | done_already_complete) ;;
+    *) refuse not-done "$ORIG is at ${STATE:-an unknown state}, not done or done_already_complete" ;;
+esac
 
 PARENT=$(koto session list | jq -r --arg s "$ORIG" 'map(select(.id == $s))[0].parent_workflow // empty') \
     || die 2 "could not read the parent of $ORIG"
@@ -202,6 +221,29 @@ if koto context exists "$ORIG" "$ROUNDS_KEY"; then
     ROUNDS=$(koto context get "$ORIG" "$ROUNDS_KEY") || die 2 "could not read $ROUNDS_KEY from $ORIG"
 fi
 COUNT=$(printf '%s' "$ROUNDS" | jq -s 'length') || die 2 "$ROUNDS_KEY in $ORIG is not JSON lines"
+
+# The leg's owner, before anything that depends on the run's own rounds: a
+# leg opened for another worker is refused whatever state that worker's
+# rounds are in. The owner is the request's own `owner_run` input, which the
+# coordinator's re-brief writes from the session bound to the spent leg: the
+# run, or one of its recorded rounds.
+if [ -n "$KOTO_LEG" ]; then
+    LEG_VIEW=$(koto request get "${KOTO_LEG%%:*}" </dev/null) ||
+        die 2 "could not read the request of $KOTO_LEG, so its owner can't be checked"
+    OWNER=$(printf '%s' "$LEG_VIEW" | jq -r '(.request // .) | (.inputs // {})
+        | if type != "object" or (has("owner_run") | not) then "-"
+          elif (.owner_run | type) == "string" then .owner_run else "" end') ||
+        die 2 "koto's record of the request of $KOTO_LEG is not JSON"
+    if [ "$OWNER" != - ]; then
+        [[ $OWNER =~ $RE_SESSION ]] || die 2 "the request of $KOTO_LEG names no usable owner_run"
+        OWNED=0
+        [ "$OWNER" = "$ORIG" ] && OWNED=1
+        if [ "$OWNED" = 0 ] && printf '%s' "$ROUNDS" | jq -se --arg o "$OWNER" 'any(.[]; .session == $o)' >/dev/null; then
+            OWNED=1
+        fi
+        [ "$OWNED" = 1 ] || refuse wrong-owner "$KOTO_LEG was opened for $OWNER, which is neither $ORIG nor one of its rounds"
+    fi
+fi
 if [ "$COUNT" -gt 0 ]; then
     LAST=$(printf '%s' "$ROUNDS" | jq -rs '.[-1].session // empty')
     [[ $LAST =~ $RE_SESSION ]] || die 2 "the last line of $ROUNDS_KEY in $ORIG names no session"
