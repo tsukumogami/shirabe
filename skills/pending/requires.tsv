@@ -8,7 +8,9 @@
 # koto inside themselves. `--in` is optional on every one: left off, the
 # command resolves the session for the harness session.
 shirabe	question pending	--in	always
-shirabe	question settle	--in,--chosen,--reason,--moot,--owner-note	always
+shirabe	question settle	--in,--chosen,--reason,--moot,--owner-note,--on-intent,--words,--source-link	always
+shirabe	question withdraw	--in,--moot,--reason,--superseded-by	always
+shirabe	question adopt	--under	always
 shirabe	question attempt	--in,--what,--result,--basis	always
 shirabe	question pass-up	--in,--ground,--attempt	always
 shirabe	question render	--person,--need	always
