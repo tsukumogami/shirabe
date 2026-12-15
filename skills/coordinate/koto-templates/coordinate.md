@@ -3582,8 +3582,8 @@ pair for `landed`, leaves the row's cells as they are for `ended` and
 `handled`, writes the unit's `off-path` entry, and nothing else does. Exit 14
 means the row was written and the entry wasn't: run it again. Exit 65 means
 GitHub, the row or the cited decision changed since the check read them, and
-nothing was written; the check confirms nothing then, and the run goes on
-from what the record says. Confirmed, the run goes to `teardown` for the
+nothing was written; tick `record` again, and its check reads the change as
+`conflict` and the run goes to `record_conflict`. Confirmed, the run goes to `teardown` for the
 unit's instance, as a `retire` would. A pull request that changes after the
 write makes the check read `conflict`: the run goes to `record_conflict` with
 `teardown_topic` cleared, and the write is withdrawn there.
