@@ -837,11 +837,19 @@ mod tests {
         let r = timed_out(&["decisions", "list"], Duration::from_millis(2500));
         assert!(r.error.contains("within 2.5 seconds"), "{}", r.error);
         assert!(r.error.contains("deadline"), "{}", r.error);
-        assert!(r.error.contains("read of the store was slow"), "{}", r.error);
+        assert!(
+            r.error.contains("read of the store was slow"),
+            "{}",
+            r.error
+        );
         // The full bound covers writes too, so its message names no read.
         let r = timed_out(&["decisions", "list"], CALL_TIMEOUT);
         assert!(r.error.contains("within 10 seconds"), "{}", r.error);
-        assert!(r.error.contains("koto took longer than shirabe waits"), "{}", r.error);
+        assert!(
+            r.error.contains("koto took longer than shirabe waits"),
+            "{}",
+            r.error
+        );
         assert!(!r.error.contains("read"), "{}", r.error);
     }
 
