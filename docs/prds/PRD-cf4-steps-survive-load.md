@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A manager running the coordinate workflow on a busy host has its steps
   killed by koto's fixed 30-second action limit. The template is built to
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-cf4-steps-survive-load](docs/briefs/BRIEF-cf4-steps-survive-load.md); carried in Absorbed Brief.
 
