@@ -59,7 +59,8 @@ printf '%s\n' '#!/usr/bin/env bash' \
     > "$WORK/niwa-bin/niwa"
 chmod +x "$WORK/niwa-bin/niwa"
 unset NIWA_DISPATCH_MODE NIWA_BIN
-export CLAUDE_CODE_SESSION_ID=0b9e6a52-3c1d-4e2f-8a7b-6c5d4e3f2a1b
+CLAUDE_CODE_SESSION_ID=$(printf '%08x-%04x-%04x-%04x-%012x' 1 2 3 4 5)
+export CLAUDE_CODE_SESSION_ID
 export PATH="$WORK/niwa-bin:$PATH"
 
 # A checkout for @HEAD_SHA@ to name.

@@ -172,10 +172,15 @@ if [ -z "$NIWA" ]; then
     [ "$DISPATCHED" -eq 0 ] || authority_refuse "no niwa on PATH or in NIWA_BIN to answer for this dispatched session's merge-pr grant"
 else
     [ -n "$SESSION_ID" ] || authority_refuse "CLAUDE_CODE_SESSION_ID is not set, so niwa can't name the session"
+    # A Claude Code session id is a lowercase UUID; holding it to that shape
+    # keeps a value such as `--json` from reaching niwa as a flag.
     [[ $SESSION_ID =~ $RE_SESSION ]] || authority_refuse "CLAUDE_CODE_SESSION_ID is not a lowercase UUID"
     [ -n "$INSTANCE" ] || authority_refuse "no niwa instance (.niwa/) above $WD"
-    command -v jq >/dev/null 2>&1 || authority_refuse "jq is required to parse niwa's answer"
-    ANSWER=$("$NIWA" authority check --json --point merge-pr -C "$INSTANCE" --session "$SESSION_ID" </dev/null 2>/dev/null) \
+    command -v jq >/dev/null || authority_refuse "jq is required to parse niwa's answer"
+    # --json makes niwa print one niwa.authority.check/v1 document, the only
+    # answer this reads. niwa's own stderr passes through, so a failed call
+    # says why beside the refusal.
+    ANSWER=$("$NIWA" authority check --json --point merge-pr -C "$INSTANCE" --session "$SESSION_ID" </dev/null) \
         || authority_refuse "niwa authority check failed"
     ALLOW=$(jq -r --argjson dispatched "$DISPATCHED" '
         if type != "object" or .schema != "niwa.authority.check/v1" then "unknown-document"
@@ -188,7 +193,9 @@ else
               else "allow" end
         elif .state == "not-dispatched" then
             if $dispatched == 0 then "allow" else "not-dispatched-in-a-dispatched-session" end
-        else "state-\(.state)" end' <<<"$ANSWER" 2>/dev/null) || ALLOW=unknown-document
+        else "state-\(.state)" end' <<<"$ANSWER") || ALLOW=unknown-document
+    # Output of more than one line, or none, means niwa printed something
+    # other than a single document (several values, or nothing).
     case "$ALLOW" in
         allow) ;;
         *"

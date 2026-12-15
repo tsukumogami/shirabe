@@ -85,7 +85,7 @@ rc=0
 exit "$rc"
 STUB
 chmod +x "$NSTUB/niwa"
-SID=0b9e6a52-3c1d-4e2f-8a7b-6c5d4e3f2a1b
+SID=$(printf '%08x-%04x-%04x-%04x-%012x' 1 2 3 4 5)
 INST="$WORK/instance"
 DINST="$WORK/dispatched"
 NOINST="$WORK/no-instance"

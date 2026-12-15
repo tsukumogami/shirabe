@@ -171,7 +171,8 @@ echo '{"schema": "niwa.authority.check/v1", "state": "not-dispatched", "grant": 
 STUB
 chmod +x "$CT_BIN/niwa"
 unset NIWA_DISPATCH_MODE NIWA_BIN
-export CLAUDE_CODE_SESSION_ID=0b9e6a52-3c1d-4e2f-8a7b-6c5d4e3f2a1b
+CLAUDE_CODE_SESSION_ID=$(printf '%08x-%04x-%04x-%04x-%012x' 1 2 3 4 5)
+export CLAUDE_CODE_SESSION_ID
 export PATH="$CT_BIN:$PATH"
 unset SHIRABE_BIN
 export EVAL_SCENARIO=coord-test
