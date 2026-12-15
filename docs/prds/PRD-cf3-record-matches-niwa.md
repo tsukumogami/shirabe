@@ -16,7 +16,8 @@ goals: |
   manager's next step without a record write by anyone, workers are told apart
   however long and alike their topics are, and nothing frees a slot or clears a
   cell on a read that failed.
-upstream: docs/briefs/BRIEF-cf3-record-matches-niwa.md
+absorbed:
+  - docs/briefs/BRIEF-cf3-record-matches-niwa.md
 ---
 
 # PRD: The coordinator's record matches niwa and GitHub
@@ -24,6 +25,32 @@ upstream: docs/briefs/BRIEF-cf3-record-matches-niwa.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-cf3-record-matches-niwa](docs/briefs/BRIEF-cf3-record-matches-niwa.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a coordinator's record of its workers drifts from
+the systems that know the truth: niwa knows whether a worker's instance still
+exists and GitHub knows each unit's branch and pull request, but the manager
+hears of a change only when something tells it. The brief named two failures
+that follow, which this document's Problem Statement states in full: a worker
+removed with niwa keeps holding a cap slot, and two workers whose topics share a
+long prefix are mistaken for each other.
+
+The outcome it asked for is that the manager and the person reading its progress
+see the same workers, branches and pull requests niwa and GitHub show, at every
+step: a removed worker frees its slot on the next prompt with nobody telling the
+record, and each report reaches its own unit however alike the names are. Those
+are this document's Goals. The four people it imagined (a manager at its cap
+whose worker is removed, a manager with two nearly identical topics, a person
+checking the table mid-run, and a manager that restarts or takes over) are its
+User Stories.
+
+Its boundary held the work to how the manager counts, joins and refreshes, and
+left out why a finished worker's session can read as running, the teardown pass,
+a general exit for units that ended off the expected path, waking a manager's
+wait, and any niwa change. Those are this document's Out of Scope.
 
 ## Problem Statement
 
