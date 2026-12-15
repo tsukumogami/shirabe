@@ -272,7 +272,7 @@ case "$1" in
                 exit 1 ;;
             session)
                 echo "niwa: tsuku+w5 is still needed:" >&2
-                echo "  - session 9f1c2e7a-0d4b-4e55-8a31-5b2c7d9e1f00 is running" >&2
+                echo "  - session demo-running-session is running" >&2
                 echo "1 instance kept; nothing was destroyed"
                 exit 1 ;;
             short) echo "Error: tsuku+w5 is locked by another niwa command" >&2; exit 1 ;;
@@ -687,7 +687,7 @@ refuses_destroy "a loss-scan refusal" \
     "${LBL}acme-widgets: 1 stash (stash@{0}: WIP on feat/w5); Error: tsuku+w5 holds work that would be lost; nothing was destroyed"
 setup_run; echo session >"$ST/destroy-mode"
 refuses_destroy "a running-session refusal" \
-    "${LBL}niwa: tsuku+w5 is still needed:; - session 9f1c2e7a-0d4b-4e55-8a31-5b2c7d9e1f00 is running; 1 instance kept; nothing was destroyed"
+    "${LBL}niwa: tsuku+w5 is still needed:; - session demo-running-session is running; 1 instance kept; nothing was destroyed"
 setup_run; echo short >"$ST/destroy-mode"
 refuses_destroy "a one-line refusal" "${LBL}Error: tsuku+w5 is locked by another niwa command"
 setup_run; echo long >"$ST/destroy-mode"
