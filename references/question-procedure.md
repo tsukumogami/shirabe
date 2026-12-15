@@ -163,9 +163,17 @@ with every part a question must contain:
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
 
-A need that is not a choice (a credential, or a step reserved to the owner)
-gives `need` and `needed` in place of `options`, takes no attempt and always
-goes to `person:owner`. A need never carries a secret.
+A need (a credential, or a step reserved to the owner) gives `need` and
+`needed`, takes no attempt and always goes to `person:owner`. It is still a
+fork for the person, so give it the same parts as any question: `context`,
+`problem` and `question`, and `options` naming the real ways it can go, each
+`reason` saying what happens next, your recommendation first. For a sudo
+install a walkthrough needs, that is "I run the install myself", "run it in a
+VM on this host instead" and "skip this walkthrough", not a yes or no. A need
+raised with no `options` is stored with `Done`, `Can't do it` and `Do it
+another way`. The person can always answer in free text instead. The answer
+records the option picked, so read it before going on. A need never carries
+a secret.
 
 ```bash
 shirabe question raise --in <session> --content <file> --attempt <attempt id> [--state <state>:<visit>]
@@ -214,7 +222,10 @@ The question guard). List what is open with
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
 recorded. A need renders with `shirabe question render --need <identity>`,
-whose options are Provided and Declined. A session that cannot open a prompt
+whose options are the ones the need was raised with. A need `pending` lists
+as `unanswerable` was raised before needs carried options and koto would
+refuse any answer to it: it is never put to the person, and its raiser
+withdraws it and raises it again. A session that cannot open a prompt
 leaves the question waiting and carries on with work that does not depend on
 it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.

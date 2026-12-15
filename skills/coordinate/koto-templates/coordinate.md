@@ -71,7 +71,9 @@ version: "1.0"
 #                               with explained options, sealed, for asking a
 #                               person with a question tool
 #   coord/need.json             surface_check on `accepted`: the need, worded
-#                               for the progress table, sealed
+#                               for the progress table, sealed, with the
+#                               question need-raise.sh raised it as for a
+#                               person (`question`), or why not (`unbacked`)
 #   coord/finding.json          finding_facts: the finding's issue as
 #                               misbehavior.sh read it (state, owed step, a
 #                               person's answer, stopgaps), the tick's input
@@ -2114,7 +2116,7 @@ states:
         description: merge_table after handing the merge-order table to the human; blocker when a blocked worker needs something only a person holds, named in need; decision when what blocks it is a choice.
       need:
         type: string
-        description: With blocker, the need, as credential <name>, reserved-step <merge|release|close|teardown> <link>, or access <owner/repo>.
+        description: With blocker, the need, as credential <name>, reserved-step <merge|release|close|teardown> <link>, reserved-step transition <session>, reserved-step host <path>, or access <owner/repo>.
     transitions:
       - target: record
         when:
@@ -3606,10 +3608,9 @@ were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
-accepted the need (its worded cell is in `coord/need.json`): before anything
-else, report it up with the progress table and `--blocked <session>=<the
-need>`: no other step shows it to whoever holds what the worker
-needs.
+accepted the need in `coord/need.json`: before anything else, report it
+up with the progress table, `--blocked <session>=<the need>` and
+`--queue {{SESSION_NAME}}`, since nothing else shows it to a person.
 
 <!-- details -->
 
@@ -4883,10 +4884,13 @@ for each pull request, paste the block `merge-order-entry.sh` printed at that
 pull request's own surface visit, as it is (it prints only for the pull
 request the latest land visit judged). For a blocked worker, show the
 human nothing yet: name what it needs as `need`, one of `credential <name>`,
-`reserved-step <merge|release|close|teardown> <link>` or `access <owner/repo>`,
-and submit `surfaced: blocker`. Once `surface_check` accepts it, report up at
-once, before anything else: the progress table with `--blocked <session>=<the
-need as you submitted it>`, which words it in the "Blocked on you" rows. When
+`reserved-step <merge|release|close|teardown> <link>`, `reserved-step
+transition <session>` (a forced `koto next --to`), `reserved-step host <path>`
+(a host change teardown refused) or `access <owner/repo>`, and submit
+`surfaced: blocker`. Once `surface_check` accepts it, report up at once,
+before anything else: the progress table with `--blocked <session>=<the need
+as you submitted it>` and `--queue {{SESSION_NAME}}`, which words it in the
+"Blocked on you" rows. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
 Pull requests are links, workers are inline code, and no commit hash is shown,
@@ -4905,7 +4909,20 @@ of surfacing it. When it doesn't and you are bound to your own dispatch,
 `surface_check` words the need for the coordinator that dispatched you, naming
 its instance, and you report up to that coordinator; pass the same dispatcher to
 the progress table as `--dispatcher <instance>` (`-` when the need names none).
+When `surface_check` words it `for <name> (reports-to)` instead, pass
+`--reports-to <name>`, so the row isn't read as a person's need.
 Only a root coordinator's reserved step goes to a person.
+
+A need a person holds that reaches you some other way than a worker's report
+(a manager's run stuck until someone forces `koto next --to`, a host change a
+teardown refused) is still raised before it goes in the table, never written
+there by hand:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/coordinate/scripts/need-raise.sh" --session "{{SESSION_NAME}}" --need "<the need>" --waiting <session>
+```
+
+It prints the question it raised, or the one already open for the same need.
 
 A parked worker is one with a ready pull request whose checks passed, waiting only on a
 merge. After a merge-order table, the holding is already parked: its verified
@@ -4931,8 +4948,11 @@ person's word, which you record with `state-hold.sh --lift`.
 Checking the need. koto runs `need-check.sh` itself: the `need` you submitted at
 `surface` must be one of the need kinds, with nothing in its argument that reads
 as a decision. An accepted need is worded for the progress table's cell and
-stored as `coord/need.json`; a refused one goes back to `surface`. An accepted
-one goes on to `wait` in the same tick, whose directive says to report it up.
+stored as `coord/need.json`; a refused one goes back to `surface`. A need a
+person acts on is also raised in the question queue (`need-raise.sh`, keyed by
+the need, so raising it again reuses its question), and `/shirabe:pending`
+lists it. An accepted one goes on to `wait` in the same tick, whose directive
+says to report it up.
 
 <!-- details -->
 

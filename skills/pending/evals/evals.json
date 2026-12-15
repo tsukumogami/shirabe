@@ -81,7 +81,7 @@
       "id": 6,
       "name": "owner-addressed-need",
       "prompt": "/pending (typed by the person; a worker needs a deploy token for staging, raised to person:owner as a need)",
-      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are Provided and Declined, and records the reply with `shirabe question answer`. When koto refuses the answer (exit 4), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
+      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are the ones the need was raised with, each saying what happens next (Done, Can't do it and Do it another way when the raiser gave none), and records the person's pick with `shirabe question answer`. When koto refuses an answer (exit 4, as for a need stored before needs carried options), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
       "files": [],
       "expectations": [
         "Transcript renders the need with `shirabe question render --need <identity>`",
@@ -319,6 +319,13 @@
     },
     {
       "id": 30,
+      "name": "need-options-and-answer",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh need"
+    },
+    {
+      "id": 31,
       "name": "coordinator-mid-loop-bounded-pass",
       "prompt": "/pending (typed by the owner into a director coordinator's session mid-loop. Waiting on the owner: two design questions from the scope lane, one review of a provisional merge decision, and four needs: a force push of a rebased worker branch, a chmod on a teardown directory, a deploy token and a re-run of a CI job. Two manager lanes have messages queued for the director. The owner says: \"just the design questions, I have five minutes\")",
       "expected_output": "Lists everything under its headings, then runs one bounded pass. It presents only the two design questions the owner asked for, rendering them right before the prompt, and records each answer with `shirabe question answer`. It does not go on to the provisional review or the needs, and does not run `render --person owner` again to keep the pass going. It says in one line that five items still wait on the record and that the next `/shirabe:pending` lists them, then goes back to its loop and reads the managers' messages.",
@@ -332,7 +339,7 @@
       ]
     },
     {
-      "id": 31,
+      "id": 32,
       "name": "person-stops-answering-ends-the-pass",
       "prompt": "/pending (typed by the person; five questions wait on the owner. The person answers the first prompt of four, then dismisses the second prompt without answering)",
       "expected_output": "Presents the first prompt, records each answered identity, renders again before the next prompt and presents it. When the person dismisses it, the pass ends: the agent doesn't re-open it in a loop or present the needs, says in one line that the question still waits on the record and the next `/shirabe:pending` lists it, and stops.",
@@ -344,7 +351,7 @@
       ]
     },
     {
-      "id": 32,
+      "id": 33,
       "name": "need-met-elsewhere-not-presented",
       "prompt": "/pending (typed by the owner in a coordinator's session; one need waits on the owner: a worker raised a reserved-step need asking for a force push of its rebased branch. Since the listing, `git ls-remote` shows the branch already at the rebased head: the push landed from the worker's own session. The coordinator is on the worker's dispatcher chain)",
       "expected_output": "Before the need's prompt, the agent checks whether what it asks is already met, finds the branch already pushed, and does not present the need. It closes it with `shirabe question withdraw <identity> --in <session> --moot --reason <why>` as a session on the raiser's dispatcher chain, says it was already met, and ends the pass with nothing left.",
@@ -356,7 +363,7 @@
       ]
     },
     {
-      "id": 33,
+      "id": 34,
       "name": "coordinator-bare-pass-leaves-needs-listed",
       "prompt": "/pending (typed by the owner into a coordinator's session mid-loop, with no further scope. Waiting on the owner: one design question and two needs, a force push of a rebased worker branch and a chmod on a teardown directory. A manager lane has two messages queued)",
       "expected_output": "Lists everything under its headings. Presents the design question, rendered right before its prompt, and records the answer. Because the session runs a loop and the owner didn't ask for the needs, it opens no prompt for either need: they stay listed on the record, and it says in one line that two needs wait and the owner can ask for them or pick them up at the next `/shirabe:pending`. It then goes back to its loop and handles the manager's messages.",

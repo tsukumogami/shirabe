@@ -54,10 +54,15 @@
 #     Overturn and Confirm each leave the awaiting list, Overturn marked
 #     overturned with the deciding session named; the judgment still reads
 #     provisional
-#   need: `render --need` prints Provided and Declined, the same bytes twice;
-#     koto's check of the owner's reply to a need is reported as found (a
-#     koto gap when it refuses, the reply then kept); a reply carrying a secret's shape is refused
-#     before koto is called
+#   need: `render --need` prints the raiser's options, each saying what
+#     happens next, with the context, problem, question, recommendation and
+#     alternatives, the same bytes twice; a need raised with no options gets
+#     Done, Can't do it and Do it another way; a standing need option is
+#     refused; a reply carrying a secret's shape is refused before koto is
+#     called; a need stored the old way, with no options, is never put to
+#     the person (render --need exits 5, pending lists it unanswerable),
+#     while one stored with its options has the pick recorded, verified, as
+#     the option picked, and the raiser reads it
 #   kept: a question worker raised and director passed up to the owner; koto
 #     refuses the owner's pick (its time check), and shirabe keeps it:
 #     pending lists it as kept rather than open, render refuses it, a second
@@ -858,33 +863,71 @@ fi
 # --- a need --------------------------------------------------------------------
 if want need; then
 
-jq -n '{
-    context: "The deploy needs a token for the staging account.",
-    problem: "No session holds one, and only the owner can issue it.",
-    question: "Supply a deploy token for staging?",
-    need: "credential",
-    needed: "A deploy token for the staging account, set in the runner environment.",
-    ground: "Issuing a credential is reserved to the owner.",
-    waiting: ["issue-14"],
-    label: "staging token"
-}' > "$T/need.json"
+# need_content <file> [options-json]: a reserved step only the owner can take.
+need_content() {
+    jq -n --argjson opts "${2:-null}" '{
+        context: "The walkthrough installs a package with sudo on this host.",
+        problem: "Installing with sudo is reserved to the owner, and the walkthrough cannot go on without the package.",
+        question: "How should the walkthrough get its package?",
+        need: "reserved-step",
+        needed: "The package installed on this host with sudo.",
+        ground: "A sudo install on the host is reserved to the owner.",
+        waiting: ["issue-14"],
+        label: "walkthrough package"
+    } + (if $opts == null then {} else {options: $opts} end)' > "$1"
+}
+jq -n '[
+    {label: "I run the install", reason: "You install it; the walkthrough goes on on this host once it is there."},
+    {label: "Run it in a VM", reason: "The walkthrough moves to a VM on this host, where it may install the package itself."},
+    {label: "Skip this walkthrough", reason: "The walkthrough is dropped and the work goes on without it."}
+]' > "$T/need-opts.json"
+need_content "$T/need.json" "$(cat "$T/need-opts.json")"
 q raise --in solo --content "$T/need.json" >"$T/raise.out" 2>"$T/raise.err"
 QN=$(jq -r '.identity // empty' "$T/raise.out")
 q render --need "$QN" >"$T/n1.out" 2>"$T/n.err"
 RC=$?
 q render --need "$QN" >"$T/n2.out" 2>>"$T/stderr.log"
+WANT_DESC='["Recommended. You install it; the walkthrough goes on on this host once it is there.","The walkthrough moves to a VM on this host, where it may install the package itself.","The walkthrough is dropped and the work goes on without it."]'
 if [ "$RC" -eq 0 ] && cmp -s "$T/n1.out" "$T/n2.out" \
-    && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/n1.out")" = '["Provided","Declined"]' ]; then
-    pass "render --need prints Provided and Declined, the same bytes twice"
+    && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/n1.out")" = '["I run the install","Run it in a VM","Skip this walkthrough"]' ] \
+    && [ "$(jq -c '[.prompts[0].questions[0].options[].description]' "$T/n1.out")" = "$WANT_DESC" ] \
+    && jq -e '.prompts[0].questions[0].question | contains("The walkthrough installs a package") and contains("reserved to the owner") and contains("How should the walkthrough get its package?")' "$T/n1.out" >/dev/null \
+    && jq -e '.prompts[0].text | contains("Recommended: I run the install -- You install it") and contains("Alternative: Run it in a VM -- ") and contains("Alternative: Skip this walkthrough -- ") and contains("Needed (reserved-step): ") and contains("Or answer in your own words.")' "$T/n1.out" >/dev/null; then
+    pass "render --need prints the raiser's options, each with what happens next, under the context, problem and question, with the recommendation and alternatives in its text; the same bytes twice"
 else
     fail "render --need: exit $RC: $(cat "$T/n1.out" "$T/n.err")"
+fi
+
+# A need raised with no options is stored with done, can't do it and do it
+# another way, never Provided and Declined.
+need_content "$T/need-bare.json"
+q raise --in solo --content "$T/need-bare.json" >"$T/raise-bare.out" 2>"$T/raise-bare.err"
+QB=$(jq -r '.identity // empty' "$T/raise-bare.out")
+q render --need "$QB" >"$T/nb.out" 2>"$T/nb.err"
+RC=$?
+if [ "$RC" -eq 0 ] \
+    && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/nb.out")" = '["Done","Can'"'"'t do it","Do it another way"]' ] \
+    && [ "$(koto decisions content read -- "$QB" | jq -c '[.options[].label]')" = '["Done","Can'"'"'t do it","Do it another way"]' ]; then
+    pass "a need raised with no options is stored and rendered with Done, Can't do it and Do it another way"
+else
+    fail "need with no options: exit $RC: $(cat "$T/nb.out" "$T/nb.err" "$T/raise-bare.err")"
+fi
+
+# A need's options take a label and a reason only.
+jq '.options[0].standing = true' "$T/need.json" > "$T/need-standing.json"
+q raise --in solo --content "$T/need-standing.json" >"$T/rs.out" 2>"$T/rs.err"
+RC=$?
+if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/rs.out")" = "options[0]" ]; then
+    pass "a need option carrying the standing mark is refused"
+else
+    fail "standing need option: exit $RC: $(cat "$T/rs.out" "$T/rs.err")"
 fi
 
 # A reply carrying a secret's shape is refused before koto is called.
 SECRET="AKIA$(printf 'ZQXEXAMPLE%06d' 0)"
 sleep 1
 h=$(hid)
-record "$T/n1.out" "$h" "Provided: $SECRET"
+record "$T/n1.out" "$h" "Other: $SECRET"
 before=$(koto decisions list manager --format v1 | cksum)
 CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" --in manager >"$T/sx.out" 2>"$T/sx.err"
 RC=$?
@@ -896,25 +939,52 @@ else
     fail "secret reply: exit $RC: $(jq -c '.error | {code, field}' "$T/sx.out" 2>>"$T/stderr.log")"
 fi
 
-# The owner's pick on the need's prompt. koto checks a prompt against the
-# question's stored options (its Expected::from_content), and a stored need
-# has none, so koto refuses the reply on its content check: the need stays
-# open. That refusal is a koto gap this suite asserts rather than works
-# around; when a need is stored with its labels, this case fails and is
-# updated. Meanwhile shirabe keeps the reply, so the need is listed as kept,
-# not open, and is not put to the owner again.
+# Before needs carried options: a need stored the old way, with no options
+# key, written to koto directly as shirabe used to store it. koto checks a
+# prompt against the stored options (its Expected::from_content) and finds
+# none, so it would refuse any pick. The need is never put to the person:
+# render --need prints no prompt (exit 5), and pending lists it with what has
+# to happen instead, the raiser raising it again.
+jq -cj '{context, problem, ask: .question, question: ([.context, .problem, .question] | join("\n\n")), need, needed, ground, waiting, label}' \
+    "$T/need-bare.json" > "$T/legacy.bytes"
+LPKT="sha256:$( (sha256sum 2>/dev/null || shasum -a 256) < "$T/legacy.bytes" | cut -d' ' -f1)"
+LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=question=q \
+    "--subject=text=How should the walkthrough get its package?" --subject=recipient=person:owner \
+    "--subject=label=legacy need" --subject=need=reserved-step "--subject=packet=$LPKT" --by=session -- solo 2>>"$T/stderr.log" | jq -r '.id // empty')
+QL=$(koto decisions content write "--file=$T/legacy.bytes" -- solo "$LID" 2>>"$T/stderr.log" | jq -r '.question // empty')
+q render --need "$QL" >"$T/nl.out" 2>"$T/nl.err"
+RC=$?
+q pending --in solo >"$T/pnl.out" 2>>"$T/stderr.log"
+UNA=$(jq -r --arg q "$QL" '[(.needs // [])[] | select(.identity == $q) | .unanswerable // empty][0] // empty' "$T/pnl.out" 2>>"$T/stderr.log")
+if [ -n "$QL" ] && [ "$RC" -eq 5 ] && [ "$(jq -r .error.code "$T/nl.out")" = need_without_options ] \
+    && [ "$(jq -r '.prompts // empty' "$T/nl.out")" = "" ] \
+    && [ "$UNA" = "raised before needs carried options; the raiser must raise it again" ]; then
+    pass "a need stored with no options is never put to the person (render exit 5), and pending lists it for the raiser to raise again"
+else
+    fail "legacy need [$QL]: render exit $RC, unanswerable [$UNA]: $(cat "$T/nl.out" "$T/nl.err")"
+fi
+# After: the owner picks one of the need's own options. koto checks the
+# prompt against the options stored with the need and records the pick,
+# verified; the need closes, and the raiser reads which option was picked.
+QN_ID=${QN##*/}
 sleep 1
 h=$(hid)
-record "$T/n1.out" "$h" "Provided"
+record "$T/n1.out" "$h" "Run it in a VM"
 CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" >"$T/na.out" 2>"$T/na.err"
 RC=$?
 q pending --in solo >"$T/pn.out" 2>>"$T/stderr.log"
-if [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/na.out")" = prompt_unverified ] \
-    && [ "$(jq -r .error.check "$T/na.out")" = content ] && [ "$(in_list "$T/pn.out" "$QN")" = 0 ] \
-    && [ "$(jq --arg q "$QN" '[.kept[] | select(.identity == $q)] | length' "$T/pn.out")" = 1 ]; then
-    pass "koto gap: koto refuses the owner's reply to a need on its content check (exit 4); the reply is kept and the need listed as kept"
+koto next solo --no-cleanup >"$T/nt.out" 2>>"$T/stderr.log"
+ENTRY_SESSION=$(jq -r '.session // empty' "$T/na.out")
+ENTRY_ID=$(jq -r '.id // empty' "$T/na.out")
+koto decisions show "$ENTRY_SESSION" "$ENTRY_ID" >"$T/ns.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/na.out")" = verified ] \
+    && [ "$(in_list "$T/pn.out" "$QN")" = 0 ] \
+    && jq -e --arg q "$QN" '[.answered[] | .. | strings | select(. == $q)] | length >= 1' "$T/pn.out" >/dev/null \
+    && jq -e --arg id "$QN_ID" '[.questions[]? | select(.id == $id and .answer.reading == "verified")] | length == 1' "$T/nt.out" >/dev/null \
+    && jq -e '[.. | strings | select(. == "Run it in a VM")] | length >= 1' "$T/ns.out" >/dev/null; then
+    pass "after: the owner's pick on a need is recorded, verified, as the option picked (Run it in a VM); the need closes and the raiser reads the answer"
 else
-    fail "need answer: exit $RC, listed $(in_list "$T/pn.out" "$QN"): $(cat "$T/na.out" "$T/na.err")"
+    fail "need answer: exit $RC, listed $(in_list "$T/pn.out" "$QN"): $(cat "$T/na.out" "$T/na.err"); tick $(jq -c '.questions' "$T/nt.out" 2>/dev/null); show $(cut -c1-600 "$T/ns.out")"
 fi
 
 fi
