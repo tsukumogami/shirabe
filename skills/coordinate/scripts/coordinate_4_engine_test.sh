@@ -95,7 +95,7 @@ case "\$1 \${2-}" in
     dispatch*) shift; t=; while [ \$# -gt 0 ]; do [ "\$1" = --name ] && t=\$2; shift; done
         n="\$(printf '%s' "\$t" | tr '-' '_')-1a2b3c4d"
         jq -c --arg n "\$n" '. + [{name: "w", path: "/w", session_name: \$n}]' "$T/niwa-sessions.json" > "$T/niwa-s.tmp" && mv "$T/niwa-s.tmp" "$T/niwa-sessions.json"
-        printf 'Dispatched\n  session name: %s\n' "\$n" ;;
+        printf 'Dispatched\n  session name: %s\nDispatched session %s\n' "\$n" "\$CLAUDE_CODE_SESSION_ID" ;;
     *) exit 64 ;;
 esac
 EOF

@@ -102,12 +102,14 @@ case_of() {
         origin=unchecked) case "$ERR" in *"origin unchecked"*) ok "$1: says origin unchecked" ;; *) bad "$1: says origin unchecked" "$ERR" ;; esac ;;
         *) case "$ERR" in *"not confirmed as the delegate's"*) ok "$1: says not confirmed as the delegate's" ;; *) bad "$1: says not confirmed as the delegate's" "$ERR" ;; esac ;;
     esac
-    if printf '%s\n%s\n' "$OUT" "$ERR" | grep -qiE 'impostor|forged|spoofed|impersonat'; then
+    if grep -qiE 'impostor|forged|spoofed|impersonat' <<<"$OUT
+$ERR"; then
         bad "$1: no accusing word" "$ERR"
     else
         ok "$1: no accusing word"
     fi
-    if printf '%s\n%s\n' "$OUT" "$ERR" | grep -qE "$W|$O|$N|disp-7|[0-9a-f]{8,}"; then
+    if grep -qE "$W|$O|$N|disp-7|[0-9a-f]{8,}" <<<"$OUT
+$ERR"; then
         bad "$1: no id in the output" "$OUT / $ERR"
     else
         ok "$1: no id in the output"

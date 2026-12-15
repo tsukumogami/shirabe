@@ -124,12 +124,12 @@ clean() {
     # The leg key holds the worker's own ids by design; leave it out of the id check.
     local shown
     shown=$(cat "$ST/entries.log" "$ST/ctx/origin_hold" "$T/content.json" 2>/dev/null; printf '%s\n%s\n' "$OUT" "$ERR")
-    if printf '%s\n' "$shown" | grep -qE "$W|$O|disp-7|[0-9a-f]{12,}"; then
+    if grep -qE "$W|$O|disp-7|[0-9a-f]{12,}" <<<"$shown"; then
         bad "$1: no id in what it writes or says" "$shown"
     else
         ok "$1: no id in what it writes or says"
     fi
-    if printf '%s\n' "$all" | grep -qiE 'impostor|forged|spoofed|impersonat'; then
+    if grep -qiE 'impostor|forged|spoofed|impersonat' <<<"$all"; then
         bad "$1: no accusing word" "$all"
     else
         ok "$1: no accusing word"
