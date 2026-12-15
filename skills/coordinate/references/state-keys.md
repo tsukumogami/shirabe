@@ -1173,6 +1173,21 @@ key gets both ids copied from the old one; a dispatch to a new worker writes
 that worker's own. Neither id goes into the brief, the holding or the record,
 and no niwa caller key, nor a hash of one, is ever written to a leg key.
 
+`wait_leg` compares them with koto's stamps on the leg before a promoted
+result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
+worker attached itself `bound_by`, must carry the kept `harness_id`, and koto
+must not mark a different driver. A confirmed result goes to `take_report`.
+One that is unchecked (the key kept no id), not confirmed, or unreadable goes
+to `origin_hold`, which writes the context key `origin_hold` (`{topic,
+request, leg, status, reason, phrase, answer}`, once per leg) and one record
+entry naming the topic and the phrase, "not confirmed as the delegate's" or
+"origin unchecked", never an id. The owner's question's identity goes in
+`origin_question`. Once the owner answers, `origin-hold.sh settle` writes
+`origin_answer` (`accept` or `refuse`) on the leg key and in `origin_hold`:
+accept lands the result with its status kept on the record, and refuse
+abandons the request and lets `dispatch-worker.sh --releg` replace the leg,
+the one promoted leg it replaces.
+
 A leg's result whose payload carries `question` (one question identity, or
 several separated by spaces) is a worker's run waiting on the questions it
 raised. `wait-target.sh` offers it once with disposition `question` and the

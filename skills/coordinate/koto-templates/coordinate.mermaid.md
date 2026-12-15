@@ -131,6 +131,11 @@ stateDiagram-v2
     milestone_reopen --> wait : status: failed
     milestone_verdict --> record : evidence.unit: present, verdict: recorded
     milestone_verdict --> wait : verdict: deferred
+    origin_hold --> origin_hold : gates.origin_answer.exit_code: 1, owner: raised
+    origin_hold --> origin_hold : gates.origin_answer.exit_code: 4, owner: raised
+    origin_hold --> take_report : gates.origin_answer.exit_code: 0
+    origin_hold --> leg_spent : gates.origin_answer.exit_code: 3
+    origin_hold --> surface : gates.origin_answer.exit_code: 2, owner: unreadable
     pick --> dispatch_check : choice: dispatch
     pick --> dispatch_check : choice: scope
     pick --> dispatch_check : choice: scope_ahead
@@ -287,7 +292,10 @@ stateDiagram-v2
     wait --> failure : event: redispatch
     wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
     wait --> done_stopped : event: end, vars.DISCIPLINE: {"is_set":false}
-    wait_leg --> take_report : gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> take_report : gates.leg_origin.exit_code: 0, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> origin_hold : gates.leg_origin.exit_code: 3, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> origin_hold : gates.leg_origin.exit_code: 4, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> origin_hold : gates.leg_origin.exit_code: 2, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> leg_spent : gates.leg_result.disposition: resolved, gates.leg_result.source: explicit
     wait_leg --> leg_spent : gates.leg_result.disposition: resolved, gates.leg_result.source: refused
     wait_leg --> leg_spent : gates.leg_result.disposition: abandoned
@@ -342,6 +350,9 @@ stateDiagram-v2
     end note
     note left of merged_facts
         gate: merged_facts_verdict
+    end note
+    note left of origin_hold
+        gate: origin_answer
     end note
     note left of pick_facts
         gate: cut_capture_loop
@@ -438,6 +449,9 @@ stateDiagram-v2
     end note
     note left of verify_board
         gate: verify_board_verdict
+    end note
+    note left of wait_leg
+        gate: leg_origin
     end note
     note left of wait_leg
         gate: leg_result

@@ -67,7 +67,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -91,8 +91,11 @@ jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdi
 # request-leg gate and accepts rescan or back while the leg is open, so the
 # hub is never held by one worker; teardown_inventory's verdict is sealed as a
 # file through coord-log.sh seal --file --key and read by teardown-verdict.sh,
-# which coord-verdict.sh's token form can't carry.
-DISPATCH_STATES='["leg_pick","wait_leg","teardown_inventory"]'
+# which coord-verdict.sh's token form can't carry. origin_hold records a
+# leg's origin with its action and waits on the owner's answer through
+# origin-hold.sh answer, accepting the raised question's identity
+# (shirabe#2682).
+DISPATCH_STATES='["leg_pick","wait_leg","origin_hold","teardown_inventory"]'
 BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | select(.value.default_action != null) | select(.key as $k | ($skip | index($k)) | not) | .key as $s | .value as $v
   | [ (if $v.accepts != null then "\($s): has accepts" else empty end),
       (if ($v.default_action.polling // null) != null then "\($s): polls" else empty end),
@@ -170,9 +173,14 @@ DISPATCH=$(jq -r '.states as $st
       (if $st.leg_pick.accepts != null then "leg_pick: has accepts" else empty end),
       (if $st.wait_leg.gates.leg_result.type != "request-leg" then "wait_leg: not a request-leg gate" else empty end),
       (if (($st.wait_leg.accepts // {}) | keys) != ["watch"] then "wait_leg: accepts more than watch" else empty end),
+      (if ($st.wait_leg.gates.leg_origin.command | test("leg-origin\\.sh\" \"\\{\\{SESSION_NAME\\}\\}\" \"\\{\\{WAIT_REQ\\}\\}:\\{\\{WAIT_LEG\\}\\}\" --gate$") | not) then "wait_leg: not leg-origin.sh --gate over its own leg" else empty end),
+      (if ([$st.wait_leg.transitions[] | select(.target == "take_report") | .when["gates.leg_origin.exit_code"]] != [0]) then "wait_leg: take_report not only on a confirmed origin" else empty end),
+      (if ([$st.wait_leg.transitions[] | select(.target == "origin_hold") | .when["gates.leg_origin.exit_code"]] | sort) != [2,3,4] then "wait_leg: origin_hold not on unreadable, unchecked and not confirmed" else empty end),
+      (if ($st.origin_hold.gates.origin_answer.command | test("origin-hold\\.sh\" answer --session \"\\{\\{SESSION_NAME\\}\\}\"$") | not) then "origin_hold: not origin-hold.sh answer" else empty end),
+      (if (($st.origin_hold.accepts // {}) | keys) != ["owner","question"] then "origin_hold: accepts other than owner and question" else empty end),
       (if ($st.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session") | not) then "teardown_inventory: not teardown-verdict.sh gate" else empty end),
       (if $st.teardown_inventory.accepts != null then "teardown_inventory: has accepts" else empty end),
-      ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "teardown_inventory") | .key as $s | .value
+      ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold" or .key == "teardown_inventory") | .key as $s | .value
         | (if (.default_action.polling // null) != null then "\($s): polls" else empty end),
           (if (.default_action.requires_confirmation // false) then "\($s): requires confirmation" else empty end),
           ((.gates // {}) | to_entries[] | select(.value.overridable != false) | "\($s).\(.key): overridable")) ] | .[]' "$J")
@@ -224,6 +232,7 @@ wait>decision_answer wait>decision_evidence wait>decision_raise pick_facts>decis
 roadmap_close>roadmap_blocked roadmap_blocked>wait report_facts>report_questions
 failure>decision_raise surface>decision_raise surface>surface_check dispatch_check>decision_next
 wait_leg>leg_spent leg_spent>record leg_spent>surface
+wait_leg>origin_hold origin_hold>take_report origin_hold>leg_spent origin_hold>surface
 roadmap_status>milestone_verdict milestone_verdict>record milestone_verdict>wait classify_report>roadmap_status
 wait>milestone_reopen milestone_reopen>record milestone_reopen>wait'
 MISSING=$(for e in $EDGES; do
