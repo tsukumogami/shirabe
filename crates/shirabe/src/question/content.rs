@@ -110,7 +110,8 @@ pub const DEFAULT_NEED_OPTIONS: [(&str, &str); 3] = [
 
 /// What a need stored before needs carried options says in place of a
 /// prompt: koto would refuse any answer to it, so it is not put to the person.
-pub const NEED_WITHOUT_OPTIONS: &str = "raised before needs carried options; the raiser must raise it again";
+pub const NEED_WITHOUT_OPTIONS: &str =
+    "raised before needs carried options; the raiser must raise it again";
 
 /// [`DEFAULT_NEED_OPTIONS`] as options.
 pub fn default_need_options() -> Vec<Opt> {
