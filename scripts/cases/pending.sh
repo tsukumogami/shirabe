@@ -7,8 +7,11 @@
 # one group of skills/pending/scripts/pending_test.sh against the real koto,
 # after its shared setup: the listing across the five sessions, the prompt
 # input refused in a turn no person typed, a person attending a turn a notice
-# began, the anchor a bare harness session opens, the provisional review, the
-# owner's reply to a need, and a kept answer closed by the root's relay. thin runs skills/pending/scripts/thin-skill_test.sh,
+# began, the anchor a bare harness session opens, the provisional review, a
+# need's own options rendered with what happens next (the default ones for a
+# need raised with none, none at all for one stored without options) and the
+# owner's pick on a need recorded through koto's check, and a kept answer
+# closed by the root's relay. thin runs skills/pending/scripts/thin-skill_test.sh,
 # which checks that SKILL.md points at the question procedure and restates
 # none of its rules. lifecycle runs question-lifecycle_engine_test.sh: the
 # key, moot, on-intent, adoption and cross-machine answer rules on two

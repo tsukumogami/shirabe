@@ -363,8 +363,9 @@ struct RenderArgs {
     /// person attending. A question whose answer is kept is never rendered.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
-    /// Render the two-option prompt, `Provided` or `Declined`, for this
-    /// owner-addressed need. Refused (exit 9) as --person is.
+    /// Render the prompt for this owner-addressed need: its context,
+    /// problem and question, and its options, each saying what happens
+    /// next. Refused (exit 9) as --person is.
     #[arg(long, value_name = "IDENTITY")]
     need: Option<String>,
     /// The session the person is in. With --person, the questions it sent
@@ -1983,6 +1984,11 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             "need".into(),
             content.as_ref().map_or(Value::Null, |c| json!(c.need())),
         );
+        // A need stored before needs carried options can't be answered (koto
+        // refuses any pick), so it is listed with what has to happen instead.
+        if content.as_ref().is_some_and(|c| c.need_without_options()) {
+            e.insert("unanswerable".into(), json!(content::NEED_WITHOUT_OPTIONS));
+        }
         e.insert("waiting".into(), json!(waiting));
         e.insert(
             "raised".into(),
@@ -3050,7 +3056,7 @@ fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
         || element.get("passed_up") == Some(&Value::Bool(true))
 }
 
-/// The two-option prompt for one need open for the owner. "Open for the
+/// The prompt for one need open for the owner, with its options. "Open for the
 /// owner" is koto's own read, `decisions open --person owner`, so a need
 /// still waiting on a session is refused rather than put to the person.
 fn render_need(identity: &str) -> Result<Value, Failure> {
@@ -3070,6 +3076,18 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         .with("identity", json!(identity)));
     }
     let item = render_item(identity)?;
+    if item.content.need_without_options() {
+        // koto checks an answer against the options stored with the need and
+        // finds none, so it would refuse whatever the person picked.
+        return Err(Failure::unpresentable(
+            "need_without_options",
+            format!(
+                "{identity} was {}: koto would refuse any answer to it, so it is not put to the person",
+                content::NEED_WITHOUT_OPTIONS
+            ),
+        )
+        .with("identity", json!(identity)));
+    }
     render::need_prompt(&item).ok_or_else(|| {
         Failure::refused(
             "need",
@@ -3365,10 +3383,8 @@ fn locate_call(
     };
     match read_stored(identity, h.packet().as_deref())? {
         Stored::Good(c) => {
-            let labels: Vec<&str> = match &c.body {
-                Body::Options(o) => o.iter().map(|o| o.label.as_str()).collect(),
-                Body::Need { .. } => render::NEED_OPTIONS.iter().map(|(l, _)| *l).collect(),
-            };
+            let opts = c.prompt_options();
+            let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
             match answer::find_call_by_text(path, &c.question_text(), &labels) {
                 Some(b) if b.ambiguous => by_header(),
                 Some(b) => Ok(b.latest),

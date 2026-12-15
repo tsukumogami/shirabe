@@ -257,12 +257,17 @@ message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
 A question raised on this machine needs no key.
 
-For each entry under `needs`, render its own two-option prompt and record
-the reply the same way:
+For each entry under `needs`, render its own prompt, whose options each say
+what happens next, and record the reply the same way:
 
 ```bash
 shirabe question render --need <identity>
 ```
+
+A need listed with `unanswerable` was raised before needs carried options:
+koto would refuse any answer to it, so don't put it to the person (`render
+--need` prints no prompt for it and exits 5). Tell them which session raised
+it and that the raiser must raise it again, which withdraws the old one.
 
 A session started outside the fleet (a background session the owner opened
 by hand, say) has no dispatcher, so its owner questions list nowhere above
