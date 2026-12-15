@@ -870,22 +870,28 @@ eq  "work-on: a PLAN path reports by message" message "$(row return_path)"
 lacks "work-on: a PLAN path's invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
 fi
 
-if section "" "the message path: entry points with no leg"; then
-# /explore and /decision name a leg in entry-points.tsv, which
-# skill-session.sh open binds, but they don't pass --koto-leg on to it yet
-# (shirabe#2680), so their workers still report by message.
+if section "" "the leg path: the skill-session.md skills"; then
+# /explore, /decision and /release answer their legs at their close
+# (shirabe#2680): each opens a leg on the shared template and pins nothing.
 has "explore: entry-points.tsv names its leg" "$(grep '^explore	' "$DW/skills/coordinate/references/entry-points.tsv")" "explore	explore	skill-session.md"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
 run >/dev/null 2>&1
-lacks "explore: no request opened" "$(calls)" "koto request create"
-eq  "explore: return path" message "$(row return_path)"
-lacks "explore: the invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
+has "explore: a leg on skill-session.md that pins nothing" "$(calls)" '"name":"explore","role":"explore","template":"skill-session.md","inputs":{}'
+eq  "explore: return path in the record's form" "leg req_1:explore" "$(row return_path)"
+has "explore: the invocation carries the leg" "$(cat "$ST/prompt")" "--koto-leg=req_1:explore"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "decision" | .entry_args = ["queue-choice"] | .run_mode = "--auto"')"
 run >/dev/null 2>&1
-lacks "decision: no request opened" "$(calls)" "koto request create"
-eq  "decision: return path" message "$(row return_path)"
-lacks "decision: the invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
+has "decision: a leg on skill-session.md" "$(calls)" '"name":"decision","role":"decision","template":"skill-session.md","inputs":{}'
+eq  "decision: return path" "leg req_1:decision" "$(row return_path)"
+has "decision: the invocation carries the leg" "$(cat "$ST/prompt")" "--koto-leg=req_1:decision"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "release" | .entry_args = ["v0.25.0"] | .run_mode = ""')"
+run >/dev/null 2>&1
+has "release: a leg on skill-session.md" "$(calls)" '"name":"release","role":"release","template":"skill-session.md","inputs":{}'
+eq  "release: return path" "leg req_1:release" "$(row return_path)"
+has "release: the invocation carries the leg" "$(cat "$ST/prompt")" "--koto-leg=req_1:release"
+fi
 
+if section "" "the message path: entry points with no leg"; then
 # So does a charter (shirabe#1290), and its brief names the run that rendered
 # it as the one Reporting resolves, with no link step: koto records the
 # dispatcher when the worker's session opens.
@@ -1171,14 +1177,15 @@ run >/dev/null 2>&1; eq "assigned: its id with a title, a form pick doesn't read
 fi
 
 if section "" "an assigned release"; then
-# A release (shirabe#627): no leg, no run mode, the version positional.
+# A release (shirabe#627): no run mode, the version positional, and since
+# shirabe#2680 a leg on the shared skill-session.md template.
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "release acme/widgets v0.25.0" | .entry_point = "release" | .entry_args = ["v0.25.0"] | .run_mode = ""')"
 printf '%s' "$PICK_ASSIGNED" >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "release: an assigned release is dispatched" 0 "$?"
-eq  "release: on the message path, with no leg" "message 0" "$(row return_path) $(grep -c 'request create' "$ST/calls.log")"
+eq  "release: on the leg path" "leg req_1:release 1" "$(row return_path) $(grep -c 'request create' "$ST/calls.log")"
 eq  "release: its holding names /release and no mode" "release|" "$(row entry_point)|$(row mode)"
 eq  "release: the worker is launched" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
-has "release: the prompt runs /shirabe:release with the version" "$(cat "$ST/prompt")" 'Run `/shirabe:release v0.25.0` in acme/widgets'
+has "release: the prompt runs /shirabe:release with the version and the leg" "$(cat "$ST/prompt")" 'Run `/shirabe:release v0.25.0 --koto-leg=req_1:release` in acme/widgets'
 fi
 
 if section "deliver" "a unit parked on a decision"; then
@@ -1744,12 +1751,12 @@ reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_
 spent resolved explicit
 jq -c '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
 run --releg >/dev/null 2>&1; eq "releg: a holding with a pull request isn't spent early: exit 9" 9 "$?"
-reset "$INPUT_DELIVER"; jq -c '.entry_point = "explore" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"
 run --releg --rebrief >/dev/null 2>&1; eq "releg and rebrief together: usage" 2 "$?"
 reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-jq -c '.entry_point = "explore"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+jq -c '.entry_point = "charter"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
 spent resolved explicit; : >"$ST/calls.log"
 run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
 eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
@@ -1991,7 +1998,7 @@ reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature (2): the plugin 
 printf '%s' "$PICK_ROADMAP" | jq -c '.units[1].unit = "Feature (2)"' >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1
 eq  "legkey: a unit whose tag is outside the cost capture's pattern is left off the key" null "$(lkey req_1 deliver | jq -c .unit)"
-reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "charter" | .entry_args = ["plugin-api"]')"
 run >/dev/null 2>&1
 eq  "legkey: a message-path dispatch writes none" "" "$(ls "$ST/ctx/legs" 2>/dev/null)"
 reset "$INPUT_DELIVER"
@@ -2068,7 +2075,7 @@ has "  ... and stderr says no key was written" "$(cat "$T/unclaimed.err")" "req_
 fi
 
 if section "" "a leg no holding names: the message path"; then
-reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "charter" | .entry_args = ["plugin-api"]')"
 export RECORD_WRITE_MODE=full
 run >/dev/null 2>"$T/unclaimed.err"; RC=$?
 eq  "unclaimed: a message-path dispatch whose write fails: exit 2" 2 "$RC"
@@ -2199,7 +2206,7 @@ has "  ... saying the key still reads open" "$(cat "$T/left.err")" "could not ma
 fi
 
 if section "" "a re-dispatch's earlier legs: the message path"; then
-reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "charter" | .entry_args = ["plugin-api"]')"
 seed_leg req_7 deliver plugin-api open
 req_view req_7 closed deliver open
 run >/dev/null 2>&1; RC=$?
