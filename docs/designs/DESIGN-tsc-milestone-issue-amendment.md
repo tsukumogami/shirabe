@@ -439,7 +439,38 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Data exposure is the reason for the change.** The old publish route
+copied text an author wrote in a private roadmap into a public issue and
+relied on a text check to keep private content out. That route is removed,
+not disabled: a private roadmap's milestone issues now live in the private
+repository, so no text reaches a public issue through `roadmap-issues.sh`.
+Every issue body is the milestone's own Outcome and Evidence, written into
+a repository with the roadmap's own visibility.
+
+**Permission scope narrows.** `ensure` still needs to create issues and add
+sub-issues in the roadmap's repository, as it does today. It no longer reads
+any repository's metadata, so a token scoped to the roadmap's repository is
+enough for placement. The one call that still reaches another repository is
+the state read and close or reopen of a pointer recorded there under the old
+rule; that reveals only that the milestone's status changed, which the open
+or closed issue already showed.
+
+**Input handling is unchanged.** Every pointer read from the roadmap or
+returned by GitHub still passes `ri_pointer_ok` (`owner/repo#n`) before it
+is used in a `gh` call, and GitHub's JSON is still read through `jq`. A
+non-pointer `**Issue:**` value is no longer used as a repository name at
+all, which removes a path where author text chose a `gh` target.
+
+**The worker brief loses a reference, not a capability.** Dropping the
+issue from the brief removes an instruction to touch an issue in another
+repository; the worker gains no access.
+
+**No dependency is added.** The perl leak rules are deleted, removing code
+rather than adding any.
+
+Residual risk: a milestone title the author writes still becomes an issue
+title, in the roadmap's own repository. That is the intended behavior and
+needs no escalation.
 
 ## Consequences
 
