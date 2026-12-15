@@ -255,7 +255,9 @@ settings-file line and the keep-alive note.
 ## The Dispatcher on the Message Path
 
 A worker on a request leg is joined to your run by the leg. A worker on the
-message path has no leg. When its entry point's own opener takes
+message path has no leg. A `/coordinate` worker gets its open step on either
+path: on its `coordinate` leg the invocation carries `--koto-leg`, so the same
+command binds the leg and records the brief. When its entry point's own opener takes
 `--dispatched-by`, it opens its session with your run as its dispatcher, and
 its brief tells it how: the Goal names your run as
 `dispatcher_session: <your run>` and shows the exact command, with
