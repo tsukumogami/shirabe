@@ -27,6 +27,8 @@ class	engine	skills/coordinate/scripts/land-check.sh
 class	engine	skills/coordinate/scripts/merge-confirm.sh
 class	engine	skills/coordinate/scripts/merged-facts.sh
 class	engine	skills/coordinate/scripts/need-check.sh
+class	engine	skills/coordinate/scripts/need-lib.sh
+class	engine	skills/coordinate/scripts/need-raise.sh
 class	engine	skills/coordinate/scripts/off-path-facts.sh
 class	engine	skills/coordinate/scripts/pick-facts.sh
 class	engine	skills/coordinate/scripts/posture-read.sh

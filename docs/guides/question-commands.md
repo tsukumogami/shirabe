@@ -265,8 +265,8 @@ marks standing, or one that is empty, holds a control character or runs over
 400 bytes; text shaped like a secret, from the list in
 `scripts/lib/secret-shapes.ere`, the same list the public-content check
 keeps (the matched text is never printed); a
-`depends_on` naming no question, or one whose chain comes back round; both
-`options` and a need.
+`depends_on` naming no question, or one whose chain comes back round; a
+need option carrying a standing mark or a `rule`.
 
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
@@ -322,7 +322,9 @@ aged by the same clock), `recipient`, `addressee` (who it waits on now),
 is for raised it, `at`, or another session in the tree did, `below`),
 `for_owner`, `other_person` (waits on a person other than `owner`), `standing`,
 `unlinked`, `depends_on`, `held`, `passed_up` (the session the listing is for
-recorded a pass-up of it), `stored`, and what koto's combined read says of it:
+recorded a pass-up of it), `stored`, `unanswerable` (only on a need stored
+before needs carried options, which is never put to the person; its value
+says the raiser must raise it again), and what koto's combined read says of it:
 `raised_by`, `machine` (where it was raised), `waiting_on`, `kind` (`open`,
 `carried` or `settled-on-intent`), `raiser_ended` (the session that raised it
 has finished; `answer` and `settle` don't refuse because of it), `key` and
@@ -531,8 +533,20 @@ prompt by mistake; the guard, which reads the record at the prompt, is the
 stop.
 
 `--need` renders one open need addressed to the owner as a prompt of one
-question: the stored question text, with two constant options, `Provided`
-and `Declined`. The same need renders the same bytes every time. A decision
+question: the stored question text (context, problem and question) with the
+need's stored options, each description saying what happens next, the first
+opening with `Recommended.`. A need raised with no options was stored with
+`Done`, `Can't do it` and `Do it another way`. A need stored before needs
+carried options has none stored, so koto would refuse any pick on its
+`content` check: it is never put to the person. `--need` prints no prompt
+for it and exits 5 (`need_without_options`), its plain `text` says why in
+place of options, and `pending` lists it with `unanswerable` set to `raised
+before needs carried options; the raiser must raise it again`. The raiser
+withdraws it and raises it again with options (`need-raise.sh` does this
+itself when it meets one under its key). The question tool adds a free-text
+answer beside the options. The plain `text` lists the options as
+`Recommended:` and `Alternative:` lines after the `Needed` line. The same
+need renders the same bytes every time. A decision
 question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
@@ -545,7 +559,8 @@ with `Recommended.` and every marked option with `This answer sets a standing
 rule.`, or, on a question whose options carry rule texts, with `This answer
 sets the standing rule "<rule>".` for an option with one and `This answer sets
 no standing rule.` for one without. A prompt holds at most four questions; a need is never in one and comes
-under `requests`.
+under `requests`. A request for a need stored before needs carried options
+carries `unanswerable`, as in `pending`: it is not put to the person.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
@@ -1126,9 +1141,15 @@ One JSON document, compact, keys in this order:
 ```text
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
-  | need, needed                             (a need)
+  | need, needed, options[{label, reason}]?  (a need)
 ground, waiting, label, depends_on?
 ```
+
+A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
+another way` when it gave none, filled in at raise so koto can check the
+owner's pick against them. A need stored before needs carried options has no
+`options` key and reads back as stored; it is listed as `unanswerable` and
+never rendered as a prompt.
 
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto
