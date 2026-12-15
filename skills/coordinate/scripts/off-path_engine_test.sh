@@ -29,7 +29,13 @@
 #     bad-decision, and a live worker whose branch is ahead with no merge
 #     carrying it reads unmerged-work, each back at wait with nothing written;
 #   - a unit no holding names reads unknown-topic, and a branch list of 100
-#     reads unreadable, each back at wait with nothing written.
+#     reads unreadable, each back at wait with nothing written;
+#   - a landed write whose pull request changes before the record check
+#     (#12's merge commit off main): the check reads conflict, the run is at
+#     record_conflict with teardown_topic empty and a directive naming
+#     --off-path --withdraw, and the withdrawal puts the row and Side effects
+#     (its merge row for #12 included) back byte for byte, with a `withdrawn`
+#     entry after the outcome's, idempotently and with no directed transition.
 #
 # Needs koto, jq and git; SKIPs (exit 0) without koto, which
 # run-tests.sh --engine turns into a failure.
@@ -373,6 +379,58 @@ if snap_load oprecord; then
     write_as_agent state-holding.sh --topic feat-1 --off-path
     eq "facts that no longer match their key seal: refused" 65 $?
     eq "  ... and the record is unchanged" "$SUM" "$(record_sum)"
+    eq "no directed transition" 0 "$(directed)"
+fi
+
+echo "== a pull request that changes after the write: record_conflict, and the write withdrawn =="
+# The record's own keys, as the session holds them, byte for byte: the row
+# and Side effects the write changes and the withdrawal puts back.
+keys_hs() { (cd "$WD" && koto context get "$S" record/holdings && koto context get "$S" record/side-effects); }
+if snap_load opwait; then
+    # An unconfirmed merge row for #12 at the head GitHub merged, between two
+    # rows the write leaves alone.
+    se_row() { jq -nc --arg t "$1" --arg s "$2" --arg a "${3:-merge}" \
+        '{action: $a, target: $t, verified_head: $s, attempted: "2026-12-01T09:58Z", how_to_confirm: "gh pr view 12 --repo acme/widgets --json mergeCommit"}'; }
+    live_body | jq -c --argjson a "$(se_row acme/widgets#40 4444444444444444444444444444444444444444)" \
+        --argjson m "$(se_row acme/widgets#12 "$MOVED")" --argjson t "$(se_row acme/widgets#12 "$MOVED" teardown)" \
+        '.side_effects = [$a, $m, $t]' > "$T/se-state.json"
+    write_as_agent state-write.sh --state-file "$T/se-state.json"
+    eq "Side effects holds a merge row for #12 at the merged head" 0 $?
+    eq "off-path from wait reads landed and goes on to record" record "$(off_path)"
+    eq "the capture keeps that merge row and its index in prior.merge_row" "1 $(se_row acme/widgets#12 "$MOVED")" \
+        "$(ctx coord/off_path_facts.json | jq -c '.prior.merge_row | .at, .row' | paste -sd' ' -)"
+    PRE=$(keys_hs)
+    eq "  ... the keys before the write: feat-1 linking #12, and three Side effects rows" "$(jq -nc '["[#12](https://github.com/acme/widgets/pull/12)", 3]')" \
+        "$(printf '%s\n' "$PRE" | jq -sc '[(.[0][] | select(.worker == "feat-1") | .pull_request), (.[1] | length)]')"
+    sleep 1
+    write_as_agent state-holding.sh --topic feat-1 --off-path
+    eq "state-holding.sh --off-path writes the landed outcome" 0 $?
+    eq "  ... the merged pair in the row" "$(jq -nc --arg h "$MOVED" '{pull_request: "", verified_head: $h}')" "$(row)"
+    eq "  ... and the merge row dropped" "merge acme/widgets#40|teardown acme/widgets#12" \
+        "$(live_body | jq -r '[.side_effects[] | "\(.action) \(.target)"] | join("|")')"
+    # GitHub changes before the record check: #12's merge commit is no
+    # longer on main.
+    bt_reach diverged
+    NEXT=$(tick)
+    eq "record's check reads the change and the run is at record_conflict" record_conflict "$(printf '%s' "$NEXT" | jq -r '.state // empty')"
+    from_to record record_conflict && ok "  ... by the record -> record_conflict edge" || bad "  ... by the record -> record_conflict edge"
+    eq "  ... coord/record_confirm.json says conflict" conflict "$(ctx coord/record_confirm.json | jq -r .verdict)"
+    eq "  ... and teardown_topic is empty" "" "$(ctx teardown_topic)"
+    DIRECTIVE=$(printf '%s' "$NEXT" | jq -r '.directive // ""')
+    case $DIRECTIVE in
+        *'state-holding.sh" --session '*' --topic <the unit coord/off_path_facts.json names> --off-path --withdraw'*)
+            ok "  ... whose directive names state-holding.sh --off-path --withdraw" ;;
+        *) bad "  ... whose directive names state-holding.sh --off-path --withdraw" "${DIRECTIVE:0:400}" ;;
+    esac
+    write_as_agent state-holding.sh --topic feat-1 --off-path --withdraw
+    eq "state-holding.sh --off-path --withdraw puts the write back" 0 $?
+    eq "  ... the row and Side effects match the record before the write, byte for byte" "$PRE" "$(keys_hs)"
+    eq "  ... and the entries are the outcome, then its withdrawal" "landed|withdrawn" \
+        "$(entries_offpath | sed 's/^off-path feat-1: //; s/;.*//' | paste -sd'|' -)"
+    SUM=$(record_sum)
+    write_as_agent state-holding.sh --topic feat-1 --off-path --withdraw
+    eq "a second --withdraw exits 0 and changes nothing" "0 $SUM" "$? $(record_sum)"
+    eq "the run is still at record_conflict" record_conflict "$(now_at)"
     eq "no directed transition" 0 "$(directed)"
 fi
 
