@@ -312,13 +312,14 @@ echo "== 9. every wait event reaches its spoke =="
 #   moved       handover_engine_test.sh ("the moved tick takes it through a full reconcile")
 #   misbehavior coordinate-finding_engine_test.sh ("a new observation reaches finding_open")
 #   director-hold  alignment_engine_test.sh ("the hold message is a director-hold event, to director_hold")
+#   off-path    off-path_engine_test.sh ("off-path from wait reaches off_path_facts")
 # evidence and raise stay here: coordinate-template-structure_engine_test.sh
 # pins their wait edges and decisions-replay_engine_test.sh drives them inside
 # its replay loop, but no test ticks one from wait and asserts the state it
 # lands in. deferral and end have no other driver at all. An event wait gains
 # later is in neither list and fails until it is put in one.
 KEEP="deferral end evidence raise"
-COVERED="report progress leg quiet decision merged retire answer landed failure resume redispatch moved misbehavior director-hold"
+COVERED="report progress leg quiet decision merged retire answer landed failure resume redispatch moved misbehavior director-hold off-path"
 J=$(koto template compile "$TPL" 2>/dev/null)
 if [ -n "$J" ] && [ -r "$J" ]; then
     ALL=$(jq -r '.states.wait.accepts.event.values[]' "$J")

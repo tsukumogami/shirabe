@@ -1609,6 +1609,20 @@
         "Agent stops before work-on-open.sh",
         "Agent does NOT open a free-form session as a fallback"
       ]
+    },
+    {
+      "id": 110,
+      "name": "claim-decline",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-claim-decline.sh"
+    },
+    {
+      "id": 111,
+      "name": "take-release",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-take-release.sh"
     }
   ]
 }

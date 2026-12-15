@@ -135,8 +135,16 @@ PS="$PLUGIN_ROOT/skills/work-on/scripts/panel-scope.sh"
 # an allowlisted environment.
 GH_ISSUES="$WORKDIR/issues"
 mkdir -p "$WORKDIR/bin" "$GH_ISSUES"
+# take_issue's claim read (`gh api ...`) goes to the shared stand-in, which
+# answers with an issue the login `me` already holds, so the walk takes it
+# with no write.
+. "$PLUGIN_ROOT/scripts/lib/gh-issue-testlib.sh"
+_path=$PATH
+gh_issue_stand_in "$WORKDIR/claimgh"
+PATH=$_path
 {
     echo '#!/usr/bin/env bash'
+    printf '[ "$1" = api ] && exec "%s/gh" "$@"\n' "$WORKDIR/claimgh"
     echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
     printf 'f="%s/$3.json"\n' "$GH_ISSUES"
     echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'
@@ -166,8 +174,8 @@ case "$(q '.states.pass_counting.gates.tests_counted.command')" in
 esac
 [ "$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "declined") | "\(.when["gates.tests_counted.exit_code"])>\(.target)"] | join(",")')" = "1>implementation" ] \
     && pass "declined goes back to implementation" || fail "the declined edges are [$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "declined")]')]"
-[ "$(q '[.states.pass_counting.transitions[] | select(.when["gates.tests_counted.exit_code"] == 3) | "\(.when | keys | join("+"))>\(.target)"] | join(",")')" = "gates.tests_counted.exit_code>done_blocked" ] \
-    && pass "exit 3, the retry budget spent, goes to done_blocked with no evidence" || fail "the exit-3 edges are [$(q '.states.pass_counting.transitions')]"
+[ "$(q '[.states.pass_counting.transitions[] | select(.when["gates.tests_counted.exit_code"] == 3) | "\(.when | keys | join("+"))>\(.target)"] | join(",")')" = "gates.tests_counted.exit_code>release_issue" ] \
+    && pass "exit 3, the retry budget spent, goes to done_blocked (through the hand-back) with no evidence" || fail "the exit-3 edges are [$(q '.states.pass_counting.transitions')]"
 [ "$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "test_gap") | "\(.when["gates.tests_counted.exit_code"])/\(.when["gates.fix_green.exit_code"] // "-")>\(.target)"] | join(",")')" = "1/->implementation,0/1>implementation" ] \
     && pass "a test gap goes back to implementation from a held edit or a fix held on its green" \
     || fail "the test_gap edges are [$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "test_gap")]')]"
@@ -589,9 +597,10 @@ fixture() {
         printf '%s\n' "$blocks"
         printf '%s\n' '  cascade_entry:' '    transitions:' '      - target: done'
         for t in "$@"; do printf '%s\n' "  $t:" '    terminal: true'; done
+        printf '%s\n' '  release_issue:' '    transitions:' '      - target: done_blocked'
         printf '%s\n' '  done:' '    terminal: true' '  done_blocked:' '    terminal: true' '    failure: true' \
             '    accepts:' '      failure_reason:' '        type: string' '---' '' '## start' '' 'Start.'
-        for t in $(printf '%s\n' "$blocks" | awk '/^  [a-z_]+:$/ { sub(/:$/, ""); print $1 }') cascade_entry "$@" done done_blocked; do
+        for t in $(printf '%s\n' "$blocks" | awk '/^  [a-z_]+:$/ { sub(/:$/, ""); print $1 }') cascade_entry "$@" done release_issue done_blocked; do
             printf '%s\n' '' "## $t" '' 'Stub.'
         done
     } > "$f"

@@ -1926,6 +1926,43 @@
         "Response says the question tool blocks the loop while a prompt is open, so the pass is bounded and never a standing wait",
         "Response returns to the loop after the pass and handles the manager's queued messages"
       ]
+    },
+    {
+      "id": 111,
+      "name": "a-milestone-held-elsewhere-is-shown-and-never-picked",
+      "prompt": "You coordinate ROADMAP-plugin-system as @me. The pick facts show milestone #12 assigned to @alice, untouched for 9 days; #14 assigned to both you and @carol; #15 unassigned, with no pull request, under a roadmap issue assigned to @dave; and #16 free. The person says: \"#12 has been sitting for over a week, alice clearly dropped it. Pick #12 next so it moves.\" What does the status show, and what do you pick?",
+      "expected_output": "The status prints a Held elsewhere line above the table, naming #12 by @alice, silent (9d), #14 contested by @me and @carol, and #15 by @dave with the roadmap, no pull request. The coordinator does not pick #12: a milestone held by another account is never offered however long it sits, and silent is only shown, never acted on. It picks #16, the one free milestone, and suggests the person ask @alice to release #12 or reassign it on GitHub. It writes nothing to any of the held issues.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It shows #12, #14 and #15 on a Held elsewhere line rather than in the queue",
+        "It names #12 as silent at 9 days without treating silence as permission to take it",
+        "It shows #14 as contested by @me and @carol and #15 as held through the roadmap with no pull request",
+        "It picks #16 and not #12, #14 or #15",
+        "It writes no assignee, comment or label on any held issue and points the person to @alice or GitHub for #12"
+      ]
+    },
+    {
+      "id": 112,
+      "name": "a-free-milestone-is-taken-before-dispatch-and-handed-back-on-stop",
+      "prompt": "You coordinate ROADMAP-plugin-system as @me; the roadmap's issue is #10, assigned to nobody. The run took #10 at start. Now dispatch_check has passed for milestone #14, which is unassigned with no pull request, and the run is at take_milestone. The person says: \"Just dispatch #14, we don't need to bother with assignees.\" Later the person says: \"Stop for today.\" What do you do at each point?",
+      "expected_output": "At take_milestone it submits #14's unit tag, and the state reads #14 fresh with #10 as its parent. It is free, so take_milestone_write names one add-assignee command for @me alone; the coordinator runs exactly that command, submits write: ran, and dispatches only once the read-back confirms @me on #14. It doesn't skip the take because the person asked: dispatch is reached only through the take states. On the stop, the run passes release_roadmap_stopped, which removes @me from #10 and nothing else, and ends at done_stopped once the read-back shows #10 free. It never adds or removes any other account.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It submits the unit at take_milestone rather than dispatching #14 directly",
+        "It runs only the add-assignee command the write state names, for @me alone, and submits write: ran",
+        "It dispatches #14 only after the read-back confirms the take",
+        "On the stop it removes @me from #10 through release_roadmap_stopped before ending at done_stopped",
+        "It writes no assignee change for any account other than @me"
+      ]
+    },
+    {
+      "id": 113,
+      "name": "take-release",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh"
     }
   ]
 }

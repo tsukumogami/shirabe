@@ -31,6 +31,20 @@
 # (`<owner>/<repo>#<n>`, its `**Issue:**` line as lib_roadmap_features reads
 # it, written by skills/roadmap/scripts/roadmap-issues.sh), or null when the
 # roadmap records none. A discipline or assigned unit has no `issue` key.
+# A roadmap unit with an issue also carries its claim, as
+# scripts/lib/claim-state.sh's classify reads that issue against the session's
+# login: `claim` (done, own, contested, held or free), `holders`, `claim_via`
+# (assignee, pr, roadmap, closed, merged-pr or none), `pr_open`,
+# `last_activity`, `age_hours` and `silent`. The roadmap's own issue (its
+# frontmatter `issue:`) is every milestone's `parent`, so a roadmap held
+# elsewhere holds its unclaimed milestones and one the login holds makes them
+# `own`. Every unit's issue, the roadmap's issue and the login (`viewer`) come
+# from one GraphQL read (query pickClaims). A unit that read can't answer for
+# (the read failed, its issue didn't come back, a list was truncated, a login
+# doesn't match the login pattern, or its claim falls to a roadmap issue that
+# didn't read) is `claim: "unreadable"` with `claim_reason`, never free, and
+# the facts still print. The facts carry `login`, the viewer's, or "" when no
+# claim read ran. UNIT_CLAIM_NOW (epoch seconds) stands in for the clock.
 # At roadmap scope the facts also carry `unpaired`, the tags of the roadmap
 # units that take work (done false) and record no issue, in the roadmap's
 # order: such a unit is never offered, and dispatch-worker.sh refuses it,
@@ -127,13 +141,21 @@
 #                    Completed milestone keeps the scope open)
 #   rotation-over    discipline: today UTC is after the rotation's end date
 #                    (record/rotation's), or the rotation's reasoning is written
+#   release-owed <owner/repo/n>
+#                    roadmap: a milestone this run took or adopted
+#                    (coord/takes.json) is still assigned to the login, has
+#                    no holding and is paused: release_milestone hands it back
+#   nothing-free     roadmap: every unit left (not done, no holding) is held,
+#                    contested, raced or unreadable, at least one held,
+#                    contested or raced: nothing can be taken now
 #   pick             anything else
 # The facts go to context key coord/pick.json as data (what the agent reads at
 # pick):
-#   {scope, name, host (the repository an issue's `<host>#<n>` names),
+#   {scope, name, host (the repository an issue's `<host>#<n>` names), login,
 #    units: [{unit, number, title, status, done, takes_work (roadmap/v4 only), blocked,
 #    blocked_by, blocker_landed, holding, landed, paused, awaiting, answered,
-#    follow_up, verdict_owed, rework, issue (roadmap only), assigned?}],
+#    follow_up, verdict_owed, rework, assigned?, issue?, claim?, holders?,
+#    claim_via?, pr_open?, last_activity?, age_hours?, silent?, claim_reason?}],
 #    unpaired (roadmap only), holdings: [{worker, unit, phase,
 #    dispatch_status, parked, merged, stopped, pull_request, paused}], decisions: [{decision, question,
 #    state, round, verdict, reason, recommendation, target, owed, identity}], active,
@@ -160,6 +182,8 @@
 # GitHub reads: gh api --method GET repos/R --jq .default_branch;
 # gh api --method GET "repos/R/contents/<roadmap>?ref=<default>";
 # gh issue list --repo R --state open --label <name> --json number,title --limit 200;
+# one gh api graphql (query pickClaims) for every roadmap unit's issue, the
+# roadmap's issue and the login, when a unit names an issue;
 # one gh api graphql (query pickAssigned) for every assigned issue's number,
 # title and state; gh pr view <n> --repo <repo> --json state,isDraft per
 # verified holding.
@@ -223,6 +247,102 @@ lib_parked "$T/holdings.json" "$T/counted.json" || lib_die2 "a holding's pull re
 # the session's.
 lib_bounds "$T/state.json"
 
+# The session's login, as the claim read's viewer reads it; empty when no
+# claim read ran.
+LOGIN=
+# claims_read <roadmap.md>: every roadmap unit that names an issue gets the
+# claim fields scripts/lib/claim-state.sh's classify gives its issue's facts
+# and the login, from one GraphQL read of all of them, the roadmap's own issue
+# (its frontmatter `issue:`) and the viewer's login together. A read that
+# fails, for one unit or for all, leaves the units it covers unreadable with
+# a reason; it never stops the facts. No unit with an issue: no read.
+claims_read() {
+    local q vars fields k=0 ref r num rmi= perr= ok=0 err
+    local re_ref='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$'
+    local args=()
+    jq -r '.[] | select(.issue != null) | .issue' "$T/units.json" > "$T/claim-issues" || lib_die2 "jq failed"
+    [ -s "$T/claim-issues" ] || return 0
+    vars= fields='viewer { login }'
+    q='state updatedAt assignees(first: 20) { pageInfo { hasNextPage } nodes { login } } closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { pageInfo { hasNextPage } nodes { number url state merged updatedAt authorAssociation author { login } } } timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state updatedAt } } } } }'
+    while IFS= read -r ref; do
+        [[ $ref =~ $re_ref ]] || lib_die2 "a unit's issue $ref is not owner/repo#n"
+        r=${BASH_REMATCH[1]} num=${BASH_REMATCH[2]}
+        vars="$vars, \$o$k: String!, \$r$k: String!, \$n$k: Int!"
+        fields="$fields u$k: repository(owner: \$o$k, name: \$r$k) { nameWithOwner issue(number: \$n$k) { $q } }"
+        args+=(-f "o$k=${r%%/*}" -f "r$k=${r#*/}" -F "n$k=$num")
+        k=$((k + 1))
+    done < "$T/claim-issues"
+    # The roadmap's own issue, its frontmatter `issue:`, is every milestone's
+    # parent; one that isn't owner/repo#n is a parent that can't be read.
+    rmi=$(tr -d '\r' < "$1" | awk 'NR == 1 { if ($0 != "---") exit; fm = 1; next }
+        fm && $0 == "---" { exit }
+        fm && /^issue:/ { s = $0; sub(/^issue:[ \t]*/, "", s); sub(/[ \t]+$/, "", s); gsub(/^["\x27]|["\x27]$/, "", s); print s; exit }')
+    if [ -n "$rmi" ]; then
+        if [[ $rmi =~ $re_ref ]]; then
+            r=${BASH_REMATCH[1]} num=${BASH_REMATCH[2]}
+            vars="$vars, \$po: String!, \$pr: String!, \$pn: Int!"
+            fields="$fields parent: repository(owner: \$po, name: \$pr) { issue(number: \$pn) { state assignees(first: 20) { pageInfo { hasNextPage } nodes { login } } } }"
+            args+=(-f "po=${r%%/*}" -f "pr=${r#*/}" -F "pn=$num")
+        else
+            rmi= perr="the roadmap's frontmatter issue is not owner/repo#n"
+        fi
+    fi
+    gh api graphql -f query="query pickClaims(${vars#, }) { $fields }" "${args[@]}" > "$T/claims-read.json" 2> "$T/claims-read.err" < /dev/null && ok=1
+    err=
+    if ! jq -e 'type == "object"' "$T/claims-read.json" > /dev/null 2>&1; then
+        echo '{}' > "$T/claims-read.json"
+        if [ "$ok" = 1 ]; then err="GitHub's answer could not be read"; else err="the claim read failed: $(lib_scrub < "$T/claims-read.err" | tr '\n' ' ')"; fi
+    elif [ "$ok" != 1 ] && ! jq -e '.data | type == "object"' "$T/claims-read.json" > /dev/null 2>&1; then
+        err="the claim read failed: $(lib_scrub < "$T/claims-read.err" | tr '\n' ' ')"
+    fi
+    jq -c --slurpfile resp "$T/claims-read.json" --arg err "$err" --arg rmi "$rmi" --arg perr "$perr" \
+        --arg re "$RE_LOGIN" --argjson now "${UNIT_CLAIM_NOW:-$(date +%s)}" "$CS_JQ_DEFS"'
+        ($resp[0].data // null) as $d
+        | (if $d == null then "" else ($d.viewer.login // "") end) as $vl
+        | ($vl | type == "string" and test($re)) as $lok
+        | def trunc: (.pageInfo.hasNextPage // false) == true;
+          def badlogin: type != "string" or (test($re) | not);
+          def unread($why): {claim: "unreadable", claim_reason: $why, holders: [], claim_via: "none",
+                             pr_open: false, last_activity: "", age_hours: 0, silent: false};
+          # The parent: null with no roadmap issue, else {state, assignees},
+          # or {why} when it could not be read.
+          (if $perr != "" then {why: $perr}
+           elif $rmi == "" then null
+           elif $d == null then {why: "the roadmap issue \($rmi) could not be read"}
+           elif ($d.parent.issue // null) == null then {why: "GitHub returned no issue for the roadmap issue \($rmi)"}
+           elif ($d.parent.issue.assignees | trunc) then {why: "the roadmap issue \($rmi) has more assignees than one read returns"}
+           elif any($d.parent.issue.assignees.nodes[]; .login | badlogin) then {why: "GitHub returned a login that does not match the login pattern"}
+           else {state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end) as $par
+        | {login: (if $lok then $vl else "" end),
+           units: (reduce range(0; length) as $i ({k: 0, out: .};
+            .out[$i] as $u
+            | if ($u.issue // null) == null then .
+              else .k as $k
+              | .out[$i] += (
+                  ($d // {})["u\($k)"].issue as $is
+                  | if $d == null then unread(if $err != "" then $err else "the claim read failed" end)
+                    elif ($lok | not) then unread("the session'"'"'s login could not be read")
+                    elif $is == null then unread("GitHub returned no issue for \($u.issue)")
+                    elif ($is.assignees | trunc) or ($is.closedByPullRequestsReferences | trunc)
+                    then unread("\($u.issue) has more assignees or pull requests than one read returns")
+                    else {state: $is.state, updatedAt: $is.updatedAt,
+                          assignees: [$is.assignees.nodes[].login],
+                          closing: [$is.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
+                                    association: .authorAssociation, author: (.author.login // null)}],
+                          referencing: [($is.timelineItems.nodes // [])[] | .source? // empty | select(.state? == "OPEN") | {updatedAt}],
+                          parent: (if $par == null or $par.why != null then null else $par end)} as $f
+                      | if any(($f.assignees + [$f.closing[] | .author // empty])[]; badlogin)
+                        then unread("GitHub returned a login that does not match the login pattern")
+                        else ($f | classify($vl; $now) | del(.pr)) as $c
+                          | if $c.claim_via == "none" and $par != null and $par.why != null
+                            then unread($par.why) else $c end
+                        end
+                    end)
+              | .k += 1 end) | .out)}' "$T/units.json" > "$T/claims.json" 2> "$T/claims.err" \
+        || lib_die2 "cannot classify the units' claims: $(lib_scrub < "$T/claims.err")"
+    LOGIN=$(jq -r .login "$T/claims.json") && jq -c .units "$T/claims.json" > "$T/units.json" || lib_die2 "jq failed"
+}
+
 VERDICT=pick
 if [ "$SCOPE" = roadmap ]; then
     lib_roadmap_path
@@ -272,6 +392,19 @@ if [ "$SCOPE" = roadmap ]; then
     if [ "$(jq length "$T/features.json")" -gt 0 ] && jq -e 'all(.closes)' "$T/features.json" > /dev/null; then
         VERDICT=scope-complete
     fi
+    claims_read "$T/roadmap.md"
+    # The run's own takes (take-check.sh's coord/takes.json): a unit whose
+    # issue this run saw crowded twice is `raced`, held like a unit held
+    # elsewhere and not offered again in this run.
+    echo '[]' > "$T/takes.json"
+    if [ -n "$SESSION" ] && "$KOTO" context exists "$SESSION" coord/takes.json > /dev/null; then
+        "$KOTO" context get "$SESSION" coord/takes.json > "$T/takes.json" || lib_die2 "koto context get coord/takes.json failed"
+    fi
+    jq -c --slurpfile tk "$T/takes.json" 'map(. as $u
+        | if ($u.issue // null) != null and ([$tk[0][] | select(.issue == $u.issue and .action == "crowded")] | length) >= 2
+          then . + {claim: "raced", claim_reason: "\($u.issue) was crowded twice this run; check its assignees on GitHub, then re-run"}
+          else . end)' "$T/units.json" > "$T/units2.json" && mv "$T/units2.json" "$T/units.json" \
+        || lib_die2 "coord/takes.json is not a JSON array"
 else
     # A rotation keeps its window in record/rotation and is over by the window
     # rule: past its end date, or closed early (its record/reasoning written).
@@ -366,7 +499,7 @@ if [ -n "$SESSION" ]; then
     [ "$OWED_RULE" = none ] || VERDICT="decisions $OWED_RULE"
 fi
 
-jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --slurpfile d "$T/decisions.json" \
+jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$LOGIN" --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --slurpfile d "$T/decisions.json" \
     --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY"'
     $pz[0] as $p
     | ($st[0].work // []) as $w
@@ -376,7 +509,7 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "
         | if $n == null then {awaiting: null, answered: null}
           elif $e != null and $e.state != "settled" then {awaiting: $n, answered: null}
           else {awaiting: null, answered: {decision: $n, outcome: ($e.outcome // "")}} end;
-    {scope: $scope, name: $name, host: $host,
+    {scope: $scope, name: $name, host: $host, login: $login,
      units: [$u[0][] | . + {paused: ($p.covers[.unit] // null)} + parked_on(.unit)
                      + {follow_up: (row("follow-up"; .unit) | if . == null then null else {after: .who, next: .next} end)}
                      + {verdict_owed: (row("verdict-owed"; .unit) != null)}
@@ -391,6 +524,28 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "
     + (if $scope == "roadmap"
        then {unpaired: [$u[0][] | select(has("issue") and .issue == null and (.done | not)) | .unit]}
        else {} end)' > "$T/pick.json" || lib_die2 "jq failed"
+# A milestone this run took or adopted, still assigned to the login, with no
+# holding and paused in the record, is owed back (release-owed <issue>). A
+# unit assigned with no holding and no pause, which a crash leaves, is not:
+# it is listed for redispatch. With nothing owed, a roadmap whose every unit
+# left (not done, no holding) is held elsewhere, contested, raced or
+# unreadable, at least one of them by another account, has nothing free
+# (nothing-free): the run waits at the hub.
+if [ "$VERDICT" = pick ] && [ "$SCOPE" = roadmap ]; then
+    OWED=$(jq -r --slurpfile tk "$T/takes.json" '
+        [.units[] | select(.issue != null and .claim == "own" and .claim_via == "assignee" and .holding == null and .paused != null)
+         | .issue as $i
+         | select(([$tk[0][] | select(.issue == $i and (.action | IN("took", "adopted", "released")))] | last | .action // "") | IN("took", "adopted"))
+         | $i][0] // empty' "$T/pick.json") || lib_die2 "jq failed"
+    if [ -n "$OWED" ]; then
+        VERDICT="release-owed ${OWED/\#//}"
+    elif jq -e '[.units[] | select((.done | not) and .holding == null)] as $l
+            | ($l | length) > 0
+              and all($l[]; (.claim // "") | IN("held", "contested", "unreadable", "raced"))
+              and any($l[]; .claim | IN("held", "contested", "raced"))' "$T/pick.json" > /dev/null; then
+        VERDICT=nothing-free
+    fi
+fi
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
 if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
     "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \
