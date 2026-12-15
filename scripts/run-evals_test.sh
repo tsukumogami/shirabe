@@ -556,7 +556,8 @@ echo "koto ran"'
   {"id": 1, "name": "koto-under-cloud-shell", "grader": "script", "handoff": "cloud", "run": "scripts/cases/koto-run.sh"}
 ]}
 EOF
-  git_in "$TREE" add -A
+  # Only this case's paths: the tree keeps an untracked script on purpose.
+  git_in "$TREE" add skills/cloud scripts/cases/koto-run.sh
   git_in "$TREE" commit -q -m "cloud fixture"
   LISTEN_LOG="$T/listener.log"
   : > "$LISTEN_LOG"
@@ -604,6 +605,9 @@ while True:
     fi
   fi
   kill "$LISTENER" 2>/dev/null; wait "$LISTENER" 2>/dev/null
+  # Later sections count every skill in the tree; take this one back out.
+  git_in "$TREE" rm -r -q skills/cloud scripts/cases/koto-run.sh
+  git_in "$TREE" commit -q -m "drop cloud fixture"
 fi
 
 # -- the shirabe a case runs --------------------------------------------------
