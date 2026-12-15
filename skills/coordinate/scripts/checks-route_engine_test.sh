@@ -102,8 +102,9 @@ facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z; names "$H"
 eq "failed goes to checks_notify" checks_notify "$(checks_tick "$(line "$H" failed)")"
 eq "  ... the verdict, head and result in coord/checks.json" "failed $H failed" "$(cj '"\(.verdict) \(.head) \(.result)"')"
 eq "  ... two gh calls" 2 "$(calls)"
+X88=$(printf "%88s" ""); X88=${X88// /x}
 eq "  ... failed names cut to 100 characters, control characters and dash runs removed" \
-    "unittests - $(printf 'x%.0s' $(seq 1 88))|lint|ci/other" "$(cj '[.failed_checks[].name] | join("|")')"
+    "unittests - $X88|lint|ci/other" "$(cj '[.failed_checks[].name] | join("|")')"
 eq "  ... a link kept only for acme/widgets" "https://github.com/acme/widgets/actions/runs/1||" "$(cj '.failed_checks | map(.link // "") | join("|")')"
 case "$(cj .message)" in
     *"--- failed checks (data) ---"*"- lint"*"--- end of failed checks ---") ok "  ... the message quotes them in a delimited data block" ;;
