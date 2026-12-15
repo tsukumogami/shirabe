@@ -33,6 +33,11 @@
 #     leg, with the run's verdicts inherited (shirabe#2675); a malformed,
 #     non-work-on or repeated leg is a usage error, and a child's round is
 #     refused a leg.
+#   - a leg whose request names its owner (`owner_run`, shirabe#2731) is
+#     refused to another worker's run (wrong-owner, nothing bound or
+#     started), bound by a round of the owner or of a run whose recorded
+#     round it names; a request koto can't read starts nothing.
+#   - a run at done_already_complete gets a fix round too, bound to its leg.
 #
 # The child is a stand-in template with the variables a coordinated child
 # carries and a pr_creation that goes to done, not the shipped work-on.md
@@ -602,6 +607,84 @@ if [[ $RC -eq 0 && "$OUT" == $'session=solo-fix-1\nround=1\ninherited=solo' && $
     pass "a round started with --koto-leg is bound to the leg and inherits the run's verdicts"
 else
     fail "fix-round.sh takes no koto-leg: the round is not bound to the leg (rc=$RC out=[$OUT] bound=[$BOUND])"
+fi
+
+# --- the leg names its owner (shirabe#2731) ------------------------------------------
+# A coordinator's re-brief leg carries the worker's run as `owner_run` in the
+# request's own inputs, which koto doesn't compare against a session's
+# variables. fix-round.sh does: a round of any other run is refused before it
+# can bind the leg, and a round of the owner, or of a run whose recorded round
+# the leg names, binds it.
+owned_leg() {
+    jq -nc --arg o "$1" '{legs: [{name: "work-on", role: "work-on", template: "work-on.md", inputs: {}}],
+        inputs: {owner_run: $o}}' > "$W/leg.json"
+    koto request create --with-data @"$W/leg.json" --requested-by test --coordinator-of-record test 2>/dev/null \
+        | jq -r '.request_id // empty'
+}
+bound_to() { koto request get "$1" 2>/dev/null | jq -r '(.request // .) | .legs["work-on"].bound_child // ""'; }
+
+koto init other --template "$W/child.md" \
+    --var ISSUE_NUMBER=2676 --var ARTIFACT_PREFIX=issue_2676 --var PLUGIN_ROOT=/nowhere >/dev/null \
+    || { fail "could not init the other worker's run"; exit 1; }
+tick other '{"pr_status":"shared"}'
+[[ $(state_of other) == done ]] || { fail "the other worker's run did not reach done"; exit 1; }
+
+# solo-fix-1, the round above, is still open, so the leg owned by solo is
+# taken by the other worker's run while solo couldn't take it anyway.
+SOLO_LEG=$(owned_leg solo)
+OUT=$(bash "$FIX_ROUND" start --from other --koto-leg "$SOLO_LEG:work-on" 2>/dev/null); RC=$?
+if [[ $RC -eq 1 && "$OUT" == "refused=wrong-owner" && -z $(bound_to "$SOLO_LEG") ]] \
+   && ! koto status other-fix-1 >/dev/null 2>&1 && ! koto context exists other fix_rounds.jsonl; then
+    pass "a round of another worker's run is refused a leg owned by solo, and the leg stays unbound"
+else
+    fail "a wrong-owner bind was not refused: rc=$RC out=[$OUT] bound=[$(bound_to "$SOLO_LEG")]"
+fi
+
+# The leg a later re-brief opens names the session bound to the spent leg,
+# which is solo's round once it took one: a round of solo still owns it.
+tick solo-fix-1 '{"mode":"skipped"}'
+ROUND_LEG=$(owned_leg solo-fix-1)
+OUT=$(bash "$FIX_ROUND" start --from solo --koto-leg "$ROUND_LEG:work-on" 2>/dev/null); RC=$?
+if [[ $RC -eq 0 && "$OUT" == $'session=solo-fix-2\nround=2\ninherited=solo-fix-1' && $(bound_to "$ROUND_LEG") == solo-fix-2 ]]; then
+    pass "a leg owned by the run's recorded round is bound by the run's next round"
+else
+    fail "a leg owned by solo-fix-1: rc=$RC out=[$OUT] bound=[$(bound_to "$ROUND_LEG")]"
+fi
+
+OTHER_LEG=$(owned_leg other)
+OUT=$(bash "$FIX_ROUND" start --from other --koto-leg "$OTHER_LEG:work-on" 2>/dev/null); RC=$?
+if [[ $RC -eq 0 && "$OUT" == $'session=other-fix-1\nround=1\ninherited=none' && $(bound_to "$OTHER_LEG") == other-fix-1 ]]; then
+    pass "a leg owned by the run itself is bound by its round"
+else
+    fail "a leg owned by other: rc=$RC out=[$OUT] bound=[$(bound_to "$OTHER_LEG")]"
+fi
+
+# A request koto doesn't hold can't be checked, so nothing starts.
+OUT=$(bash "$FIX_ROUND" start --from other --koto-leg "req-00000000-0000-0000-0000-000000000000:work-on" 2>/dev/null); RC=$?
+if [[ $RC -eq 2 && -z "$OUT" ]] && ! koto status other-fix-2 >/dev/null 2>&1; then
+    pass "a leg whose request can't be read starts nothing"
+else
+    fail "an unreadable request: rc=$RC out=[$OUT]"
+fi
+
+# --- a run at done_already_complete (shirabe#2731) -----------------------------------
+# A coordinator that classifies an already-complete report needs_fix re-briefs
+# the worker onto a new leg; the run opened no pull request and has no verdicts,
+# but its round is the one way onto that leg.
+sed -e 's/^name: child$/name: complete/' -e 's/target: done$/target: done_already_complete/' \
+    -e 's/^  done:$/  done_already_complete:/' -e 's/^## done$/## done_already_complete/' "$W/child.md" > "$W/complete.md"
+koto init ac --template "$W/complete.md" \
+    --var ISSUE_NUMBER=2677 --var ARTIFACT_PREFIX=issue_2677 --var PLUGIN_ROOT=/nowhere >/dev/null \
+    || { fail "could not init the already-complete run"; exit 1; }
+tick ac '{"pr_status":"shared"}'
+[[ $(state_of ac) == done_already_complete ]] || { fail "the run did not reach done_already_complete"; exit 1; }
+AC_LEG=$(owned_leg ac)
+OUT=$(bash "$FIX_ROUND" start --from ac --koto-leg "$AC_LEG:work-on" --fix-report "the issue is not complete" 2>/dev/null); RC=$?
+if [[ $RC -eq 0 && "$OUT" == $'session=ac-fix-1\nround=1\ninherited=none' && $(bound_to "$AC_LEG") == ac-fix-1 ]] \
+   && koto context get ac fix_rounds.jsonl 2>/dev/null | jq -se 'length == 1 and .[0].session == "ac-fix-1"' >/dev/null; then
+    pass "a run at done_already_complete gets a fix round bound to its new leg"
+else
+    fail "a run at done_already_complete got no fix round: rc=$RC out=[$OUT] bound=[$(bound_to "$AC_LEG")]"
 fi
 
 echo
