@@ -204,8 +204,8 @@ for as long as the person leaves the prompt open, hours or days if they walk
 away. So this step is one bounded pass, never a wait for the queue to empty:
 
 - **Order.** The owner's decision questions first (`render --person owner`),
-  then the needs (`render --need`). In a session that runs a loop, a
-  coordinator above all, a pass the person didn't scope stops after the
+  then the needs (`render --need`). In a session that runs a loop (one that
+  has to keep reading messages and reports, as a coordinator does), a pass the person didn't scope stops after the
   decision questions: the needs stay listed, and one is put to the person
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
@@ -221,8 +221,9 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   decided: the step a need names has landed, the condition it describes
   already holds, or the owner settled the question in another session. When
   it is, don't present it: withdraw it as moot (step 2) when this session
-  raised it or sits on its raiser's dispatcher chain, and otherwise tell its
-  raiser it is met. Either way it leaves the pass.
+  raised it or sits on its raiser's dispatcher chain, and otherwise send its
+  raiser (`raised_by`) a message saying it is met, so the raiser withdraws
+  it. Either way it leaves the pass.
 - **Stop.** The pass ends when the person dismisses a prompt, says they're
   done or stops answering; when the items they came for are answered; or
   when nothing is left. Don't render again to carry the pass past that. Say
@@ -267,8 +268,9 @@ A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply typed in chat after the prompt was dismissed is not: tell
 the person it can only be noted beside a session's settle
 (`settle --owner-note`), never recorded as their answer. Offer the prompt again only when they ask
-for it; otherwise the dismissal ends the pass, as above. Exit 4 means koto refused the answer: report koto's `error.code` and
-message as printed and go on to the next. When the refusal carries `kept`,
+for it; otherwise the dismissal ends the pass, as above. Exit 4 means koto
+refused the answer: report koto's `error.code` and message as printed and go
+on to the next. When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
@@ -282,8 +284,9 @@ again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
 same way and is retried with its `retry_command`. While the pass goes on,
 run `render --person owner` again before the next prompt, since an answer can
 free a question `held` behind it and another session may have closed one.
-Move on to the needs when it prints no prompt, and end the pass sooner when
-the stop above says so.
+When it prints no prompt, move on to the needs, unless the Order rule above
+ends an unscoped pass in a looping session here; end the pass sooner when the
+stop above says so.
 
 `answer` refuses (exit 1, field `key`) a pick for a question raised on
 another machine when this machine has no enrolled owner key, since nothing
