@@ -521,34 +521,32 @@ fn check_prompt_limits(c: &Content) -> Result<(), Refusal> {
         Body::Options(o) => o.as_slice(),
         Body::Need { options, .. } => options.as_slice(),
     };
-    {
-        for (i, o) in opts.iter().enumerate() {
-            if o.label.len() > MAX_OPTION_LABEL {
+    for (i, o) in opts.iter().enumerate() {
+        if o.label.len() > MAX_OPTION_LABEL {
+            return Err(refuse(
+                &format!("options[{i}].label"),
+                format!(
+                    "`options[{i}].label` is {} bytes; the prompt's label bound is {MAX_OPTION_LABEL} bytes",
+                    o.label.len()
+                ),
+            ));
+        }
+        let marked = c.standing || o.standing;
+        if marked {
+            let full = full_description(o, i == 0, marked, c.ruled());
+            if full.len() > MAX_DESCRIPTION {
+                let mark = if c.standing {
+                    "standing".to_string()
+                } else {
+                    format!("options[{i}].standing")
+                };
                 return Err(refuse(
-                    &format!("options[{i}].label"),
+                    &mark,
                     format!(
-                        "`options[{i}].label` is {} bytes; the prompt's label bound is {MAX_OPTION_LABEL} bytes",
-                        o.label.len()
+                        "the standing mark (`{mark}`) needs `options[{i}].reason` shown unshortened, and its description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
+                        full.len()
                     ),
                 ));
-            }
-            let marked = c.standing || o.standing;
-            if marked {
-                let full = full_description(o, i == 0, marked, c.ruled());
-                if full.len() > MAX_DESCRIPTION {
-                    let mark = if c.standing {
-                        "standing".to_string()
-                    } else {
-                        format!("options[{i}].standing")
-                    };
-                    return Err(refuse(
-                        &mark,
-                        format!(
-                            "the standing mark (`{mark}`) needs `options[{i}].reason` shown unshortened, and its description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
-                            full.len()
-                        ),
-                    ));
-                }
             }
         }
     }

@@ -93,6 +93,10 @@ case "$NK" in
                 O2="Leave it|The worker's instance is kept, and the coordinator reports it as not torn down." ;;
         esac ;;
 esac
+# The stored need kinds are credential and reserved-step only (NEED_KINDS in
+# the question content), so an access need, which a person grants the way
+# they supply a credential, is stored as credential; its label keeps the
+# words `access <owner/repo>`.
 NEED_KIND=credential
 [ "$NK" = reserved-step ] && NEED_KIND=reserved-step
 

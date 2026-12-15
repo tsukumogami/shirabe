@@ -97,6 +97,8 @@ if [ "$KIND" = reserved-step ] && ! need_person_step "$NSTEP"; then
         else
             CELL="$2 $3, for the dispatcher"
         fi
+        # A step routed to the dispatcher is the dispatcher's to take, so no
+        # person is asked and nothing is raised; routed_by stays empty for it.
         ADDRESSEE=dispatcher
     elif [ "$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')" != answered ]; then
         RT=$(reports_to_name) || RT=""

@@ -9,9 +9,9 @@
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
-#   - a row with no need behind it, and a queue read that fails, comes back
-#     partial or runs past its deadline, each print the table with the row marked not yet
-#     backed, never a refused table.
+#   - the table always prints: a row with no need behind it is marked not
+#     yet backed, and so is every row a failed, partial or slow queue read
+#     can't confirm.
 #
 # Usage: bash skills/coordinate/scripts/need-raise_test.sh
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
