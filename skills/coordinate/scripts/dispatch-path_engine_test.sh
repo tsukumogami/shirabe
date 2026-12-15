@@ -24,7 +24,9 @@
 # dispatch-worker.sh --rebrief onto a new leg, the shipped fix-round.sh binds
 # a round of its finished run to that leg, the round's result arrives through
 # wait_leg, and the land step reads the round's review round from it
-# (shirabe#2675); a message
+# (shirabe#2675); a re-brief's new leg names the worker's run as owner_run, so
+# another worker's fix round is refused it before any bind, and the owner's
+# round, from the shipped work-on.md, is bound to it (shirabe#2731); a message
 # report for a message-path worker reaches report_facts, one for a leg-bound
 # worker goes back to wait, and one with no text holds until withdrawn; a
 # leg-bound worker's progress message passes take_report as progress and
@@ -803,6 +805,53 @@ rm -f "$LANDLIB/state-holding.sh"; cp "$S/state-holding.sh" "$LANDLIB/state-hold
 EV=$(cd "$W" && HERE=$LANDLIB PROG=land-round KOTO_BIN=koto bash -c '. "$HERE/board-lib.sh"; bl_review_evidence "$1" acme/widgets 40' _ "$SESS" 2>"$T/land.err")
 eq  "fix round: the land step reads the round from the fix round's session" "session issue_40-fix-1 ok" \
     "$(jq -r '"\(.source) \(.session) \(.status)"' <<<"$EV" 2>/dev/null)"
+fi
+
+if section "work-on" "the re-brief's leg names its worker, and the shipped work-on template's round binds it"; then
+# The re-brief writes the session bound to the spent leg into the new request
+# as owner_run (shirabe#2731). Another worker's run is refused the leg before
+# any bind, and the owner's round, started from the shipped work-on.md rather
+# than a stand-in, is the session koto binds to it.
+REQ41=$(koto request create --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \
+    --requested-by coord --coordinator-of-record coordinate-w41 | jq -r .request_id)
+rows "[{\"worker\":\"w41\",\"unit\":\"Feature 41\",\"entry_point\":\"work-on\",\"mode\":\"--auto\",\"phase\":\"executing\",
+       \"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ41:work-on\",\"repo\":\"acme/widgets\",\"branch\":\"\",
+       \"verified_head\":\"\",\"dispatched\":\"2026-09-26\",\"pull_request\":\"[#41](https://github.com/acme/widgets/pull/41)\"}]"
+printf '[{"name":"x","path":"/p","session_name":"w41-0123abcd"}]\n' >"$ST/sessions.json"
+: >"$ST/niwa.log"
+WR41="$T/w41-repo"
+git init -q "$WR41" && git -C "$WR41" commit -q --allow-empty -m base
+(cd "$WR41" && koto init issue_41 --template "$T/tpl-wo/work-on.md" --var ISSUE_NUMBER=41 --var ARTIFACT_PREFIX=issue_41 \
+    --var PLUGIN_ROOT=/nowhere --koto-leg "$REQ41:work-on" >/dev/null 2>"$T/child.err") ||
+    fail "owned leg: the worker's run binds its leg" "$(cat "$T/child.err")"
+(cd "$WR41" && koto next issue_41 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+# Another worker's run, finished in the same checkout.
+(cd "$WR41" && koto init issue_42 --template "$T/tpl-wo/work-on.md" --var ISSUE_NUMBER=42 --var ARTIFACT_PREFIX=issue_42 \
+    --var PLUGIN_ROOT=/nowhere >/dev/null 2>&1 && koto next issue_42 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "owned leg: the worker's report reaches report_facts through its leg" report_facts "$(at)"
+jq '.topic = "w41" | .unit = "Feature 41" | .entry_args = ["#41"]' "$T/brief-w40.json" >"$T/brief-w41.json"
+koto context add "$SESS" brief_input.json --from-file "$T/brief-w41.json" >/dev/null
+( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --rebrief >"$T/rebrief41.out" 2>"$T/rebrief41.err" )
+eq  "owned leg: dispatch-worker.sh --rebrief re-legs the worker (exit 0)" 0 "$?"
+NEW41=$(sed -n 's/^leg=//p' "$T/rebrief41.out"); NEW41=${NEW41%%:*}
+eq  "owned leg: the new request names the worker's run as its owner" issue_41 \
+    "$( (cd "$W" && koto request get "$NEW41") | jq -r '(.request // .) | .inputs.owner_run // ""')"
+OUT=$(cd "$WR41" && bash "$HERE/../../work-on/scripts/fix-round.sh" start --from issue_42 --koto-leg "$NEW41:work-on" 2>"$T/fr42.err")
+eq  "owned leg: another worker's round is refused the leg" refused=wrong-owner "$OUT"
+eq  "owned leg: and the leg stays unbound" "" \
+    "$( (cd "$W" && koto request get "$NEW41") | jq -r '(.request // .) | .legs["work-on"].bound_child // ""')"
+OUT=$(cd "$WR41" && bash "$HERE/../../work-on/scripts/fix-round.sh" start --from issue_41 --koto-leg "$NEW41:work-on" \
+    --fix-report "review asked for a missing test" 2>"$T/fr41.err")
+eq  "owned leg: the owner's round starts from the shipped work-on template" \
+    "$(printf 'session=issue_41-fix-1\nround=1\ninherited=none')" "$OUT"
+eq  "owned leg: koto binds the leg to that round" issue_41-fix-1 \
+    "$( (cd "$W" && koto request get "$NEW41") | jq -r '(.request // .) | .legs["work-on"].bound_child // ""')"
+# The stand-in's first state is `work`; only the shipped template starts at entry.
+eq  "owned leg: the round is a shipped work-on session at its entry" entry \
+    "$(cd "$WR41" && koto status issue_41-fix-1 | jq -r '.current_state')"
 fi
 
 if section "deliver execute scope work-on" "leg_spent: surface"; then

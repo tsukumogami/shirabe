@@ -103,10 +103,21 @@ written; the unit waits on them. An input's own value is deleted.
 sets it to `true` when it re-legs a leg-bound /work-on worker for a fix, and
 the renderer refuses it on any other entry point. On a leg it adds one Goal
 line after the invocation: a worker whose run of the unit already reached
-`done` can't take the new leg with that invocation, so it starts a fix round
-bound to the leg, `fix-round.sh start --from <its run> --koto-leg <the leg>
---fix-report <the finding>`, which keeps the verdicts its run was given. An
-input's own value is deleted.
+`done` or `done_already_complete` can't take the new leg with that
+invocation, so it starts a fix round bound to the leg, `fix-round.sh start
+--from <its run> --koto-leg <the leg> --fix-report <the finding>`, which keeps
+the verdicts its run was given. The new leg's request names the worker's run
+as `owner_run`, and `fix-round.sh` refuses a round of any other run onto it.
+An input's own value is deleted.
+
+`report_only` is the coordinator's, on a re-brief only: `true` when the
+re-brief asks the worker for a report and no change, such as naming its pull
+request or sending its ready report again after a pause. `dispatch-worker.sh
+--rebrief` then moves a leg-bound /work-on worker to the message path, as it
+does every other entry point's worker, rather than re-legging it, so the
+worker sends a message instead of running a fix round. Anything but `true` or
+absent is refused. The script deletes it before rendering, so no brief shows
+it.
 
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as

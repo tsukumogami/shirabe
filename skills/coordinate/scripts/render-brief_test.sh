@@ -1025,7 +1025,7 @@ FR=$(bash "$S" --input "$(variant fixround "$WO"' | .fix_round = true')" --retur
 # shellcheck disable=SC2016 # the worker's ${CLAUDE_PLUGIN_ROOT}, matched literally
 has "fix round: the Goal names the fix round on the new leg" "$FR" \
     '`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg req_2:work-on --fix-report <the finding>`'
-has "fix round: and why the invocation alone won't do" "$FR" "If your run of this unit already reached \`done\`, that invocation is refused"
+has "fix round: and why the invocation alone won't do" "$FR" "If your run of this unit already reached \`done\` or \`done_already_complete\`, that invocation is refused"
 eq  "fix round: the line follows the invocation" 'If your run of this unit already reached' \
     "$(printf '%s\n' "$FR" | awk '/^Run `\/shirabe:work-on/ { getline; getline; print substr($0, 1, 40); exit }')"
 FM=$(bash "$S" --input "$(variant fixround-msg "$WO"' | .fix_round = true')" --stdout)

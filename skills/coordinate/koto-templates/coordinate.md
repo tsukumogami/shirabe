@@ -4126,9 +4126,10 @@ with no pull request goes back to the hub, since there is nothing to verify:
 message the worker to name its pull request, and pass it as `pull_request`
 with the report that does. A leg-bound worker's leg is spent by now and a
 message from it is refused, so for one whose report names no pull request
-classify `needs_fix` instead: `rebrief` gives a /work-on worker a new leg and
-moves any other to the message path, and the brief asks it to name its pull
-request. On a milestone roadmap a milestone
+classify `needs_fix` instead: at `rebrief` put `report_only: true` in the brief
+input, so the script moves the worker to the message path whatever its entry
+point, and the brief asks it to name its pull request by message, with no fix
+round. On a milestone roadmap a milestone
 finished with nothing to merge (its Evidence is host state or a walkthrough)
 is classified `done` and goes to `roadmap_status`, its landed handling, with
 no request for a pull request; there, a milestone whose work should have
@@ -4188,11 +4189,12 @@ next step records what the outcome means.
 Arriving here from `land` or `land_merge` on `paused`, there is nothing to fix:
 the brief input's what-was-learned says so, names the pause from
 `coord/land.json` (or the merge's refusal), and asks the worker to send its
-ready report again when the resume line arrives and not before. The script
-gives a leg-bound /work-on worker a new leg and moves any other leg-bound
-worker to the message path, so its report can come back. A
-re-brief for a fix while its unit is paused is sent the same way,
-with its message saying the fix starts at the resume.
+ready report again when the resume line arrives and not before. Put
+`report_only: true` in that brief input: the script moves a leg-bound worker
+of any entry point to the message path, so its report comes back by message
+with no fix round. A re-brief for a fix while its unit is paused leaves
+`report_only` out and is sent as any fix is, with its message saying the fix
+starts at the resume.
 
 Arriving from `director_hold` on a hold, the brief input's what-was-learned
 names the hold, its Reason as the director wrote it, and that a new head the
@@ -4220,7 +4222,11 @@ the spent request, opens a new one for /work-on, as `--releg` does, renders
 the brief with the new `--koto-leg` and a line telling a run already at
 `done` to start that fix round on the leg, points the holding's return path
 at it, and prints `brief=`, `leg=` and, when it finds the worker, `session=`;
-message the worker that brief. The fixed result comes back on the new leg, so
+message the worker that brief. The new request names the session bound to the
+spent leg as its owner, and `fix-round.sh` refuses a round of any other worker's
+run onto it. A brief input with `report_only: true` asks for a report and no
+change, so the script moves even a /work-on worker to the message path, as
+below, rather than re-legging it. The fixed result comes back on the new leg, so
 `wait` passes on it through `wait_leg` and the land step reads the round from
 the session bound to it. Any other leg-bound worker has no way to bind a new
 leg once its run ended, so the script moves its holding to the message path,

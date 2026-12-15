@@ -1607,6 +1607,72 @@ lacks "rebrief, /work-on on the message path: no request opened" "$(calls)" "kot
 lacks "rebrief, /work-on on the message path: the brief names no fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
 fi
 
+if section "work-on" "--rebrief of a leg-bound /work-on worker: the new leg names its owner"; then
+# The new request names the session koto bound to the spent leg as owner_run
+# in its own inputs, which fix-round.sh checks (shirabe#2731). A spent leg
+# with no bound session opens an unowned request, as before.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+for bound in issue_12 issue_12-fix-1 "" "bad name"; do
+    reset "$INPUT_WORKON"
+    run >/dev/null 2>&1
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -nc --arg c "$bound" '{request_id: "req_1", request_state: "open",
+        legs: {"work-on": {name: "work-on", disposition: "resolved", result_source: "promoted",
+                           bound_child: (if $c == "" then null else $c end)}}}' >"$ST/request_get.json"
+    : >"$ST/calls.log"
+    run --rebrief >/dev/null 2>&1; RC=$?
+    CREATE=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//')
+    eq  "rebrief, owner [$bound]: exit 0" 0 "$RC"
+    case "$bound" in
+        issue_12*) want="$bound" ;;
+        *) want="" ;;
+    esac
+    eq  "rebrief, owner [$bound]: the new request's owner_run" "$want" "$(jq -r '.inputs.owner_run // ""' <<<"$CREATE" 2>/dev/null)"
+    eq  "rebrief, owner [$bound]: the leg's own inputs stay empty" "{}" "$(jq -c '.legs[0].inputs' <<<"$CREATE" 2>/dev/null)"
+done
+rm -f "$ST/request_get.json"
+fi
+
+if section "work-on" "--rebrief of a leg-bound /work-on worker for a report only"; then
+# A re-brief that asks for a report and no change (name the pull request,
+# send the ready report again after a pause) takes no fix round: the
+# coordinator sets report_only, and the worker moves to the message path as
+# any other entry point's does, its spent leg's key stamped so the land step
+# still reads the round from the session bound to it (shirabe#2731).
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.child = "issue_12"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+jq -c '.report_only = true' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+eq  "rebrief, report only: exit 0" 0 "$RC"
+lacks "rebrief, report only: prints no leg" "$OUT" "leg="
+eq  "rebrief, report only: the holding moves to the message path" message "$(row return_path)"
+lacks "rebrief, report only: no request opened" "$(calls)" "koto request create"
+has "rebrief, report only: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
+lacks "rebrief, report only: the brief names no fix round" "$B" "fix-round.sh"
+lacks "rebrief, report only: and no leg" "$B" "--koto-leg"
+lacks "rebrief, report only: the field itself is not rendered" "$B" "report_only"
+has "rebrief, report only: the worker gets the report step" "$B" 'render-result.sh" --session <your session> --dispatcher coord`'
+eq  "rebrief, report only: the spent key keeps the bound session, stamped" "issue_12 yes" \
+    "$(jq -r '"\(.child) \(if (.rebriefed // "") != "" then "yes" else "no" end)"' "$ST/ctx/legs/req_1/work-on")"
+for bad in false '"true"' 1 null; do
+    reset "$INPUT_WORKON"
+    run >/dev/null 2>&1
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c --argjson v "$bad" '.report_only = $v' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    : >"$ST/calls.log"
+    run --rebrief >/dev/null 2>"$T/ro.err"; RC=$?
+    eq  "rebrief, report_only $bad: refused (exit 1)" 1 "$RC"
+    has "rebrief, report_only $bad: names the field" "$(cat "$T/ro.err")" "report_only: true or absent"
+    lacks "rebrief, report_only $bad: nothing abandoned or opened" "$(calls)" "koto request"
+    eq  "rebrief, report_only $bad: the holding keeps its leg" "leg req_1:work-on" "$(row return_path)"
+done
+fi
+
 if section "work-on" "a leg-bound /work-on worker re-dispatched on a PLAN: the spent request is abandoned"; then
 # open_leg gives a /work-on worker on a PLAN path no leg. A request still open
 # under the topic is abandoned all the same, so a re-leg that lands on the

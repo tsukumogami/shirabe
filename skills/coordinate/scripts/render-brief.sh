@@ -198,10 +198,11 @@
 #                                 which re-legs it (shirabe#2675). On a leg
 #                                 return path it renders one Goal line, after
 #                                 the invocation: a worker whose run already
-#                                 reached done can't take the new leg with
-#                                 that invocation, so it starts a fix round
-#                                 bound to it (work-on's fix-round.sh
-#                                 --koto-leg), naming the leg. On the message
+#                                 reached done or done_already_complete
+#                                 can't take the new leg with that
+#                                 invocation, so it starts a fix round bound
+#                                 to it (work-on's fix-round.sh --koto-leg),
+#                                 naming the leg. On the message
 #                                 path it renders nothing. Refused unless
 #                                 true, and on any other entry point.
 #   unseen_answers      coordinate only, optional: the owner answers in
@@ -772,7 +773,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
       ""
     else empty end ),
   ( if .fix_round == true and ($message | not) then
-      "If your run of this unit already reached `done`, that invocation is refused, since a finished run binds no new leg. Start a fix round bound to this leg instead, from your run'"'"'s branch, naming your run and the finding this brief asks you to fix (in koto'"'"'s variable characters): `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg \($return_path) --fix-report <the finding>`. The round keeps the verdicts your run was given; drive it as `/shirabe:work-on`'"'"'s A Fix Round After Done says, and record your review round in it, since it is the session this leg reads.",
+      "If your run of this unit already reached `done` or `done_already_complete`, that invocation is refused, since a finished run binds no new leg. Start a fix round bound to this leg instead, from your run'"'"'s branch, naming your run and the finding this brief asks you to fix (in koto'"'"'s variable characters): `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg \($return_path) --fix-report <the finding>`. The round keeps the verdicts your run was given; drive it as `/shirabe:work-on`'"'"'s A Fix Round After Done says, and record your review round in it, since it is the session this leg reads.",
       ""
     else empty end ),
   ( if $opener_kind == "" then empty else
