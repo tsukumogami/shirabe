@@ -14,7 +14,8 @@ goals: |
   stops counting descriptions as coverage; and a disabled case is counted in
   the summary with the issue it waits on, failing the run once that issue
   closes.
-upstream: docs/briefs/BRIEF-shirabe-no-silent-skip.md
+absorbed:
+  - docs/briefs/BRIEF-shirabe-no-silent-skip.md
 ---
 
 # PRD: shirabe-no-silent-skip
@@ -22,6 +23,43 @@ upstream: docs/briefs/BRIEF-shirabe-no-silent-skip.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-shirabe-no-silent-skip](docs/briefs/BRIEF-shirabe-no-silent-skip.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a green run of shirabe's tests can mean "checked
+and fine" or "checked nothing", and a reader can't tell which. The brief named
+the four ways that happens: a suite that skipped itself, an eval run that
+executed no case, a skill whose every eval case is refused, and a case
+disabled inside a suite that nothing counts. This document's Problem
+Statement states each in full, with the launchers, counts and issues behind
+it.
+
+The outcome it asked for is that whoever reads a green run can trust that
+something ran: a skipped suite, an empty eval run and a skill with no runnable
+case never read as a pass, the model-graded cases stop posing as tests without
+the behaviour they describe being lost, and a disabled case shows in the
+summary with the issue it waits on and turns the run red once that issue
+closes. That is this document's Goals. Its four journeys (a contributor's pull
+request on a runner missing a tool, a maintainer checking a skill's evals
+before a release, a coordinate maintainer reading the coordinate suites'
+summary, and the contributor who closes the issue a disabled case waits on)
+are among the User Stories, which add the developer on their own host, the CI
+maintainer declaring a deliberate skip, and the contributor adding a skill.
+
+Its boundary kept the feature to test runners, eval tooling, tests and CI:
+how launchers report a self-skipped suite in CI and on a developer's host,
+how the eval runner and the evals-exist check treat a run or a skill with no
+runnable case, what becomes of the refused model-graded cases, a sanctioned
+marker for a disabled case with its count and closed-issue failure, the
+hand-off check's unpinned skip branch (shirabe#1822), the teardown suite's
+weak assertion (the third item of shirabe#1626), and the eval-harness issues
+shirabe#214, #202, #258, #327 and #2561 as far as each still applies. It left
+out fixing shirabe#2546, any change to what a skill does, the validator's
+reporting, suite time bounds and environment leaks, shirabe#1242 and the
+first two items of shirabe#1626, and running model-graded evals again.
+Requirements and Out of Scope carry that boundary.
 
 ## Problem Statement
 
