@@ -650,8 +650,8 @@ request and submits `promoted`, which re-enters `teardown_inventory` and runs
 the inventory again, or `escalate` when something can't be moved. When it's
 durable the workflow moves to `destroy`, whose directive reads the verdict
 through `teardown-verdict.sh read` and names `niwa destroy <instance>` for
-the one instance the sealed verdict's `instance` line names, with `--force`
-only because of niwa#322 and only because the gate just passed, never `niwa
+the one instance the sealed verdict's `instance` line names, never forced
+(shirabe#2451), so niwa's own loss scan still runs, and never `niwa
 reap` or any form that takes no target. The coordinator submits `destroyed`,
 or `handed_over` when the workspace's declared permissions reserve the
 destroy for a person; both go to `record`. On `handed_over` the record also
@@ -787,9 +787,9 @@ coordinator's evidence, not a fact the gate reads; the ordering is what the
 state split guarantees. The inventory writes nothing in the
 instance, treats anything it can't classify as an error, and
 never reports it durable. The destroy names one instance found by the topic's
-whole session name, never a sweep, and `--force` is tied to a passing
-inventory. Stopping a session uses the harness's stop form by id, never a form
-that deletes its job directory.
+whole session name, never a sweep, and is never forced, so niwa's loss
+scan runs after the inventory passed. Stopping a session uses the harness's
+stop form by id, never a form that deletes its job directory.
 
 **Public record.** The holding carries a topic, repository, entry point,
 flags, phase, date and a koto request id, and never a session id, instance
