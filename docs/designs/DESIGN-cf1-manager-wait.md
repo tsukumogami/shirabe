@@ -1,0 +1,564 @@
+---
+schema: design/v1
+status: Accepted
+problem: |
+  A coordinate manager with workers in flight sits idle until something
+  starts its next turn, and only one of the three events that should start
+  one does. A leg-bound worker's result rings koto's wake file and a watch
+  hears it, but nothing rings when a pull request's checks finish, nothing
+  rings when a worker raises a question to the manager, and the watch itself
+  is a directive paragraph a manager can drop without noticing. Measured
+  managers idled for more than a day until their owner typed, and one that
+  armed its own 30-minute poll woke for nothing on most of its wakes.
+decision: |
+  The wait lives in the manager's own session as one background script,
+  wait-watch.sh, which the waiting step tells the manager to keep armed while
+  any holding is in flight. The script returns on the first of three
+  things: a ring of the run's koto wake file (a leg result, or a question
+  once koto rings a raised question's addressee), checks reaching a final
+  result on a tracked pull request's head that the run hasn't taken in, or a
+  two-hour bound. It reads koto through short `koto request watch` slices
+  and GitHub through one batched query a minute, and starts no turn until it
+  exits. Its exit is the turn: the manager ticks `leg`, the new `checks`
+  event or `quiet`, and each tick carries the wake cause so a new
+  `coord-log.sh wake-record` can print every wake and whether it acted.
+  koto gains one change of its own: recording an escalation to a session
+  rings that session's wake file. Nothing changes in niwa.
+rationale: |
+  The manager's session is the only place a wake can become a turn without
+  a typed message or a second wake path in niwa, and the harness already
+  turns a background command's exit into one. Reading GitHub inside the
+  watcher keeps a checks finish from costing a turn until it is real,
+  which is what the measured 30-minute poll got wrong: its reads were
+  turns. Routing each cause into existing states (leg_pick, quiet_check,
+  verify) keeps the new surface to one event, two states and two scripts,
+  and the koto ring for questions is the smallest change that gives a raised
+  question the signal a leg result already has.
+upstream: docs/prds/PRD-cf1-manager-wait.md
+---
+
+# DESIGN: Coordinate Manager Wait
+
+## Status
+
+Accepted
+
+## Context and Problem Statement
+
+The coordinate skill runs a manager that dispatches workers and acts on what
+they send back. Between events it sits at the `wait` state of
+`skills/coordinate/koto-templates/coordinate.md`, and its directive's
+Waking paragraph tells it to keep one background `koto request watch
+--session <run> --timeout-secs 7200` armed while a leg-bound worker's leg is
+open. That watch returns when koto rings the run's wake file
+(`~/.koto/wakes/<session>`), which koto does when a leg is resolved,
+abandoned or closed, when a question the run raised is answered, and on a
+takeover.
+
+Three gaps follow from what rings and what doesn't, and the PRD states them
+as requirements:
+
+- **Checks finishing ring nothing.** When a worker's ready report arrives
+  before its pull request's checks finish, `verify_board` reads the board as
+  `pending` (exit 72) and goes back to `wait`. Its directive says "the
+  worker's next message brings you here again", but a worker that already
+  reported sends no next message. The manager's median merge is two minutes
+  after green when it is awake; asleep, it doesn't merge at all.
+- **A question raised to the manager rings nothing.** koto's `ring_asker`
+  in `src/cli/decisions.rs` rings only the raiser, on an answer. A question
+  addressed to the manager reaches `wait_target.sh select` as `unentered`
+  only when something else gives the manager a turn.
+- **The watch is easy to lose.** It is one sentence in a long directive,
+  armed only for leg-bound workers, and nothing shows the manager on the
+  next visit whether a watch is still running. A manager whose watch died
+  or was never armed idles until a person types.
+
+The PRD's requirements this design answers: one wait while work is in
+flight; a report, a checks finish and a question each end it within ten
+minutes; no fixed-interval poll that costs a turn; a two-hour bound followed
+by the existing silence check; each visit shows whether the wait is live;
+each wake records its cause; the wait stays in the manager's session with
+nothing added to niwa; the koto change names neither shirabe nor niwa; at
+most 360 GitHub requests an hour at ten pull requests; and arming is one
+script invocation with no pipe, loop or heredoc.
+
+## Decision Drivers
+
+- **A wake must become a turn with nobody typing.** In Claude Code a
+  background command's exit is delivered to the session as a notification
+  that starts a turn. That is the one mechanism available inside the
+  manager's session; anything else needs a typed message, a scheduled
+  prompt or another process with the power to start a turn.
+- **No second wake path in niwa.** niwa's observer is meant to be the single
+  pass that decides whether a dispatched session needs waking, and it acts on
+  nothing today. A design that routes a coordinate-specific event through
+  niwa adds a second path before the first one exists.
+- **A read that finds nothing must not cost a turn.** The measured 30-minute
+  poll woke the manager 72 times and 53 found nothing; every one of those
+  was a full turn. Reads are cheap, turns are not.
+- **Reuse the routes the template already has.** A leg result goes through
+  `leg_pick`, a silent worker through `quiet_check`, a green board through
+  `verify_board`, a question through `leg` and `wait_target`. New states
+  should exist only where no route exists today.
+- **The `wait` directive can't grow.** `skills/coordinate/scripts/directive-ceiling.tsv`
+  caps `wait` at 10802 rendered bytes, and the engine test fails a change
+  that raises its own ceiling. Whatever the Waking paragraph gains, it has
+  to lose elsewhere or move into `references/loop.md`.
+- **koto's 30-second action limit.** Any `default_action` the new states run
+  must finish well inside it, or be written as a background action the way
+  a parallel change is moving the slow coordinate states.
+- **macOS bash 3.2.** Coordinate scripts run on the host's own bash, so no
+  `wait -n`, no associative arrays, no `mapfile`.
+
+## Considered Options
+
+### Decision 1: Where the wait lives
+
+The wait has to turn three kinds of event into a manager turn. The question
+is which process holds the wait and what turns its result into a turn.
+
+#### Chosen: one background script in the manager's session
+
+The manager runs `wait-watch.sh --session <run>` as a background command.
+The script blocks, returns on the first event or the bound, prints one line
+naming the cause, and exits. The harness's exit notification starts the
+manager's turn, and the manager ticks the event the cause names. One
+script invocation, armed again after each tick it brought, while any
+holding is in flight. A crash is an exit too, so a dead watcher wakes the
+manager rather than leaving it idle.
+
+This fits every driver: the turn comes from a mechanism the session already
+has, niwa is untouched, the script reads as often as it needs without
+spending a turn, and the routes it feeds are the existing ones. It accepts
+that a session restarted from scratch loses its wait until its next visit
+to `wait`, which the PRD records as a known limitation.
+
+#### Alternatives Considered
+
+**Through niwa's observer**: the observer would notice an idle manager with
+an event pending and wake it with `niwa retask` or a message. Rejected
+because the observer acts on nothing yet, its idle-wake work is parked, and
+teaching it about coordinate's events (a leg ring, a checks finish on a
+coordinate holding) is exactly the second, coordinate-specific wake path the
+brief rules out. When the observer can act, it can wake a manager whose
+session died; it doesn't need to carry these events.
+
+**A scheduled check-in or keep-alive**: a cron-style prompt every N minutes
+tells the manager to look. Rejected because every check-in is a turn whether
+or not anything happened, which is the measured 53-of-72 waste, and the
+latency is the interval, not the event.
+
+**Keep `koto request watch` alone and have the worker report checks**: the
+worker waits for its own checks and messages again when they finish.
+Rejected because the worker's CI wait is out of scope, a worker that has
+reported may already be gone, and it still leaves questions without a
+signal.
+
+### Decision 2: How a checks finish reaches the wait
+
+koto knows nothing about GitHub, so something has to read the checks. The
+question is who reads them and how a finish becomes the watcher's exit.
+
+#### Chosen: the watcher reads GitHub itself, one batched query a minute
+
+Between koto slices, `wait-watch.sh` runs one GraphQL query that covers
+every in-flight holding's pull request: its state (open, merged, closed),
+its head commit and that head's check rollup (each check run's and status
+context's state and completion time). For each open pull request whose
+rollup has reached a final result (nothing queued or in progress), it forms
+a signature from the pull request, the head, the result and the latest
+completion time among the checks. A signature not in the run's
+`wait/checks_seen` context key is a new finish: the watcher prints
+`cause=checks unit=<topic> pr=<url> head=<sha> result=<passed|failed>
+cursor=<c>` and
+exits. A re-run on the same head completes later, so its signature differs
+and it wakes again; a new head is a new signature; a merged or closed pull
+request is skipped.
+
+The watcher only reads. The `checks_facts` state writes the signature to
+`wait/checks_seen` once the manager takes the finish in, so a watcher
+re-armed before the manager acts finds the same finish and exits again
+rather than losing it.
+
+One query a minute is 60 requests an hour whatever the number of pull
+requests, well under the PRD's ceiling of 360 at ten. A rate-limit response
+or a read failure doubles the read interval up to fifteen minutes and never
+ends the wait; a failure that lasts to the bound ends it with `bound`.
+
+#### Alternatives Considered
+
+**GitHub webhooks or a push channel**: GitHub calls an endpoint when a
+check suite completes. Rejected because the manager has no inbound endpoint,
+standing one up is infrastructure the plugin can't ship, and the event
+would still have to reach the session.
+
+**A `gh pr checks --watch` per pull request**: one background command per
+pull request that exits when its checks finish. Rejected because it is one
+process and one arming per pull request, its read rate scales with the
+number in flight (ten pull requests at its default interval passes the
+ceiling), and a manager has to keep several watches armed instead of one.
+
+**koto rings on a checks finish**: a GitHub reader outside the session rings
+the run's wake file. Rejected because the reader is a second long-lived
+process with nothing to start it, and it would have to live in niwa or a
+daemon the plugin doesn't have.
+
+### Decision 3: How a question raised to the manager rings
+
+#### Chosen: koto rings the addressee's wake file when an escalation is recorded to it
+
+When `koto decisions record --kind escalation` records a question whose
+typed recipient is a session or an anchor, koto rings that session's (or the
+anchor's live session's) wake file, best-effort, after the record is
+written, the same way `ring_asker` rings a raiser on an answer.
+`koto decisions readdress` and `koto decisions carry` ring the new
+addressee the same way, since the question now waits on it. A ring that
+fails is logged and never fails the record. The change names neither
+shirabe nor niwa; any koto session that waits on its wake file hears
+questions addressed to it.
+
+On the shirabe side nothing new is needed: a ring wakes the watcher with
+`cause=ring`, the manager ticks `leg`, and `wait_target`'s `unentered`
+already lists the question. Against a koto without the change, a question
+is found on the next wake for any other cause, which is what the PRD's tool
+independence requirement asks.
+
+#### Alternatives Considered
+
+**The watcher lists open questions each slice**: `koto decisions open --at
+<run>` once a minute and exit on a new one. Rejected as the main path
+because it reads every session in the local store each minute and only sees
+this host's store, while a ring is one append the raiser's koto already
+knows how to do. It stays possible as a fallback if the koto change slips,
+and the PLAN doesn't depend on it.
+
+**The raiser messages the manager as well**: the worker sends a message
+alongside the raise. Rejected because the message path is what a leg-bound
+worker doesn't have, and it makes every raiser responsible for a wake koto
+can give it for free.
+
+### Decision 4: How the wait shows it is armed
+
+#### Chosen: a read-only `--check` mode that lists the run's watcher processes
+
+`wait-watch.sh --check --session <run>` lists this host's processes for a
+`wait-watch.sh` on that run, the way `coordinate-open.sh`'s `watch_pids`
+finds a run's `koto request watch`. It prints `armed=yes pid=<pid>` or
+`armed=no` with the exact arming command, and with no holding in flight it
+prints `armed=not-needed`. The `wait` directive tells the manager to run it
+on every visit, next to the reconcile and owed-answer checks it already
+runs, and to arm on `armed=no`. More than one watcher prints
+`armed=extra` with their pids, and the manager stops all but the newest with `--stop-extra` (see Security Considerations).
+
+#### Alternatives Considered
+
+**A context key the watcher writes on start**: `wait/armed` with pid, host
+and start time. Rejected because a watcher killed without cleanup leaves a
+stale key that needs the process check anyway, and a background process
+writing to the run's record competes with the manager's own writes and with
+a takeover's fence.
+
+**A gate on `wait`**: the state checks the watcher itself. Rejected because
+`wait` deliberately has no gate or action, so that an idle tick appends
+nothing and a gate edge can't take the run away with an event unhandled.
+
+## Decision Outcome
+
+**Chosen: 1 in-session watcher + 2 the watcher reads GitHub + 3 koto rings
+the addressee + 4 a process check**
+
+### Summary
+
+The manager keeps one background `wait-watch.sh --session <run>` running
+whenever any holding is in flight, leg-bound or message-path. The script
+runs `koto request watch --session <run> --timeout-secs 60 --since <cursor>`
+in a loop, and after each slice reads GitHub once for every tracked pull
+request. It exits on the first of: a ring (`cause=ring`), a new checks
+finish (`cause=checks unit=<topic> pr=<url> head=<sha>
+result=<passed|failed>`), the two-hour deadline (`cause=bound`), or a
+superseded run (`cause=superseded`). Every line ends with `cursor=<c>`, the
+koto wake cursor as of the watcher's last slice, and the manager passes it
+as `--since` to the next arming, so a ring that arrives while the manager is
+mid-turn wakes the next watcher at once instead of waiting for the bound. A
+message from a
+message-path worker still arrives as its own turn; the watcher is for
+everything that doesn't.
+
+Each cause maps to a tick the template already understands, plus one new
+one. A ring ticks `leg`, and the manager ticks `leg` again until `leg_pick`
+offers none, which picks up leg results and unentered questions together.
+A bound ticks `quiet`, so the existing 30-minute silence check runs and
+flags any worker that has gone quiet. A checks finish ticks the new
+`checks` event with its unit, which goes to a new `checks_facts` state.
+`checks_facts` re-reads that pull request's head and rollup (the watcher's
+line may already be stale), reads whether the holding's ready report is on
+record, writes `coord/checks.json`, records the finish in
+`wait/checks_seen`, and routes: a failed result goes to `checks_notify`,
+which tells the worker which checks failed; a pass after the ready report
+goes to `verify`, and from there through `verify_board` to the land step as
+a ready report always does; a pass before the ready report goes to
+`checks_notify`, which tells the worker its checks passed and its report is
+owed; a finish that is no longer current (a newer head, a merged or closed
+pull request) goes back to `wait`. A superseded run stops as the Taken over
+paragraph already says.
+
+Every tick the watcher brought carries a new optional `wake` field on the
+`wait` evidence (`ring`, `checks`, `bound`), and a worker's message ticks
+carry `message`. koto logs evidence, so the run's log becomes the wake
+record, and `coord-log.sh wake-record --session <run>` prints one line per
+wake with its time, cause, unit and whether the tick acted. A tick acted on
+nothing when its path from `wait` back to `wait` passed only through a read
+state's no-op verdict: `leg_pick` offering none, `checks_facts` finding the
+finish `stale`, `closed` or `unreadable`, `quiet_check` reading
+`quiet-none`. `coord-log.sh wakes`
+counts `checks` as a wake for its unit, so a holding's Wakes column stays
+right.
+
+The waiting step's Waking paragraph is rewritten in fewer bytes: run
+`wait-watch.sh --check` on every visit and arm on `armed=no`; map each cause
+to its tick; arm after a takeover on the `session=` the opener printed. The
+detail it drops (the cursor handling, why a bound ticks `quiet`, the crash
+rule) moves to a new "The Wait" section of `references/loop.md`.
+
+koto's change is separate and independent: an escalation recorded,
+readdressed or carried to a session rings that session's wake file.
+shirabe's watcher works without it, and questions start ringing the day a
+koto release carries it.
+
+### Rationale
+
+The four choices share one idea: the session that has to act is the one
+that waits, and everything that can be read without a turn is read by the
+waiting process instead. That gives the PRD's no-turn-while-idle rule
+without giving up the ten-minute bound, keeps niwa out, and leaves only one
+thing a manager has to remember (keep the watcher armed) with a check on
+every visit that tells it when it forgot.
+
+## Solution Architecture
+
+### Components
+
+**`skills/coordinate/scripts/wait-watch.sh`** (new). Three modes.
+
+- `wait-watch.sh --session S [--since CURSOR] [--bound-secs N]` blocks. It
+  reads the run's in-flight holdings and their pull requests once at start
+  and again every ten minutes (a holding added mid-wait is picked up
+  within that), then loops: one `koto request watch --session S
+  --timeout-secs 60 --since <cursor>`; on `woke: true`, print the ring line
+  and exit 0; on a `session_superseded` refusal, print `cause=superseded`
+  and exit 0; else, if the read interval has passed, one `gh api graphql`
+  query over the tracked pull requests and a compare against
+  `wait/checks_seen`; on a new finish, print the checks line and exit 0;
+  on the deadline, print the bound line and exit 0. A GitHub read failure
+  or rate limit never exits: it doubles the read interval, up to fifteen
+  minutes, as Decision 2 says. Only a koto failure other than the
+  superseded refusal, or an output line that fails its pattern, exits
+  non-zero with the reason on stderr, which wakes the manager.
+  `--bound-secs` exists for tests and defaults to 7200.
+- `wait-watch.sh --stop-extra --session S` stops every watcher on the run
+  but the newest, as Security Considerations describes.
+- `wait-watch.sh --check --session S` prints the armed status described in
+  Decision 4, reads nothing on GitHub and writes nothing.
+
+**`wait` state** (changed). Gains the `checks` event value and the optional
+`wake` field in `accepts`, and one transition: `event: checks` to
+`checks_facts`, with `report_topic: "${evidence.unit}"`. Its directive's
+Waking paragraph is rewritten as above, inside the current ceiling. The
+ceiling measures the rendered directive and details only, not `accepts`,
+so the new event value and field don't count against it; only the
+paragraph rewrite does.
+
+Exactly these parts of `wait` change, and nothing else in it: the
+`event` enum in `accepts.event.values` gains one value, `checks`; `accepts`
+gains one optional field, `wake` (enum `ring`, `checks`, `bound`,
+`message`); `transitions` gains one edge, `event: checks` to `checks_facts`;
+and the directive's Waking paragraph is replaced, plus one line added to the
+checks it runs first on every visit (`wait-watch.sh --check`). No existing
+event value, field, edge or other directive paragraph is changed or
+reordered, so another change adding its own event value and edge to `wait`
+merges beside this one with a conflict only on the enum line.
+
+**`checks_facts` state** (new). `default_action` runs
+`checks-facts.sh --session S --unit U`, captured, with a
+`coord-verdict.sh --state checks_facts` gate as the other read states have.
+Verdicts: `failed` and `passed-early` to `checks_notify`; `passed-ready` to
+`verify`; `stale` and `closed` to `wait`; `unreadable` back to `wait` with
+the reason in `coord/checks.json`, since the next watcher read will find the
+finish again. To keep a GitHub read that fails only here from turning every
+re-arm into an empty turn, `checks-facts.sh` counts `unreadable` verdicts
+per signature in `coord/checks.json`, carried across every later write of
+that file; the third records the signature in
+`wait/checks_seen` as given up, so the watcher stops exiting on it, and the
+silence check or the worker's next report brings the holding back. Exit codes take a free range in `coord-verdict.sh`'s table.
+
+**`checks_notify` state** (new). Directive: send the worker the message
+`coord/checks.json` holds (which checks failed with their links, or "your
+checks passed; your report is owed"), by the path the holding records
+(leg-bound or message), then submit `told: sent` or `told: unreachable`.
+Both go to `wait`; `unreachable` writes one entry with `state-entry.sh`, and
+the silence check takes the worker from there.
+
+**`skills/coordinate/scripts/checks-facts.sh`** (new). One `gh` read of the
+pull request's state, head and rollup; one record read for the holding's
+ready report (the same read `land-check.sh` makes); writes
+`coord/checks.json` and the signature into `wait/checks_seen`. Two `gh`
+calls at most, so it finishes inside koto's 30-second limit.
+
+**`skills/coordinate/scripts/coord-log.sh`** (changed). `wakes` counts the
+`checks` event for its unit. New subcommand `wake-record --session S
+[--after-time T]` prints, one JSON line per wake, `{time, cause, unit,
+acted}`, where cause is the `wake` field when present and the event
+otherwise.
+
+**`skills/coordinate/scripts/coord-verdict.sh`** (changed). Learns the
+`checks_facts` verdicts.
+
+**`skills/coordinate/scripts/directive-ceiling.tsv`** (changed). Gains rows
+for `checks_facts` and `checks_notify`; the `wait` row stays as it is or
+goes down.
+
+**`skills/coordinate/references/loop.md`** (changed). New "The Wait"
+section with the detail the directive drops; "Counting Wakes" names
+`checks`.
+
+**`skills/coordinate/SKILL.md`** (changed). The Ticking section names the
+watcher and the `checks` event in a sentence.
+
+**koto, `src/cli/decisions.rs`** (changed, separate repository). Recording
+an escalation with a typed session or anchor recipient, and readdressing or
+carrying one to a session, rings that session's wake file through
+`wake_signal::ring`, best-effort.
+
+### Data flow
+
+```
+worker result ──> koto rings wake file ─┐
+question raised ─> koto rings (new) ────┤
+                                        ├─> wait-watch.sh exits ─> harness turn
+checks final on head ─> GraphQL read ───┤        │
+two hours, nothing ─────────────────────┘        v
+                                     manager ticks wait with event + wake
+                                        ring   -> leg -> leg_pick / wait_target
+                                        checks -> checks_facts -> verify | checks_notify | wait
+                                        bound  -> quiet -> quiet_check
+                                     back at wait: wait-watch.sh --check, re-arm
+```
+
+## Implementation Approach
+
+The work splits into five pieces that one or two workers each can carry.
+
+1. **koto rings a question's addressee.** The `decisions.rs` change and its
+   tests, in the koto repository. Independent of everything else.
+2. **The watcher script.** `wait-watch.sh` with all three modes and its
+   script tests: ring, bound, superseded, the cursor carried into the next
+   arming, a checks finish against a stubbed `gh`, a re-run signature,
+   rate-limit backoff and a GitHub failure that never exits, `--check` on
+   zero, one and two watchers, and `--stop-extra` leaving the newest.
+   Independent of the template.
+3. **The checks route.** `checks-facts.sh`, the `checks_facts` and
+   `checks_notify` states, the `checks` event on `wait`, the
+   `coord-verdict.sh` verdicts and the ceiling rows, with engine tests for
+   each route. Depends on 2 only for the signature format, which this
+   design fixes.
+4. **The wake record.** The `wake` field on `wait`, `coord-log.sh
+   wake-record` and the `wakes` count. Independent of 3 except that both
+   touch `wait`'s `accepts`.
+5. **The directive and references.** The rewritten Waking paragraph,
+   `loop.md`'s new section, `SKILL.md`'s Ticking sentence, and the
+   coordinate evals. Lands after 2 through 4.
+
+## Security Considerations
+
+**Credentials.** The watcher reads GitHub with the `gh` credentials the
+manager already uses and asks for nothing new. It never prints a token and
+never reads a settings or environment file. A failed `gh` call's stderr is
+reduced to its exit status and HTTP status line before it reaches the
+manager, so a response body can't carry text into the session.
+
+**What the watcher reads, and its output.** The GraphQL query takes the
+pull request owners, names and numbers as query variables, never spliced
+into the query text, and only for pull requests already on a holding's row.
+A holding's pull request is written there by `report_facts` after it checks
+the pull request on GitHub and in the holding's repository, so a worker can
+point the watcher only at a pull request in its own unit's repository. Every
+field of the watcher's output line is checked against a fixed pattern
+before it is printed (cause from a closed list, unit as a dispatch topic,
+pull request as a GitHub URL, head as 40 hex digits, result as `passed` or
+`failed`), and `checks_facts` checks them again, so a line that fails a
+pattern is a crash exit, not a tick.
+
+**Check names are worker-controlled.** Check names, descriptions and target
+links come from workflow files on the pull request's own branch, so the
+worker, or anyone who can push to that branch, decides them. They are data
+everywhere: `checks-facts.sh` keeps only the names of failed checks, each
+cut to 100 characters with control characters removed, and links only when
+they point at the pull request's own repository on GitHub; `checks_notify`
+quotes them inside a delimited block the worker is told is data; and no
+check text ever chooses a route. The route comes only from the rollup's
+state at a head `checks_facts` read itself. The land step binds to the head
+the passing signature covered: `checks_facts` writes that head into
+`coord/checks.json`, `verify_board` re-reads the head from the remote, and a
+mismatch is `stale`, never a land. The remaining risk is the one that
+exists today: the manager lands on checks that a worker-controlled branch
+defines. This design makes that decision come up sooner, not differently.
+
+**Wake flooding.** A ring carries no content, but each one is a turn. koto's
+ring is an append that a watch reads as one wake however many appends
+arrived since its cursor, so a burst of raised questions costs one turn,
+and a watcher re-armed with the cursor its last wake printed doesn't wake
+again for appends it already covered. A worker that keeps raising questions
+one at a time still costs a turn each; the wake record shows it as one unit
+with many `ring` wakes, which the existing misbehavior finding path takes
+up. The koto change's own review carries the rate point.
+
+**The wake file.** koto creates `~/.koto/wakes/<session>` under the user's
+koto directory with the user's permissions, and it validates the session
+name before it builds the path, as it does for every ring today. The change
+adds no new writer outside koto.
+
+**Process check.** `--check` lists processes by command line. It matches
+the script's own path and the run's exact session name, only for processes
+owned by the current user, and prints pids. It kills nothing itself. When
+it reports more than one watcher, the manager stops the extras with
+`wait-watch.sh --stop-extra --session <run>`, which re-reads each pid's
+owner and full command line immediately before signalling it and leaves the
+newest, so a reused pid isn't signalled.
+
+**Record writes.** `wait/checks_seen` is written only by `checks-facts.sh`,
+inside a koto state, so a superseded run's write is refused by the takeover
+fence like every other write. The watcher writes nothing.
+
+## Consequences
+
+### Positive
+
+- A worker's report, a checks finish and a question each give the manager a
+  turn within about a minute, with nobody typing.
+- A manager whose watcher died finds out on its next visit to `wait`, or at
+  once, since a crash exits.
+- Idle costs no turns: a quiet lane spends one turn every two hours, on the
+  silence check.
+- The wake record makes "how often did it wake for nothing" a command
+  rather than a log dig.
+
+### Negative
+
+- One query a minute per manager is a standing GitHub read even when no
+  check is running. Mitigation: it is one request, under a sixth of the
+  ceiling, and it backs off on any rate-limit sign.
+- The manager still has to arm the watcher; a session that ignores its own
+  directive can still idle. Mitigation: the `--check` line on every visit
+  makes the omission visible and the eval suite tests it.
+- A restarted session loses its wait until its next visit to `wait`.
+  Mitigation: recorded as a known limitation; niwa's observer is the place to
+  wake a dead session.
+- Questions don't ring until a koto release carries the change. Mitigation:
+  they are found on the next wake for any other cause in the meantime.
+
+### Mitigations
+
+The watcher's re-read of holdings every ten minutes bounds the time a newly
+dispatched worker's pull request goes unwatched, and `checks_facts`
+re-reads GitHub before it routes, so a stale watcher line can't send a
+manager to land a head that changed.
