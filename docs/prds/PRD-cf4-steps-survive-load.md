@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A manager running the coordinate workflow on a busy host has its steps
   killed by koto's fixed 30-second action limit. The template is built to
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-cf4-steps-survive-load.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
