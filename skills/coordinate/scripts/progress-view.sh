@@ -85,7 +85,8 @@
 #                            back partial, no such need). The table is never
 #                            refused for it. One `shirabe question pending`
 #                            read (SHIRABE_BIN when set), bounded by
-#                            PROGRESS_QUEUE_DEADLINE seconds (default 8)
+#                            PROGRESS_QUEUE_DEADLINE seconds (default 8,
+#                            1 to 600; any other value reads as 8)
 #   --queue NAME             the session the needs were raised in (the
 #                            coordinator's own); --session when left out
 #   --called T=HEAD          a director's called head for T's `reserved-step
@@ -107,6 +108,13 @@
 #                            name), or `for the dispatcher` with NAME `-`,
 #                            the same words surface_check's need carries. A
 #                            teardown stays reserved for a person
+#   --reports-to NAME        surface_check took the reports-to fallback, so a
+#                            reserved merge, close or release goes to the
+#                            seat this coordinator reports to, not a person:
+#                            the cell reads `for NAME (reports-to)`, the words
+#                            surface_check's need carries, and the row is not
+#                            looked up in the question queue. --dispatcher
+#                            wins when both are given
 #   --session NAME           the run whose coord/pick.json this is: date the
 #                            facts and say when they may be stale (below)
 #
@@ -162,7 +170,7 @@ PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 KOTO=${KOTO_BIN:-koto}
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' SESSION='' QUEUE=''
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE=''
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -181,6 +189,11 @@ while [ $# -gt 0 ]; do
             # A name that is itself hash-shaped would exempt a hash.
             [[ $2 =~ ^[0-9a-f]{7,40}$ ]] && usage
             DISPATCHER=$2; shift 2 ;;
+        --reports-to)
+            [ $# -ge 2 ] || usage
+            [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]] || usage
+            [[ $2 =~ ^[0-9a-f]{7,40}$ ]] && usage
+            REPORTS_TO=$2; shift 2 ;;
         --session)
             [ $# -ge 2 ] || usage
             [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
@@ -255,6 +268,8 @@ while IFS= read -r k; do
         if [ -n "$DISPATCHER" ] && ! need_person_step "$NSTEP"; then
             OWNER_BOUND=0
             if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
+        elif [ -n "$REPORTS_TO" ] && ! need_person_step "$NSTEP"; then
+            OWNER_BOUND=0 CELL="$STEP, for $REPORTS_TO (reports-to)"
         fi
     fi
     # The list's patterns are phrases: read the token's separators as spaces.
@@ -279,7 +294,7 @@ if [ "$PERSON" != '{}' ]; then
         QWHY="no --queue session to read the question queue in"
     else
         QSECS=${PROGRESS_QUEUE_DEADLINE:-8}
-        [[ $QSECS =~ ^[1-9][0-9]?$ ]] || QSECS=8
+        [[ $QSECS =~ ^[1-9][0-9]{0,2}$ ]] && [ "$QSECS" -le 600 ] || QSECS=8
         QOUT=$(mktemp "${TMPDIR:-/tmp}/progress-view-queue.XXXXXX") || refuse "a temporary file can't be made"
         "${SHIRABE_BIN:-shirabe}" question pending --in "$QUEUE" > "$QOUT" 2> /dev/null < /dev/null &
         QPID=$! QN=0
@@ -347,7 +362,7 @@ while read -r qi qsub; do
     jq -c --argjson i "$qi" --argjson k "$QF" '.decisions[$i].koto = $k' "$F" > "$T" && cat "$T" > "$F" \
         || refuse "koto's read of decision entry $((qi + 1))'s question could not be attached"
 done <<< "$QREADS"
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg rt "$REPORTS_TO" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
@@ -357,7 +372,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     def hashy($ex): reduce ($ex[] | strings | select(length > 1)) as $e (.; split($e) | join(" "))
         | [scan("(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")]
         | any(.[]; test("[0-9]") and test("[a-f]"));
-    def hashy: hashy([$disp]);
+    def hashy: hashy([$disp, $rt]);
     def link($w):
         if . == "" or . == null then "none yet"
         elif ([pr_link] | length) > 0 then .

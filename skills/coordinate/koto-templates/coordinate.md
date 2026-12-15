@@ -4908,6 +4908,8 @@ of surfacing it. When it doesn't and you are bound to your own dispatch,
 `surface_check` words the need for the coordinator that dispatched you, naming
 its instance, and you report up to that coordinator; pass the same dispatcher to
 the progress table as `--dispatcher <instance>` (`-` when the need names none).
+When `surface_check` words it `for <name> (reports-to)` instead, pass
+`--reports-to <name>`, so the row isn't read as a person's need.
 Only a root coordinator's reserved step goes to a person.
 
 A need a person holds that reaches you some other way than a worker's report

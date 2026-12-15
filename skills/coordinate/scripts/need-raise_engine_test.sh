@@ -175,6 +175,12 @@ OUT=$(bash "$HERE/progress-view.sh" --merge-order plugin-sandbox,plugin-manifest
     --blocked plugin-cli="reserved-step merge #3" "$T/pick.json" 2> "$T/view.err")
 row plugin-cli | grep -qF "| blocked | merge #3, for dispatcher lead-coord |" \
     && ok "a merge routed to the dispatcher asks the person nothing, and is not looked up" || bad "a dispatcher-routed merge is not looked up" "$(row plugin-cli)"
+# surface_check's reports-to fallback words the step for that seat, not a
+# person, and raises nothing: the row must not read as an unbacked need.
+OUT=$(bash "$HERE/progress-view.sh" --merge-order plugin-sandbox,plugin-manifest --reports-to lead-coord --queue coord \
+    --blocked plugin-cli="reserved-step merge #3" "$T/pick.json" 2> "$T/view.err")
+row plugin-cli | grep -qF "| blocked | merge #3, for lead-coord (reports-to) |" \
+    && ok "a merge routed to the reports-to seat asks the person nothing, and is not looked up" || bad "a reports-to merge is not looked up" "$(row plugin-cli)"
 
 echo
 echo "need-raise: $PASS passed, $FAIL failed"
