@@ -613,7 +613,49 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The design adds no permission, dependency or binary: it calls the niwa, gh, koto
+and claude binaries the skill already calls, found through the same overrides.
+What changes is that more outside data reaches the record and the cap.
+
+**Listing and GitHub values are untrusted.** A worker can edit files inside its
+own instance, which may include its authority record, so a listing row could
+claim another holding's `dispatch_id` or instance name. Every identity field is
+checked against a fixed shape before it's stored (a UUID, the instance and
+session name patterns, the harness-id pattern, an absolute path with no
+newline or control character), and a value that fails is dropped. Stored values
+are compared only as data, through `jq --arg`, never put into a regex, a
+command line or `eval`. The top-level `dispatch_id`, which comes from niwa's
+session mapping outside the instance, is checked first. A spoofed row can only
+make a worker read live or *ambiguous*, which keeps a slot: the worst it can do
+is the stall this feature reduces, never a freed slot. Branch names and pull
+request URLs reach the table through `progress-view.sh`'s existing cell
+escaping. `workspace_root` is only ever the working directory for `niwa list`,
+after the directory and workspace-marker check.
+
+**Adoption can't take a pull request the run doesn't own.** The refresh adopts
+only what `holding-link.sh` would: a pull request in one of the run's
+repositories, not from a fork (`isCrossRepository`), whose head is the holding's
+branch, and not linked by another holding. More than one candidate is a
+conflict, never an adoption. The write goes through `state-write.sh`'s
+provenance and visibility checks, and the land step still re-reads the pull
+request before it merges.
+
+**Gone is the dangerous answer, so it needs a good read.** A false *gone* would
+free a slot, letting the manager dispatch past its cap or let teardown proceed
+on a live worker. Gone needs a listing that exited zero, printed a JSON array
+within its deadline, and has no row pairing with the holding; teardown proceeds
+only on gone. Anything that makes niwa or GitHub unreadable stops new
+dispatches instead, which is intended. One window remains: while niwa recovers
+a removal, the instance is renamed to a tombstone and drops out of the listing,
+so a live worker can read gone for one step. The manager might dispatch one
+extra unit in that step, and teardown of the instance is still refused by
+`teardown-pass.sh`'s own instance checks. This residual risk is accepted.
+
+**Data stays in the manager's session.** The kept identity (session id, instance
+name, workspace path) sits in the manager's koto session beside values of the
+same kind it already keeps. Drift entries use the `entry` kind, which is never
+posted outside the session, and the table shows session names and liveness, not
+paths or session ids. Telemetry is unchanged.
 
 ## Consequences
 
