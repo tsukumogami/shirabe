@@ -473,7 +473,10 @@ you raised that is still open.
 
 When a person asks what is waiting, run `/shirabe:pending`: it lists what
 waits at and below your session and what waits on the owner, and puts the
-owner's questions to them only in a turn they typed.
+owner's questions to them only in a turn they typed. The question tool blocks
+your session while a prompt is open, so that is one bounded pass, never a
+standing wait: what the person doesn't answer stays on the record, and you go
+back to your work.
 
 <On a successor's coordinate brief with unseen owner answers: an "Owner
 answers not yet marked seen" section, one line per answer.>
