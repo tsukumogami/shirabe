@@ -206,6 +206,16 @@ OUT=$(SHIRABE_BIN="$T/shirabe-partial" view --queue coord); RC=$?
 [ "$RC" = 0 ] && row fv2-worker | grep -qF "| blocked; question \`$ID1\` |" \
     && row plugin-cli | grep -qF "| blocked; not yet backed (the question queue read was partial; no open need under" \
     && ok "a partial queue read backs the rows it lists and marks the rest" || bad "a partial queue read backs what it lists" "exit $RC: $OUT $(cat "$T/view.err")"
+# A need pending lists under `met` (its last check found it met) is named as
+# waiting on its withdrawal, never as not backed.
+cat > "$T/shirabe-met" <<EOS
+#!/usr/bin/env bash
+"$SHIRABE" "\$@" | jq -c --arg id "$ID1" '.met = [.needs[] | select(.identity == \$id)] | .needs |= map(select(.identity != \$id))'
+EOS
+chmod +x "$T/shirabe-met"
+OUT=$(SHIRABE_BIN="$T/shirabe-met" view --queue coord); RC=$?
+[ "$RC" = 0 ] && row fv2-worker | grep -qF "| met-pending-withdraw; question \`$ID1\` was last found met |" \
+    && ok "a need listed as met reads met-pending-withdraw, not not-yet-backed" || bad "a need listed as met reads met-pending-withdraw" "exit $RC: $(row fv2-worker) $(cat "$T/view.err")"
 START=$(date +%s)
 OUT=$(SHIRABE_BIN="$T/shirabe-slow" PROGRESS_QUEUE_DEADLINE=1 view --queue coord); RC=$?
 END=$(date +%s)

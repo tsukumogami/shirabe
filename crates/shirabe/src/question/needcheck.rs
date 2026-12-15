@@ -246,7 +246,24 @@ impl Check {
     }
 }
 
+/// The host check, bounded like the others: `stat` on a hung mount can block
+/// for good, so it runs on a thread left behind past the deadline.
 fn not_writable(path: &str) -> Outcome {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let p = path.to_string();
+    std::thread::spawn(move || {
+        let _ = tx.send(mode_of(&p));
+    });
+    match rx.recv_timeout(CHECK_TIMEOUT) {
+        Ok(o) => o,
+        Err(_) => Outcome::Failed(format!(
+            "reading {path} took longer than {}s",
+            CHECK_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+fn mode_of(path: &str) -> Outcome {
     use std::os::unix::fs::PermissionsExt;
     match std::fs::metadata(path) {
         Ok(m) => {

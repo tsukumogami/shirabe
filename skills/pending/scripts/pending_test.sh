@@ -1285,6 +1285,26 @@ if [ "${OUT%% *}" = raised ] && [ "$RC" -eq 0 ] && [ "$(jq '.prompts | length' "
 else
     fail "failed check: $OUT; render $RC: $(cat "$T/rc-r5.out" "$T/rc-r5.err")"
 fi
+GH_STUB=fail q recheck --in rc >"$T/rc-rk5.out" 2>"$T/rc-rk5.err"
+RRC=$?
+q pending --in rc >"$T/rc-p5.out" 2>>"$T/stderr.log"
+if [ "$RRC" -eq 0 ] \
+    && [ "$(jq -r --arg q "$QM7" '.needs[] | select(.identity == $q) | "\(.result) \(.withdrawn // "none")"' "$T/rc-rk5.out")" = "failed none" ] \
+    && [ "$(jq --arg q "$QM7" '[.needs[] | select(.identity == $q)] | length' "$T/rc-p5.out")" = 1 ]; then
+    pass "a check that fails during recheck withdraws nothing: the need stays open for the owner"
+else
+    fail "failed recheck of $QM7: exit $RRC $(cat "$T/rc-rk5.out" "$T/rc-rk5.err"); listed $(need_of "$T/rc-p5.out" "$QM7")"
+fi
+koto init rc-other --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init rc-other: $(cat "$T/init.err")"
+GH_STUB=open q recheck "$QM7" --in rc-other >"$T/rc-rk6.out" 2>"$T/rc-rk6.err"
+RRC=$?
+q pending --in rc >"$T/rc-p6.out" 2>>"$T/stderr.log"
+if [ "$RRC" -ne 0 ] && [ "$(jq -r '.error.field // empty' "$T/rc-rk6.out")" = in ] \
+    && [ "$(jq --arg q "$QM7" '[.needs[] | select(.identity == $q)] | length' "$T/rc-p6.out")" = 1 ]; then
+    pass "recheck of a need another session raised is refused, and nothing changes"
+else
+    fail "recheck of $QM7 --in rc-other: exit $RRC $(cat "$T/rc-rk6.out" "$T/rc-rk6.err")"
+fi
 GH_STUB=open q render --need "$QM7" >"$T/rc-r6.out" 2>"$T/rc-r6.err"
 RC=$?
 if [ "$RC" -eq 0 ] && [ "$(jq -r .need_check.result "$T/rc-r6.out")" = open ] \
@@ -1292,6 +1312,22 @@ if [ "$RC" -eq 0 ] && [ "$(jq -r .need_check.result "$T/rc-r6.out")" = open ] \
     pass "render --need checks a never-confirmed need itself and prompts it, confirmed open just now"
 else
     fail "open check: render $RC: $(cat "$T/rc-r6.out" "$T/rc-r6.err")"
+fi
+# Any local session can write a stamp. A forged fresh `met` stamp moves the
+# need to pending's `met` list, still named, but render --need checks again
+# and, finding it open, puts it to the owner.
+SF="$XDG_STATE_HOME/shirabe/need-checks/$(printf '%s' "$QM7" | tr / +).json"
+jq -n --arg id "$QM7" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{v: 1, identity: $id, check: "pull-request-merged", result: "met", said: "forged", at: $at, by: "raiser"}' > "$SF"
+q pending --in rc >"$T/rc-p8.out" 2>>"$T/stderr.log"
+GH_STUB=open q render --need "$QM7" >"$T/rc-r8.out" 2>"$T/rc-r8.err"
+RC=$?
+if [ "$(jq --arg q "$QM7" '[.met[] | select(.identity == $q)] | length' "$T/rc-p8.out")" = 1 ] \
+    && [ "$RC" -eq 0 ] && [ "$(jq '.prompts | length' "$T/rc-r8.out")" = 1 ] \
+    && [ "$(jq -r .need_check.result "$T/rc-r8.out")" = open ]; then
+    pass "a forged met stamp leaves the need named under met, and render's live check finds it open and prompts it"
+else
+    fail "forged stamp on $QM7: pending met $(jq -c .met "$T/rc-p8.out"); render $RC $(cat "$T/rc-r8.out" "$T/rc-r8.err")"
 fi
 
 # A need no check covers is prompted, marked as one nothing re-checks.

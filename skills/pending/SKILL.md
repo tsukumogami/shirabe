@@ -100,9 +100,9 @@ it) and `confirmed` the last time a check found it still open, with its age
 (`age_seconds`) and who ran it (`by`), null when it was never checked. Show
 both beside the need. Under **Already met, waiting for its raiser**
 (`met`, marked empty when there is none, and counted), list each need whose
-last check found it met: it isn't waiting on the owner and is never put to
-them, but name it, since a check can be wrong; its raiser withdraws it at
-its next wake.
+last check found it met: it isn't waiting on the owner, but name it, since
+the stamp that put it there can be stale or wrong. Its raiser withdraws it at
+its next wake, and the pass renders it last (below), which checks it again.
 
 Then, under a heading of its own, **Settled on the owner's intent**
 (`settled_on_intent`, marked empty when there is none): questions a session
@@ -324,10 +324,19 @@ prompt, and the need's ground (the `Not settled here because:` line of its
 `text`), so they can push back when they think the session could take the
 step itself. Exit 5 with `need_met` means the check found it already met:
 it is not put to the person. Tell them it is met and needs nothing from
-them, and send its raiser (`raiser`) a message saying so; the raiser's next
-wake re-checks and withdraws it. When the check couldn't run, the prompt is
-printed all the same and `need_check.words` says it may already be met: say
-so, and the person can answer Done if it is.
+them. Then close it: withdraw it as moot with the reason `met: <said>`
+(step 2) when this session raised it or sits on its raiser's dispatcher
+chain, and try it too when its raiser (`raiser`) has stopped, since then no
+wake of the raiser's will. The withdraw refuses a session the chain rule
+doesn't allow and writes nothing. Otherwise, or when it is refused, send the
+raiser a message saying it is met; its next wake re-checks and withdraws it. When the check couldn't run, the prompt is printed all the same and
+`need_check.words` says it may already be met: say so, and the person can
+answer Done if it is.
+
+Last in the pass, render each need under `met` the same way, since only a
+stamp put it there: `render --need` always checks a need again before it
+declines one, so a need still met is declined as above, and one found open
+again is put to the person like any other need.
 
 A need listed with `unanswerable` was raised before needs carried options:
 koto would refuse any answer to it, so don't put it to the person (`render
