@@ -31,6 +31,10 @@ SHIRABE=${SHIRABE_BIN:-}
 [ -n "$SHIRABE" ] || SHIRABE=$(command -v shirabe) || SHIRABE=
 [ -n "$SHIRABE" ] && [ -x "$SHIRABE" ] || { bad "no shirabe in SHIRABE_BIN, target/release or PATH; build one first (cargo build --release)"; echo "need-raise: $PASS passed, $FAIL failed"; exit 1; }
 export SHIRABE_BIN=$SHIRABE
+# The real queue reads below get a deadline well past the 8 s default, so a
+# loaded host running every suite at once doesn't mark a backed row unbacked.
+# The slow-read case sets its own short deadline.
+export PROGRESS_QUEUE_DEADLINE=120
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'

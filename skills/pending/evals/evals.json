@@ -280,7 +280,7 @@
       "run": "scripts/cases/pending.sh lifecycle"
     },
     {
-      "id": 25,
+      "id": 26,
       "name": "need-options-and-answer",
       "grader": "script",
       "handoff": "pending",
