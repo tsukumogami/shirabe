@@ -217,7 +217,10 @@ rr() {
 }
 rr_node() { rr "$1" push "$(jq -cn --arg k "run/node/$2" --arg r "$HOME_REPO" --argjson p "$3" --arg h "$CT_HEAD" '{($k): {repo: $r, pr: $p, head: $h}}')"; }
 render() { "$1" bash "$SCRIPT_DIR/coord-render.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" </dev/null 2>>"$CASE/render.err"; }
-merge() { "$1" bash "$SCRIPT_DIR/coord-merge.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --node "$2" </dev/null 2>>"$CASE/merge.err"; }
+# The host wrapper drops CLAUDE_CODE_SESSION_ID; an agent running coord-merge.sh
+# from its own shell carries it, and merge-exec.sh names it to niwa (the stub
+# coord-test-helpers.sh installs), so the merge call puts it back.
+merge() { "$1" env CLAUDE_CODE_SESSION_ID="$CLAUDE_CODE_SESSION_ID" bash "$SCRIPT_DIR/coord-merge.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --node "$2" </dev/null 2>>"$CASE/merge.err"; }
 # attempts <runner> -- the session's merge_attempts, empty when it holds none.
 attempts() {
     if "$1" koto context exists "$S" merge_attempts >/dev/null 2>&1; then

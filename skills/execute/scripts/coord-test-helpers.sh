@@ -159,6 +159,19 @@ esac
 exit 1
 STUB
 chmod +x "$CT_BIN/shirabe"
+# merge-exec.sh asks niwa for the session's merge-pr answer before it merges.
+# Whatever the host is, every run here is a session niwa reports
+# not-dispatched, in an instance ($CT_WORK/.niwa/, no authority record) with
+# no dispatch mode: the case where merge-exec.sh behaves as it always has.
+# merge-exec_test.sh covers every other answer.
+mkdir -p "$CT_WORK/.niwa"
+cat > "$CT_BIN/niwa" <<'STUB'
+#!/usr/bin/env bash
+echo '{"schema": "niwa.authority.check/v1", "state": "not-dispatched", "grant": [], "points": []}'
+STUB
+chmod +x "$CT_BIN/niwa"
+unset NIWA_DISPATCH_MODE NIWA_BIN
+export CLAUDE_CODE_SESSION_ID=0b9e6a52-3c1d-4e2f-8a7b-6c5d4e3f2a1b
 export PATH="$CT_BIN:$PATH"
 unset SHIRABE_BIN
 export EVAL_SCENARIO=coord-test
