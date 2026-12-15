@@ -229,8 +229,11 @@ record --conflict|directed--> record_conflict (--off-path --withdraw, then the e
 **`wait` (template, changed).** `off-path` joins `event.values`, and one
 transition goes to `off_path_facts` assigning
 `teardown_topic: "${evidence.unit}"`. The unit, reason and decision ride the
-existing `unit`, `report` and `decision` fields; their descriptions don't
-change. The directive's list of events gains one line. Nothing else in
+existing `unit`, `report` and `decision` fields; each description gains
+one clause saying what it carries with `off-path` (the reason in `report`,
+the citation `<session> <12-digit id>` in `decision`), since today
+`decision` asks for a plain number. The directive's list of events gains one
+line that states the same formats. Nothing else in
 `wait` changes.
 
 **`off_path_facts` (template, new check state).** Default action
@@ -269,9 +272,12 @@ its base that no merged pull request carries is refused as `unmerged-work`,
 naming the branch, because `teardown_handoff` would refuse it after the
 record had been written. The manager gets the work into a pull request, or
 has the worker removed, and tries again. Writes `coord/off_path_facts.json`
-`{verdict, unit, prs:[{repo, number, state, merge_commit, merged_by}],
-instance, decision:{session, id, decider, surface, reading}, reason}` and
-prints the word.
+`{verdict, unit, prs:[{repo, number, state, base, merge_commit,
+merged_by}], instance, decision:{session, id, decider, surface, reading,
+quoted_reason}, reason, prior:{pr_cell, verified_head}}` and prints the
+word. `prior` holds the row's cells before any write, so `--withdraw` can
+restore them, and `quoted_reason` is the decision's own reason as
+`standing-provenance.sh` prints it.
 
 **`unit-prs.sh` (script, new, sourced).** One function that lists every
 pull request tied to a unit: the one on its row (`gh pr view`) and every one
@@ -306,9 +312,16 @@ pull request, naming it. A new
 `--off-path --topic <unit>` subcommand is the manager's one write at
 `record`: it reads `coord/off_path_facts.json`, re-reads the pull requests,
 refuses without writing when they no longer give the captured outcome, and
-otherwise writes, in one record write, the row's merged pair for `landed`
-(the verified head is the latest merge by merge time; the entry lists every
-merge) and the `off-path` entry. And `--retire` accepts an unmerged row
+otherwise writes the row's merged pair for `landed` (the verified head is
+the latest merge by merge time; the entry lists every merge) and then the
+`off-path` entry. These are two keys, `record/holdings` and an entry under
+`record/entries/`, so `--off-path` handles a partial write the way
+`--retire` does: when the row is written and the entry isn't, it exits 14,
+and a re-run finds the row already written and writes only the entry. It
+also checks the capture's `unit` against `teardown_topic` and its verdict
+against the word the visit printed, and re-applies every decision rule
+(self-authored, subject, recorded after dispatch, reversed), not only the
+reversal. And `--retire` accepts an unmerged row
 whose record carries an `off-path` entry with outcome `ended` or `handled`
 only after it re-reads the pull requests and finds none open or merged, and
 only once its teardown pass confirms.
@@ -333,7 +346,7 @@ The `off-path` entry, written only by `state-holding.sh --off-path`, is the
 record marker the PRD's R13 asks for:
 
 ```
-off-path <unit>: <landed|ended|handled>; merged: <repo#n <sha> by <login>, ...|none>; closed: <repo#n, ...|none>; instance: <present|gone>; reason: <text>[; decided by <decider> via <surface> (<session> <id>)]
+off-path <unit>: <landed|ended|handled>; merged: <repo#n <sha> by <login>, ...|none>; closed: <repo#n, ...|none>; instance: <present|gone>; reason: <text>[; decided by <decider> via <surface> (<session> <id>): <quoted reason>]
 ```
 
 The reason is cut to 200 bytes with control characters stripped, as
@@ -350,7 +363,11 @@ today.
 ### Path length per ending
 
 States entered from `wait` until the unit's row is removed, counting
-teardown's five states:
+teardown's five states. Every route here then returns to `wait` through the
+same `pick_facts` and `pick` pair, which the table leaves out. "Events"
+counts the manager's submissions at `wait`; each route also takes
+teardown's mode submission and the manager's write at `record`, the same in
+every row.
 
 | Ending | Before | After |
 |--------|--------|-------|
@@ -425,7 +442,10 @@ repository, passes it to `gh` as separate arguments after `--`, and keeps it
 only when its head branch is the unit's branch; anything else is
 `unreadable`. A merge counts toward `landed` only when its merge commit is
 on the repository's default branch, the test `bl_merge_compare` already
-applies. The read also asserts its shape: when the cell names a pull request,
+applies. A pull request merged into another base counts as closed unmerged
+for the outcome and is listed under `closed:` with its base, so such a unit
+reads as ended or handled, never landed; the PRD's "merged" means merged
+into the default branch. The read also asserts its shape: when the cell names a pull request,
 that pull request must be in the list, and every entry must carry the
 fields asked for, so a format change that comes back empty reads as
 `unreadable`, never as `ended`. `gh` runs with `GH_HOST` and `GH_REPO`
@@ -443,7 +463,7 @@ a cited decision through `standing-provenance.sh`, so one reversed after the
 check doesn't stand. And `--retire` re-reads the pull requests before it
 accepts an off-path row.
 
-**Entry encoding.** The reason is the entry's last field and has `;`
+**Entry encoding.** The manager's reason comes before the decision and has `;`
 stripped along with control characters, so it can't forge the `decided by`
 field before it.
 

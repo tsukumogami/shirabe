@@ -39,7 +39,7 @@ Every script the work adds or changes, under `skills/coordinate/scripts/`:
 `state-holding.sh` (`--off-path`, `--withdraw`, the open-pull-request guard
 on the removed-outside-the-run retirement, and `--retire` accepting an
 off-path row), `state-entry.sh` (the reserved `off-path` kind) and
-`state-confirm.sh` (the `off_path_facts` case). Tests: `off-path_engine_test.sh`
+`state-confirm.sh` (the `off_path_facts` case). Tests: `off-path_engine_test.sh`, `unit-prs_test.sh`
 and `off-path-facts_test.sh` (new), plus cases in `state-holding_test.sh`,
 `state-confirm_test.sh`, `coord-verdict-table_test.sh`,
 `coordinate_1_engine_test.sh` and `coordinate-template-structure_engine_test.sh`.
@@ -64,28 +64,28 @@ pull request change overtook.
 
 ## Steps
 
-### Step 1: A hand-merged unit closes through the off-path exit in one event
+### Step 1: A hand-merged unit closes through the off-path exit from one wait event
 
-**Goal**: A manager at `wait` submits one `off-path` event for a unit whose holding pull request was merged outside the run, and the run walks `wait`, the new `off_path_facts` check, `record`, the existing `teardown` and the existing retirement pass back to `wait`, with the landing recorded. This crosses the template edge, the check script, the manager's write and the record confirmation on one real input: a Holdings row whose pull request reads merged on GitHub and whose instance is gone.
+**Goal**: A manager at `wait` submits one `off-path` event for a unit whose holding pull request was merged outside the run, and the run walks the new `off_path_facts` check, `record`, the existing teardown and its retirement pass, and `record` again, then goes on through `pick_facts` as every confirmed record does, with the landing recorded. This crosses the template edge, the check script, the manager's write and the record confirmation on one real input: a Holdings row whose pull request reads merged on GitHub and whose instance is gone.
 
 **Acceptance Criteria**:
 
 - [ ] Submitting `event: off-path` with the unit and a reason at `wait` moves the run to `off_path_facts`, and `koto status` shows `teardown_topic` set to that unit; no other `wait` accept or transition changes, and the template compiles with every gate still `overridable: false`.
 - [ ] With the holding's pull request stubbed as merged (merge commit on the default branch, merger login) and the instance gone, `off_path_facts` prints `landed` and the run moves to `record` without the manager typing anything else.
 - [ ] After `state-holding.sh --off-path --topic <unit>`, the row reads as landed the same way a `merge_confirm` landing reads (verified head and a blank pull request cell), and the log carries one entry `off-path <unit>: landed; merged: <repo>#<n> <sha> by <login>; closed: none; instance: gone; reason: <text>`.
-- [ ] The record check prints `off-path-closed`, the run reaches `teardown`, the manager submits `removed`, and the existing pass retires the row; the run is back at `wait` with `teardown_topic` empty.
-- [ ] The engine test counts 8 states and one manager event from `wait` back to `wait` (the design records 11 states and two events through `merged`).
+- [ ] The record check prints `off-path-closed`, the run reaches `teardown`, the manager submits `removed` there and the existing teardown evidence after it, and the existing pass retires the row; the second `record` confirms and the run goes on to `pick_facts` with `teardown_topic` empty.
+- [ ] The engine test counts 8 states from the `wait` event until the row is retired (`off_path_facts`, `record`, teardown's five, `record`), with one manager event at `wait`; the design records 11 states and two `wait` events through `merged`.
 - [ ] `references/loop.md` describes the exit and `references/state-keys.md` gives the `off-path` entry grammar, and `scripts/check-skill.sh --changed coordinate` passes.
 
-**Check**: Run `bash skills/coordinate/scripts/off-path_engine_test.sh`. It drives a coordinate session through the exit with `gh` and `niwa` stubbed for one hand-merged unit, and prints the visited states in order (`wait off_path_facts record teardown ... wait`), the row's final cells and the `off-path` entry. Look for exit 0, the eight states, the `landed` entry and a retired row. Then run `scripts/check-skill.sh --changed coordinate` and look for exit 0.
+**Check**: Run `bash skills/coordinate/scripts/off-path_engine_test.sh`. It drives a coordinate session through the exit with `gh` and `niwa` stubbed for one hand-merged unit, and prints the visited states in order (`wait off_path_facts record teardown ... record pick_facts`), the row's final cells and the `off-path` entry. Look for exit 0, the eight states between `wait` and `pick_facts`, the `landed` entry and a retired row. Then run `scripts/check-skill.sh --changed coordinate` and look for exit 0.
 
 **Dependencies**: None
 
 **Files**: `skills/coordinate/koto-templates/coordinate.md` (states `wait`, `off_path_facts` (new), `record`), `skills/coordinate/scripts/unit-prs.sh` (new, the holding's own pull request only), `skills/coordinate/scripts/off-path-facts.sh` (new, the `landed` row only), `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/state-holding.sh` (`--off-path`), `skills/coordinate/scripts/state-entry.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/off-path_engine_test.sh` (new), `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/coordinate_1_engine_test.sh` (COVERED list), `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/check-skill.tsv`, `skills/coordinate/scripts/coordinate-template-structure_engine_test.sh`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
-### Step 2: No route records a unit with an open pull request as finished
+### Step 2: No route records a unit as finished on facts that don't hold
 
-**Goal**: A unit with any open or draft pull request tied to it, the holding's own or a same-repository pull request whose head branch is the unit's branch, can't be closed through the off-path exit or through the removed-outside-the-run retirement. Both refuse, name the pull request, and leave the record as it was.
+**Goal**: A unit with any open or draft pull request tied to it, the holding's own or a same-repository pull request whose head branch is the unit's branch, can't be closed through the off-path exit or through the removed-outside-the-run retirement. Both refuse, name the pull request, and leave the record as it was. The same holds for every other fact a false `landed` could rest on: a merge outside the default branch, a row cell that isn't the unit's, a pull request that changed after the check, a stale capture and a hand-written entry. Steps 1 and 2 land in the same pull request, so step 1's narrower read never reaches a merge on its own.
 
 **Acceptance Criteria**:
 
@@ -93,25 +93,30 @@ pull request change overtook.
 - [ ] With the holding's pull request merged and a second same-repository pull request from the unit's branch stubbed as a draft, the exit still refuses with `open-pr` naming the draft.
 - [ ] A pull request from a fork whose branch has the same name as the unit's branch is not counted: with only that fork pull request open, the exit prints `landed` for a merged holding pull request.
 - [ ] With two merged pull requests and none open, the exit prints `landed`, the row takes the later merge by merge time, and the entry lists both under `merged:`.
+- [ ] A pull request merged into a base other than the default branch doesn't read as `landed`: with only that merge, the exit prints `ended` and the entry lists it under `closed:` with its base.
+- [ ] A row whose pull request cell names a pull request whose head isn't the unit's branch, or one in another repository, prints `unreadable` and leaves the record unchanged.
+- [ ] A pull request stubbed to change between `off_path_facts` and `state-holding.sh --off-path` makes `--off-path` refuse with a nonzero exit, and the record is byte-for-byte unchanged.
+- [ ] `--off-path` refuses a capture that isn't from the latest `off_path_facts` visit, or whose unit isn't `teardown_topic`, without writing.
+- [ ] `state-entry.sh` refuses an `off-path` entry not written through `state-holding.sh --off-path`.
 - [ ] `state-holding.sh --retire` on a removed-outside-the-run row whose unit has an open pull request exits 65, names the pull request, and leaves the row in place; with no open pull request it retires as it does today.
 
-**Check**: Run `bash skills/coordinate/scripts/off-path-facts_test.sh` and `bash skills/coordinate/scripts/state-holding_test.sh`. Look for the `open-pr` cases printing the named `repo#n` with the record's checksum unchanged, the fork case printing `landed`, the two-merge case's entry listing both, and the `--retire` case exiting 65. Both scripts exit 0.
+**Check**: Run `bash skills/coordinate/scripts/unit-prs_test.sh`, `bash skills/coordinate/scripts/off-path-facts_test.sh`, `bash skills/coordinate/scripts/state-holding_test.sh` and `bash skills/coordinate/scripts/off-path_engine_test.sh`. Look for the `open-pr` cases printing the named `repo#n` with the record's checksum unchanged and the run back at `wait`, the fork case printing `landed`, the non-default-base case printing `ended`, the two-merge case's entry listing both, the `--off-path` refusals with the checksum unchanged, and the `--retire` case exiting 65. All four exit 0.
 
 **Dependencies**: Step 1
 
-**Files**: `skills/coordinate/scripts/unit-prs.sh` (branch list, head-repository filter), `skills/coordinate/scripts/off-path-facts.sh` (`open-pr`), `skills/coordinate/scripts/coord-verdict.sh` (`open-pr` arm), `skills/coordinate/koto-templates/coordinate.md` (`off_path_facts` `open-pr` arm), `skills/coordinate/scripts/state-holding.sh` (removed-outside-the-run guard), `skills/coordinate/scripts/off-path-facts_test.sh` (new), `skills/coordinate/scripts/state-holding_test.sh`
+**Files**: `skills/coordinate/scripts/unit-prs.sh` (branch list, head-repository filter), `skills/coordinate/scripts/off-path-facts.sh` (`open-pr`), `skills/coordinate/scripts/coord-verdict.sh` (`open-pr` arm), `skills/coordinate/koto-templates/coordinate.md` (`off_path_facts` `open-pr` arm), `skills/coordinate/scripts/state-holding.sh` (removed-outside-the-run guard, `--off-path` re-read and capture checks), `skills/coordinate/scripts/state-entry.sh`, `skills/coordinate/scripts/unit-prs_test.sh` (new), `skills/coordinate/scripts/off-path-facts_test.sh` (new), `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`
 
 ### Step 3: Ended and handled outcomes, with a cited decision and the unmerged-work refusal
 
-A unit with no merged pull request closes as ended, or as handled when a valid koto decision names it, through `off-path-facts.sh` and `standing-provenance.sh`, with `bad-decision` and `unmerged-work` refused and `state-holding.sh --retire` accepting the off-path row.
+A unit with no merged pull request closes as ended, or as handled when a valid koto decision names it, through `off-path-facts.sh` and `standing-provenance.sh`, with `bad-decision` (missing, reversed, naming another unit, recorded before dispatch, or decided by the manager's own run, checked again at `--off-path` and at the record check) and `unmerged-work` refused, the decision's quoted reason in the entry, and `state-holding.sh --retire` accepting the off-path row.
 
 ### Step 4: Unreadable facts fail closed
 
-A truncated, timed-out, malformed or mis-shaped read in `unit-prs.sh`, a row cell outside the unit's repository, or an unknown unit returns the run to `wait` as `unreadable` or `unknown-topic` with the record unchanged.
+A truncated (100 results), timed-out (20 seconds), malformed or mis-shaped read in `unit-prs.sh`, a bad git ref name, `gh` run with `GH_HOST` and `GH_REPO` unset, or an unknown unit returns the run to `wait` as `unreadable` or `unknown-topic` with the record unchanged.
 
 ### Step 5: A pull request that changes mid-write is withdrawn
 
-A pull request change between the manager's write and the record check makes `state-confirm.sh` return `conflict`, and `state-holding.sh --off-path --withdraw`, named in the `record_conflict` directive, restores the row before the existing repair.
+A pull request change between the manager's write and the record check makes `state-confirm.sh` return `conflict`, and `state-holding.sh --off-path --withdraw`, named in the `record_conflict` directive, restores the row's prior cells from the capture before the existing repair, `record`'s `conflict` and `directed` arms clear `teardown_topic`, and `--off-path` finishes a partial write (row written, entry not) on a re-run.
 
 ## Implementation Sequence
 

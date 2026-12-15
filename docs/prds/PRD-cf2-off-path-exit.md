@@ -129,8 +129,10 @@ retired as if it were finished.
   by a single manager action from its waiting state, that closes a named unit.
   The manager supplies the unit, a reason, and optionally a recorded decision
   (R5). The exit isn't specific to any one kind of ending. Inside, it may be
-  several template states (R12); "one action" means the manager does nothing
-  between starting it and the run continuing.
+  several template states (R12); "one action" means the manager makes no
+  choice of route after starting it. It still carries out what each state
+  asks: the one write the record step needs and, for a unit with a live or
+  gone worker, the existing teardown's mode.
 - **R2. The facts decide the outcome.** The exit decides how the unit ended
   from what GitHub and niwa report when it runs: every pull request tied to
   the unit, the state of each (open, draft, merged or closed unmerged), and
@@ -139,13 +141,19 @@ retired as if it were finished.
   is the unit's branch in the unit's repository. The manager's reason is
   recorded but never changes the outcome.
 - **R3. Outcome rule.** The outcome follows this table. Draft pull requests
-  count as open.
+  count as open, and "merged" means merged into the repository's default
+  branch; a pull request merged into another base counts as closed unmerged.
 
   | Pull requests found | No decision supplied | Decision supplied |
   |---------------------|----------------------|-------------------|
   | any open | refused (R6) | refused (R6) |
   | at least one merged, none open | landed | landed, decision recorded with it |
   | none merged, none open | ended | handled |
+
+  One more refusal applies before ended or handled: when the worker
+  instance still exists and its branch holds commits no merged pull request
+  carries, the exit refuses and names the branch, because the existing
+  teardown refuses to remove such a worker.
 
 - **R4. What each outcome records.** A landed unit records every merged pull
   request with its merge commit and who merged it, and lists any closed
@@ -161,7 +169,9 @@ retired as if it were finished.
   The exit checks that those fields are present and that the unit matches; it
   does not judge whether the decider was allowed to decide. A supplied
   decision that is missing, lacks a decider, or names another unit is refused,
-  and the refusal says which.
+  and the refusal says which. Two mechanical checks also apply, since they
+  need no judgment: a decision recorded before the unit was dispatched is
+  refused, and so is one whose decider is the manager's own run.
 - **R6. Refuse an open pull request.** When any pull request tied to the unit
   is open or draft, the exit refuses whatever the manager supplied. The
   refusal names each open pull request, the record is unchanged, and the unit
@@ -232,9 +242,12 @@ holdings. The workflow log is the manager's koto session.
   one.
 - [ ] A unit has two merged pull requests. It closes as landed and the record
   names both merges.
+- [ ] A unit's only pull request was closed unmerged, its worker instance
+  still exists, and its branch holds no commit beyond its base. It closes as
+  ended and the manager's next state is the existing teardown.
 - [ ] A unit's only pull request was closed unmerged and its worker instance
-  still exists. It closes as ended and the manager's next state is the
-  existing teardown.
+  still exists with that pull request's commits on its branch. The exit
+  refuses, naming the branch, and the record is unchanged.
 - [ ] The reviewer opens a pull request from a unit's branch without linking
   it to the holding, merges it, and prompts the manager. The unit closes as
   landed with that merge.
