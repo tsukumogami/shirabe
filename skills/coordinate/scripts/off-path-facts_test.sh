@@ -114,11 +114,11 @@ rm -f "$BT_STATE/merge_row"
 at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; reach $MC12 behind
 run
 eq "no merge row: landed, prior.merge_row an explicit null" "0 landed true null" \
-    "$RC ${OUT%% feat-1*} $(facts | jq -c '(.prior | has("merge_row")), .prior.merge_row' | paste -sd' ' -)"
+    "$RC ${OUT%% feat-1*} $(facts | jq -r '[(.prior | has("merge_row")), .prior.merge_row] | map(tojson) | join(" ")')"
 at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; printf '%s\n' "$MROW" > "$BT_STATE/merge_row"; : > "$BT_STATE/holding.calls"
 run
 eq "ended: prior.merge_row null, whatever Side effects holds" "0 ended true null" \
-    "$RC ${OUT%% feat-1*} $(facts | jq -c '(.prior | has("merge_row")), .prior.merge_row' | paste -sd' ' -)"
+    "$RC ${OUT%% feat-1*} $(facts | jq -r '[(.prior | has("merge_row")), .prior.merge_row] | map(tojson) | join(" ")')"
 grep -q -- '--merge-row' "$BT_STATE/holding.calls" && bad "  ... with no merge row asked for" "$(cat "$BT_STATE/holding.calls")" \
     || ok "  ... with no merge row asked for"
 rm -f "$BT_STATE/merge_row"

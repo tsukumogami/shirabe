@@ -398,7 +398,7 @@ if snap_load opwait; then
     eq "Side effects holds a merge row for #12 at the merged head" 0 $?
     eq "off-path from wait reads landed and goes on to record" record "$(off_path)"
     eq "the capture keeps that merge row and its index in prior.merge_row" "1 $(se_row acme/widgets#12 "$MOVED")" \
-        "$(ctx coord/off_path_facts.json | jq -c '.prior.merge_row | .at, .row' | paste -sd' ' -)"
+        "$(ctx coord/off_path_facts.json | jq -r '[.prior.merge_row | .at, .row] | map(tojson) | join(" ")')"
     PRE=$(keys_hs)
     eq "  ... the keys before the write: feat-1 linking #12, and three Side effects rows" "$(jq -nc '["[#12](https://github.com/acme/widgets/pull/12)", 3]')" \
         "$(printf '%s\n' "$PRE" | jq -sc '[(.[0][] | select(.worker == "feat-1") | .pull_request), (.[1] | length)]')"
@@ -426,7 +426,7 @@ if snap_load opwait; then
     eq "state-holding.sh --off-path --withdraw puts the write back" 0 $?
     eq "  ... the row and Side effects match the record before the write, byte for byte" "$PRE" "$(keys_hs)"
     eq "  ... and the entries are the outcome, then its withdrawal" "landed|withdrawn" \
-        "$(entries_offpath | sed 's/^off-path feat-1: //; s/;.*//' | paste -sd'|' -)"
+        "$(entries_offpath | sed 's/^off-path feat-1: //; s/;.*//' | jq -Rsr 'split("\n") | map(select(. != "")) | join("|")')"
     SUM=$(record_sum)
     write_as_agent state-holding.sh --topic feat-1 --off-path --withdraw
     eq "a second --withdraw exits 0 and changes nothing" "0 $SUM" "$? $(record_sum)"
