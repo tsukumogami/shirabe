@@ -9,47 +9,47 @@ stateDiagram-v2
     analysis --> decide_first : plan_outcome: blocked_missing_context
     cascade_entry --> cascade_run : gates.anchor_present.exit_code: 0
     cascade_entry --> result_report : gates.anchor_present.exit_code: 1
-    cascade_entry --> done_blocked : gates.anchor_present.exit_code: 2
-    cascade_run --> done_blocked : cascade_status: partial
+    cascade_entry --> release_issue : gates.anchor_present.exit_code: 2
+    cascade_run --> release_issue : cascade_status: partial
     cascade_run --> result_report : cascade_status: completed, post_state: verified
     cascade_run --> result_report : cascade_status: skipped, post_state: verified
-    cascade_run --> done_blocked : cascade_status: completed, post_state: plan_present
-    cascade_run --> done_blocked : cascade_status: completed, post_state: no_commit
-    cascade_run --> done_blocked : cascade_status: completed, post_state: wrong_status
-    cascade_run --> done_blocked : cascade_status: completed, post_state: not_in_commit
-    cascade_run --> done_blocked : cascade_status: completed, post_state: undecided
-    cascade_run --> done_blocked : cascade_status: skipped, post_state: plan_present
-    cascade_run --> done_blocked : cascade_status: skipped, post_state: no_commit
-    cascade_run --> done_blocked : cascade_status: skipped, post_state: wrong_status
-    cascade_run --> done_blocked : cascade_status: skipped, post_state: not_in_commit
-    cascade_run --> done_blocked : cascade_status: skipped, post_state: undecided
+    cascade_run --> release_issue : cascade_status: completed, post_state: plan_present
+    cascade_run --> release_issue : cascade_status: completed, post_state: no_commit
+    cascade_run --> release_issue : cascade_status: completed, post_state: wrong_status
+    cascade_run --> release_issue : cascade_status: completed, post_state: not_in_commit
+    cascade_run --> release_issue : cascade_status: completed, post_state: undecided
+    cascade_run --> release_issue : cascade_status: skipped, post_state: plan_present
+    cascade_run --> release_issue : cascade_status: skipped, post_state: no_commit
+    cascade_run --> release_issue : cascade_status: skipped, post_state: wrong_status
+    cascade_run --> release_issue : cascade_status: skipped, post_state: not_in_commit
+    cascade_run --> release_issue : cascade_status: skipped, post_state: undecided
     changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exists: true
     changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exists: false, paths_status: override
-    changed_paths_record --> done_blocked : gates.changed_paths_recorded.exists: false, paths_status: blocked
-    check_exit --> done_blocked
+    changed_paths_record --> release_issue : gates.changed_paths_recorded.exists: false, paths_status: blocked
+    check_exit --> release_issue
     ci_monitor --> ci_pass_counting : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 0, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
     ci_monitor --> verification_ready : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
     ci_monitor --> hosted_record : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
-    ci_monitor --> done_blocked : gates.ci_passing.exit_code: 0, gates.merge_state_clean.exit_code: 1
-    ci_monitor --> done_blocked : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 1
+    ci_monitor --> release_issue : gates.ci_passing.exit_code: 0, gates.merge_state_clean.exit_code: 1
+    ci_monitor --> release_issue : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 1
     ci_monitor --> verification_plan : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 3
     ci_monitor --> ci_pass_counting : gates.ci_passing.exit_code: 1, gates.hosted_settled.exit_code: 0, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0, gates.zero_checks_route.exit_code: 5
     ci_monitor --> ci_monitor : ci_outcome: failing_fixed, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 0
-    ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 0
+    ci_monitor --> release_issue : ci_outcome: failing_unresolvable, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 0
     ci_pass_counting --> cascade_entry : gates.fix_green.exit_code: 0, gates.is_root.exit_code: 0, gates.tests_counted.exit_code: 0
     ci_pass_counting --> done : gates.fix_green.exit_code: 0, gates.is_root.exit_code: 1, gates.tests_counted.exit_code: 0
-    ci_pass_counting --> done_blocked : gates.tests_counted.exit_code: 3
+    ci_pass_counting --> release_issue : gates.tests_counted.exit_code: 3
     ci_pass_counting --> ci_monitor : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
     ci_pass_counting --> ci_monitor : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 1
     ci_pass_counting --> ci_monitor : counting_status: declined, gates.tests_counted.exit_code: 1
     ci_pass_counting --> implementation : counting_status: test_gap, gates.tests_counted.exit_code: 1
     ci_pass_counting --> implementation : counting_status: test_gap, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
-    ci_pass_counting --> done_blocked : counting_status: blocked, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
-    ci_pass_counting --> done_blocked : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0
-    ci_pass_counting --> done_blocked : counting_status: blocked, gates.tests_counted.exit_code: 1
-    ci_pass_counting --> done_blocked : counting_status: blocked, gates.tests_counted.exit_code: 2
-    context_injection --> setup_issue_backed : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, status: completed
-    context_injection --> setup_issue_backed : gates.await_removals.exit_code: 0, status: override
+    ci_pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
+    ci_pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0
+    ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 1
+    ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 2
+    context_injection --> take_issue : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, status: completed
+    context_injection --> take_issue : gates.await_removals.exit_code: 0, status: override
     context_injection --> done_blocked : status: blocked
     decide_first --> waiting_record : decide_outcome: raised, gates.attempt_recorded.exit_code: 3
     decide_first --> analysis : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 10, gates.decide_laps.exit_code: 0
@@ -59,9 +59,9 @@ stateDiagram-v2
     decide_first --> post_research_validation : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14, gates.decide_laps.exit_code: 0
     decide_first --> plan_validation : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15, gates.decide_laps.exit_code: 0
     decide_first --> deferral_approval : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 16, gates.decide_laps.exit_code: 0
-    decide_first --> done_blocked : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 10
-    decide_first --> done_blocked : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 11
-    decide_first --> done_blocked : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 12
+    decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 10
+    decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 11
+    decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 12
     decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13
     decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14
     decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15
@@ -69,7 +69,7 @@ stateDiagram-v2
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: removed, design_diagram: not_applicable, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: none_found, design_diagram: updated, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: none_found, design_diagram: not_applicable, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
-    deferral_approval --> done_blocked : approval_decision: rejected, gates.answer_cited.exit_code: 0
+    deferral_approval --> release_issue : approval_decision: rejected, gates.answer_cited.exit_code: 0
     deferral_approval --> decide_first : approval_decision: needs_answer
     entry --> context_injection : gates.continues_waiting.exists: false, mode: issue_backed
     entry --> task_validation : gates.continues_waiting.exists: false, mode: free_form
@@ -85,18 +85,18 @@ stateDiagram-v2
     finalization --> deferral_approval : finalization_status: deferral_requested
     fix_determination --> implementation : gates.kind_route.exit_code: 0
     fix_determination --> reproduce : gates.kind_route.exit_code: 3
-    fix_determination --> done_blocked : gates.kind_route.exit_code: 1, gates.kind_unchanged.exit_code: 1, kind_status: blocked
-    fix_determination --> done_blocked : gates.kind_route.exit_code: 4, gates.kind_unchanged.exit_code: 1, kind_status: blocked
-    fix_determination --> done_blocked : gates.kind_route.exit_code: 66, gates.kind_unchanged.exit_code: 1, kind_status: blocked
-    fix_determination --> done_blocked : gates.kind_route.exit_code: 2, gates.kind_unchanged.exit_code: 2, kind_status: blocked
+    fix_determination --> release_issue : gates.kind_route.exit_code: 1, gates.kind_unchanged.exit_code: 1, kind_status: blocked
+    fix_determination --> release_issue : gates.kind_route.exit_code: 4, gates.kind_unchanged.exit_code: 1, kind_status: blocked
+    fix_determination --> release_issue : gates.kind_route.exit_code: 66, gates.kind_unchanged.exit_code: 1, kind_status: blocked
+    fix_determination --> release_issue : gates.kind_route.exit_code: 2, gates.kind_unchanged.exit_code: 2, kind_status: blocked
     hosted_record --> ci_monitor : gates.hosted_read.exit_code: 0, gates.hosted_ready.exit_code: 0
     hosted_record --> verification_ready : gates.hosted_read.exit_code: 1, vars.VERIFICATION: local
     hosted_record --> verification_deferred : gates.hosted_read.exit_code: 1, vars.VERIFICATION: hosted-ci
     hosted_record --> verification_plan : gates.hosted_read.exit_code: 1, vars.VERIFICATION: auto
-    hosted_record --> done_blocked : gates.hosted_read.exit_code: 3
-    hosted_record --> done_blocked : gates.hosted_read.exit_code: 75, hosted_status: blocked
-    hosted_record --> done_blocked : gates.hosted_read.exit_code: 2, hosted_status: blocked
-    hosted_record --> done_blocked : gates.hosted_read.exit_code: -1, hosted_status: blocked
+    hosted_record --> release_issue : gates.hosted_read.exit_code: 3
+    hosted_record --> release_issue : gates.hosted_read.exit_code: 75, hosted_status: blocked
+    hosted_record --> release_issue : gates.hosted_read.exit_code: 2, hosted_status: blocked
+    hosted_record --> release_issue : gates.hosted_read.exit_code: -1, hosted_status: blocked
     implementation --> changed_paths_record : gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete
     implementation --> changed_paths_record : gates.on_feature_branch_impl.exit_code: 0, implementation_status: verification_rerun
     implementation --> implementation : implementation_status: partial_tests_failing_retry
@@ -126,28 +126,28 @@ stateDiagram-v2
     light_review --> review_level_check : gates.light_level.exit_code: 12, light_outcome: escalate
     light_review --> review_level_check : gates.light_level.exit_code: 13, light_outcome: escalate
     light_review --> implementation : gates.light_carried.exit_code: 1, gates.light_recorded.exit_code: 0, gates.light_verdict.exit_code: 1, light_outcome: blocking_retry
-    light_review --> done_blocked : gates.light_carried.exit_code: 1, gates.light_verdict.exit_code: 1, light_outcome: blocking_escalate
-    light_review --> done_blocked : gates.light_carried.exit_code: 1, gates.light_verdict.exit_code: 2, light_outcome: blocking_escalate
+    light_review --> release_issue : gates.light_carried.exit_code: 1, gates.light_verdict.exit_code: 1, light_outcome: blocking_escalate
+    light_review --> release_issue : gates.light_carried.exit_code: 1, gates.light_verdict.exit_code: 2, light_outcome: blocking_escalate
     offload_arm_preloaded --> probe_draw
     offload_arm_withheld --> probe_draw
     offload_canary --> offload_arm_withheld : gates.offload_arm.exit_code: 0
     offload_canary --> offload_arm_preloaded : gates.offload_arm.exit_code: 1
     offload_canary --> probe_draw : gates.offload_arm.exit_code: 3
     pass_counting --> finalization : gates.fix_green.exit_code: 0, gates.tests_counted.exit_code: 0
-    pass_counting --> done_blocked : gates.tests_counted.exit_code: 3
+    pass_counting --> release_issue : gates.tests_counted.exit_code: 3
     pass_counting --> implementation : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
     pass_counting --> implementation : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 1
     pass_counting --> implementation : counting_status: declined, gates.tests_counted.exit_code: 1
     pass_counting --> implementation : counting_status: test_gap, gates.tests_counted.exit_code: 1
     pass_counting --> implementation : counting_status: test_gap, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
-    pass_counting --> done_blocked : counting_status: blocked, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
-    pass_counting --> done_blocked : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0
-    pass_counting --> done_blocked : counting_status: blocked, gates.tests_counted.exit_code: 1
-    pass_counting --> done_blocked : counting_status: blocked, gates.tests_counted.exit_code: 2
+    pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0
+    pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0
+    pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 1
+    pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 2
     plan_context_injection --> setup_plan_backed : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, issue_source: github, status: completed
     plan_context_injection --> plan_validation : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, issue_source: plan_outline, status: completed
     plan_context_injection --> setup_plan_backed : gates.await_removals.exit_code: 0, status: override
-    plan_context_injection --> done_blocked : status: blocked
+    plan_context_injection --> release_issue : status: blocked
     plan_validation --> setup_plan_backed : gates.step_detail.exit_code: 0, verdict: proceed
     plan_validation --> decide_first : verdict: exit
     post_research_validation --> setup_free_form : gates.await_removals.exit_code: 0, verdict: ready
@@ -158,16 +158,16 @@ stateDiagram-v2
     pr_creation --> ci_monitor : gates.closing_keyword.exit_code: 0, gates.hosted_record_line.exit_code: 0, gates.pr_body_conformant.exit_code: 0, gates.probe_ack.exit_code: 4, gates.probe_value_absent.exit_code: 0, gates.verification_deferral_recorded.exit_code: 0, gates.verification_rerun_recorded.exit_code: 0, pr_status: created
     pr_creation --> ci_monitor : gates.closing_keyword.exit_code: 0, gates.hosted_record_line.exit_code: 0, gates.pr_body_conformant.exit_code: 0, gates.probe_ack.exit_code: 5, gates.probe_value_absent.exit_code: 0, gates.verification_deferral_recorded.exit_code: 0, gates.verification_rerun_recorded.exit_code: 0, pr_status: created
     pr_creation --> ci_monitor : gates.closing_keyword.exit_code: 0, gates.hosted_record_line.exit_code: 0, gates.pr_body_conformant.exit_code: 0, gates.probe_ack.exit_code: 6, gates.probe_value_absent.exit_code: 0, gates.verification_deferral_recorded.exit_code: 0, gates.verification_rerun_recorded.exit_code: 0, pr_status: created
-    pr_creation --> done_blocked : gates.closing_keyword.exit_code: 1, pr_status: created
+    pr_creation --> release_issue : gates.closing_keyword.exit_code: 1, pr_status: created
     pr_creation --> done : pr_status: shared, vars.SHARED_BRANCH: {"is_set":true}
     pr_creation --> pr_creation : pr_status: creation_failed_retry
-    pr_creation --> done_blocked : pr_status: creation_failed_escalate
+    pr_creation --> release_issue : pr_status: creation_failed_escalate
     pr_precheck --> check_exit : gates.branch_docs_visibility.exit_code: 1, precheck_status: check_unsatisfiable
     pr_precheck --> probe_near : gates.branch_docs_visibility.exit_code: 0, gates.on_feature_branch_pr.exit_code: 0, gates.probe_value_absent.exit_code: 0, gates.tests_still_counted.exit_code: 0
     pr_precheck --> probe_near : gates.branch_docs_visibility.exit_code: 0, gates.on_feature_branch_pr.exit_code: 1, gates.probe_value_absent.exit_code: 0, gates.tests_still_counted.exit_code: 0, precheck_status: override
     pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 1, precheck_status: recount
     pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 3, precheck_status: recount
-    pr_precheck --> done_blocked : gates.on_feature_branch_pr.exit_code: 1, precheck_status: blocked
+    pr_precheck --> release_issue : gates.on_feature_branch_pr.exit_code: 1, precheck_status: blocked
     probe_arm_far --> fix_determination
     probe_arm_far_redeliver --> fix_determination
     probe_arm_near --> fix_determination
@@ -183,11 +183,12 @@ stateDiagram-v2
     qa_validation --> verification_deferred : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 0, vars.VERIFICATION: hosted-ci
     qa_validation --> verification_plan : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 0, vars.VERIFICATION: auto
     qa_validation --> implementation : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 1, qa_outcome: blocking_retry
-    qa_validation --> done_blocked : gates.qa_carried.exit_code: 1, gates.qa_verdict.exit_code: 1, qa_outcome: blocking_escalate
-    qa_validation --> done_blocked : gates.qa_carried.exit_code: 1, gates.qa_verdict.exit_code: 2, qa_outcome: blocking_escalate
+    qa_validation --> release_issue : gates.qa_carried.exit_code: 1, gates.qa_verdict.exit_code: 1, qa_outcome: blocking_escalate
+    qa_validation --> release_issue : gates.qa_carried.exit_code: 1, gates.qa_verdict.exit_code: 2, qa_outcome: blocking_escalate
+    release_issue --> done_blocked : gates.release.exit_code: 0
     reproduce --> implementation : gates.red_recorded.exit_code: 0
-    reproduce --> done_blocked : gates.red_recorded.exit_code: 1, reproduce_status: blocked
-    reproduce --> done_blocked : gates.red_recorded.exit_code: 2, reproduce_status: blocked
+    reproduce --> release_issue : gates.red_recorded.exit_code: 1, reproduce_status: blocked
+    reproduce --> release_issue : gates.red_recorded.exit_code: 2, reproduce_status: blocked
     research --> post_research_validation
     result_check --> done : gates.result_fields.exit_code: 0
     result_check --> done_already_complete : gates.result_fields.exit_code: 3
@@ -217,53 +218,62 @@ stateDiagram-v2
     review --> qa_validation : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: light
     review --> qa_validation : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: {"is_set":false}
     review --> implementation : gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 1, review_outcome: blocking_retry
-    review --> done_blocked : gates.review_carried.exit_code: 1, gates.review_verdict.exit_code: 1, review_outcome: blocking_escalate
-    review --> done_blocked : gates.review_carried.exit_code: 1, gates.review_verdict.exit_code: 2, review_outcome: blocking_escalate
+    review --> release_issue : gates.review_carried.exit_code: 1, gates.review_verdict.exit_code: 1, review_outcome: blocking_escalate
+    review --> release_issue : gates.review_carried.exit_code: 1, gates.review_verdict.exit_code: 2, review_outcome: blocking_escalate
     review_level_check --> light_review : gates.level_floor.exit_code: 0, gates.level_route.exit_code: 11
     review_level_check --> scrutiny : gates.level_floor.exit_code: 0, gates.level_route.exit_code: 12
     review_level_check --> scrutiny : gates.level_floor.exit_code: 0, gates.level_route.exit_code: 13
-    review_level_check --> done_blocked : gates.level_floor.exit_code: 1, level_status: blocked
+    review_level_check --> release_issue : gates.level_floor.exit_code: 1, level_status: blocked
     scrutiny --> review : gates.scrutiny_carried.exit_code: 0
     scrutiny --> review : gates.has_commits.exit_code: 0, gates.scrutiny_carried.exit_code: 1, gates.scrutiny_recorded.exit_code: 0, gates.scrutiny_verdict.exit_code: 0
     scrutiny --> implementation : gates.scrutiny_carried.exit_code: 1, gates.scrutiny_recorded.exit_code: 0, gates.scrutiny_verdict.exit_code: 1, scrutiny_outcome: blocking_retry
-    scrutiny --> done_blocked : gates.scrutiny_carried.exit_code: 1, gates.scrutiny_verdict.exit_code: 1, scrutiny_outcome: blocking_escalate
-    scrutiny --> done_blocked : gates.scrutiny_carried.exit_code: 1, gates.scrutiny_verdict.exit_code: 2, scrutiny_outcome: blocking_escalate
+    scrutiny --> release_issue : gates.scrutiny_carried.exit_code: 1, gates.scrutiny_verdict.exit_code: 1, scrutiny_outcome: blocking_escalate
+    scrutiny --> release_issue : gates.scrutiny_carried.exit_code: 1, gates.scrutiny_verdict.exit_code: 2, scrutiny_outcome: blocking_escalate
     setup_free_form --> analysis : gates.baseline_exists.exists: true, gates.on_feature_branch.exit_code: 0, status: completed
     setup_free_form --> analysis : status: override
-    setup_free_form --> done_blocked : status: blocked
+    setup_free_form --> release_issue : status: blocked
     setup_free_form --> analysis
     setup_issue_backed --> staleness_check : gates.baseline_exists.exists: true, gates.on_feature_branch.exit_code: 0, status: completed
     setup_issue_backed --> staleness_check : status: override
-    setup_issue_backed --> done_blocked : status: blocked
+    setup_issue_backed --> release_issue : status: blocked
     setup_issue_backed --> staleness_check
     setup_plan_backed --> analysis : vars.SHARED_BRANCH: {"is_set":true}
     setup_plan_backed --> analysis : gates.baseline_exists.exists: true, gates.on_feature_branch.exit_code: 0, status: completed, vars.SHARED_BRANCH: {"is_set":false}
     setup_plan_backed --> analysis : gates.baseline_exists.exists: true, status: override, vars.SHARED_BRANCH: {"is_set":false}
-    setup_plan_backed --> done_blocked : status: blocked, vars.SHARED_BRANCH: {"is_set":false}
+    setup_plan_backed --> release_issue : status: blocked, vars.SHARED_BRANCH: {"is_set":false}
     staleness_check --> analysis : gates.staleness_fresh.exit_code: 0
     staleness_check --> introspection : gates.staleness_fresh.exit_code: 1
     staleness_check --> analysis : gates.staleness_fresh.exit_code: 3
     staleness_check --> analysis : gates.staleness_fresh.exit_code: -1
     staleness_check --> analysis : gates.staleness_fresh.exit_code: 2, staleness_signal: override
-    staleness_check --> done_blocked : gates.staleness_fresh.exit_code: 2, staleness_signal: blocked
+    staleness_check --> release_issue : gates.staleness_fresh.exit_code: 2, staleness_signal: blocked
+    take_issue --> setup_issue_backed : gates.claim.exit_code: 0
+    take_issue --> take_issue_write : gates.claim.exit_code: 20
+    take_issue --> done_blocked : gates.claim.exit_code: 10
+    take_issue --> done_blocked : gates.claim.exit_code: 2, status: blocked
+    take_issue_write --> setup_issue_backed : gates.verify_take.exit_code: 0, write: ran
+    take_issue_write --> release_issue : gates.verify_take.exit_code: 10, write: ran
+    take_issue_write --> release_issue : gates.verify_take.exit_code: 13, write: ran
+    take_issue_write --> release_issue : gates.verify_take.exit_code: 2, status: blocked
+    take_issue_write --> release_issue : gates.verify_take.exit_code: -1, status: blocked
     task_validation --> research : verdict: proceed
     task_validation --> decide_first : verdict: exit
     verification --> pass_counting : gates.verification_verdict.exit_code: 0
     verification --> implementation : gates.verification_verdict.exit_code: 1
     verification --> verification_ready : gates.verification_verdict.exit_code: 6
-    verification --> done_blocked : gates.verification_verdict.exit_code: 7, verification_status: blocked
-    verification --> done_blocked : gates.verification_verdict.exit_code: 3
-    verification --> done_blocked : gates.verification_verdict.exit_code: 4
+    verification --> release_issue : gates.verification_verdict.exit_code: 7, verification_status: blocked
+    verification --> release_issue : gates.verification_verdict.exit_code: 3
+    verification --> release_issue : gates.verification_verdict.exit_code: 4
     verification --> verification_hosted : gates.route_reason_given.exit_code: 0, gates.verification_route.exit_code: 0, gates.verification_verdict.exit_code: 5, verification_status: hosted_of_record
     verification --> implementation : gates.verification_verdict.exit_code: 5, verification_status: fix
-    verification --> done_blocked : gates.verification_verdict.exit_code: 5, verification_status: blocked
+    verification --> release_issue : gates.verification_verdict.exit_code: 5, verification_status: blocked
     verification --> verification : gates.route_reason_given.exit_code: 0, gates.verification_verdict.exit_code: 5, verification_status: rerun
-    verification --> done_blocked : gates.verification_verdict.exit_code: 75, verification_status: blocked
+    verification --> release_issue : gates.verification_verdict.exit_code: 75, verification_status: blocked
     verification --> verification : gates.route_reason_given.exit_code: 0, gates.verification_verdict.exit_code: 75, verification_status: rerun
-    verification --> done_blocked : gates.verification_verdict.exit_code: 2, verification_status: blocked
-    verification --> done_blocked : gates.verification_verdict.exit_code: -1, verification_status: blocked
+    verification --> release_issue : gates.verification_verdict.exit_code: 2, verification_status: blocked
+    verification --> release_issue : gates.verification_verdict.exit_code: -1, verification_status: blocked
     verification_deferred --> pass_counting : vars.VERIFICATION: hosted-ci, vars.VERIFICATION_DEFERRAL_REASON: {"is_set":true}
-    verification_deferred --> done_blocked : vars.VERIFICATION: hosted-ci, vars.VERIFICATION_DEFERRAL_REASON: {"is_set":false}
+    verification_deferred --> release_issue : vars.VERIFICATION: hosted-ci, vars.VERIFICATION_DEFERRAL_REASON: {"is_set":false}
     verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 0, vars.VERIFICATION: auto
     verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 4, vars.VERIFICATION: auto
     verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 3, vars.VERIFICATION: auto
@@ -272,16 +282,16 @@ stateDiagram-v2
     verification_hosted --> verification_ready : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: local
     verification_hosted --> verification_deferred : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: hosted-ci
     verification_hosted --> verification_plan : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: auto
-    verification_hosted --> done_blocked : gates.hosted_record_valid.exit_code: 2, hosted_status: blocked
-    verification_hosted --> done_blocked : gates.hosted_record_valid.exit_code: -1, hosted_status: blocked
+    verification_hosted --> release_issue : gates.hosted_record_valid.exit_code: 2, hosted_status: blocked
+    verification_hosted --> release_issue : gates.hosted_record_valid.exit_code: -1, hosted_status: blocked
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 0
     verification_plan --> verification_ready : gates.verification_route_plan.exit_code: 1
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 3
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 2
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: -1
-    verification_plan --> done_blocked : gates.verification_route_plan.exit_code: 5, plan_status: blocked
+    verification_plan --> release_issue : gates.verification_route_plan.exit_code: 5, plan_status: blocked
     verification_ready --> verification : verification_go: go
-    verification_ready --> done_blocked : verification_go: blocked
+    verification_ready --> release_issue : verification_go: blocked
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1
     done --> [*]
@@ -491,6 +501,9 @@ stateDiagram-v2
     note left of qa_validation
         gate: qa_verdict
     end note
+    note left of release_issue
+        gate: release
+    end note
     note left of reproduce
         gate: red_recorded
     end note
@@ -556,6 +569,12 @@ stateDiagram-v2
     end note
     note left of staleness_check
         gate: staleness_fresh
+    end note
+    note left of take_issue
+        gate: claim
+    end note
+    note left of take_issue_write
+        gate: verify_take
     end note
     note left of verification
         gate: route_reason_given

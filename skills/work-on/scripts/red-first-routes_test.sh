@@ -101,8 +101,16 @@ RF="$PLUGIN_ROOT/skills/work-on/scripts/red-first.sh"
 # an allowlisted environment.
 GH_ISSUES="$WORKDIR/issues"
 mkdir -p "$WORKDIR/bin" "$GH_ISSUES"
+# take_issue's claim read (`gh api ...`) goes to the shared stand-in, which
+# answers with an issue the login `me` already holds, so the walk takes it
+# with no write.
+. "$PLUGIN_ROOT/scripts/lib/gh-issue-testlib.sh"
+_path=$PATH
+gh_issue_stand_in "$WORKDIR/claimgh"
+PATH=$_path
 {
     echo '#!/usr/bin/env bash'
+    printf '[ "$1" = api ] && exec "%s/gh" "$@"\n' "$WORKDIR/claimgh"
     echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
     printf 'f="%s/$3.json"\n' "$GH_ISSUES"
     echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'
@@ -129,11 +137,11 @@ q() { jq -r "$1" "$COMPILED" 2>/dev/null; }
 [ "$(q '.variables.FIX_REPORT.rebind // false')" = false ] && pass "FIX_REPORT is not rebindable" || fail "FIX_REPORT is rebindable"
 [ "$(q '[.states.probe_draw.transitions[], .states.probe_arm_near.transitions[], .states.probe_arm_far.transitions[], .states.probe_arm_far_redeliver.transitions[] | .target | select(startswith("probe_arm_") | not)] | unique | join(",")')" = fix_determination ] \
     && pass "the probe's states go to fix_determination" || fail "the probe's states go to [$(q '[.states.probe_draw.transitions[].target] | join(",")')]"
-[ "$(q '[.states.fix_determination.transitions[] | select(.target != "done_blocked") | "\(.when | to_entries | map("\(.key)=\(.value)") | join("+"))>\(.target)"] | join(",")')" = "gates.kind_route.exit_code=0>implementation,gates.kind_route.exit_code=3>reproduce" ] \
+[ "$(q '[.states.fix_determination.transitions[] | select(.target != "release_issue") | "\(.when | to_entries | map("\(.key)=\(.value)") | join("+"))>\(.target)"] | join(",")')" = "gates.kind_route.exit_code=0>implementation,gates.kind_route.exit_code=3>reproduce" ] \
     && pass "fix_determination: kind_route 0 (a change) to implementation, 3 (a fix) to reproduce" || fail "fix_determination routes [$(q '.states.fix_determination.transitions')]"
 case "$(q '.states.fix_determination.gates.kind_route.command')" in *'fix-kind.sh" kind '*'--exit --current "{{UNIT_KIND}}"'*) pass "kind_route runs fix-kind.sh kind --exit --current UNIT_KIND" ;; *) fail "kind_route is [$(q '.states.fix_determination.gates.kind_route')]" ;; esac
-[ "$(q '[.states.fix_determination.transitions[] | select(.target == "done_blocked") | .when["gates.kind_route.exit_code"]] | sort | map(tostring) | join(",")')" = "1,2,4,66" ] \
-    && pass "fix_determination stops only when kind_route held (1, 2, 4, 66)" || fail "fix_determination's done_blocked edges are [$(q '[.states.fix_determination.transitions[] | select(.target == "done_blocked") | .when]')]"
+[ "$(q '[.states.fix_determination.transitions[] | select(.target == "release_issue") | .when["gates.kind_route.exit_code"]] | sort | map(tostring) | join(",")')" = "1,2,4,66" ] \
+    && pass "fix_determination stops only when kind_route held (1, 2, 4, 66)" || fail "fix_determination's release_issue edges (stops, by way of the hand-back) are [$(q '[.states.fix_determination.transitions[] | select(.target == "release_issue") | .when]')]"
 case "$(q '.states.fix_determination.default_action.command')" in *"fix-kind.sh\" resolve"*) pass "fix_determination's action is fix-kind.sh resolve" ;; *) fail "fix_determination's action is [$(q '.states.fix_determination.default_action.command')]" ;; esac
 [ "$(q '[.states.reproduce.transitions[] | select(.target == "implementation") | .when | keys | join("+")] | join(",")')" = "gates.red_recorded.exit_code" ] \
     && pass "reproduce reaches implementation only on red_recorded" || fail "reproduce's edges to implementation are [$(q '.states.reproduce.transitions')]"

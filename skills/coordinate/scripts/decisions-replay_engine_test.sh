@@ -96,6 +96,8 @@ mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
 cp "$HERE"/*.sh "$HERE"/*.jq "$S/"
 cp -R "$HERE/../references" "$PR/skills/coordinate/"
 chmod +x "$S"/*.sh
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$PR/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$PR/scripts/lib/"
 
 # --- the skeleton template ---------------------------------------------------------------
 
@@ -105,7 +107,7 @@ decision_withdraw_send decision_reply decision_reply_send decision_redirect deci
 PASSTHROUGH="take_report pick_facts classify_report"
 # Stand-ins where the run stops: states this suite doesn't drive, whatever
 # their real routes (report_link, for one, loops back to report_facts).
-TERMINAL="record_conflict rebrief surface report_link decision_apply leg_pick quiet_check merged_facts teardown rotation_end done_stopped roadmap_status milestone_reopen failure reconcile_pass finding_facts director_hold off_path_facts"
+TERMINAL="record_conflict rebrief surface report_link decision_apply leg_pick quiet_check merged_facts teardown rotation_end done_stopped release_roadmap_stopped roadmap_status milestone_reopen failure reconcile_pass finding_facts director_hold off_path_facts"
 
 # block <state>: the state's YAML block, from its `  <state>:` line to the next state's.
 block() {
@@ -290,7 +292,7 @@ drive() {
         st=$(at "$s")
         case "$st" in
             wait|pick_facts|classify_report|gone) return 0 ;;
-            record_conflict|rebrief|surface|decision_apply|leg_pick|quiet_check|merged_facts|teardown|rotation_end|done_stopped|roadmap_status) return 0 ;;
+            record_conflict|rebrief|surface|decision_apply|leg_pick|quiet_check|merged_facts|teardown|rotation_end|done_stopped|release_roadmap_stopped|roadmap_status) return 0 ;;
             take_report) tick "$s" --with-data '{"go":"go"}' ;;
             decision_take) rd "$s" --take; tick "$s" --with-data '{"taken":"taken"}' ;;
             decision_verdict)

@@ -458,7 +458,7 @@ fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
 
 /// A koto newer than any release without the flag, which offers it.
 fn offer_the_flag(s: &Standin) {
-    s.write("version", "0.48.0");
+    s.write("version", "0.49.0");
     s.write("deadline-flag", "");
 }
 

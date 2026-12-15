@@ -44,7 +44,9 @@
 #
 # Served: api (GET issues listing with --paginate, repos/R, branches, collaborator
 # permission, contents, git/ref, git/commits; POST git/commits, git/refs;
-# DELETE git/refs; graphql author/editor queries), issue create|edit|close|view,
+# DELETE git/refs; graphql author/editor queries, scripts/unit-claim.sh's
+# one-issue claim read), issue create|edit (body, title, --add-assignee,
+# --remove-assignee)|close|view,
 # pr list|view|create|edit|ready. A trailing --jq is applied the way gh does.
 #
 # For the cost capture: GET repos/R/pulls/<n>/commits (the shas listed under
@@ -126,6 +128,7 @@ shift 2 2>/dev/null || shift $#
 
 METHOD=GET JQF= REPO= HEAD= BASE= STATE=open JSONF= TITLE= BODYFILE= PAGINATE=0 DRAFT=0 LIMIT=30 LABEL= INPUT=
 BRANCH=
+ADD_ASSIGNEE= REMOVE_ASSIGNEE=
 FIELDS=
 POSA=()
 while [ $# -gt 0 ]; do
@@ -146,6 +149,8 @@ while [ $# -gt 0 ]; do
         --paginate) PAGINATE=1; shift ;;
         --draft|-d) DRAFT=1; shift ;;
         --input) INPUT=$2; shift 2 ;;
+        --add-assignee) ADD_ASSIGNEE=$2; shift 2 ;;
+        --remove-assignee) REMOVE_ASSIGNEE=$2; shift 2 ;;
         -*) unexpected ;;
         *) POSA+=("$1"); shift ;;
     esac
@@ -242,6 +247,86 @@ case "$W1 $W2" in
                 | if ($db.graphql_partial // false) and ($rs | length) > 0 then .data["i\(($rs | length) - 1)"] = null | del(.errors) else . end' "$GH_DB")
             emit "$out"
             case "$out" in *'"errors"'*) echo "gh: Could not resolve to an issue or pull request" >&2; exit 1 ;; esac
+            exit 0 ;;
+        esac
+        case "$q" in *"query pickClaims("*)
+            # pick-facts.sh's one claim read of the roadmap units' issues:
+            # field u<k> is issue n<k> of o<k>/r<k>, `parent` the roadmap's
+            # own issue (po/pr/pn) when asked, and `viewer` the DB's login.
+            # An issue carries its claim facts in the DB: assignees
+            # [login], closing [{number, url, state, merged, author,
+            # association, updatedAt}] (author null is a deleted account),
+            # referencing [{state, updatedAt}], updatedAt, and truncated
+            # ("assignees" or "closing"). One the DB lacks answers a null
+            # issue with an error and exit 1, as GitHub and gh do.
+            reqs= k=0
+            while [ -n "$(field "o$k")" ]; do
+                reqs="$reqs$k $(field "o$k")/$(field "r$k") $(field "n$k")"$'\n'
+                k=$((k + 1))
+            done
+            par=
+            [ -z "$(field po)" ] || par="$(field po)/$(field pr) $(field pn)"
+            out=$(jq -c --arg q "$reqs" --arg p "$par" --arg login "$LOGIN" '. as $db
+                | def conn($n; $t): {pageInfo: {hasNextPage: $t}, nodes: $n};
+                  def find($r; $n): [$db.issues[]? | select((.repo | ascii_downcase) == ($r | ascii_downcase) and (.number | tostring) == $n)][0];
+                  def claim($r): {nameWithOwner: $r, issue: (if . == null then null else
+                    {state: (.state | ascii_upcase), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
+                     assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees"),
+                     closedByPullRequestsReferences: conn((.closing // []) | map({number: (.number // 1),
+                         url: (.url // "https://github.com/\($r)/pull/\(.number // 1)"), state: (.state // "OPEN"),
+                         merged: (.merged // false), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
+                         authorAssociation: (.association // "COLLABORATOR"),
+                         author: (if has("author") and .author == null then null else {login: (.author // "alice")} end)});
+                         .truncated == "closing"),
+                     timelineItems: {nodes: ((.referencing // []) | map({source: {state: (.state // "OPEN"), updatedAt}}))}} end)};
+                ($q | split("\n") | map(select(. != "") | split(" "))) as $rs
+                | (reduce $rs[] as $x ({viewer: {login: $login}};
+                      .["u\($x[0])"] = (find($x[1]; $x[2]) | claim($x[1]))))
+                | (if $p == "" then . else ($p | split(" ")) as $pp
+                   | .parent = (find($pp[0]; $pp[1]) | if . == null then {issue: null} else
+                       {issue: {state: (.state | ascii_upcase),
+                                assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees")}} end) end) as $d
+                | {data: $d} + (if any($d | to_entries[] | select(.key != "viewer") | .value; .issue == null)
+                                then {errors: [{type: "NOT_FOUND", message: "Could not resolve to an Issue"}]} else {} end)' "$GH_DB")
+            emit "$out"
+            case "$out" in *'"errors"'*) echo "gh: Could not resolve to an Issue" >&2; exit 1 ;; esac
+            exit 0 ;;
+        esac
+        case "$q" in *'query($owner: String!, $repo: String!, $number: Int!'*)
+            # scripts/unit-claim.sh's read of one issue (owner/repo/number),
+            # its parent (powner/prepo/pnumber) when asked, and `viewer` when
+            # the query names it. The issue's claim facts are pickClaims'.
+            # One the DB lacks answers a null issue with an error and exit 1.
+            # The query runs over several lines, and field reads only its
+            # first, so the viewer is looked for in the whole call.
+            vw=0
+            case "$ALL" in *"viewer { login }"*) vw=1 ;; esac
+            par=
+            [ -z "$(field powner)" ] || par="$(field powner)/$(field prepo) $(field pnumber)"
+            out=$(jq -c --arg r "$(field owner)/$(field repo)" --arg n "$(field number)" --arg p "$par" --arg login "$LOGIN" --argjson vw "$vw" '. as $db
+                | def conn($n; $t): {pageInfo: {hasNextPage: $t}, nodes: $n};
+                  def find($r; $n): [$db.issues[]? | select((.repo | ascii_downcase) == ($r | ascii_downcase) and (.number | tostring) == $n)][0];
+                  def facts($r): if . == null then null else
+                    {state: (.state | ascii_upcase), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
+                     assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees"),
+                     closedByPullRequestsReferences: conn((.closing // []) | map({number: (.number // 1),
+                         url: (.url // "https://github.com/\($r)/pull/\(.number // 1)"), state: (.state // "OPEN"),
+                         merged: (.merged // false), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
+                         authorAssociation: (.association // "COLLABORATOR"),
+                         author: (if has("author") and .author == null then null else {login: (.author // "alice")} end)});
+                         .truncated == "closing"),
+                     timelineItems: {nodes: ((.referencing // []) | map({source: {state: (.state // "OPEN"), updatedAt}}))}} end;
+                {repository: {nameWithOwner: $r, issue: (find($r; $n) | facts($r))}}
+                + (if $vw == 1 then {viewer: {login: $login}} else {} end)
+                + (if $p == "" then {} else ($p | split(" ")) as $pp
+                   | {parent: {nameWithOwner: $pp[0], issue: (find($pp[0]; $pp[1]) | if . == null then null else
+                       {state: (.state | ascii_upcase),
+                        assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees")} end)}} end)
+                | . as $d
+                | {data: $d} + (if $d.repository.issue == null or ($p != "" and $d.parent.issue == null)
+                                then {errors: [{type: "NOT_FOUND", message: "Could not resolve to an Issue"}]} else {} end)' "$GH_DB")
+            emit "$out"
+            case "$out" in *'"errors"'*) echo "gh: Could not resolve to an Issue" >&2; exit 1 ;; esac
             exit 0 ;;
         esac
         kind=issue
@@ -516,6 +601,14 @@ case "$W1 $W2" in
         --arg r "$REPO" --argjson n "$n" --rawfile b "$BODYFILE" --arg l "$LOGIN"
     [ -n "$TITLE" ] && dbset '(.issues[] | select(.repo == $r and .number == $n)) |= (.title = $t | .editor = $l)' \
         --arg r "$REPO" --argjson n "$n" --arg t "$TITLE" --arg l "$LOGIN"
+    # An assignee write lands unless the DB's "drop_assignee_writes" is set,
+    # which answers success and writes nothing, as GitHub does for a login
+    # without access.
+    if [ -n "$ADD_ASSIGNEE$REMOVE_ASSIGNEE" ] && ! jq -e '.drop_assignee_writes // false' "$GH_DB" > /dev/null; then
+        dbset '(.issues[] | select(.repo == $r and .number == $n)).assignees |=
+                (((. // []) - [$rm]) + (if $add == "" or ((. // []) | index([$add])) then [] else [$add] end))' \
+            --arg r "$REPO" --argjson n "$n" --arg add "$ADD_ASSIGNEE" --arg rm "$REMOVE_ASSIGNEE"
+    fi
     echo "https://github.com/$REPO/issues/$n"
     ;;
 "issue close")

@@ -27,7 +27,19 @@ RE_NAME='^[A-Za-z0-9._-]+$'
 # check_worker): a letter or digit, then letters, digits, `.`, `_` or `-`.
 # Every script that holds a topic to its shape uses this one.
 RE_TOPIC='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-RE_LOGIN='^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$'
+# RE_LOGIN (a GitHub login), lib_redact and lib_scrub live in
+# scripts/lib/claim-state.sh, the reading of a unit's claim, which holds the one
+# login pattern every skill checks a login against. Sourced through this
+# file's own path, so a caller's HERE doesn't have to reach it. The path is
+# followed through symlinks first (no readlink -f, which macOS lacks), so a
+# directory of links to these scripts still reaches the repository's library.
+_sc_src=${BASH_SOURCE[0]}
+while [ -L "$_sc_src" ]; do
+    _sc_link=$(readlink "$_sc_src")
+    case $_sc_link in /*) _sc_src=$_sc_link ;; *) _sc_src=$(dirname "$_sc_src")/$_sc_link ;; esac
+done
+. "$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
+unset _sc_src _sc_link
 RE_NUM='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
@@ -46,20 +58,6 @@ lib_sha256() {
         if command -v sha256sum > /dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
         else shasum -a 256 < "$1" | cut -d' ' -f1; fi
     } 2> /dev/null
-}
-
-# lib_redact: replace anything shaped like a GitHub token (a ghp_, gho_,
-# ghu_, ghs_ or ghr_ prefix, or github_pat_, then six or more token
-# characters) and drop control characters. The one token rule; lib_scrub and
-# board-lib.sh's bl_scrub differ only in how much text they keep.
-lib_redact() {
-    sed -E 's/(gh[pousr]_[A-Za-z0-9_]{6,}|github_pat_[A-Za-z0-9_]{6,})/[redacted]/g' | tr -d '\000-\010\013\014\016-\037'
-}
-
-# lib_scrub: a gh error quoted inside one diagnostic, redacted and capped at
-# 300 bytes, so it can never carry a credential.
-lib_scrub() {
-    lib_redact | head -c 300
 }
 
 # lib_facts: the run's scope, name and host. From the session's init variables

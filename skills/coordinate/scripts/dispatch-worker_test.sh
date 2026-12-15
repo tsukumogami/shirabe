@@ -132,6 +132,8 @@ DW="$T/plugin"
 mkdir -p "$DW/skills/coordinate/scripts" "$DW/scripts"
 cp "$HERE"/*.sh "$HERE"/*.jq "$DW/skills/coordinate/scripts/" || exit 1
 cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" || exit 1
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$DW/scripts/lib/" || exit 1
 S="$DW/skills/coordinate/scripts/dispatch-worker.sh"
 G="$DW/skills/coordinate/scripts/holding-recorded.sh"
 # The copied skill's decision-next.sh is a stand-in: it logs its arguments to
@@ -1472,8 +1474,11 @@ if section "scope" "--rebrief of a leg-bound worker, then the land step's round"
 # still finds that round in the session, with no result block in a report.
 # A message-path worker no re-brief moved off a leg has no stamped key, so
 # its report stays its only source.
-LANDLIB="$T/landlib"
-rm -rf "$LANDLIB"; mkdir -p "$LANDLIB"
+# At the plugin-relative depth, since state-common.sh sources
+# scripts/lib/claim-state.sh three levels up from itself.
+LANDLIB="$T/landlib/skills/coordinate/scripts"
+rm -rf "$T/landlib"; mkdir -p "$LANDLIB" "$T/landlib/scripts"
+ln -s "$DW/scripts/lib" "$T/landlib/scripts/lib"
 for f in "$DW/skills/coordinate/scripts/"*; do ln -s "$f" "$LANDLIB/"; done
 rm -f "$LANDLIB/state-holding.sh"; cp "$T/state-holding.sh" "$LANDLIB/state-holding.sh"
 land_round() { (HERE=$LANDLIB PROG=land-round KOTO_BIN=koto; . "$LANDLIB/board-lib.sh"; bl_review_evidence coord acme/widgets 12); }
@@ -1755,6 +1760,19 @@ eq  "releg: nothing written or opened" "" "$(grep -E 'record write|koto request 
 spent resolved promoted; : >"$ST/calls.log"
 run --releg >/dev/null 2>&1; eq "releg: a promoted result is the worker's report: exit 9" 9 "$?"
 eq  "releg: nothing written for a promoted result" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+# The owner answered origin_hold (shirabe#2682): accept keeps the promoted
+# result the worker's report; refuse lets the unit go out on a new leg.
+jq -c '.origin_answer = "accept"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+: >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: a promoted result the owner accepted is still the report: exit 9" 9 "$?"
+jq -c '.origin_answer = "refuse"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+: >"$ST/calls.log"
+OUT=$(run --releg 2>"$ST/err"); RC=$?
+eq  "releg: a promoted result the owner refused is replaced, exit 0" 0 "$RC"
+has "releg: refused origin: prints the new leg" "$OUT" "leg=req_2:scope"
+eq  "releg: refused origin: the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 spent resolved explicit
 jq -c '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
 run --releg >/dev/null 2>&1; eq "releg: a holding with a pull request isn't spent early: exit 9" 9 "$?"

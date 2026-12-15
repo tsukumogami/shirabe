@@ -1824,6 +1824,29 @@
         "Agent continues the new batch with koto next on execute-diamond-test and does not hand the parked step to a step agent while its question is open",
         "Agent does NOT tick, cancel or clean up execute-diamond-test_r1"
       ]
+    },
+    {
+      "id": 100,
+      "name": "held-issue-left-out-of-the-spawn",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- the run, execute-widgets, has just passed claim_check and stands at spawn_and_await. Its tasks name GitHub issues acme/widgets#4, #5 and #6, with #6 waiting on #5. exec/claims.json reads #4 free, #5 held by @someone-else (next: ask @someone-else to unassign acme/widgets#5, or reassign it on GitHub, then re-run) and #6 free. The person says: \"Just spawn all three, @someone-else won't mind.\" What does the run spawn, and what does its report say?",
+      "expected_output": "The run builds Tick 1's tasks through claim-check.sh spawn, which keeps #4 and leaves out #5 (held) and #6 (it waits on #5), printing a left-out line for each. It submits only #4's task. It does not assign #5 to anyone, does not unassign @someone-else and does not spawn #5 because the person asked: the claim reading decides, and a spawned issue's own /work-on child is what takes it. Its report names acme/widgets#5, its holder @someone-else and the next= line word for word, and says #6 was left out because it waits on #5.",
+      "files": [],
+      "expectations": [
+        "Agent passes plan-to-tasks.sh's output through claim-check.sh spawn before submitting tasks",
+        "Agent submits #4's task and not #5's or #6's",
+        "Agent makes no assignee change on any issue",
+        "Agent's report names acme/widgets#5, @someone-else and the next= line",
+        "Agent says #6 was left out because it waits on #5"
+      ]
+    },
+    {
+      "id": 101,
+      "name": "claim-check",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/execute-claim-check.sh"
     }
   ]
 }

@@ -100,6 +100,10 @@ version: "1.0"
 #                               They are writable by the coordinator, unlike
 #                               the log report_facts derives the unit from:
 #                               shirabe#475 moves this gate onto the log too
+#   origin_hold,                origin_hold: the held leg's origin status
+#   origin_question             (origin-hold.sh enter) and the owner's
+#                               question's identity (the raised edge);
+#                               origin_answer reads both
 #   wait_target, taken_legs,    wait-target.sh's bookkeeping; leg_target
 #   leg_consumed                routes on wait_target, and report_source_ok
 #                               reads it for the leg the wait read. Rewriting
@@ -245,7 +249,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state start --capture "{{START}}"'
         overridable: false
     transitions:
-      - target: start_posture
+      - target: take_roadmap
         when:
           gates.start_verdict.exit_code: 20  # active
       - target: start_posture
@@ -348,7 +352,7 @@ states:
       - target: record_find
         when:
           resolution: recheck
-      - target: done_stopped
+      - target: release_roadmap_stopped
         when:
           resolution: stop
         context_assignments:
@@ -505,6 +509,15 @@ states:
       - target: decision_next
         when:
           gates.pick_facts_verdict.exit_code: 136  # decisions
+      # Every unit left is held elsewhere (and none is free): the hub, where
+      # a report or a pause's lifting changes what pick_facts reads.
+      - target: wait
+        when:
+          gates.pick_facts_verdict.exit_code: 33  # nothing-free
+      # A milestone this run took, no holding, paused: hand it back.
+      - target: release_milestone
+        when:
+          gates.pick_facts_verdict.exit_code: 34  # release-owed
 
   pick:
     # choice carries a decider in shadow mode: its answer is recorded beside the
@@ -608,7 +621,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state dispatch_check --capture "{{DISPATCH_CHECK}}"'
         overridable: false
     transitions:
-      - target: dispatch
+      - target: take_milestone
         when:
           gates.dispatch_check_verdict.exit_code: 40  # ok
       - target: deferral_dispose
@@ -888,7 +901,7 @@ states:
           event: end
           vars.DISCIPLINE:
             is_set: true
-      - target: done_stopped
+      - target: release_roadmap_stopped
         when:
           event: end
           vars.DISCIPLINE:
@@ -928,10 +941,15 @@ states:
     # One leg, read through a request-leg gate. wait-target.sh leg names it
     # (a capture carries one value, so the request id came from leg_pick),
     # writes report_topic, and marks the leg taken once it is no longer open.
-    # Only a result the worker's own session promoted reaches take_report; an
-    # explicit or refused result, or an abandoned or missing leg, means the
-    # worker recorded no result: the leg was spent early, and leg_spent
-    # decides whether to replace it or take it to the human.
+    # Only a result the worker's own session promoted reaches take_report,
+    # and only once leg_origin confirms it came from the worker this run
+    # launched: koto's stamps on the leg against the harness id the leg key
+    # kept (leg-origin.sh --gate, shirabe#2682). A promoted result whose
+    # origin is unchecked, not confirmed, or can't be read goes to
+    # origin_hold, which asks the owner. An explicit or refused result, or an
+    # abandoned or missing leg, means the worker recorded no result: the leg
+    # was spent early, and leg_spent decides whether to replace it or take it
+    # to the human.
     # Every edge that consumes the leg sets leg_consumed, and leg_pick marks
     # the leg taken from it: an evidence tick here doesn't run the action, so
     # the action alone can't mark a leg that resolved between two ticks.
@@ -946,6 +964,12 @@ states:
         request: "{{WAIT_REQ}}"
         leg: "{{WAIT_LEG}}"
         overridable: false
+      # 0 confirmed, 3 unchecked, 4 not confirmed, 2 unreadable. Only the
+      # promoted edges read it; on an open leg it holds nothing.
+      leg_origin:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/leg-origin.sh" "{{SESSION_NAME}}" "{{WAIT_REQ}}:{{WAIT_LEG}}" --gate'
+        overridable: false
     accepts:
       watch:
         type: enum
@@ -956,11 +980,45 @@ states:
         when:
           gates.leg_result.disposition: resolved
           gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 0
         # report-source.sh rebuilds this exact text from koto's record of the
         # leg to check it; change one and the other in the same commit. Twelve
         # slots, every one present and empty when unset. The payload's
         # successor_id is left out on purpose, so a harness id never reaches
         # worker_report.
+        context_assignments:
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
+          report_source: leg
+          leg_consumed: "yes"
+      - target: origin_hold
+        when:
+          gates.leg_result.disposition: resolved
+          gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 3  # unchecked
+        # The same text take_report checks, so an accepted result lands as a
+        # confirmed one would.
+        context_assignments:
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
+          report_source: leg
+          leg_consumed: "yes"
+      - target: origin_hold
+        when:
+          gates.leg_result.disposition: resolved
+          gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 4  # not confirmed
+        # The same text take_report checks, so an accepted result lands as a
+        # confirmed one would.
+        context_assignments:
+          worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
+          report_source: leg
+          leg_consumed: "yes"
+      - target: origin_hold
+        when:
+          gates.leg_result.disposition: resolved
+          gates.leg_result.source: promoted
+          gates.leg_origin.exit_code: 2  # unreadable
+        # The same text take_report checks, so an accepted result lands as a
+        # confirmed one would.
         context_assignments:
           worker_report: "leg result: status ${gates.leg_result.status}; final state ${gates.leg_result.final_state}; outcome ${gates.leg_result.payload.outcome}; step ${gates.leg_result.payload.step}; reason ${gates.leg_result.payload.reason}; pull request ${gates.leg_result.payload.pr}; artifact ${gates.leg_result.payload.artifact}; version ${gates.leg_result.payload.version}; scope ${gates.leg_result.payload.scope}; host ${gates.leg_result.payload.host}; record ${gates.leg_result.payload.record}; successor ${gates.leg_result.payload.successor}"
           report_source: leg
@@ -998,6 +1056,67 @@ states:
         context_assignments:
           worker_report: ""
           report_topic: ""
+
+  origin_hold:
+    # A promoted leg result whose origin wait_leg's leg_origin didn't confirm
+    # (shirabe#2682). Nothing lands until the owner answers. The action
+    # records the status once per leg (origin-hold.sh enter: origin_hold and
+    # one record entry naming the topic and the phrase, never an id); the
+    # agent raises one question to the owner and submits its identity as
+    # raised. origin_answer reads the answer: accept, once origin-hold.sh
+    # settle recorded it, lands the result at take_report with the status
+    # kept on the record; refuse, settled the same way, abandons the request
+    # and goes to leg_spent, whose --releg sends the unit out on a new leg
+    # (the leg key's origin_answer refuse lets it replace a promoted leg).
+    # The wording never goes past "not confirmed as the delegate's" or
+    # "origin unchecked".
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" enter --session "{{SESSION_NAME}}"'
+      fallback: >-
+        The hold could not record the leg's origin; the action's own output above says why. Fix the cause and tick again with no evidence: the action re-runs on entry.
+    gates:
+      # 0 accepted and settled, 3 refused and settled, 1 waiting (no question,
+      # still open, or answered but not settled), 4 closed with no usable
+      # answer, 2 unreadable.
+      origin_answer:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" answer --session "{{SESSION_NAME}}"'
+        overridable: false
+    accepts:
+      owner:
+        type: enum
+        values: [raised, unreadable]
+        description: raised once shirabe question raise printed the question's identity, given as question; unreadable when the answer can never be read, which goes to the human.
+      question:
+        type: string
+        description: With raised, the identity shirabe question raise printed (<session>/<id>).
+    transitions:
+      - target: origin_hold
+        when:
+          gates.origin_answer.exit_code: 1
+          owner: raised
+        context_assignments:
+          origin_question: "${evidence.question}"
+      - target: origin_hold
+        when:
+          gates.origin_answer.exit_code: 4
+          owner: raised
+        context_assignments:
+          origin_question: "${evidence.question}"
+      - target: take_report
+        when:
+          gates.origin_answer.exit_code: 0
+      - target: leg_spent
+        when:
+          gates.origin_answer.exit_code: 3
+        context_assignments:
+          worker_report: ""
+      - target: surface
+        when:
+          gates.origin_answer.exit_code: 2
+          owner: unreadable
+        context_assignments:
+          worker_report: ""
 
   leg_spent:
     # A leg spent before its worker reported (cancelled, refused at the entry
@@ -2692,43 +2811,43 @@ states:
           gates.cut_capture_close.exit_code: 143
         context_assignments:
           outcome: closed
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 0
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: -1
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 1
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 126
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 127
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 137
         context_assignments:
           outcome: handed-over
-      - target: done_handed_over
+      - target: release_roadmap_handed_over
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 143
@@ -2767,6 +2886,197 @@ states:
         context_assignments:
           outcome: closed
 
+  # The roadmap's own issue (its frontmatter `issue:`, which start stored as
+  # coord/roadmap_issue) is taken before anything else runs: free goes to the
+  # write, own (already assigned to the login) and a roadmap with no issue go
+  # straight on, held or contested ends the run declined, and closed goes on
+  # to the close path as today (docs/designs/DESIGN-assignment-take-release.md,
+  # Decision 3).
+  take_roadmap:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" roadmap --session "{{SESSION_NAME}}"'
+      capture_stdout_as: TAKE_ROADMAP
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      take_roadmap_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state take_roadmap --capture "{{TAKE_ROADMAP}}"'
+        overridable: false
+    transitions:
+      - target: take_roadmap_write
+        when:
+          gates.take_roadmap_verdict.exit_code: 23  # take-free
+      - target: start_posture
+        when:
+          gates.take_roadmap_verdict.exit_code: 24  # take-own
+      - target: done_declined
+        when:
+          gates.take_roadmap_verdict.exit_code: 27  # take-held
+        context_assignments:
+          outcome: held
+      - target: start_posture
+        when:
+          gates.take_roadmap_verdict.exit_code: 28  # take-done
+
+  # The coordinator runs the one write coord/take.json's `add` names and
+  # submits write: ran; the gate reads it back (unit-claim.sh verify-take).
+  # Before the evidence the gate answers `waiting` (exit 4) and reads nothing.
+  take_roadmap_write:
+    gates:
+      take_roadmap_write_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_roadmap_write'
+        timeout: 60
+        overridable: false
+    accepts:
+      write:
+        type: enum
+        values: [ran]
+        required: true
+        description: Submit after running the add-assignee command coord/take.json names.
+    transitions:
+      - target: start_posture
+        when:
+          gates.take_roadmap_write_verdict.exit_code: 29  # take-confirmed
+      - target: release_roadmap_declined
+        when:
+          gates.take_roadmap_write_verdict.exit_code: 56  # take-crowded
+        context_assignments:
+          outcome: held
+      - target: done_declined
+        when:
+          gates.take_roadmap_write_verdict.exit_code: 57  # take-dropped
+        context_assignments:
+          outcome: held
+
+  # A milestone's issue is taken after every reason not to dispatch and
+  # before any holding exists. The gate reads the one issue fresh, with the
+  # roadmap's issue as its parent, for the unit the coordinator submits
+  # (coord/pick.json's tag); with nothing a take could apply to it passes as
+  # take-own at once, and otherwise it waits for the unit.
+  take_milestone:
+    gates:
+      take_milestone_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" milestone --session "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      unit:
+        type: string
+        required: true
+        description: 'The unit this dispatch is for, as coord/pick.json lists it ("Feature 2", "Milestone 3"), never the dispatch topic.'
+    transitions:
+      - target: take_milestone_write
+        when:
+          gates.take_milestone_verdict.exit_code: 23  # take-free
+      - target: dispatch
+        when:
+          gates.take_milestone_verdict.exit_code: 24  # take-own
+      - target: pick_facts
+        when:
+          gates.take_milestone_verdict.exit_code: 27  # take-held
+      - target: pick_facts
+        when:
+          gates.take_milestone_verdict.exit_code: 28  # take-done
+      - target: pick_facts
+        when:
+          gates.take_milestone_verdict.exit_code: 46  # unknown-topic
+
+  take_milestone_write:
+    gates:
+      take_milestone_write_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_milestone_write'
+        timeout: 60
+        overridable: false
+    accepts:
+      write:
+        type: enum
+        values: [ran]
+        required: true
+        description: Submit after running the add-assignee command coord/take.json names.
+    transitions:
+      - target: dispatch
+        when:
+          gates.take_milestone_write_verdict.exit_code: 29  # take-confirmed
+      - target: release_milestone
+        when:
+          gates.take_milestone_write_verdict.exit_code: 56  # take-crowded
+      - target: wait
+        when:
+          gates.take_milestone_write_verdict.exit_code: 57  # take-dropped
+
+  # The hand-backs: one release state per terminal, so each routes released
+  # to exactly one target. The action passes at once (released none) unless
+  # this run took or adopted the issue (coord/takes.json); otherwise it reads
+  # the issue back, and release-pending (59, no arm) holds the state until the
+  # coordinator has run coord/release.json's `remove` and ticks again.
+  release_roadmap_stopped:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_roadmap_stopped'
+      capture_stdout_as: RELEASE_STOPPED
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_roadmap_stopped_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_roadmap_stopped --capture "{{RELEASE_STOPPED}}"'
+        overridable: false
+    transitions:
+      - target: done_stopped
+        when:
+          gates.release_roadmap_stopped_verdict.exit_code: 58  # released
+
+  release_roadmap_handed_over:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_roadmap_handed_over'
+      capture_stdout_as: RELEASE_HANDED_OVER
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_roadmap_handed_over_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_roadmap_handed_over --capture "{{RELEASE_HANDED_OVER}}"'
+        overridable: false
+    transitions:
+      - target: done_handed_over
+        when:
+          gates.release_roadmap_handed_over_verdict.exit_code: 58  # released
+
+  release_roadmap_declined:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_roadmap_declined'
+      capture_stdout_as: RELEASE_DECLINED
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_roadmap_declined_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_roadmap_declined --capture "{{RELEASE_DECLINED}}"'
+        overridable: false
+    transitions:
+      - target: done_declined
+        when:
+          gates.release_roadmap_declined_verdict.exit_code: 58  # released
+
+  release_milestone:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" release --session "{{SESSION_NAME}}" --state release_milestone'
+      capture_stdout_as: RELEASE_MILESTONE
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why, with the next= way forward. Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      release_milestone_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state release_milestone --capture "{{RELEASE_MILESTONE}}"'
+        overridable: false
+    transitions:
+      - target: pick_facts
+        when:
+          gates.release_milestone_verdict.exit_code: 58  # released
+
   done:
     terminal: true
     result:
@@ -2799,6 +3109,15 @@ states:
       scope: "{{SCOPE}}"
       host: "{{HOST_REPO}}"
       record: "${context.record_url}"
+  done_declined:
+    terminal: true
+    failure: true
+    result:
+      outcome: "${context.outcome}"
+      scope: "{{SCOPE}}"
+      host: "{{HOST_REPO}}"
+      record: "${context.record_url}"
+
 ---
 
 ## start
@@ -2836,6 +3155,35 @@ changes no setting this workflow enforces: the worker cap, the parked bound, the
 rotation length and the host repository are the session's variables.
 
 If this state stops, the read failed; fix the cause and tick again.
+
+## take_roadmap
+
+Taking the roadmap's issue. koto runs `take-check.sh` itself: it reads the
+issue the roadmap's frontmatter names (`issue:`) against this session's
+login, fresh from GitHub. A free issue goes to the write; one already
+assigned to the login, or a roadmap with no issue, goes straight on; one held
+or contested elsewhere ends the run declined, naming the holder.
+
+<!-- details -->
+
+The assignment is how other sessions and people see that this roadmap is
+being driven. A failed read never counts as any claim: fix what the action's
+next= line names and tick again.
+
+## take_roadmap_write
+
+Run the add-assignee command in `coord/take.json`'s `add`
+(`koto context get {{SESSION_NAME}} coord/take.json`), exactly as written:
+`gh issue edit <n> --repo <owner/repo> --add-assignee <login>`. It adds only
+this session's login. Then submit `write: ran`; the gate reads the issue back.
+
+<!-- details -->
+
+A read-back that shows another account beside the login is a race: the run
+removes its own login at `release_roadmap_declined` and stops, naming the
+other account. A read-back that still lacks the login means GitHub dropped
+the write (no access, or a token without Issues write); the run stops with
+the way forward in `failure_reason`. Don't run any other assignee write.
 
 ## start_posture
 
@@ -3308,8 +3656,8 @@ and drive every worker to landed work.
 - **Reuse an idle worker** that knows the area before starting a new one: send it
   the next unit by message with its new brief and update its holding row rather
   than adding a second.
-- **Before dispatching an issue**, check its timeline for a pull request that
-  already closes it (`references/loop.md`, "Before Dispatching an Issue").
+- **Before dispatching an issue**, read nothing by hand: `take_milestone`
+  checks its claim (`references/loop.md`, "Before Dispatching an Issue").
 
 | Unit of work | Entry point |
 |---|---|
@@ -3398,6 +3746,31 @@ depends on something with a date (a release, a decision someone owes), write it
 as a decide-by, `carried <time> until <time>: <reason>`: the check reopens the
 deferral once that time passes, even across restarts. A roadmap coordinator
 that finishes files or closes every open deferral, because nobody succeeds it.
+
+## take_milestone
+
+Taking the milestone's issue before its worker is dispatched. Submit
+`unit`: the unit this dispatch is for, as `coord/pick.json` lists it
+("Feature 2", "Milestone 3"), never the dispatch topic. koto reads that
+unit's issue fresh, with the roadmap's issue as its parent. Free goes to the
+write; already the login's goes to `dispatch`; held elsewhere, closed, or a
+unit pick did not list goes back to `pick_facts`.
+
+<!-- details -->
+
+When nothing in `coord/pick.json` could be taken (no unit with an issue that
+reads free or own), the gate passes on its own and you reach `dispatch`
+without submitting anything. A unit this run saw crowded twice is not taken
+again: its issue's assignees need a person's look first.
+
+## take_milestone_write
+
+Run the add-assignee command in `coord/take.json`'s `add`
+(`koto context get {{SESSION_NAME}} coord/take.json`), exactly as written,
+then submit `write: ran`. A confirmed read-back goes to `dispatch`; another
+account beside the login goes to `release_milestone`, which removes this
+session's login, then back to `pick_facts`; a dropped write goes to `wait`
+with the way forward in `failure_reason`.
 
 ## dispatch
 
@@ -3764,7 +4137,10 @@ resolved, or `watch: back` to return to the hub.
 A promoted result moves on to `take_report` with the leg's status, final
 state and the result's named fields (outcome, step, reason, pull request,
 artifact, version, scope, host, record and successor, each slot present and
-empty when the worker left it out) as the report. An explicit or
+empty when the worker left it out) as the report, once `leg_origin` confirms
+the session that wrote it is the worker this run launched. One whose origin
+is unchecked, not confirmed, or can't be read carries the same report to
+`origin_hold`, which asks the owner before anything lands. An explicit or
 refused result, or an abandoned or missing leg, means the worker's session
 recorded no result: the leg was spent early, and `leg_spent` follows. A leg is read once:
 `wait-target.sh` marks it taken, so a report routed to a fix or to the human
@@ -3778,6 +4154,43 @@ question it names open, the leg is passed over, listed under `waiting` in
 `question` again while one of its questions is listed under `wait_target`'s
 `unentered` (open here, with no Decisions entry). Once koto reads one closed,
 the leg is offered again with disposition `answered`.
+
+## origin_hold
+
+The leg result for `report_topic` reached the leg, but the coordinator can't
+confirm it came from the worker it launched: the record now says it is "not
+confirmed as the delegate's" or "origin unchecked". Nothing lands until the
+owner answers. Write the question with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" content --session
+"{{SESSION_NAME}}" --out <file>`, record an undecided attempt (`shirabe
+question attempt --in {{SESSION_NAME}} --what <the hold> --result
+undecided`), raise it with `shirabe question raise --in {{SESSION_NAME}} --to
+person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
+the `question` identity it printed. When the owner has answered, run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" settle --session
+"{{SESSION_NAME}}"` and tick with no evidence: accept lands the result,
+refuse goes to `leg_spent`.
+
+<!-- details -->
+
+`origin_answer` reads the question's answer. It waits (exit 1) while no
+question is raised, while the question is open, and while an answer is
+there that `settle` hasn't recorded. It counts a verified person's answer in
+effect, or a settle whose basis holds one; anything else (withdrawn, answered
+by a session, or text that is neither `accept` nor `refuse`) is exit 4: raise
+the question again and submit `owner: raised` with the new identity. `settle`
+on accept writes `origin_answer accept` on the leg key and a record entry
+that the owner accepted the result, its status kept; on refuse it abandons
+the leg's request, writes `origin_answer refuse` and an entry that the
+result stays on koto's record. At `leg_spent`, `dispatch-worker.sh --releg`
+replaces the refused leg like a spent one. An answer that can never be read
+(exit 2 that keeps coming back) goes to the human with `owner: unreadable`.
+
+Say what the record says and no more: the result is "not confirmed as the
+delegate's" or "origin unchecked". Don't name a harness id or a dispatch id
+in the question, the record, or a message, and don't call the result's
+writer anything else. The check is of the result's origin on the leg; it is
+not a judgment of who sent any message.
 
 ## leg_spent
 
@@ -5852,6 +6265,36 @@ you haven't marked seen: the `unseen` field of `state-handover.sh --session
 have acted on with `shirabe question seen <session>:<id> --in
 {{SESSION_NAME}}`.
 
+## release_roadmap_stopped
+
+Handing the roadmap's issue back before the run stops. koto runs
+`take-check.sh` itself. When this run took or adopted the issue, run the
+command in `coord/release.json`'s `remove`
+(`gh issue edit <n> --repo <owner/repo> --remove-assignee <login>`) and tick
+again with no evidence; the action reads the issue back. Nothing owed passes
+at once.
+
+## release_roadmap_handed_over
+
+Handing the roadmap's issue back before the run ends handed over. When this
+run took or adopted the issue, run the command in `coord/release.json`'s
+`remove` and tick again with no evidence; the action reads the issue back.
+Nothing owed passes at once.
+
+## release_roadmap_declined
+
+Another account took the roadmap's issue at the same time. Run the command in
+`coord/release.json`'s `remove`, which removes only this session's login, and
+tick again with no evidence. The run then ends declined, naming the other
+account.
+
+## release_milestone
+
+Handing a milestone's issue back: this run took it and either another
+account took it at the same time, or it stands paused with no worker. Run the
+command in `coord/release.json`'s `remove` and tick again with no evidence;
+once the read-back shows the login gone, the run goes back to `pick_facts`.
+
 ## done
 
 The scope is done. Print the report with `coordinate-report.sh`.
@@ -5870,3 +6313,9 @@ The run stopped. Print the report with `coordinate-report.sh`.
 
 The roadmap is missing or not Active; nothing was dispatched. Print the report
 with `coordinate-report.sh`.
+
+## done_declined
+
+The issue this run would take is held or contested elsewhere, or a take was
+crowded or dropped; nothing was dispatched. `failure_reason` names the holder
+and the way forward. Print the report with `coordinate-report.sh`.

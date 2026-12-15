@@ -5,7 +5,7 @@
 # Proves: every check-state arm's code is in the table, and the word in the
 # arm's comment is the table's word for that code; no word is in the table
 # twice; every code in the table has
-# an arm, except the one the table documents as having none here; and, for each
+# an arm, except the two the table documents as having none; and, for each
 # group of states the table lists together, every state has an arm for every
 # word of its group, except the pairs listed below. That last check is what
 # catches a state whose script emits a verdict the template never routes, which
@@ -72,7 +72,7 @@ while IFS='	' read -r st c w; do
     elif [ "$w" != "$tw" ]; then echo "arm $st exit $c says [$w] but the table's word is $tw" >> "$T/bad"; fi
 done < "$T/arms"
 while IFS='	' read -r w c g; do
-    case "$w" in reconciled) continue ;; esac
+    case "$w" in reconciled|release-pending) continue ;; esac
     cut -f2 "$T/arms" | grep -qx "$c" || echo "code $c ($w) has no arm in any state" >> "$T/bad"
     [ -n "$g" ] || continue
     for st in $(printf '%s' "$g" | tr ',' ' '); do
