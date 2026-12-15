@@ -81,7 +81,9 @@ After writing and committing the artifact:
 The arm is done. Close the session; its keys stay readable:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome rejection-record --artifact docs/decisions/REJECTED-<topic>.md \
+  --reason "<one sentence: why the work was rejected>"
 ```
 
 ## Artifact State

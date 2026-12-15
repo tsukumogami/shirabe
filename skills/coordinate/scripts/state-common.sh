@@ -27,7 +27,19 @@ RE_NAME='^[A-Za-z0-9._-]+$'
 # check_worker): a letter or digit, then letters, digits, `.`, `_` or `-`.
 # Every script that holds a topic to its shape uses this one.
 RE_TOPIC='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-RE_LOGIN='^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$'
+# RE_LOGIN (a GitHub login), lib_redact and lib_scrub live in
+# scripts/lib/claim-state.sh, the reading of a unit's claim, which holds the one
+# login pattern every skill checks a login against. Sourced through this
+# file's own path, so a caller's HERE doesn't have to reach it. The path is
+# followed through symlinks first (no readlink -f, which macOS lacks), so a
+# directory of links to these scripts still reaches the repository's library.
+_sc_src=${BASH_SOURCE[0]}
+while [ -L "$_sc_src" ]; do
+    _sc_link=$(readlink "$_sc_src")
+    case $_sc_link in /*) _sc_src=$_sc_link ;; *) _sc_src=$(dirname "$_sc_src")/$_sc_link ;; esac
+done
+. "$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
+unset _sc_src _sc_link
 RE_NUM='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
@@ -46,20 +58,6 @@ lib_sha256() {
         if command -v sha256sum > /dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
         else shasum -a 256 < "$1" | cut -d' ' -f1; fi
     } 2> /dev/null
-}
-
-# lib_redact: replace anything shaped like a GitHub token (a ghp_, gho_,
-# ghu_, ghs_ or ghr_ prefix, or github_pat_, then six or more token
-# characters) and drop control characters. The one token rule; lib_scrub and
-# board-lib.sh's bl_scrub differ only in how much text they keep.
-lib_redact() {
-    sed -E 's/(gh[pousr]_[A-Za-z0-9_]{6,}|github_pat_[A-Za-z0-9_]{6,})/[redacted]/g' | tr -d '\000-\010\013\014\016-\037'
-}
-
-# lib_scrub: a gh error quoted inside one diagnostic, redacted and capped at
-# 300 bytes, so it can never carry a credential.
-lib_scrub() {
-    lib_redact | head -c 300
 }
 
 # lib_facts: the run's scope, name and host. From the session's init variables
@@ -295,6 +293,42 @@ lib_drop_disposed() {
 }
 
 lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# lib_escalation_target: the seat this run's escalations go to, into TARGET:
+# `coordinator <name>` or `a person` (state-schema.jq's decisions.target). The
+# record's Run reports-to row names it (shirabe#1742): `<name> at <address>`
+# is a coordinator, named by the row's name, which an alignment call's
+# succession keeps while it rewrites the address, so entries already sent to
+# the seat still match it. A bare `<name>`, or no row, falls back to the
+# session's REPORTS_TO variable, the dispatch topic a run opened with
+# --reports-to carries, and to `a person` without one. A row's name and a
+# dispatch topic are different namespaces that both read `coordinator <x>`:
+# a run's target switching between them stops matching entries already
+# escalated under the other. A read that fails, or
+# a name the target can't hold, is an error (exit 2).
+lib_escalation_target() {
+    local d row name rt
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
+    rs_key "$SESSION" record/run "$d/run"
+    case $? in
+        0) row=$(jq -r 'if type != "array" then error("not an array")
+                else ([.[] | select(.key == "reports-to") | .value][0] // "")
+                    | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
+               || { rm -rf "$d"; lib_die2 "cannot read the record's reports-to row"; } ;;
+        1) row= ;;
+        *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
+    esac
+    rm -rf "$d"
+    case "$row" in
+        *" at "*)
+            name=${row% at *}
+            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] \
+                || lib_die2 "the reports-to row's name ($name) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
+            TARGET="coordinator $name"; return 0 ;;
+    esac
+    rt=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
+    if [ -n "$rt" ]; then TARGET="coordinator $rt"; else TARGET="a person"; fi
+}
 
 # ---- reads run together ------------------------------------------------------
 # A check with reads that don't wait on each other starts them as background
@@ -636,8 +670,8 @@ lib_heading_tag() {
 # section (lib_roadmap_words: `## Milestones` on roadmap/v3 and v4,
 # `## Features` otherwise), as a JSON array in source order: {number, id,
 # title, status, finished, done, satisfies, closes, takes_work, renders,
-# dependencies}. The picker's reading of a roadmap of any
-# version, its rules applied in this order:
+# dependencies, issue}. The picker's reading of a roadmap of any
+# version, its rules applied in this order (and `issue`, rule 8):
 #   1. An item is a `### <tag>: <title>` heading whose tag is `<RM_WORD> <N>`
 #      (`Feature <N>`, or `Milestone <N>` on v3) or `<PREFIX><N>` with an
 #      optional lower-case letter (`AB10a`); any other `### ` heading ends the
@@ -674,6 +708,10 @@ lib_heading_tag() {
 #      when there is one, else the Nth item; rules 4 and 7 read `milestone`
 #      beside `feature` there. On v1 and v2 a `milestone 3` in prose (a
 #      free-prose roadmap mentions one in passing) names nothing.
+#   8. `issue` is the `**Issue:**` value when it is a recorded pointer,
+#      `<owner>/<repo>#<n>` (skills/roadmap/scripts/roadmap-issues.sh writes
+#      it), and null otherwise: no line, or a line naming only the
+#      repository the issue will land in.
 # `dependencies` is those positions, ascending, each once. A paragraph over
 # 4096 bytes fails the read: non-zero, the item's tag on stderr, prefixed by
 # the caller's PROG. So does a status table lib_status_load refuses.
@@ -687,13 +725,13 @@ lib_roadmap_features() {
         BEGIN { sect = "## " ENVIRON["RF_SECTION"]; headre = "^(" ENVIRON["RF_WORD"] " [0-9]+|[A-Za-z]+[0-9]+[a-z]?): " }
         function flush() {
             if (have) {
-                gsub(/\t/, " ", title); gsub(/\t/, " ", status); gsub(/\t/, " ", deps)
+                gsub(/\t/, " ", title); gsub(/\t/, " ", status); gsub(/\t/, " ", deps); gsub(/\t/, " ", issue)
                 # exit still runs END; `failed` keeps END from flushing again.
                 if (length(deps) > 4096) {
                     printf "%s: %s: the Dependencies paragraph is over 4096 bytes\n", prog, id > "/dev/stderr"
                     failed = 1; exit 3
                 }
-                printf "%d\t%s\t%s\t%s\t%s\n", n, id, title, status, deps
+                printf "%d\t%s\t%s\t%s\t%s\t%s\n", n, id, title, status, deps, issue
             }
             have = 0; indeps = 0
         }
@@ -707,11 +745,12 @@ lib_roadmap_features() {
             if (match(line, headre)) {
                 n++; have = 1
                 id = substr(line, 1, RLENGTH - 2); title = substr(line, RLENGTH + 1)
-                status = ""; deps = ""
+                status = ""; deps = ""; issue = ""
             }
             next
         }
         have && /^\*\*Status:\*\*/ { s = $0; sub(/^\*\*Status:\*\*[ \t]*/, "", s); sub(/[ \t]+$/, "", s); status = s; next }
+        have && /^\*\*Issue:\*\*/ { s = $0; sub(/^\*\*Issue:\*\*[ \t]*/, "", s); sub(/[ \t]+$/, "", s); issue = s; next }
         have && /^\*\*Dependencies:\*\*/ { s = $0; sub(/^\*\*Dependencies:\*\*[ \t]*/, "", s); sub(/[ \t]+$/, "", s); deps = s; indeps = 1; next }
         END { if (infeat && !failed) flush() }') || return
     # The words dependency prose reads: `feature` everywhere, and `milestone`
@@ -744,7 +783,8 @@ lib_roadmap_features() {
             | {number: (.[0] | tonumber), id: .[1], title: (.[2] | .[0:120]), status: (.[3] | .[0:60]),
                finished: $p.satisfies, done: ($p.takes_work | not),
                satisfies: $p.satisfies, closes: $p.closes, takes_work: $p.takes_work, renders: $p.renders,
-               dependencies: deps(.[4] // ""; .[0] | tonumber)})'
+               dependencies: deps(.[4] // ""; .[0] | tonumber),
+               issue: ((.[5] // "") | if test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$") then . else null end)})'
 }
 
 # lib_pr_link <cell>: split a Pull request cell `[#n](https://github.com/o/r/pull/n)`

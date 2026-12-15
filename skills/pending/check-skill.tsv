@@ -9,3 +9,4 @@
 # work each suite does, to be replaced by a measured run.
 cost	pending_test.sh	90
 cost	thin-skill_test.sh	1
+cost	question-lifecycle_engine_test.sh	60

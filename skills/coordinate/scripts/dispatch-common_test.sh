@@ -93,7 +93,9 @@ eq  "entry: scope's leg"            scope "$(dc_entry_field scope 2)"
 eq  "entry: execute's templates"    execute.md,execute-coordinated.md "$(dc_entry_field execute 3)"
 eq  "entry: deliver answers its leg" deliver "$(dc_entry_field deliver 2)"
 eq  "entry: work-on pins nothing" - "$(dc_entry_field work-on 4)"
-eq  "entry: explore has no leg" - "$(dc_entry_field explore 2)"
+eq  "entry: explore answers its leg" explore "$(dc_entry_field explore 2)"
+eq  "entry: explore admits the shared skill-session.md" skill-session.md "$(dc_entry_field explore 3)"
+eq  "entry: charter has no leg" - "$(dc_entry_field charter 2)"
 no  "entry: unknown skill"          dc_entry_row nope
 yes "flag: exact"                   dc_flag_allowed deliver --no-merge
 yes "flag: wildcard value"          dc_flag_allowed scope --max-rounds=3
@@ -334,7 +336,10 @@ while IFS='	' read -r skill leg tpls pinned flags vis instead; do
 $tpls
 EOF
         for t in "${TS[@]}"; do
+            # A skill's own template, or the plugin's shared one that
+            # skill-session.sh opens (skill-session.md).
             f="$SKILLS/$skill/koto-templates/$t"
+            [ -f "$f" ] || f="$SKILLS/../koto-templates/$t"
             [ -f "$f" ] && ok "table: $skill admits $t, which exists" || bad "table: $skill admits $t, which exists" "$f"
             if [ "$pinned" != - ]; then
                 IFS=, read -r -a PS <<EOF
@@ -435,16 +440,29 @@ eq  "job: state file that isn't JSON" "the state file of job $JF is not readable
 rm -f "$CH/jobs/$JF/state.json"
 eq  "job: no state file" "job $JF has no state file at $CH/jobs/$JF/state.json" "$(dc_job_finished "$CH" "$JF" '{}')"
 
-# --- dc_leg_field: the one accessor for a leg key's child, rebriefed and opened ---
+# --- dc_leg_field: the one accessor for a leg key's child, rebriefed, opened, harness_id and dispatch_id ---
 LK='{"request":"req-1","leg":"work-on","topic":"w","state":"open","child":"issue_7"}'
 eq  "leg field: reads child" issue_7 "$(dc_leg_field "$LK" child)"
 eq  "leg field: a field not set reads empty, exit 0" ":0" "$(dc_leg_field "$LK" rebriefed):$?"
 eq  "leg field: sets rebriefed and keeps the rest" '2026-09-26T10:00:00Z issue_7 open' \
     "$(dc_leg_field "$LK" rebriefed 2026-09-26T10:00:00Z | jq -r '"\(.rebriefed) \(.child) \(.state)"')"
 eq  "leg field: a set value reads back" 2026-09-26T09:00:00Z "$(dc_leg_field "$(dc_leg_field "$LK" opened 2026-09-26T09:00:00Z)" opened)"
+eq  "leg field: the worker's harness id reads back" 0a1b2c3d-4e5f \
+    "$(dc_leg_field "$(dc_leg_field "$LK" harness_id 0a1b2c3d-4e5f)" harness_id)"
+eq  "leg field: and its dispatch id, the rest kept" "disp.1 issue_7" \
+    "$(dc_leg_field "$LK" dispatch_id disp.1 | jq -r '"\(.dispatch_id) \(.child)"')"
+for v in 0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d 0a1b2c3d; do
+    [[ $v =~ $DC_RE_HARNESS_ID ]] && ok "harness id pattern: takes $v" || bad "harness id pattern: takes $v" "refused"
+done
+for v in "0a1b2c3d;rm" "0a1b2c3d 4e5f" 0a1b Z0a1b2c3d ""; do
+    [[ $v =~ $DC_RE_HARNESS_ID ]] && bad "harness id pattern: refuses [$v]" "taken" || ok "harness id pattern: refuses [$v]"
+done
+for v in "disp 1" "disp;1" "-disp" ""; do
+    [[ $v =~ $DC_RE_DISPATCH_ID ]] && bad "dispatch id pattern: refuses [$v]" "taken" || ok "dispatch id pattern: refuses [$v]"
+done
 OUT=$(dc_leg_field "$LK" bound_child 2>&1); RC=$?
 eq  "leg field: a field it doesn't know is refused: exit 2" 2 "$RC"
-eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened)" "$OUT"
+eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id)" "$OUT"
 dc_leg_field "$LK" child x >/dev/null 2>&1 && dc_leg_field "$LK" rebriefd x >/dev/null 2>&1
 eq  "leg field: a misspelled field is refused on write too" 2 "$?"
 dc_leg_field '["not","an","object"]' child >/dev/null 2>&1

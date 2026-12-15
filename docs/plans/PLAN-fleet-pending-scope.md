@@ -29,7 +29,9 @@ paused at this point.
 - Issue 7 landed in tsukumogami/niwa#682, merged as dfc9a309.
 - Issue 8 landed in #2594, merged as f802b9970. That PR also raises shirabe's
   koto floor to 0.48.0.
-- Issue 9 isn't started. Its dependencies are all met.
+- Issue 9 is in review, tracked as #2720, which also amends two of its
+  criteria: keyless answers on the raising machine keep working, and
+  `pending` overlaps its follow-up reads.
 - The fleet-release gate and Issue 10 haven't started.
 
 What the next run needs to know:
@@ -37,13 +39,11 @@ What the next run needs to know:
 - **Releases wait for hosts.** niwa dispatch now refuses a koto older than
   0.48.0, and shirabe's floor is 0.48.0. The next niwa and shirabe releases
   therefore wait until hosts have koto 0.48.0 installed.
-- **Known gap, tsukumogami/koto#920.** The combined read lists a question by
-  who it now waits on, never by its raiser. A question passed up out of a tree
-  therefore drops out of its raiser's and intermediate sessions' listings,
-  against the scope intent. The fix widens one predicate in koto's
-  `candidates()`, and shirabe needs no code change. When it lands, flip the
-  assertions that pin today's behaviour: `question-ladder_engine_test.sh`, and
-  the `qe` and `qf` checks in `pending_test.sh`.
+- **Known gap, tsukumogami/koto#920, now closed.** The combined read listed
+  a question by who it now waits on, never by its raiser, so a question passed
+  up out of a tree dropped out of its raiser's listing. koto 0.48.1 fixed it
+  (tsukumogami/koto#929), and #2691 flipped the assertions that pinned the old
+  behaviour in `question-ladder_engine_test.sh` and `pending_test.sh`.
 - **Rendered prompts stay byte-exact.** koto refuses an answer whose prompt
   text or labels differ from the stored question. So `render --person owner`
   keeps the questions and labels byte-exact, marks them untrusted, and
@@ -472,7 +472,12 @@ Answers across machines
 - [ ] A question raised on machine 2 and picked by the owner in the prompt `render --person owner` builds on machine 1 is recorded by `shirabe question answer`, and on machine 2 (which trusts machine 1's key) `koto decisions show <identity>` reads the answer as verified and `pending` at the raiser no longer lists the question as waiting.
 - [ ] The same answer reads as unverified on a koto home that does not trust machine 1, and `pending` there keeps the question listed as waiting on the owner, showing that an answer is counted verified only from a trusted machine's attestation.
 - [ ] `answer` run in an attached background session on a machine other than the raiser's records the pick with an attestation and reads verified on the raiser's machine.
-- [ ] `answer` on a machine with no enrolled key, or where the pick's text or labels don't match the stored question, exits non-zero with a message naming the failed condition (and `koto owner trust` for the missing key), and the question stays listed as waiting on the owner.
+- [ ] `answer` to a question raised on the same machine is recorded through the local harness record with no enrolled key, as before.
+- [ ] `answer` to a question raised on another machine, run on a machine with no enrolled key, or where the pick's text or labels don't match the stored question, exits non-zero with a message naming the failed condition (for the missing key, the machine the question was raised on and `koto owner trust`), writes nothing, and the question stays listed as waiting on the owner. The signed path uses only what koto already provides (`koto owner trust`, signed attestations), tested with throwaway keys.
+
+Pending reads
+
+- [ ] `shirabe question pending` runs its follow-up `koto decisions history` and `koto session origin` reads overlapped, a bounded number at once, rather than one at a time behind the owner read: a test with ten or more such reads completes with a wall time below the sum of its calls' times, and the listing complete.
 
 Fields from other sessions
 
@@ -492,9 +497,9 @@ Compatibility, bounds and the skill
 
 **Dependencies**: Issue 1, Issue 4, Issue 5, Issue 6, Issue 8
 
-**Known gap**: tsukumogami/koto#920. Passed-up questions drop out of their
-raiser's listing, as the Status section describes. Land it with or before this
-issue, and flip the two shirabe suite assertions named there.
+**Known gap**: tsukumogami/koto#920, fixed in koto 0.48.1. Passed-up
+questions dropped out of their raiser's listing, as the Status section
+describes; the two shirabe suite assertions named there are flipped.
 
 ### Gate: fleet-release
 

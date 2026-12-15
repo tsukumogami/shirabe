@@ -10,7 +10,7 @@
 # Usage: koto status <session> | coordinate-report.sh [--session S] [FILE]
 #        coordinate-report.sh --session S --record-line
 # Prints:
-#   outcome=<closed|handed-over|stopped|not-active>
+#   outcome=<closed|handed-over|stopped|not-active|held>
 #   scope=<roadmap|discipline>
 #   host=<owner/repo>
 #   record=<the record's session name, coordinate-<slug>-<stamp>, or, from a
@@ -85,7 +85,7 @@ emit() { # emit <key> <pattern>
     grep -Eq "$2" <<<"$v" && printf '%s=%s\n' "$1" "$v"
     return 0
 }
-emit outcome '^(closed|handed-over|stopped|not-active)$'
+emit outcome '^(closed|handed-over|stopped|not-active|held)$'
 emit scope '^(roadmap|discipline)$'
 emit host '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 emit record '^(coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(issues|pull)/[0-9]+)$'

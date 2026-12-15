@@ -53,7 +53,8 @@ mkdir -p "$GH_BOARD_DIR"
 # GraphQL query but the author/editor one) and the REST reads only the board
 # makes (runs, jobs, rules, branch, the ref, files, checks), and the merge
 # confirmation's reads (the pull request's record, the repository, and the
-# comparison of the default branch with the merge commit) when the case
+# comparison of the default branch with the merge commit, and the off-path
+# exit's list of the pull requests from a branch) when the case
 # directory holds them. The DB stand-in is sourced rather than started, and
 # the case directory is read with a glob rather than ls, so a call costs one
 # shell.
@@ -80,6 +81,7 @@ case "${1-} ${2-}" in
             repos/*/*) key=repo ;;
         esac ;;
     "pr view") key="prview-${3-}" ;;
+    "pr list") key=prlist ;;
 esac
 if [ -n "$key" ] && has "$GH_BOARD_DIR/$key."; then exec "$COORD_TESTDATA/gh-board" "$@"; fi
 # The stand-in runs in this shell, so it starts with none of this wrapper's
@@ -128,7 +130,7 @@ db_init
 # ---- helpers the cases define -----------------------------------------------
 
 roadmap_text() { # roadmap_text <status>
-    printf -- '---\nstatus: %s\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Dependencies:** None\n**Status:** Planned\n\n### Feature 2: second\n\n**Dependencies:** Feature 1\n**Status:** Planned\n' "$1"
+    printf -- '---\nstatus: %s\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Issue:** acme/widgets#101\n**Dependencies:** None\n**Status:** Planned\n\n### Feature 2: second\n\n**Issue:** acme/widgets#102\n**Dependencies:** Feature 1\n**Status:** Planned\n' "$1"
 }
 
 seed_roadmap() { # seed_roadmap <name> [status]; ROADMAP_TEXT, when set, is the roadmap instead
@@ -364,7 +366,7 @@ dispatch_as_agent() { # dispatch_as_agent <brief-json>: dispatch-worker.sh at di
 
 three_features() { # three_features <name>: three independent features
     db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-\($n).md"] = $t' --arg n "$1" \
-        --arg t "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 2: second\n\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 3: third\n\n**Dependencies:** None\n**Status:** Not started\n')"
+        --arg t "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Issue:** acme/widgets#103\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 2: second\n\n**Issue:** acme/widgets#104\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 3: third\n\n**Issue:** acme/widgets#105\n**Dependencies:** None\n**Status:** Not started\n')"
 }
 
 pickf() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }

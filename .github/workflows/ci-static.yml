@@ -47,6 +47,21 @@ on:
   # of its required checks (prepare-release.yml); a dispatch runs the push
   # entries, with nothing to diff against, so nothing is path-skipped.
   workflow_dispatch:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, to prove the retries'
+        type: boolean
+        required: false
+        default: false
+  # build-and-test.yml's proof run calls this with inject-download-failure
+  # set, so every tool download here fails its first attempt on purpose.
+  workflow_call:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, to prove the retries'
+        type: boolean
+        required: false
+        default: false
 
 # statuses and checks are read to find the local sign-offs on a pull
 # request's head commit (scripts/signoff-check.sh); nothing is written.
@@ -56,11 +71,18 @@ permissions:
   checks: read
 
 # A newer push to the same pull request supersedes this run, so it is
-# cancelled. The group is this workflow plus the pull request; any other
-# event groups on its own run and is never cancelled.
+# cancelled. The group is this workflow's name plus the pull request; any
+# other event groups on its own run and is never cancelled. The name is
+# written out, not github.workflow, which a called workflow reads as its
+# caller's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: Static checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# What the retried downloads in .github/actions/setup-suites read: `true`
+# only on the proof run that asks for it.
+env:
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 jobs:
   static-checks:

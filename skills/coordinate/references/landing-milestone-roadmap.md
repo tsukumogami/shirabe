@@ -31,6 +31,30 @@ goes to `milestone_verdict`, where you check the shipped work against each
 Evidence clause and record the verdict. Until that verdict's roadmap edit is
 confirmed, pick never offers the milestone and dependents stay blocked.
 
+## The milestone's issue follows the confirmed verdict
+
+When the milestone has an issue recorded (`**Issue:** owner/repo#n`), the
+merge of the pull request that carries its work closes that issue through
+its closing keyword. That close isn't the verdict, so nothing reopens it
+while the verdict is owed: `roadmap-issues.sh check` reports the milestone
+as `awaiting-verdict <tag> <issue>`, which is agreement, not drift.
+
+`roadmap-status.sh --confirm "<tag>"` moves the issue in the same run that
+removes the verdict's row, and prints one line for it before the session's
+name. A verified verdict, or Done, Completed or Verified on the default
+branch, leaves the merge-closed issue closed as completed (`unchanged
+<issue>`) or closes one no pull request closed (`closed <issue>
+completed`). Dropped closes it as not planned (`closed <issue>
+not-planned`), changing the reason when the merge closed it as completed.
+A changes-needed verdict or a reopen leaves the milestone In progress, and
+its issue reopens (`reopened <issue>`).
+
+When that sync fails, `--confirm` still succeeds and prints
+`issue-sync-failed <tag> <reason> -- roadmap-issues.sh sync <roadmap> --tag
+<tag> --confirmed`. A second `--confirm` finds no row and won't sync again,
+so run the printed command once GitHub answers. A milestone with no
+recorded issue syncs nothing.
+
 ## On a roadmap/v4 roadmap
 
 A `roadmap/v4` roadmap reads the same way as v3, but its merge does set a

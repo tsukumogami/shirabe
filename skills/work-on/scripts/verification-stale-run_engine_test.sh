@@ -111,7 +111,7 @@ VER=$(extract_state verification | short_poll)
 [ -n "$VER" ] || { echo "verification not found in $TEMPLATE" >&2; exit 2; }
 READY=$(extract_state verification_ready)
 [ -n "$READY" ] || { echo "verification_ready not found in $TEMPLATE" >&2; exit 2; }
-TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ { print $3 }' | sort -u)
+TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
     printf '%s\n' '---' 'name: verification-stale-run-fixture' 'version: "1.0"' \
         'description: Fixture driving the shipped verification state.' 'initial_state: start' \
@@ -130,6 +130,10 @@ TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ { print $3
     printf '%s\n' "$READY"
     for t in $TARGETS; do
         case "$t" in verification|verification_ready) continue ;; esac
+        # release_issue, the hand-back, passes straight to done_blocked.
+        if [ "$t" = release_issue ]; then
+            printf '%s\n' "  $t:" '    transitions:' '      - target: done_blocked'; continue
+        fi
         printf '%s\n' "  $t:" '    terminal: true'
         if [ "$t" = done_blocked ]; then
             printf '%s\n' '    failure: true' '    accepts:' '      failure_reason:' '        type: string'

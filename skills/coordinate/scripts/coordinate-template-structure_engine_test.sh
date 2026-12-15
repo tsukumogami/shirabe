@@ -67,7 +67,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -159,9 +159,9 @@ CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
 # and each target's seven read the seven codes, one each.
 CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
     | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture_close.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
-[ "$CUTTWIN" = "14|done:-1,0,1,126,127,137,143 done_handed_over:-1,0,1,126,127,137,143" ] \
-    && pass "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" \
-    || fail "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
+[ "$CUTTWIN" = "14|done:-1,0,1,126,127,137,143 release_roadmap_handed_over:-1,0,1,126,127,137,143" ] \
+    && pass "  ... the fourteen are done and release_roadmap_handed_over (the hand-back before done_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" \
+    || fail "  ... the fourteen are done and release_roadmap_handed_over (the hand-back before done_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.
@@ -359,12 +359,16 @@ jq -e '.states.rotation_end.directive + (.states.rotation_end.details // "") | t
 # state no other remaining one leads to. Such a cycle would re-read forever
 # with no evidence to break it; roadmap_close reaching wait through
 # roadmap_blocked, an agent state, is what keeps the close out of one.
-# One edge is left out on purpose: decision_next's `clear` to pick_facts.
+# Two edges are left out on purpose. decision_next's `clear` to pick_facts:
 # pick_facts goes back to decision_next only on decision-next.sh --owed pick,
 # which fires on exactly the rules whose absence is `clear`, read in one pass
 # over the same record, so the pair can't turn twice without a write between.
+# release_milestone's `released` to pick_facts: pick_facts owes a release only
+# on an issue whose latest coord/takes.json entry is a take, and
+# release_milestone passes only once it has recorded the release or found
+# none owed, by the same predicate over the same key.
 check_cycle() {
-    jq -r --arg skip "decision_next>pick_facts" '
+    jq -r --argjson skip '["decision_next>pick_facts","release_milestone>pick_facts"]' '
         def prune: . as {n: $n, e: $e}
             | ($n | map(. as $x | select(any($e[]; .[1] == $x)))) as $k
             | if ($k | length) == ($n | length) then $n
@@ -372,7 +376,7 @@ check_cycle() {
         .states as $st
         | [$st | to_entries[] | select(.value.default_action != null and .value.accepts == null) | .key] as $c
         | [$st | to_entries[] | .key as $f | select($c | index($f)) | .value.transitions[]? | .target
-           | select(. as $t | $c | index($t)) | select(($f + ">" + .) != $skip) | [$f, .]] as $e
+           | select(. as $t | $c | index($t)) | select(($f + ">" + .) as $p | $skip | index([$p]) | not) | [$f, .]] as $e
         | {n: $c, e: $e} | prune | .[]' "$1"
 }
 CYC=$(check_cycle "$J")
@@ -907,7 +911,7 @@ PI=$(jq -c '[.states.pick.accepts.choice.decider.inputs[] | .source | keys[0] + 
 [ "$PI" = '["context:coord/pick_slice.json"]' ] && pass "the pick decider's one input is the slice, with no bound variable beside it" \
     || fail "the pick decider's one input is the slice, with no bound variable beside it" "$PI"
 TERMS=$(jq -r '.states | to_entries[] | select(.value.terminal == true) | .key' "$J" | sort | tr '\n' ' ')
-[ "$TERMS" = "done done_handed_over done_not_active done_stopped " ] && pass "the terminals are the four the report names" || fail "the terminals are the four the report names" "$TERMS"
+[ "$TERMS" = "done done_declined done_handed_over done_not_active done_stopped " ] && pass "the terminals are the five the report names" || fail "the terminals are the five the report names" "$TERMS"
 RK=$(jq -r '[.states[] | select(.terminal == true) | (.result // {} | keys | sort | join(","))] | unique | join(";")' "$J")
 [ "$RK" = "host,outcome,record,scope" ] && pass "every terminal's result carries outcome, scope, host, record" || fail "every terminal's result carries outcome, scope, host, record" "$RK"
 echo; echo "coordinate template structure: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

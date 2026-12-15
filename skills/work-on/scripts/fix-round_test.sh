@@ -29,6 +29,10 @@
 #     plan-outline child stores it as fix_report.txt without calling gh; a
 #     report outside koto's allowlist, or no value, is a usage error that
 #     starts nothing; a round without it keeps the run's FIX_REPORT.
+#   - --koto-leg <request>:work-on creates a root run's round bound to that
+#     leg, with the run's verdicts inherited (shirabe#2675); a malformed,
+#     non-work-on or repeated leg is a usage error, and a child's round is
+#     refused a leg.
 #
 # The child is a stand-in template with the variables a coordinated child
 # carries and a pr_creation that goes to done, not the shipped work-on.md
@@ -551,6 +555,53 @@ if [[ $RC -eq 0 ]] && jq -e '.FIX_REPORT == "zones are dropped at the render sea
     pass "a round started without --fix-report keeps the run's FIX_REPORT"
 else
     fail "the round without its own report: rc=$RC out=[$OUT] vars=$VARS"
+fi
+
+# --- a round on a caller's leg (shirabe#2675) ------------------------------------------
+# A coordinator re-briefs a /work-on worker whose run reached done on a new
+# leg. The worker's fixed result has to come back on that leg, so the round is
+# created bound to it, and keeps the verdicts the run inherited. A root run:
+# a child's result goes to its parent, never to a leg.
+LEG_REQ=$(koto request create \
+    --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \
+    --requested-by test --coordinator-of-record test 2>/dev/null | jq -r '.request_id // empty')
+koto init solo --template "$W/child.md" \
+    --var ISSUE_NUMBER=2675 --var ARTIFACT_PREFIX=issue_2675 --var PLUGIN_ROOT=/nowhere >/dev/null \
+    || { fail "could not init the root run"; exit 1; }
+tick solo '{"pr_status":"shared"}'
+[[ -n $LEG_REQ && $(state_of solo) == done ]] || { fail "the root run or its leg is missing"; exit 1; }
+ledger_at "$(git -C "$REPO" rev-parse HEAD)" | koto context add solo verdict_ledger.json >/dev/null
+
+for bad in "not a leg" "$LEG_REQ:scope" "$LEG_REQ"; do
+    OUT=$(bash "$FIX_ROUND" start --from solo --koto-leg "$bad" 2>/dev/null); RC=$?
+    if [[ $RC -eq 64 && -z "$OUT" ]] && ! koto status solo-fix-1 >/dev/null 2>&1; then
+        pass "--koto-leg [$bad] is a usage error, and nothing is started"
+    else
+        fail "--koto-leg [$bad]: rc=$RC out=[$OUT]"
+    fi
+done
+OUT=$(bash "$FIX_ROUND" start --from solo --koto-leg "$LEG_REQ:work-on" --koto-leg "$LEG_REQ:work-on" 2>/dev/null); RC=$?
+if [[ $RC -eq 64 && -z "$OUT" ]] && ! koto status solo-fix-1 >/dev/null 2>&1; then
+    pass "a repeated --koto-leg is a usage error, and nothing is started"
+else
+    fail "a repeated --koto-leg: rc=$RC out=[$OUT]"
+fi
+
+# par.kid is at done under par: a child's round takes no leg.
+OUT=$(bash "$FIX_ROUND" start --from par.kid --koto-leg "$LEG_REQ:work-on" 2>/dev/null); RC=$?
+if [[ $RC -eq 1 && "$OUT" == "refused=child" ]] \
+   && [[ $(koto request get "$LEG_REQ" | jq -r '(.request // .) | .legs["work-on"].bound_child // ""') == "" ]]; then
+    pass "a child's round is refused a leg, and the leg stays unbound"
+else
+    fail "fix-round.sh takes no koto-leg on a child as a refusal: rc=$RC out=[$OUT]"
+fi
+
+OUT=$(bash "$FIX_ROUND" start --from solo --koto-leg "$LEG_REQ:work-on" --fix-report "review asked for a missing test"); RC=$?
+BOUND=$(koto request get "$LEG_REQ" 2>/dev/null | jq -r '(.request // .) | .legs["work-on"].bound_child // ""')
+if [[ $RC -eq 0 && "$OUT" == $'session=solo-fix-1\nround=1\ninherited=solo' && $BOUND == solo-fix-1 ]]; then
+    pass "a round started with --koto-leg is bound to the leg and inherits the run's verdicts"
+else
+    fail "fix-round.sh takes no koto-leg: the round is not bound to the leg (rc=$RC out=[$OUT] bound=[$BOUND])"
 fi
 
 echo

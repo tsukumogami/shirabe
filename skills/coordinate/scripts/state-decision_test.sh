@@ -121,7 +121,8 @@ setup() {
 }
 # put_decisions <entries-json-array> <next>: the run's record, holding them.
 put_decisions() {
-    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "$2" '.decisions = {next: $n, entries: $e}')"
+    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "$2" --arg rt "${RT_ROW:-}" '.decisions = {next: $n, entries: $e}
+        | if $rt != "" then .run = [{key: "reports-to", value: $rt, set_by: "the human", set: "2026-09-26T08:00Z"}] else . end')"
 }
 to() { log_to "$S" "$LAST" "$1"; LAST=$1; }   # to <state>: the session moves on
 route() { # route <token> <state>: decision_next routes <token> to <state>
@@ -223,6 +224,24 @@ refused "--settle: an empty outcome is refused" --settle --outcome "" --reason w
 setup "[$(E 1 proposed)]"
 route "verdict 1" decision_verdict
 refused "--settle: an entry not awaiting a verdict is refused" --settle --outcome ship --reason why
+# --accepts: the red checks a settle accepts, kept as Accepts lines that
+# board-record.sh reads (shirabe#2413).
+HD=0123456789abcdef0123456789abcdef01234567
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+rd --settle --outcome merge --reason "macOS timeout red doesn't block" --accepts "12 $HD test (macos-latest)" --accepts "#12 $HD lint"
+wrote "--settle --accepts writes"
+eq "--settle --accepts: one Accepts line per check, each #<pr> <head> <name>" \
+    "settled|#12 $HD test (macos-latest)|#12 $HD lint" "$(ent 1 | jq -r '"\(.state)|\(.accepts | split("\n") | join("|"))"')"
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+before=$(body)
+rd --settle --outcome merge --reason r --accepts "12 abc test"
+eq "--settle --accepts: a head that isn't 40 hex is a usage error, nothing written" "64|same" "$RC|$([ "$(body)" = "$before" ] && echo same)"
+rd --settle --outcome merge --reason r --accepts "12 $HD"
+eq "--settle --accepts: a line with no check name is a usage error" 64 "$RC"
+rd --take --accepts "12 $HD test"
+eq "--accepts with any mode but --settle is a usage error" 64 "$RC"
 
 # --- --escalate -----------------------------------------------------------------------------
 
@@ -292,6 +311,30 @@ route "verdict 1" decision_verdict
 rd --escalate "${ESC_ARGS[@]}"
 eq "--escalate: a run reporting to a coordinator escalates to it" "coordinator ws" "$(f 1 target)"
 eq "  ... passed up with no --to" "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005" "$(shirabe_calls pass-up)"
+# The record's Run reports-to row names the seat (shirabe#1742): a row with an
+# address is a coordinator, named by the row's name, which a succession keeps;
+# it wins over a REPORTS_TO variable that is empty or names an older holder.
+RT_ROW="director at coord-lead" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a reports-to row naming a coordinator, no REPORTS_TO, escalates to that seat" "coordinator director" "$(f 1 target)"
+eq "  ... passed up with no --to" "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005" "$(shirabe_calls pass-up)"
+RT_ROW="director at coord-lead-2" setup "[$(E 1 coordinator-verdict "$HELD_A")]" 10 old-holder
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: the reports-to row wins over a stale REPORTS_TO" "coordinator director" "$(f 1 target)"
+RT_ROW="the human" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a reports-to row with no address and no REPORTS_TO is a person" "a person" "$(f 1 target)"
+RT_ROW="the lane manager at lane-coord" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a seat name of several words is kept whole" "coordinator the lane manager" "$(f 1 target)"
 # An entry with no identity is refused until it holds one this session raised.
 setup "[$(E 1 coordinator-verdict)]"
 route "verdict 1" decision_verdict
@@ -339,6 +382,13 @@ eq "release: one pending lists under needs counts its waiting work items too" "c
 four_and_two '{"questions":[]}'
 ev
 eq "release: with neither listed by pending, the lower identity goes first" "escalated|coordinator-verdict" "$(f 5 state)|$(f 6 state)"
+# Null question lists (koto's combined read stopped at its cap) are unknown,
+# not empty: the release stops rather than choosing on them.
+four_and_two '{"questions":null,"needs":null,"listing":"partial","unread":["tree"],"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"}}'
+ev
+eq "release: a null question list from pending stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
+case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
+    *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
 # A fifth --escalate for the target queues: nothing is passed up until a place frees.
 four_and_two '{"questions":[]}'
 put_decisions "$(sec | jq -c '.entries | map(if .decision == "5" then .verdict = "" | .grounds = "" | .target = "" else . end)')" 10
@@ -438,7 +488,11 @@ rd --answer --outcome "ship half" --reason "the reader is ready"
 eq "--answer: another outcome with its reason settles" "ship half; reason: the reader is ready" "$(f 1 outcome)"
 setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator ws\"}")]" 10 ws
 ans 1 --outcome wait --final "a person"
-eq "--answer: a nested reply names the final decider" "coordinator ws (final: a person)" "$(f 1 decided_by)"
+eq "--answer: decided_by names the seat the entry went to, as a field" "coordinator ws" "$(f 1 decided_by)"
+case "$(f 1 evidence)" in *"final decider: a person"*) ok "  ... the final decider is kept in the evidence" ;; *) bad "  ... the final decider is kept in the evidence" "$(f 1 evidence)" ;; esac
+setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator old-seat\"}")]" 10 ws
+ans 1 --outcome wait
+eq "--answer: decided_by is the entry's own target, not the run's current one" "coordinator old-seat" "$(f 1 decided_by)"
 setup "[$(E 1 escalated "$ESCALATED")]"
 to escalate_send
 log_evidence "$S" escalate_send '{"sent":"answered","decision":"1","round":"1"}'

@@ -65,6 +65,14 @@
 # docs/roadmaps/done/, --confirm reads it there and clears the verdict-owed
 # row, and with the roadmap at neither path exits 2 naming both.
 #
+# A milestone with a recorded issue: --confirm syncs it after removing the
+# row and prints its line before the session's name: a verified (Done)
+# verdict leaves the merge-closed issue unchanged, Dropped makes it not
+# planned, Done with the issue open closes it as completed, and a
+# changes-needed verdict and a reopen reopen it. A failed sync prints
+# issue-sync-failed with the command that redoes it, and the exit code is
+# the one the confirmation had.
+#
 # Every verdict and failure is a session entry (state-entry.sh --on none),
 # given as --entry N and posted on the pull request its edit opens, whose
 # comment the Progress line cites; roadmap-status-entry_test.sh covers that
@@ -432,6 +440,24 @@ eq "  ... and writes a rework row from the entry: the not-held clauses and the C
     "$(live | jq -r '[.work[] | select(.kind == "rework" and .item == "MV2")][0] | "\(.who)|\(.next)"')"
 bash "$RA" "${RM[@]}" --list | jq -e '.[-1].kind == "roadmap-status" and (.[-1].text | test("goes back to pick with a rework row"))' >/dev/null \
     && ok "  ... told as an entry" || bad "  ... told as an entry" "$(bash "$RA" "${RM[@]}" --list | jq -r '.[-1].text')"
+
+echo "== --verdict: an entry naming its authority =="
+mv_seed
+bash "$RS" "${W[@]}" --unit MV1 >/dev/null 2>&1
+ventry "$T/va.txt" MV1 verified coordinate-plugins "acme/widgets#12" fits none none held held
+# A synthetic dispatch id in niwa's shape, built so no id-shaped literal is committed.
+DID=$(printf '%08x-0000-4000-8000-%012x' 1 1)
+awk -v d="$DID" '{ print } NR == 2 { print "Authority: dispatcher:" d }' "$T/va.txt" > "$T/va2.txt"
+NA=$(post "$T/va2.txt")
+OUT=$(bash "$RS" "${W[@]}" --verdict MV1 --entry "$NA" 2>"$T/err"); rc=$?
+case "$rc $OUT" in "0 https://github.com/acme/widgets/pull/"[0-9]*) ok "a verdict with an Authority line opens the roadmap pull request" ;;
+    *) bad "a verdict with an Authority line opens the roadmap pull request" "rc $rc: $OUT $(cat "$T/err")" ;; esac
+awk '{ print } NR == 2 { print "Authority: owner" }' "$T/va.txt" | sed 's/^Source: .*/Source: docs\/roadmaps\/ROADMAP-other.md at '"$SHA_MAIN"'/' > "$T/va3.txt"
+mv_seed
+bash "$RS" "${W[@]}" --unit MV1 >/dev/null 2>&1
+NB=$(post "$T/va3.txt")
+bash "$RS" "${W[@]}" --verdict MV1 --entry "$NB" >/dev/null 2>"$T/err"; rc=$?
+[ $rc = 65 ] && grep -q "the entry's Source is docs/roadmaps/ROADMAP-other.md" "$T/err" && ok "  ... and its Source is still read, one line down" || bad "  ... and its Source is still read, one line down" "rc $rc: $(cat "$T/err")"
 
 echo "== --verdict: refusals =="
 mv_seed
@@ -834,5 +860,118 @@ db '.files["acme/widgets"]["main:docs/roadmaps/done/ROADMAP-plugin-system.md"] =
 bash "$RS" "${W[@]}" --confirm MV1 >/dev/null 2>"$T/err"; rc=$?
 eq "--confirm reads the roadmap at docs/roadmaps/done/, MV1 Done there" 0 $rc; [ $rc = 0 ] || cat "$T/err"
 eq "  ... and clears the row and the verdict-owed mark" "0 none" "$(live | jq '.side_effects | length') $(owed MV1)"
+
+# ---- --confirm moves the milestone's issue (DESIGN-roadmap-milestone-issues) -
+# The same roadmap with its pointers recorded: the roadmap's issue
+# acme/widgets#40, MV1's #41 and MV2's #42, both linked under #40. The issue
+# calls roadmap-issues.sh makes go to its own gh stand-in, whose issue state
+# and ClosedEvent closer are fixtures; every other call to this suite's.
+awk '/^status: Active$/ { print; print "issue: acme/widgets#40"; next }
+     /^### MV/ { m = substr($2, 3, 1) }
+     /^\*\*Status:\*\*/ { print; if (m == 1 || m == 2) print "**Issue:** acme/widgets#4" m; next } { print }' "$T/mv.md" > "$T/mvi.md"
+MVI=$(cat "$T/mvi.md")
+RIGH_STUB="$HERE/../../roadmap/scripts/testdata/gh"
+COORD_GH="$HERE/testdata/gh"
+mkdir -p "$T/ribin"
+cat > "$T/ribin/gh" <<EOF
+#!/usr/bin/env bash
+case "\$1 \${2-} \${3-}" in
+    "api graphql "*|"issue close "*|"issue reopen "*|"api --method PATCH") exec "$RIGH_STUB" "\$@" ;;
+esac
+case "\$*" in
+    *" --jq .visibility"|*"/sub_issues "*|"api repos/"*"/issues/"*" --jq .id") exec "$RIGH_STUB" "\$@" ;;
+esac
+exec "$COORD_GH" "\$@"
+EOF
+chmod +x "$T/ribin/gh"
+export RI_GH="$T/righ"
+# ri_world: GitHub's side of the issues, each open and linked.
+ri_world() {
+    rm -rf "$RI_GH"
+    mkdir -p "$RI_GH/vis" "$RI_GH/issues"
+    echo public > "$RI_GH/vis/acme_widgets"
+    : > "$RI_GH/calls"
+    for n in 40 41 42; do printf 'title' > "$RI_GH/issues/acme_widgets_$n.title"; done
+    printf '%s\n' "acme/widgets#40 acme/widgets#41" "acme/widgets#40 acme/widgets#42" > "$RI_GH/links"
+}
+# ri_issue <n> <STATE> <REASON|-> <merged|other|->: acme/widgets#n as GitHub holds it.
+ri_issue() {
+    local f="$RI_GH/issues/acme_widgets_$1"
+    echo "$2" > "$f.state"
+    rm -f "$f.reason" "$f.closer"
+    [ "$3" = - ] || echo "$3" > "$f.reason"
+    [ "$4" = - ] || echo "$4" > "$f.closer"
+}
+ri_have() { local f="$RI_GH/issues/acme_widgets_$1"; echo "$(cat "$f.state") $(cat "$f.reason" 2>/dev/null)"; }
+ri_writes() { grep -E '^(issue (close|reopen)|api --method (PATCH|POST))' "$RI_GH/calls"; }
+# mvi_seed <MV1 status>: main reads MVI with MV1 at that status, and the
+# record holds MV1's pending milestone-done row (its verdict's edit).
+mvi_seed() {
+    mv_seed "$(record_json roadmap plugin-system | jq -c '.side_effects = [{action: "milestone-done", target: "MV1 [#5](https://github.com/acme/widgets/pull/5)", verified_head: "", attempted: "2026-09-26T07:00Z", how_to_confirm: "the roadmap on main reads MV1 Done (entry 1)"}]')"
+    db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' \
+        --arg r "$(printf '%s\n' "$MVI" | awk -v s="$1" '!d && /^\*\*Status:\*\* In progress$/ { print "**Status:** " s; d = 1; next } { print }')"
+    ri_world
+}
+PATH_BEFORE=$PATH
+PATH="$T/ribin:$PATH"
+
+echo "== --confirm: a verified verdict keeps the merge-closed issue closed =="
+mvi_seed Done
+ri_issue 41 CLOSED COMPLETED merged
+OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm removes the row and prints unchanged for MV1's issue" "0 0|unchanged acme/widgets#41|$SR" "$rc $(live | jq '.side_effects | length')|${OUT//$'\n'/|}"
+eq "  ... no issue write; it stays closed as completed" "|CLOSED COMPLETED" "$(ri_writes)|$(ri_have 41)"
+
+echo "== --confirm: Dropped sets the reason to not planned =="
+mvi_seed Dropped
+ri_issue 41 CLOSED COMPLETED merged
+OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm prints closed not-planned" "0|closed acme/widgets#41 not-planned|$SR" "$rc|${OUT//$'\n'/|}"
+eq "  ... and the issue's state reason is not planned" "CLOSED NOT_PLANNED" "$(ri_have 41)"
+
+echo "== --confirm: Done with the issue still open closes it =="
+mvi_seed Done
+OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm prints closed completed" "0|closed acme/widgets#41 completed|$SR" "$rc|${OUT//$'\n'/|}"
+eq "  ... through gh issue close, as completed" "issue close 41 --repo acme/widgets --reason completed|CLOSED COMPLETED" "$(ri_writes)|$(ri_have 41)"
+
+echo "== --confirm: a GitHub failure during the sync =="
+mvi_seed Done
+echo graphql > "$RI_GH/fail"
+OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm exits 0 as without the failure, naming the sync that redoes it" \
+    "0 0|issue-sync-failed MV1 read -- roadmap-issues.sh sync docs/roadmaps/ROADMAP-plugin-system.md --tag MV1 --confirmed|$SR" \
+    "$rc $(live | jq '.side_effects | length')|${OUT//$'\n'/|}"
+eq "  ... and no issue write" "" "$(ri_writes)"
+
+echo "== --confirm: a changes-needed verdict reopens the merge-closed issue =="
+mv_seed
+db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' --arg r "$MVI"
+ri_world
+bash "$RS" "${W[@]}" --unit MV2 >/dev/null 2>&1
+ventry "$T/vi.txt" MV2 "changes needed" coordinate-plugins none fits none "answer on the public name" "not held"
+NI=$(post "$T/vi.txt")
+bash "$RS" "${W[@]}" --verdict MV2 --entry "$NI" >/dev/null 2>"$T/err"; rc=$?
+eq "the changes-needed verdict's edit opens" 0 $rc; [ $rc = 0 ] || cat "$T/err"
+db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' --arg r "$(on_branch "$(jq -r '.prs[-1].headRefName' "$GH_DB")")"
+ri_issue 42 CLOSED COMPLETED merged
+OUT=$(bash "$RS" "${W[@]}" --confirm MV2 2>"$T/err"); rc=$?
+eq "--confirm prints reopened for MV2's issue" "0|reopened acme/widgets#42|$SR" "$rc|${OUT//$'\n'/|}"; [ $rc = 0 ] || cat "$T/err"
+eq "  ... through gh issue reopen, and the issue is open" "issue reopen 42 --repo acme/widgets|OPEN" "$(ri_writes)|$(cat "$RI_GH/issues/acme_widgets_42.state")"
+
+echo "== --confirm: a reopen to In progress reopens the issue =="
+printf '%s\n' "$MVI" | awk '!d && /^\*\*Status:\*\* In progress$/ { print "**Status:** Done"; d = 1; next } { print }' > "$T/mvdi.md"
+mv_seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding mv2-host '{"unit": "MV2: the host serves", "pull_request": ""}')" '.holdings = [$h]')"
+db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' --arg r "$(cat "$T/mvdi.md")"
+ri_world
+ri_issue 41 CLOSED COMPLETED merged
+fentry "$T/fi.txt" MV1 2 "the removed manifest was listed as installed"
+bash "$RS" "${W[@]}" --reopen MV1 --entry "$(fpost "$T/fi.txt")" >/dev/null 2>"$T/err"; rc=$?
+eq "the reopen edit opens" 0 $rc; [ $rc = 0 ] || cat "$T/err"
+db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' --arg r "$(on_branch "$(jq -r '.prs[-1].headRefName' "$GH_DB")")"
+OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm prints reopened for MV1's issue" "0|reopened acme/widgets#41|$SR" "$rc|${OUT//$'\n'/|}"; [ $rc = 0 ] || cat "$T/err"
+eq "  ... and the issue is open" "OPEN" "$(cat "$RI_GH/issues/acme_widgets_41.state")"
+PATH=$PATH_BEFORE
 
 done_tests roadmap-status_test

@@ -1,7 +1,7 @@
 //! Integration tests for `shirabe roadmap populate`.
 //!
-//! Exercises the built binary end-to-end via `assert_cmd`. All tests run
-//! `--dry-run` so no GitHub API calls are made.
+//! Exercises the built binary end-to-end via `assert_cmd`. Populate makes no
+//! GitHub call; the tests that check so put a failing stub `gh` first on PATH.
 //!
 //! The 30-scenario coverage from the bash test predecessor collapses into
 //! these named scenarios -- the parser-level cases are now covered by
@@ -138,29 +138,30 @@ fn features_parsed_and_table_rendered() {
     let path = write_basic_fixture(&dir);
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let out = fs::read_to_string(&path).unwrap();
     assert!(
-        out.contains("| Foundation layer | [#1001](https://github.com/example/repo/issues/1001) | None | needs-design |"),
+        out.contains("| Foundation layer | needs-design | None | needs-design |"),
         "expected Foundation row in:\n{}",
         out
     );
-    // The Dependencies cell names the depended-on feature's row key (its
-    // label), not the raw `Feature 1` token that would trip FC06.
+    // The Dependencies cell names the depended-on feature by its `F<n>`
+    // alias, not the raw `Feature 1` token that would trip FC06.
     assert!(
-        out.contains("| Caching layer | [#1002](https://github.com/example/repo/issues/1002) | Foundation layer | needs-spike |"),
+        out.contains("| Caching layer | needs-spike | F1 | needs-spike |"),
         "expected Caching row in:\n{}",
         out
     );
-    // Feature 3 is Done: it is NOT given a fresh tracking issue (issue
-    // #233), and its rows are struck through with an Issues = None cell.
-    // Its cross-repo dependency is preserved verbatim.
+    // Feature 3 is Done: its rows are struck through with an Issues = None
+    // cell (issue #233). Its cross-repo dependency is preserved verbatim.
     assert!(
-        out.contains("| ~~Cross-repo bridge~~ | ~~None~~ | ~~Foundation layer, tsukumogami/koto#65~~ | ~~Done~~ |"),
+        out.contains(
+            "| ~~Cross-repo bridge~~ | ~~None~~ | ~~F1, tsukumogami/koto#65~~ | ~~Done~~ |"
+        ),
         "expected struck Bridge row in:\n{}",
         out
     );
@@ -182,9 +183,9 @@ fn non_reserved_content_above_implementation_issues_untouched() {
 
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
 
@@ -205,9 +206,9 @@ fn cross_repo_refs_round_trip_verbatim() {
     let path = write_basic_fixture(&dir);
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let out = fs::read_to_string(&path).unwrap();
@@ -221,26 +222,27 @@ fn dependency_diagram_has_nodes_edges_palette_and_classes() {
     let path = write_basic_fixture(&dir);
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let out = fs::read_to_string(&path).unwrap();
-    // Nodes are keyed `I<issue-number>` (FC07 roadmap bijection). Feature 3
-    // is Done and got no fresh issue, so it contributes no node.
-    assert!(out.contains("I1001[\"#1001: Foundation layer\"]"));
-    assert!(out.contains("I1002[\"#1002: Caching layer\"]"));
-    assert!(!out.contains("Cross-repo bridge\"]"));
-    assert!(out.contains("    I1001 --> I1002"));
+    // Nodes are keyed by each feature's `F<n>` alias, a Done feature
+    // included.
+    assert!(out.contains("F1[\"Foundation layer\"]"));
+    assert!(out.contains("F2[\"Caching layer\"]"));
+    assert!(out.contains("F3[\"Cross-repo bridge\"]"));
+    assert!(out.contains("    F1 --> F2"));
+    assert!(out.contains("    class F3 done"));
     // Only the classes actually assigned get a classDef (FC08 Sub-B); the
     // Legend names them by camelCase classDef id (FC08 Sub-C).
     assert!(out.contains("classDef needsDesign fill:#e1bee7"));
     assert!(out.contains("classDef needsSpike fill:#ffcdd2"));
     assert!(!out.contains("classDef needsDecision"));
     assert!(!out.contains("classDef tracksPlan"));
-    assert!(out.contains("    class I1001 needsDesign"));
-    assert!(out.contains("    class I1002 needsSpike"));
+    assert!(out.contains("    class F1 needsDesign"));
+    assert!(out.contains("    class F2 needsSpike"));
     assert!(out.contains("**Legend**:"));
     // The Legend uses the camelCase classDef id, not the kebab form.
     assert!(out.contains("= needsSpike"));
@@ -258,9 +260,9 @@ fn populated_output_passes_validate() {
     let path = write_basic_fixture(&dir);
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     // `validate` exits 0 when there are no error-level findings (notices,
@@ -280,18 +282,18 @@ fn rerun_is_idempotent() {
 
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let after_first = fs::read_to_string(&path).unwrap();
 
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let after_second = fs::read_to_string(&path).unwrap();
@@ -301,17 +303,27 @@ fn rerun_is_idempotent() {
 }
 
 #[test]
-fn dry_run_never_invokes_gh() {
-    // Salt the PATH with a stub `gh` that exits non-zero if invoked. The
-    // subcommand must NOT touch gh under --dry-run, so a successful run
-    // proves the stub was not called for any write action.
+fn issues_flag_refuses_naming_the_issue_step_and_never_reaches_gh() {
+    // Populate no longer files issues. A stub `gh` first on PATH records any
+    // call in a marker file and fails, so the run proves both that it refused
+    // (exit 2, naming `roadmap-issues.sh ensure`) and that it got there
+    // without calling GitHub or touching the roadmap.
     let dir = tempdir();
     let path = write_basic_fixture(&dir);
+    let before = fs::read(&path).unwrap();
 
     let stub_dir = dir.join("stub-bin");
     fs::create_dir_all(&stub_dir).unwrap();
+    let marker = dir.join("gh-called");
     let stub_path = stub_dir.join("gh");
-    fs::write(&stub_path, "#!/usr/bin/env bash\nexit 99\n").unwrap();
+    fs::write(
+        &stub_path,
+        format!(
+            "#!/usr/bin/env bash\necho \"$@\" >> '{}'\nexit 99\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -326,13 +338,25 @@ fn dry_run_never_invokes_gh() {
     shirabe()
         .env("PATH", salted_path)
         .args(["roadmap", "populate"])
-        .arg("--issues")
         .arg(&path)
-        // Explicit --repo so the subcommand does not fall back to `gh repo view`.
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--issues")
         .assert()
-        .success();
+        .code(2)
+        .stderr(contains(
+            "skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>",
+        ))
+        .stdout("");
 
+    assert!(
+        !marker.exists(),
+        "gh was called: {:?}",
+        fs::read_to_string(&marker)
+    );
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        before,
+        "a refused run must leave the roadmap byte-for-byte unchanged"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -350,9 +374,9 @@ fn missing_reserved_section_fails_cleanly_with_no_partial_write() {
 
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .failure()
         .stderr(contains("reserved section not found"));
@@ -378,9 +402,9 @@ fn shell_metacharacters_in_labels_round_trip_without_executing() {
 
     let assertion = shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let stdout = String::from_utf8_lossy(&assertion.get_output().stdout).to_string();
@@ -407,62 +431,17 @@ fn output_map_writes_parseable_mapping() {
 
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo", "--output-map"])
+        .args(["--dry-run", "--output-map"])
         .arg(&map_path)
         .assert()
         .success();
 
     assert!(map_path.exists(), "output mapping not written");
     let body = fs::read_to_string(&map_path).unwrap();
-    assert!(body.starts_with('{'));
-    assert!(body.ends_with('}'));
-    // Features 1 and 2 are not-yet-done, so they get fresh issues. Feature
-    // 3 is Done and gets no fresh issue (issue #233), so it is absent.
-    assert!(body.contains("\"1\": 1001"));
-    assert!(body.contains("\"2\": 1002"));
-    assert!(!body.contains("\"3\":"));
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn mapping_input_skips_creation_and_renders_with_given_numbers() {
-    let dir = tempdir();
-    let path = write_basic_fixture(&dir);
-    let map_path = dir.join("input-mapping.json");
-    fs::write(&map_path, r#"{"1": 42, "2": 43, "3": 44}"#).unwrap();
-
-    // A stub `gh` that would fail if invoked -- if --mapping is honored,
-    // we never call gh at all.
-    let stub_dir = dir.join("stub-bin");
-    fs::create_dir_all(&stub_dir).unwrap();
-    let stub_path = stub_dir.join("gh");
-    fs::write(&stub_path, "#!/usr/bin/env bash\nexit 99\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&stub_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&stub_path, perms).unwrap();
-    }
-    let original_path = std::env::var("PATH").unwrap_or_default();
-    let salted_path = format!("{}:{}", stub_dir.display(), original_path);
-
-    shirabe()
-        .env("PATH", salted_path)
-        .args(["roadmap", "populate"])
-        .arg("--issues")
-        .arg(&path)
-        .args(["--repo", "owner/repo", "--mapping"])
-        .arg(&map_path)
-        .assert()
-        .success();
-
-    let out = fs::read_to_string(&path).unwrap();
-    assert!(out.contains("[#42]"), "expected #42 in rendered table");
-    assert!(out.contains("[#43]"));
-    assert!(out.contains("[#44]"));
+    // Populate files no issues, so the mapping is always empty.
+    assert_eq!(body, "{}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -470,7 +449,7 @@ fn mapping_input_skips_creation_and_renders_with_given_numbers() {
 fn nonexistent_roadmap_path_fails() {
     shirabe()
         .args(["roadmap", "populate", "/tmp/does-not-exist-shirabe.md"])
-        .args(["--dry-run", "--repo", "owner/repo"])
+        .arg("--dry-run")
         .assert()
         .failure()
         .stderr(contains("roadmap not found"));
@@ -487,9 +466,9 @@ fn empty_features_section_fails_cleanly() {
     .unwrap();
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "owner/repo"])
+        .arg("--dry-run")
         .assert()
         .failure()
         .stderr(contains("no features parsed"));
@@ -502,9 +481,9 @@ fn atomic_write_leaves_no_temp_files_on_success() {
     let path = write_basic_fixture(&dir);
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let entries: Vec<_> = fs::read_dir(&dir)
@@ -538,9 +517,9 @@ fn preview_path_is_pure() {
     // design; what it doesn't do is call gh).
     shirabe()
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let after = fs::read_to_string(&path).unwrap();
@@ -574,9 +553,9 @@ fn binary_runs_without_external_shell_dependency() {
     shirabe()
         .env("PATH", &cargo_bin_dir)
         .args(["roadmap", "populate"])
-        .arg("--issues")
+        .arg("--no-issues")
         .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
+        .arg("--dry-run")
         .assert()
         .success();
     let _ = fs::remove_dir_all(&dir);
@@ -772,35 +751,6 @@ fn issueless_output_passes_validate_on_awkward_input() {
 }
 
 #[test]
-fn issue_creating_mode_emits_no_key_fallback_warning() {
-    let dir = tempdir();
-    let path = write_awkward_fixture(&dir);
-    // Issue-creating mode keeps plain labels and never applies the fallback,
-    // so reporting one would describe work it did not do.
-    let assert = shirabe()
-        .args(["roadmap", "populate"])
-        .arg("--issues")
-        .arg(&path)
-        .args(["--dry-run", "--repo", "example/repo"])
-        .assert()
-        .success();
-    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
-    assert!(
-        !stderr.contains("key falls back"),
-        "issue-creating mode must not report a fallback: {}",
-        stderr
-    );
-    // It does share the bounded description derivation, so it still reports a
-    // cell it had to cut.
-    assert!(
-        stderr.contains("description truncated"),
-        "stderr: {}",
-        stderr
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn issueless_metacharacters_in_labels_round_trip_without_executing() {
     let dir = tempdir();
     let path = dir.join("ROADMAP-meta.md");
@@ -865,9 +815,7 @@ Started.\n\
         .assert()
         .success();
 
-    // Label text reaching the key column is new in issueless mode, so the
-    // verbatim round-trip is asserted here and not only in the
-    // issue-creating test above.
+    // Label text reaches the key column verbatim, and nothing in it runs.
     let out = fs::read_to_string(&path).unwrap();
     assert!(out.contains(&format!(
         "| Safe; rm -rf {} && echo HIJACKED | None | None | Not started |",
@@ -1024,14 +972,159 @@ fn both_mode_flags_are_rejected_without_touching_the_roadmap() {
 }
 
 #[test]
-fn help_names_both_mode_flags_and_the_default() {
+fn help_names_both_mode_flags_and_where_filing_moved() {
     shirabe()
         .args(["roadmap", "populate", "--help"])
         .assert()
         .success()
         .stdout(contains("--issues"))
         .stdout(contains("--no-issues"))
-        .stdout(contains("default"));
+        .stdout(contains("roadmap-issues.sh ensure"));
+}
+
+#[test]
+fn a_roadmap_issues_header_selects_nothing() {
+    // `## Roadmap Issues:` once chose the filing mode for a flagless run. A
+    // roadmap (or a CLAUDE.md beside it) that carries one renders exactly as
+    // the same roadmap without it, and no `gh` is reached.
+    let plain_dir = tempdir();
+    let plain = write_basic_fixture(&plain_dir);
+    shirabe()
+        .args(["roadmap", "populate"])
+        .arg(&plain)
+        .assert()
+        .success();
+
+    let dir = tempdir();
+    let path = write_basic_fixture(&dir);
+    fs::write(
+        dir.join("CLAUDE.md"),
+        "# Repo\n\n## Roadmap Issues: required\n",
+    )
+    .unwrap();
+    let with_header = fs::read_to_string(&path).unwrap().replacen(
+        "## Theme\n",
+        "## Roadmap Issues: required\n\n## Theme\n",
+        1,
+    );
+    fs::write(&path, &with_header).unwrap();
+
+    let stub_dir = dir.join("stub-bin");
+    fs::create_dir_all(&stub_dir).unwrap();
+    let marker = dir.join("gh-called");
+    let stub_path = stub_dir.join("gh");
+    fs::write(
+        &stub_path,
+        format!(
+            "#!/usr/bin/env bash\necho \"$@\" >> '{}'\nexit 99\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&stub_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&stub_path, perms).unwrap();
+    }
+    let original_path = std::env::var("PATH").unwrap_or_default();
+    shirabe()
+        .current_dir(&dir)
+        .env("PATH", format!("{}:{}", stub_dir.display(), original_path))
+        .args(["roadmap", "populate"])
+        .arg(&path)
+        .assert()
+        .success();
+    assert!(!marker.exists(), "gh was called");
+
+    let header_out = fs::read_to_string(&path).unwrap();
+    let plain_out = fs::read_to_string(&plain).unwrap();
+    assert_eq!(
+        header_out.replacen("## Roadmap Issues: required\n\n", "", 1),
+        plain_out,
+        "the header must not change what populate renders"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&plain_dir);
+}
+
+/// `### M1: Index` and `### M2: Search, index` (M2 depends on M1, its title
+/// holds a comma), plus `### M3:` whose title holds `#12`.
+const PREFIX_LABELLED_MILESTONES: &str = "\
+### M1: Index\n\
+**Outcome:** Operators find a plugin by its index entry.\n\
+**Evidence:**\n\
+- A reviewer lists the index and sees every plugin.\n\
+**Left open:** None\n\
+**Dependencies:** None\n\
+**Status:** Not started\n\
+\n\
+### M2: Search, index\n\
+**Outcome:** Operators search the index by keyword.\n\
+**Evidence:**\n\
+- A reviewer searches for a keyword and sees the matching plugins.\n\
+**Left open:** None\n\
+**Dependencies:** M1\n\
+**Status:** Not started\n\
+\n\
+### M3: Close #12 for good\n\
+**Outcome:** Operators stop seeing the stale index.\n\
+**Evidence:**\n\
+- A reviewer rebuilds and sees no stale entry.\n\
+**Left open:** None\n\
+**Dependencies:** M1, M2\n\
+**Status:** Not started\n\
+\n";
+
+#[test]
+fn prefix_labels_name_rows_dependencies_and_graph_nodes() {
+    let dir = tempdir();
+    let path = write_roadmap(&dir, "roadmap/v2", PREFIX_LABELLED_MILESTONES);
+    let assert = shirabe()
+        .args(["roadmap", "populate"])
+        .arg(&path)
+        .arg("--no-issues")
+        .assert()
+        .success();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(!stderr.contains("key falls back"), "{stderr}");
+
+    let out = fs::read_to_string(&path).unwrap();
+    let generated = generated_sections(&out);
+    for row in [
+        "| M1 | None | None | Not started |\n",
+        "| M2 | None | M1 | Not started |\n",
+        "| M3 | None | M1, M2 | Not started |\n",
+    ] {
+        assert!(generated.contains(row), "missing {row:?} in:\n{generated}");
+    }
+    for line in [
+        "    M1[\"Index\"]\n",
+        "    M2[\"Search, index\"]\n",
+        "    M1 --> M2\n",
+        "    M1 --> M3\n",
+        "    M2 --> M3\n",
+        "    class M1 ready\n",
+    ] {
+        assert!(
+            generated.contains(line),
+            "missing {line:?} in:\n{generated}"
+        );
+    }
+    assert!(
+        !generated.contains("F1") && !generated.contains("F2"),
+        "{generated}"
+    );
+
+    // FC06 resolves the labels; the populated roadmap validates clean.
+    shirabe()
+        .args(["validate"])
+        .arg(&path)
+        .arg("--visibility=public")
+        .assert()
+        .success();
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------------------
@@ -1152,7 +1245,7 @@ fn issueless_milestone_descriptions_come_from_the_outcome() {
 #[test]
 fn issueless_milestone_output_passes_validate() {
     // The regenerated sections of a milestone roadmap pass every roadmap
-    // check, FC21 included: the table keys, the `F1` cell AB2's tag
+    // check, FC21 included: the table keys, the `AB1` cell AB2's tag
     // dependency renders to, and the diagram reconcile with each other.
     let dir = tempdir();
     let path = write_roadmap(&dir, "roadmap/v2", MILESTONE_FEATURES);
@@ -1164,7 +1257,7 @@ fn issueless_milestone_output_passes_validate() {
         .success();
     let out = fs::read_to_string(&path).unwrap();
     assert!(
-        generated_sections(&out).contains("    F1 --> F2\n"),
+        generated_sections(&out).contains("    AB1 --> AB2\n"),
         "{out}"
     );
     shirabe()
@@ -1199,16 +1292,16 @@ Names nothing local.\n\
 fn assert_tagged_dependency_rendered(out: &str) {
     let generated = generated_sections(out);
     assert!(
-        generated.contains("| Cache | None | F1 | Not started |\n"),
+        generated.contains("| AB2 | None | AB1 | Not started |\n"),
         "{generated}"
     );
-    assert!(generated.contains("    F1 --> F2\n"), "{generated}");
+    assert!(generated.contains("    AB1 --> AB2\n"), "{generated}");
     // An unknown tag adds nothing to the cell and draws no edge.
     assert!(
-        generated.contains("| Stray | None | None | Not started |\n"),
+        generated.contains("| AB3 | None | None | Not started |\n"),
         "{generated}"
     );
-    assert!(!generated.contains("--> F3"), "{generated}");
+    assert!(!generated.contains("--> AB3"), "{generated}");
     assert!(!generated.contains("ZZ9"), "{generated}");
 }
 
@@ -1243,88 +1336,6 @@ fn tagged_dependency_resolves_on_a_v2_roadmap() {
         .assert()
         .success();
     assert_tagged_dependency_rendered(&fs::read_to_string(&path).unwrap());
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn milestone_issue_bodies_carry_the_outcome_only() {
-    // `--dry-run` builds no issue bodies, so a stub `gh` records the argv it
-    // is handed instead, one NUL-terminated element at a time, and answers
-    // each `issue create` with the next issue URL.
-    let dir = tempdir();
-    let path = write_roadmap(&dir, "roadmap/v2", MILESTONE_FEATURES);
-    let log = dir.join("gh-args.log");
-    let count = dir.join("gh-count.log");
-    let stub_dir = dir.join("stub-bin");
-    fs::create_dir_all(&stub_dir).unwrap();
-    let stub_path = stub_dir.join("gh");
-    fs::write(
-        &stub_path,
-        format!(
-            "#!/usr/bin/env bash\n\
-             printf '%s\\0' \"$@\" >> '{log}'\n\
-             echo x >> '{count}'\n\
-             n=$(wc -l < '{count}')\n\
-             echo \"https://github.com/example/repo/issues/$((n))\"\n",
-            log = log.display(),
-            count = count.display()
-        ),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&stub_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&stub_path, perms).unwrap();
-    }
-    let original_path = std::env::var("PATH").unwrap_or_default();
-    let salted_path = format!("{}:{}", stub_dir.display(), original_path);
-
-    shirabe()
-        .env("PATH", salted_path)
-        .args(["roadmap", "populate"])
-        .arg("--issues")
-        .arg(&path)
-        .args(["--repo", "example/repo"])
-        .assert()
-        .success();
-
-    let raw = fs::read_to_string(&log).unwrap();
-    let args: Vec<&str> = raw.split('\0').collect();
-    let bodies: Vec<&str> = args
-        .windows(2)
-        .filter(|w| w[0] == "--body")
-        .map(|w| w[1])
-        .collect();
-    assert_eq!(bodies.len(), 2, "{raw}");
-    assert!(
-        bodies[0].contains("Operators install the base layer in one step. Later detail stays out."),
-        "{}",
-        bodies[0]
-    );
-    assert!(
-        bodies[1].contains("Repeat installs reuse the cache."),
-        "{}",
-        bodies[1]
-    );
-    for body in &bodies {
-        for marker in ["EVIDENCE-", "LEFT-OPEN-"] {
-            assert!(!body.contains(marker), "{marker} leaked: {body}");
-        }
-    }
-
-    // The issue-keyed table summarizes the Outcome too.
-    let out = fs::read_to_string(&path).unwrap();
-    let generated = generated_sections(&out);
-    assert!(
-        generated.contains("| _Operators install the base layer in one step._ | | | |\n"),
-        "{generated}"
-    );
-    assert!(generated.contains("    I1 --> I2\n"), "{generated}");
-    for marker in ["EVIDENCE-", "LEFT-OPEN-"] {
-        assert!(!generated.contains(marker), "{marker} leaked: {generated}");
-    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1399,7 +1410,7 @@ fn a_v3_roadmap_populates_the_v2_output_but_the_key_header() {
         "| Feature | Issues | Dependencies | Status |\n|---------|",
     );
     assert_eq!(as_v2, v2_generated);
-    assert!(v3_generated.contains("    F2 --> F3\n"), "{v3_generated}");
+    assert!(v3_generated.contains("    F2 --> AB3\n"), "{v3_generated}");
 
     // Both regenerated roadmaps validate clean, FC21 included.
     for path in [&v2, &v3] {
@@ -1440,10 +1451,10 @@ fn dependency_prose_crosses_the_two_words_on_v3_only() {
     let out = fs::read_to_string(&path).unwrap();
     let generated = generated_sections(&out);
     assert!(
-        generated.contains("| Report | None | F2 | Not started |\n"),
+        generated.contains("| AB3 | None | F2 | Not started |\n"),
         "{generated}"
     );
-    assert!(generated.contains("    F2 --> F3\n"), "{generated}");
+    assert!(generated.contains("    F2 --> AB3\n"), "{generated}");
     let _ = fs::remove_dir_all(&dir);
 
     // v1 and v2: the milestone words name nothing, as before v3, so
@@ -1455,10 +1466,10 @@ fn dependency_prose_crosses_the_two_words_on_v3_only() {
         let out = fs::read_to_string(&path).unwrap();
         let generated = generated_sections(&out);
         assert!(
-            generated.contains("| Report | None | None | Not started |\n"),
+            generated.contains("| AB3 | None | None | Not started |\n"),
             "{schema}: {generated}"
         );
-        assert!(!generated.contains("--> F3"), "{schema}: {generated}");
+        assert!(!generated.contains("--> AB3"), "{schema}: {generated}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

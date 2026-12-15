@@ -322,6 +322,8 @@ crit "8. no niwa, no session id, no instance root, or record/meta naming another
 # A copy of the plugin whose manifest has no repository field.
 mkdir -p "$T/bare/skills" "$T/bare/.claude-plugin"
 cp -R "$REPO_ROOT/skills/coordinate" "$T/bare/skills/" || stop "the plugin is copied" ""
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/bare/scripts/lib" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$T/bare/scripts/lib/" || stop "the claim library is copied" ""
 jq 'del(.repository)' "$REPO_ROOT/.claude-plugin/plugin.json" > "$T/bare/.claude-plugin/plugin.json"
 answer "$BOUND_MERGE"
 (cd "$WD" && CLAUDE_CODE_SESSION_ID=$SID bash "$T/bare/skills/coordinate/scripts/state-stored-set.sh" --session "$G" --rules) > "$T/bare.out" 2> "$T/bare.err"

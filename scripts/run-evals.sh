@@ -38,8 +38,10 @@
 #   0  Every script case passed (0 of 0 included)
 #   1  A script case failed or was refused, or a usage error in the arguments
 #      this script reads
-#   2  A usage error script-cases.py caught, or a file it could not read or
-#      write; --list-changed and --validate exit 2 as described below
+#   2  A usage error script-cases.py caught, a file it could not read or
+#      write, or no shirabe for the cases (a SHIRABE_BIN that isn't an
+#      executable, or shirabe's source tree with no build it can make);
+#      --list-changed and --validate exit 2 as described below
 #   3  A missing prerequisite (python3, git), or
 #      --prep-only
 #

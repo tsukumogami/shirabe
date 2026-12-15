@@ -327,8 +327,9 @@ fi
 #      Cargo.toml or Cargo.lock is newer than it;
 #   3. a build of it (cargo build --release --locked -p shirabe), once, when
 #      the tree is shirabe's source and cargo is on PATH.
-# Sets TREE_SHIRABE and returns 0, or returns 1, and the cases then run as
-# they always did, against whatever shirabe they find.
+# Sets TREE_SHIRABE and returns 0, or returns 1. On 1 the runner resolves
+# again itself: outside shirabe's source tree its cases find shirabe on PATH,
+# and in it the runner refuses (exit 2) rather than run another shirabe.
 TREE_SHIRABE=""
 resolve_tree_shirabe() {
     local bin="target/release/shirabe" newer
@@ -350,7 +351,7 @@ resolve_tree_shirabe() {
         TREE_SHIRABE="$REPO_ROOT/$bin"
         return 0
     fi
-    echo "skill-gate: the build of shirabe failed; running the script cases without it"
+    echo "skill-gate: the build of shirabe failed; the case runner will refuse without it"
     return 1
 }
 

@@ -37,9 +37,19 @@
 # its place there. /deliver and /execute ran only in public repositories until
 # shirabe#505.
 #
-# /release takes no leg and no execution mode: its positional is the version,
-# and its one flag --dry-run. Whether a release may be cut is the workspace's
-# rule, not this table's (shirabe#627).
+# /release takes no execution mode: its positional is the version, and its one
+# flag --dry-run. Whether a release may be cut is the workspace's rule, not
+# this table's (shirabe#627).
+#
+# /explore, /decision and /release open their sessions through
+# scripts/skill-session.sh open, which reads this table: given --koto-leg, it
+# binds the session to the leg only when the leg name is the one the skill's
+# row names (shirabe#2679). All three run skill-session.md, so the leg name,
+# not the template, keeps them apart. Each skill passes its --koto-leg on to
+# skill-session.sh open and answers the leg at its close with outcome,
+# artifact or version, and reason, which the template's leg_result_fields gate
+# checks (scripts/skill-result.sh, shirabe#2680), so dispatch-worker.sh opens
+# their legs as it does any other row's.
 #
 # /deliver and /work-on answer legs since shirabe#407. /work-on answers its
 # leg only for an issue or a task, never for a PLAN path, so dispatch-worker.sh
@@ -47,7 +57,7 @@
 #
 # /charter, the skills it and /scope chain through (/vision, /strategy,
 # /roadmap, /brief, /prd, /design, /plan) and /comp take no leg: their workers
-# report by message, as /explore's do (shirabe#1290). Each row admits the
+# report by message (shirabe#1290). Each row admits the
 # flags its skill's SKILL.md documents for an invocation. /brief and /comp
 # document no execution mode, so their briefs give none. /roadmap's --issues
 # and --no-issues are left out: they belong to `populate <path>`, whose second
@@ -71,10 +81,10 @@ scope	scope	scope.md	TOPIC=arg	--auto,--interactive,--intent=continue,--intent=s
 execute	execute	execute.md,execute-coordinated.md	PLAN_SLUG=plan-slug	--auto,--interactive,--merge,--review-floor=*,--review-ceiling=*	any	-
 deliver	deliver	deliver.md	TOPIC=arg	--auto,--interactive,--no-merge,--coordinated,--no-coordinated,--max-rounds=*,--review-floor=*,--review-ceiling=*	any	-
 work-on	work-on	work-on.md	-	--auto,--interactive,--review-floor=*,--review-ceiling=*,--delivery=partial,--delivery-reason=*	any	-
-explore	-	-	-	--auto,--interactive	any	-
-decision	-	-	-	--auto	any	-
+explore	explore	skill-session.md	-	--auto,--interactive	any	-
+decision	decision	skill-session.md	-	--auto	any	-
 coordinate	-	-	-	-	any	-
-release	-	-	-	--dry-run	any	-
+release	release	skill-session.md	-	--dry-run	any	-
 charter	-	-	-	--auto,--interactive,--max-rounds=*	any	-
 brief	-	-	-	-	any	-
 prd	-	-	-	--auto,--interactive,--max-rounds=*	any	-

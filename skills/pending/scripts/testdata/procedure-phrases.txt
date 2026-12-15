@@ -13,7 +13,7 @@ up to four at a time
 #   the order questions are presented in
 ordered by how many work items
 #   present only while the person is there
-opens only where the person can answer it
+opens only where a person is attending to answer it
 #   the standing mark
 The mark is set when the question is raised
 #   a relayed claim

@@ -46,7 +46,8 @@ case_run() {
     S="coordinate-roadmap-feat-c$N-$RUNSTAMP"
     vars=$(roadmap_vars feat | jq -c --arg r "${5-}" '.REPORTS_TO = $r')
     found_session "$S" "$vars"
-    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "${6:-10}" '.decisions = {next: $n, entries: $e}')"
+    seed_session "$S" "$(record_json roadmap feat | jq -c --argjson e "$1" --argjson n "${6:-10}" --arg rt "${RT_ROW:-}" '.decisions = {next: $n, entries: $e}
+        | if $rt != "" then .run = [{key: "reports-to", value: $rt, set_by: "the human", set: "2026-09-26T08:00Z"}] else . end')"
     [ -z "${PRE:-}" ] || "$PRE" # koto's and shirabe's fixtures for this session
     log_to "$S" reconcile decision_next
     log_capture "$S" DECISION_NEXT "$(bash "$HERE/coord-log.sh" seal --session "$S" --state decision_next --token "$2")"
@@ -138,6 +139,14 @@ eq "escalation: rendered in pending's order, the unlisted after by identity" "qu
 PENDING="{\"questions\":[{\"identity\":\"$QB\",\"waiting\":2}],\"needs\":[{\"identity\":\"$QD\",\"waiting\":5}],\"v\":1}"
 case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB"), $(HELD 5 "$QC"), $(HELD 6 "$QD"), $(HELD 7 "$QE")]" "escalate 5" escalate escalation
 eq "escalation: one pending lists under needs follows its questions, before the unlisted" "question render $QB $QD $QA $QC --in $S" "$(calls render)"
+# A pending whose question lists are null (koto's combined read stopped at its
+# cap) stops the render, naming why, rather than ordering on an empty list.
+PENDING='{"questions":null,"needs":null,"listing":"partial","unread":["tree"],"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"},"v":1}'
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 3" escalate escalation
+eq "escalation: a null question list from pending stops it with exit 2" 2 "$RC"
+eq "  ... and renders nothing" "" "$(calls render)"
+case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
+    *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
 PENDING=
 
 refused() { # refused <name> <entry-json-array> <token> <state> <kind> [reports-to]
@@ -155,7 +164,24 @@ ATTEMPT_RESULT=
 pre_closed() { pre; : > "$KOTO_STORE/decisions/render-closed"; }
 PRE=pre_closed
 refused "escalation: a question render finds closed is refused" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation
+pre_nobody() { pre; : > "$KOTO_STORE/decisions/render-nobody"; }
+PRE=pre_nobody PRE_IDS="$QA $QB"
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 3" escalate escalation
+eq "escalation: with nobody attending (render exit 9), a message for the record route" "0 message" "$RC $(word)"
+eq "  ... listing every entry" "entries:3@1.4@1" "$(printf '%s' "$OUT" | tr ' ' '\n' | grep '^entries:')"
+eq "  ... naming each identity and no prompt" "$(printf 'Waiting on the owner on the record, by identity (no prompt opened):\n\n%s\n%s' "$QA" "$QB")|" "$(msg)|$(printf '%s' "$OUT" | tr ' ' '\n' | grep '^qseal:')"
 PRE=pre
+# A question whose answer pending lists as kept is never rendered: the rest
+# are, and a routed entry whose answer is kept takes the record route.
+PENDING="{\"questions\":[{\"identity\":\"$QA\",\"waiting\":2}],\"kept\":[{\"identity\":\"$QB\"}],\"v\":1}"
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 3" escalate escalation
+eq "escalation: a question whose answer is kept is left out of the render" "0 message|question render $QA --in $S" "$RC $(word)|$(calls render)"
+eq "  ... and out of the entries the prompt carries" "entries:3@1" "$(printf '%s' "$OUT" | tr ' ' '\n' | grep '^entries:')"
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 4" escalate escalation
+eq "escalation: a routed entry whose answer is kept renders nothing and takes the record route" "0 message|" "$RC $(word)|$(calls render)"
+koto context exists "$S" coord/decision_question.json; eq "  ... and the earlier render's prompt input is removed" 1 "$?"
+eq "  ... naming the kept answer" "$(printf 'Waiting on the owner on the record, by identity (no prompt opened):\n\n%s (answer kept; the root of its tree relays it)\n%s' "$QB" "$QA")" "$(msg)"
+PENDING= PRE_IDS=$QA
 refused "escalation: a ground that isn't pass-up's is refused" "[$(HELD 3 "$QA" '.grounds = "scope"')]" "escalate 3" escalate escalation
 refused "escalation: a target other than the run's is refused" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation ws
 refused "escalation: an entry that owes no escalation is refused" "[$(HELD 3 "$QA" '.owed = ""')]" "escalate 3" escalate escalation
@@ -168,6 +194,12 @@ eq "escalation: to a coordinator, when the run reports to it" "0 message" "$RC $
 eq "escalation: to a coordinator, the message names each identity and nothing else" "$(printf 'Passed up to you in koto, by identity:\n\n%s\n%s' "$QA" "$QB")" "$(msg)"
 eq "  ... with no prompt and no render" "|" "$(koto context exists "$S" coord/decision_question.json && echo prompt)|$(calls render)"
 PRE_IDS=
+# The seat the record's Run reports-to row names is the target (shirabe#1742),
+# with no REPORTS_TO: the entries escalated to it are messaged to it.
+PRE_IDS="$QA $QB" RT_ROW="director at coord-lead"
+case_run "[$(HELD 3 "$QA" '.target = "coordinator director"'), $(HELD 4 "$QB" '.target = "coordinator director"')]" "escalate 3" escalate escalation
+eq "escalation: to the coordinator the reports-to row names, with no REPORTS_TO" "0 message" "$RC $(word)"
+PRE_IDS= RT_ROW=
 
 # An old-style escalation: an entry held by no question identity, escalated in
 # a run already under way when entries came to be held by identities, is

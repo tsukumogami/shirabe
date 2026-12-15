@@ -35,6 +35,32 @@ in, the issue lives elsewhere: read it with `gh issue view <N> --repo <owner/rep
 and record the repository at init as `ISSUE_REPO` (see **An issue in another
 repository** under **Initialize**).
 
+An issue held by another account is declined before any session starts. The
+open reads the issue's claim first (`scripts/unit-claim.sh read`, one GitHub
+read, no write) and stops with exit 2 and no koto call when the issue is
+assigned to someone else or to you and someone else, or carries another
+author's open closing pull request (`refused=held`, `holder=`, `issue=`,
+`next=`), when it is closed or a pull request that closes it has landed
+(`refused=done`), or when the claim can't be read (`refused=unreadable`, with
+`reason=`). Tell the user the holder and
+the `next=` line, and stop: don't assign the issue or start it anyway.
+
+A free issue is taken before its branch exists, and handed back if the run
+stops without a pull request. After `context_injection` the run reads the
+claim again at `take_issue`: an issue already assigned to you goes on with no
+write, and one that changed hands since the open stops at `done_blocked`
+naming the holder. At `take_issue_write` you run the one command the
+directive stores, `gh issue edit <n> --repo <owner/repo> --add-assignee
+<login>`, and submit `write: ran`; koto reads it back (`unit-claim.sh
+verify-take`) before `setup_issue_backed`. If another account turned up
+beside you, the run removes only your login and stops naming that account;
+if GitHub dropped the write, it stops with the permission fix. Every stop at
+`done_blocked` after that passes `release_issue`, where a run that assigned
+the issue itself and opened no pull request runs the stored
+`--remove-assignee <login>` command and koto confirms it with `verify-release`.
+A run that found the issue already yours, or that opened a pull request, keeps
+the assignment. Write nothing else to the issue: no comment, no label.
+
 **Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
 
 ### Handling `needs-triage` Issues
@@ -492,9 +518,38 @@ detection: the tokens file `work-on-open.sh` reads is the original `$ARGUMENTS`,
 - If `$ARGUMENTS` begins with `-- plan-backed` — **plan-backed child mode** (highest priority; the plan-level coordinator /execute is spawning this as a per-issue child workflow)
 - If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan router mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
 - If the argument is an issue reference (`#N` or a GitHub issue URL) — **issue-backed mode**
-- If the argument is a free-form task description — **free-form mode**
+- If the argument is a free-form task description — **free-form mode**, which creates
+  an issue for the task first and then runs issue-backed on it (see **Free-Form
+  Creates Its Issue**)
 
 Plan-backed child mode is checked first. Plan router mode is checked before issue-backed mode.
+
+### Free-Form Creates Its Issue
+
+A free-form run always works against an issue. Before anything opens a session,
+create one for the task in the repository you are working in, then carry on exactly
+as an issue-backed run on that issue does.
+
+1. Read the repository: `gh repo view --json nameWithOwner --jq .nameWithOwner`.
+2. Write the task text, as given, to a body file from `mktemp`. The title is the
+   task's first line.
+3. Create the issue:
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/plan/scripts/create-issue.sh \
+     --repo <owner/repo> --title "<first line>" --file <body-file>
+   ```
+   It prints the new issue's number. Remove the body file either way.
+4. Run issue-backed on `#<N>` from here on: `<WF>` is `issue_<N>`, the open is the
+   **Issue-backed mode** open under **Initialize** with the same tokens, and the
+   entry evidence is `{"mode": "issue_backed", "issue_number": "<N>"}`. Nothing else
+   differs from a run started with `/work-on #<N>`.
+
+When the repository can't be read or `create-issue.sh` exits non-zero, decline: print
+the reason (its error line) and the command that continues, then stop. Don't run
+`work-on-open.sh` and don't fall back to a free-form session. The continuing command
+is `/work-on #<N>` once an issue for the task exists, created by hand with
+`gh issue create --repo <owner/repo> --title "<first line>"` or by rerunning the step 3
+command when the failure was transient.
 
 ### Plan-Backed Child Mode
 
@@ -587,7 +642,9 @@ ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/work-on-open.sh --workflow <WF> \
   "$ARGS_DIR/tokens.json"
 ```
 
-**Free-form mode:**
+**Free-form mode:** a task description gets its issue first and opens issue-backed
+on it (see **Free-Form Creates Its Issue**). The free-form open below is how a
+session opened before that rule was opened; a new run doesn't use it:
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/work-on-open.sh --workflow <WF> \
   --var ARTIFACT_PREFIX=task_<slug> \
@@ -750,14 +807,30 @@ promoted `work-on` leg on both, since `validation_exit` is a success too, and ro
 a refusal on its source rather than on the payload: the leg records
 `result_source: refused`, which a `request-leg` gate exposes as `source`.
 
-The payload is `pr` alone. `done` and `done_already_complete` declare a `result:`
-map whose one key, `pr`, is the URL submitted as `pr_url` with `pr_status: created`.
-A run that opened no pull request (an already-complete issue, or a child on
-`/execute`'s shared branch) resolves `pr` to `""`, and koto lists it under
-`missing`. The payload carries no head: a coordinator reads that from GitHub when
-it verifies. `done_blocked` and `validation_exit` declare no map, so their payload
-is koto's own. `done_waiting` is a failure whose payload is `question`, the
-identity of the question the run waits on, and carries no `pr`. work-on.md declares no `outcome`, so a coordinator still routes on
+The payload carries the leg result's named fields that a `/work-on` run fills:
+`outcome`, `step` and `reason` at every terminal, `pr` at the success terminals,
+and `artifact` and `record` when the run states them. `version`, `scope`, `host`,
+`successor` and `successor_id` stay empty. A root run reaches `done` or
+`done_already_complete` through `result_report`, whose evidence schema requires
+`outcome` (`pr_ready` or `already_complete`), `step` and `reason`, so koto refuses
+a submission that leaves one out. `result_check` then runs `result-fields.sh
+check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
+`record` at 300, checks that `outcome` matches how the run got there, and requires
+the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
+with a `result-fields/<rule>` finding and resubmits, or, for a missing pull request
+URL that no resubmit can supply, submits `result_status: blocked` with a
+`failure_reason` and ends at `done_blocked`. A child of `/execute` gets its
+fields from its edge into `done`, with `outcome` `shared_branch` when it committed
+to `/execute`'s shared branch and opened no pull request of its own. `pr` is the URL submitted as `pr_url` with
+`pr_status: created`; an already-complete issue or a child on `/execute`'s shared
+branch resolves it to `""`, and koto lists it under `missing`. The payload carries
+no head: a coordinator reads that from GitHub when it verifies. `done_blocked` and
+`validation_exit` fill `step` with their own names, `outcome` with `blocked` and
+`validation_exit`, and `reason` from the `failure_reason` every edge that leads to
+them writes (a validation `exit` writes its `rationale` there).
+`skipped_due_to_dep_failure` fills `outcome` `skipped`, its own name as `step`,
+and a fixed `reason`, since no edge of this run leads to it. `done_waiting` is a failure whose payload adds `question`, the identity of
+the question the run waits on, and carries no `pr`. A coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 
 Some exits never reach the leg, which stays open and unbound: an `error=usage` or a
@@ -939,14 +1012,15 @@ leg, since one leg answers one session.
   the leg only when the leg was still open and unbound), 64 its own usage refusal
   with no koto call, 66 a live session's level or kind read under `--koto-leg`
   that failed, with no `koto init`, 127 no koto or jq, and koto's own code otherwise.
-- `scripts/fix-round.sh start --from <session> [--fresh] [--fix-report <text>]`
+- `scripts/fix-round.sh start --from <session> [--fresh] [--fix-report <text>] [--koto-leg <request-id>:work-on]`
   — starts a fix round for a run at `done` as `<session>-fix-<n>`, a new
   work-on session with the run's variables (`FIX_REPORT` replaced by
   `--fix-report`'s text when given) and parent, records it in both sessions, and copies in
   the verdict ledger it inherits; `--fresh` inherits nothing and marks the
-  round `fresh`, so its verification carries nothing either (see **A Fix
-  Round After Done**). Exit codes: 0 started, 1 refused (`not-done`,
-  `round-open`, `cap`, `wrong-branch`), 2 a koto call or a read of the run's
+  round `fresh`, so its verification carries nothing either; `--koto-leg`
+  creates the round bound to a caller's new leg (see **A Fix Round After
+  Done**). Exit codes: 0 started, 1 refused (`not-done`,
+  `round-open`, `cap`, `wrong-branch`, `child`), 2 a koto call or a read of the run's
   log failed, 64 usage.
   `scripts/fix-round_test.sh` is its harness.
 - `scripts/panel-retry-budget.sh <session-name> <panel>` — decides
@@ -991,6 +1065,12 @@ leg, since one leg answers one session.
   Exit 0 passes, 1 is a violation with a `::koto-finding::` line naming its rule,
   2 could not decide. Run one by hand for the reason a gate holds; each header
   has the details.
+- `scripts/result-fields.sh check --session <s>` — run by koto, never by the
+  agent, as `result_check`'s `result_fields` gate (see **Answering a Caller's
+  Leg**): 0 when the fields hold on the done route, 3 on the already-complete
+  route, 1 with a `result-fields/<rule>` finding per broken rule, 2 a context
+  read that failed. `scripts/result-fields_test.sh` is its harness, and
+  `scripts/leg-result_test.sh` drives it through the engine.
 - `scripts/retry-clearing_test.sh`, `scripts/terminal-retention_test.sh`,
   `scripts/ci-monitor-role_test.sh`, `scripts/record-changed-paths_test.sh`,
   `scripts/work-on-open_test.sh`, `scripts/panel-retry-budget_test.sh`,
@@ -1271,7 +1351,7 @@ terminal, and `koto rewind` doesn't reopen a round. From `done` it steps back to
 instead, from the branch the run worked on:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <WF> [--fresh] [--fix-report <text>]
+${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <WF> [--fresh] [--fix-report <text>] [--koto-leg <request-id>:work-on]
 ```
 
 `--fix-report <text>` gives the round its own report, the CI failure or review
@@ -1313,6 +1393,19 @@ run at `done_blocked` walks back with `koto rewind`), a second round while one i
 open (`round-open`), a fourth round (`cap`), which is a person's call, and a start
 from a branch other than the run's `SHARED_BRANCH` (`wrong-branch`).
 
+**A round on a caller's new leg.** A coordinator that re-briefs a leg-bound
+`/work-on` worker for a fix opens a new leg for the fixed result, since the
+run's own leg already carries one, and its brief names that leg. The run can't
+take it: a session at `done` binds no new leg, and `work-on-open.sh` refuses a
+terminal session. Start the round with `--koto-leg <request-id>:work-on`, the
+leg the brief names: the round is created bound to it in the same `koto init`,
+its terminal tick promotes the fixed result there, and it still inherits the
+run's verdicts. The value takes the same grammar as `work-on-open.sh`'s; a
+malformed or repeated one is a usage error, and koto's refusal of the bind (a
+leg already bound, a template or input it doesn't admit) is exit 2, with
+nothing started either way. A child's round is refused a leg (`child`): its
+result goes to its parent.
+
 The round's verification carries what the run it follows already passed. That
 run is the previous round, else the original, and the launcher reads its result
 at the round's base head, or, when there is none, its newest passing result at
@@ -1343,7 +1436,9 @@ ends at `done_blocked` fails the parent's batch too.
 
 A coordinator reads the review round from the run its leg is bound to, so record
 the fix head's round there with `review-round.sh record --session <WF>` as well as
-in the round; koto accepts the record on a session already at `done`.
+in the round; koto accepts the record on a session already at `done`. A round
+started with `--koto-leg` is the session its new leg is bound to, so the round's
+own record is the one the coordinator reads.
 
 ### Decision Capture
 

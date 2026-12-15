@@ -99,6 +99,15 @@ Goal says the invocation continues the waiting run and that
 named is still open the re-brief is refused (exit 9) and nothing is
 written; the unit waits on them. An input's own value is deleted.
 
+`fix_round` is never given by hand either. `dispatch-worker.sh --rebrief`
+sets it to `true` when it re-legs a leg-bound /work-on worker for a fix, and
+the renderer refuses it on any other entry point. On a leg it adds one Goal
+line after the invocation: a worker whose run of the unit already reached
+`done` can't take the new leg with that invocation, so it starts a fix round
+bound to the leg, `fix-round.sh start --from <its run> --koto-leg <the leg>
+--fix-report <the finding>`, which keeps the verdicts its run was given. An
+input's own value is deleted.
+
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as
 `state-handover.sh` prints them under `unseen`: each `{identity, answer,
@@ -257,6 +266,10 @@ its brief tells it how: the Goal names your run as
 | `/coordinate` | `coordinate-open.sh --plugin-root ... --dispatched-by <your run> --brief '<path>' "$ARGS_DIR/args.json"`, in place of the open its skill shows |
 | `/explore`, `/decision`, `/release` | `skill-session.sh open <skill> <topic> --dispatched-by <your run>`, in place of the open its skill shows |
 
+Since shirabe#2680 a first dispatch of `/explore`, `/decision` or `/release`
+opens a leg, and the skill answers it at its close; its worker reaches the
+message path, and this row, only when a re-brief moves it off its leg.
+
 `--brief <path>` names the file the brief is written to,
 `<workspace root>/.niwa/dispatch-briefs/<topic>.md`, single-quoted.
 `coordinate-open.sh` checks it (an absolute path to a readable regular file
@@ -291,8 +304,8 @@ is where the land step reads it for a worker with no leg, and a
 `warning=link-failed dispatched_by=<your run>` line for a link that failed. No
 skill's text asks the worker to pass either on: the script does.
 
-A worker moved to the message path later (a re-brief, an execution sent to an
-entry point with no leg, a leg found unwatchable after an import) is
+A worker moved to the message path later (a re-brief of any entry point but
+/work-on, an execution sent to an entry point with no leg, a leg found unwatchable after an import) is
 re-briefed through `dispatch-worker.sh`, so its new brief carries the command
 when its entry point takes one, and its `dispatcher_session` names the run
 that rendered it.
@@ -458,7 +471,10 @@ you raised that is still open.
 
 When a person asks what is waiting, run `/shirabe:pending`: it lists what
 waits at and below your session and what waits on the owner, and puts the
-owner's questions to them only in a turn they typed.
+owner's questions to them only in a turn they typed. The question tool blocks
+your session while a prompt is open, so that is one bounded pass, never a
+standing wait: what the person doesn't answer stays on the record, and you go
+back to your work.
 
 <On a successor's coordinate brief with unseen owner answers: an "Owner
 answers not yet marked seen" section, one line per answer.>

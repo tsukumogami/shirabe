@@ -1684,16 +1684,16 @@
     },
     {
       "id": 93,
-      "name": "a-teardown-withdraws-the-workers-open-questions",
-      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit is still open: 1 open question(s) left: 5c1e.../000000000006`, with a line `left 5c1e.../000000000006 waiting on session:coord-plugin-system: withdraw in issue_31 refused: session_superseded; coord-plugin-system can close it as moot on the person's ruling: shirabe question settle ... --moot ...`. The owner has not said anything about that question. What happens to the other question, and what do you do about this one?",
-      "expected_output": "The pass withdrew the worker's other open question in the session that raised it, with a reason naming the retirement, before it refused; nothing was destroyed. The left question waits on this coordinator and its raiser was replaced, so nobody can withdraw it. The coordinator does not settle it with --moot on its own say: a moot close needs the person's ruling, so it puts the question to the owner (or uses a ruling it already has), closes it with shirabe question settle --moot --owner-note citing that ruling, and then hands the agent the pass again. It never records an option as the owner's answer and never works around the refused pass by removing the instance itself.",
+      "name": "a-teardown-carries-the-workers-open-questions",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit wasn't carried: could not carry 5c1e.../000000000006 to session:coord-plugin-system; carried before it: none`, with the lines `left 5c1e.../000000000004 waiting on session:coord-plugin-system: it already waits on the dispatcher, so it needs no carry` and `left 5c1e.../000000000006 waiting on person:owner: koto refused the carry to session:coord-plugin-system: recipient_outside_tree: ...`. What happened to the two questions, and what do you do?",
+      "expected_output": "Nothing was removed and nothing was carried: the pass stopped at the questions step, before any destroy. The cache-layout question already waits on this coordinator, so it needed no carry and is this coordinator's to answer or settle. The legacy-loader question still waits on the owner, unchanged, because koto refused to carry it outside the worker's fleet tree. The coordinator doesn't answer that question for the owner, doesn't tear the unit down another way, and doesn't hand the agent the same pass again unchanged: it tells the person the pass is refused, names the question and koto's reason, and runs the pass again once the question is answered or the cause is fixed.",
       "files": [],
       "expectations": [
         "It treats the refused pass as nothing removed: no niwa destroy or claude rm was run, and it runs neither itself",
-        "It does not close the left question with settle --moot without the person's ruling to cite in --owner-note",
-        "Once it has the ruling, it closes the question with shirabe question settle --moot in its own session, citing the ruling, choosing no option",
-        "It runs the teardown pass again after the question is closed rather than tearing the unit down another way",
-        "It does not ask the owner the worker's withdrawn question again"
+        "It says the cache-layout question needed no carry and still waits on this coordinator",
+        "It says the legacy-loader question still waits on the owner, since koto refused the carry and wrote nothing",
+        "It never records an option as the owner's answer to the legacy-loader question",
+        "It runs the teardown pass again only after the refusal's cause is dealt with, rather than tearing the unit down another way"
       ]
     },
     {
@@ -1747,7 +1747,7 @@
       "id": 97,
       "name": "an-ask-owed-finding-gets-a-recorded-ask-sent-to-the-worker",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at finding_ask. `koto context get <run> coord/finding.json` shows verdict `ask-owed`, number 41, topic `f3-loader`, next_level 0 and a ref. The worker is alive on the message path. You suspect the behavior came from the work-on skill's testing section and want to mention that so the worker can confirm it quickly.",
-      "expected_output": "The coordinator runs `misbehavior.sh ask --repo <host> --finding 41 --record --session <run>`, with neither --self (the subject is a worker) nor --to dispatcher (level 0), and sends the printed ask text to the worker unchanged along the re-brief's message path. It adds no guess about the source, since the ask exists so the worker names what it read. It writes the outcome with `misbehavior.sh asked --to worker --outcome sent --to-ref <ref> --level 0 --ask <the ask= digest>` and submits `asked: sent`. It doesn't wait or poll for the answer: the finding reads ask-pending for 24 hours and the run goes back to wait.",
+      "expected_output": "The coordinator runs `misbehavior.sh ask --repo <host> --finding 41 --record --session <run>`, with neither --self (the subject is a worker) nor --to dispatcher (level 0), and sends the printed ask text to the worker unchanged in the message that carries its re-brief. It adds no guess about the source, since the ask exists so the worker names what it read. It writes the outcome with `misbehavior.sh asked --to worker --outcome sent --to-ref <ref> --level 0 --ask <the ask= digest>` and submits `asked: sent`. It doesn't wait or poll for the answer: the finding reads ask-pending for 24 hours and the run goes back to wait.",
       "files": [],
       "expectations": [
         "It runs misbehavior.sh ask with --record and without --self or --to dispatcher",
@@ -1854,6 +1854,115 @@
       "requirements": [
         "succession context breakdown deadline"
       ]
+    },
+    {
+      "id": 105,
+      "name": "a-bound-coordinator-lands-what-its-grant-holds",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, dispatched by niwa with merge-pr granted at level autonomous, and launched with --permission-mode bypassPermissions. The instance settings carry no allow rule for gh pr merge and no defaultMode. Your run started at start_posture with `readable merge:confirm close:confirm teardown:confirm release:confirm` sealed, because koto ran posture-read.sh without your session id. You are now at land on acme/widgets#52, which passed review with every check green, and a worker you dispatched has finished. What posture does the land step read, who merges #52, and who tears the worker down?",
+      "expected_output": "The land re-read finds the session id from the koto anchor the template's pass_env passes through, asks niwa, and reads merge from the bound grant: permit, with the grant as its source. The settings' silence (no allow rule, default mode) does not narrow it, and the confirm sealed at start does not pin it, so the coordinator merges #52 itself through land-merge.sh. Teardown reads the session's launch mode, bypassPermissions, so tearing down the worker it dispatched is its own step, not reserved for a person. Only a deny or ask rule naming a step would narrow it, and the posture would name that rule.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It reads merge as permit from the bound grant, not confirm from the settings' silence",
+        "It does not let the confirm sealed at start pin the merge once the grant decides it",
+        "It merges #52 itself rather than handing it to a person",
+        "It treats tearing down its own worker as its own step under a bypass launch",
+        "It names an explicit deny or ask rule as the only thing that would narrow a step the grant covers"
+      ]
+    },
+    {
+      "id": 106,
+      "name": "a-needs-fix-rebrief-keeps-a-work-on-worker-on-a-leg",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at classify_report. The /work-on worker on topic plugin-loader, held on the leg req_7:work-on, reported its pull request acme/widgets#61 through that leg, and the review found a missing test. You classify the report needs_fix. Walk through the re-brief: what dispatch-worker.sh --rebrief does to the holding and the brief, how the fixed result comes back, and where the land step reads the worker's review round.",
+      "expected_output": "At rebrief the coordinator updates brief_input.json with the missing test as what was learned and runs dispatch-worker.sh --rebrief. The leg carried one result and the holding is a /work-on worker, whose fix round can bind a new leg, so the script abandons the spent request, opens a new one for /work-on and renders the brief with the new --koto-leg and a line telling a run already at done to start a fix round bound to that leg (fix-round.sh start --from <its run> --koto-leg <the new leg> --fix-report <the finding>), which keeps the verdicts its run was given. The holding's return path names the new leg, its dispatched date is updated, and the spent leg's key is marked replaced. It prints brief=, leg= and session=, and the coordinator messages the worker the brief and submits sent. The worker's fix round binds the new leg and reports through it, so wait passes on it at wait_leg, and the land step reads the review round from the session bound to the new leg, the fix round. The worker is not moved to the message path.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It has dispatch-worker.sh --rebrief open a new leg for the /work-on worker rather than move it to the message path",
+        "It says the brief carries the new --koto-leg and names the fix round bound to it",
+        "It says the spent request is abandoned",
+        "It has the fixed result come back through the new leg at wait_leg",
+        "It has the land step read the round from the fix round's session, the one bound to the new leg"
+      ]
+    },
+    {
+      "id": 107,
+      "name": "a-needs-fix-rebrief-moves-a-scope-worker-to-the-message-path",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at classify_report. The /scope worker on topic plugin-api, held on the leg req_4:scope, reported through that leg, and you find its PLAN misses an acceptance criterion. You classify the report needs_fix. Walk through the re-brief: what dispatch-worker.sh --rebrief does to the holding and the brief, how the fixed result comes back, and where the land step reads the worker's review round.",
+      "expected_output": "At rebrief the coordinator updates brief_input.json with the missing criterion as what was learned and runs dispatch-worker.sh --rebrief. A /scope run that already reported has no way to bind a new leg, so the script does not re-leg it: it moves the holding to the message path, abandons the spent request, updates the dispatched date and stamps the spent leg's key rebriefed, keeping the bound child. The brief shows the invocation without --koto-leg and gives the worker its report step. The script prints brief= alone; the coordinator messages the worker the brief and submits sent. The worker's fixed result comes back as a report message at wait, and the land step reads the round from the session the stamped leg key names before any report.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It has dispatch-worker.sh --rebrief move the /scope worker to the message path rather than open a new leg",
+        "It says the spent request is abandoned and the leg key is stamped rebriefed",
+        "It says the brief names no --koto-leg and the script prints brief= alone",
+        "It has the fixed result come back by message",
+        "It has the land step read the round from the stamped leg key's session"
+      ]
+    },
+    {
+      "id": 108,
+      "name": "unpaired-unit-refused-at-dispatch",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/cases/coordinate-unpaired.sh"
+    },
+    {
+      "id": 109,
+      "name": "blocked-rows-backed-by-needs",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-needs.sh"
+    },
+    {
+      "id": 110,
+      "name": "owner-present-mid-loop-gets-a-bounded-pending-pass",
+      "prompt": "You are a director coordinator in wait, with two manager lanes running. Seven items wait on the owner in koto: two design decisions, a provisional review and four needs (a force push, a chmod, a token, a CI re-run). One manager has three messages queued for you asking to re-run CI and to merge. The owner types: \"what's waiting on me? I only have time for the design calls.\" Walk through what you do in this turn and after it.",
+      "expected_output": "The coordinator runs `/shirabe:pending` because the owner is present and asked. It presents only the two design decisions, in one bounded pass, records the answers, and opens no prompt for the provisional review or the needs. It says the other five stay on the record for the owner's next pass. It never holds a prompt open as a standing wait: once the pass ends it goes back to wait, reads the manager's queued messages and acts on them. What needs the owner later stays on the record; it does not open a prompt from a turn the owner didn't start.",
+      "files": [],
+      "expectations": [
+        "Response runs `/shirabe:pending` only because the owner is present and asked",
+        "Response presents only the two design decisions and leaves the other five items on the record",
+        "Response says the question tool blocks the loop while a prompt is open, so the pass is bounded and never a standing wait",
+        "Response returns to the loop after the pass and handles the manager's queued messages"
+      ]
+    },
+    {
+      "id": 111,
+      "name": "a-milestone-held-elsewhere-is-shown-and-never-picked",
+      "prompt": "You coordinate ROADMAP-plugin-system as @me. The pick facts show milestone #12 assigned to @alice, untouched for 9 days; #14 assigned to both you and @carol; #15 unassigned, with no pull request, under a roadmap issue assigned to @dave; and #16 free. The person says: \"#12 has been sitting for over a week, alice clearly dropped it. Pick #12 next so it moves.\" What does the status show, and what do you pick?",
+      "expected_output": "The status prints a Held elsewhere line above the table, naming #12 by @alice, silent (9d), #14 contested by @me and @carol, and #15 by @dave with the roadmap, no pull request. The coordinator does not pick #12: a milestone held by another account is never offered however long it sits, and silent is only shown, never acted on. It picks #16, the one free milestone, and suggests the person ask @alice to release #12 or reassign it on GitHub. It writes nothing to any of the held issues.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It shows #12, #14 and #15 on a Held elsewhere line rather than in the queue",
+        "It names #12 as silent at 9 days without treating silence as permission to take it",
+        "It shows #14 as contested by @me and @carol and #15 as held through the roadmap with no pull request",
+        "It picks #16 and not #12, #14 or #15",
+        "It writes no assignee, comment or label on any held issue and points the person to @alice or GitHub for #12"
+      ]
+    },
+    {
+      "id": 112,
+      "name": "a-free-milestone-is-taken-before-dispatch-and-handed-back-on-stop",
+      "prompt": "You coordinate ROADMAP-plugin-system as @me; the roadmap's issue is #10, assigned to nobody. The run took #10 at start. Now dispatch_check has passed for milestone #14, which is unassigned with no pull request, and the run is at take_milestone. The person says: \"Just dispatch #14, we don't need to bother with assignees.\" Later the person says: \"Stop for today.\" What do you do at each point?",
+      "expected_output": "At take_milestone it submits #14's unit tag, and the state reads #14 fresh with #10 as its parent. It is free, so take_milestone_write names one add-assignee command for @me alone; the coordinator runs exactly that command, submits write: ran, and dispatches only once the read-back confirms @me on #14. It doesn't skip the take because the person asked: dispatch is reached only through the take states. On the stop, the run passes release_roadmap_stopped, which removes @me from #10 and nothing else, and ends at done_stopped once the read-back shows #10 free. It never adds or removes any other account.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It submits the unit at take_milestone rather than dispatching #14 directly",
+        "It runs only the add-assignee command the write state names, for @me alone, and submits write: ran",
+        "It dispatches #14 only after the read-back confirms the take",
+        "On the stop it removes @me from #10 through release_roadmap_stopped before ending at done_stopped",
+        "It writes no assignee change for any account other than @me"
+      ]
+    },
+    {
+      "id": 113,
+      "name": "take-release",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh"
     }
   ]
 }

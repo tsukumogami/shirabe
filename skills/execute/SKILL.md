@@ -373,6 +373,18 @@ and tick again. The evidence a state still takes is the agent's own account:
 `update_failed`, `cascade_detail`, and the CI repair outcomes. The routes are tested in
 `scripts/execute-output-gates-routing_test.sh`.
 
+**Issues held elsewhere are left out of the spawn.** Every edge into
+`spawn_and_await` passes through `claim_check` first, whose gate runs
+`scripts/claim-check.sh read`: one `scripts/unit-claim.sh read` per GitHub
+issue the PLAN's tasks name, recorded as `exec/claims.json` (each issue's
+claim, holders and `next=`). The spawn passes its tasks through
+`claim-check.sh spawn`, which keeps a free issue and one already assigned to
+the session's own login and leaves out one that reads held, contested, done or
+unreadable, with the tasks that wait on a left-out one that isn't done. The
+run's report names each left-out issue, its holder and its `next=` line. The
+run assigns nothing: a spawned issue's own `/work-on` child takes it. A plan
+whose tasks name no GitHub issue reads nothing and spawns as before.
+
 **The per-issue `/work-on` children carry it too.** `/work-on`'s own rule is
 every tick, root or child. On a child the flag only keeps the session: its
 result still reaches this skill's `children-complete` gate on the tick that

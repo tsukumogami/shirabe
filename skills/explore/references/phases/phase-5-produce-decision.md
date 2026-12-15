@@ -73,7 +73,8 @@ After putting the brief:
    keys while it runs, so the close comes only after it returns:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome decision --reason "<one sentence: what /decision settled, or that it is still open>"
 ```
 
 ## An Undecided Result

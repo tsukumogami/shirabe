@@ -163,9 +163,17 @@ with every part a question must contain:
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
 
-A need that is not a choice (a credential, or a step reserved to the owner)
-gives `need` and `needed` in place of `options`, takes no attempt and always
-goes to `person:owner`. A need never carries a secret.
+A need (a credential, or a step reserved to the owner) gives `need` and
+`needed`, takes no attempt and always goes to `person:owner`. It is still a
+fork for the person, so give it the same parts as any question: `context`,
+`problem` and `question`, and `options` naming the real ways it can go, each
+`reason` saying what happens next, your recommendation first. For a sudo
+install a walkthrough needs, that is "I run the install myself", "run it in a
+VM on this host instead" and "skip this walkthrough", not a yes or no. A need
+raised with no `options` is stored with `Done`, `Can't do it` and `Do it
+another way`. The person can always answer in free text instead. The answer
+records the option picked, so read it before going on. A need never carries
+a secret.
 
 ```bash
 shirabe question raise --in <session> --content <file> --attempt <attempt id> [--state <state>:<visit>]
@@ -197,24 +205,40 @@ owner's.
 
 ### 5. Present it only while the person is there, or leave it waiting
 
-A question prompt opens only where the person can answer it: in a turn that
-began with a message the person typed, or in a turn no person typed (a
-background task's notice, a message from another session, a hook's
-continuation) shortly after the person typed in that session. A dispatched
-brief is not the person typing, and a subagent never opens a prompt. The
-question guard's rule decides it, and `shirabe question render --person
-owner` and `--need` apply the same rule and exit 9 where it would deny
-(`README.md`, The question guard). List what is open with
+A question prompt opens only where a person is attending to answer it: in a
+turn that began with a message the person typed, or in a turn no person typed
+(a background task's notice, a message from another session, a wake-up, a
+hook's continuation, or a skill the agent invoked at their request) shortly
+after the person typed in that session. What started the turn doesn't decide
+it; whether the person is there does, and a background session they are
+attached to counts the same. A dispatched brief is not the person typing, and
+a subagent never opens a prompt. The question guard's rule decides it, and
+every form of `shirabe question render` and `shirabe question answer` apply
+the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
+The question guard). List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
 recorded. A need renders with `shirabe question render --need <identity>`,
-whose options are Provided and Declined. A session that cannot open a prompt
+whose options are the ones the need was raised with. A need `pending` lists
+as `unanswerable` was raised before needs carried options and koto would
+refuse any answer to it: it is never put to the person, and its raiser
+withdraws it and raises it again. A session that cannot open a prompt
 leaves the question waiting and carries on with work that does not depend on
 it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.
+
+The question tool blocks the session that opens it: until the person answers
+or dismisses the prompt, nothing else runs there and no message is read. So a
+pass that presents questions is bounded. It puts decision questions before
+needs, reads each item again right before its prompt and drops one that is
+closed, settled or already met elsewhere, and ends when the person stops
+answering or has answered what they came for. What is left stays open on the
+record for the next pass. A session whose work is reacting to messages, a
+coordinator above all, never holds a prompt open as a standing wait: what
+needs the owner waits on the record while the session carries on.
 
 A question whose answer is no longer needed is closed, not left open:
 `shirabe question withdraw <identity> --in <session> --reason <why>`. koto
@@ -242,15 +266,34 @@ the question's text and options and hands koto the pointer; koto checks the call
 the stored question and records `person:owner` only if it matches. Nothing
 else can record the owner's answer: the command takes no answer text, and it
 records only a pick made in the session's latest turn, where `render` would
-have printed the prompt. In a run it can tell is unattended, from
+have printed the prompt, and only while a person is attending, by the same
+rule as step 5. In a run it can tell is unattended, from
 `KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
-session reads that way even while a person is attached), that turn must be one
-a person typed after the session's opening turn: a pick made in a turn a
-notification, another session's message, a wake-up, a hook or a dispatch brief
-started is refused, and so is any pick when the record can't be read. It
-doesn't read koto's recorded run mode, and it can't see a skill's own
+session reads that way even while a person is attached), any pick is refused
+when the record can't be read. It doesn't read koto's recorded run mode, and it can't see a skill's own
 non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
+
+When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
+exit 4) for a reason about the pick itself, it would refuse the same pick
+again, so the answer is never dropped
+and the owner is never asked again. `answer` keeps the pick on this machine,
+by question identity, and says so in the refusal's `kept`, naming the
+`root` of the question's tree and the `relay_command` that closes it.
+`pending` and `render --person owner` list it under `kept` and never prompt
+it, and a second `answer`, `render <identity>` or `render --need` for it
+is refused. The root closes it by quoting the
+kept reply:
+
+```bash
+shirabe question answer <identity> --relayed --in <root>
+```
+
+That records the session's settle on the owner's intent with the prompt it
+came from as its source, which koto counts only from the root of the tree. A
+later verified answer from the owner replaces it. From any other session the
+relay is refused naming the root, and so is `--in <root>` run from a session
+that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
@@ -324,6 +367,12 @@ When a read past what waits on the owner fails or runs out of time,
 it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
 named in `unread`, with its own `<part>_error` saying why. When the precedent
 read fails, `answered` and `unseen` are both null. Treat a null part as
-unknown, not as none, and read again before acting on an answer. Only a
-failure of what waits on the owner, or of `--at` when it's given, fails the
-listing itself.
+unknown, not as none, and read again before acting on an answer. When koto's
+combined read of the tree (what waits on the owner) runs past its cap, the
+listing is still partial rather than failed: `unread` names `tree`, the lists
+read from the tree (`questions`, `needs`, `held`, `groups` and the rest) are
+null, and `tree_error` says how long the read ran against its cap, that the
+owner's answers can't be taken until it succeeds, and that
+`SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on no question then: what
+waits is unknown, not none. Only koto refusing that read, or a failure of
+`--at` when it's given, fails the listing itself.

@@ -62,7 +62,9 @@ upstream: docs/strategies/STRATEGY-<name>.md  # optional
 ---
 ```
 
-Required fields: `schema`, `status`, `theme`, `scope`. `schema` is
+Required fields: `schema`, `status`, `theme`, `scope`. A milestone roadmap
+may also carry `issue: <owner>/<repo>#<n>`, the roadmap's own GitHub issue
+(see [Issue pointers](#issue-pointers)). `schema` is
 `roadmap/v3` for a milestone roadmap, which is what `/roadmap` writes (see
 [Milestones](#milestones)); `roadmap/v2` for a milestone roadmap written
 before v3, whose items keep the feature words; `roadmap/v4` for a milestone
@@ -320,6 +322,120 @@ the next field line or the next heading. Write the fields in this order:
 Other field lines (a `**Downstream:**` line, for example) and prose after a
 blank line are allowed; they belong to no milestone field.
 
+### Issue pointers
+
+A milestone roadmap and each of its unfinished milestones are paired with a
+GitHub issue, and the roadmap records the pairing itself:
+
+```markdown
+---
+schema: roadmap/v4
+status: Active
+issue: acme/plans#40
+---
+
+### Milestone 2: Search index
+
+**Issue:** acme/search#118
+```
+
+- **frontmatter `issue:`** -- the roadmap's own issue, `<owner>/<repo>#<n>`,
+  in the roadmap's repository. Its title is the roadmap's `# ` heading and
+  its body the `theme`.
+- **Issue** -- optional, one line. Before an issue exists it names the
+  repository the milestone's work lands in, `<owner>/<repo>`; with no line
+  the issue lands in the roadmap's own repository. Once the issue exists the
+  same line names it, `<owner>/<repo>#<n>`, so the target and the pointer
+  are one value and can't disagree. The issue's title is the milestone's
+  title without its tag, and its body the Outcome and the Evidence clauses.
+
+- **Public title** and **Public text** -- optional, one line each, and
+  read only when a private roadmap's milestone names a public repository
+  of the same owner. The public issue made there carries these two and
+  nothing else: the title as its title and the text as its whole body,
+  never the Outcome, the Evidence, a tag, a path or the roadmap's name.
+
+```markdown
+**Issue:** acme/search
+**Public title:** Search installed plugins by name
+**Public text:** Add a command that lists the installed plugins matching a name.
+```
+
+Neither pointer is written by hand: `skills/roadmap/scripts/roadmap-issues.sh
+ensure <roadmap> --no-pr` creates the missing issues, links each milestone's
+issue as a sub-issue of the roadmap's, and records both pointers. A
+milestone in another owner's repository, or in a repository whose
+visibility the roadmap can't publish to (a private repository from a public
+roadmap, an internal one, or one whose visibility can't be read), is
+refused by name and gets no issue; the others still do. A run on a roadmap
+that already records every pointer changes nothing. The coordinator's pick
+reads each milestone's recorded issue beside its tag.
+
+A private roadmap's milestone in a public repository gets its issue from
+the public fields, after a leak check, and that issue is never linked as a
+sub-issue of the private roadmap's issue. The check normalizes each field
+(Unicode NFKC, format and zero-width characters removed, case folded),
+splits it into tokens on every character that isn't a letter or a digit,
+and refuses:
+
+- any `@` (`leak:mention`);
+- `http://`, `https://`, a markdown link or an HTML tag (`leak:link`);
+- a `docs/` substring or a word ending `.md` (`leak:path`);
+- the name of the roadmap's repository, or of any other repository the
+  roadmap records that isn't public, as `owner/repo` or bare, matched as
+  whole tokens and also with its separators removed, so `build-kit`
+  catches `buildkit` and `build kit` (`leak:repo-name`);
+- a `#` followed by a number (`leak:issue-ref`);
+- any of the roadmap's milestone tags (`leak:tag`).
+
+The refusals name the milestone and the field, never the text that
+matched, and the milestone gets no issue while the others still do:
+
+```text
+refused M2 public-field-missing -- add **Public title:** and **Public text:** under M2
+refused M2 leak:repo-name -- rewrite the public fields of M2 (**Public text:**)
+```
+
+`ensure` pairs an Active roadmap only; a Draft or Done roadmap is left
+alone, with no GitHub call and no edit. The `/roadmap` activation passes
+`--activating` beside `--no-pr`, because it pairs the roadmap in the same
+change that makes it Active.
+
+`ensure` never makes a second issue for something that already has one.
+Before creating, it adopts:
+
+- an issue the older populate command filed for the milestone, linked from
+  the roadmap's generated `## Implementation Issues` table, when it sits in
+  the repository the rules above give the milestone's issue. One anywhere
+  else (another owner's repository, or a public issue under a private
+  roadmap) isn't adopted: a new issue is made where the rules say, and a
+  line names the old one for the author to close;
+- otherwise an issue, open or closed, in the target repository whose title
+  is exactly the one `ensure` would create (the public title for a public
+  issue from a private roadmap) and which the `gh` caller's own login
+  opened. An issue the roadmap already records never counts, and another
+  login's issue never does. Two or more matches refuse the milestone and
+  name every candidate.
+
+An adopted issue is recorded and linked as a created one is, and its title,
+body and state are never touched:
+
+```text
+adopted M1 acme/search#118
+not-adopted M2 other/search#3 -- close it by hand
+refused M3 ambiguous -- record the right issue on the **Issue:** line of M3 (acme/search#120 acme/search#121)
+```
+
+`roadmap-issues.sh check <roadmap>` changes nothing. Beside the state lines
+it prints `missing <TAG>` for an unfinished milestone of an Active roadmap
+with no pointer and, for each public issue made from a private roadmap,
+`leak-drift <TAG> <rule>` when its landing repository is no longer public
+(`visibility`), a public field is gone (`public-field-missing`), or the
+public text no longer passes the leak check (the rule's name, never the
+text). `sync` is the repair: it moves each issue toward the state the
+roadmap's status gives and relinks, and never creates, adopts, or edits a
+title or body. A leak-drift is the author's to fix on GitHub.
+
 A Dependencies entry is matched against the other milestones' tags
 exactly: `Milestone 2` names the milestone tagged `Milestone 2`, `AB1` the
 one tagged `AB1`. `F2` and a bare position are not tags here. The populated
@@ -509,6 +625,11 @@ check that names the milestone it fires on (`[FC21] milestone 'Milestone
   that is neither another milestone's tag nor `<owner>/<repo>#<n>`;
 - a Status other than `Not started`, `In progress`, `Done` or `Dropped`;
 - a tag that repeats an earlier milestone's;
+- an Issue line that is neither `<owner>/<repo>` nor `<owner>/<repo>#<n>`
+  (a repository named `.` or `..` is neither), or a frontmatter `issue:` that
+  isn't `<owner>/<repo>#<n>`, naming the field and its line;
+- a `**Public title:**` or `**Public text:**` line repeated under one
+  milestone, naming the field and the repeat's line;
 - a `###` heading in the items section that isn't a milestone heading,
   including one with no title or no space after the colon (`### AB2:Lister`).
 
@@ -701,7 +822,7 @@ roadmap and are filled by a tool, never by hand. They exist as empty
 placeholders in the template, but a `/roadmap` run does not leave
 them that way.
 
-**The default fill is issueless and automatic.** Phase 4 runs
+**The fill is automatic and files no issues.** Phase 4 runs
 `shirabe roadmap populate <path> --no-issues` after the jury resolves
 and before the author reviews the draft, and the activate path re-runs
 it before the `Draft -> Active` transition. Both fill the sections
@@ -709,21 +830,21 @@ from the items section and create nothing on GitHub. The table keys
 each row on the feature's label, the same key form the shared roadmap
 profile specifies, with the feature's `needs-*` label in the Issues
 column; the diagram uses `F<n>` nodes, and the Dependencies cells name
-features by those same `F<n>` indices. The Dependencies convention
-below applies.
+features by those same `F<n>` indices. A heading with a prefix label
+(`### M2: Search, index`, a label matching `^[A-Za-z]+[0-9]+[a-z]?$`
+before the first colon) is the exception: that label is its row key,
+its name in every Dependencies cell and its graph node, whatever its
+title holds. The Dependencies convention below applies.
 
-**Issue-keyed fill is a separate, explicit step.** When a repo wants
-its roadmap features tracked as GitHub issues, a human runs
-`/roadmap populate <path> --issues` after the roadmap is approved.
-That creates one issue per feature, re-renders both sections keyed on
-those issues, and goes through the R14 approval gate. The repo's
-`## Roadmap Issues:` CLAUDE.md header (see
-`${CLAUDE_PLUGIN_ROOT}/references/fixes/claude-md-conventions.md`)
-selects what a human-invoked populate does when they pass no flag; it
-defaults to `optional` when absent and never affects the automatic
-runs.
+**Issues come from `roadmap-issues.sh ensure`, not populate.** The
+roadmap's issue and each unfinished milestone's issue are created or
+adopted by `skills/roadmap/scripts/roadmap-issues.sh ensure` at
+activation, which writes their pointers into the roadmap (see the
+issue pointers above). `shirabe roadmap populate <path> --issues`
+exits 2 before any GitHub call and names that script. A
+`## Roadmap Issues:` CLAUDE.md header selects nothing.
 
-Either way the sections are tool-generated. Don't hand-edit them.
+The sections are tool-generated. Don't hand-edit them.
 
 6. **Implementation Issues** -- table mapping features to GitHub
    issues. Empty at creation. The canonical roadmap profile shape
@@ -919,9 +1040,9 @@ mermaid. FC16 covers that gap. It fires only on genuinely wrong shapes:
 - **Dependency Graph** opens a non-` ```mermaid ` fenced block.
 
 FC16 is shape-gated, not status-gated: the empty skeleton passes at every
-lifecycle state, and both modes (issue-creating with issue-linked rows,
-issueless with label-keyed rows) render a table and mermaid diagram, so
-both pass. FC16 is error-level -- a malformed
+lifecycle state, and populate's label-keyed rows render a table and
+mermaid diagram, so they pass; a table with issue-linked rows passes the
+same way. FC16 is error-level -- a malformed
 reserved section fails the build, not just an advisory notice.
 
 ### Dependencies cells in issueless mode

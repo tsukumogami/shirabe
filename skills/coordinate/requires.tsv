@@ -46,6 +46,14 @@ koto	review record code-round	--round,--head,--file	always
 # roadmap pull request, land-merge.sh's merge through /execute's merge-exec.sh,
 # and the legacy importer's one note on a record it imports
 # (skills/coordinate/legacy-import/). git reads the origin remote for the host at roadmap scope.
+# The take and hand-back states (take_roadmap, take_milestone, their write
+# states and the four release states) run take-check.sh, which calls
+# scripts/unit-claim.sh read, verify-take and verify-release (one `gh api
+# graphql` call each, up to three for a verify) and keeps what they print with
+# `koto context add`. The one GitHub write, `gh issue edit <n> --repo
+# <owner/repo> --add-assignee <login>` or `--remove-assignee <login>`, is the
+# agent's, the command the write state names. All of these are records already
+# listed here; they add none.
 gh	-	-	always
 git	-	-	always
 # The land check runs the repository's PR-body rule over the pull request's
@@ -84,6 +92,12 @@ koto	decisions content read	-	always
 koto	decisions open	--at,--person,--format	always
 koto	decisions show	-	always
 koto	decisions precedent	--person,--chain,--label	always
+# teardown-questions.sh carries a retired unit's open questions to the
+# session that dispatched it, reading the unit sessions' `session origin` to
+# tell an anchor dispatcher from a session; coordinate-open.sh's takeover
+# carries the questions waiting on the predecessor to the new run the same way.
+koto	decisions carry	--in,--to,--reason,--by	always
+koto	session origin	-	always
 # A Standing row citing a session's decision is read against the writer's run
 # and its request legs (standing-provenance.sh --writer): `decisions chain`
 # gives each predecessor's supersede marker and the hops koto follows forward
@@ -138,18 +152,10 @@ koto	context history	-	always
 # template and inputs. koto's minimum has the verb.
 koto	request attach	--session	always
 #
-# Citations, not calls: SKILL.md and coordinate.md tell the coordinator never
-# to use `koto next --to` (koto#251: koto 0.14.0 and later refuse it past a failing check).
-# coordinate-open.sh's takeover guidance and bound-elsewhere refusal also name
-# `koto session rebind <run> --to <dir>` for the operator to run; no script
-# runs it.
-#not-a-call-site	skills/coordinate/SKILL.md	koto	--to	named only to forbid koto next --to
-#not-a-call-site	skills/coordinate/MAINTAINING.md	koto	--to	named only as the directed transition koto refuses past a failing check
-#not-a-call-site	skills/coordinate/scripts/coordinate-open.sh	koto	--to	named in the bound-elsewhere refusal as the rebind the operator runs; the script never runs it
-#not-a-call-site	skills/coordinate/koto-templates/coordinate.md	koto	--to	named only to forbid it and to explain the seal
-#not-a-call-site	skills/coordinate/references/state-keys.md	koto	--to	named only as a write the session store refuses after it
+# Citations, not calls: state-decision.sh's --settle refusal names the
+# shirabe question settle the operator runs. (`--to` and `--reason` no longer
+# need an exemption: `decisions carry` declares both above.)
 #not-a-call-site	skills/coordinate/scripts/state-decision.sh	koto	--chosen	the --settle refusal names the shirabe question settle the operator runs; the script never runs it
-#not-a-call-site	skills/coordinate/scripts/state-decision.sh	koto	--reason	the --settle refusal names the shirabe question settle the operator runs; the script never runs it
 # The session store (docs/designs/current/DESIGN-coordinator-record-teardown.md):
 # the coordinator's record is always its koto session. coordinate-open.sh
 # probes at every start, by feature from each subcommand's own `--help`,
