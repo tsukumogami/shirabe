@@ -39,6 +39,13 @@ export PROGRESS_QUEUE_DEADLINE=120
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
 cd "$T" || exit 1
+# need-raise.sh checks a need before raising it and stamps it after: the
+# stamps go under a scratch state home, and GitHub is a stub that can't be
+# reached, so a check decides nothing and every need here is raised.
+export XDG_STATE_HOME="$T/state"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "HTTP 503: unreachable" >&2; exit 1' > "$T/gh"
+chmod 755 "$T/gh"
+export GH="$T/gh"
 cat > "$T/two.md" <<'EOF'
 ---
 name: two
@@ -199,6 +206,16 @@ OUT=$(SHIRABE_BIN="$T/shirabe-partial" view --queue coord); RC=$?
 [ "$RC" = 0 ] && row fv2-worker | grep -qF "| blocked; question \`$ID1\` |" \
     && row plugin-cli | grep -qF "| blocked; not yet backed (the question queue read was partial; no open need under" \
     && ok "a partial queue read backs the rows it lists and marks the rest" || bad "a partial queue read backs what it lists" "exit $RC: $OUT $(cat "$T/view.err")"
+# A need pending lists under `met` (its last check found it met) is named as
+# waiting on its withdrawal, never as not backed.
+cat > "$T/shirabe-met" <<EOS
+#!/usr/bin/env bash
+"$SHIRABE" "\$@" | jq -c --arg id "$ID1" '.met = [.needs[] | select(.identity == \$id)] | .needs |= map(select(.identity != \$id))'
+EOS
+chmod +x "$T/shirabe-met"
+OUT=$(SHIRABE_BIN="$T/shirabe-met" view --queue coord); RC=$?
+[ "$RC" = 0 ] && row fv2-worker | grep -qF "| met-pending-withdraw; question \`$ID1\` was last found met |" \
+    && ok "a need listed as met reads met-pending-withdraw, not not-yet-backed" || bad "a need listed as met reads met-pending-withdraw" "exit $RC: $(row fv2-worker) $(cat "$T/view.err")"
 START=$(date +%s)
 OUT=$(SHIRABE_BIN="$T/shirabe-slow" PROGRESS_QUEUE_DEADLINE=1 view --queue coord); RC=$?
 END=$(date +%s)

@@ -19,9 +19,18 @@
 # the step can go, each saying what happens next, the step done first.
 # A secret never goes into it: a credential is supplied outside the prompt.
 #
+# Before it raises, the need's check runs (`shirabe question recheck --need`,
+# a read-only check chosen from the need's words, never a command the caller
+# gives): a need already met is not raised. After it raises or reuses, the
+# question is re-checked once (`shirabe question recheck <identity>`), which
+# stamps it as confirmed open on this machine, so pending and render show
+# when it was last found still needed. Its ground names the rule that sends
+# the step to a person, for its kind, so the owner can push back on it.
+#
 # Output, one line: `raised <identity>` for a new question, `reused
 # <identity>` when the key was already open (raise refuses it and names the
-# open question). An open question under the key that was raised before
+# open question), `met <what the check found>` when the need is already met
+# and nothing was raised. An open question under the key that was raised before
 # needs carried options (pending lists it `unanswerable`, since koto would
 # refuse any answer to it) is withdrawn and raised again with its options:
 # `raised <the new identity>`, with the withdrawal said on stderr.
@@ -90,7 +99,7 @@ case "$NK" in
                 O2="Leave it|$NTARGET stays where it is, and the coordinator reports it as stuck." ;;
             host)
                 CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
-                PROBLEM="Only you can make that change on this host, so the teardown waits on it."
+                PROBLEM="The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way."
                 QUESTION="Will you make the change on $NTARGET?"
                 O1="I changed it|The coordinator runs the teardown again at its next pass."
                 O2="Leave it|The worker's instance is kept, and the coordinator reports it as not torn down." ;;
@@ -102,17 +111,34 @@ esac
 # words `access <owner/repo>`.
 NEED_KIND=credential
 [ "$NK" = reserved-step ] && NEED_KIND=reserved-step
+# The ground names the rule that sends the step to a person, for its kind.
+case "$NK:$NSTEP" in
+    credential:*) GROUND="A secret the coordinator never handles: only the person who holds $NARG can supply it." ;;
+    access:*) GROUND="Access the coordinator can't grant: only a person with rights on $NARG can." ;;
+    *:merge|*:release|*:close) GROUND="The workspace reserves a $NSTEP for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself." ;;
+    *:teardown) GROUND="The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own." ;;
+    *:transition) GROUND="The coordinate skill sends a forced transition to a person; the coordinator doesn't take it on its own." ;;
+    *) GROUND="The coordinate skill sends a host change to a person; the coordinator doesn't make it on its own." ;;
+esac
+
+# A need already met is not raised. A check that fails or names nothing
+# doesn't stop the raise.
+CHECKED=$("$SHIRABE" question recheck --need "$NEED" 2> /dev/null < /dev/null)
+if [ "$(printf '%s' "$CHECKED" | jq -r '.result // empty' 2> /dev/null)" = met ]; then
+    echo "met $(printf '%s' "$CHECKED" | jq -r '.said // empty')"
+    exit 0
+fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise.XXXXXX") || { echo "$PROG: cannot make a temporary directory" >&2; exit 2; }
 trap 'rm -rf "$T"' EXIT
 jq -n --arg context "$CONTEXT" --arg problem "$PROBLEM" --arg question "$QUESTION" \
     --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$NEED" --arg waiting "$WAITING" \
-    --arg o1 "$O1" --arg o2 "$O2" --arg o3 "Do it another way|$ANOTHER" '
+    --arg ground "$GROUND" --arg o1 "$O1" --arg o2 "$O2" --arg o3 "Do it another way|$ANOTHER" '
     def opt: index("|") as $i | {label: .[:$i], reason: .[$i + 1:]};
     {context: $context, problem: $problem, question: $question,
      need: $kind, needed: $needed,
      options: [($o1 | opt), ($o2 | opt), ($o3 | opt)],
-     ground: "A step reserved to the owner: the coordinator may not take it.",
+     ground: $ground,
      waiting: (if $waiting == "" then [] else [$waiting] end),
      label: $label}' > "$T/content.json" || { echo "$PROG: cannot build the content" >&2; exit 2; }
 raise() {
@@ -121,8 +147,15 @@ raise() {
     ID=$(printf '%s' "$OUT" | jq -r '.identity // empty | strings' 2> /dev/null)
     OPEN=$(printf '%s' "$OUT" | jq -r 'select(.error.field == "key") | .error.open // empty | strings' 2> /dev/null)
 }
+# stamped <identity>: the first re-check, which stamps it confirmed open
+# (or withdraws it, met since the check above). Best effort: a failed
+# re-check leaves it unstamped, and render checks it before any prompt.
+stamped() {
+    "$SHIRABE" question recheck "$1" --in "$SESSION" > /dev/null 2>&1 < /dev/null || true
+}
 raise
 if [ "$RC" -eq 0 ] && [ -n "$ID" ]; then
+    stamped "$ID"
     echo "raised $ID"; exit 0
 fi
 if [ -n "$OPEN" ]; then
@@ -138,6 +171,7 @@ if [ -n "$OPEN" ]; then
         echo "$PROG: could not list $SESSION's open needs, so $OPEN is reused without checking that it carries options" >&2
     fi
     if [ -z "$UNA" ]; then
+        stamped "$OPEN"
         echo "reused $OPEN"; exit 0
     fi
     if ! "$SHIRABE" question withdraw "$OPEN" --in "$SESSION" \
@@ -150,6 +184,7 @@ if [ -n "$OPEN" ]; then
     raise
     if [ "$RC" -eq 0 ] && [ -n "$ID" ]; then
         echo "$PROG: withdrew $WITHDRAWN, raised before needs carried options, and raised it again with them" >&2
+        stamped "$ID"
         echo "raised $ID"; exit 0
     fi
     if [ -n "$OPEN" ]; then

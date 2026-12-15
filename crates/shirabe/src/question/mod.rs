@@ -37,6 +37,7 @@ pub mod kept;
 pub mod koto;
 pub mod ladder;
 pub mod lifecycle;
+pub mod needcheck;
 pub mod provisional;
 pub mod render;
 pub mod session;
@@ -184,6 +185,11 @@ enum QuestionCommands {
     /// session it continues, with a reason. Nothing is answered: the question
     /// is closed as withdrawn.
     Withdraw(WithdrawArgs),
+    /// Re-check the needs a session raised for the owner: each need whose
+    /// words name a check is checked (read-only, bounded), one found met is
+    /// withdrawn as moot, and one still open is stamped as confirmed on this
+    /// machine. With --need, check those words alone and write nothing.
+    Recheck(RecheckArgs),
     /// List the provisional decisions at and below a session, each with its
     /// review, or with --review raise the question that asks the owner to
     /// confirm or overturn one. The listing reads only.
@@ -474,6 +480,22 @@ struct WithdrawArgs {
     superseded_by: Option<String>,
 }
 
+#[derive(Args)]
+struct RecheckArgs {
+    /// One need to re-check, <raiser session id>/<decision id>; every open
+    /// need the session raised for the owner when left out.
+    #[arg(value_name = "IDENTITY", conflicts_with = "need")]
+    identity: Option<String>,
+    /// The session that raised the needs. Without it, the session resolved
+    /// for the harness session.
+    #[arg(long = "in", value_name = "SESSION", conflicts_with = "need")]
+    in_: Option<String>,
+    /// Check these need words alone (`reserved-step merge <link>`, ...),
+    /// before any raise: prints the result and writes nothing.
+    #[arg(long, value_name = "WORDS")]
+    need: Option<String>,
+}
+
 /// The run mode a session reads as, from the environment the harness and
 /// koto's hook set: unattended when `KOTO_RUN_MODE` is `unattended` or
 /// `CLAUDE_CODE_SESSION_ATTENDED` is `0`, attended when either says
@@ -643,6 +665,17 @@ pub fn run(args: QuestionArgs) -> ExitCode {
                     |s| withdraw_cmd(&a, s),
                 )
             }),
+        ),
+        QuestionCommands::Recheck(a) => (
+            "recheck",
+            match &a.need {
+                Some(words) => Ok(recheck_words(words)),
+                None => with_existing(
+                    &a.in_,
+                    "a need is re-checked by the session that raised it",
+                    |s| recheck_cmd(a.identity.as_deref(), s),
+                ),
+            },
         ),
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
         QuestionCommands::Adopt(a) => ("adopt", lifecycle::adopt(&a.session, &a.under)),
@@ -1989,6 +2022,16 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         if content.as_ref().is_some_and(|c| c.need_without_options()) {
             e.insert("unanswerable".into(), json!(content::NEED_WITHOUT_OPTIONS));
         }
+        // What re-checks a need, and when it was last found still open (or
+        // met) on this machine: a stamp, never read as proof on its own.
+        if let Some(c) = content
+            .as_ref()
+            .filter(|c| matches!(c.body, Body::Need { .. }))
+        {
+            if let Value::Object(l) = needcheck::listed(&c.label, &identity) {
+                e.extend(l);
+            }
+        }
         e.insert("waiting".into(), json!(waiting));
         e.insert(
             "raised".into(),
@@ -2477,6 +2520,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             "groups",
             "questions",
             "needs",
+            "met",
             "held",
             "settled_on_intent",
             "incomplete",
@@ -2536,16 +2580,27 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                 .and_then(Value::as_str)
                 .is_some_and(|n| n != "decision")
     });
+    // A need its last check found met is listed apart, never as waiting on
+    // the owner: its raiser withdraws it. It is still named, since a stamp
+    // alone is no proof, and `render --need` checks it again.
+    let (met, needs): (Vec<_>, Vec<_>) = needs.into_iter().partition(|q| {
+        q.element
+            .get("confirmed")
+            .and_then(|c| c.get("result"))
+            .and_then(Value::as_str)
+            == Some("met")
+    });
     let elements = |v: Vec<Listed>| {
         v.into_iter()
             .map(|q| Value::Object(q.element))
             .collect::<Vec<_>>()
     };
-    let (ready, needs, held, settled) = (
+    let (ready, needs, held, settled, met) = (
         elements(ready),
         elements(needs),
         elements(held),
         elements(settled),
+        elements(met),
     );
     let open_elements: Vec<&Value> = ready.iter().chain(&needs).chain(&held).collect();
     out.insert(
@@ -2554,6 +2609,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     );
     out.insert("questions".into(), json!(ready));
     out.insert("needs".into(), json!(needs));
+    out.insert("met".into(), json!(met));
     out.insert("held".into(), json!(held));
     out.insert("settled_on_intent".into(), json!(settled));
     out.insert("kept".into(), json!(with_relay(kept_listed)));
@@ -3088,13 +3144,214 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         )
         .with("identity", json!(identity)));
     }
-    render::need_prompt(&item).ok_or_else(|| {
+    let mut prompt = render::need_prompt(&item).ok_or_else(|| {
         Failure::refused(
             "need",
             format!("{identity} is a decision question, not a need; render it with --person owner"),
         )
         .with("identity", json!(identity))
-    })
+    })?;
+    prompt["need_check"] = need_confirmed(identity, &item.content.label)?;
+    Ok(prompt)
+}
+
+/// Whether a need about to be put to the owner is still open, right before
+/// the prompt. A need with no check is presented, marked as one nothing
+/// re-checks. A recent `open` stamp is taken as it stands; otherwise the
+/// check runs now (bounded): found met, the need is not put to the person
+/// (exit 5, `need_met`) and its raiser withdraws it; still open, it is
+/// presented with that confirmation; a check that fails or runs out of time
+/// doesn't hold the prompt back, and says it couldn't be re-checked. A
+/// `met` stamp is never trusted alone, since any local process can write
+/// one: the check runs again.
+fn need_confirmed(identity: &str, words: &str) -> Result<Value, Failure> {
+    let Some(check) = needcheck::check_for(words) else {
+        return Ok(json!({
+            "check": null,
+            "result": "unchecked",
+            "words": needcheck::UNCHECKED,
+        }));
+    };
+    if let Some(st) = needcheck::last(identity) {
+        let age = st
+            .get("age_seconds")
+            .and_then(Value::as_i64)
+            .unwrap_or(i64::MAX);
+        if st.get("result").and_then(Value::as_str) == Some("open") && age < needcheck::FRESH_SECS {
+            return Ok(json!({
+                "check": check.name(),
+                "result": "open",
+                "confirmed": st,
+                "words": format!("Re-checked {} ago ({}): still open.", age_words(age), check.describe()),
+            }));
+        }
+    }
+    let o = check.run();
+    match &o {
+        needcheck::Outcome::Met(said) => {
+            needcheck::stamp(identity, &check, &o, "render");
+            let raiser = History::read(identity)
+                .map(|h| h.raiser())
+                .unwrap_or_default();
+            Err(Failure::unpresentable(
+                "need_met",
+                format!(
+                    "{identity} is already met ({said}), so it is not put to the person. Its raiser, {raiser}, withdraws it: send it a message saying so, and its next wake re-checks and withdraws it"
+                ),
+            )
+            .with("identity", json!(identity))
+            .with("raiser", json!(raiser))
+            .with("check", json!(check.name()))
+            .with("said", json!(said)))
+        }
+        needcheck::Outcome::Open(said) => {
+            needcheck::stamp(identity, &check, &o, "render");
+            Ok(json!({
+                "check": check.name(),
+                "result": "open",
+                "confirmed": needcheck::last(identity),
+                "words": format!("Re-checked just now: still open ({said})."),
+            }))
+        }
+        needcheck::Outcome::Failed(why) => {
+            let last = needcheck::last(identity);
+            let since = match last
+                .as_ref()
+                .and_then(|l| l.get("age_seconds"))
+                .and_then(Value::as_i64)
+            {
+                Some(a) => format!("; it was last confirmed {} ago", age_words(a)),
+                None => "; it was never confirmed since it was raised".to_string(),
+            };
+            Ok(json!({
+                "check": check.name(),
+                "result": "unknown",
+                "confirmed": last,
+                "error": why,
+                "words": format!("It couldn't be re-checked just now ({why}){since}: it may already be met."),
+            }))
+        }
+    }
+}
+
+/// An age in plain words: minutes under two hours, hours after.
+fn age_words(secs: i64) -> String {
+    match secs {
+        s if s < 120 => format!("{s} seconds"),
+        s if s < 7200 => format!("{} minutes", s / 60),
+        s => format!("{} hours", s / 3600),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// recheck
+
+/// `recheck --need`: the check those words name, run now; nothing written.
+fn recheck_words(words: &str) -> Value {
+    match needcheck::check_for(words) {
+        None => json!({
+            "v": 1,
+            "need": words,
+            "check": null,
+            "result": "unchecked",
+            "said": needcheck::UNCHECKED,
+        }),
+        Some(c) => {
+            let o = c.run();
+            json!({
+                "v": 1,
+                "need": words,
+                "check": c.name(),
+                "asks": c.describe(),
+                "result": o.result(),
+                "said": o.said(),
+            })
+        }
+    }
+}
+
+/// `recheck`: the open needs `in_` raised for the owner (or the one named),
+/// each checked; one found met is withdrawn as moot, one still open is
+/// stamped. A failed check changes nothing.
+fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
+    let ids: Vec<String> = match one {
+        Some(i) => {
+            check_identity(i)?;
+            vec![i.to_string()]
+        }
+        None => koto::run(&["decisions", "open", "--person=owner"])?
+            .get("questions")
+            .and_then(Value::as_array)
+            .map(|qs| {
+                qs.iter()
+                    .filter_map(|q| q.get("identity").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let mut out = Vec::new();
+    for id in ids {
+        let h = match History::read(&id) {
+            Ok(h) => h,
+            Err(_) if one.is_none() => continue,
+            Err(r) => return Err(Failure::koto(&r)),
+        };
+        if h.raiser() != in_ {
+            if one.is_some() {
+                return Err(Failure::refused(
+                    "in",
+                    format!("{id} was raised by {}, not {in_}: a need is re-checked by the session that raised it", h.raiser()),
+                ));
+            }
+            continue;
+        }
+        if !h.open() {
+            needcheck::remove(&id);
+            out.push(json!({"identity": id, "result": "closed"}));
+            continue;
+        }
+        let content = match read_stored(&id, h.packet().as_deref()) {
+            Ok(Stored::Good(c)) => *c,
+            _ => continue,
+        };
+        if !matches!(content.body, Body::Need { .. }) {
+            continue;
+        }
+        let Some(check) = needcheck::check_for(&content.label) else {
+            out.push(json!({"identity": id, "label": content.label, "check": null, "result": "unchecked"}));
+            continue;
+        };
+        let o = check.run();
+        let mut e = json!({
+            "identity": id,
+            "label": content.label,
+            "check": check.name(),
+            "result": o.result(),
+            "said": o.said(),
+        });
+        match &o {
+            needcheck::Outcome::Met(said) => {
+                match lifecycle::moot(&id, in_, &format!("met: {said}"), None) {
+                    Ok(_) => {
+                        e["withdrawn"] = json!(true);
+                        needcheck::remove(&id);
+                    }
+                    Err(f) => {
+                        e["withdrawn"] = json!(false);
+                        e["withdraw_error"] = json!(f.message);
+                        needcheck::stamp(&id, &check, &o, "raiser");
+                    }
+                }
+            }
+            needcheck::Outcome::Open(_) => {
+                e["stamped"] = json!(needcheck::stamp(&id, &check, &o, "raiser"));
+            }
+            needcheck::Outcome::Failed(_) => {}
+        }
+        out.push(e);
+    }
+    Ok(json!({"v": 1, "in": in_, "needs": out}))
 }
 
 // ---------------------------------------------------------------------------
