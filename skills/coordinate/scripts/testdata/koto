@@ -162,6 +162,30 @@ case "${1:-} ${2:-}" in
             echo '[]'
         fi
         ;;
+    "request create")
+        # --with-data D --requested-by X --coordinator-of-record C: the next
+        # req_<n>, its view kept under requests/ as open, every leg open.
+        mkdir -p "$KOTO_STORE/requests"
+        n=$(( $(cat "$KOTO_STORE/requests/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$KOTO_STORE/requests/.n"
+        d='' c=''
+        shift 2
+        while [ $# -gt 0 ]; do
+            case "$1" in --with-data) d=${2:-} ;; --coordinator-of-record) c=${2:-} ;; esac
+            shift; [ $# -gt 0 ] && shift
+        done
+        jq -c --arg id "req_$n" --arg c "$c" '{request_id: $id, request_state: "open", coordinator_of_record: $c,
+            legs: (.legs | map({key: .name, value: (. + {disposition: "open", bound_child: null})}) | from_entries)}' \
+            <<<"$d" > "$KOTO_STORE/requests/req_$n.json" || exit 1
+        printf '{"request_id":"req_%s"}\n' "$n"
+        ;;
+    "request list")
+        # The open requests kept under requests/, as {requests: [view...]}.
+        if [ -d "$KOTO_STORE/requests" ]; then
+            find "$KOTO_STORE/requests" -name 'req_*.json' -exec cat {} + | jq -sc '{requests: [.[] | select(.request_state == "open")]}'
+        else
+            echo '{"requests":[]}'
+        fi
+        ;;
     "request get")
         # A request this host's store doesn't hold is answered with koto's 2.
         [ -e "$KOTO_STORE/requests/${3:-none}.gone" ] && { echo "koto stub: request_not_found ${3:-}" >&2; exit 2; }

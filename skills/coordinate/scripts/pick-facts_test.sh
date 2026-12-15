@@ -204,6 +204,23 @@ eq "an execute row sent on from scoping ahead keeps its slot, its scoping's Veri
 eq "gamma, delta, epsilon, zeta and iota are active, eta parked" "5 1" "$(facts | jq -r '"\(.active) \(.parked)"')"
 grep -qE 'search|PUT|POST|DELETE|edit|ready' "$GH_DB.calls" && bad "  ... it only reads" "$(calls)" || ok "  ... it only reads"
 
+# The workspace the liveness cases run from (a niwa workspace made here, its
+# listing the testdata/niwa stand-in's), and the helpers they share.
+WS="$T/ws-live"
+mkdir -p "$WS/.niwa" && : > "$WS/.niwa/workspace.toml"
+WS=$(cd -P "$WS" && pwd -P)
+# only_live <session>: cancel every other live run of this scope, so a write
+# into <session> finds one live run, as state-write.sh requires.
+only_live() {
+    local d n
+    for d in "$KOTO_STORE"/sessions/coordinate-roadmap-plugin-system-*; do
+        n=${d##*/}
+        [ "$n" = "$1" ] || grep -q workflow_cancelled "$d/koto-$n.state.jsonl" 2>/dev/null || log_end "$n"
+    done
+}
+export NIWA_CALLS="$T/niwa.calls"
+lrow() { jq -nc --arg s "$1" --arg d "${2:-}" '{name: ("ws+" + $s), session_name: $s, path: "/p"} + (if $d == "" then {} else {dispatch_id: $d} end)'; }
+
 echo "== roadmap: a stopped worker holds no slot (shirabe#1419) =="
 # A worker whose Claude job on this host is finished (its state file reads
 # done, stopped or failed) is kept in the record until its pull request
@@ -246,11 +263,21 @@ eq "a stopped worker with a draft pull request holds no slot" "stopped true, par
 eq "a worker whose job reads stopped holds no slot" "stopped true, parked false" "$(st_of gonetwo)"
 eq "a stopped worker whose ready pull request waits on its merge holds no slot" "stopped true, parked false" "$(st_of goneready)"
 eq "a topic with one finished job and one running is live" "stopped false, parked false" "$(st_of mixed)"
-eq "a topic with no job seen on this host still counts as active" "stopped false, parked false" "$(st_of unseen)"
+eq "a topic with no job seen on this host, its listing failed, still counts as active" "stopped false, parked false, unknown listing-failed" \
+    "$(st_of unseen), $(facts | jq -r '.holdings[] | select(.worker == "unseen") | "\(.liveness) \(.reason)"')"
 eq "a stopped worker with a Verified head and a ready pull request still counts as parked" "stopped true, parked true" "$(st_of goneparked)"
 eq "stopped workers hold no slot: pick no longer counts the stopped holding as active" "4 1" "$(facts | jq -r '"\(.active) \(.parked)"')"
 eq "  ... the slice carries the stopped mark" "goneone,goneparked,goneready,gonetwo" \
     "$(jq -r '[.holdings[] | select(.stopped == true) | .worker] | sort | join(",")' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+# The same holdings read against a good listing that shows every worker but
+# the unseen one: it is gone and leaves the active count.
+printf '%s\n' "$(lrow liveone-0000aaa1)" "$(lrow livetwo-0000aaa2)" "$(lrow mixed-0000ccc2)" "$(lrow goneparked-0000bbb4)" \
+    | jq -sc . > "$T/listing-1419.json"
+: > "$NIWA_CALLS"
+(cd "$WS" && NIWA_LISTING="$T/listing-1419.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "a topic with no job seen on this host, missing from a good listing, is gone and leaves active" "gone not-listed 3 1" \
+    "$(facts | jq -r '(.holdings[] | select(.worker == "unseen") | "\(.liveness) \(.reason)") + " \(.active) \(.parked)"')"
+eq "  ... the run read the listing once" 1 "$(grep -c '^list --json$' "$NIWA_CALLS")"
 export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
 
 echo "== roadmap: a worker niwa no longer lists holds no slot =="
@@ -263,19 +290,6 @@ echo "== roadmap: a worker niwa no longer lists holds no slot =="
 # by its dispatch id, whatever the row's name. The slice carries neither the
 # liveness nor its reason. Run from a workspace made here, the listing the
 # testdata/niwa stand-in's.
-WS="$T/ws-live"
-mkdir -p "$WS/.niwa" && : > "$WS/.niwa/workspace.toml"
-# only_live <session>: cancel every other live run of this scope, so a write
-# into <session> finds one live run, as state-write.sh requires.
-only_live() {
-    local d n
-    for d in "$KOTO_STORE"/sessions/coordinate-roadmap-plugin-system-*; do
-        n=${d##*/}
-        [ "$n" = "$1" ] || grep -q workflow_cancelled "$d/koto-$n.state.jsonl" 2>/dev/null || log_end "$n"
-    done
-}
-export NIWA_CALLS="$T/niwa.calls"
-lrow() { jq -nc --arg s "$1" --arg d "${2:-}" '{name: ("ws+" + $s), session_name: $s, path: "/p"} + (if $d == "" then {} else {dispatch_id: $d} end)'; }
 LDID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
 printf '%s\n' "$(lrow livew-0000abcd)" "$(lrow renamed-0000abcd "$LDID")" | jq -sc . > "$T/listing.json"
 LIVE_HOLDINGS=$(jq -nc \
@@ -307,56 +321,82 @@ eq "  ... and the slice carries neither liveness nor reason" "0" \
 eq "a listing that fails reads every worker unknown" "unknown listing-failed|unknown listing-failed|unknown listing-failed|unknown dispatching" \
     "$(facts | jq -r '[.holdings[] | "\(.liveness) \(.reason)"] | join("|")')"
 eq "  ... and every one keeps its slot" "4 0" "$(facts | jq -r '"\(.active) \(.parked)"')"
+(cd "$WS" && NIWA_LIST_MODE=invalid NIWA_LISTING="$T/listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "a listing that prints no array reads unknown, every slot kept" "unknown listing-invalid 4" \
+    "$(facts | jq -r '(.holdings[] | select(.worker == "gonew") | "\(.liveness) \(.reason)") + " \(.active)"')"
+(cd "$WS" && COORD_READ_DEADLINE=1 NIWA_LIST_MODE=sleep NIWA_LIST_SLEEP=20 NIWA_LISTING="$T/listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "a listing past COORD_READ_DEADLINE reads unknown, every slot kept" "unknown listing-timeout 4" \
+    "$(facts | jq -r '(.holdings[] | select(.worker == "gonew") | "\(.liveness) \(.reason)") + " \(.active)"')"
 (cd "$T" && bash "$PF" --session "$S" >/dev/null 2>"$T/err")
 eq "a manager outside the workspace reads every worker unknown, keeping its slot" "workspace-unreadable 4" \
     "$(facts | jq -r '"\(.holdings[0].reason) \(.active)"')"
 
 echo "== skeleton: a worker removed with niwa frees its slot =="
-# End to end through the pieces a dispatch passes: niwa launches the worker
-# and prints its niwa.dispatch/v1 document (--json, as dispatch-worker.sh
-# passes it); the holding is written on the leg path and the document's
-# identity kept beside it (state-holding.sh --identity, as dispatch-worker.sh
-# keep_identity runs it); pick-facts.sh and deferral-check.sh then count the
-# worker while niwa lists it, free its slot once it is removed from niwa, and
-# keep the slot when the listing can't be read.
+# End to end on one input. dispatch-worker.sh dispatches one unit on the leg
+# path, passing --json to the testdata niwa stand-in, whose niwa.dispatch/v1
+# document names the worker; the run keeps that identity beside the holding.
+# Then, three times in the same run, pick-facts.sh and deferral-check.sh read
+# niwa's listing: with the worker listed it is live and fills the cap; removed
+# from niwa it is gone and its slot is free; with a listing that fails it is
+# unknown and keeps its slot. Each time the check's active count is pick's.
 printf '%s\n' "$(lrow k1-0000abcd)" "$(lrow k2-0000abcd)" "$(lrow k3-0000abcd)" "$(lrow k4-0000abcd)" | jq -sc . > "$T/sk-listing.json"
-DOC=$(cd "$WS" && NIWA_LISTING="$T/sk-listing.json" NIWA_HEX=1a2b3c4d "$HERE/testdata/niwa" dispatch "the brief" --name feat-x --detach --json)
-eq "niwa's document names the launched worker" "niwa.dispatch/v1 feat_x-1a2b3c4d" "$(jq -r '"\(.schema) \(.session.session_name)"' <<<"$DOC")"
 SK_HOLDINGS=$(jq -nc \
     --argjson a "$(holding k1 "$(dr 71 '#71')")" --argjson b "$(holding k2 "$(dr 72 '#72')")" \
     --argjson c "$(holding k3 "$(dr 73 '#73')")" --argjson d "$(holding k4 "$(dr 74 '#74')")" \
-    --argjson e "$(holding feat-x "$(dr 75 '#75' | jq -c '. + {return_path: "leg req_1:deliver"}')")" \
-    '[$a, $b, $c, $d, $e]')
-seed "$(record_json roadmap plugin-system | jq -c --argjson h "$SK_HOLDINGS" '.holdings = $h')"
-for n in 71 72 73 74 75; do pr $n OPEN true; done
+    '[$a, $b, $c, $d]')
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$SK_HOLDINGS" '.holdings = $h
+    | .run = [{key: "coordinator", value: "lane-coord", set_by: "lane-coord", set: "2026-09-26T08:00Z"}]')"
+for n in 71 72 73 74; do pr $n OPEN true; done
 db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
-# sk_run <listing file or empty> [list mode]: a fresh run's pick-facts.sh and
-# deferral-check.sh (pick chose to dispatch Feature 4, as topic beta), from
-# the workspace; prints the check's verdict.
-sk_run() {
-    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
-    only_live "$S"
-    jq -c '.session | {dispatch_id, session_name, instance_name, session_id, workspace_root}
-        | with_entries(select(.value | type == "string"))' <<<"$DOC" > "$T/sk-id.json"
-    bash "$HERE/state-holding.sh" --session "$S" --topic feat-x --identity "$T/sk-id.json" >/dev/null 2>"$T/err" || echo "identity write failed"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+only_live "$S"
+log_to "$S" pick_facts pick
+log_evidence "$S" pick '{"choice":"dispatch","unit":"feat-x"}'
+log_to "$S" pick dispatch_check; log_to "$S" dispatch_check dispatch
+jq -nc '{topic: "feat-x", repo: "acme/widgets", entry_point: "deliver", entry_args: ["feat-x", "--no-merge"],
+    run_mode: "--auto", phase: "executing", authority: "You are working for the owner on acme/widgets.",
+    goal: "The registry ships.", unit: "Feature 2: Registry", checkpoints: ["The PR is ready."],
+    acceptance: ["It registers a plugin."], dispatcher_session: "coord-alpha"}' | koto context add "$S" brief_input.json
+printf 'feat-x' | koto context add "$S" dispatch_topic
+jq -nc '{scope: "roadmap", name: "plugin-system", units: [{unit: "Feature 2", number: 2, title: "Registry"}]}' | koto context add "$S" coord/pick.json
+: > "$NIWA_CALLS"
+OUT=$(cd "$WS" && NIWA_LISTING="$T/sk-listing.json" NIWA_HEX=1a2b3c4d bash "$HERE/dispatch-worker.sh" --session "$S" 2>"$T/sk-dw.err")
+eq "skeleton: dispatch-worker.sh dispatches the unit on the leg path" "session=feat_x-1a2b3c4d" "$OUT"
+eq "  ... passing niwa --json" 1 "$(grep -c '^dispatch .*--json' "$NIWA_CALLS")"
+eq "  ... and the holding reads back with niwa's identity" "leg req_1:deliver ws+feat_x-1a2b3c4d" \
+    "$(bash "$HERE/state-holding.sh" --session "$S" --topic feat-x --read | jq -r '"\(.return_path) \(.identity.instance_name)"')"
+: > "$NIWA_CALLS"
+SK_AT=dispatch
+# sk_visit <listing file> [list mode]: the run's next visit, from the
+# workspace: pick-facts.sh, then deferral-check.sh on pick's choice to
+# dispatch Feature 4 (topic beta); prints the check's verdict.
+sk_visit() {
+    log_to "$S" "$SK_AT" reconcile; log_to "$S" reconcile pick_facts
     (cd "$WS" && NIWA_LISTING=$1 NIWA_LIST_MODE=${2:-} bash "$PF" --session "$S" >/dev/null 2>"$T/err")
     log_to "$S" pick_facts pick
     log_evidence "$S" pick '{"choice":"dispatch","unit":"beta"}'
     log_to "$S" pick dispatch_check
+    SK_AT=dispatch_check
     (cd "$WS" && NIWA_LISTING=$1 NIWA_LIST_MODE=${2:-} bash "$HERE/deferral-check.sh" --session "$S" 2>"$T/err" | sed 's/ sealed:.*//')
 }
-sk_counts() { printf '%s %s' "$(facts | jq -r --arg w feat-x '.holdings[] | select(.worker == $w) | .liveness')" \
-    "$(jq -r '"\(.active)/\(.cap)"' "$KOTO_STORE/context/$S/coord/dispatch_check.json")"; }
-sk_run "$T/sk-listing.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
-eq "skeleton: the launched worker reads live and fills the cap" "at-cap 5/5 0/3|live 5/5" "$OUT|$(sk_counts)"
+# sk_counts: feat-x's liveness and reason, then pick's active count and the
+# check's, each against the cap.
+sk_counts() {
+    printf '%s %s/%s %s/%s' "$(facts | jq -r '.holdings[] | select(.worker == "feat-x") | "\(.liveness) \(.reason)"')" \
+        "$(facts | jq -r .active)" "$(facts | jq -r .cap)" \
+        "$(jq -r .active "$KOTO_STORE/context/$S/coord/dispatch_check.json")" "$(jq -r .cap "$KOTO_STORE/context/$S/coord/dispatch_check.json")"
+}
+sk_visit "$T/sk-listing.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
+eq "skeleton: listed, the worker is live and fills the cap" "at-cap 5/5 0/3|live listed 5/5 5/5" "$OUT|$(sk_counts)"
 jq -c '[.[] | select(.session_name != "feat_x-1a2b3c4d")]' "$T/sk-listing.json" > "$T/sk-removed.json"
-sk_run "$T/sk-removed.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
-eq "skeleton: removed with niwa, it reads gone and its slot is free" "ok beta|gone 4/5" "$OUT|$(sk_counts)"
-sk_run "$T/sk-removed.json" fail > "$T/sk.out"; OUT=$(cat "$T/sk.out")
-eq "skeleton: a listing that fails keeps its slot" "at-cap 5/5 0/3|unknown 5/5" "$OUT|$(sk_counts)"
-sk_run "$T/sk-removed.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
-eq "skeleton: a worker removed with niwa frees its slot" "ok beta|gone 4/5|feat-x" \
-    "$OUT|$(sk_counts)|$(facts | jq -r '[.holdings[] | select(.liveness == "gone") | .worker] | join(",")')"
+REC_BEFORE=$(koto context get "$S" record/holdings)
+sk_visit "$T/sk-removed.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
+SK_GONE="$OUT|$(sk_counts)"
+eq "  ... the gone read writes nothing to the record" "$REC_BEFORE" "$(koto context get "$S" record/holdings)"
+sk_visit "$T/sk-removed.json" fail > "$T/sk.out"; OUT=$(cat "$T/sk.out")
+eq "skeleton: with a listing that fails, it is unknown and keeps its slot" "at-cap 5/5 0/3|unknown listing-failed 5/5 5/5" "$OUT|$(sk_counts)"
+eq "  ... each visit read the listing once for pick and once for the check" 6 "$(grep -c '^list --json$' "$NIWA_CALLS")"
+eq "skeleton: a worker removed with niwa frees its slot" "ok beta|gone not-listed 4/5 4/5" "$SK_GONE"
 unset NIWA_CALLS
 
 echo "== roadmap: owed decision work, the DESIGN's blocking table's third column =="

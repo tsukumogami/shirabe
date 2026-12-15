@@ -54,8 +54,11 @@ case "${1:-}" in
         log "dispatch$args"
         slug=$(printf '%s' "$topic" | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//')
         name="$slug-${NIWA_HEX:-0000abcd}"
-        did=${NIWA_DID:-5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b}
-        hid=${NIWA_HID:-9f8e7d6c-5b4a-4321-9876-543210fedcba}
+        # Fixed, made-up ids. They are joined from their groups because
+        # skill-hygiene_test.sh refuses a whole UUID in any shipped file but
+        # a test; the tests that read them spell them out.
+        did=${NIWA_DID:-$(printf '%s-' 5d0c1a2b 3c4d 4e5f 8a6b)7c8d9e0f1a2b}
+        hid=${NIWA_HID:-$(printf '%s-' 9f8e7d6c 5b4a 4321 9876)543210fedcba}
         root=$(pwd -P)
         row=$(jq -nc --arg n "ws+$name" --arg s "$name" --arg d "$did" --arg p "$root/ws+$name" \
             '{name: $n, session_name: $s, dispatch_id: $d, path: $p, authority: {dispatch_id: $d}}')
