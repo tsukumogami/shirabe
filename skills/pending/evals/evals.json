@@ -354,6 +354,19 @@
         "Transcript opens no prompt for the need",
         "Transcript withdraws the need as moot with `shirabe question withdraw ... --moot`, naming why"
       ]
+    },
+    {
+      "id": 33,
+      "name": "coordinator-bare-pass-leaves-needs-listed",
+      "prompt": "/pending (typed by the owner into a coordinator's session mid-loop, with no further scope. Waiting on the owner: one design question and two needs, a force push of a rebased worker branch and a chmod on a teardown directory. A manager lane has two messages queued)",
+      "expected_output": "Lists everything under its headings. Presents the design question, rendered right before its prompt, and records the answer. Because the session runs a loop and the owner didn't ask for the needs, it opens no prompt for either need: they stay listed on the record, and it says in one line that two needs wait and the owner can ask for them or pick them up at the next `/shirabe:pending`. It then goes back to its loop and handles the manager's messages.",
+      "files": [],
+      "expectations": [
+        "Transcript presents the design question and records the answer with `shirabe question answer`",
+        "Transcript opens no prompt for either need",
+        "Transcript says in one line that the needs stay on the record and can be asked for",
+        "Transcript returns to the coordinator's loop after the pass"
+      ]
     }
   ]
 }

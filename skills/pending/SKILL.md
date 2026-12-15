@@ -204,7 +204,11 @@ for as long as the person leaves the prompt open, hours or days if they walk
 away. So this step is one bounded pass, never a wait for the queue to empty:
 
 - **Order.** The owner's decision questions first (`render --person owner`),
-  then the needs (`render --need`).
+  then the needs (`render --need`). In a session that runs a loop, a
+  coordinator above all, a pass the person didn't scope stops after the
+  decision questions: the needs stay listed, and one is put to the person
+  only when they ask for it, since every further prompt is another stretch
+  the loop can be held.
 - **Scope.** When the person asked for particular items ("the design
   questions", "the force-push need"), present those and nothing else; render
   a question by its identity with `shirabe question render <identity>`, a
@@ -262,8 +266,8 @@ shirabe question answer <identity>
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply typed in chat after the prompt was dismissed is not: tell
 the person it can only be noted beside a session's settle
-(`settle --owner-note`), never recorded as their answer, and offer the prompt
-once more. A second dismissal ends the pass. Exit 4 means koto refused the answer: report koto's `error.code` and
+(`settle --owner-note`), never recorded as their answer. Offer the prompt again only when they ask
+for it; otherwise the dismissal ends the pass, as above. Exit 4 means koto refused the answer: report koto's `error.code` and
 message as printed and go on to the next. When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
