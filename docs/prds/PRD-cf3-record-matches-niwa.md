@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A /coordinate manager decides how many workers are active, which unit each
   worker holds, and each unit's branch and pull request from its own record,
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-cf3-record-matches-niwa.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
