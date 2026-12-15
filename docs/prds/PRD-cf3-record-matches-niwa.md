@@ -100,6 +100,10 @@ takeover reconcile measures the drift.
 ### Terms
 
 - **Holding**: the record's row for one unit handed to a worker.
+- **Verified head**: the commit the manager verified on the holding's branch,
+  kept in the holding.
+- **Pick facts**: the facts file the manager's next-unit pick reads at each step;
+  the progress table is rendered from it.
 - **Parked**: a holding with a verified head whose linked pull request is open
   and not a draft. **Merged**: a holding whose linked pull request is merged, or
   whose verified head is set with a blank pull request cell after a confirmed
@@ -111,6 +115,9 @@ takeover reconcile measures the drift.
 - **Liveness**: one of three values for a holding's worker: *live* (niwa lists
   it), *gone* (a good read of niwa's listing doesn't), or *unknown* (the manager
   couldn't decide), with a reason when unknown.
+- **Stopped**: a holding whose paired Claude job on this host is finished. As
+  today, a stopped holding doesn't count against the cap; only the pairing
+  changes (R2).
 - **Step that reads the cap**: every pass of the manager's loop that chooses
   whether to dispatch the next unit. Every loop iteration makes one.
 
@@ -119,9 +126,10 @@ takeover reconcile measures the drift.
 **R1. A per-dispatch identity is kept for every holding.** When a dispatch is
 confirmed, the manager keeps, for that holding, the worker's niwa dispatch
 identity (its `dispatch_id`), the instance name and session name niwa reported
-for it, and the workspace root it was dispatched from. This holds whichever
-return path the holding uses, leg or message. A re-dispatch or rebind replaces
-all four with the new worker's.
+for it, the Claude session id niwa reported for the launched session, and the
+workspace root it was dispatched from. This holds whichever return path the
+holding uses, leg or message. A re-dispatch or rebind replaces all five with the
+new worker's.
 
 **R2. Workers are joined by that identity, not by topic.** A holding is paired
 with a row of niwa's listing when the row's dispatch identity (top level or in
@@ -134,9 +142,12 @@ characters niwa keeps, never match each other's worker.
 
 **R3. A holding with no kept identity joins by topic, safely.** A holding that
 has no kept identity (dispatched before R1 existed, or whose dispatch step ended
-without confirming) is matched by topic, the way it is today, against both a
-row's session name and the part of its instance name after the `+`, so a row
-that lost its session name still matches. On a good read:
+without confirming) is matched by topic: the topic reduced the way niwa reduces
+a dispatch name (lowercased, folded to `[a-z0-9_]`, cut to 40 characters),
+followed by `-` and an 8-hex token, compared with both a row's session name and
+the part of its instance name after the `+`, so a row that lost its session name
+still matches. Its listing is read from the manager's own workspace root. On a
+good read:
 exactly one matching row means the holding is live and the manager stores that
 row's identity as the kept identity, which later steps then use; more than one
 matching row means liveness is unknown with reason *ambiguous*; no matching row
@@ -172,8 +183,7 @@ holdings read at handover.
 **R8. Branch and pull request are refreshed from GitHub at every step that reads
 the cap.** For every holding that has a branch and isn't merged, the step reads
 the open pull requests GitHub shows on that branch and the state of the linked
-pull request. The progress table and the facts the next decision reads carry
-those values. A merged holding keeps its blank pull request cell. A holding with
+pull request. The pick facts, and so the progress table, carry those values. A merged holding keeps its blank pull request cell. A holding with
 no branch yet shows no pull request. A linked pull request closed without a merge
 and not replaced is shown as closed and stays linked.
 
@@ -181,13 +191,17 @@ and not replaced is shown as closed and stays linked.
 values differ from the holding's cells, the manager writes the new values into
 the holding, and leaves a record entry naming the unit, the field, the old value,
 the new value and the reason. The cases are: an open pull request on the branch
-with none linked; the linked pull request closed and exactly one other open on
-the branch; the linked pull request merged outside the run. A pull request is
-adopted only if it is in one of the run's repositories, isn't from a fork, isn't
-linked by another holding, and has the holding's branch as its head. One that
-fails a check, or a branch with more than one open pull request and none linked,
-is reported as a conflict naming the unit and the pull requests, and nothing is
-adopted.
+with none linked, which is linked; the linked pull request closed and exactly
+one other open on the branch, which replaces it; the linked pull request merged
+outside the run, which leaves the cells as they are and writes only the entry,
+since a merged linked pull request already makes the holding merged. A pull
+request is adopted only if it is in one of the run's repositories, isn't from a
+fork, isn't linked by another holding, and has the holding's branch as its head.
+One that fails a check, or a branch with more than one open pull request and
+none linked or the linked one closed, is reported as a conflict in the pick
+facts and the progress table, naming the unit and the pull requests; nothing is
+adopted and no record entry is written. When the refreshed values match the
+cells, nothing is written.
 
 **R10. A failed GitHub read keeps the stored values.** When a GitHub read for a
 holding fails or passes its deadline, the holding's facts carry its stored
@@ -212,9 +226,10 @@ failed niwa or GitHub read at that point frees nothing and clears nothing.
 **R13. Bounded cost per step.** A step that reads the cap makes at most one niwa
 listing read per kept workspace root, at most one open-pull-request listing per
 repository in the run's scope, and one pull request read for each linked pull
-request missing from those listings. Each read has a 10-second deadline by
-default, which tests can shorten, and the added reads together stay under 20
-seconds per step even when every one of them hits its deadline.
+request missing from those listings. The added reads share one budget per step,
+20 seconds by default: each read's deadline is the smaller of 10 seconds and
+what is left of the budget, and a read that can't start because the budget is
+spent counts as failed. Tests can shorten both values.
 
 **R14. Scripts, not workflow states.** The behaviour is delivered by changing the
 coordinate skill's scripts. No coordinate workflow state is added, removed or
@@ -230,15 +245,21 @@ request listings with forks, conflicts and merges.
 Identity and join:
 
 - [ ] After a confirmed dispatch on the leg path and another on the message path,
-  each holding has the worker's dispatch identity, instance name, session name
-  and workspace root kept; after a rebind of one of them, its four values are the
-  new worker's. (R1)
+  each holding has the worker's dispatch identity, instance name, session name,
+  Claude session id and workspace root kept; after a rebind of one of them, its
+  five values are the new worker's. (R1)
 - [ ] Two holdings with topics that share their first 40 characters and differ
   after, each with a live worker, are each paired with their own row in the
   listing; a report sent by either worker lands on its own holding; when one
   worker is removed from the listing, only that holding's slot frees. (R2, R4)
 - [ ] A finished Claude job for one of those two topics, while the other topic's
-  job runs, makes only the first holding read as stopped. (R2, R7)
+  job runs, makes only the first holding read as stopped; this holds both when
+  the jobs are found by session name and when they are found by Claude session
+  id. (R2, R7)
+- [ ] A listing row with no session name and no top-level dispatch identity, but
+  with the kept instance name, pairs with its holding and reads live; for a
+  holding with no kept identity, the same row matches by the part of its
+  instance name after the `+`. (R2, R3)
 - [ ] A holding with no kept identity and two listing rows matching its topic has
   liveness unknown with reason *ambiguous* and keeps its slot; with exactly one
   matching row it reads live and has that row's identity kept, and the next step
@@ -252,11 +273,14 @@ Liveness and the cap:
   with no retire, no record edit and no message sent to it. (R4, R7)
 - [ ] With niwa's listing exiting non-zero, sleeping past its deadline, printing
   something other than a JSON array, or run against a kept workspace root that no
-  longer exists, the same manager doesn't dispatch, and the holding's liveness is
-  unknown with reason *listing-failed*, *listing-timeout*, *listing-invalid* or
-  *workspace-unreadable* respectively. (R5)
+  longer exists or isn't a niwa workspace, the same manager doesn't dispatch, and
+  the holding's liveness is unknown with reason *listing-failed*,
+  *listing-timeout*, *listing-invalid* or *workspace-unreadable* respectively.
+  (R5)
 - [ ] A holding whose dispatch status is *dispatching* and whose worker niwa
-  doesn't list still counts against the cap, with reason *dispatching*. (R6)
+  doesn't list still counts against the cap, with reason *dispatching*; once its
+  dispatch step ends without confirming, the next step judges it by topic under
+  R3 (ambiguous, one match, or none). (R6, R3)
 - [ ] A parked holding and a merged holding don't count against the cap, whether
   their workers are live, gone or unknown. (R4, Terms)
 - [ ] On one listing and one holding, the next-unit pick's active count, the
@@ -275,10 +299,19 @@ Branch and pull request:
   R9)
 - [ ] A linked pull request merged outside the run is shown merged on the next
   step, with a record entry, and the holding then counts as merged. (R8, R9)
-- [ ] A pull request on the holding's branch that is from a fork, in a repository
-  outside the run's scope, or already linked by another holding is reported as a
-  conflict and isn't adopted; so is a branch with two open pull requests and none
-  linked. (R9)
+- [ ] A pull request that is from a fork, in a repository outside the run's
+  scope, already linked by another holding, or whose head is a different branch
+  is reported as a conflict in the pick facts and the table and isn't adopted;
+  so is a branch with two open pull requests and none linked, and a closed linked
+  pull request with two others open. No record entry is written for a conflict.
+  (R9)
+- [ ] A linked pull request closed without a merge and with no other open on the
+  branch shows as closed in the row, stays linked, and doesn't make the holding
+  merged. (R8)
+- [ ] A holding with no branch shows no pull request, and no pull request read is
+  made for it. (R8, R13)
+- [ ] When GitHub's values match a holding's cells, the step writes nothing to
+  the holding and adds no record entry. (R9)
 - [ ] A merged holding keeps its blank pull request cell after the refresh. (R8)
 - [ ] With GitHub reads failing or passing their deadline, every row keeps its
   stored branch and pull request marked *stale*, no cell is cleared, and no
@@ -300,9 +333,10 @@ Restart, cost and boundaries:
   GitHub unreadable it clears no cell. (R12)
 - [ ] Over one step with three holdings in two repositories and one linked pull
   request missing from the open listings, the stand-ins record exactly one niwa
-  listing read, two open-pull-request listings and one pull request read; with
-  every stand-in sleeping past a shortened deadline, the step's added reads end
-  within the 20-second bound scaled to that deadline. (R13)
+  listing read, two open-pull-request listings and one pull request read. With
+  the per-read deadline set to 1 second, the budget to 2 seconds, and every
+  stand-in sleeping 5 seconds, the step's added reads end within 3 seconds, and
+  every read past the budget counts as failed. (R13)
 - [ ] The change touches no state definition in the coordinate workflow
   templates. (R14)
 - [ ] The tests for the criteria above run with the stand-ins for niwa, Claude
