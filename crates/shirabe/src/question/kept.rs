@@ -30,6 +30,13 @@ use super::check_identity;
 
 /// The store directory, created on first write.
 fn dir() -> Option<PathBuf> {
+    state_dir("kept-answers")
+}
+
+/// A per-user directory of shirabe's machine-local state,
+/// `$XDG_STATE_HOME/shirabe/<sub>` (else `$HOME/.local/state/shirabe/<sub>`).
+/// Shared with the need checks' stamps ([`super::needcheck`]).
+pub(super) fn state_dir(sub: &str) -> Option<PathBuf> {
     let base = match std::env::var("XDG_STATE_HOME") {
         Ok(s) if !s.is_empty() && s.starts_with('/') => PathBuf::from(s),
         _ => {
@@ -37,7 +44,7 @@ fn dir() -> Option<PathBuf> {
             PathBuf::from(home).join(".local/state")
         }
     };
-    Some(base.join("shirabe").join("kept-answers"))
+    Some(base.join("shirabe").join(sub))
 }
 
 /// The file for `identity`, `<raiser session id>+<decision id>.json`. The
@@ -115,14 +122,21 @@ pub fn keep(k: &Kept) -> bool {
     let (Some(d), Some(path)) = (dir(), file_for(&k.identity)) else {
         return false;
     };
-    if let Ok(m) = fs::symlink_metadata(&d) {
+    write_private(&d, &path, &k.to_json())
+}
+
+/// Write `v` whole to `path` in the private directory `d` (made 0700 on
+/// first write), through a 0600 temporary file and a rename. False when it
+/// couldn't be written.
+pub(super) fn write_private(d: &std::path::Path, path: &std::path::Path, v: &Value) -> bool {
+    if let Ok(m) = fs::symlink_metadata(d) {
         if !m.is_dir() {
             return false;
         }
-    } else if fs::create_dir_all(&d).is_err() {
+    } else if fs::create_dir_all(d).is_err() {
         return false;
     }
-    if fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).is_err() || !private_dir(&d) {
+    if fs::set_permissions(d, fs::Permissions::from_mode(0o700)).is_err() || !private_dir(d) {
         return false;
     }
     let mut rnd = [0u8; 6];
@@ -131,7 +145,7 @@ pub fn keep(k: &Kept) -> bool {
     }
     let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = d.join(format!(".tmp-{hex}"));
-    let body = match serde_json::to_vec(&k.to_json()) {
+    let body = match serde_json::to_vec(v) {
         Ok(b) => b,
         Err(_) => return false,
     };
@@ -141,7 +155,7 @@ pub fn keep(k: &Kept) -> bool {
         .mode(0o600)
         .open(&tmp)
         .and_then(|mut f| f.write_all(&body).and_then(|_| f.sync_all()));
-    if written.is_err() || fs::rename(&tmp, &path).is_err() {
+    if written.is_err() || fs::rename(&tmp, path).is_err() {
         let _ = fs::remove_file(&tmp);
         return false;
     }
@@ -158,18 +172,23 @@ fn private_dir(d: &std::path::Path) -> bool {
 
 /// The answer kept for `identity`, if any.
 pub fn get(identity: &str) -> Option<Kept> {
-    let path = file_for(identity)?;
+    let v = read_private(&file_for(identity)?)?;
+    Kept::from_json(&v).filter(|k| k.identity == identity)
+}
+
+/// The JSON in `path`, when it is a regular file of this user's that no one
+/// else can read, in a private directory; None otherwise.
+pub(super) fn read_private(path: &std::path::Path) -> Option<Value> {
     if !private_dir(path.parent()?) {
         return None;
     }
-    let m = fs::symlink_metadata(&path).ok()?;
+    let m = fs::symlink_metadata(path).ok()?;
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     if !m.is_file() || m.mode() & 0o077 != 0 || m.uid() != uid {
         return None;
     }
-    let v: Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-    Kept::from_json(&v).filter(|k| k.identity == identity)
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 /// Remove the answer kept for `identity`, once the question is closed.

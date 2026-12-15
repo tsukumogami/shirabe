@@ -78,11 +78,22 @@
 #     withdrawn as moot by manager because it was met elsewhere, is refused
 #     by `render --need` (exit 1, field need) with no prompt printed, and the
 #     next listing drops it
+#   recheck: a need whose condition clears is never put to the owner as
+#     still open. need-raise.sh raises a host need on a directory its group
+#     can write, stamped confirmed open, and pending shows the check and the
+#     stamp; once the directory is 755 the raiser's `recheck` withdraws it
+#     as met, pending no longer lists it and `render --need` refuses it. A
+#     need already met isn't raised. With an old stamp, `render --need`
+#     checks again, finds it met and prints no prompt (exit 5, need_met,
+#     naming the raiser), and pending lists it under `met`, not as waiting
+#     on the owner; a check that fails (GitHub unreachable) still prompts,
+#     saying it couldn't be re-checked; a need no check covers is prompted
+#     marked as such. GitHub is a stub (GH), never the network.
 #
 # Usage: bash skills/pending/scripts/pending_test.sh [PART]
 #   PART runs the shared setup (the sessions, qw, qm and qs) and one group:
 #   listing, settle, no-prompt, attending, four-then-two, bare, answer,
-#   provisional, need, kept or stale. With none, every group runs, in that
+#   provisional, need, kept, stale or recheck. With none, every group runs, in that
 #   order.
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
 #   koto on PATH, at least the minimum assert-koto-floor.sh names; jq.
@@ -95,7 +106,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
-PARTS="listing settle no-prompt attending four-then-two bare answer provisional need kept stale"
+PARTS="listing settle no-prompt attending four-then-two bare answer provisional need kept stale recheck"
 ONLY=${1:-}
 if [ -n "$ONLY" ]; then
     case " $PARTS " in
@@ -1154,6 +1165,183 @@ if [ "$(jq --arg q "$QF" '[(.needs // [])[] | select(.identity == $q)] | length'
     pass "the next listing no longer shows the withdrawn need"
 else
     fail "withdrawn need $QF still listed at manager: $(jq -c .needs "$T/sn-p2.out")"
+fi
+
+fi
+
+# --- a need re-checked before it reaches the owner --------------------------------
+if want recheck; then
+
+export SHIRABE_BIN="$SHIRABE"
+NR="$REPO/skills/coordinate/scripts/need-raise.sh"
+# GitHub, stubbed: GH_STUB says what every read answers (fail: unreachable).
+printf '%s\n' '#!/usr/bin/env bash' \
+    'case "${GH_STUB:-fail}" in' \
+    '    open) echo false ;;' \
+    '    *) echo "HTTP 503: unreachable" >&2; exit 1 ;;' \
+    'esac' > "$T/gh"
+chmod 755 "$T/gh"
+export GH="$T/gh"
+koto init rc --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init rc: $(cat "$T/init.err")"; finish; }
+need_of() { jq -c --arg q "$2" '[(.needs // [])[], (.met // [])[] | select(.identity == $q)][0] // null' "$1" 2>>"$T/stderr.log"; }
+owner_has() { jq --arg q "$2" '[.groups[] | select(.name == "owner") | .items[] | select(. == $q)] | length' "$1" 2>>"$T/stderr.log"; }
+
+# The reported case: teardown refused while a host directory was group-writable.
+mkdir -p "$T/host/a" "$T/host/b" "$T/host/c"
+chmod 775 "$T/host/a"
+OUT=$(bash "$NR" --session rc --need "reserved-step host $T/host/a" 2>"$T/rc-raise.err")
+QA=${OUT#raised }
+q pending --in rc >"$T/rc-p1.out" 2>>"$T/stderr.log"
+NA=$(need_of "$T/rc-p1.out" "$QA")
+if [ "${OUT%% *}" = raised ] && [ "$(printf '%s' "$NA" | jq -r .check)" = path-not-writable-by-others ] \
+    && [ "$(printf '%s' "$NA" | jq -r .confirmed.result)" = open ] \
+    && [ "$(printf '%s' "$NA" | jq -r .confirmed.by)" = raiser ] \
+    && printf '%s' "$NA" | jq -e '.confirmed.age_seconds | type == "number"' >/dev/null; then
+    pass "need-raise.sh raises a host need, stamped confirmed open, and pending shows its check and when it was confirmed"
+else
+    fail "host need raised: $OUT: $(cat "$T/rc-raise.err"); listed $NA"
+fi
+q render --need "$QA" >"$T/rc-r1.out" 2>"$T/rc-r1.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .need_check.result "$T/rc-r1.out")" = open ] \
+    && jq -e '.need_check.words | startswith("Re-checked ")' "$T/rc-r1.out" >/dev/null \
+    && jq -e '.prompts[0].text | contains("Not settled here because: The coordinate skill sends a host change to a person")' "$T/rc-r1.out" >/dev/null; then
+    pass "render --need prompts a need confirmed open recently, saying when, with the rule that sends it to a person"
+else
+    fail "render of an open host need: exit $RC: $(cat "$T/rc-r1.out" "$T/rc-r1.err")"
+fi
+
+# The condition clears; the raiser's next wake re-checks and withdraws it.
+chmod 755 "$T/host/a"
+q recheck --in rc >"$T/rc-rk.out" 2>"$T/rc-rk.err"
+RRC=$?
+q pending --in rc >"$T/rc-p2.out" 2>>"$T/stderr.log"
+q render --need "$QA" >"$T/rc-r2.out" 2>"$T/rc-r2.err"
+RC=$?
+if [ "$RRC" -eq 0 ] \
+    && [ "$(jq -r --arg q "$QA" '.needs[] | select(.identity == $q) | "\(.result) \(.withdrawn)"' "$T/rc-rk.out")" = "met true" ] \
+    && [ "$(need_of "$T/rc-p2.out" "$QA")" = null ] \
+    && [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field // empty' "$T/rc-r2.out")" = need ] \
+    && [ "$(jq '(.prompts // []) | length' "$T/rc-r2.out")" = 0 ]; then
+    pass "once the directory is 755, the raiser's recheck withdraws the need as met: pending drops it and render --need refuses it"
+else
+    fail "met need $QA: recheck $RRC $(cat "$T/rc-rk.out" "$T/rc-rk.err"); listed $(need_of "$T/rc-p2.out" "$QA"); render $RC $(cat "$T/rc-r2.out")"
+fi
+
+# A need already met is not raised at all.
+OUT=$(bash "$NR" --session rc --need "reserved-step host $T/host/b" 2>"$T/rc-raise.err")
+q pending --in rc >"$T/rc-pb.out" 2>>"$T/stderr.log"
+if [ "${OUT%% *}" = met ] \
+    && [ "$(jq --arg t "$T/host/b" '[(.needs // [])[], (.met // [])[] | select((.label // "") | contains($t))] | length' "$T/rc-pb.out")" = 0 ]; then
+    pass "need-raise.sh doesn't raise a need its check finds already met"
+else
+    fail "already met need: $OUT: $(cat "$T/rc-raise.err")"
+fi
+
+# The raiser is idle: its stamp is two hours old when the owner comes to it,
+# and the condition cleared meanwhile. render --need checks it again, finds
+# it met and prints no prompt; pending then lists it as met, named, not as
+# waiting on the owner.
+chmod 775 "$T/host/c"
+OUT=$(bash "$NR" --session rc --need "reserved-step host $T/host/c" 2>"$T/rc-raise.err")
+QC=${OUT#raised }
+SF="$XDG_STATE_HOME/shirabe/need-checks/$(printf '%s' "$QC" | tr / +).json"
+NOW=$(date +%s)
+OLD=$(date -u -r $((NOW - 7200)) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$((NOW - 7200))" +%Y-%m-%dT%H:%M:%SZ)
+if [ -f "$SF" ]; then
+    jq --arg at "$OLD" '.at = $at' "$SF" > "$T/stamp.json" && cat "$T/stamp.json" > "$SF"
+fi
+chmod 755 "$T/host/c"
+q render --need "$QC" >"$T/rc-r3.out" 2>"$T/rc-r3.err"
+RC=$?
+q pending --in rc >"$T/rc-p3.out" 2>>"$T/stderr.log"
+if [ -f "$SF" ] && [ "$RC" -eq 5 ] && [ "$(jq -r .error.code "$T/rc-r3.out")" = need_met ] \
+    && [ "$(jq -r .error.raiser "$T/rc-r3.out")" = rc ] \
+    && [ "$(jq '(.prompts // []) | length' "$T/rc-r3.out")" = 0 ] \
+    && [ "$(jq --arg q "$QC" '[.met[] | select(.identity == $q)] | length' "$T/rc-p3.out")" = 1 ] \
+    && [ "$(jq --arg q "$QC" '[.needs[] | select(.identity == $q)] | length' "$T/rc-p3.out")" = 0 ] \
+    && [ "$(owner_has "$T/rc-p3.out" "$QC")" = 0 ]; then
+    pass "with a two-hour-old stamp, render --need checks again, finds the need met and doesn't prompt (exit 5, naming the raiser); pending lists it as met, not waiting on the owner"
+else
+    fail "stale stamp $QC ($SF): render $RC $(cat "$T/rc-r3.out" "$T/rc-r3.err"); pending met $(jq -c '.met' "$T/rc-p3.out")"
+fi
+q recheck --in rc >/dev/null 2>>"$T/stderr.log"
+q pending --in rc >"$T/rc-p4.out" 2>>"$T/stderr.log"
+if [ "$(need_of "$T/rc-p4.out" "$QC")" = null ]; then
+    pass "the raiser's next recheck withdraws the need render found met"
+else
+    fail "need $QC still listed after the raiser's recheck: $(need_of "$T/rc-p4.out" "$QC")"
+fi
+
+# A check that can't run doesn't hold the prompt back.
+OUT=$(GH_STUB=fail bash "$NR" --session rc --need "reserved-step merge acme/widgets#7" 2>"$T/rc-raise.err")
+QM7=${OUT#raised }
+GH_STUB=fail q render --need "$QM7" >"$T/rc-r5.out" 2>"$T/rc-r5.err"
+RC=$?
+if [ "${OUT%% *}" = raised ] && [ "$RC" -eq 0 ] && [ "$(jq '.prompts | length' "$T/rc-r5.out")" = 1 ] \
+    && [ "$(jq -r .need_check.result "$T/rc-r5.out")" = unknown ] \
+    && jq -e '.need_check.words | contains("re-checked just now") and contains("may already be met")' "$T/rc-r5.out" >/dev/null; then
+    pass "a check that fails still prompts the need, saying it couldn't be re-checked and may already be met"
+else
+    fail "failed check: $OUT; render $RC: $(cat "$T/rc-r5.out" "$T/rc-r5.err")"
+fi
+GH_STUB=fail q recheck --in rc >"$T/rc-rk5.out" 2>"$T/rc-rk5.err"
+RRC=$?
+q pending --in rc >"$T/rc-p5.out" 2>>"$T/stderr.log"
+if [ "$RRC" -eq 0 ] \
+    && [ "$(jq -r --arg q "$QM7" '.needs[] | select(.identity == $q) | "\(.result) \(.withdrawn // "none")"' "$T/rc-rk5.out")" = "failed none" ] \
+    && [ "$(jq --arg q "$QM7" '[.needs[] | select(.identity == $q)] | length' "$T/rc-p5.out")" = 1 ]; then
+    pass "a check that fails during recheck withdraws nothing: the need stays open for the owner"
+else
+    fail "failed recheck of $QM7: exit $RRC $(cat "$T/rc-rk5.out" "$T/rc-rk5.err"); listed $(need_of "$T/rc-p5.out" "$QM7")"
+fi
+koto init rc-other --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init rc-other: $(cat "$T/init.err")"
+GH_STUB=open q recheck "$QM7" --in rc-other >"$T/rc-rk6.out" 2>"$T/rc-rk6.err"
+RRC=$?
+q pending --in rc >"$T/rc-p6.out" 2>>"$T/stderr.log"
+if [ "$RRC" -ne 0 ] && [ "$(jq -r '.error.field // empty' "$T/rc-rk6.out")" = in ] \
+    && [ "$(jq --arg q "$QM7" '[.needs[] | select(.identity == $q)] | length' "$T/rc-p6.out")" = 1 ]; then
+    pass "recheck of a need another session raised is refused, and nothing changes"
+else
+    fail "recheck of $QM7 --in rc-other: exit $RRC $(cat "$T/rc-rk6.out" "$T/rc-rk6.err")"
+fi
+GH_STUB=open q render --need "$QM7" >"$T/rc-r6.out" 2>"$T/rc-r6.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .need_check.result "$T/rc-r6.out")" = open ] \
+    && [ "$(jq -r .need_check.confirmed.by "$T/rc-r6.out")" = render ]; then
+    pass "render --need checks a never-confirmed need itself and prompts it, confirmed open just now"
+else
+    fail "open check: render $RC: $(cat "$T/rc-r6.out" "$T/rc-r6.err")"
+fi
+# Any local session can write a stamp. A forged fresh `met` stamp moves the
+# need to pending's `met` list, still named, but render --need checks again
+# and, finding it open, puts it to the owner.
+SF="$XDG_STATE_HOME/shirabe/need-checks/$(printf '%s' "$QM7" | tr / +).json"
+jq -n --arg id "$QM7" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{v: 1, identity: $id, check: "pull-request-merged", result: "met", said: "forged", at: $at, by: "raiser"}' > "$SF"
+q pending --in rc >"$T/rc-p8.out" 2>>"$T/stderr.log"
+GH_STUB=open q render --need "$QM7" >"$T/rc-r8.out" 2>"$T/rc-r8.err"
+RC=$?
+if [ "$(jq --arg q "$QM7" '[.met[] | select(.identity == $q)] | length' "$T/rc-p8.out")" = 1 ] \
+    && [ "$RC" -eq 0 ] && [ "$(jq '.prompts | length' "$T/rc-r8.out")" = 1 ] \
+    && [ "$(jq -r .need_check.result "$T/rc-r8.out")" = open ]; then
+    pass "a forged met stamp leaves the need named under met, and render's live check finds it open and prompts it"
+else
+    fail "forged stamp on $QM7: pending met $(jq -c .met "$T/rc-p8.out"); render $RC $(cat "$T/rc-r8.out" "$T/rc-r8.err")"
+fi
+
+# A need no check covers is prompted, marked as one nothing re-checks.
+OUT=$(bash "$NR" --session rc --need "credential NPM_TOKEN" 2>"$T/rc-raise.err")
+QT=${OUT#raised }
+q render --need "$QT" >"$T/rc-r7.out" 2>"$T/rc-r7.err"
+RC=$?
+q pending --in rc >"$T/rc-p7.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(jq -r .need_check.result "$T/rc-r7.out")" = unchecked ] \
+    && jq -e '.need_check.words | startswith("nothing re-checks this need")' "$T/rc-r7.out" >/dev/null \
+    && [ "$(need_of "$T/rc-p7.out" "$QT" | jq -r '.check')" = null ]; then
+    pass "a need no check covers is prompted and listed as one nothing re-checks"
+else
+    fail "unchecked need: $OUT; render $RC: $(cat "$T/rc-r7.out" "$T/rc-r7.err")"
 fi
 
 fi

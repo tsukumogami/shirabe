@@ -4055,7 +4055,8 @@ Exit 3 means it was imported to this host and hasn't reconciled here since:
 tick `moved` before anything else, and take the event you came with on the
 tick after the reconcile. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers.
+for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
+withdraws a need you raised that is already met.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
@@ -4200,8 +4201,7 @@ worker in this run's log, writes a pull request it names onto a holding that
 has none, and comes back here: it changes no phase, is never classified, and
 never stands in for a leg's result, which is still read only through
 `wait_leg`. A progress message that asks something, or says the worker is done
-or blocked, is a `report`. koto 0.14.0 records a wake when a leg this session
-requested resolves (koto#250); the watcher above is how you hear it.
+or blocked, is a `report`.
 
 Each wake counts for its holding's Work row (`references/loop.md`, "Counting
 Wakes"): name the `unit` on each event when there is one.
@@ -5572,7 +5572,9 @@ there by hand:
 "{{PLUGIN_ROOT}}/skills/coordinate/scripts/need-raise.sh" --session "{{SESSION_NAME}}" --need "<the need>" --waiting <session>
 ```
 
-It prints the question it raised, or the one already open for the same need.
+It prints the question it raised, or the one already open for the same need,
+or `met` when the need's check finds it already met: nothing is raised then,
+and the step it held goes on.
 
 A parked worker is one with a ready pull request whose checks passed, waiting only on a
 merge. After a merge-order table, the holding is already parked: its verified
