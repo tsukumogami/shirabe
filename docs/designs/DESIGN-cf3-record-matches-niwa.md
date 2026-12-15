@@ -317,6 +317,18 @@ each of those and `merged-outside` leaves one `state-entry.sh --kind entry`
 naming the unit, the field, the old and new values and the reason. A failed or
 late read gives `stale` for the holdings it covers, never an exit.
 
+The refresh builds on the off-path exit (`off_path_facts`, `unit-prs.sh`,
+`state-holding.sh --off-path`) and never closes a unit itself. It keeps the
+merged pair out of its own writes: `merged-outside` leaves only its entry, and
+the pick facts mark that holding, and a `closed` one whose worker reads gone,
+with `route: off-path`, so the manager ticks the `off-path` event and the exit
+writes the close, its entry and the teardown as it does today. It judges each
+pull request record by `unit-prs.sh`'s shape (`UP_REC_JQ`) and branch check
+(`up_branch_ok`), so the refresh and the exit read a pull request the same
+way. `off-path-facts.sh`'s instance read moves onto `wj_liveness` with the
+other readers: live reads `present`, gone reads `gone`, and unknown is the
+check's existing can't-read refusal, never `gone`.
+
 #### Alternatives Considered
 
 **Derive branch and pull request live and stop storing them.** Rejected: the
@@ -385,6 +397,64 @@ the unit stays a manager decision, made through the paths that exist today.
 **Mark the holding stranded when it's first seen gone.** Rejected: a write on a
 single read, which a recovered instance would then contradict, and it would
 re-dispatch the unit without anyone deciding to.
+
+### Decision 7: A leg resolved for a reason other than the worker's result
+
+Resolved inline.
+
+A holding's leg can resolve without the worker's result: koto writes a refused
+`koto init` onto the leg (a worker resuming its topic from a new niwa instance
+gets `origin-mismatch` because the old session is anchored in the previous
+instance), and retiring a stalled `/execute` batch under `--koto-leg` promotes
+the cancellation as a failure (shirabe#2759). The worker is still running, but
+the record reads a failed unit and has no route to take its real result.
+`dispatch-worker.sh --releg` already replaces a leg spent early, and
+`reconcile-report.sh`'s `leg_spent_early` offers it, but only for a holding
+with no linked pull request and with the worker found by the topic join.
+
+#### Chosen: Offer the re-leg whenever the worker reads live by its identity
+
+A leg resolved with a result its worker's session did not promote (or
+abandoned) is spent early whenever `wj_liveness` reads the holding's worker
+live, whether or not the holding links a pull request. `--releg` drops its
+linked-pull-request refusal for that case and keeps the others (a promoted
+result, a hand-made success, a leg still open or bound). A pull request linked
+before the leg was spent stays linked, so the worker's real result reaches the
+record on the new leg and the pull request on the refresh. Gone or unknown
+offers nothing new: the manager retires or re-dispatches as today, or ticks
+`off-path` for a pull request that ended outside the run.
+
+#### Alternatives Considered
+
+**Take the unit's result from its pull request alone and ignore the spent
+leg.** Rejected: the leg also carries a waiting question and the worker's
+report, which a pull request doesn't.
+
+**Leave it to koto and `/execute`.** The koto and `/execute` fixes stop new
+spent legs, and they stay with those projects, but legs already spent in running
+records would still have no route.
+
+### Decision 8: The topic a re-dispatch from failure checks
+
+Resolved inline.
+
+`dispatch-worker.sh` compares `brief_input.json`'s topic with the session's
+`dispatch_topic`, which only `pick`'s edges write. A `redispatch` from `failure`
+reaches `dispatch_check` with the failing unit, and `dispatch_check` seals that
+unit in `coord/dispatch_check.json`, but `dispatch_topic` still names the last
+unit `pick` dispatched, so the dispatch refuses (shirabe#2756).
+
+#### Chosen: Read the topic `dispatch_check` sealed
+
+`dispatch-worker.sh` takes its topic from the sealed `coord/dispatch_check.json`,
+the value `record` already confirms against, and treats `dispatch_topic` only as
+a cross-check on visits from `pick`. A script change, so no edge changes.
+
+#### Alternatives Considered
+
+**Write `dispatch_topic` on `failure`'s `redispatch` edge.** Rejected: a template
+edit beside another change to the wait-state lines, for a value the sealed check
+already holds.
 
 ## Decision Outcome
 
@@ -472,8 +542,18 @@ per step. `dispatch-worker.sh` writes each holding's identity at confirm, and
   listed session name, liveness and reason; the PR column shows the live pull
   request, `closed`, `stale` or `conflict: #a, #b`; orphans are listed below the
   table.
+- **`off-path-facts.sh`**: the instance read uses `wj_liveness` instead of
+  `dc_find_session`.
+- **`dispatch-worker.sh --releg` and `reconcile-report.sh` `leg_spent_early`**:
+  a leg spent early with the worker reading live is recoverable with or without a
+  linked pull request (Decision 7).
+- **`dispatch-worker.sh` topic**: taken from `coord/dispatch_check.json`
+  (Decision 8).
 - **`references/loop.md`**: a message report's `unit` comes from
-  `state-holding.sh --by-session`.
+  `state-holding.sh --by-session`; a holding marked `route: off-path` goes
+  through the `off-path` event; a spent leg with a live worker is re-legged.
+- **`.claude/shirabe-extensions/review-level-rules.tsv`**: a row for
+  `worker-join.sh`, as `unit-prs.sh` has.
 
 ### Key Interfaces
 
@@ -628,7 +708,7 @@ Deliverables:
 Move the remaining callers onto the library: `reconcile-check.sh` host and
 teardown kinds (and its `NIWA` override), `handover-classify.sh`,
 `teardown-handoff.sh`, `teardown-pass.sh`, `teardown-inventory.sh`,
-`state-holding.sh` retire and `rebrief-record.sh`. Remove `rd_slug` and the
+`state-holding.sh` retire, `rebrief-record.sh` and `off-path-facts.sh`. Remove `rd_slug` and the
 teardown regex. Add the agreement test: one listing and one holding, every
 reader gives the same liveness.
 
@@ -640,14 +720,14 @@ Deliverables:
 
 Add `wj_pr_refresh`, have `lib_parked` take parked and merged from it, write
 drift and entries from `pick-facts.sh`, and mark stale values instead of
-exiting. Extend `testdata/gh` to answer `gh pr list --state open` per
+exiting; mark `merged-outside`, and `closed` with a gone worker, `route: off-path`. Extend `testdata/gh` to answer `gh pr list --state open` per
 repository, with forks, conflicts, merges and a sleep mode.
 
 Deliverables:
 - `worker-join.sh` (`wj_pr_refresh`), `state-common.sh`, `pick-facts.sh`
 - `testdata/gh`
 - tests for link, replace, merged-outside, closed, conflict, stale, no-branch
-  and no-drift, the call-count and budget test, and a first-step test that
+  and no-drift, the off-path route mark, the call-count and budget test, and a first-step test that
   `state-write.sh` takes a drift write during the `pick_facts` visit
 
 ### Phase 6: The table and the report lookup
@@ -659,6 +739,39 @@ with `state-holding.sh --by-session`.
 Deliverables:
 - `progress-view.sh`, `pick-slice.jq`, their tests
 - `skills/coordinate/references/loop.md`
+
+### Phase 7: Spent legs and the re-dispatch topic
+
+Widen `leg_spent_early` and `--releg` to a live worker with a linked pull
+request (Decision 7), and take the dispatch topic from the sealed dispatch check
+(Decision 8). Both are independent of the refresh; the re-leg needs
+`wj_liveness`.
+
+Deliverables:
+- `dispatch-worker.sh`, `reconcile-report.sh` and their tests
+
+### Sequencing with the wait-state work
+
+A parallel change to the coordinate wait state lands first and also edits
+`state-common.sh`, `board-record.sh`, `coordinate.compat.json` and the
+structure-test lists. This design touches no template, so it changes neither
+`coordinate.compat.json` nor those lists. Its `state-common.sh` edits are
+confined to `lib_parked` and `lib_worker_finished`, so they rebase over that
+change with little conflict.
+
+### Related work outside this design
+
+- A unit scoped alone whose scoping pull request merges last (shirabe#2755)
+  needs a new template route from `scoping` to its execution, which R14 keeps
+  out of this change; it belongs to its own change to the coordinate template.
+- Retiring a stalled `/execute` batch under `--koto-leg` (shirabe#2759) is
+  fixed in `/execute`: a leg resolves only on the run's own final result.
+  Decision 7 covers legs already spent that way.
+- koto writes a refused `koto init` (`origin-mismatch`) onto a leg already bound
+  to a live session, and `koto session import` refuses a scope session that
+  has critic child sessions (`import_source_has_children`), so a fresh worker
+  can't take over a topic scoped in another instance. Both are koto's to fix;
+  Decision 7 gives the record a route in the meantime.
 
 ## Security Considerations
 
