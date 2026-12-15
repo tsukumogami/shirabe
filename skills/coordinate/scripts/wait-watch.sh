@@ -34,10 +34,14 @@
 # and number go in as GraphQL variables, never into the text. A pull request
 # whose state is MERGED or CLOSED is skipped. Its checks are final when the
 # head's rollup has at least one check and every check run is COMPLETED and
-# every status context is SUCCESS, FAILURE or ERROR. The result is failed when
-# any check run concluded FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED or
-# STARTUP_FAILURE or any status context is FAILURE or ERROR, and passed
-# otherwise. The finish's signature is
+# every status context is SUCCESS, FAILURE or ERROR. The read takes the
+# head's first 100 checks; a head with more is never read as final, so its
+# finish comes from the bound's silence check instead. The result is failed
+# when any check run concluded FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED
+# or STARTUP_FAILURE or any status context is FAILURE or ERROR, and passed
+# otherwise. A pull request GitHub answers null (deleted, or no longer
+# readable) is skipped, and the others in the same answer are still read.
+# The finish's signature is
 #
 #   <owner>/<repo>#<number> <head> <passed|failed> <latest completion time>
 #
@@ -97,14 +101,14 @@
 # pattern, or koto's answer couldn't be read; 64 usage.
 #
 # Reads: state-holding.sh --list; koto request watch; koto context exists and
-# get (wait/checks_seen); gh api graphql; ps. Writes nothing.
+# get (wait/checks_seen); gh api graphql; ps. Writes nothing; --stop-extra's
+# signals are its only effect.
 set -uo pipefail
 
 PROG=wait-watch
 HERE=$(cd "$(dirname "$0")" && pwd)
 SELF="$HERE/wait-watch.sh"
 SESSION= SINCE= BOUND=7200 MODE=watch
-SCOPE= NAME= REPO=
 
 usage() { sed -n '/^# Usage:/,/^# --bound-secs/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
@@ -305,7 +309,7 @@ seen() {
 # read_checks: one GraphQL read over the tracked pull requests. Returns 1 on a
 # failed read (the caller backs off); emits a new finish; else returns 0.
 read_checks() {
-    local n i decl body q rc http args topic repo num state head oid fin result latest sig
+    local n i decl body q rc http topic repo num state head oid fin result latest sig
     n=$(grep -c . "$T/tracked" 2> /dev/null || true)
     [ "${n:-0}" -gt 0 ] || return 0
     decl= body= i=0
@@ -319,7 +323,16 @@ read_checks() {
     done < "$T/tracked"
     q="query(${decl%, }) { $body}"
     gh api graphql -f "query=$q" "$@" < /dev/null > "$T/gql.json" 2> "$T/g.err"; rc=$?
-    if [ $rc -ne 0 ] || ! jq -e '(.data | type == "object") and ((.errors // []) | length == 0)' "$T/gql.json" > /dev/null 2>&1; then
+    # gh exits non-zero on an answer carrying errors, which GitHub sends beside
+    # the data when one pull request can't be resolved. Such an answer is read
+    # (that pull request answers null and is skipped), so one deleted pull
+    # request doesn't hold back every other holding's finish. It is a failed
+    # read when it has no data, is rate limited, or answers no pull request.
+    if ! jq -e --argjson n "$i" '. as $r | ($r.data | type == "object")
+            and ([$r.errors[]?.type] | index("RATE_LIMITED") | not)
+            and ((($r.errors // []) | length) == 0
+                 or ([range(0; $n) as $k | $r.data["p\($k)"].pullRequest // empty] | length) > 0)' \
+            "$T/gql.json" > /dev/null 2>&1; then
         http=$(grep -oE 'HTTP [0-9]{3}' "$T/g.err" 2> /dev/null | head -1)
         echo "$PROG: the GitHub read failed (exit $rc${http:+, $http})" >&2
         return 1
@@ -341,6 +354,10 @@ read_checks() {
                (if $final then "final" else "open" end), (if $failed then "failed" else "passed" end), $latest]
             | map(tostring) | join("\t") end' "$T/gql.json" > "$T/rows.tsv" 2> /dev/null \
         || { echo "$PROG: the GitHub answer is not the shape asked for" >&2; return 1; }
+    # wait/checks_seen is read again for each GitHub read, never carried from
+    # an earlier one: checks_facts may record a finish while this watcher runs
+    # (a re-armed watcher racing the manager's tick), and a stale copy would
+    # wake the manager again on a finish already taken in.
     rm -f "$T/seen.read"
     while IFS='	' read -r i state head oid fin result latest; do
         [ "$state" = OPEN ] && [ "$fin" = final ] || continue

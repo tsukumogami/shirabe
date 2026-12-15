@@ -12,7 +12,8 @@
 # on the same head (a later completion time) exiting; merged and closed pull
 # requests skipped, and a head still running not final; a GitHub failure
 # never exiting, doubling the read interval up to its ceiling and ending at
-# the bound, with gh's stderr reduced to its HTTP status line; the query
+# the bound, with gh's stderr reduced to its HTTP status line; one pull
+# request GitHub can't resolve not holding back another's finish; the query
 # taking every pull request as a variable, never in its text, and ten
 # tracked pull requests costing one query a minute; a holding added while
 # the watcher runs read at the next re-read; a cursor that fails its pattern
@@ -65,7 +66,9 @@ done
 EOF
 # gh stand-in: `api graphql` only, answered from $WW/prs.json (pull request
 # objects keyed "owner/name#n"); every call's time and the query's variables
-# are logged. $WW/ghfail answers a rate limit, with a body after the status.
+# are logged. $WW/ghfail answers a rate limit, with a body after the status;
+# a pull request the fixture lacks answers null beside a NOT_FOUND error, and
+# gh's exit is then 1, as GitHub and gh answer one that can't be resolved.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-} ${2:-}" = "api graphql" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
@@ -85,7 +88,12 @@ fi
 jq -Rn --slurpfile prs "$WW/prs.json" '[inputs | capture("^(?<k>[orn])(?<i>[0-9]+)=(?<v>.*)$")]
     | group_by(.i)
     | map({i: .[0].i, o: (map(select(.k == "o"))[0].v), r: (map(select(.k == "r"))[0].v), n: (map(select(.k == "n"))[0].v)})
-    | {data: (map({key: "p\(.i)", value: {pullRequest: ($prs[0]["\(.o)/\(.r)#\(.n)"] // null)}}) | from_entries)}' < "$WW/vars"
+    | {data: (map({key: "p\(.i)", value: {pullRequest: ($prs[0]["\(.o)/\(.r)#\(.n)"] // null)}}) | from_entries)}
+    | if any(.data[]; .pullRequest == null) then .errors = [{type: "NOT_FOUND", message: "Could not resolve"}] else . end' \
+    < "$WW/vars" > "$WW/answer.json"
+cat "$WW/answer.json"
+# Like gh, exit 1 on an answer that carries errors.
+jq -e '.errors == null' "$WW/answer.json" > /dev/null || exit 1
 EOF
 # ps stand-in for --check: `ps -A ...` prints $WW/ps.txt; any other call (the
 # --stop-extra re-read, `ps -p`) is logged and goes to the real ps.
@@ -227,6 +235,20 @@ CAPPED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
 rm -f "$WW/ghfail" "$WW/gh.calls"
 watch --bound-secs 9
 eq "after the failure clears, the finish is read" "0 cause=checks" "$RC ${OUT%% *}"
+
+echo "== a pull request GitHub can't resolve =="
+TWO=$(jq -nc --argjson a "$(holding alpha '{"unit": "Feature 1", "pull_request": "[#11](https://github.com/acme/widgets/pull/11)"}')" \
+    --argjson b "$(holding beta)" '[$a, $b]')
+fresh "$TWO"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)"
+watch --bound-secs 6
+eq "one unresolvable pull request beside an error doesn't hold back the other's finish" \
+    "0 cause=checks unit=beta" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+eq "  ... read on the first query, not after a backoff" 1 "$(wc -l < "$WW/gh.calls" | tr -d ' ')"
+fresh "$ONE"; echo '{}' > "$WW/prs.json"
+watch --bound-secs 4
+eq "an answer with errors and no pull request at all is a failed read" "0 cause=bound" "$RC ${OUT% cursor=*}"
+grep -q 'the GitHub read failed' "$T/err" && ok "  ... said on stderr" || bad "  ... said on stderr" "$(cat "$T/err")"
 
 echo "== ten pull requests, one query a minute =="
 TEN=$(for i in 0 1 2 3 4 5 6 7 8 9; do holding "w$i" "{\"unit\": \"Feature 1$i\", \"pull_request\": \"[#2$i](https://github.com/acme/widgets/pull/2$i)\"}"; done | jq -sc .)
