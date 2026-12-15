@@ -166,7 +166,9 @@ jobs:
     # minutes, longer than a pull request that changes only /work-on
     # otherwise waits, so it would hold the pull request up. It runs on the
     # push to main and in macos-floor.yml before a release; slicing it to
-    # fit is shirabe#2568.
+    # fit is shirabe#2568. A pull request that changes /work-on still runs
+    # its suites: skill-gate-suites runs them on Linux, and on the macOS
+    # bash 3.2 floor once the pull request is out of draft.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     strategy:

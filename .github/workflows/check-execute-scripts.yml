@@ -82,7 +82,9 @@ jobs:
   test-execute-scripts:
     # macOS only, and never on a pull request: its macOS leg is one of the
     # longest, so it stays floor-only and runs in macos-floor.yml, daily and
-    # before a release.
+    # before a release. A pull request that changes /execute still runs its
+    # suites: skill-gate-suites runs them on Linux, and on the macOS bash 3.2
+    # floor once the pull request is out of draft.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
