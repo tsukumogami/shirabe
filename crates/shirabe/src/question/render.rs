@@ -163,8 +163,9 @@ pub fn text(item: &Item, source: Source) -> String {
 }
 
 /// The two constant options of a need's prompt, in order. A need is stored
-/// with no options, so the prompt adds these and nothing else: the person
-/// says whether what was needed was supplied, never the thing itself.
+/// with these labels only (`content::NEED_STORED_OPTIONS`), so koto can check
+/// a reply against them; the prompt adds their descriptions. The person says
+/// whether what was needed was supplied, never the thing itself.
 pub const NEED_OPTIONS: [(&str, &str); 2] = [
     (
         "Provided",

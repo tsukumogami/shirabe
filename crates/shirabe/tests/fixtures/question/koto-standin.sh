@@ -45,6 +45,8 @@
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
 #   show/<session>_<id> the JSON `decisions show <session> <id>` prints, ahead
 #                      of the other `show` answers
+#   (`decisions settle-on-intent` prints a closing record numbered from the
+#   counter, in the session its --in names)
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
@@ -314,6 +316,18 @@ case "${1:-} ${2:-}" in
                 cat "$D/answer.json" 2>/dev/null || printf '{"v":1,"id":"000000000009","session":"%s","status":"in-effect"}\n' "$6"
                 ;;
         esac
+        ;;
+    "decisions settle-on-intent")
+        # `decisions settle-on-intent <raiser> <id> --in <x> ...`: the
+        # closing record, at the counter's next id.
+        id=$(next_id)
+        in=""
+        rest=("$@")
+        for ((i = 0; i < ${#rest[@]}; i++)); do
+            [ "${rest[$i]}" = --in ] && in="${rest[$((i + 1))]}"
+        done
+        printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","outcome":"settled-on-intent"}\n' \
+            "$id" "$in" "$3" "$4"
         ;;
     "decisions list")
         if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else

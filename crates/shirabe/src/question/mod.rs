@@ -4,7 +4,9 @@
 //! The commands validate, store, record and render. They never author a
 //! question: every part comes from the raising session's content, and nothing
 //! missing is filled in. koto keeps the record; shirabe writes nothing of its
-//! own outside a temporary file it removes.
+//! own outside a temporary file it removes, and a kept answer ([`kept`]):
+//! an owner's pick koto refused, kept on this machine so the owner is never
+//! asked the same question again.
 //!
 //! Exit codes, the same for every subcommand:
 //!   0  done
@@ -17,10 +19,12 @@
 //!   6  a koto call ran past its time bound and was stopped
 //!   7  koto recorded the owner's answer, but reading it back failed
 //!   8  `render` was given a question that is no longer open
-//!   9  `render --person` or `render --need` where the question guard would
-//!      deny a prompt (no person typed in the session recently enough, or a
-//!      turn that can't be placed in an unattended session): no prompt input
-//!      is printed
+//!   9  no person is attending to answer a prompt: `render` in any form
+//!      (`--person`, `--need` or named identities) prints no prompt input,
+//!      and `answer` records no pick, wherever the question guard would deny
+//!      a prompt (no person typed in the session recently enough, or a turn
+//!      that can't be placed in an unattended session); code
+//!      `no_person_turn` from every command
 //!
 //! `--in` may be left off any subcommand: the command then records in, or
 //! reads from, the session it resolves for the harness session running it
@@ -29,6 +33,7 @@
 pub mod answer;
 pub mod attempt;
 pub mod content;
+pub mod kept;
 pub mod koto;
 pub mod ladder;
 pub mod provisional;
@@ -313,7 +318,7 @@ struct PendingArgs {
 #[derive(Args)]
 struct RenderArgs {
     /// Question identities, <raiser session id>/<decision id>, rendered in
-    /// the order given.
+    /// the order given. Refused (exit 9) as --person is.
     #[arg(
         value_name = "IDENTITY",
         required_unless_present_any = ["person", "need"],
@@ -322,7 +327,8 @@ struct RenderArgs {
     identities: Vec<String>,
     /// Render every question open for this person (only `owner`), and every
     /// one the session sent up that waits above it, in pending order.
-    /// Refused (exit 9) where the question guard would deny a prompt.
+    /// Refused (exit 9) where the question guard would deny a prompt: no
+    /// person attending. A question whose answer is kept is never rendered.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
     /// Render the two-option prompt, `Provided` or `Declined`, for this
@@ -355,6 +361,13 @@ struct AnswerArgs {
     /// The question's position in that call, from 1.
     #[arg(long, value_name = "N", requires = "call", value_parser = clap::value_parser!(u32).range(1..))]
     position: Option<u32>,
+    /// Close the question with the owner's kept answer: the pick koto
+    /// refused to record, which this machine kept. Recorded with koto's
+    /// settle-on-intent in the session --in names, which must be the root of
+    /// the question's tree, quoting the kept words and the prompt they came
+    /// from. It never reads as the owner's own answer.
+    #[arg(long, requires = "in_", conflicts_with_all = ["call", "position"])]
+    relayed: bool,
 }
 
 #[derive(Args)]
@@ -2321,6 +2334,20 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         .questions
         .into_iter()
         .partition(|q| q.element.get("kind").and_then(Value::as_str) == Some("settled-on-intent"));
+    // A question whose answer koto refused and this machine kept was
+    // answered: it has its own list, with the root that closes it, and is
+    // never among what waits on the owner.
+    let (kept_open, open): (Vec<_>, Vec<_>) = open
+        .into_iter()
+        .partition(|q| kept::get(&q.identity).is_some());
+    let kept_listed: Vec<Value> = kept_open
+        .into_iter()
+        .filter_map(|q| {
+            let mut k = kept::get(&q.identity)?.to_json();
+            k["question"] = Value::Object(q.element);
+            Some(k)
+        })
+        .collect();
     let (held, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|q| q.held);
     // A need addressed to the owner is a request, listed apart from the
     // questions a prompt presents.
@@ -2351,6 +2378,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     out.insert("needs".into(), json!(needs));
     out.insert("held".into(), json!(held));
     out.insert("settled_on_intent".into(), json!(settled));
+    out.insert("kept".into(), json!(with_relay(kept_listed)));
     out.insert("incomplete".into(), json!(p.incomplete));
     out.insert("tree_unread".into(), json!(tree_unread));
     errors.insert_into(
@@ -2557,11 +2585,17 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     }
     koto::check_version()?;
     let person = owner_only(a.person.as_deref())?;
-    // Prompt input for the owner is printed only where a person can answer
-    // it now. Rendering named identities stays open to a coordinator's own
-    // presentation path, which reads the turn itself.
-    if person || a.need.is_some() {
-        session::require_person_turn()?;
+    // Prompt input is printed only where a person is attending to answer
+    // it: every form, so no prompt opens that `answer` would then refuse to
+    // record (the one rule, `session::person_can_answer`).
+    session::require_person_turn()?;
+    // A question whose answer is kept was answered already: it is never put
+    // to the owner again.
+    for identity in a.identities.iter().chain(a.need.iter()) {
+        if let Some(k) = kept::get(identity) {
+            let raiser = History::read(identity)?.raiser();
+            return Err(kept_refusal(identity, &raiser, &k)?);
+        }
     }
     if let Some(n) = &a.need {
         return render_need(n);
@@ -2609,6 +2643,8 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // Presented questions whose addressee is a session or anchor that can
         // no longer answer: each is passed up or withdrawn, not waited on.
         let mut stopped: Vec<Value> = Vec::new();
+        // Questions whose answer is kept (`kept`): never prompted.
+        let mut kept_listed: Vec<Value> = Vec::new();
         // Once one `decisions show` stops on time the store is taken to be
         // slow for it, and the rest of the headers are derived unread.
         let mut show_slow = false;
@@ -2639,6 +2675,11 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             }));
             // Settled on the owner's intent: closed, so never a prompt.
             if kind.as_str() == Some("settled-on-intent") {
+                continue;
+            }
+            // Answered already, and koto refused it: kept, never a prompt.
+            if let Some(k) = kept::get(&q.identity) {
+                kept_listed.push(k.to_json());
                 continue;
             }
             if let Some(s @ ("stopped" | "missing")) =
@@ -2735,6 +2776,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         out["unread_questions"] = Value::Array(unread);
         out["derived_headers"] = json!(derived);
         out["addressee_stopped"] = Value::Array(stopped);
+        out["kept"] = Value::Array(with_relay(kept_listed));
         out["tree_unread"] = Value::Array(tree_unread);
         out["tree_unread_words"] = tree_words.map_or(Value::Null, Value::from);
         if let Value::Object(m) = &mut out {
@@ -2996,6 +3038,9 @@ struct AnswerReady {
 }
 
 fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
+    if a.relayed {
+        return answer_relayed(a);
+    }
     // Every koto read before the write shares READ_BUDGET; the write gets its
     // own full bound. A read that stops on time leaves the answer owed.
     let mut known = AnswerKnown {
@@ -3106,17 +3151,23 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     // `render` reads the same one in an unattended session.
     let record = session::answer_record();
     // In a session that reads as unattended, an answer is a person's only
-    // when the record places its call in a turn they typed (below). With no
-    // record to read, no call can be placed, so the command refuses here,
-    // before it asks koto for anything.
+    // when the record places its call in a turn a person was attending
+    // (below). With no record to read, no call can be placed, so the command
+    // refuses here, before it asks koto for anything, as `render` refuses.
     if mode == RunMode::Unattended && record.is_none() {
-        return Err(Failure::refused(
-            "run_mode",
-            "this session runs unattended and its record can't be read, so no turn shows a person answered a prompt in it; nothing was recorded",
+        return Err(session::no_person_failure(
+            "no person can be shown to be attending this session: it runs unattended and its record can't be read",
+            &format!("nothing was recorded and {} stays open", a.identity),
         ));
     }
     let h = History::read(&a.identity)?;
     let (raiser, id) = (h.raiser(), h.id());
+    // An answer koto refused before is kept, and koto would refuse it again:
+    // the question is never put to the owner again, and is closed by the
+    // root of its tree quoting the kept answer.
+    if let Some(k) = kept::get(&a.identity) {
+        return Err(kept_refusal(&a.identity, &raiser, &k)?);
+    }
     let unverifiable = |check: &str, why: &str| {
         let mut f = Failure::new(
             EXIT_KOTO_REFUSED,
@@ -3170,14 +3221,16 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         crate::question_guard::DispatchMode::from_process(),
         crate::question_guard::wall_clock_ms(),
     ) {
-        let what = match why {
-            session::NotAnswered::NoPerson => "in a turn no person typed (a notification, another session's message, a wake-up, a hook's continuation or a dispatch brief), or one the record can't place",
-            session::NotAnswered::EarlierTurn => "in an earlier turn, not the one the session is in now",
-        };
-        return Err(Failure::refused(
-            "turn",
-            format!("the prompt for {} was answered {what}, so the pick is not recorded as a person's answer and the question stays open; it is presented again when a person types /shirabe:pending", a.identity),
-        )
+        return Err(match why {
+            session::NotAnswered::NoPerson => session::no_person_failure(
+                "no person has typed in this session recently enough to answer a prompt",
+                &format!("the prompt for {} was answered in a turn where no person was attending, so the pick is not recorded as a person's answer and the question stays open", a.identity),
+            ),
+            session::NotAnswered::EarlierTurn => Failure::refused(
+                "turn",
+                format!("the prompt for {} was answered in an earlier turn, not the one the session is in now, so the pick is not recorded as a person's answer and the question stays open; it is presented again when a person types /shirabe:pending", a.identity),
+            ),
+        }
         .with("identity", json!(a.identity)));
     }
     // A reply typed in free text that carries a secret's shape is refused
@@ -3224,6 +3277,131 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     })
 }
 
+/// Each kept answer's listing entry, with the root that closes it and the
+/// command it runs. A root that can't be read leaves both null.
+fn with_relay(kept: Vec<Value>) -> Vec<Value> {
+    kept.into_iter()
+        .map(|mut k| {
+            let identity = k["identity"].as_str().unwrap_or("").to_string();
+            let root = History::read(&identity)
+                .ok()
+                .and_then(|h| tree_root(&h.raiser()).ok());
+            k["root"] = json!(root);
+            k["relay_command"] = json!(root.as_deref().map(|r| relay_command(&identity, r)));
+            k
+        })
+        .collect()
+}
+
+/// The root of `raiser`'s tree: the last session up its chain of
+/// dispatchers (`koto session origin`), or `raiser` itself when nothing
+/// dispatched it. A session koto doesn't hold ends the walk.
+fn tree_root(raiser: &str) -> Result<String, Failure> {
+    let mut chain = vec![raiser.to_string()];
+    let mut cur = raiser.to_string();
+    for _ in 0..64 {
+        if !name_ok(&cur) {
+            break;
+        }
+        let o = match koto::run(&["session", "origin", "--", &cur]) {
+            Ok(o) => o,
+            Err(r) if r.not_found() => break,
+            Err(r) => return Err(r.into()),
+        };
+        if o.pointer("/origin/state").and_then(Value::as_str) != Some("dispatched") {
+            break;
+        }
+        match o.pointer("/origin/dispatcher").and_then(Value::as_str) {
+            Some(d) if !d.is_empty() && !chain.iter().any(|c| c == d) => {
+                chain.push(d.to_string());
+                cur = d.to_string();
+            }
+            _ => break,
+        }
+    }
+    Ok(cur)
+}
+
+fn relay_command(identity: &str, root: &str) -> String {
+    format!("shirabe question answer {identity} --relayed --in {root}")
+}
+
+/// The refusal for an answer to a question whose answer is kept.
+fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure, Failure> {
+    let root = tree_root(raiser)?;
+    Ok(Failure::refused(
+        "kept",
+        format!("the owner already answered {identity}, and koto refused that answer ({}); it is kept on this machine, so the question is not put to them again and no new answer is taken. The root of its tree, {root}, closes it with the kept answer: {}", k.check.as_deref().unwrap_or("prompt_unverified"), relay_command(identity, &root)),
+    )
+    .with("identity", json!(identity))
+    .with("kept", k.to_json())
+    .with("root", json!(root))
+    .with("relay_command", json!(relay_command(identity, &root))))
+}
+
+/// `answer --relayed`: close a question with the owner's kept answer, as koto's
+/// settle-on-intent written by the root of its tree. Needs no person in the
+/// turn: the owner already answered, in a prompt this machine kept.
+fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
+    koto::check_version()?;
+    check_identity(&a.identity)?;
+    let in_ = a.in_.as_deref().unwrap_or("");
+    check_name("in", "--in", in_)?;
+    let Some(k) = kept::get(&a.identity) else {
+        return Err(Failure::refused(
+            "kept",
+            format!("no answer of the owner's to {} is kept on this machine, so there is nothing to relay; nothing was written", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    };
+    let h = History::read(&a.identity)?;
+    let (raiser, id) = (h.raiser(), h.id());
+    let root = tree_root(&raiser)?;
+    if in_ != root {
+        return Err(Failure::refused(
+            "in",
+            format!("a kept answer closes {} only when the root of its tree records it, and that is {root}, not {in_}; nothing was written. Run: {}", a.identity, relay_command(&a.identity, &root)),
+        )
+        .with("identity", json!(a.identity))
+        .with("root", json!(root))
+        .with("relay_command", json!(relay_command(&a.identity, &root))));
+    }
+    let words = match &k.reply {
+        Some(r) => format!("{r} (the owner's answer in the question prompt on {}, kept after koto refused it)", k.kept_at),
+        None => format!("the owner answered in the question prompt on {}; koto refused it and the reply could not be read back", k.kept_at),
+    };
+    let link = format!("prompt:{}", k.prompt());
+    let in_arg = format!("--in={in_}");
+    let words_arg = format!("--words={words}");
+    let link_arg = format!("--source-link={link}");
+    let mut args = vec![
+        "decisions",
+        "settle-on-intent",
+        &in_arg,
+        &words_arg,
+        &link_arg,
+        "--by=session",
+    ];
+    let mode_arg;
+    if let Some(m) = run_mode().as_koto() {
+        mode_arg = format!("--run-mode={m}");
+        args.push(&mode_arg);
+    }
+    args.extend(["--", &raiser, &id]);
+    let rec = koto::write(|| koto::run(&args))?;
+    kept::remove(&a.identity);
+    Ok(json!({
+        "v": 1,
+        "identity": a.identity,
+        "in": in_,
+        "outcome": "settled-on-intent",
+        "relayed": true,
+        "id": rec.get("id").cloned().unwrap_or(Value::Null),
+        "words": words,
+        "source_link": link,
+    }))
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -3252,6 +3430,39 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         Ok(r) => r,
         Err(r) => {
             let mut f = Failure::koto(&r);
+            // koto's prompt check reads the same record and pointer every
+            // time, so a pick it refused would be refused again: keep it,
+            // so the owner is never asked again, for the root of the tree to
+            // close with `answer --relayed`. A pointer an earlier answer
+            // already cites is no pick to keep.
+            if r.code == "prompt_unverified" && r.check.as_deref() != Some("call-position-reused") {
+                let reply =
+                    session::answer_record().and_then(|p| answer::reply_text(&p, &call, position));
+                let k = kept::Kept {
+                    identity: a.identity.clone(),
+                    harness_session: sid.clone(),
+                    call: call.clone(),
+                    position,
+                    reply,
+                    kept_at: kept::now_rfc3339(),
+                    check: r.check.clone(),
+                    message: r.error.clone(),
+                };
+                if kept::keep(&k) {
+                    f.message = format!("{} The owner's answer is kept on this machine and the question is not put to them again; the root of its tree closes it with `shirabe question answer {} --relayed --in <root>`.", f.message, a.identity);
+                    f = f.with("kept", k.to_json());
+                    if let Ok(root) = tree_root(&raiser) {
+                        f = f
+                            .with("root", json!(root))
+                            .with("relay_command", json!(relay_command(&a.identity, &root)));
+                    }
+                    return Err(discarded(f, &resolved));
+                }
+                f.message = format!(
+                    "{} Keeping the owner's answer on this machine failed too, so it is not kept.",
+                    f.message
+                );
+            }
             if r.check.as_deref() == Some("record") || r.check.as_deref() == Some("call") {
                 f.message = format!("{} The owner's answer cannot be verified from this session, and {} is still open. {RELAYED}", f.message, a.identity);
             }

@@ -426,43 +426,40 @@ pub fn call_in_latest_turn(path: &Path, call: &str) -> Option<bool> {
 }
 
 /// Whether a person can answer a prompt opened in `turn`: the one rule
-/// `render` and `answer` share, so a prompt is put to a person only where
-/// their answer can be recorded, and an answer is recorded only from a turn
-/// where a prompt could be put to them.
+/// `render` (every form), `answer` and the question guard share, so a prompt
+/// is put to a person only where their answer can be recorded, and an answer
+/// is recorded wherever the prompt could open.
 ///
-/// In a session that reads as unattended (`KOTO_RUN_MODE=unattended` or
+/// It asks whether a person is attending the session, not what started the
+/// turn: it is the guard's own rule (`question_guard::turn_allows_prompt`).
+/// A turn a person typed after the session's opening turn counts in every
+/// session. So does a turn no person typed (a background-task notice, another
+/// session's message, a wake-up, a hook's continuation, or a turn whose skill
+/// the agent invoked through the Skill tool) while a person who typed in the
+/// session within the guard's patience may still be there. In a session that
+/// reads as unattended (`KOTO_RUN_MODE=unattended` or
 /// `CLAUDE_CODE_SESSION_ATTENDED=0`, which a background session reads for its
-/// whole life, attached or not) only a turn a person typed after the
-/// session's opening turn counts. A notification, a scheduled wake-up,
-/// another session's message, a hook's continuation and a dispatch brief
-/// don't, whether or not niwa marked the dispatch interactive, and neither
-/// does a turn the record can't place. This is stricter than the guard, which
-/// lets a prompt open in a turn no person typed soon after one did; an
-/// answer recorded as the owner's has to come from a turn the owner typed.
+/// whole life, attached or not) only typing after the opening turn starts
+/// that clock, so a dispatch brief never does, and a person attached to a
+/// background session who typed there counts as attending it. An opening
+/// turn counts only where the guard lets it ask (outside an unattended
+/// session, or in one niwa marked interactive), and a turn the record can't
+/// place counts only outside an unattended session.
 ///
-/// In any other run mode it is the guard's own rule
-/// (`question_guard::turn_allows_prompt`).
+/// koto checks the answer itself: the reply must be the question tool's
+/// result from the person, in this harness session's own conversation.
 pub fn person_can_answer(
     turn: &question_guard::Turn,
     mode: RunMode,
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
 ) -> bool {
-    match mode {
-        RunMode::Unattended => turn.origin == question_guard::Origin::TypedLabel && !turn.opening,
-        RunMode::Attended => question_guard::turn_allows_prompt(
-            turn,
-            question_guard::RunMode::Attended,
-            dispatch_mode,
-            now_ms,
-        ),
-        RunMode::Unknown => question_guard::turn_allows_prompt(
-            turn,
-            question_guard::RunMode::Unknown,
-            dispatch_mode,
-            now_ms,
-        ),
-    }
+    let mode = match mode {
+        RunMode::Unattended => question_guard::RunMode::Unattended,
+        RunMode::Attended => question_guard::RunMode::Attended,
+        RunMode::Unknown => question_guard::RunMode::Unknown,
+    };
+    question_guard::turn_allows_prompt(turn, mode, dispatch_mode, now_ms)
 }
 
 /// Why `answer` won't record a pick as a person's.
@@ -555,18 +552,26 @@ pub fn no_person_turn() -> Option<&'static str> {
     .then_some("no person has typed in this session recently enough to answer a prompt")
 }
 
+/// The refusal every command gives where no person is attending: exit 9,
+/// code `no_person_turn`, the same from `render` and `answer`, so a caller
+/// reads one code whichever refused. `why` says what was read, `what` what
+/// came of it.
+pub fn no_person_failure(why: &str, what: &str) -> Failure {
+    Failure::new(
+        EXIT_NO_PERSON,
+        "no_person_turn",
+        format!(
+            "{why}, so {what}: the questions wait on the record. \
+List them with `shirabe question pending`, and present them when a person types /shirabe:pending."
+        ),
+    )
+}
+
 /// Refuse prompt input when no person can answer it now.
 pub fn require_person_turn() -> Result<(), Failure> {
     match no_person_turn() {
         None => Ok(()),
-        Some(why) => Err(Failure::new(
-            EXIT_NO_PERSON,
-            "no_person_turn",
-            format!(
-                "{why}, so no prompt input is printed: the questions wait on the record. \
-List them with `shirabe question pending`, and present them when a person types /shirabe:pending."
-            ),
-        )),
+        Some(why) => Err(no_person_failure(why, "no prompt input is printed")),
     }
 }
 
@@ -761,8 +766,15 @@ mod tests {
 
     #[test]
     fn an_unattended_session_with_nobody_attached_asks_and_records_nothing() {
-        // Its only turn is the dispatch brief, marked interactive or not.
+        // Its only turn is the dispatch brief, with no interactive mark.
         let rows = with_call(vec![typed("P1", 1)], "P1", "c");
+        assert_eq!(
+            verdicts(&rows, "c", RunMode::Unattended, DispatchMode::Unmarked),
+            (false, false)
+        );
+        // Nor does a turn the brief's own work started: nobody has typed
+        // since the brief, so nobody is attending.
+        let rows = with_call(vec![typed("P1", 1), notification("P2", 2)], "P2", "c");
         for dispatch in [DispatchMode::Unmarked, DispatchMode::Interactive] {
             assert_eq!(
                 verdicts(&rows, "c", RunMode::Unattended, dispatch),
@@ -770,11 +782,16 @@ mod tests {
                 "{dispatch:?}"
             );
         }
-        // Nor does a turn the brief's own work started.
-        let rows = with_call(vec![typed("P1", 1), notification("P2", 2)], "P2", "c");
+    }
+
+    #[test]
+    fn a_session_dispatched_for_a_person_asks_in_its_opening_turn_and_records() {
+        // The guard lets niwa's interactive dispatch ask in its opening
+        // turn, so render and answer agree with it there.
+        let rows = with_call(vec![typed("P1", 1)], "P1", "c");
         assert_eq!(
-            verdicts(&rows, "c", RunMode::Unattended, DispatchMode::Unmarked),
-            (false, false)
+            verdicts(&rows, "c", RunMode::Unattended, DispatchMode::Interactive),
+            (true, true)
         );
     }
 
@@ -791,11 +808,12 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_written_turn_in_an_attached_session_records_no_answer() {
-        // The person typed five minutes ago; the call sits in a turn no
-        // person typed. The guard would let the prompt open there, but no
-        // answer from it is the person's, so render doesn't ask and answer
-        // doesn't record.
+    fn a_turn_a_notice_began_after_the_person_asked_asks_and_records() {
+        // The person typed five minutes ago in a background session they
+        // are attached to, asking for their questions; the turn that opens
+        // the prompt began with a notice, another session's message, a
+        // wake-up or a hook's continuation. The person is attending: render
+        // prints and answer records, in every run mode.
         let cases = [
             ("notification", notification("P3", 3)),
             ("peer message", peer("P3", 3)),
@@ -804,18 +822,71 @@ mod tests {
         ];
         for (what, turn) in cases {
             let rows = with_call(vec![typed("P1", 1), typed("P2", 2), turn], "P3", "c");
-            for dispatch in [DispatchMode::Unmarked, DispatchMode::Interactive] {
+            for mode in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
                 assert_eq!(
-                    verdicts(&rows, "c", RunMode::Unattended, dispatch),
-                    (false, false),
-                    "{what} {dispatch:?}"
+                    verdicts(&rows, "c", mode, DispatchMode::Unmarked),
+                    (true, true),
+                    "{what} {mode:?}"
                 );
             }
         }
     }
 
     #[test]
-    fn a_message_typed_mid_turn_does_not_make_an_agent_turn_the_persons() {
+    fn a_skill_the_agent_invoked_in_a_notice_turn_asks_and_records() {
+        // The agent invokes /shirabe:pending through the Skill tool in a
+        // turn a notice began, as the person asked a moment before: the
+        // skill's text is a meta entry inside that turn, which starts no
+        // turn of its own.
+        let skill = json!({
+            "type": "user", "isSidechain": false, "promptId": "P3", "isMeta": true,
+            "sourceToolUseID": "toolu_skill", "timestamp": AT,
+            "message": {"role": "user", "content": [{"type": "text", "text": "Base directory for this skill"}]},
+        })
+        .to_string();
+        let rows = with_call(
+            vec![typed("P1", 1), typed("P2", 2), notification("P3", 3), skill],
+            "P3",
+            "c",
+        );
+        for mode in [RunMode::Unattended, RunMode::Attended] {
+            assert_eq!(
+                verdicts(&rows, "c", mode, DispatchMode::Unmarked),
+                (true, true),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_notice_long_after_the_person_last_typed_asks_nothing_and_records_nothing() {
+        // The person typed 40 minutes before the clock: past the guard's
+        // patience, nobody is known to be attending.
+        let late = || question_guard::parse_timestamp(AT).map(|t| t + 40 * 60 * 1000);
+        let rows = with_call(
+            vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)],
+            "P3",
+            "c",
+        );
+        let path = scratch(&rows);
+        for mode in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
+            assert!(
+                !render_verdict(Some(&path), mode, DispatchMode::Unmarked, late()),
+                "{mode:?}"
+            );
+            assert_eq!(
+                answer_verdict(Some(&path), "c", mode, DispatchMode::Unmarked, late()),
+                Err(NotAnswered::NoPerson),
+                "{mode:?}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_message_typed_mid_turn_shows_the_person_attending() {
+        // The person typed while the brief's notice turn was running: they
+        // are there, so a prompt in that turn is answered by them.
         let rows = with_call(
             vec![typed("P1", 1), notification("P2", 2), queued_typed()],
             "P2",
@@ -823,7 +894,7 @@ mod tests {
         );
         assert_eq!(
             verdicts(&rows, "c", RunMode::Unattended, DispatchMode::Unmarked),
-            (false, false)
+            (true, true)
         );
     }
 

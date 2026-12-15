@@ -245,7 +245,11 @@ fn answer_help_holds_no_option_for_text() {
         .iter()
         .map(|l| l.split_whitespace().next().unwrap().trim_end_matches(','))
         .collect();
-    assert_eq!(names, vec!["--in", "--call", "--position", "-h"], "{help}");
+    assert_eq!(
+        names,
+        vec!["--in", "--call", "--position", "--relayed", "-h"],
+        "{help}"
+    );
 }
 
 #[test]
@@ -254,11 +258,17 @@ fn answer_in_an_unattended_session_records_nothing_and_calls_only_koto_version()
         ("KOTO_RUN_MODE", "unattended"),
         ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
     ] {
+        // With no record to read, no person can be shown attending: the
+        // same exit 9 and code `render` gives.
         let s = Standin::new();
-        s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
+        let out = s
+            .cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
             .env(var, val)
             .assert()
-            .code(1);
+            .code(9)
+            .get_output()
+            .clone();
+        assert_eq!(json(&out.stdout)["error"]["code"], json!("no_person_turn"));
         assert_eq!(s.log(), vec!["version".to_string()], "{var}");
     }
     // A run mode koto reads as unknown goes on to koto's checks.
@@ -475,13 +485,14 @@ fn answer_checks_the_koto_minimum_before_the_run_mode() {
             .code(3);
         assert!(s.writes().is_empty(), "{v}");
     }
-    // A pre-release past the minimum meets it, and the run mode then refuses.
+    // A pre-release past the minimum meets it, and with nobody attending the
+    // answer is then refused.
     let s = Standin::new();
     s.write("version", "0.48.1-rc1");
     s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
         .env("KOTO_RUN_MODE", "unattended")
         .assert()
-        .code(1);
+        .code(9);
 }
 
 #[test]

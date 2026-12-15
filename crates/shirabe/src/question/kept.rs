@@ -1,0 +1,226 @@
+//! Kept answers: an owner's pick that koto refused to record, kept on this
+//! machine so the owner is never asked the same question again.
+//!
+//! When koto refuses an owner's answer as `prompt_unverified`, nothing is
+//! recorded against the question and it stays open. koto's check of a prompt
+//! reads the same record and the same pointer every time, so the same answer
+//! handed in again is refused again: the pick can't be re-recorded. Before,
+//! it was dropped, and the next `/shirabe:pending` put the question to the
+//! owner a second time. Now `answer` keeps the pick here, `pending` and
+//! `render --person` list the question as kept and never prompt it, and the
+//! root of the question's tree closes it with `answer --relayed`, which
+//! records koto's `settle-on-intent` quoting the kept words and the prompt
+//! they came from.
+//!
+//! One file per question, named by its identity, under
+//! `$XDG_STATE_HOME/shirabe/kept-answers/` (else
+//! `$HOME/.local/state/shirabe/kept-answers/`): per user, on this machine,
+//! never synced. The directory is mode 0700 and each file 0600, written
+//! whole through a temporary file and a rename. A file that isn't a regular
+//! file of the user's own, or doesn't parse, is passed over as if absent.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use super::check_identity;
+
+/// The store directory, created on first write.
+fn dir() -> Option<PathBuf> {
+    let base = match std::env::var("XDG_STATE_HOME") {
+        Ok(s) if !s.is_empty() && s.starts_with('/') => PathBuf::from(s),
+        _ => {
+            let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'))?;
+            PathBuf::from(home).join(".local/state")
+        }
+    };
+    Some(base.join("shirabe").join("kept-answers"))
+}
+
+/// The file for `identity`, `<raiser session id>+<decision id>.json`. The
+/// identity is checked first, so no name outside the directory is formed.
+fn file_for(identity: &str) -> Option<PathBuf> {
+    check_identity(identity).ok()?;
+    let (raiser, id) = identity.split_once('/')?;
+    Some(dir()?.join(format!("{raiser}+{id}.json")))
+}
+
+/// The clock now, RFC 3339 UTC to the second.
+pub fn now_rfc3339() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    rfc3339(secs)
+}
+
+fn rfc3339(secs: i64) -> String {
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil from days, after Howard Hinnant's algorithm.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// A kept answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    pub identity: String,
+    /// The harness session the owner answered in.
+    pub harness_session: String,
+    pub call: String,
+    pub position: usize,
+    /// What the owner chose or typed, from the question tool's result.
+    pub reply: Option<String>,
+    /// When the answer was kept, RFC 3339 UTC.
+    pub kept_at: String,
+    /// koto's refusal: its check and message.
+    pub check: Option<String>,
+    pub message: String,
+}
+
+impl Kept {
+    /// The prompt pointer koto was handed, `<harness>/<call>/<position>`.
+    pub fn prompt(&self) -> String {
+        format!("{}/{}/{}", self.harness_session, self.call, self.position)
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "v": 1,
+            "identity": self.identity,
+            "harness_session": self.harness_session,
+            "call": self.call,
+            "position": self.position,
+            "prompt": self.prompt(),
+            "reply": self.reply,
+            "kept_at": self.kept_at,
+            "check": self.check,
+            "message": self.message,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Kept> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        if v.get("v").and_then(Value::as_u64) != Some(1) {
+            return None;
+        }
+        Some(Kept {
+            identity: s("identity")?,
+            harness_session: s("harness_session")?,
+            call: s("call")?,
+            position: usize::try_from(v.get("position")?.as_u64()?).ok()?,
+            reply: s("reply"),
+            kept_at: s("kept_at")?,
+            check: s("check"),
+            message: s("message").unwrap_or_default(),
+        })
+    }
+}
+
+/// Keep `k`, replacing any answer kept for the same question. Returns false
+/// when it couldn't be written; the caller says so rather than claim it.
+pub fn keep(k: &Kept) -> bool {
+    let (Some(d), Some(path)) = (dir(), file_for(&k.identity)) else {
+        return false;
+    };
+    if let Ok(m) = fs::symlink_metadata(&d) {
+        if !m.is_dir() {
+            return false;
+        }
+    } else if fs::create_dir_all(&d).is_err() {
+        return false;
+    }
+    if fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).is_err() {
+        return false;
+    }
+    let mut rnd = [0u8; 6];
+    if getrandom::getrandom(&mut rnd).is_err() {
+        return false;
+    }
+    let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = d.join(format!(".tmp-{hex}"));
+    let body = match serde_json::to_vec(&k.to_json()) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(&body).and_then(|_| f.sync_all()));
+    if written.is_err() || fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+/// The answer kept for `identity`, if any.
+pub fn get(identity: &str) -> Option<Kept> {
+    let path = file_for(identity)?;
+    let m = fs::symlink_metadata(&path).ok()?;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    if !m.is_file() || m.mode() & 0o077 != 0 || m.uid() != uid {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    Kept::from_json(&v).filter(|k| k.identity == identity)
+}
+
+/// Remove the answer kept for `identity`, once the question is closed.
+pub fn remove(identity: &str) {
+    if let Some(path) = file_for(identity) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_answer_round_trips_through_json() {
+        let k = Kept {
+            identity: "sid-a/000000000002".into(),
+            harness_session: "h1".into(),
+            call: "toolu_1".into(),
+            position: 2,
+            reply: Some("Provided".into()),
+            kept_at: "2026-12-14T10:00:00Z".into(),
+            check: Some("content".into()),
+            message: "refused".into(),
+        };
+        assert_eq!(Kept::from_json(&k.to_json()), Some(k.clone()));
+        assert_eq!(k.prompt(), "h1/toolu_1/2");
+    }
+
+    #[test]
+    fn times_are_utc_to_the_second() {
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(1_795_772_038), "2026-11-27T09:33:58Z");
+        assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn only_a_question_identity_names_a_file() {
+        assert!(file_for("../x/000000000001").is_none());
+        assert!(file_for("sid-a").is_none());
+    }
+}

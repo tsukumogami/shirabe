@@ -48,6 +48,7 @@ impl Standin {
         );
         c.env("PATH", path)
             .env("KOTO_STANDIN", &self.data)
+            .env("XDG_STATE_HOME", self.root.join("state"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
@@ -65,6 +66,7 @@ impl Standin {
         std::fs::create_dir_all(&empty).unwrap();
         let mut c = Command::cargo_bin("shirabe").unwrap();
         c.env("PATH", &empty)
+            .env("XDG_STATE_HOME", self.root.join("state"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
@@ -113,6 +115,7 @@ impl Standin {
                     || l.starts_with("decisions content write")
                     || l.starts_with("decisions answer")
                     || l.starts_with("decisions readdress")
+                    || l.starts_with("decisions settle-on-intent")
                     || l.starts_with("session anchor")
                     || l.starts_with("session cleanup")
                     || l.starts_with("next")

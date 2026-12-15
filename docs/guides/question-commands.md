@@ -26,7 +26,7 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
-| 9 | `render --person owner` or `render --need`: `answer` wouldn't record a pick made here as the person's (in an unattended session, the latest turn isn't one a person typed after the opening turn; otherwise, the question guard would deny a prompt); nothing is printed for a prompt |
+| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
@@ -469,22 +469,20 @@ recorded against another question: `answer` exits 4, the question stays
 open, and it is presented again once its header reads. The fallback is there
 only until tsukumogami/koto#841 is released and backfilled.
 
-`--person owner` and `--need` print input for the question tool only where
-`answer` would record the pick as the person's: both apply the same rule to
-a turn of the harness session's record (which copy of the record each reads
-is below). In a session that reads as unattended
-(`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), which a background
-session does for its whole life even while a person is attached and typing,
-the latest turn must be one a person typed after the session's opening turn.
-A background notification, a message from another session, a scheduled wake,
-a hook's continuation and a dispatch brief don't count, whether or not niwa
-marked the dispatch `interactive`, and neither does a turn the record can't
-place or a record that can't be read. This is stricter than the question
-guard, which lets a prompt open in a turn no person typed soon after a person
-did. In any other session they apply the guard's own rule, reading
-`NIWA_DISPATCH_MODE` as the guard does. Where the rule refuses they exit 9
-with a message saying the questions wait on the record, and print no
-`questions`. In a session that reads as unattended the check reads the record
+Every form of `render` (`--person owner`, `--need` and named identities)
+prints input for the question tool only where a person is attending, and
+`answer` records a pick as the person's only by the same rule, applied to a
+turn of the harness session's record (which copy of the record each reads is
+below). The rule is the question guard's, in every run mode: what started the
+turn doesn't decide it, whether a person is there does. A turn a person typed
+counts, and so does a turn a background notification, another session's
+message, a scheduled wake, a hook's continuation or a skill the agent invoked
+started, when the person typed in the session within the guard's 30 minutes,
+in a background session they are attached to as well. A dispatch brief counts
+only as the guard counts it, in an opening turn niwa marked `interactive`.
+Where the rule refuses, both exit 9 with code `no_person_turn` and a message
+saying the questions wait on the record; `render` prints no `questions` and
+`answer` records nothing. In a session that reads as unattended the check reads the record
 `answer` reads, under `.claude/projects` in the account's home directory, so
 with no harness session id, or with `CLAUDE_CONFIG_DIR` set, it refuses, as
 `answer` does. In any other session it reads the harness session's record under
@@ -601,7 +599,16 @@ Refusals:
   is set;
 - exit 4 with koto's `prompt_unverified` and the check that failed:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
-  `session`, `sidechain`, `identity` and the others koto names;
+  `session`, `sidechain`, `identity` and the others koto names. koto reads
+  the same record and pointer each time, so it would refuse the same pick
+  again: unless the check is `call-position-reused`, the pick is kept on
+  this machine (under `$XDG_STATE_HOME/shirabe/kept-answers`, else
+  `~/.local/state/shirabe/kept-answers`, one file per question identity,
+  readable only by the user), and the error carries `kept`, the `root` of
+  the question's tree and the `relay_command` that closes it. From then on
+  `pending` and `render --person owner` list it under `kept` and never
+  prompt it, and `answer` and `render <identity>` refuse it (`field`
+  `kept`);
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and
@@ -610,6 +617,21 @@ Refusals:
 - exit 10 when a read before the write stops on time: nothing is recorded,
   the answer is owed, and `retry` records it from the same harness session
   ([When a read is slow](#when-a-read-is-slow)).
+
+### `--relayed`: closing a question with a kept answer
+
+```bash
+shirabe question answer <identity> --relayed --in <root>
+```
+
+It records koto's settle on the owner's intent (`decisions settle-on-intent
+--by=session`), quoting the kept reply and when it was given, with the
+prompt pointer as its source, then removes the kept answer. koto accepts
+that write only from the root of the question's tree, and `--in` naming any
+other session is refused before koto is called, naming the root. A later
+verified answer from the owner replaces it. With no kept answer for the
+identity it is refused (`field` `kept`). Kept answers are per machine: a
+pick kept on one host can't be relayed from another.
 
 ### What koto verifies, and its limits
 
@@ -1060,9 +1082,14 @@ One JSON document, compact, keys in this order:
 ```text
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
-  | need, needed                             (a need)
+  | need, needed, options[{label}]           (a need)
 ground, waiting, label, depends_on?
 ```
+
+A need's `options` are always `Provided` and `Declined`, the labels its
+prompt shows, stored so koto can check the owner's reply against them as it
+checks a decision question's. A need stored before it carried them reads as
+before.
 
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto

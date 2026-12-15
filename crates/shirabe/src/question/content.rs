@@ -43,6 +43,17 @@ pub const PARAGRAPH: &str = "\n\n";
 /// The kinds a need may name. A decision question has no `need` key.
 pub const NEED_KINDS: [&str; 2] = ["credential", "reserved-step"];
 
+/// The `options` a need is stored with: the labels of the two constant
+/// options its prompt shows (`render::NEED_OPTIONS`), in order, and nothing
+/// else. koto reads only the labels.
+pub const NEED_STORED_OPTIONS: &str =
+    ",\"options\":[{\"label\":\"Provided\"},{\"label\":\"Declined\"}]";
+
+/// [`NEED_STORED_OPTIONS`] as the value it stores.
+fn need_stored_options() -> Value {
+    serde_json::json!([{"label": "Provided"}, {"label": "Declined"}])
+}
+
 /// The keys a caller's content may hold.
 const INPUT_KEYS: [&str; 11] = [
     "context",
@@ -542,8 +553,20 @@ impl Content {
         matches!(&self.body, Body::Options(o) if o.iter().any(|o| o.rule.is_some()))
     }
 
-    /// The stored bytes: keys in the fixed order, compact JSON.
+    /// The stored bytes: keys in the fixed order, compact JSON. A need is
+    /// stored with the labels of its prompt's two constant options
+    /// ([`NEED_STORED_OPTIONS`]), so koto, which checks a person's answer
+    /// against the stored question's text and option labels, can check a
+    /// reply to a need as it checks any other.
     pub fn stored(&self) -> Vec<u8> {
+        self.stored_as(false)
+    }
+
+    /// The stored bytes, or with `legacy` the form shirabe wrote for a need
+    /// before it carried its option labels: no `options` at all. koto can't
+    /// check a reply to a need stored that way, and refuses every one with
+    /// its `content` check.
+    fn stored_as(&self, legacy: bool) -> Vec<u8> {
         fn s(v: &str) -> String {
             serde_json::to_string(v).expect("a string serializes")
         }
@@ -580,6 +603,9 @@ impl Content {
             }
             Body::Need { kind, needed } => {
                 out.push_str(&format!(",\"need\":{},\"needed\":{}", s(kind), s(needed)));
+                if !legacy {
+                    out.push_str(NEED_STORED_OPTIONS);
+                }
             }
         }
         out.push_str(&format!(",\"ground\":{}", s(&self.ground)));
@@ -623,9 +649,24 @@ impl Content {
         if let Some(a) = ask {
             obj.insert("question".into(), a);
         }
+        // A need carries its prompt's constant option labels, and a need
+        // stored before it did carries none; either reads back as the need.
+        let mut legacy = false;
+        if obj.contains_key("need") || obj.contains_key("needed") {
+            match obj.remove("options") {
+                Some(o) if o == need_stored_options() => {}
+                Some(_) => {
+                    return Err(refuse(
+                        "content",
+                        "the stored need's options are not the two its prompt shows",
+                    ))
+                }
+                None => legacy = true,
+            }
+        }
         let input = serde_json::to_vec(&Value::Object(obj)).expect("an object serializes");
         let content = parse_input(&input)?;
-        if content.question_text() != composed || content.stored() != bytes {
+        if content.question_text() != composed || content.stored_as(legacy) != bytes {
             return Err(refuse(
                 "content",
                 "the stored content is not in the stored form shirabe writes",
@@ -675,6 +716,49 @@ mod tests {
         let c = parse_input(good().to_string().as_bytes()).unwrap();
         let bytes = c.stored();
         assert_eq!(Content::from_stored(&bytes).unwrap(), c);
+    }
+
+    fn need() -> Value {
+        let mut v = good();
+        let o = v.as_object_mut().unwrap();
+        o.remove("options");
+        o.insert("need".into(), "reserved-step".into());
+        o.insert("needed".into(), "Merge the release branch.".into());
+        v
+    }
+
+    #[test]
+    fn a_need_is_stored_with_the_labels_its_prompt_shows() {
+        // koto checks a person's answer against the stored question text and
+        // option labels; a need stored with none failed that check on every
+        // reply.
+        let c = parse_input(need().to_string().as_bytes()).unwrap();
+        let v: Value = serde_json::from_slice(&c.stored()).unwrap();
+        let labels: Vec<&str> = v["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["label"].as_str().unwrap())
+            .collect();
+        let shown: Vec<&str> = crate::question::render::NEED_OPTIONS
+            .iter()
+            .map(|(l, _)| *l)
+            .collect();
+        assert_eq!(labels, shown);
+        assert_eq!(v["question"], serde_json::json!(c.question_text()));
+        assert_eq!(Content::from_stored(&c.stored()).unwrap(), c);
+    }
+
+    #[test]
+    fn a_need_stored_before_it_carried_labels_still_reads() {
+        let c = parse_input(need().to_string().as_bytes()).unwrap();
+        let legacy = c.stored_as(true);
+        assert!(!String::from_utf8_lossy(&legacy).contains("\"options\""));
+        assert_eq!(Content::from_stored(&legacy).unwrap(), c);
+        // Any other options on a need are refused.
+        let mut v: Value = serde_json::from_slice(&c.stored()).unwrap();
+        v["options"] = serde_json::json!([{"label": "Yes"}, {"label": "No"}]);
+        assert!(Content::from_stored(&serde_json::to_vec(&v).unwrap()).is_err());
     }
 
     #[test]
