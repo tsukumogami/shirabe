@@ -630,7 +630,44 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+Almost all of this design is local test tooling: shell helpers, launcher
+logic, a static check, eval data and docs. It adds no dependency and no
+download. One part reaches the network, and three parts are about the
+integrity of the gate itself.
+
+**The closed-issue check.** `scripts/check-disabled-cases.sh` turns text
+from tracked test files, which any pull request can change, into `gh issue
+view` calls made with a token. It accepts only literal arguments matching
+`#<n>` or `<owner>/<repo>#<n>`, with `<n>` digits and the owner and repo
+drawn from `[A-Za-z0-9._-]`, and treats anything else as an unparseable
+ref, which fails the step. The parts go to `gh` as separate arguments
+after `--repo`, never through `eval` or a shell string, so a crafted
+marker can't inject options or commands. A ref to another public
+repository only reads that issue's state.
+
+**Token scope.** The `ci-static.yml` job gains `issues: read`, and
+`GH_TOKEN: ${{ github.token }}` is set on the check's step alone. The
+workflow stays on `pull_request`, so code from a fork never runs with a
+write token, and the suites stay offline: the runners still unset GitHub
+tokens and stub `gh` for every suite. Issue numbers and repository names
+already in public files are all that's sent. A ref to a private
+repository fails the lookup and can't be used, and its name was already
+public in the file that named it.
+
+**Exit 77 can't hide a failure in CI.** A suite that exits 77 instead of
+reporting its failures is labelled `self-skipped`, which fails the run
+whenever `CI` is non-empty unless a row in `scripts/ci/declared-skips.tsv`
+declares that exact suite in that exact scope with a reason. Text in a
+log can't produce the label, because the launcher reads the reason only
+after seeing the code.
+
+**Residual risk: the lists are trusted.** A contributor could declare a
+skip to silence it, drop a skill from `scripts/ci/uncovered-skills.txt`
+alongside a trivial script case, or keep a case disabled against an issue
+that stays open. Each is a visible diff in a reviewed file, the same trust
+the repository already places in its CI lists and workflows, so none needs
+escalation; reviewers should read changes to those two files and to
+`case_disabled` calls as test-policy changes.
 
 ## Consequences
 
