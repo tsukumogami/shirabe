@@ -279,7 +279,7 @@ cause to its tick; move the detail into a new "The Wait" section of
 carrying Issues 2 to 5 are published, and a fresh niwa workspace installs
 both.
 
-### Issue 6: docs(plans): record the manager-wait live proof
+### Issue 6: docs(designs): record the manager-wait live proof
 
 **Repo**: tsukumogami/shirabe
 
