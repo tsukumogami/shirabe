@@ -325,7 +325,12 @@ producer are deleted, and the validator's accepted shape narrows.
   `validate.rs` move to the new shape.
 - `skills/roadmap/references/roadmap-format.md` (Issue pointers, FC21) and
   `skills/roadmap/references/phases/phase-4-validate.md`: the landing
-  repository and public fields leave the format.
+  repository and public fields leave the format. These two are the only
+  roadmap-skill files that describe either; no phase file or `SKILL.md`
+  prompt asks the author for a repository, and the final search below
+  confirms none is added.
+- `skills/roadmap/evals/evals.json`: the scenarios that mention a landing
+  repository or the public fields, evals 22 and 23 among them.
 - `docs/prds/PRD-roadmap-milestone-issues.md` and
   `docs/designs/current/DESIGN-roadmap-milestone-issues.md`: amended in
   place, keeping status and path.
@@ -367,9 +372,29 @@ producer are deleted, and the validator's accepted shape narrows.
 ## Implementation Approach
 
 All phases land in one pull request; they are ordered so each commit
-leaves its own tests passing.
+leaves its own tests passing. The validator goes first because
+`roadmap-issues_test.sh` runs `shirabe validate` on the roadmap `ensure`
+leaves behind and lists the `**Issue:**` values it expects FC21 to reject.
+Once the validator refuses a bare `owner/repo`, the script phase can add
+that value to the rejected list, and the results it validates hold only
+pointers, which every version of FC21 accepts.
 
-### Phase 1: Placement and linking in roadmap-issues.sh
+### Phase 1: Validator and format
+
+Narrow FC21 and drop the public fields.
+
+Deliverables:
+
+- `crates/shirabe-validate/src/checks.rs`, `features.rs`, `validate.rs`
+  tests (bare, empty, `#4`, URL refused; `acme/search#4` accepted; a
+  repeated `**Public title:**` not reported).
+- `skills/roadmap/references/roadmap-format.md`,
+  `phases/phase-4-validate.md`.
+- `skills/roadmap/evals/evals.json`: every scenario whose prompt or
+  expectation mentions a landing repository or the public fields, evals 22
+  and 23 among them, rewritten for the new placement.
+
+### Phase 2: Placement and linking in roadmap-issues.sh
 
 Rewrite target selection, delete the publish branch, the roadmap-visibility
 refusal and `drift()`, and narrow `link_repair`. Delete the library's
@@ -391,10 +416,10 @@ Deliverables:
   visibility read happens.
 - Fixtures `testdata/roadmap-issues/ROADMAP-two.md` and
   `ROADMAP-private.md` reworked or replaced.
-- `scripts/cases/roadmap-private-pointer-pr.sh` and evals 22 and 23 in
-  `skills/roadmap/evals/evals.json` rewritten for the new placement.
+- `scripts/cases/roadmap-private-pointer-pr.sh` rewritten for the new
+  placement.
 
-### Phase 2: The worker brief
+### Phase 3: The worker brief
 
 Delete the issue injection in `dispatch-worker.sh` and the `issue` field in
 `render-brief.sh`.
@@ -407,18 +432,6 @@ Deliverables:
   `/work-on`, `Closes`, `Fixes`, `Resolves` or `Part of`, and keeps the
   unpaired refusal cases.
 - `scripts/cases/coordinate-unpaired.sh` header comment.
-
-### Phase 3: Validator and format
-
-Narrow FC21 and drop the public fields.
-
-Deliverables:
-
-- `crates/shirabe-validate/src/checks.rs`, `features.rs`, `validate.rs`
-  tests (bare, empty, `#4`, URL refused; `acme/search#4` accepted; a
-  repeated `**Public title:**` not reported).
-- `skills/roadmap/references/roadmap-format.md`,
-  `phases/phase-4-validate.md`.
 
 ### Phase 4: Docs and comments
 
@@ -447,13 +460,33 @@ repository, so no text reaches a public issue through `roadmap-issues.sh`.
 Every issue body is the milestone's own Outcome and Evidence, written into
 a repository with the roadmap's own visibility.
 
-**Permission scope narrows.** `ensure` still needs to create issues and add
-sub-issues in the roadmap's repository, as it does today. It no longer reads
-any repository's metadata, so a token scoped to the roadmap's repository is
-enough for placement. The one call that still reaches another repository is
-the state read and close or reopen of a pointer recorded there under the old
-rule; that reveals only that the milestone's status changed, which the open
-or closed issue already showed.
+**Everything now rests on resolving the roadmap's repository correctly.**
+The visibility pairing and the leak check were a second line of defense: a
+milestone issue whose repository read public got only the author's vetted
+public text. Without them, `ensure` writes the Outcome and Evidence to
+whatever `ROADMAP_REPO` resolves to (`--repo`, else `gh repo view` in the
+roadmap's directory). A private roadmap in a clone whose default remote is a
+public fork, or a caller passing a public `--repo`, would put private text
+in a public issue. This is accepted, not mitigated: the roadmap's own issue
+(its title and theme) has always gone to the same resolved repository with
+no check, so the milestone issues now carry exactly the exposure the roadmap
+issue already did, and the resolution is the one the pointer pull request
+also relies on.
+
+**Permission scope narrows for placement.** `ensure` still needs to create
+issues and add sub-issues in the roadmap's repository, and it no longer
+reads any repository's visibility, so a token scoped to the roadmap's
+repository is enough to create and link. `check` and `sync` on a roadmap
+with pointers recorded in other repositories under the old rule still need
+access there: they read those issues' state and close or reopen them.
+
+**A recorded pointer is a write target.** `ri_pointer_ok` checks a
+pointer's shape, not its repository, so `sync` closes or reopens whatever
+`owner/repo#n` a roadmap line records, in any repository the caller's token
+can write. That is not new, and the requirement to keep syncing legacy
+pointers keeps it. Its reach is the token's reach and the roadmap is
+reviewed text on the default branch, so it is recorded here as residual
+rather than restricted in this change.
 
 **Input handling is unchanged.** Every pointer read from the roadmap or
 returned by GitHub still passes `ri_pointer_ok` (`owner/repo#n`) before it
@@ -463,14 +496,22 @@ all, which removes a path where author text chose a `gh` target.
 
 **The worker brief loses a reference, not a capability.** Dropping the
 issue from the brief removes an instruction to touch an issue in another
-repository; the worker gains no access.
+repository, and with it the one way a public work pull request named an
+issue in a private roadmap's repository. The worker gains no access. The
+brief still carries the unit's name and goal, which a worker can echo into
+a public pull request; that was true before this change and is unchanged.
 
 **No dependency is added.** The perl leak rules are deleted, removing code
 rather than adding any.
 
-Residual risk: a milestone title the author writes still becomes an issue
-title, in the roadmap's own repository. That is the intended behavior and
-needs no escalation.
+Residual risk, recorded rather than escalated, since each either predates
+this change or is the accepted cost of removing the publish route: a
+mis-resolved roadmap repository exposes milestone text as it already
+exposed the roadmap issue; `sync` writes to any recorded pointer the token
+can reach; and issues already published to public repositories under the
+old route stay public, with no `leak-drift` left to flag a later private
+edit to their milestone. Moving or closing those older issues is the
+owner's call, by hand.
 
 ## Consequences
 
