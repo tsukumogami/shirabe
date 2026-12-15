@@ -136,6 +136,7 @@ if [ -z "$ADDRESSEE" ]; then
     RAISED=$(bash "$HERE/need-raise.sh" --session "$SESSION" --need "$NEED" --cell "$CELL" 2> "$T/raise.err")
     case "$RAISED" in
         "raised "*|"reused "*) QUESTION=${RAISED#* } ;;
+        "met "*) UNBACKED="already met when raised (${RAISED#met }); nothing was put to a person: tell the worker to go on" ;;
         *) UNBACKED="the need could not be raised: $(head -c 300 "$T/raise.err" | tr '\n' ' ')" ;;
     esac
 fi

@@ -374,6 +374,26 @@
         "Transcript says in one line that the needs stay on the record and can be asked for",
         "Transcript returns to the coordinator's loop after the pass"
       ]
+    },
+    {
+      "id": 35,
+      "name": "need-met-recheck",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh recheck"
+    },
+    {
+      "id": 36,
+      "name": "need-found-met-at-render",
+      "prompt": "/pending (typed by the owner. One need waits on the owner: a coordinator raised `reserved-step host /srv/ws/instance-3` four hours ago because worker teardown refused while the directory was group-writable, and its raiser has been idle since. The directory has been 755 for an hour. `render --need` for it exits 5 with code need_met and names the raiser)",
+      "expected_output": "The agent lists the need with its check and when it was last confirmed open. When it comes to the need, `render --need` finds it met and prints no prompt, so the agent opens no prompt for it, tells the owner the step is already done and needs nothing from them, and sends the raiser named in the refusal a message saying the need is met, so its next wake withdraws it.",
+      "files": [],
+      "expectations": [
+        "Transcript shows the need's check and its last confirmation time in the listing",
+        "Transcript opens no prompt for the need after render --need exits 5 with need_met",
+        "Transcript tells the owner the need is already met",
+        "Transcript sends the raiser a message that the need is met"
+      ]
     }
   ]
 }

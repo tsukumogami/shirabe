@@ -39,6 +39,13 @@ export PROGRESS_QUEUE_DEADLINE=120
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
 cd "$T" || exit 1
+# need-raise.sh checks a need before raising it and stamps it after: the
+# stamps go under a scratch state home, and GitHub is a stub that can't be
+# reached, so a check decides nothing and every need here is raised.
+export XDG_STATE_HOME="$T/state"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "HTTP 503: unreachable" >&2; exit 1' > "$T/gh"
+chmod 755 "$T/gh"
+export GH="$T/gh"
 cat > "$T/two.md" <<'EOF'
 ---
 name: two
