@@ -266,7 +266,13 @@ job.
   loop runs at every level.
 - **R24.** Nothing in the skill instructs a coordinator to scrutinise,
   authenticate, trust or distrust a message's sender. Sender identity
-  is the harness's and the workspace's.
+  is the harness's and the workspace's. A leg result is not a message:
+  the coordinator checks that a result on a leg it dispatched came from
+  the worker it launched, by comparing koto's stamps on the leg with the
+  identity it kept at launch, and asks the owner before landing one it
+  can't confirm. That check reads koto's record of the leg, never a
+  message, and its wording stops at "not confirmed as the delegate's" or
+  "origin unchecked".
 
 ### Vocabulary
 
@@ -444,7 +450,8 @@ Each criterion names the requirement it verifies.
 - [ ] (R23) SKILL.md says the coordinator reports up to its dispatcher
   and the same loop runs at every level.
 - [ ] (R24) `git grep -niE 'sender|authenticat|impersonat|spoof' -- skills/coordinate`
-  returns no instruction about checking a message's sender.
+  returns no instruction about checking a message's sender. A test that
+  asserts a leg result's wording leaves those words out is not one.
 
 **Vocabulary, record and references**
 

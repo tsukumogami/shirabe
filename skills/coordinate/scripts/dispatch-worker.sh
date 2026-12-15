@@ -301,7 +301,10 @@
 # worker is not retired and nothing is launched: the coordinator messages its
 # session the brief, to run its entry point again on the new leg. A leg still
 # open, or one holding a promoted result (the worker reported), is not spent
-# early: exit 9 with nothing written.
+# early: exit 9 with nothing written. The one promoted result it replaces is
+# one the owner refused at origin_hold, whose leg key reads origin_answer
+# refuse (origin-hold.sh settle; shirabe#2682): the result stays on koto's
+# record and the unit goes out on a new leg.
 #
 # Every leg this script opens is written to the coordinator's own session as
 # the key legs/<request>/<leg> (dispatch-common.sh dc_leg_put), state `open`,
@@ -1817,6 +1820,18 @@ if [ "$RELEG" = 1 ]; then
     # the work was done another way. A leg koto no longer has is missing,
     # which counts as spent.
     SPENT=$(leg_state "$OLD_REQ" "$OLD_LEG") || exit 2
+    # A promoted result the owner refused at origin_hold (origin-hold.sh
+    # settle wrote origin_answer refuse on the coordinator's own leg key) is
+    # not the delegate's report as far as the run goes: the unit goes out on
+    # a new leg, and the result stays on koto's record (shirabe#2682).
+    if [ "$SPENT" = promoted ]; then
+        OKEY=$(dc_leg_get "$SESSION" "$OLD_REQ" "$OLD_LEG")
+        case "$?" in
+            0) [ "$(dc_leg_field "$OKEY" origin_answer 2>/dev/null)" = refuse ] && SPENT=origin-refused ;;
+            1) ;;
+            *) die 2 "cannot read the leg key for $OLD_RP" ;;
+        esac
+    fi
     case "$SPENT" in
         open | bound) die 9 "the leg $OLD_RP of $TOPIC is still open: nothing to replace" ;;
         promoted) die 9 "the leg $OLD_RP of $TOPIC holds the worker's promoted result: it reported, so its leg isn't spent early" ;;
