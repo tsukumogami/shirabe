@@ -134,8 +134,9 @@ Alternatives considered:
 `wait`'s accepts a second time while the other change is editing `wait`, and
 the `pr none` and removed-outside-the-run retirements are still what teardown
 uses for the units the exit hands it. `merged` also stays the listed route
-for a pull request the run handed over at the merge table, and
-`off-path-facts.sh` refuses such a unit and points the manager to `merged`.
+for a pull request the run handed over at the merge table. The exit accepts
+that case too, so a manager may use either; the two record the same
+landing.
 
 Alternatives considered:
 
@@ -178,12 +179,14 @@ for a unit someone decided was handled, a decision citation. The edge sets
 `teardown_topic` and enters `off_path_facts`. Its script reads every pull
 request tied to the unit, whether the worker instance exists, and the cited
 decision, and prints one word: `landed`, `ended` or `handled` go to `record`;
-`open-pr`, `unknown-topic`, `bad-decision` and `unreadable` go back to `wait`
-with `teardown_topic` cleared and the record unchanged. At `record` the
+`open-pr`, `unmerged-work`, `unknown-topic`, `bad-decision` and `unreadable`
+go back to `wait` with `teardown_topic` cleared and the record unchanged. At `record` the
 manager writes the outcome with one call, `state-holding.sh --off-path`,
 which re-reads the pull requests, refuses without writing if they changed,
-and otherwise writes the merged pair on the row for `landed` and, for every
-outcome, an `off-path` entry naming what was found and who decided. The
+and otherwise writes the merged pair on the row for `landed` (the same
+verified-head-and-blank-cell pair `merge_confirm` writes, which is the
+landing every reader of the record counts) and, for every outcome, an
+`off-path` entry naming what was found and who decided. The
 record check confirms it, re-reading the pull requests once more. Its new
 `off-path-closed` verdict goes to the existing teardown, where the manager
 submits `stopped` for a live worker or `removed` for a gone one, and the
@@ -197,9 +200,9 @@ to refuse an open pull request. Nothing is retired from the template.
 ```
 wait --off-path(unit, reason[, decision])--> off_path_facts
 off_path_facts --landed|ended|handled--> record
-off_path_facts --open-pr|unknown-topic|bad-decision|unreadable--> wait
+off_path_facts --open-pr|unmerged-work|unknown-topic|bad-decision|unreadable--> wait
 record --off-path-closed--> teardown --stopped|removed--> (existing pass) --> record
-record --conflict|directed--> record_conflict
+record --conflict|directed--> record_conflict (--off-path --withdraw, then the existing repair)
 ```
 
 ### Components
@@ -215,23 +218,38 @@ change. The directive's list of events gains one line. Nothing else in
 `off-path-facts.sh --session`, capture `OFF_PATH_FACTS`, one gate
 `off_path_facts_verdict` through `coord-verdict.sh`, `overridable: false`, no
 accepts. Arms: `landed`, `ended`, `handled` to `record`; `open-pr`,
-`unknown-topic` (46), `bad-decision` and `unreadable` to `wait`, each
-assigning `teardown_topic: ""`. Its directive section tells the manager what
-to write at `record` for each outcome and what each refusal means.
+`unmerged-work`, `unknown-topic` (exit 46, the code `coord-verdict.sh`
+already gives that shared word), `bad-decision` and `unreadable` to `wait`,
+each assigning `teardown_topic: ""`. Its directive section tells the manager
+what to write at `record` for each outcome and what each refusal means.
 
 **`record` (template, changed).** A new arm `off-path-closed` to
-`teardown`, and `teardown_topic: ""` added on the existing `conflict` (52)
-and `directed` (54) arms so a refused write can't leave a topic behind.
+`teardown`, and `teardown_topic: ""` added on the existing `conflict` (exit
+52) and `directed` (exit 54) arms so a refused write can't leave a topic
+behind.
+
+**`record_conflict` (template, changed directive only).** One line: when
+the run came from `off_path_facts`, run `state-holding.sh --off-path
+--withdraw --topic <unit>` before the existing repair. It restores the row's
+pull request cell and verified head from the capture, if the write changed
+them, and appends an `off-path <unit>: withdrawn` entry, so the stale
+outcome doesn't stand.
 
 **`off-path-facts.sh` (script, new).** Reads the unit, reason and decision
 from the evidence of the `wait` entry that led into this visit of
 `off_path_facts` (the same submission that set `teardown_topic`), never
-from an argument. Refuses
-`unknown-topic` when no Holdings row has that worker. Refuses with a pointer
-to `merged` when the row is a pull request the run handed over at the merge
-table. Reads the pull requests through `unit-prs.sh`, the instance through
-`niwa`, and a cited decision through `standing-provenance.sh`, then applies
-the PRD's outcome table. Writes `coord/off_path_facts.json`
+from an argument: the latest `wait` entry in the log whose evidence is
+`event: off-path`, taken only when no `off_path_facts` visit has followed
+it, so a refused visit's evidence is never read twice. Refuses
+`unknown-topic` when no Holdings row has that worker. Reads the pull
+requests through `unit-prs.sh`, the instance through `niwa`, and a cited
+decision through `standing-provenance.sh`, then applies the PRD's outcome
+table. One more refusal comes from teardown's own rule: an `ended` or
+`handled` unit whose instance is live and whose branch has commits beyond
+its base that no merged pull request carries is refused as `unmerged-work`,
+naming the branch, because `teardown_handoff` would refuse it after the
+record had been written. The manager gets the work into a pull request, or
+has the worker removed, and tries again. Writes `coord/off_path_facts.json`
 `{verdict, unit, prs:[{repo, number, state, merge_commit, merged_by}],
 instance, decision:{session, id, decider, surface, reading}, reason}` and
 prints the word.
@@ -258,13 +276,14 @@ holds `waiting` until the `off-path` entry for the unit is written (and, for
 outcome, `conflict` when they don't.
 
 **`coord-verdict.sh` (script, changed).** A new `off_path_facts` group
-(`landed`, `ended`, `handled`, `open-pr`, `bad-decision`), the state added
+(`landed`, `ended`, `handled`, `open-pr`, `unmerged-work`, `bad-decision`), the state added
 to the comments on the shared `unknown-topic` and `unreadable` words, and
 `off-path-closed` in the `record` group.
 
 **`state-holding.sh` (script, changed).** Three changes. The
 removed-outside-the-run `--retire` branch calls `unit-prs.sh` and refuses
-(65) a unit with an open or draft pull request, naming it. A new
+(exit 65, the script's existing refusal code) a unit with an open or draft
+pull request, naming it. A new
 `--off-path --topic <unit>` subcommand is the manager's one write at
 `record`: it reads `coord/off_path_facts.json`, re-reads the pull requests,
 refuses without writing when they no longer give the captured outcome, and
@@ -318,7 +337,7 @@ teardown's five states:
 |--------|--------|-------|
 | Pull request merged by hand | 11 (`merged_facts`, `record`, `pick_facts`, `pick`, `wait`, then teardown and `record`), two manager events, and only when `merged_facts` accepts it | 8 (`off_path_facts`, `record`, teardown, `record`), one event |
 | Worker instance removed, no pull request | 6 (`retire` straight to teardown in removed mode) | 8; the old route stays and now refuses an open pull request |
-| Handled on an owner's decision | no route: a directed transition or work by hand | 8 |
+| Handled on an owner's decision | 0 states reachable: only a directed transition or work by hand | 8 |
 | Two merged pull requests | 11, the second merge visible only in teardown's handoff | 8, both merges in the entry |
 
 The path gets shorter for a merge the run didn't make, gets a route where
@@ -327,8 +346,8 @@ existing removed route, which it doesn't replace.
 
 ### Verdict words and routes
 
-The exit adds five words (`landed`, `ended`, `handled`, `open-pr`,
-`bad-decision`) and one `record` verdict (`off-path-closed`), and reuses
+The exit adds six words (`landed`, `ended`, `handled`, `open-pr`,
+`unmerged-work`, `bad-decision`) and one `record` verdict (`off-path-closed`), and reuses
 `unknown-topic` and `unreadable`. These become redundant and stay for now:
 `wait`'s `merged` event and `merged_facts` with `merged`, `unconfirmed` and
 `not-merged` (kept as the listed merge-table route; proposed for retirement
@@ -357,7 +376,8 @@ every refusal, with `gh`, `niwa` and koto stubbed.
 ### Phase 3: The template and the record step
 
 Add the `wait` event and edge, the `off_path_facts` state and directive, the
-`record` arm and the cleared topics, `state-holding.sh --off-path`, the
+`record` arm and the cleared topics, the `record_conflict` directive line,
+`state-holding.sh --off-path` and `--withdraw`, the
 reserved `off-path` kind in `state-entry.sh`, the `state-confirm.sh` case,
 the `--retire` acceptance of an off-path row, the registries, the mermaid
 diagram, and the engine test. Document the entry in `state-keys.md` and the
@@ -380,11 +400,39 @@ truncated reads as `unreadable`, never as `ended`. Any read that fails, times
 out or returns an unexpected shape refuses; nothing defaults to a closing
 outcome.
 
+**The row's own pull request cell.** The manager writes that cell, so
+`unit-prs.sh` accepts it only as `owner/repo#n` in the unit's own
+repository, passes it to `gh` as separate arguments after `--`, and keeps it
+only when its head branch is the unit's branch; anything else is
+`unreadable`. A merge counts toward `landed` only when its merge commit is
+on the repository's default branch, the test `bl_merge_compare` already
+applies. The read also asserts its shape: when the cell names a pull request,
+that pull request must be in the list, and every entry must carry the
+fields asked for, so a format change that comes back empty reads as
+`unreadable`, never as `ended`. `gh` runs with `GH_HOST` and `GH_REPO`
+unset, and `koto decisions show` output is parsed as data.
+
 **Bypassing the check.** The two writes that could close a unit without the
-check are both closed off: the `off-path` entry kind is reserved to
-`state-holding.sh --off-path`, which reads the check's capture and GitHub
-before writing, and `--retire` re-reads the pull requests before it accepts
-an off-path row.
+check are narrowed. The `off-path` entry kind is reserved to
+`state-holding.sh --off-path`; a shell script can't prove who called it, so
+this stops mistakes rather than a determined manager, and the record check
+is what holds: it compares the entry with the capture and with GitHub. The
+capture carries the koto log position of the `off_path_facts` visit that
+wrote it, and `--off-path` and the record check both refuse a capture that
+isn't from the latest visit. `--off-path` and the record check also re-read
+a cited decision through `standing-provenance.sh`, so one reversed after the
+check doesn't stand. And `--retire` re-reads the pull requests before it
+accepts an off-path row.
+
+**Entry encoding.** The reason is the entry's last field and has `;`
+stripped along with control characters, so it can't forge the `decided by`
+field before it.
+
+**A check that never reaches a verdict.** A crash or a timeout in
+`off-path-facts.sh` holds `off_path_facts` the way every check state holds:
+its fallback tells the manager to fix the cause and tick again, and the
+action re-runs. `teardown_topic` stays set only while the run is in that
+state, and every arm leaving it to `wait` clears it.
 
 **Permission scope.** Every new call is a read: `gh pr view`, `gh pr list`,
 `niwa` listing and `koto decisions show`. The exit never merges, closes or
@@ -403,16 +451,21 @@ or the environment is read or written.
 
 **Authority and lost work.** A `handled` outcome closes a unit whose work
 never merged, so a false decision could lose work. Three limits apply. A
-decision whose decider is the manager's own session or run is refused, so a
-manager can't authorize its own closure. A decision recorded before the unit
-was dispatched is refused, so an old one can't be replayed. And the exit
+decision whose decider is the manager's own session or any session in its
+run is refused, so a manager can't authorize its own closure. A decision
+recorded before the unit was dispatched is refused, with the dispatch time
+read from the koto log's dispatch evidence rather than from the row the
+manager writes, so an old one can't be replayed. And the exit
 deletes nothing: the worker's branch stays on the remote, and the teardown
 it hands the unit to keeps its inventory and handoff steps. A manager could
 still record a decision naming a person, relayed, who never decided; the
 entry records the decider's surface and koto's own reading (`verified` only
 for an answer to a prompt the host checked), so a relayed decision reads as
-relayed. Judging who may decide is outside this work, and this residual is
-named for whoever owns that question.
+relayed. The real control on that case is a person reading the entry.
+Judging who may decide is outside this work, and this residual is named for
+whoever owns that question. One more residual sits with teardown: an
+`ended` unit whose live worker holds unpushed work depends on teardown's
+inventory and handoff to refuse it, as they do today.
 
 ## Consequences
 
@@ -428,17 +481,17 @@ named for whoever owns that question.
 
 ### Negative
 
-- Five new verdict words, with nothing retired yet.
+- Six new verdict words, with nothing retired yet.
 - A worker removed with no pull request walks two more states through the
   exit than through the old removed route.
 - A pull request that changes in the second or two between the manager's
   write and the record check leaves a written entry that `record_conflict`
-  then has to sort out, a heavier path than a return to `wait`; the write's
+  then has to withdraw, a heavier path than a return to `wait`; the write's
   own re-read catches every earlier change with the record unchanged.
-- Teardown can still refuse two units the exit hands it: a hand merge never
-  verified (handled by the `--retire` change) and a live `ended` unit whose
-  branch is ahead of its base, which `teardown_handoff` refuses as it does
-  today.
+- A unit with a live worker and unmerged work on its branch can't be closed
+  as ended or handled until that work is in a pull request or the worker is
+  removed; the exit refuses it up front because teardown would refuse it
+  after the write.
 
 ### Mitigations
 
@@ -448,4 +501,8 @@ named for whoever owns that question.
 - The old removed route stays for managers who want the shorter path, and
   now carries the same open-pull-request check.
 - The `record_conflict` case is rare: it needs a pull request to change in
-  the second or two between the write's re-read and the record check.
+  the second or two between the write's re-read and the record check, and
+  `--off-path --withdraw` undoes the write before the existing repair.
+- The `unmerged-work` refusal names the branch, so the manager knows the
+  one thing to do next; a hand merge never verified retires through the
+  `--retire` change rather than being refused by teardown.
