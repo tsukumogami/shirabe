@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   roadmap-issues.sh picks a repository per milestone from the `**Issue:**`
   line, checks visibility to decide whether to link or publish, and runs a
@@ -11,14 +11,34 @@ problem: |
   that don't own them. The script, its library, the validator, the
   coordinator's brief and the tests all have to move to one rule: every
   milestone issue lives in the roadmap's repository, under the roadmap issue.
+decision: |
+  `ensure` creates or adopts every unfinished, unpaired milestone's issue in
+  the roadmap's repository and links it under the roadmap issue; any
+  `**Issue:**` value that isn't `owner/repo#n` counts as unpaired and is
+  overwritten. The visibility reads, the publish route, the leak check,
+  `leak-drift` and every refusal but `ambiguous` are deleted, and link repair
+  covers roadmap-repository issues only. `dispatch-worker.sh` stops writing
+  the issue into the brief input and `render-brief.sh` drops the field, so no
+  worker is told to close or name a milestone issue. FC21 accepts only
+  `owner/repo#n` and stops parsing the public fields. Pointers already
+  recorded elsewhere keep their state sync.
+rationale: |
+  One placement rule removes the reason for every visibility branch, so the
+  code is deleted rather than disabled, and GitHub calls drop with it.
+  Rewriting a stale bare line beats refusing it because older roadmaps keep
+  working with no hand edit. Removing the brief field beats rendering a
+  neutral line because the brief must not name the issue at all. The cost is
+  that a private roadmap's milestones are no longer visible publicly and
+  older split roadmaps stay split, both accepted and out of scope here.
 upstream: docs/prds/PRD-tsc-milestone-issue-amendment.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Milestone issues live with their roadmap
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
