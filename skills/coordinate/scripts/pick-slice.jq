@@ -21,7 +21,9 @@
 #              is left as its number rather than dropped.
 #              A roadmap unit's `issue` stays when it names one and goes,
 #              with the other nulls, when the roadmap records none.
-#   holdings   every holding, with the same fields left out.
+#   holdings   every holding, with the same fields left out, and its liveness
+#              and reason too: the decider reads them through the active
+#              count, which a gone worker has already left.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
 #   go_aheads, decisions, unpaired
 #              as the facts carry them (unpaired, the tags of the roadmap
@@ -51,4 +53,4 @@ def pick_slice:
                | if (.blocked_by | type) == "array"
                  then .blocked_by |= map(if type == "number" and . >= 1 then ($u[. - 1].unit // .) else . end) else . end
                | pick_slice_compact],
-       holdings: [(.holdings // [])[] | pick_slice_compact]};
+       holdings: [(.holdings // [])[] | del(.liveness, .reason) | pick_slice_compact]};

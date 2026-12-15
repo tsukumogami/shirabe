@@ -54,7 +54,7 @@ session_record() {
         koto context get "$s" "record/$key" > "$f.sec" 2> /dev/null || return 1
         jq -c --arg f "$field" --slurpfile v "$f.sec" '. + {($f): $v[0]}' "$f" > "$f.next" && mv "$f.next" "$f" || return 1
     done
-    jq -c 'if has("holdings") then .holdings |= map(del(.pushed_head)) else . end' "$f"
+    jq -c 'if has("holdings") then .holdings |= map(del(.pushed_head, .identity)) else . end' "$f"
 }
 
 # koto_store_ready: this koto has the session store's features, by the same

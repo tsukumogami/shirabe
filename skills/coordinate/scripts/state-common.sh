@@ -974,8 +974,9 @@ lib_link_merge_frees() {
         and ($ep == "work-on" or (((.verified_head // "") != "") and $ep != "execute"))' > /dev/null
 }
 
-# lib_parked <holdings-json-file> <out>: the Holdings rows as a JSON array,
-# each with `parked` and `merged` set. A row is parked when it has a Verified
+# lib_parked <holdings-json-file> <out> [<identity-json-file>]: the Holdings
+# rows as a JSON array, each with `parked` and `merged` set. A row is parked
+# when it has a Verified
 # head and its pull request is open and not a draft (gh pr view in the linked
 # repository). A row is merged when lib_row_merged holds (a confirmed merge
 # cleared the cell and keeps the row until its worker's teardown), or when
@@ -991,18 +992,36 @@ lib_link_merge_frees() {
 # request's state (shirabe#1419). With no job seen here the row isn't
 # stopped. The stopped mark is set beside parked and merged, not in place of
 # them: it takes a row out of the active count only, and a row that is both
-# stopped and parked still counts as parked. A row that is neither parked,
-# merged nor stopped is active. Local
+# stopped and parked still counts as parked. Each row also gets `liveness`
+# (live, gone or unknown), its `reason` and the worker's `session_name` (null
+# when none is known), from worker-join.sh wj_liveness: the step opens in the
+# directory <out> is in, so the listing is read once for every row. A gone
+# worker, one a good listing no longer shows, holds no slot either, and a row
+# whose listing couldn't be read (unknown) keeps its slot. With
+# <identity-json-file> (rs_record's <out>.identity, {worker: identity}), each
+# row is paired by its kept identity; without, by its topic. A row that is
+# neither parked, merged, stopped nor gone is active (LIB_JQ_ACTIVE). Local
 # agents never have a row, so they are never counted. Returns 2 on a failed
 # read.
+# LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
+# under the cap. pick-facts.sh and deferral-check.sh count with it, so their
+# active counts agree.
+LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped | not) and (.liveness != "gone");'
 lib_parked() {
-    local n i row vh pr st mg sp
+    local n i row vh pr st mg sp lv
     declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 2
+    declare -F wj_liveness > /dev/null || . "$HERE/worker-join.sh" || return 2
+    # The step's listing cache goes in the caller's own directory, beside <out>.
+    wj_open "$(dirname "$2")" || return 2
     n=$(jq length "$1") || return 2
     : > "$2.rows"
     i=0
     while [ "$i" -lt "$n" ]; do
         row=$(jq -c --argjson i "$i" '.[$i]' "$1")
+        if [ -n "${3:-}" ]; then
+            row=$(printf '%s' "$row" | jq -c --slurpfile id "$3" '(.worker // "") as $w
+                | if ($id[0][$w] // null) != null then . + {identity: $id[0][$w]} else . end') || return 2
+        fi
         vh=$(printf '%s' "$row" | jq -r '.verified_head // ""')
         pr=$(printf '%s' "$row" | jq -r '.pull_request // ""')
         st=false mg=false
@@ -1016,7 +1035,11 @@ lib_parked() {
         fi
         sp=false
         dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$row" | jq -r '.worker // ""')" && sp=true
-        printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" '. + {parked: $p, merged: $m, stopped: $s}' >> "$2.rows"
+        lv=$(wj_liveness "$row") || return 2
+        printf '%s' "$row" | jq -c -L "$HERE" --argjson p "$st" --argjson m "$mg" --argjson s "$sp" --argjson lv "$lv" 'include "state-schema";
+            (first([$lv.row.session_name, .identity.session_name][] | select(type == "string")
+              | select(test(identity_shapes.session_name))) // null) as $sn
+            | . + {parked: $p, merged: $m, stopped: $s, liveness: $lv.liveness, reason: $lv.reason, session_name: $sn}' >> "$2.rows"
         i=$((i + 1))
     done
     jq -s -c '.' "$2.rows" > "$2" || return 2

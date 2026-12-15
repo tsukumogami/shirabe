@@ -49,6 +49,29 @@ def re_name: "^[A-Za-z0-9._-]+$";
 # grammar every bash script holds a topic to.
 def re_topic: "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 
+# A holding's worker identity, kept beside its row in record/holdings like its
+# pushed head and never part of the state: niwa's dispatch id (a version-4
+# UUID), its session name (`<slug>-<8 hex>`, the slug dispatch-common.sh
+# dc_niwa_slug makes), its instance name (`<config>+<session name>`), the
+# Claude session id (dispatch-common.sh DC_RE_HARNESS_ID) and the workspace
+# root it was dispatched from (an absolute path with no control character).
+# identity_clean keeps the members that hold their shape and drops the rest,
+# so a value that fails is absent rather than refused; anything that isn't an
+# object is {}. worker-join.sh pairs a holding with niwa's listing by these.
+def identity_shapes: {
+    dispatch_id: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    session_name: "^[a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$",
+    instance_name: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}[+][a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$",
+    session_id: "^[0-9a-f][0-9a-f-]{7,63}$",
+    workspace_root: "^/[^\u0000-\u001f\u007f]{0,4095}$"
+};
+def identity_clean:
+    if type == "object" then
+        identity_shapes as $s
+        | with_entries(select(($s[.key] // null) as $r
+            | $r != null and (.value | type) == "string" and (.value | test($r))))
+    else {} end;
+
 # pr_link_parts: a Pull request cell `[#a](https://github.com/o/r/pull/b)` as
 # {a, r, b}, or nothing for any other value. The one jq parser of the cell
 # (state-common.sh lib_pr_link is the bash one); a script reaches it with

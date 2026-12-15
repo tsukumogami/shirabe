@@ -98,6 +98,11 @@ IMPORT_WRITER=0
 # --pushed-head, which state-holding.sh alone passes, sets one (CORE_PUSHED_SET=1
 # with CORE_PUSHED_TOPIC and CORE_PUSHED_HEAD, 40 hex or empty to clear it).
 CORE_PUSHED_SET=0 CORE_PUSHED_TOPIC= CORE_PUSHED_HEAD=
+# A holding's worker identity (state-schema.jq identity_shapes) is kept beside
+# its row the same way and carried forward by Worker; only state-write.sh
+# --identity sets one (CORE_IDENTITY_SET=1 with CORE_IDENTITY_TOPIC and
+# CORE_IDENTITY_JSON, the cleaned object, {} to clear it).
+CORE_IDENTITY_SET=0 CORE_IDENTITY_TOPIC= CORE_IDENTITY_JSON='{}'
 # The template compat a run was compiled at and its template's structural
 # fingerprint, kept in record/meta as template_compat and template_fingerprint
 # (shirabe#1333), so the run's compat stays known once a later compat table
@@ -374,10 +379,14 @@ core_write_session() {
                 LIVE_SEC=$(jq -cS 'if has("standing") then .standing else empty end' "$T/live.json.state")
             fi
             if [ "$field" = holdings ]; then
-                jq -c --slurpfile live "$T/live-holdings.json" --arg set "$CORE_PUSHED_SET" --arg t "$CORE_PUSHED_TOPIC" --arg h "$CORE_PUSHED_HEAD" '
+                jq -c --slurpfile live "$T/live-holdings.json" --arg set "$CORE_PUSHED_SET" --arg t "$CORE_PUSHED_TOPIC" --arg h "$CORE_PUSHED_HEAD" \
+                    --arg iset "$CORE_IDENTITY_SET" --arg it "$CORE_IDENTITY_TOPIC" --argjson ij "$CORE_IDENTITY_JSON" '
                     ($live[0] | map(select((.pushed_head // "") != "") | {(.worker): .pushed_head}) | add // {}) as $p
+                    | ($live[0] | map(select((.identity // {}) != {}) | {(.worker): .identity}) | add // {}) as $i
                     | map(. as $r | (if $set == "1" and $r.worker == $t then $h else ($p[$r.worker] // "") end) as $v
-                          | if $v == "" then del(.pushed_head) else . + {pushed_head: $v} end)' "$T/sec.new" > "$T/sec.merged" \
+                          | if $v == "" then del(.pushed_head) else . + {pushed_head: $v} end
+                          | (if $iset == "1" and $r.worker == $it then $ij else ($i[$r.worker] // {}) end) as $w
+                          | if $w == {} then del(.identity) else . + {identity: $w} end)' "$T/sec.new" > "$T/sec.merged" \
                     || lib_die2 "jq failed"
                 mv "$T/sec.merged" "$T/sec.new"
                 LIVE_SEC=$( [ -s "$T/live.json" ] && jq -cS '.' "$T/live-holdings.json")
@@ -528,6 +537,53 @@ core_write_pushed() {
         "$d/holdings" > "$d/holdings.new" || { rm -rf "$d"; lib_die2 "jq failed"; }
     # The step's shared read is forgotten before the write and once it lands,
     # as core_write forgets it.
+    rs_once_drop
+    if [ "$(jq -cS . "$d/holdings")" != "$(jq -cS . "$d/holdings.new")" ]; then
+        "$KOTO" context add "$s" record/holdings --from-file "$d/holdings.new" < /dev/null > /dev/null 2> "$d/k.err" \
+            || { echo "$PROG: the record/holdings write failed: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
+        rs_once_drop
+    fi
+    core_unlock
+    rm -rf "$d"
+    printf '%s\n' "$s"
+}
+
+# core_identity_load <topic> <file>: take the identity state-write.sh
+# --identity names, a JSON object kept cleaned (state-schema.jq
+# identity_clean: a member that fails its shape is dropped, the rest kept);
+# {} clears the kept one. Exits 65 when the file doesn't hold a JSON object.
+core_identity_load() {
+    jq -e 'type == "object"' "$2" > /dev/null 2>&1 \
+        || { echo "$PROG: refused: an identity is a JSON object, {} to clear it" >&2; exit 65; }
+    CORE_IDENTITY_JSON=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' "$2") || lib_die2 "jq failed"
+    CORE_IDENTITY_SET=1 CORE_IDENTITY_TOPIC=$1
+}
+
+# core_write_identity: set one holding's worker identity (CORE_IDENTITY_TOPIC,
+# CORE_IDENTITY_JSON, {} to clear it) by rewriting record/holdings alone, as
+# core_write_pushed sets a pushed head: the state, its written time and every
+# other key and row stay as they are. Its exit codes are core_write_pushed's.
+core_write_identity() {
+    local s=${RS_SESSION:-$SESSION} d
+    lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-identity.XXXXXX") || lib_die2 "mktemp failed"
+    core_lock "$s"
+    rs_key "$s" record/holdings "$d/holdings"
+    case $? in
+        0) ;;
+        1) rs_key "$s" record/meta "$d/meta"
+           case $? in
+               1) rm -rf "$d"; echo "$PROG: refused: session $s holds no record" >&2; exit 10 ;;
+               0) rm -rf "$d"; echo "$PROG: refused: no holding's Worker is $CORE_IDENTITY_TOPIC" >&2; exit 65 ;;
+           esac
+           rm -rf "$d"; lib_die2 "cannot read session $s's record/meta" ;;
+        *) rm -rf "$d"; lib_die2 "cannot read session $s's record/holdings" ;;
+    esac
+    jq -e --arg t "$CORE_IDENTITY_TOPIC" 'type == "array" and any(.[]; .worker == $t)' "$d/holdings" > /dev/null 2>&1 \
+        || { rm -rf "$d"; echo "$PROG: refused: no holding's Worker is $CORE_IDENTITY_TOPIC" >&2; exit 65; }
+    jq -c --arg t "$CORE_IDENTITY_TOPIC" --argjson i "$CORE_IDENTITY_JSON" '
+        map(if .worker == $t then (if $i == {} then del(.identity) else . + {identity: $i} end) else . end)' \
+        "$d/holdings" > "$d/holdings.new" || { rm -rf "$d"; lib_die2 "jq failed"; }
     rs_once_drop
     if [ "$(jq -cS . "$d/holdings")" != "$(jq -cS . "$d/holdings.new")" ]; then
         "$KOTO" context add "$s" record/holdings --from-file "$d/holdings.new" < /dev/null > /dev/null 2> "$d/k.err" \
@@ -876,6 +932,11 @@ core_write() {
         [[ $CORE_PUSHED_HEAD =~ ^([0-9a-f]{40})?$ ]] || { echo "$PROG: refused: a pushed head is 40 hex, or empty to clear it" >&2; exit 65; }
         jq -e --arg t "$CORE_PUSHED_TOPIC" 'any(.holdings[]; .worker == $t)' "$T/parsed.json" > /dev/null \
             || { echo "$PROG: refused: no holding's Worker is $CORE_PUSHED_TOPIC" >&2; exit 65; }
+    fi
+    # So is a worker identity (state-write.sh --identity).
+    if [ "$CORE_IDENTITY_SET" = 1 ]; then
+        jq -e --arg t "$CORE_IDENTITY_TOPIC" 'any(.holdings[]; .worker == $t)' "$T/parsed.json" > /dev/null \
+            || { echo "$PROG: refused: no holding's Worker is $CORE_IDENTITY_TOPIC" >&2; exit 65; }
     fi
     if [ "$SESSION_SEED" = 1 ]; then
         BASE=$(jq -r '.written // ""' "$T/parsed.json")

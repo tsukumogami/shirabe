@@ -428,7 +428,7 @@ if [ "$CARRY" = 1 ]; then
         + (if (.work // []) == [] then {} else {work: .work} end)
         + (if .decisions == null then {}
            else {decisions: {next: .decisions.next, entries: [(.decisions.entries // [])[] | select(.state != "settled")]}} end)
-        | .holdings |= map(del(.pushed_head))' "$T/pred" > "$T/next.json" || lib_die2 "jq failed"
+        | .holdings |= map(del(.pushed_head, .identity))' "$T/pred" > "$T/next.json" || lib_die2 "jq failed"
     carry_role "$T/next.json"
     # This session's own coordinator row, in the state the carry seeds.
     lib_caller

@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# worker-join_test.sh -- worker-join.sh: whether a holding's worker is still
+# listed by niwa.
+#
+# Covers: a good listing showing the worker reads live, and one without it
+# gone; a listing that fails, outlasts COORD_READ_DEADLINE or prints no array
+# reads unknown with reason listing-failed, listing-timeout or
+# listing-invalid; a spent COORD_READ_BUDGET reads listing-timeout without
+# calling niwa; a kept workspace root other than the manager's own, or a
+# manager outside any workspace, reads workspace-unreadable without calling
+# niwa; a `dispatching` holding reads unknown with reason dispatching before
+# any read; a kept identity pairs by the row's top-level dispatch id first,
+# then its authority's dispatch id or its instance name, and two rows pairing
+# read ambiguous; with no identity the topic pairs by session name or by
+# instance name after the `+`, a longer topic sharing its prefix never pairs,
+# and two matches read ambiguous; a step reads the listing once for every
+# holding; identity_clean keeps the members that hold their shape and drops
+# the rest.
+#
+# The listing comes from testdata/niwa (NIWA_LISTING), run from a workspace
+# made here.
+#
+# Usage: bash skills/coordinate/scripts/worker-join_test.sh
+# Exit codes: 0 all pass; 1 a failure. bash 3.2.
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+. "$HERE/testdata/test-lib.sh"
+T=$(cd -P "$T" && pwd -P) || exit 1
+export NIWA="$HERE/testdata/niwa" NIWA_CALLS="$T/niwa.calls"
+unset NIWA_LIST_MODE COORD_READ_BUDGET COORD_READ_DEADLINE
+
+W="$T/ws"
+mkdir -p "$W/.niwa" "$T/outside"
+: > "$W/.niwa/workspace.toml"
+L="$T/listing.json"
+export NIWA_LISTING="$L"
+
+DID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
+DID2=6e1d2b3c-4d5e-4f60-9b7c-8d9e0f1a2b3c
+# row <session name> [dispatch id] [authority dispatch id]: a listing row.
+row() {
+    jq -nc --arg s "$1" --arg d "${2:-}" --arg a "${3:-}" '{name: ("ws+" + $s), session_name: $s, path: "/p"}
+        + (if $d == "" then {} else {dispatch_id: $d} end)
+        + (if $a == "" then {} else {authority: {dispatch_id: $a}} end)'
+}
+listing() { printf '%s\n' "$@" | jq -sc . > "$L"; }
+# hold <topic> [identity-json] [dispatch status]: a holding.
+hold() {
+    jq -nc --arg t "$1" --argjson i "${2:-null}" --arg st "${3:-dispatched}" \
+        '{worker: $t, dispatch_status: $st} + (if $i == null then {} else {identity: $i} end)'
+}
+# lv <holding-json> [<dir>]: "<liveness> <reason>" in a step of its own, run
+# from <dir> (the workspace by default).
+lv() {
+    (
+        cd "${2:-$W}" || exit 1
+        . "$HERE/worker-join.sh"
+        wj_open "$T" || exit 1
+        wj_liveness "$1" | jq -r '"\(.liveness) \(.reason)"'
+    )
+}
+calls() { grep -c '^list --json$' "$NIWA_CALLS" 2>/dev/null || true; }
+fresh() { : > "$NIWA_CALLS"; }
+
+echo "== the listing =="
+listing "$(row plugin_api-0000abcd)"
+fresh
+eq "a good listing showing the worker reads live" "live listed" "$(lv "$(hold plugin-api)")"
+eq "  ... from one list call" 1 "$(calls)"
+listing "$(row other-0000abcd)"
+eq "a good listing without the worker reads gone" "gone not-listed" "$(lv "$(hold plugin-api)")"
+echo '[]' > "$L"
+eq "an empty listing reads gone" "gone not-listed" "$(lv "$(hold plugin-api)")"
+listing "$(row plugin_api-0000abcd)"
+eq "a failing listing reads unknown" "unknown listing-failed" "$(NIWA_LIST_MODE=fail lv "$(hold plugin-api)")"
+eq "a listing that prints no array reads unknown" "unknown listing-invalid" "$(NIWA_LIST_MODE=invalid lv "$(hold plugin-api)")"
+START=$(date +%s)
+eq "a listing past COORD_READ_DEADLINE reads unknown" "unknown listing-timeout" \
+    "$(COORD_READ_DEADLINE=1 NIWA_LIST_MODE=sleep NIWA_LIST_SLEEP=20 lv "$(hold plugin-api)")"
+[ $(($(date +%s) - START)) -lt 10 ] && ok "  ... and the deadline stops it" || bad "  ... and the deadline stops it" "took $(($(date +%s) - START))s"
+eq "with no listing named, niwa fails and the worker reads unknown" "unknown listing-failed" "$(NIWA_LISTING="" lv "$(hold plugin-api)")"
+fresh
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    WJ_START=$((WJ_START - 30))
+    COORD_READ_BUDGET=5 wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.reason)"'
+)
+eq "a spent budget reads listing-timeout" "unknown listing-timeout" "$OUT"
+eq "  ... and calls no niwa" 0 "$(calls)"
+fresh
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    for t in plugin-api other plugin-api; do wj_liveness "$(hold "$t")" | jq -r .liveness; done | tr '\n' ' '
+)
+eq "a step answers every holding from one listing" "live gone live " "$OUT"
+eq "  ... read once" 1 "$(calls)"
+
+echo "== the workspace =="
+fresh
+eq "a manager outside any workspace reads workspace-unreadable" "unknown workspace-unreadable" "$(lv "$(hold plugin-api)" "$T/outside")"
+eq "a kept root that isn't the manager's reads workspace-unreadable" "unknown workspace-unreadable" \
+    "$(lv "$(hold plugin-api "$(jq -nc --arg d "$DID" --arg r "$T/outside" '{dispatch_id: $d, workspace_root: $r}')")")"
+eq "  ... neither calls niwa" 0 "$(calls)"
+eq "a kept root that is the manager's is read" "live listed" \
+    "$(lv "$(hold plugin-api "$(jq -nc --arg r "$W" '{instance_name: "ws+plugin_api-0000abcd", workspace_root: $r}')")")"
+fresh
+eq "a dispatching holding reads unknown before any read" "unknown dispatching" "$(lv "$(hold plugin-api null dispatching)")"
+eq "  ... and calls no niwa" 0 "$(calls)"
+
+echo "== pairing by identity =="
+id() { jq -nc --arg d "${1:-}" --arg n "${2:-}" '(if $d == "" then {} else {dispatch_id: $d} end) + (if $n == "" then {} else {instance_name: $n} end)'; }
+listing "$(row renamed-0000abcd "$DID")"
+eq "a row with the kept dispatch id pairs, whatever its name" "live listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
+listing "$(row renamed-0000abcd "" "$DID")"
+eq "a row whose authority holds the kept dispatch id pairs" "live listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
+listing "$(row plugin_api-0000abcd "$DID2")"
+eq "a row named for the topic but with another dispatch id doesn't pair" "gone not-listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
+eq "a row with the kept instance name pairs" "live listed" "$(lv "$(hold plugin-api "$(id "" ws+plugin_api-0000abcd)")")"
+listing "$(row a-0000abcd "$DID")" "$(row b-0000abcd "" "$DID")"
+eq "the top-level dispatch id is preferred over an authority's" "live listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
+listing "$(row a-0000abcd "$DID")" "$(row b-0000abcd "$DID")"
+eq "two rows with the kept dispatch id read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api "$(id "$DID")")")"
+listing "$(row a-0000abcd "" "$DID")" "$(row b-0000abcd "" "$DID")"
+eq "two rows pairing through their authority read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api "$(id "$DID")")")"
+listing "$(row plugin_api-0000abcd)"
+eq "an identity with neither id falls back to the topic" "live listed" \
+    "$(lv "$(hold plugin-api '{"session_id": "9f8e7d6c-5b4a-4321-9876-543210fedcba"}')")"
+eq "a malformed kept dispatch id is dropped, and the topic pairs" "live listed" \
+    "$(lv "$(hold plugin-api '{"dispatch_id": "../x"}')")"
+
+echo "== pairing by topic =="
+listing '{"name": "ws+plugin_api-0000abcd", "path": "/p"}'
+eq "a row's instance name after the + pairs" "live listed" "$(lv "$(hold plugin-api)")"
+listing "$(row plugin_api_v2-0000abcd)"
+eq "a longer topic sharing the prefix doesn't pair" "gone not-listed" "$(lv "$(hold plugin-api)")"
+listing "$(row plugin_api-0000ABCD)"
+eq "a token that isn't eight lowercase hex doesn't pair" "gone not-listed" "$(lv "$(hold plugin-api)")"
+listing "$(row plugin_api-0000abcd)" "$(row plugin_api-1111abcd)"
+eq "two matching rows read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api)")"
+listing '"not a row"' "$(row plugin_api-0000abcd)"
+eq "a listing entry that isn't an object is passed over" "live listed" "$(lv "$(hold plugin-api)")"
+
+echo "== identity_clean =="
+OUT=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<EOF
+{"dispatch_id": "$DID", "session_name": "plugin_api-0000abcd", "instance_name": "ws+plugin_api-0000abcd",
+ "session_id": "9f8e7d6c-5b4a-4321-9876-543210fedcba", "workspace_root": "/ws", "extra": "x"}
+EOF
+)
+eq "the five shaped members are kept and others dropped" \
+    'dispatch_id,instance_name,session_id,session_name,workspace_root' "$(jq -r 'keys | join(",")' <<<"$OUT")"
+OUT=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<'EOF'
+{"dispatch_id": "not-a-uuid", "session_name": "Plugin-0000abcd", "instance_name": "+x-0000abcd",
+ "session_id": 7, "workspace_root": "relative/path"}
+EOF
+)
+eq "members that fail their shape are dropped" '{}' "$OUT"
+eq "a root with a newline is dropped" '{}' "$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<<'{"workspace_root": "/a\nb"}')"
+eq "an identity that isn't an object is {}" '{}' "$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<<'"x"')"
+
+done_tests worker-join

@@ -1,0 +1,325 @@
+# worker-join.sh -- whether a holding's worker is still there, as niwa lists it.
+#
+# Sourced, never run. Callers set PROG and `set -uo pipefail` first. bash 3.2.
+# docs/designs/DESIGN-cf3-record-matches-niwa.md is the design.
+#
+# A holding names a worker the coordinator dispatched. Whether that worker
+# still exists is niwa's answer, never the record's: a worker a person removed
+# with niwa is gone the moment its listing row is, and holds no slot under the
+# cap from then on. Every reader that decides it asks the functions here, so
+# for one listing and one holding they all give the same answer.
+#
+# The step: one script run's private cache directory (mode 0700), opened by
+# wj_open or by the first function that needs it, holding the listing read
+# for this run and rd_deadline's files. A step reads `niwa list --json` at
+# most once per workspace root, under a budget of COORD_READ_BUDGET seconds
+# (default 20) for the whole step and COORD_READ_DEADLINE seconds (default
+# 10) for one read.
+#
+#   wj_open [<dir>]
+#       Opens the step: a new private directory inside <dir> (the caller's
+#       own temporary directory, which it removes on exit), or with no <dir>
+#       one from mktemp -d, removed by an EXIT trap added to the caller's.
+#       Starts the budget and opens rd_deadline's idle pipe when no one has.
+#       Once open, later calls return at once. Call it in the script's main
+#       shell: a step opened inside `$(...)` lasts only as long as that.
+#       Returns 2 when no directory can be made.
+#
+#   wj_listing <root>
+#       The listing of workspace root <root>: sets WJ_OUTCOME to good,
+#       listing-failed, listing-timeout, listing-invalid or
+#       workspace-unreadable and WJ_LISTING to the cached listing's path
+#       (empty unless good), and prints that path. The first call of a step
+#       runs `"${NIWA:-niwa}" list --json` from the root under rd_deadline
+#       with the smaller of the per-read deadline and the budget left; every
+#       later one reuses the answer. A call with no budget left records
+#       listing-timeout without running anything. A listing is good only when
+#       niwa exits 0 within its deadline and prints a JSON array. A root is
+#       unreadable when it isn't a directory, holds no .niwa/, or isn't the
+#       manager's own workspace root (dispatch-common.sh dc_workspace_root,
+#       from the working directory): a kept root is only ever compared with
+#       that one, so a stored path never steers the read. Returns 0.
+#
+#   wj_liveness <holding-json>
+#       Prints {liveness, reason, row}: live (reason listed, row the paired
+#       listing row), gone (reason not-listed, row null) or unknown (row
+#       null). A holding whose dispatch status is `dispatching` is unknown
+#       with reason dispatching before any read. A listing that isn't good
+#       makes it unknown with the listing's outcome as the reason. With a
+#       kept identity (the holding's `identity`, cleaned by state-schema.jq
+#       identity_clean) naming a dispatch id or an instance name, the root is
+#       its workspace_root (the manager's own when it keeps none), and a row
+#       pairs when its `dispatch_id` or `authority.dispatch_id` is the kept
+#       dispatch id, or its `name` is the kept instance name; rows pairing on
+#       the top-level `dispatch_id` are preferred. With none, the root is the
+#       manager's own and a row matches when its `session_name`, or its
+#       `name` after the `+`, is the topic's niwa slug, `-` and eight
+#       lowercase hex digits. One row is live, none is gone, and two or more
+#       is unknown with reason ambiguous. Kept values are compared as data
+#       only, never put into a regex. Returns 0, or 2 when the holding isn't
+#       a JSON object.
+#
+# It also holds rd_idle and rd_deadline, the pure-bash deadline every read
+# here and in reconcile runs under (reconcile-deps.sh sources this file).
+#
+# Requires: bash 3.2+, jq, mkfifo, and pkill (procps on Linux, base system on
+# macOS); dispatch-common.sh, which it sources when its caller hasn't.
+
+WJ_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+rd_valid_secs()   { [[ $1 =~ ^[1-9][0-9]{0,3}$ ]]; }
+
+# rd_deadline SECS CMD... -- run CMD with a deadline, in pure bash because
+# macOS has no timeout(1). CMD's stdout goes to a file, not a pipe, so a
+# grandchild left running can't hold the caller's $(...) open past the
+# deadline; the file is printed once CMD has ended. At the deadline CMD and
+# its children get TERM, and KILL a second later. Exit status is CMD's, or
+# 124 when the deadline ended it. CMD's stderr passes through.
+#
+# A read is most of what the reconcile pass does, so this costs as few
+# processes as it can (shirabe#750): the watcher waits with `read -t` on a
+# FIFO nobody writes to rather than a sleep(1), the markers are made by
+# redirection, and the file's name is a tag for the shell and a counter in the
+# caller's private directory rather than a mktemp per call. Only `cat` and
+# `rm` run on every call, and pkill only when a deadline ends a command.
+#
+# The names are simple, so they rest on two rules. The directory is the
+# caller's own, made by mktemp -d for this run (see rd_idle), so nothing
+# outside the run can plant a file or a symlink at a name, and nothing left by
+# an earlier run is found there. And no two calls running at once share a
+# name: a counter bumped inside `$(...)` is lost when it returns, so calls
+# from one shell reuse a name, which is safe only because each call removes its
+# files before it returns and the next one starts. Any subshell that calls this
+# while another shell can too (a background job, either side of a pipeline, a
+# process substitution) must first set RD_SHELL to a tag of its own and RD_N to
+# 0: reconcile-check.sh's inventory pool jobs (rc_job) do, and no other caller
+# runs reads side by side. wj_listing sets its own tag and directory.
+#
+# A read that can't be started because rd_idle failed (no mkfifo, no
+# directory) returns 125 without running CMD: a failed read, which every
+# caller treats as not verified. 125 is no reader's own code, so a caller
+# that gives one of CMD's codes a meaning (koto's 2, "not found") never
+# mistakes this for it.
+RD_SHELL=m
+RD_N=0
+RD_IDLE=""
+RD_DIR=""
+# rd_idle DIR -- open the idle FIFO on fd 7 in DIR, once, so every subshell
+# inherits it, and keep DIR for rd_deadline's files. DIR is the calling
+# script's own private directory, which it removes on exit. A script that
+# calls rd_deadline calls this in its main shell before its first read: a
+# FIFO opened first inside a `$(...)` would be opened again by every call.
+rd_idle() {
+    [ -n "$RD_IDLE" ] && return 0
+    [ -n "${1:-}" ] && [ -d "$1" ] || return 1
+    mkfifo "$1/idle" && exec 7<>"$1/idle" || return 1
+    RD_DIR=$1
+    RD_IDLE=1
+}
+rd_deadline() {
+    local secs=$1 pid watcher rc out tries=0
+    shift
+    rd_valid_secs "$secs" || secs=8
+    [ -n "$RD_IDLE" ] || return 125
+    RD_N=$((RD_N + 1))
+    out="$RD_DIR/read.$RD_SHELL.$RD_N"
+    # A name an interrupted call left files under is passed over, by builtin
+    # tests so it costs no process: a stale .done would disable the deadline,
+    # a stale .late would force 124, and a stale .ready would let the TERM
+    # below go out before this call's watcher is ready.
+    while [ -e "$out" ] || [ -e "$out.done" ] || [ -e "$out.late" ] || [ -e "$out.ready" ]; do
+        RD_N=$((RD_N + 1))
+        out="$RD_DIR/read.$RD_SHELL.$RD_N"
+    done
+    "$@" > "$out" &
+    pid=$!
+    # The ready mark is the watcher's first command; the caller sends it no
+    # TERM before the mark is down (see below).
+    (
+        : > "$out.ready"
+        read -r -t "$secs" _ <&7
+        # CMD ended and the caller is stopping this watcher: nothing is late.
+        [ -e "$out.done" ] && exit 0
+        : > "$out.late"
+        pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null
+        read -r -t 1 _ <&7
+        pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
+    ) >/dev/null 2>&1 &
+    watcher=$!
+    wait "$pid"
+    rc=$?
+    : > "$out.done"
+    # No TERM goes to the watcher until it has marked itself ready. bash 5
+    # runs a parent's traps in a subshell it has just forked when a signal
+    # lands before the subshell has run its first command, so a TERM sent the
+    # moment a quick CMD ended would run the caller's EXIT trap in the
+    # watcher: reconcile-check.sh's removes the inventory's working files and
+    # this directory mid-run, and the inventory then reports its working files
+    # removed. dispatch-common.sh's dc_with_deadline waits the same way
+    # (shirabe#987). The wait spins on builtins for the millisecond or two a
+    # fork takes, then polls 0.01s apart, and gives up after about a second or
+    # as soon as the watcher is gone, so it can't hold the call.
+    while [ ! -e "$out.ready" ] && [ "$tries" -lt 1000 ] && kill -0 "$watcher" 2>/dev/null; do
+        tries=$((tries + 1))
+    done
+    tries=0
+    while [ ! -e "$out.ready" ] && [ "$tries" -lt 100 ] && kill -0 "$watcher" 2>/dev/null; do
+        sleep 0.01
+        tries=$((tries + 1))
+    done
+    # The watcher waits in a builtin, so there's no sleep of its own to stop:
+    # killing it is enough. If the deadline fired, a pkill it started may
+    # outlive it by a moment; CMD has ended by then either way.
+    kill "$watcher" 2>/dev/null
+    wait "$watcher" 2>/dev/null
+    [ -e "$out.late" ] && rc=124
+    cat "$out"
+    rm -f "$out" "$out.done" "$out.late" "$out.ready"
+    return "$rc"
+}
+
+# ---- the step -----------------------------------------------------------------
+# Kept across a second sourcing: a script that sources this file again (through
+# dispatch-common.sh, say) keeps the step it opened.
+WJ_DIR=${WJ_DIR:-}
+WJ_START=${WJ_START:-}
+WJ_OWN_ROOT=${WJ_OWN_ROOT:-}
+WJ_OUTCOME=""
+WJ_LISTING=""
+
+# wj_secs <value> <default>: a budget setting, the default when unset
+# or not 1 to 9999 seconds.
+wj_secs() {
+    if rd_valid_secs "${1:-}"; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
+}
+
+wj_open() {
+    local d prev
+    [ -n "$WJ_DIR" ] && [ -d "$WJ_DIR" ] && return 0
+    declare -F dc_workspace_root > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 2
+    if [ -n "${1:-}" ]; then
+        [ -d "$1" ] || return 2
+        d=$(mktemp -d "$1/worker-join.XXXXXX") || return 2
+    else
+        d=$(mktemp -d "${TMPDIR:-/tmp}/worker-join.XXXXXX") || return 2
+        # Added to the caller's EXIT trap, never in place of it. trap -p quotes
+        # the command in single quotes, an inner one as '\''.
+        prev=$(trap -p EXIT)
+        prev=${prev#trap -- \'}
+        prev=${prev%\' EXIT}
+        prev=${prev//\'\\\'\'/\'}
+        # shellcheck disable=SC2064
+        trap "rm -rf '$d'${prev:+; $prev}" EXIT
+    fi
+    chmod 700 "$d" || return 2
+    WJ_DIR=$d
+    WJ_START=$(date +%s)
+    WJ_OWN_ROOT=$(dc_workspace_root 2> /dev/null) || WJ_OWN_ROOT=""
+    # The idle pipe rd_deadline waits on: any open one serves, so a caller's
+    # own is kept.
+    [ -n "$RD_IDLE" ] || rd_idle "$d" || return 2
+}
+
+# wj_niwa_list <root>: niwa's listing, run from the root.
+wj_niwa_list() {
+    cd "$1" 2> /dev/null && "${NIWA:-niwa}" list --json < /dev/null 2> /dev/null
+}
+
+wj_listing() {
+    local root=${1:-} budget deadline left secs rc
+    WJ_OUTCOME="" WJ_LISTING=""
+    wj_open || { WJ_OUTCOME=listing-failed; return 0; }
+    if [ -z "$root" ] || [ -z "$WJ_OWN_ROOT" ] || [ "$root" != "$WJ_OWN_ROOT" ] \
+        || [ ! -d "$root" ] || [ ! -d "$root/.niwa" ]; then
+        WJ_OUTCOME=workspace-unreadable
+        return 0
+    fi
+    # The one root a step reads is the manager's own, so its answer is kept
+    # under one name.
+    if [ -f "$WJ_DIR/own.outcome" ]; then
+        WJ_OUTCOME=$(cat "$WJ_DIR/own.outcome")
+    else
+        budget=$(wj_secs "${COORD_READ_BUDGET:-}" 20)
+        deadline=$(wj_secs "${COORD_READ_DEADLINE:-}" 10)
+        left=$((budget - ($(date +%s) - WJ_START)))
+        if [ "$left" -le 0 ]; then
+            WJ_OUTCOME=listing-timeout
+        else
+            secs=$deadline
+            [ "$left" -lt "$secs" ] && secs=$left
+            # Its own tag and directory for rd_deadline's files, whoever
+            # opened the idle pipe.
+            local RD_SHELL=wj RD_N=0 RD_DIR=$WJ_DIR RD_IDLE=1
+            rd_deadline "$secs" wj_niwa_list "$root" > "$WJ_DIR/own.raw" 2> /dev/null
+            rc=$?
+            case "$rc" in
+                0) if jq -e 'type == "array"' "$WJ_DIR/own.raw" > /dev/null 2>&1; then
+                       WJ_OUTCOME=good
+                       mv "$WJ_DIR/own.raw" "$WJ_DIR/own.json" || WJ_OUTCOME=listing-failed
+                   else
+                       WJ_OUTCOME=listing-invalid
+                   fi ;;
+                124) WJ_OUTCOME=listing-timeout ;;
+                *) WJ_OUTCOME=listing-failed ;;
+            esac
+            rm -f "$WJ_DIR/own.raw"
+        fi
+        printf '%s\n' "$WJ_OUTCOME" > "$WJ_DIR/own.outcome"
+    fi
+    if [ "$WJ_OUTCOME" = good ]; then
+        WJ_LISTING=$WJ_DIR/own.json
+        printf '%s\n' "$WJ_LISTING"
+    fi
+    return 0
+}
+
+# wj_answer <liveness> <reason> [<row-json>]: the answer wj_liveness prints.
+wj_answer() {
+    jq -nc --arg l "$1" --arg r "$2" --argjson row "${3:-null}" '{liveness: $l, reason: $r, row: $row}'
+}
+
+wj_liveness() {
+    local h=$1 id root slug matches n
+    printf '%s' "$h" | jq -e 'type == "object"' > /dev/null 2>&1 || return 2
+    if [ "$(printf '%s' "$h" | jq -r '.dispatch_status // ""')" = dispatching ]; then
+        wj_answer unknown dispatching
+        return 0
+    fi
+    wj_open || { wj_answer unknown listing-failed; return 0; }
+    id=$(printf '%s' "$h" | jq -c -L "$WJ_HERE" 'include "state-schema"; .identity // {} | identity_clean') || return 2
+    root=$(printf '%s' "$id" | jq -r '.workspace_root // ""')
+    [ -n "$root" ] || root=$WJ_OWN_ROOT
+    wj_listing "$root" > /dev/null
+    if [ "$WJ_OUTCOME" != good ]; then
+        wj_answer unknown "$WJ_OUTCOME"
+        return 0
+    fi
+    if printf '%s' "$id" | jq -e 'has("dispatch_id") or has("instance_name")' > /dev/null; then
+        matches=$(jq -c --argjson id "$id" '
+            [.[] | select(type == "object")] as $rows
+            | [$rows[] | select($id.dispatch_id != null and .dispatch_id == $id.dispatch_id)] as $top
+            | if ($top | length) > 0 then $top
+              else [$rows[] | select(($id.dispatch_id != null and ((.authority // {}) | type) == "object"
+                                       and .authority.dispatch_id == $id.dispatch_id)
+                                     or ($id.instance_name != null and .name == $id.instance_name))] end' "$WJ_LISTING") || return 2
+    else
+        slug=$(dc_niwa_slug "$(printf '%s' "$h" | jq -r '.worker // ""')")
+        if [ -z "$slug" ]; then
+            matches='[]'
+        else
+            matches=$(jq -c --arg s "$slug" '
+                def named: type == "string" and startswith($s + "-")
+                    and (.[($s | length) + 1:] | test("^[0-9a-f]{8}$"));
+                [.[] | select(type == "object")
+                 | select((.session_name | named)
+                          or ((.name | type) == "string" and (.name | contains("+"))
+                              and (.name | sub("^[^+]*[+]"; "") | named)))]' "$WJ_LISTING") || return 2
+        fi
+    fi
+    n=$(printf '%s' "$matches" | jq length) || return 2
+    case "$n" in
+        0) wj_answer gone not-listed ;;
+        1) wj_answer live listed "$(printf '%s' "$matches" | jq -c '.[0]')" ;;
+        *) wj_answer unknown ambiguous ;;
+    esac
+}

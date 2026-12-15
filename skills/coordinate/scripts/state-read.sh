@@ -26,7 +26,8 @@
 #       refused (2).
 #       Writes <out> (the record, normalize_state's JSON),
 #       <out>.state (the keys as assembled, pushed heads included),
-#       <out>.pushed (the pushed heads, {worker topic: sha}), <out>.meta
+#       <out>.pushed (the pushed heads, {worker topic: sha}), <out>.identity
+#       (the kept worker identities, {worker topic: identity}), <out>.meta
 #       (record/meta as the read found it, standing_used included) and
 #       <out>.err (the read's stderr, or the rule the state breaks).
 #       Returns 0 read; 2 the read failed; 4 the session holds no record/meta
@@ -359,7 +360,8 @@ rs_sections_direct() {
 # rs_session_read <out> <session> <scope> <name> [<fields>]: the files
 # rs_record writes: <out> the record as state-schema.jq's normalize_state
 # gives it, <out>.state the keys as assembled (pushed heads included),
-# <out>.pushed the pushed heads, {worker topic: sha}, and <out>.meta the
+# <out>.pushed the pushed heads, {worker topic: sha}, <out>.identity the
+# kept worker identities, {worker topic: identity}, and <out>.meta the
 # record/meta the read was taken at. normalize_state is what gives every
 # reader the same JSON for one state (PRD R19). With <fields>, only those
 # sections are read (rs_session_state), checked and handed out: <out> holds
@@ -392,8 +394,15 @@ rs_session_read() {
         return 65
     fi
     jq '[(.holdings // [])[] | select((.pushed_head // "") != "") | {(.worker): .pushed_head}] | add // {}' "$out.state" > "$out.pushed" || return 2
+    # A holding's worker identity is kept beside its row the same way, and read
+    # into <out>.identity, {worker topic: identity}, each one cleaned
+    # (state-schema.jq identity_clean): a member that fails its shape is left
+    # out, never refused, and a holding left with none is absent.
+    jq -L "$HERE" 'include "state-schema";
+        [(.holdings // [])[] | select(has("identity")) | (.identity | identity_clean) as $i
+         | select($i != {}) | {(.worker): $i}] | add // {}' "$out.state" > "$out.identity" || return 2
     if ! jq -L "$HERE" --arg only "$only" 'include "state-schema";
-            if has("holdings") then .holdings |= map(del(.pushed_head)) else . end | normalize_state([])
+            if has("holdings") then .holdings |= map(del(.pushed_head, .identity)) else . end | normalize_state([])
             | if $only == "" then . else ($only | split(" ")) as $o
                 | with_entries(select(.key == "scope" or .key == "written" or (.key as $k | $o | index($k)) != null)) end' \
             "$out.state" > "$out" 2> "$out.check"; then
@@ -639,7 +648,7 @@ rs_rotation_open() {
 # ---- one read per step (rs_once_begin, rs_once_drop) -------------------------
 # The step's read lives in $RS_ONCE/read.<n>, where n ($RS_ONCE/gen, 0 when
 # absent) counts the step's writes: key (which record it is) and the files
-# rs_session_read writes for a json read (s, s.err, s.md, s.raw, s.pushed).
+# rs_session_read writes for a json read (s, s.err, s.md, s.raw, s.pushed, s.identity).
 #
 # A write moves n on before it removes the old read. A deadline stops a read's
 # process but not always its children, so a read the step gave up on can land
@@ -722,7 +731,7 @@ rs_once_record() {
     rs_fields_cover "$(cat "$r/fields" 2> /dev/null)" "$want" || return 99
     cp "$r/s.err" "$out.err" && cp "$r/s.meta" "$out.meta" || return 99
     if [ -z "$want" ] || [ "$want" = "$(cat "$r/fields")" ]; then
-        cp "$r/s" "$out" && cp "$r/s.state" "$out.state" && cp "$r/s.pushed" "$out.pushed" || return 99
+        cp "$r/s" "$out" && cp "$r/s.state" "$out.state" && cp "$r/s.pushed" "$out.pushed" && cp "$r/s.identity" "$out.identity" || return 99
         return 0
     fi
     for f in s s.state; do
@@ -731,8 +740,8 @@ rs_once_record() {
             "$r/$f" > "$out${f#s}" 2> /dev/null || return 99
     done
     case " $want " in
-        *" holdings "*) cp "$r/s.pushed" "$out.pushed" || return 99 ;;
-        *) echo '{}' > "$out.pushed" ;;
+        *" holdings "*) cp "$r/s.pushed" "$out.pushed" && cp "$r/s.identity" "$out.identity" || return 99 ;;
+        *) echo '{}' > "$out.pushed"; echo '{}' > "$out.identity" ;;
     esac
 }
 

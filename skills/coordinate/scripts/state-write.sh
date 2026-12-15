@@ -35,8 +35,9 @@
 #
 # Usage:
 #   state-write.sh --session S --state-file F [--end YYYY-MM-DD]
-#                   [--pushed-head TOPIC SHA]
+#                   [--pushed-head TOPIC SHA] [--identity TOPIC FILE]
 #   state-write.sh --session S --pushed-head TOPIC SHA
+#   state-write.sh --session S --identity TOPIC FILE
 #   state-write.sh [--session S] --scope roadmap|discipline --name N --repo O/R
 #                   --skip-session-checks --state-file F [...]   (tests)
 #
@@ -49,6 +50,10 @@
 # With no --state-file it sets the head and nothing else: core_write_pushed
 # rewrites the one session key that keeps it, past this script's session
 # checks but none of the state's, since the state doesn't change.
+# --identity sets the worker identity kept beside TOPIC's holding the same way,
+# from FILE, a JSON object: its members that hold their shape
+# (state-schema.jq identity_clean) replace the kept identity whole, and {}
+# clears it. With no --state-file core_write_identity sets it and nothing else.
 # The run must have a found record (`coord-log.sh run-facts`); the override
 # flags stand in for it in tests, with RS_SESSION naming the session.
 #
@@ -69,6 +74,7 @@ PROG=state-write
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= STATE_FILE= END=
 SKIP_CHECKS=0 PUSHED_SET=0 PUSHED_TOPIC= PUSHED_HEAD=
+IDENTITY_SET=0 IDENTITY_TOPIC= IDENTITY_FILE=
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
@@ -80,12 +86,13 @@ while [ $# -gt 0 ]; do
         --state-file) [ $# -ge 2 ] || usage; STATE_FILE=$2; shift 2 ;;
         --end) [ $# -ge 2 ] || usage; END=$2; shift 2 ;;
         --pushed-head) [ $# -ge 3 ] || usage; PUSHED_SET=1; PUSHED_TOPIC=$2; PUSHED_HEAD=$3; shift 3 ;;
+        --identity) [ $# -ge 3 ] || usage; IDENTITY_SET=1; IDENTITY_TOPIC=$2; IDENTITY_FILE=$3; shift 3 ;;
         --skip-session-checks) SKIP_CHECKS=1; shift ;;
         *) usage ;;
     esac
 done
 if [ -z "$STATE_FILE" ]; then
-    [ "$PUSHED_SET" = 1 ] && [ -z "$END" ] || usage
+    [ $((PUSHED_SET + IDENTITY_SET)) = 1 ] && [ -z "$END" ] || usage
 else
     [ -r "$STATE_FILE" ] || usage
 fi
@@ -103,4 +110,11 @@ lib_write_guard
 if [ "$PUSHED_SET" = 1 ]; then
     CORE_PUSHED_SET=1 CORE_PUSHED_TOPIC=$PUSHED_TOPIC CORE_PUSHED_HEAD=$PUSHED_HEAD
 fi
-if [ -z "$STATE_FILE" ]; then core_write_pushed; else core_write; fi
+if [ "$IDENTITY_SET" = 1 ]; then
+    core_identity_load "$IDENTITY_TOPIC" "$IDENTITY_FILE"
+fi
+if [ -z "$STATE_FILE" ]; then
+    if [ "$IDENTITY_SET" = 1 ]; then core_write_identity; else core_write_pushed; fi
+else
+    core_write
+fi

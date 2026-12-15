@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# A niwa stand-in for /coordinate's script tests. Not shipped behaviour: a test
+# puts this directory first on PATH (test-lib.sh does), or names this file in
+# NIWA.
+#
+# `list --json` prints the listing in the file NIWA_LISTING names. With
+# NIWA_LISTING unset it fails (exit 1), as a niwa that can't be read does, so
+# a suite that never sets one reads every worker as unknown and keeps its
+# counts. NIWA_LIST_MODE=fail fails it anyway, =sleep sleeps NIWA_LIST_SLEEP
+# seconds (default 30) first, and =invalid prints a JSON object, not an array.
+#
+# `dispatch --help` lists --brief, --detach, --json, --name and --skill.
+# `dispatch <prompt> --name <topic> --detach [--json] ...` launches a worker
+# named `<slug>-<NIWA_HEX>` (NIWA_HEX default 0000abcd; the slug is niwa's,
+# lowercase with every other run of characters one `_`) in instance
+# `ws+<session name>`, with dispatch id NIWA_DID and session id NIWA_HID
+# (defaults below), from the directory it runs in as the workspace root. Its
+# row is added to the NIWA_LISTING file when one is named. With --json it
+# prints a niwa.dispatch/v1 document, else niwa's report lines.
+#
+# Every call is appended to NIWA_CALLS, or $KOTO_STORE/niwa.calls when that is
+# unset and KOTO_STORE is set, as its arguments (the prompt left out).
+set -uo pipefail
+calls=${NIWA_CALLS:-${KOTO_STORE:+$KOTO_STORE/niwa.calls}}
+log() { [ -z "$calls" ] || printf '%s\n' "$*" >> "$calls"; }
+case "${1:-}" in
+    list)
+        log "$*"
+        [ -n "${NIWA_LISTING:-}" ] || { echo "niwa stand-in: no listing" >&2; exit 1; }
+        case "${NIWA_LIST_MODE:-}" in
+            fail) echo "niwa stand-in: list failed" >&2; exit 1 ;;
+            sleep) sleep "${NIWA_LIST_SLEEP:-30}" ;;
+            invalid) echo '{"sessions": "not an array"}'; exit 0 ;;
+        esac
+        cat "$NIWA_LISTING"
+        ;;
+    dispatch)
+        shift
+        if [ "${1:-}" = --help ]; then
+            log "dispatch --help"
+            printf 'Flags:\n      --brief string\n      --detach\n      --json\n      --name string\n      --skill string\n'
+            exit 0
+        fi
+        shift # the prompt
+        topic="" json=0 args=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --name) topic=${2:-}; args="$args --name $topic"; shift 2 ;;
+                --json) json=1; args="$args --json"; shift ;;
+                --brief | --skill) args="$args $1"; shift 2 ;;
+                *) args="$args $1"; shift ;;
+            esac
+        done
+        log "dispatch$args"
+        slug=$(printf '%s' "$topic" | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//')
+        name="$slug-${NIWA_HEX:-0000abcd}"
+        did=${NIWA_DID:-5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b}
+        hid=${NIWA_HID:-9f8e7d6c-5b4a-4321-9876-543210fedcba}
+        root=$(pwd -P)
+        row=$(jq -nc --arg n "ws+$name" --arg s "$name" --arg d "$did" --arg p "$root/ws+$name" \
+            '{name: $n, session_name: $s, dispatch_id: $d, path: $p, authority: {dispatch_id: $d}}')
+        if [ -n "${NIWA_LISTING:-}" ]; then
+            [ -s "$NIWA_LISTING" ] || echo '[]' > "$NIWA_LISTING"
+            jq -c --argjson r "$row" '. + [$r]' "$NIWA_LISTING" > "$NIWA_LISTING.tmp" && mv "$NIWA_LISTING.tmp" "$NIWA_LISTING"
+        fi
+        if [ "$json" = 1 ]; then
+            jq -nc --arg d "$did" --arg h "$hid" --arg s "$name" --arg r "$root" \
+                '{schema: "niwa.dispatch/v1", session: {dispatch_id: $d, session_id: $h, short_id: ($h[0:8]),
+                  session_name: $s, instance_name: ("ws+" + $s), instance_path: ($r + "/ws+" + $s),
+                  workspace_root: $r, agent: "claude"}}'
+        else
+            printf 'Dispatched session %s\n  instance: %s\n  session name: %s\n' "$hid" "$root/ws+$name" "$name"
+        fi
+        ;;
+    *) log "$*"; echo "niwa stand-in: unexpected: $*" >&2; exit 9 ;;
+esac

@@ -89,7 +89,10 @@
 # worker's Claude jobs on this host are all finished (dispatch-common.sh
 # dc_topic_stopped) is stopped and leaves the active count, whatever its
 # pull request's state, though a stopped row that is also parked still
-# counts as parked (shirabe#1419); every other Holdings row is active. CAP and PARKED_BOUND are the
+# counts as parked (shirabe#1419); one whose worker a good niwa listing no
+# longer shows is gone and leaves it too, while one whose listing couldn't be
+# read keeps its slot (worker-join.sh wj_liveness, as pick-facts.sh reads it);
+# every other Holdings row is active. CAP and PARKED_BOUND are the
 # session's variables, each overridden by the record's Run `cap` or
 # `parked-bound` row when there is one. The detail goes to context key coord/dispatch_check.json.
 #
@@ -565,9 +568,10 @@ if { [ "$CHOICE" = dispatch ] || [ "$CHOICE" = scope ] || [ "$CHOICE" = scope_ah
 fi
 
 # The cap and the parked bound.
-lib_parked "$T/holdings.json" "$T/counted.json" || lib_die2 "a holding's pull request read failed"
+[ -s "$T/parsed.json.identity" ] || echo '{}' > "$T/parsed.json.identity"
+lib_parked "$T/holdings.json" "$T/counted.json" "$T/parsed.json.identity" || lib_die2 "a holding's pull request read failed"
 PARKED=$(jq '[.[] | select(.parked)] | length' "$T/counted.json")
-ACTIVE=$(jq '[.[] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length' "$T/counted.json")
+ACTIVE=$(jq "$LIB_JQ_ACTIVE"' [.[] | select(lib_active)] | length' "$T/counted.json")
 ATCAP=0
 # send_execution moves a worker already counted only when the unit really is
 # a scoping-ahead holding; otherwise it would start a worker, and is judged as

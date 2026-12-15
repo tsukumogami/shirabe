@@ -215,6 +215,12 @@
 #      re-brief and a sent execution move the same worker, so rebind copies
 #      both ids to the new key (carry_identity); a new worker's dispatch
 #      writes its own. Neither id goes into the brief or the holding row.
+#      When `niwa dispatch --help` lists --json, the launch passes it and
+#      takes the session name and both ids from niwa's niwa.dispatch/v1
+#      document, and the document's dispatch id, session name, instance
+#      name, session id and workspace root are kept beside the holding
+#      (state-holding.sh --identity), where worker-join.sh pairs the holding
+#      with niwa's listing by them.
 #      A confirmed launch also sends one `dispatched` event through
 #      scripts/emit-event.sh (docs/designs/DESIGN-fleet-cost-emit.md), run as
 #      a child whose output and status are ignored: the leg's request and
@@ -985,15 +991,54 @@ dispatch_prompt() {
 # take, the launch runs once more without it (niwa then applies the
 # workspace's `default_dispatch_profile`), since niwa refuses a profile
 # before it provisions anything.
+#
+# A worker's launch (not a successor's) also passes --json when the help lists
+# it: niwa then prints a niwa.dispatch/v1 document in place of its report, and
+# launch_session reads the worker's identity from it (launch_name, and
+# keep_identity for the record).
 LOG=""
 RC=0
+JSON_ARGS=()
+
+# launch_session: the `session` object of the niwa.dispatch/v1 document the
+# launch printed, compact, or nothing when LOG holds none.
+launch_session() {
+    [ -n "${LOG:-}" ] && [ -f "$LOG" ] || return 0
+    jq -c 'select(type == "object" and .schema == "niwa.dispatch/v1" and (.session | type) == "object") | .session' \
+        "$LOG" 2>/dev/null | head -1
+}
+
+# launch_name: the session name the launch reports, from its document or its
+# `session name:` line.
+launch_name() {
+    local s
+    s=$(launch_session)
+    if [ -n "$s" ]; then
+        printf '%s' "$s" | jq -r '.session_name // "" | strings'
+    else
+        sed -n 's/^[[:space:]]*session name: //p' "$LOG" | head -1
+    fi
+}
+
+# launch_hid: the Claude session id the launch reports, from its document's
+# session_id or its `Dispatched session` line; nothing when it reports none.
+launch_hid() {
+    local s
+    s=$(launch_session)
+    if [ -n "$s" ]; then
+        printf '%s' "$s" | jq -r '.session_id // "" | strings'
+    elif [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+        sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//'
+    fi
+}
 launch_niwa() {
     local prompt=$1 topic=$2
     shift 2
     LOG="$WORK/niwa.out"
     (cd "$ROOT" && dc_with_deadline "$DEADLINE" "$NIWA" dispatch "$prompt" --name "$topic" --detach \
         ${1+"$@"} ${GRANT_ARGS[@]+"${GRANT_ARGS[@]}"} ${PARENT_ARGS[@]+"${PARENT_ARGS[@]}"} \
-        ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"}) >"$LOG" 2>"$WORK/niwa.err"
+        ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"} \
+        ${JSON_ARGS[@]+"${JSON_ARGS[@]}"}) >"$LOG" 2>"$WORK/niwa.err"
     RC=$?
     cat "$WORK/niwa.err" >&2
     if [ "$RC" -ne 0 ] && [ "$DEFAULT_PROFILE" = 1 ] &&
@@ -2045,33 +2090,51 @@ confirm() {
 # has no `Dispatched session` line is reported, and its key keeps no harness
 # id. A resumed run has no niwa output to read. A holding on the message path
 # has no key, and a key that can't be read or written is reported, never
-# fatal: the worker is launched either way.
+# fatal: the worker is launched either way. A launch that printed niwa's
+# niwa.dispatch/v1 document (--json) gives both ids from its `session` object
+# instead, and its dispatch id, session name, instance name, session id and
+# workspace root go beside the holding too (state-holding.sh --identity), on
+# either return path; a write that fails is reported the same way.
 keep_identity() {
-    local rp hid="" did="" key rc
+    local rp hid="" did="" key rc doc
+    doc=$(launch_session)
+    # niwa's document names the worker whole: its five values go beside the
+    # holding (state-holding.sh --identity, which keeps those that hold their
+    # shape), so every reader pairs the holding with niwa's listing by them.
+    if [ -n "$doc" ]; then
+        printf '%s' "$doc" | jq -c '{dispatch_id, session_name, instance_name, session_id, workspace_root}
+            | with_entries(select(.value | type == "string"))' >"$WORK/identity.json" &&
+            bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err" ||
+            printf '%s: the worker identity for %s was not kept beside its holding: %s\n' "$PROG" "$TOPIC" \
+                "$(head -1 "$WORK/identity.err" 2>/dev/null)" >&2
+    fi
     rp=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     case "$rp" in message | '') return 0 ;; esac
     if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        if ! grep -q '^Dispatched session ' "$LOG"; then
+        hid=$(launch_hid)
+        if [ -z "$hid" ]; then
             printf '%s: niwa printed no harness id for %s: its leg key keeps no worker identity\n' "$PROG" "$TOPIC" >&2
-        else
-            hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//')
-            [[ $hid =~ $DC_RE_HARNESS_ID ]] || {
-                printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
-                hid=""
-            }
+        elif ! [[ $hid =~ $DC_RE_HARNESS_ID ]]; then
+            printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
+            hid=""
         fi
     fi
-    # A launch confirmed from niwa's own output hasn't read the listing, which
-    # is where the dispatch id is: read it once here. A listing that can't be
-    # read, or has no row for the topic, leaves the dispatch id absent.
-    if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
-        find_session >/dev/null ||
-            printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
+    # The document names the dispatch id. A launch confirmed from niwa's
+    # report hasn't read the listing, which is where the dispatch id is then:
+    # read it once here. A listing that can't be read, or has no row for the
+    # topic, leaves the dispatch id absent.
+    if [ -n "$doc" ]; then
+        did=$(printf '%s' "$doc" | jq -r '.dispatch_id // "" | strings') || did=""
+    else
+        if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
+            find_session >/dev/null ||
+                printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
+        fi
+        if [ -f "$WORK/listed.json" ]; then
+            did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || did=""
+        fi
     fi
-    if [ -f "$WORK/listed.json" ]; then
-        did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || did=""
-        [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
-    fi
+    [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
     [ -n "$hid$did" ] || return 0
     key=$(dc_leg_get "$SESSION" "${rp%%:*}" "${rp#*:}")
     rc=$?
@@ -2116,11 +2179,16 @@ EOF
         name=$(jq -r 'select(.scope == "roadmap") | .name // empty | strings' "$UNITS_FILE") || name=""
         [ -z "$name" ] || roadmap="ROADMAP-$name"
     fi
-    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
-    fi
-    if [ -f "$WORK/listed.json" ]; then
-        wd=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || wd=""
+    if [ -n "$(launch_session)" ]; then
+        ws=$(launch_hid)
+        wd=$(launch_session | jq -r '.dispatch_id // "" | strings') || wd=""
+    else
+        if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+            ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
+        fi
+        if [ -f "$WORK/listed.json" ]; then
+            wd=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || wd=""
+        fi
     fi
     slug=$(dc_scope_slug "$SESSION") || slug=""
     # The row's mode is its flags (`--auto --no-merge`); the event carries them
@@ -2418,10 +2486,11 @@ case "$HELP" in
         ;;
 esac
 
-# Launch (launch_niwa).
+# Launch (launch_niwa), asking for niwa's document when it can print one.
+help_lists --json && JSON_ARGS=(--json)
 launch_niwa "$PROMPT" "$TOPIC" ${LINEAGE[@]+"${LINEAGE[@]}"}
 if [ "$RC" -eq 0 ]; then
-    NAME=$(sed -n 's/^[[:space:]]*session name: //p' "$LOG" | head -1)
+    NAME=$(launch_name)
     if dc_session_matches "$TOPIC" "$NAME"; then
         confirm "$NAME"
     fi

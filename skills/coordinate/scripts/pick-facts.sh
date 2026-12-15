@@ -76,7 +76,11 @@
 # ones count against the cap (shirabe#1419). Stopped is a mark beside the
 # others, not an exclusive class: it takes a row out of the active count
 # only, so a stopped row that is also parked still counts as parked toward
-# PARKED_BOUND. Local agents have no holding and
+# PARKED_BOUND. Each holding also carries its worker's liveness (live, gone
+# or unknown) and its reason, from niwa's listing (worker-join.sh
+# wj_liveness, read once for the visit): a gone worker, one a good listing no
+# longer shows, holds no slot, and one whose listing couldn't be read keeps
+# its slot. Local agents have no holding and
 # are never counted. The counts sit beside CAP and
 # PARKED_BOUND from the session's variables, each from the record's Run
 # section when it has a `cap` or `parked-bound` row.
@@ -135,7 +139,8 @@
 #    blocked_by, blocker_landed, holding, landed, paused, awaiting, answered,
 #    follow_up, verdict_owed, rework, issue (roadmap only), assigned?}],
 #    unpaired (roadmap only), holdings: [{worker, unit, phase,
-#    dispatch_status, parked, merged, stopped, pull_request, paused}], decisions: [{decision, question,
+#    dispatch_status, parked, merged, stopped, liveness, reason, pull_request, paused}],
+#    decisions: [{decision, question,
 #    state, round, verdict, reason, recommendation, target, owed, identity}], active,
 #    parked, cap, parked_bound, pauses, go_aheads, paused_all}
 # decisions is the record's unsettled entries (state-decision.sh --list),
@@ -218,7 +223,8 @@ printf '%s\n' "$l1" > "$T/holdings.json"
 printf '%s\n' "$l2" > "$T/state.json"
 printf '%s\n' "$l3" > "$T/decisions.json"
 printf '%s\n' "$l4" > "$T/landed.json"
-lib_parked "$T/holdings.json" "$T/counted.json" || lib_die2 "a holding's pull request read failed"
+[ -s "$T/rec.json.identity" ] || echo '{}' > "$T/rec.json.identity"
+lib_parked "$T/holdings.json" "$T/counted.json" "$T/rec.json.identity" || lib_die2 "a holding's pull request read failed"
 # The cap and parked bound a person set in the record's Run section win over
 # the session's.
 lib_bounds "$T/state.json"
@@ -367,7 +373,7 @@ if [ -n "$SESSION" ]; then
 fi
 
 jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --slurpfile d "$T/decisions.json" \
-    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY"'
+    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY$LIB_JQ_ACTIVE"'
     $pz[0] as $p
     | ($st[0].work // []) as $w
     | def row($k; $x): [$w[] | select(.kind == $k and ((.item | tag_key) == ($x | tag_key) or .item == ($host + $x)))][0];
@@ -381,12 +387,12 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "
                      + {follow_up: (row("follow-up"; .unit) | if . == null then null else {after: .who, next: .next} end)}
                      + {verdict_owed: (row("verdict-owed"; .unit) != null)}
                      + {rework: (row("rework"; .unit) | if . == null then null else .next end)}],
-     holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, pull_request, paused: ($p.covers[.unit] // null)}],
+     holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, liveness, reason, pull_request, paused: ($p.covers[.unit] // null)}],
      decisions: [$d[0].entries[] | select(.state != "settled")
                  | {decision, question, state, round, verdict: (.verdict // ""), reason: (.reason // ""),
                     recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // ""),
                     identity: ([(.source // "") | capture("^question (?<id>[^ ]+)") | .id][0])}],
-     active: ([$h[0][] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length), parked: ([$h[0][] | select(.parked)] | length),
+     active: ([$h[0][] | select(lib_active)] | length), parked: ([$h[0][] | select(.parked)] | length),
      cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}
     + (if $scope == "roadmap"
        then {unpaired: [$u[0][] | select(has("issue") and .issue == null and (.done | not)) | .unit]}

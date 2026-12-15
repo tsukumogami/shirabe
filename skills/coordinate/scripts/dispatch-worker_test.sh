@@ -265,6 +265,9 @@ case "$1" in
                 # names --purpose only inside another flag's text.
                 purpose) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --profile string   a [session.dispatch_profiles] name\n      --purpose string   delivery or evaluation\n      --skill string\n' ;;
                 purposeprose) printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --purpose-tag string   not --purpose\n      --skill string\n' ;;
+                # `json` adds --json to `lineage`: a launch passed it prints
+                # niwa's niwa.dispatch/v1 document instead of its lines.
+                json) printf 'Flags:\n      --brief string\n      --detach\n      --json\n      --name string\n      --skill string\n' ;;
                 old) printf 'Flags:\n      --detach\n      --name string\n' ;;
                 fail) exit 1 ;;
             esac
@@ -298,6 +301,14 @@ case "$1" in
             # gives the listing row a dispatch_id.
             ok)
                 jq -c --arg d "${NIWA_DID:-}" '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+                case " $* " in
+                    *" --json "*)
+                        jq -nc --arg d "${NIWA_DID:-}" --arg h "${NIWA_HID:-0}" --arg s "$NIWA_NAME" --arg r "$PWD" \
+                            '{schema: "niwa.dispatch/v1", session: {dispatch_id: $d, session_id: $h, short_id: $h[0:8],
+                              session_name: $s, instance_name: ("ws+" + $s), instance_path: "/p", workspace_root: $r, agent: "claude"}}'
+                        exit 0
+                        ;;
+                esac
                 [ "${NIWA_NO_HID:-}" = 1 ] || printf 'Dispatched session %s\n' "${NIWA_HID:-0}"
                 printf '  instance: /p\n  session name: %s\n' "$NIWA_NAME"
                 ;;
@@ -329,10 +340,19 @@ while [ $# -gt 0 ]; do
         --topic) TOPIC="$2"; shift 2 ;;
         --row-file) ROWF="$2"; shift 2 ;;
         --session) SESSION="$2"; shift 2 ;;
+        --identity) IDF="$2"; shift 2 ;;
         *) exit 64 ;;
     esac
 done
 [ -n "$SESSION" ] || exit 64
+# --identity keeps the file as $ST/identity/<topic>.json; RECORD_IDENTITY_MODE
+# =fail fails it.
+if [ -n "${IDF:-}" ]; then
+    echo "record identity $TOPIC" >>"$ST/calls.log"
+    [ "${RECORD_IDENTITY_MODE:-}" = fail ] && { echo "state-holding: the record changed" >&2; exit 12; }
+    mkdir -p "$ST/identity" && cp "$IDF" "$ST/identity/$TOPIC.json"
+    exit 0
+fi
 if [ "$LIST" = 1 ]; then
     [ "${RECORD_READ_MODE:-}" = refuse ] && exit 10
     [ "${RECORD_READ_MODE:-}" = fail ] && exit 2
@@ -430,7 +450,7 @@ reset() {
     printf '%s' "$PICK_ROADMAP" >"$ST/ctx/coord/pick.json"
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
-    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID
+    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID RECORD_IDENTITY_MODE
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
 }
 # The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
@@ -2268,6 +2288,40 @@ eq  "identity: a re-dispatch to a new worker dispatches" "0 dispatched" "$RC $(r
 eq  "  ... its new key holds the new worker's ids, not the earlier worker's" "$NEW_HID disp.w7.0003" \
     "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 eq  "  ... and the earlier key keeps its own" "$HID $DID" "$(lkey req_7 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+unset NIWA_HID NIWA_DID
+fi
+
+# A niwa whose dispatch takes --json is passed it, and its niwa.dispatch/v1
+# document names the worker: the session name the run confirms, the ids its
+# leg key keeps, and the five values kept beside the holding
+# (state-holding.sh --identity) for worker-join.sh to pair the holding with
+# niwa's listing. A write of them that fails is reported, never fatal; a niwa
+# without --json is never passed it, and nothing is kept beside the holding.
+JDID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
+JHID=9f8e7d6c-5b4a-4321-9876-543210fedcba
+if section "deliver" "the worker's identity from niwa's JSON document"; then
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "json: a launch through --json is confirmed by the document's session name" "0 session=$NIWA_NAME" "$RC $OUT"
+has "  ... niwa was passed --json" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--json]"
+eq  "  ... the leg key holds the document's ids" "$JHID $JDID" "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... the five values are kept beside the holding" \
+    "$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
+    "$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+eq  "  ... and nothing else" 5 "$(jq 'length' "$ST/identity/plugin-api.json" 2>/dev/null)"
+lacks "  ... the holding row holds none of them" "$(cat "$ST/rows/plugin-api.json")" "$JDID"
+eq  "  ... and nothing on stderr about them" "" "$(grep -E "identity|harness id" "$T/id.err")"
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID RECORD_IDENTITY_MODE=fail
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "json: an identity write that fails still dispatches" "0 session=$NIWA_NAME dispatched" "$RC $OUT $(row dispatch_status)"
+has "  ... and says so" "$(cat "$T/id.err")" "the worker identity for plugin-api was not kept beside its holding"
+reset "$INPUT_DELIVER"
+export NIWA_HID=$JHID NIWA_DID=$JDID
+run >/dev/null 2>&1
+lacks "json: a niwa without --json is not passed it" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--json]"
+eq  "  ... and nothing is kept beside the holding" "" "$(grep '^record identity' "$ST/calls.log")"
 unset NIWA_HID NIWA_DID
 fi
 

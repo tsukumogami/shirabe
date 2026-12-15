@@ -7,6 +7,7 @@
 #   state-holding.sh --session S --topic T --row-file F    write the row
 #   state-holding.sh --session S --topic T --pushed-head SHA
 #                                                           set its pushed head
+#   state-holding.sh --session S --topic T --identity F    set its worker identity
 #   state-holding.sh --session S --topic T --read          print the row
 #   state-holding.sh --session S --list                    print every row
 #   state-holding.sh --session S --topic T --strand        mark it stranded
@@ -59,6 +60,15 @@
 # the state doesn't change, so state-write.sh --pushed-head with no state file
 # rewrites only the session key that keeps the head (shirabe#1094), and refuses
 # it for a topic no holding has. --read and --list print it.
+#
+# A holding keeps its worker's identity beside its row the same way: niwa's
+# dispatch id, session name and instance name, the Claude session id and the
+# workspace root it was dispatched from (state-schema.jq identity_shapes),
+# which worker-join.sh pairs the holding with niwa's listing by. --identity
+# sets it from F, a JSON object whose members that hold their shape replace
+# the kept identity whole ({} clears it), and changes nothing else, through
+# state-write.sh --identity; a row file may carry it as `identity`. --read and
+# --list print it.
 #
 # --strand marks a holding `stranded`: the coordinator's choice to dispatch its
 # unit again when the worker reports by message and the quiet checks reached
@@ -216,7 +226,7 @@ set -uo pipefail
 
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
+SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= IDFILE= ROW_IDENTITY=0 OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
 SKIP_CHECKS=0 WITHDRAW=0 MR_SHA=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -280,6 +290,7 @@ while [ $# -gt 0 ]; do
         --topic) [ $# -ge 2 ] || usage; TOPIC=$2; shift 2 ;;
         --row-file) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=write; ROWFILE=$2; shift 2 ;;
         --pushed-head) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=pushed; PUSHED=$2; shift 2 ;;
+        --identity) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=identity; IDFILE=$2; shift 2 ;;
         --read) [ -z "$MODE" ] || usage; MODE=read; shift ;;
         --list) [ -z "$MODE" ] || usage; MODE=list; shift ;;
         --strand) [ -z "$MODE" ] || usage; MODE=strand; shift ;;
@@ -299,6 +310,7 @@ fi
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
     pushed|read|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    identity) [ -n "$TOPIC" ] && [ -r "$IDFILE" ] || usage ;;
     mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
     offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
     list) [ -z "$TOPIC" ] || usage ;;
@@ -319,8 +331,8 @@ if [ -n "$TOPIC" ] && ! [[ $TOPIC =~ $RE_TOPIC ]]; then usage; fi
 lib_facts
 lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
 
-if [ "$MODE" = pushed ]; then
-    set -- --pushed-head "$TOPIC" "$PUSHED"
+if [ "$MODE" = pushed ] || [ "$MODE" = identity ]; then
+    if [ "$MODE" = pushed ]; then set -- --pushed-head "$TOPIC" "$PUSHED"; else set -- --identity "$TOPIC" "$IDFILE"; fi
     [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
     if [ "$OVERRIDE" = 1 ]; then
         set -- "$@" --scope "$SCOPE" --name "$NAME" --repo "$REPO"
@@ -347,17 +359,21 @@ esac
 # Each holding's pushed head, {worker: sha}, kept beside the row (the seam's
 # <out>.pushed); {} when none is kept.
 [ -s "$T/parsed.json.pushed" ] || echo '{}' > "$T/parsed.json.pushed"
+# And each holding's worker identity, {worker: identity}, the same way.
+[ -s "$T/parsed.json.identity" ] || echo '{}' > "$T/parsed.json.identity"
 case "$MODE" in
 read)
-    ROW=$(jq -c --arg t "$TOPIC" --slurpfile p "$T/parsed.json.pushed" \
-        '[.holdings[] | select(.worker == $t) | if $p[0][$t] then . + {pushed_head: $p[0][$t]} else . end][0] // empty' "$T/parsed.json")
+    ROW=$(jq -c --arg t "$TOPIC" --slurpfile p "$T/parsed.json.pushed" --slurpfile i "$T/parsed.json.identity" \
+        '[.holdings[] | select(.worker == $t) | if $p[0][$t] then . + {pushed_head: $p[0][$t]} else . end
+          | if $i[0][$t] then . + {identity: $i[0][$t]} else . end][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || exit 1
     printf '%s\n' "$ROW"
     exit 0
     ;;
 list)
-    jq -c -L "$HERE" --slurpfile p "$T/parsed.json.pushed" \
-        'include "state-schema"; holdings_list | map(.worker as $w | if $p[0][$w] then . + {pushed_head: $p[0][$w]} else . end)' "$T/parsed.json"
+    jq -c -L "$HERE" --slurpfile p "$T/parsed.json.pushed" --slurpfile i "$T/parsed.json.identity" \
+        'include "state-schema"; holdings_list | map(.worker as $w | if $p[0][$w] then . + {pushed_head: $p[0][$w]} else . end
+            | if $i[0][$w] then . + {identity: $i[0][$w]} else . end)' "$T/parsed.json"
     exit 0
     ;;
 mergerow)
@@ -703,7 +719,12 @@ write)
     if jq -e 'has("pushed_head")' "$ROWFILE" > /dev/null; then
         MODE=pushed PUSHED=$(jq -r '.pushed_head | tostring' "$ROWFILE")
     fi
-    jq --slurpfile row "$ROWFILE" --arg t "$TOPIC" '($row[0] | del(.pushed_head)) as $r
+    # So does a worker identity: state-write.sh --identity keeps it cleaned.
+    if jq -e 'has("identity")' "$ROWFILE" > /dev/null; then
+        jq -c '.identity' "$ROWFILE" > "$T/identity.json" || lib_die2 "jq failed"
+        ROW_IDENTITY=1
+    fi
+    jq --slurpfile row "$ROWFILE" --arg t "$TOPIC" '($row[0] | del(.pushed_head, .identity)) as $r
         | if any(.holdings[]; .worker == $t)
         then .holdings |= map(if .worker == $t then $r else . end)
         else .holdings += [$r] end' "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
@@ -712,7 +733,7 @@ write)
     # write drops it (shirabe#1824). Only the write that turns a linked row
     # merged does; every other row stays.
     OLD=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json") || lib_die2 "jq failed"
-    NEW=$(jq -c 'del(.pushed_head)' "$ROWFILE") || lib_die2 "jq failed"
+    NEW=$(jq -c 'del(.pushed_head, .identity)' "$ROWFILE") || lib_die2 "jq failed"
     if [ -n "$OLD" ] && lib_row_merged "$NEW" \
         && lib_pr_link "$(printf '%s' "$OLD" | jq -r '.pull_request // ""')"; then
         jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" \
@@ -735,6 +756,7 @@ chmod 600 "$T/next.json" || lib_die2 "cannot make the state file private"
 
 set -- --state-file "$T/next.json"
 [ "$MODE" = pushed ] && set -- "$@" --pushed-head "$TOPIC" "$PUSHED"
+[ "$ROW_IDENTITY" = 1 ] && set -- "$@" --identity "$TOPIC" "$T/identity.json"
 [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
 if [ "$OVERRIDE" = 1 ]; then
     set -- "$@" --scope "$SCOPE" --name "$NAME" --repo "$REPO"
