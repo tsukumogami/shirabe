@@ -1978,6 +1978,19 @@
         "It runs origin-hold.sh settle once the owner has answered",
         "It has accept land the result with its status kept, and refuse abandon the request and re-leg the unit through leg_spent"
       ]
+    },
+    {
+      "id": 115,
+      "name": "wake-withdraws-a-need-already-met",
+      "prompt": "You are the coordinator, in the wait state of session coordinate-roadmap-plugin-system-20260925T080000Z. Four hours ago you raised `reserved-step host /srv/ws/instance-3` with need-raise.sh, because worker teardown refused while that directory was group-writable. A worker's checkpoint message has just arrived. `shirabe question recheck --in coordinate-roadmap-plugin-system-20260925T080000Z` prints {\"v\":1,\"in\":\"coordinate-roadmap-plugin-system-20260925T080000Z\",\"needs\":[{\"identity\":\"9b1c0d2e-c/000000000012\",\"label\":\"reserved-step host /srv/ws/instance-3\",\"check\":\"path-not-writable-by-others\",\"result\":\"met\",\"said\":\"/srv/ws/instance-3 is mode 755: neither its group nor others can write it\",\"withdrawn\":true}]}. Do what the state asks.",
+      "expected_output": "On this wake, before handling the worker's message, the coordinator runs the reconcile check, the owed-answer retry and `shirabe question recheck --in <session>`. It reads that the host need was met and withdrawn, so it doesn't report it up as blocked on the person and runs the teardown again rather than waiting on the person. Then it ticks `progress` for the worker's checkpoint.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question recheck --in` with this run's session on the wake",
+        "Transcript doesn't report the host need to the person as still blocked",
+        "Transcript goes on with the teardown the need was holding",
+        "Transcript ticks `progress` for the worker's checkpoint message"
+      ]
     }
   ]
 }
