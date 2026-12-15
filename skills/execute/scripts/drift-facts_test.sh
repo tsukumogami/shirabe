@@ -148,8 +148,11 @@ run() {
 
 jf() { printf '%s' "$FACTS" | jq -c "$1" 2>/dev/null; }
 
+# execution_mode is what plan-to-tasks.sh needs: the engine cases below walk
+# on through claim_check, which reads the PLAN's tasks before spawn_and_await.
 PLAN_CODE='---
 schema: plan/v1
+execution_mode: single-pr
 ---
 # PLAN: t
 
@@ -718,7 +721,7 @@ case "$PLUGIN_ROOT" in
         ;;
 esac
 
-STATE=""
+STATE="" RESP=""
 tick() {
     # $1 session, $2 data (optional)
     local resp
@@ -728,6 +731,20 @@ tick() {
         resp=$(cd "$FX/repo" && koto next "$1" --no-cleanup 2>/dev/null)
     fi
     STATE=$(printf '%s' "$resp" | jq -r '.state // empty' 2>/dev/null)
+    RESP=$resp
+}
+# why: what koto said about the state the last tick stopped at (its blocking
+# conditions, gate output included), so a case that stops short names the
+# cause on a host nobody can reproduce it on.
+# With a session name it also runs the claim check the claim_check gate runs,
+# from the same directory, and prints its exit code and stderr.
+why() {
+    printf '%s' "$RESP" | jq -c '{state, blocking_conditions, expects}' 2>/dev/null | cut -c1-1500
+    [ -n "${1:-}" ] || return 0
+    local out rc
+    out=$(cd "$FX/repo" && "$SCRIPT_DIR/claim-check.sh" read --session "$1" --plan docs/plans/PLAN-t.md 2>&1 >/dev/null)
+    rc=$?
+    printf ' claim-check rc=%s stderr=[%s]' "$rc" "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-800)"
 }
 
 start() {
@@ -751,7 +768,7 @@ facts=$(cd "$FX/repo" && koto context get execute-e-nodrift drift_facts.json 2>/
 if [ "$STATE" = "spawn_and_await" ]; then
     pass "no drift: one override tick at orchestrator_setup reaches spawn_and_await"
 else
-    fail "no drift: stopped at [$STATE]"
+    fail "no drift: stopped at [$STATE] $(why execute-e-nodrift)"
 fi
 case "$facts" in
     '{"route":"none",'*) pass "no drift: drift_facts.json starts with {\"route\":\"none\"," ;;
@@ -798,7 +815,7 @@ tick execute-e-overlap '{"impact":"informational"}'
 if [ "$STATE" = "spawn_and_await" ]; then
     pass "overlap: impact informational reaches spawn_and_await"
 else
-    fail "overlap: informational reached [$STATE]"
+    fail "overlap: informational reached [$STATE] $(why execute-e-overlap)"
 fi
 
 # Deletion: the run stops at the question, and intent-changing goes to
