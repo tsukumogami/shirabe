@@ -3046,7 +3046,11 @@ person's name to clear it.
 Once the row names a seat, it is where your escalations go, and you can't
 move it yourself: a write naming another seat (another name, or a person's
 row turned into a coordinator's or back) is refused, `--inferred` or not. A
-new address for the same seat writes as before. When the dispatcher or a
+new address for the same seat writes as before. With no row yet, a first row
+naming a seat writes only when that coordinator dispatched this run (a
+dispatched-by link to its address, which the opener's `--dispatched-by`
+writes, or `koto session link <this run> --dispatched-by <address>` when it
+did); one you worked out yourself is refused, `--inferred` included. When the dispatcher or a
 person moves the run to another seat, write it with
 `--intervention dispatcher` or `--intervention person` beside
 `--run reports-to`, which records the change from above in the run entry.

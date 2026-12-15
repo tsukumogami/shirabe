@@ -126,7 +126,9 @@
 # nothing is written; --inferred doesn't change that. A new address for the
 # same seat (alignment-call.sh's succession) and a bare name renamed write as
 # before. With no row, a first row naming a seat is refused when an entry in
-# the Decisions section was already escalated to another target.
+# the Decisions section was already escalated to another target, and when the
+# run's session holds no koto/links/dispatched-by/<address> key for the
+# address it names.
 # --intervention dispatcher|person takes the change: the `run` entry names the
 # old row, the new one, the source and the seat escalations now go to. It
 # doesn't take the before-find path --run role's does.
@@ -1375,6 +1377,18 @@ run)
             SENT=$(jq -r --arg t "$NEW_SEAT" '[(.decisions.entries // [])[] | (.target // "") | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
             if [ -n "$SENT" ]; then
                 refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person, a change from above"
+            fi
+            # A first row naming a seat moves the run off the seat it opened
+            # with, so it holds only when the coordinator it names dispatched
+            # this run: a koto/links/dispatched-by/<address> key in the run's
+            # own session, which the opener's --dispatched-by writes. A seat
+            # the coordinator worked out itself, --inferred included, is the
+            # retargeting shirabe#2726 closes.
+            ADDR=${VALUE##* at }
+            rs_list "${RS_SESSION:-$SESSION}" koto/links/dispatched-by/ "$WD/dispatched-by.json" \
+                || lib_die2 "cannot list the run's dispatched-by links: $(lib_scrub < "$WD/dispatched-by.json.err")"
+            if ! jq -e --arg k "koto/links/dispatched-by/$ADDR" 'index($k) != null' "$WD/dispatched-by.json" >/dev/null; then
+                refuse "the record has no reports-to row, and this write names $(seat_words "$NEW_SEAT") at $ADDR, which holds no dispatched-by link to this run; a first row naming a seat is the coordinator that dispatched the run (koto session link <this run> --dispatched-by $ADDR when it did), or a change from above through --intervention dispatcher|person"
             fi
         fi
         PROG_JQ='.run = ([(.run // [])[] | select(.key != $k)] + [{key: $k, value: $v, set_by: $b, set: $t}])'

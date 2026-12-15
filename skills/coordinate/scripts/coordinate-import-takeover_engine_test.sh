@@ -374,7 +374,7 @@ if role_src imp-r2 "[$(row role manager),$(row reports-to "the human"),$(row coo
     OUT=$(cd "$W1" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err")
     P1=$(line session)
     eq "8: in work, a run takes P0 over" "continued $P0" "$(line outcome) $(line predecessor)"
-    (cd "$W1" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/state-stored-set.sh" --session "$P1" --run reports-to "Prev at $P0" --by coord-a) > /dev/null 2>&1
+    (cd "$W1" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/state-stored-set.sh" --session "$P1" --run reports-to "Prev at $P0" --by coord-a --intervention dispatcher) > /dev/null 2>&1
     P1ST=$(srcstate "$P1") HERE_BEFORE=$(here "$P1")
     rimport imp-r2 "$P1" "[\"--role\",\"director\",\"--role-change-by\",\"$P0\",\"--role-change-source\",\"person\"]"
     eq "8: an import's person change naming the source's predecessor is refused before koto imports" "2 role-change-refused" "$ORC $(line reason)"

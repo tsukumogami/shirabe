@@ -875,7 +875,10 @@ row's: another name with an address, or a bare name turned into one with an
 address or back, `--inferred` included. A new address for the same seat (an
 alignment call's succession) and a bare name renamed keep the seat and write.
 With no row yet, a first row naming a seat is refused when an entry was
-already escalated to another. `--intervention dispatcher|person` takes a
+already escalated to another, and when the run's own session holds no
+`koto/links/dispatched-by/<address>` key for the address it names: the first
+seat is the coordinator that dispatched the run, never one the coordinator
+worked out itself. `--intervention dispatcher|person` takes a
 change from above: its `run` entry names the old row, the new one, the source
 and the seat escalations now go to.
 

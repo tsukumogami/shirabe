@@ -680,8 +680,9 @@ if needs_takeover "12: the role check on a takeover"; then
         fi
         P=$S
         # The run reports to a session now, the address a change from above
-        # names.
-        write_as_agent state-stored-set.sh --run reports-to "the human at hub-a" --inferred "Report to hub-a: the human named it, not in a brief" --by "the human"
+        # names (--intervention person: a person's row turned into a seat is
+        # never the coordinator's own rewrite, shirabe#2726).
+        write_as_agent state-stored-set.sh --run reports-to "the human at hub-a" --inferred "Report to hub-a: the human named it, not in a brief" --by "the human" --intervention person
         eq "12 $sc: the reports-to row names hub-a" "0 the human at hub-a" "$? $(run_rows | jq -r '[.[] | select(.key == "reports-to") | .value][0]')"
         successor "$n-successor-1"
         eq "12 $sc: the successor is dispatched" 0 "$SRC"

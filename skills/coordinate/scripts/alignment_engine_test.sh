@@ -86,9 +86,11 @@ role_land_run() {
     as_role "$1" "$2"
     OPEN_ROLE=$2 open_run "$1" || return 1
     [ "$(at)" = reconcile ] || return 1
-    # A director's address as reports-to is sourced as the handover gate's
-    # own fix names it, since this start has no dispatch link.
+    # A director's address as reports-to: the director dispatched this lane,
+    # so the run holds the dispatched-by link a first row naming a seat needs
+    # (shirabe#2726), and the --inferred row says so too.
     if [ -n "${3-}" ]; then
+        (cd "$WD" && koto session link "$S" --dispatched-by "${3##* at }") > /dev/null 2>&1 || return 1
         write_as_agent state-stored-set.sh --run reports-to "$3" \
             --inferred "Report to coord-test: named by the director that dispatched this lane" --by coord-test || return 1
     fi
