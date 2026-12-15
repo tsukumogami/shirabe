@@ -181,8 +181,8 @@ case $? in
     1) finish unreadable "the log holds no checks tick" ;;
     *) echo "$PROG: no readable log for $SESSION" >&2; exit 2 ;;
 esac
-UNIT=$(printf '%s' "$EV" | jq -r '.fields.unit // "" | tostring' | head -c 200) || exit 2
-LINE=$(printf '%s' "$EV" | jq -r '.fields.report // "" | tostring' | head -c 2000) || exit 2
+UNIT=$(jq -r '(.fields.unit // "" | tostring)[0:200]' <<<"$EV") || exit 2
+LINE=$(jq -r '(.fields.report // "" | tostring)[0:2000]' <<<"$EV") || exit 2
 # Blanks around the line are how it was pasted, not part of it.
 LINE=$(printf '%s' "$LINE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 bl_topic_ok "$UNIT" || { UNIT=${UNIT:0:80}; finish unreadable "the checks tick's unit is not a dispatch topic"; }
