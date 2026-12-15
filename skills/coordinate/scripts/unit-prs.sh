@@ -294,10 +294,10 @@ up_decision() {
         else "" end' "$d/prov") || UP_DEC_SLUG=not-found
     case "$UP_DEC_SLUG" in
         "") ;;
-        not-found) UP_WHY="koto can't find or read the decision $cs $cid ($(jq -r '.why // "no reason given" | tostring | .[0:200]' "$d/prov"))" ;;
+        not-found) UP_WHY="the decision $cs $cid can't be found or read ($(jq -r '.why // "no reason given" | tostring | .[0:200]' "$d/prov"))" ;;
         reversed) UP_WHY="the decision $cs $cid is reversed" ;;
         refused) UP_WHY="the decision $cs $cid is refused" ;;
-        not-settled) UP_WHY="the decision $cs $cid is a $(jq -r '"\(.kind // "kind koto doesn'"'"'t name") \(.outcome // "")"' "$d/prov"), not a settled judgment" ;;
+        not-settled) UP_WHY="the decision $cs $cid is a $(jq -r '"\(.kind // "kind the decision store doesn'"'"'t name") \(.outcome // "")"' "$d/prov"), not a settled judgment" ;;
         no-decider) UP_WHY="the decision $cs $cid names no decider" ;;
         wrong-unit) UP_WHY="the decision $cs $cid's subject pointer is [$(jq -r '.quoted.subject.pointer // "" | tostring' "$d/prov")], not unit:$unit" ;;
         before-dispatch) UP_WHY="the decision $cs $cid was recorded at $(jq -r '.time // "no time" | tostring' "$d/prov"), not after $unit was dispatched ($floor)" ;;
