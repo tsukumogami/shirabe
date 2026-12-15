@@ -184,7 +184,8 @@ without finishing.
   with an assignee or its own open closing pull request, such as one delegated
   to a worker. This is a reading rule only: it writes nothing to GitHub, and
   the roadmap's held pull request itself is the later roadmap-level work's.
-- **R25.** A milestone is held in the repository that holds its roadmap. With
+- **R25.** A milestone is held in the repository that holds its roadmap; R24
+  is how it reads before it is taken. With
   the setting on, taking a milestone opens a draft pull request in that
   repository that closes the milestone's issue, even when the fleet works from
   another repository's checkout. Until the milestone ends the pull request

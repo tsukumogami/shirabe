@@ -152,7 +152,7 @@ The PRD's requirements this design answers, restated where they bind:
   in keeping with how shirabe's koto templates already gate on script exits.
 - **`@main` callers never break.** Reusable workflows change in an order that
   keeps every calling repository's checks passing at each step.
-- **Shared files change narrowly.** `pick-facts.sh`,
+- **Shared files change narrowly.** `take-check.sh`, `issue-take.sh`,
   `koto-templates/coordinate.md` and `roadmap-status.sh` are shared with the
   earlier milestones, as are work-on's pickup and pull-request gates; each edit
   sits on a named earlier change and stays small.
@@ -441,7 +441,13 @@ touches nothing outside that milestone's section of the roadmap document. At
 the end `roadmap-status.sh` puts the milestone's done edit (the Status line
 its confirmed verdict sets) on that pull request instead of opening a status
 pull request of its own, marks it ready, and it merges then, closing the
-issue.
+issue. The edit is one commit through GitHub's contents API on the held
+branch, given the branch's current blob so it can't overwrite another
+change, and only when the pull request is class `mine` with its head in the
+roadmap's repository. `--confirm`'s issue sync (the issue work's
+`roadmap-issues.sh sync --confirmed`) runs after that merge rather than
+before it, since the Status reaches the default branch only then; the merge
+itself closes the issue.
 
 The milestone's work is a different unit. A plan delivered for it in a work
 repository holds its own pull requests: its coordination pull request holds
@@ -845,9 +851,9 @@ Deliverables:
   `held-release.sh`, with fixture tests over a stubbed `gh`
 - the assignment work's take and release steps call them when `held=on`: a
   narrow change on top of that work's pickup gate in
-  `skills/coordinate/scripts/pick-facts.sh` and
-  `skills/coordinate/koto-templates/coordinate.md`, and on work-on's pickup
-  gate
+  `skills/coordinate/scripts/take-check.sh` with
+  `skills/coordinate/koto-templates/coordinate.md`, and on work-on's take step
+  (`skills/work-on/scripts/issue-take.sh`) and pickup gate
 
 ### Phase 4: One pull request for the unit's life
 
@@ -926,7 +932,10 @@ are `gh pr create --draft`, `gh pr edit`, `gh pr ready` and `gh pr close` on a
 pull request the record lists as held by this fleet, plus, for a milestone
 taken from outside the roadmap's repository, one new branch ref and one empty
 start commit through GitHub's git data API, refused when the ref already
-exists. No script closes, edits
+exists, and the milestone's done-edit commit through the contents API on that
+branch. None of them sets an author or committer override, and the branch
+name and commit messages pass the same no-tool-content check as every other
+write. No script closes, edits
 or comments on a pull request classed `other`, `cant-tell`, `fork` or `foreign-owner`. Pushes
 never use a force option. The scripts use the existing `gh` authentication and
 add no token, and none prints or logs a credential or an `Authorization`
