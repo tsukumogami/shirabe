@@ -63,7 +63,9 @@ export NIWA="$X/niwa" CLAUDE_CLI="$X/claude" GH="$X/gh" OP_GH="$T/bin/gh" OP_MC=
 # The worker's own koto session survives the removal, and names the instance
 # path, so the teardown recovers it; its last event is long past.
 export TEARDOWN_KOTO_SESSIONS="$T/worker-koto"
-INST="$T/work/tsuku+feat_1-1a2b3c4d"
+# The instance directory niwa names <workspace>+<topic>-<8 hex>, assembled.
+HX=1a2b3c4d
+INST="$T/work/tsuku+feat_1-$HX"
 mkdir -p "$TEARDOWN_KOTO_SESSIONS/wk-op"
 printf '{"schema_version":1,"workflow":"wk-op","execution_dir":"%s"}\n{"seq":1,"type":"transitioned","timestamp":"2026-01-01T00:00:00Z"}\n' \
     "$INST/public/widgets" > "$TEARDOWN_KOTO_SESSIONS/wk-op/koto-wk-op.state.jsonl"
