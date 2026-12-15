@@ -13,7 +13,8 @@ goals: |
   no fixed-interval poll and nobody typing. With nothing arriving it wakes
   at most once every two hours, to check on silent workers, and it adds no
   wake path in niwa.
-upstream: docs/briefs/BRIEF-cf1-manager-wait.md
+absorbed:
+  - docs/briefs/BRIEF-cf1-manager-wait.md
 ---
 
 # PRD: Coordinate Manager Wait
@@ -21,6 +22,30 @@ upstream: docs/briefs/BRIEF-cf1-manager-wait.md
 ## Status
 
 Accepted
+
+The completeness, clarity and testability reviewers all passed it on a
+second round. The downstream DESIGN owns the approach.
+
+Absorbed [BRIEF-cf1-manager-wait](docs/briefs/BRIEF-cf1-manager-wait.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists so that the owner can dispatch a manager, walk away and
+come back to a lane that kept moving. The brief framed the problem as a wait
+that ends on the wrong thing: a manager's idle should end when a worker
+reports, when a pull request's checks finish or when a question reaches it,
+and today two of those ring nothing and the one watch that does is easy to
+lose. This document's Problem Statement states that in full.
+
+The outcome the brief set is the one a reviewer can check in a fresh
+workspace: a manager dispatches one worker, the worker reports or raises a
+question, and the manager acts within ten minutes with nobody typing, while a
+manager with nothing to act on stays quiet. Its journeys (a report while the
+owner is away, checks finishing on a pull request nobody is watching, a
+question raised to the manager, and hours with nothing happening) are this
+document's User Stories. Its boundary is this document's Out of Scope:
+stalled sessions, any wake path in niwa, how a result reaches the record, the
+worker's own CI wait, message delivery and per-wake cost all stay outside.
 
 ## Problem Statement
 
