@@ -116,7 +116,8 @@ PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
 for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh \
-    teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh dispatch-worker.sh render-brief.sh; do
+    teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh dispatch-worker.sh render-brief.sh \
+    state-common.sh; do
     cp "$HERE/$f" "$S/$f"
 done
 cp "$HERE/../references/entry-points.tsv" "$PR/skills/coordinate/references/"
@@ -134,6 +135,7 @@ while [ $# -gt 0 ]; do
         --read) MODE=read; shift ;;
         --topic) TOPIC="$2"; shift 2 ;;
         --row-file) MODE=write; ROWF="$2"; shift 2 ;;
+        --retire) MODE=retire; shift ;;
         --session) shift 2 ;;
         *) exit 64 ;;
     esac
@@ -141,6 +143,7 @@ done
 case "$MODE" in
     list) cat "$ST/rows.json" ;;
     write) jq -c --arg t "$TOPIC" --slurpfile r "$ROWF" '[.[] | select(.worker != $t)] + $r' "$ST/rows.json" >"$ST/rows.tmp" && mv "$ST/rows.tmp" "$ST/rows.json" ;;
+    retire) jq -c --arg t "$TOPIC" '[.[] | select(.worker != $t)]' "$ST/rows.json" >"$ST/rows.tmp" && mv "$ST/rows.tmp" "$ST/rows.json" ;;
     # $ST/read.fail fails a single row's read, as a record that can't be read
     # does, which holds take_report.
     read) [ -e "$ST/read.fail" ] && exit 2; jq -ce --arg t "$TOPIC" '.[] | select(.worker == $t)' "$ST/rows.json" || exit 1 ;;
@@ -165,9 +168,20 @@ esac
 EOF
 BIN="$T/bin"
 mkdir -p "$BIN"
-# niwa: `list --json` names each worker's instance.
+# niwa: `list --json` names each worker's instance. Any other call is logged
+# and refused, unless NIWA_MODE=ok makes a dispatch launch: its instance is
+# listed under <--name>-<8 hex>, niwa's session name, which its output names.
 cat >"$BIN/niwa" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = dispatch ] && [ "${NIWA_MODE:-}" = ok ]; then
+    printf '%s\n' "$*" >>"$ST/niwa.log"
+    name=w prev=
+    for a in "$@"; do [ "$prev" = --name ] && name=$a; prev=$a; done
+    name="$name-0a1b2c3d"
+    jq -c --arg n "$name" '. + [{"name":"x","path":"/p","session_name":$n}]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+    printf 'Dispatched session c0ffee00111122223333444455556666\n  instance: /p\n  session name: %s\n' "$name"
+    exit 0
+fi
 [ "$1" = list ] || { printf '%s\n' "$*" >>"$ST/niwa.log"; exit 64; }
 cat "$ST/sessions.json"
 EOF
@@ -1112,6 +1126,81 @@ tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg"}'
 [ "$(at)" != report_facts ] && pass "re-dispatch: the old leg's result doesn't pass the wait" \
     || fail "re-dispatch: the old leg's result doesn't pass the wait" "$(ctx report_topic)"
+fi
+
+if section "deliver execute scope work-on" "a continuation answers its own leg (shirabe#2683)"; then
+# A unit whose worker stopped answering is continued under a new topic, and
+# the continuation resumes the stranded worker's own run (shirabe#2094's
+# sequence). The continues dispatch closes the stranded leg as superseded, so
+# the resumed run attaches to the new leg and its result reaches the wait
+# there. A message naming a pull request never stands for it: not while its
+# leg is open, and not when the resumed run failed to attach and promoted
+# nowhere.
+# continue_unit <old> <new> <unit>: a stranded holding <old> whose run
+# scope-<old> is bound to its leg, continued by a dispatch of <new>; sets
+# OLDREQ and NEWLEG (<request>:<leg>, the new leg dispatch-worker.sh opened
+# and wrote to <new>'s row).
+continue_unit() {
+    OLDREQ=$(koto request create --role scope --template scope.md --inputs "{\"TOPIC\":\"v-$1\"}" \
+        --requested-by coord --coordinator-of-record "coordinate-$1" | jq -r .request_id)
+    rows "[{\"worker\":\"$1\",\"unit\":\"$3\",\"entry_point\":\"scope\",\"mode\":\"--auto\",\"phase\":\"scoping-ahead\",
+        \"dispatch_status\":\"stranded\",\"return_path\":\"leg $OLDREQ:scope\",\"repo\":\"acme/widgets\",\"branch\":\"\",
+        \"verified_head\":\"\",\"dispatched\":\"2026-09-26\",\"pull_request\":\"\"}]"
+    (cd "$T" && koto init "scope-$1" --template "$T/tpl/scope.md" --var "TOPIC=v-$1" --koto-leg "$OLDREQ:scope" >/dev/null 2>"$T/child.err") ||
+        fail "continuation: the stranded worker $1 was bound to its leg" "$(cat "$T/child.err")"
+    start
+    put dispatch_topic "$2"
+    put coord/pick.json "{\"scope\":\"roadmap\",\"name\":\"vault\",\"host\":\"acme/widgets\",\"units\":[{\"unit\":\"$3\",\"number\":9,\"title\":\"the vault export\"}]}"
+    jq -c --arg t "$2" --arg a "v-$1" --arg c "$1" '.topic = $t | .entry_args = [$a] | .continues = $c' "$T/brief-w20.json" >"$T/brief-$2.json"
+    koto context add "$SESS" brief_input.json --from-file "$T/brief-$2.json" >/dev/null
+    : >"$ST/niwa.log"
+    printf '[]\n' >"$ST/sessions.json"
+    tick --with-data '{"go":"dispatch"}'
+    ( cd "$W" && NIWA_MODE=ok bash "$S/dispatch-worker.sh" --session "$SESS" >"$T/dw.out" 2>"$T/dw.err" )
+    [ -n "${DP_DEBUG:-}" ] && cat "$T/dw.out" "$T/dw.err" >&2
+    NEWLEG=$(jq -r --arg t "$2" '.[] | select(.worker == $t) | .return_path // "" | ltrimstr("leg ")' "$ST/rows.json")
+    eq  "continuation: the dispatch of $2 opened a new leg" scope "${NEWLEG#*:}"
+    eq  "continuation: the stranded leg of $1 is closed as superseded" "closed|superseded" \
+        "$(koto request get "$OLDREQ" | jq -r '(.request // .) | "\(.request_state)|\(.legs.scope.abandoned_rationale)"')"
+    rows "[{\"worker\":\"$2\",\"unit\":\"$3\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $NEWLEG\"}]"
+}
+# The message the manager names: a pull request and an outcome, by message.
+PR_MSG='PR https://github.com/acme/widgets/pull/12 is ready; outcome scoped.'
+
+# 1. The resumed run attaches to the new leg and promotes there.
+continue_unit w55 w56 "Feature 9"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data "{\"event\":\"report\",\"unit\":\"w56\",\"report\":\"$PR_MSG\"}"
+eq  "continuation: a message naming a pull request, its leg open, goes back to wait" wait "$(at)"
+(cd "$T" && koto init scope-w55 --template "$T/tpl/scope.md" --var TOPIC=v-w55 --attach-live --koto-leg "$NEWLEG" >/dev/null 2>"$T/child.err")
+eq  "continuation: the resumed run attaches to the new leg" 0 "$?"
+(cd "$T" && koto next scope-w55 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+eq  "continuation: the resumed run's result is promoted to the new leg" "resolved|promoted|scope-w55" \
+    "$(koto request get "${NEWLEG%%:*}" | jq -r '(.request // .) | .legs.scope | "\(.disposition)|\(.result_source)|\(.bound_child)"')"
+eq  "continuation: nothing is promoted to the stranded leg" null \
+    "$(koto request get "$OLDREQ" | jq -r '(.request // .) | .legs.scope.result_source')"
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "continuation: the new leg's result reaches report_facts" report_facts "$(at)"
+eq  "  ... as a leg report" leg "$(ctx report_source)"
+eq  "  ... for the continuation" w56 "$(ctx report_topic)"
+
+# 2. The resumed run fails to attach to the new leg (here it is driven with no
+# attach), so it promotes nowhere: the stranded leg is closed. Its result never
+# lands by message, and the wait holds on the open leg.
+continue_unit w57 w58 "Feature 9"
+(cd "$T" && koto next scope-w57 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+eq  "no attach: the new leg stays open" open \
+    "$(koto request get "${NEWLEG%%:*}" | jq -r '(.request // .) | .legs.scope.disposition')"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data "{\"event\":\"report\",\"unit\":\"w58\",\"report\":\"$PR_MSG\"}"
+eq  "no attach: a message naming a pull request goes back to wait, not to take_report" wait "$(at)"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "no attach: the wait holds at wait_leg on the open leg" wait_leg "$(at)"
 fi
 
 # --- the message path ---------------------------------------------------------------------------------
