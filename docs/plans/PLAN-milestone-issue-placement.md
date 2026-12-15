@@ -4,7 +4,7 @@ status: Active
 execution_mode: single-pr
 split_mode_source: none
 tracking_level: none
-upstream: docs/designs/DESIGN-tsc-milestone-issue-amendment.md
+upstream: docs/designs/DESIGN-milestone-issue-placement.md
 milestone: "Milestone issues live with their roadmap"
 step_count: 5
 ---

@@ -15,7 +15,7 @@ goals: |
   repository decides when a milestone is done. The author answers no
   placement question, and running the issue sync again changes nothing.
 absorbed:
-  - docs/briefs/BRIEF-tsc-milestone-issue-amendment.md
+  - docs/briefs/BRIEF-milestone-issue-placement.md
 ---
 
 # PRD: Milestone issues live with their roadmap
@@ -24,7 +24,7 @@ absorbed:
 
 In Progress
 
-Absorbed [BRIEF-tsc-milestone-issue-amendment](docs/briefs/BRIEF-tsc-milestone-issue-amendment.md); carried in Absorbed Brief.
+Absorbed [BRIEF-milestone-issue-placement](docs/briefs/BRIEF-milestone-issue-placement.md); carried in Absorbed Brief.
 
 ## Absorbed Brief
 

@@ -30,7 +30,7 @@ rationale: |
   neutral line because the brief must not name the issue at all. The cost is
   that a private roadmap's milestones are no longer visible publicly and
   older split roadmaps stay split, both accepted and out of scope here.
-upstream: docs/prds/PRD-tsc-milestone-issue-amendment.md
+upstream: docs/prds/PRD-milestone-issue-placement.md
 decision_provenance: inline-resolved
 ---
 
