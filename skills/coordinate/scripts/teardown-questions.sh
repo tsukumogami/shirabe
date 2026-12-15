@@ -16,7 +16,10 @@
 # its holder the listing's `addressee`.
 #
 # A question the unit's sessions raised, or one waiting on one of them, is
-# the unit's. Each is carried to the dispatcher with one koto write recorded in
+# the unit's. "Waiting on one of them" holds for an addressee of kind
+# `session` or `anchor`: a question raised below an anchor that is one of
+# the unit's sessions waits on `anchor:<name>`, and that anchor is in the
+# unit as much as a named session is. Each is carried to the dispatcher with one koto write recorded in
 # the dispatcher's session:
 #
 #   koto decisions carry --in <dispatcher> --to <kind>:<dispatcher>
@@ -139,7 +142,8 @@ while IFS= read -r q; do
     addr=$(printf '%s' "$q" | jq -r .addressee)
     kind=$(printf '%s' "$q" | jq -r .kind)
     to=$(printf '%s' "$q" | jq -r .to)
-    if grep -qxF -- "$raiser" "$T/sessions" || { [ "$kind" = session ] && grep -qxF -- "$to" "$T/sessions"; }; then
+    if grep -qxF -- "$raiser" "$T/sessions" \
+        || { { [ "$kind" = session ] || [ "$kind" = anchor ]; } && grep -qxF -- "$to" "$T/sessions"; }; then
         printf '%s\n' "$q" >>"$T/todo"
         continue
     fi

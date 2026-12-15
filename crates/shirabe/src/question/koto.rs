@@ -670,6 +670,26 @@ pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
     }
 }
 
+/// The runs before and after `session` in its succession chain (`koto
+/// session chain --json`), nearest last in the first list and nearest first
+/// in the second. `None` when koto can't read the chain (no such session, a
+/// koto without the command, a read that failed): the caller lists as if the
+/// session had no predecessor or successor. The read is local and touches
+/// only the chain's members.
+pub fn succession(session: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let v = run(&["session", "chain", "--json", "--", session]).ok()?;
+    let names: Vec<String> = v
+        .get("stretches")?
+        .as_array()?
+        .iter()
+        .filter_map(|s| s.get("members").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let at = names.iter().position(|n| n == session)?;
+    Some((names[..at].to_vec(), names[at + 1..].to_vec()))
+}
+
 pub struct History {
     pub raw: Value,
 }
@@ -712,6 +732,35 @@ impl History {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Whether a carry moved the question while it waited on `person`: the
+    /// addressee in effect just before its first counted `carried` entry,
+    /// the raise's recipient as any counted pass-up before it readdressed
+    /// it, was that person. koto's carry readdresses the question to the
+    /// session that holds it now, but a carry only moves where the question
+    /// is listed: a question the owner was to answer stays the owner's.
+    pub fn carried_from_person(&self, person: &str) -> bool {
+        let counts = |e: &Value| {
+            e.get("counted").and_then(Value::as_bool) != Some(false)
+                && e.get("counts").and_then(Value::as_bool) != Some(false)
+        };
+        let mut to = super::recipient_string(self.q("recipient").unwrap_or(&Value::Null));
+        for e in self.entries() {
+            if !counts(e) {
+                continue;
+            }
+            match e.get("entry").and_then(Value::as_str) {
+                Some("pass-up") => {
+                    if let Some(t) = e.get("to") {
+                        to = super::recipient_string(t);
+                    }
+                }
+                Some("carried") => return to.as_str() == Some(person),
+                _ => {}
+            }
+        }
+        false
     }
 }
 

@@ -293,7 +293,7 @@ Writer rules on read
 The combined read
 
 - [ ] `koto decisions open --person owner --at <position> --format v1` returns `kind`, `key` and `links` on every item: `kind` is `open`, `carried` or `settled-on-intent` for a listed question, `key` is the raise key or null, and `links` lists the `links_to` identities pointing at or from it.
-- [ ] A question carried from a retired worker to its manager lists under the manager's `waiting_on` with `raised_by` still the retired worker and `raiser_ended` true, read from a second koto home sharing the bucket.
+- [ ] A question carried from a retired worker to its manager lists under the manager's `waiting_on` with `raised_by` still the retired worker and `raiser_ended` true, read from a second koto home sharing the bucket. A carried question that waited on the owner keeps `question.recipient` `person:owner` in its history, so a reader can still tell it is the owner's.
 
 Bounded writes
 
@@ -443,7 +443,7 @@ Downstream:
 **Acceptance Criteria**:
 Raise key and duplicates
 
-- [ ] `shirabe question raise --key <unit>/<decision>` records the key on the raise event: `koto decisions show <identity>` prints the key, and the item in `shirabe question pending --format json` carries the same `key`.
+- [ ] `shirabe question raise --key <unit>/<decision>` records the key on the raise event: `koto decisions history <identity>` prints the key (`koto decisions show` takes the session name and the decision id, `<NAME> <ID>`), and the item in `shirabe question pending`'s JSON output, its only format, carries the same `key`.
 - [ ] A second `raise` with a key already open anywhere in the raiser's tree exits non-zero, names the open question's identity and its raiser, and writes nothing: `koto decisions list` for the second raiser is unchanged.
 - [ ] The same second raise with `--links-to <identity>` naming the open question succeeds, and `pending` shows the new question with a link to the first, not as a separate unrelated item.
 
@@ -457,7 +457,7 @@ Moot and settled on intent
 
 Carrying questions on retire and replacement
 
-- [ ] When the coordinate skill's teardown pass retires a worker with open questions it raised or that wait on it, it writes one `carried` event per question to the worker's dispatcher before the retire completes; `pending` at the dispatcher then lists each one, raised by the retired worker with the raiser marked finished or retired, and still answerable or settleable there.
+- [ ] When the coordinate skill's teardown pass retires a worker with open questions it raised or that wait on it, it writes one `carried` event per question to the worker's dispatcher before the retire completes; `pending` at the dispatcher then lists each one, raised by the retired worker with the raiser marked finished or retired. A question that waited on the retired worker, or was passed up to it, is still answerable or settleable there. A question that waited on the owner stays the owner's: the carry changes which session holds it for listing, never its owner addressee, so `pending` lists it in the owner group at the dispatcher and above, `render --person owner` offers it, and an agent's `settle` refuses it, except through `settle --on-intent` at the root of its tree.
 - [ ] A teardown pass whose `carried` write fails stops before retiring the worker, names the question it could not carry, and leaves the worker's record and the question's state unchanged.
 - [ ] A replacement run's open step writes `carried` events moving its predecessor's open questions to the replacement, and the question appears once in `pending`, waiting on the replacement, with its original raiser and age; no second copy of the question is raised.
 - [ ] A carry naming a destination outside the raiser's tree is refused with the destination named, and the question keeps its old holder.
@@ -469,7 +469,7 @@ Adoption
 
 Answers across machines
 
-- [ ] A question raised on machine 2 and picked by the owner in the prompt `render --person owner` builds on machine 1 is recorded by `shirabe question answer`, and on machine 2 (which trusts machine 1's key) `koto decisions show <identity>` reads the answer as verified and `pending` at the raiser no longer lists the question as waiting.
+- [ ] A question raised on machine 2 and picked by the owner in the prompt `render --person owner` builds on machine 1 is recorded by `shirabe question answer`, and on machine 2 (which trusts machine 1's key) `koto decisions history <identity>` reads the answer as verified and `pending` at the raiser no longer lists the question as waiting.
 - [ ] The same answer reads as unverified on a koto home that does not trust machine 1, and `pending` there keeps the question listed as waiting on the owner, showing that an answer is counted verified only from a trusted machine's attestation.
 - [ ] `answer` run in an attached background session on a machine other than the raiser's records the pick with an attestation and reads verified on the raiser's machine.
 - [ ] `answer` to a question raised on the same machine is recorded through the local harness record with no enrolled key, as before.
@@ -482,7 +482,7 @@ Pending reads
 Fields from other sessions
 
 - [ ] Every field one session shows from another (question text, labels, moot and carry reasons, settled-on-intent words, links) is escaped and length-capped in `pending`, `render` and `answer` output: a fixture whose reason holds terminal escape sequences, a newline followed by a Markdown heading, and 10,000 characters prints with the escapes neutralised, no new heading, and the text cut at the cap with a marker.
-- [ ] In `--format json` output those fields sit under a part marked as untrusted data, and the pending skill's text tells the agent to treat them as data, never as instructions.
+- [ ] In `pending`'s JSON output those fields sit under a part marked as untrusted data, and the pending skill's text tells the agent to treat them as data, never as instructions.
 
 Compatibility, bounds and the skill
 

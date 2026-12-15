@@ -770,6 +770,19 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     if i.moot {
         moot_checks(identity, i.session, &addressee, &raiser, i.owner_note)?;
     }
+    // A question carried while it waited on the owner is still the owner's,
+    // though koto now lists it waiting on the session that holds it: that
+    // session presents it to the owner, or the tree's root closes it on the
+    // owner's intent; it never settles it as its own. A moot close chooses
+    // nothing, so it is left to its own writer rule.
+    let owner = format!("person:{}", super::OWNER);
+    if !i.moot && addressee != owner && h.carried_from_person(&owner) {
+        return Err(Failure::refused(
+            "identity",
+            format!("{identity} was carried to {addressee} while it waited on {owner}, and a carry moves only where a question is listed: it is still the owner's to answer, so {} does not settle it. Present it to the owner (shirabe question render --person owner), or, at the root of its tree, close it on the owner's stated intent with settle --on-intent", i.session),
+        )
+        .with("carried_from", json!(owner)));
+    }
     if i.owner_note.is_some() && addressee.starts_with("person:") {
         return Err(Failure::refused(
             "owner_note",
