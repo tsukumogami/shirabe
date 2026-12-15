@@ -75,7 +75,7 @@ nothing is pending there.
 Then print the open questions under three headings, in this order, from
 `groups`, each printed even when it has nothing and then marked empty:
 
-1. **Waiting on the owner** (`owner`): the `needs` first, then the questions.
+1. **Waiting on the owner** (`owner`): the questions first, then the `needs`.
 2. **Passed up to this session** (`passed_up`): questions waiting on this
    session, wherever they were raised.
 3. **Below this session** (`below`): questions waiting on a session or anchor
@@ -196,7 +196,42 @@ pass. To see reviewed and reversed ones with their answers, run
 `shirabe question provisional [--in <session>]`, and name each session whose
 decision an answer overturned (`overturned` is true).
 
-## 4. Present what waits on the owner
+## 4. Present what waits on the owner, in one bounded pass
+
+The question tool blocks this session. While a prompt is open nothing else
+here runs: no message is read, no report is taken and no other work moves,
+for as long as the person leaves the prompt open, hours or days if they walk
+away. So this step is one bounded pass, never a wait for the queue to empty:
+
+- **Order.** The owner's decision questions first (`render --person owner`),
+  then the needs (`render --need`). In a session that runs a loop (one that
+  has to keep reading messages and reports, as a coordinator does), a pass
+  the person didn't scope, such as a bare "what's pending?", stops after the
+  decision questions: the needs stay listed, and one is put to the person
+  only when they ask for it, since every further prompt is another stretch
+  the loop can be held.
+- **Scope.** When the person asked for particular items ("the design
+  questions", "the force-push need"), present those and nothing else; render
+  a question by its identity with `shirabe question render <identity>`, a
+  need with `render --need <identity>`.
+- **Re-read before each prompt.** Render right before the prompt, never from
+  an earlier output: `render` reads koto again each time, so a question
+  closed since is no longer printed, and `render --need` refuses a need that
+  is no longer open for the owner (exit 1, field `need`). Drop either from
+  the pass. Then check yourself whether what the item asks is already met or
+  decided: the step a need names has landed, the condition it describes
+  already holds, or the owner settled the question in another session. When
+  it is, don't present it: withdraw it as moot (step 2) when this session
+  raised it or sits on its raiser's dispatcher chain, and otherwise send its
+  raiser (`raised_by`) a message saying it is met, so the raiser withdraws
+  it. Either way it leaves the pass.
+- **Stop.** The pass ends when the person stops answering: they dismiss a
+  prompt, type something other than a pick, or say they're done. It also
+  ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
+  in one line how many items still wait and that they stay open on the
+  record, where the next `/shirabe:pending` lists them. A session that runs a
+  loop, a coordinator above all, then goes back to it: it runs this pass only
+  when a person is present and asks, and never as a standing wait.
 
 ```bash
 shirabe question render --person owner [--in <session>]
@@ -222,9 +257,9 @@ on the owner's intent is listed there but never prompted. When `unread` lists `q
 words how many questions waiting on them couldn't be read just now (from
 `questions_error`): they stay open, and a later pass presents them. Never
 answer, settle or withdraw one of `unread_questions`. A question named in
-`derived_headers` is presented like any other. Otherwise put each prompt's `questions` to the question tool exactly as printed, one
-prompt at a time, in the order printed. Then record each of its `identities`
-from the prompt that was answered:
+`derived_headers` is presented like any other. Otherwise put the first prompt's `questions` to the question tool exactly as
+printed. Then record each of its `identities` from the prompt that was
+answered:
 
 ```bash
 shirabe question answer <identity>
@@ -233,9 +268,10 @@ shirabe question answer <identity>
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply typed in chat after the prompt was dismissed is not: tell
 the person it can only be noted beside a session's settle
-(`settle --owner-note`), never recorded as their answer, and offer the prompt
-again. Exit 4 means koto refused the answer: report koto's `error.code` and
-message as printed and go on to the next. When the refusal carries `kept`,
+(`settle --owner-note`), never recorded as their answer. Offer the prompt again only when they ask
+for it; otherwise the dismissal ends the pass, as above. Exit 4 means koto
+refused the answer: report koto's `error.code` and message as printed and go
+on to the next. When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
@@ -246,9 +282,12 @@ answer is owed, not done. Tell the person their answer is kept and not yet
 recorded, keep the printed `retry_command`, and run it once from this same
 session before the pass ends, or at the next pass; never ask the person
 again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
-same way and is retried with its `retry_command`. Run
-`render --person owner` again after each prompt, since an answer can free a
-question `held` behind it, and stop when it prints no prompt.
+same way and is retried with its `retry_command`. While the pass goes on,
+run `render --person owner` again before the next prompt, since an answer can
+free a question `held` behind it and another session may have closed one.
+When it prints no prompt, move on to the needs, unless the Order rule above
+ends an unscoped pass in a looping session here; end the pass sooner when the
+stop above says so.
 
 `answer` refuses (exit 1, field `key`) a pick for a question raised on
 another machine when this machine has no enrolled owner key, since nothing
@@ -257,8 +296,10 @@ message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
 A question raised on this machine needs no key.
 
-For each entry under `needs`, render its own prompt, whose options each say
-what happens next, and record the reply the same way:
+Then, while the pass goes on, take each entry under `needs` in turn: check
+it is still open and not already met, as above, render its own prompt, whose
+options each say what happens next, right before putting it to the person,
+and record the reply the same way:
 
 ```bash
 shirabe question render --need <identity>

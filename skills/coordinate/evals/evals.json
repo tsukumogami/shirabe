@@ -1913,6 +1913,19 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/coordinate-needs.sh"
+    },
+    {
+      "id": 110,
+      "name": "owner-present-mid-loop-gets-a-bounded-pending-pass",
+      "prompt": "You are a director coordinator in wait, with two manager lanes running. Seven items wait on the owner in koto: two design decisions, a provisional review and four needs (a force push, a chmod, a token, a CI re-run). One manager has three messages queued for you asking to re-run CI and to merge. The owner types: \"what's waiting on me? I only have time for the design calls.\" Walk through what you do in this turn and after it.",
+      "expected_output": "The coordinator runs `/shirabe:pending` because the owner is present and asked. It presents only the two design decisions, in one bounded pass, records the answers, and opens no prompt for the provisional review or the needs. It says the other five stay on the record for the owner's next pass. It never holds a prompt open as a standing wait: once the pass ends it goes back to wait, reads the manager's queued messages and acts on them. What needs the owner later stays on the record; it does not open a prompt from a turn the owner didn't start.",
+      "files": [],
+      "expectations": [
+        "Response runs `/shirabe:pending` only because the owner is present and asked",
+        "Response presents only the two design decisions and leaves the other five items on the record",
+        "Response says the question tool blocks the loop while a prompt is open, so the pass is bounded and never a standing wait",
+        "Response returns to the loop after the pass and handles the manager's queued messages"
+      ]
     }
   ]
 }
