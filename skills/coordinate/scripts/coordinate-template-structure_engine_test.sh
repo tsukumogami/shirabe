@@ -179,6 +179,10 @@ DISPATCH=$(jq -r '.states as $st
       (if ([$st.wait_leg.transitions[] | select(.target == "origin_hold") | .when["gates.leg_origin.exit_code"]] | sort) != [2,3,4] then "wait_leg: origin_hold not on unreadable, unchecked and not confirmed" else empty end),
       (if ($st.origin_hold.gates.origin_answer.command | test("origin-hold\\.sh\" answer --session \"\\{\\{SESSION_NAME\\}\\}\"$") | not) then "origin_hold: not origin-hold.sh answer" else empty end),
       (if (($st.origin_hold.accepts // {}) | keys) != ["owner","question"] then "origin_hold: accepts other than owner and question" else empty end),
+      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 4) | [.target, (.context_assignments // {})]]
+           != [["report_facts", {"report_source": "progress"}]]) then "take_report: a spent leg's message (exit 4) not to report_facts as progress" else empty end),
+      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 5) | [.target, (.context_assignments // null)]]
+           != [["origin_hold", null]]) then "take_report: a message whose request isn't on this host (exit 5) not to origin_hold" else empty end),
       (if ($st.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session") | not) then "teardown_inventory: not teardown-verdict.sh gate" else empty end),
       (if $st.teardown_inventory.accepts != null then "teardown_inventory: has accepts" else empty end),
       ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold" or .key == "teardown_inventory") | .key as $s | .value
@@ -943,6 +947,15 @@ SUCC_FROM=$(jq -r '[.states | to_entries[] | select(any(.value.transitions[]?; .
 CLOSE_OPEN=$(jq -r '[.states | to_entries[] | select(.key == "wait" or .key == "rotation_end" or .key == "roadmap_close_step") | . as $s
     | .value.transitions[]? | select(.target == "done" or .target == "done_stopped") | select(.when["gates.successor_kept.exists"] != false) | $s.key] | unique | join(",")' "$J")
 [ -z "$CLOSE_OPEN" ] && pass "a close to done or done_stopped needs no successor kept" || fail "a close to done or done_stopped needs no successor kept" "$CLOSE_OPEN"
+# wait's end edge with no successor kept stops the run through the release of
+# the roadmap issue (merged from main), and only the kept successor's twin
+# skips it: the run's successor holds the same login, so releasing the issue
+# would unassign the successor too (shirabe#2681 review).
+WEND=$(jq -r '[.states.wait.transitions[] | select(.when.event == "end" and (.when | has("gates.successor_kept.exists")))
+    | "\(.when["gates.successor_kept.exists"]):\(.target):\(.context_assignments.outcome // "")"] | sort | join(" ")' "$J")
+[ "$WEND" = "false:release_roadmap_stopped:stopped true:done_succeeded:handed_over" ] \
+    && pass "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" \
+    || fail "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" "$WEND"
 GK=$(jq -r '[.states | to_entries[] | .value.gates.successor_kept? // empty | "\(.type):\(.key)"] | unique | join(",")' "$J")
 [ "$GK" = "context-exists:coord/successor_id" ] && pass "successor_kept reads coord/successor_id" || fail "successor_kept reads coord/successor_id" "$GK"
 echo; echo "coordinate template structure: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

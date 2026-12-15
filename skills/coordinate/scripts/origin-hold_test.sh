@@ -7,7 +7,11 @@
 # unchecked), writing origin_hold and one record entry; a re-entry on the
 # same leg writing nothing more; a new leg replacing the old hold; a
 # wait_target that names no leg (exit 2); a failed entry write said and not
-# fatal. content: valid JSON naming the topic and the phrase, refuse and
+# fatal. A message take_report held (report_source message, its request not
+# on this host): the holding's leg from the record, reason
+# request_not_on_host, no leg-origin read, the content saying why, and a
+# settle with no leg key; a holding on the message path or none, exit 2.
+# content: valid JSON naming the topic and the phrase, refuse and
 # accept, waiting on the topic. answer: waiting with no question, an open
 # question, or an answer settle hasn't recorded; 0 accept and 3 refuse once
 # settled; 4 for a withdrawn question, an answer by a non-person, an
@@ -86,6 +90,17 @@ done
 EOF
 chmod +x "$BIN/entry.sh"
 export ORIGIN_HOLD_ENTRY="$BIN/entry.sh"
+
+# The record's holding reader: a row is $ST/rows/<topic>.json, or exit 1.
+cat >"$BIN/state-holding.sh" <<'EOF'
+#!/usr/bin/env bash
+t=""
+while [ $# -gt 0 ]; do case "$1" in --topic) t=$2; shift 2 ;; *) shift ;; esac; done
+[ -f "$ST/rows/$t.json" ] || exit 1
+cat "$ST/rows/$t.json"
+EOF
+chmod +x "$BIN/state-holding.sh"
+export DC_RECORD_HOLDING="$BIN/state-holding.sh"
 
 # Synthetic hex ids, never UUID-shaped.
 W=a1b2c3d4e5f60718      # the dispatched worker, as the key keeps it
@@ -341,6 +356,49 @@ eq  "settle with no usable answer: 1" 1 "$RC"
 raised
 run settle
 eq  "settle with an unreadable history: 2" 2 "$RC"
+
+echo "== a message held from take_report (shirabe#2683) =="
+# report-source.sh exit 5: the worker reported by message and this host's
+# store doesn't hold its leg's request. The leg is the holding's own, read
+# from the record (wait_target names whatever the wait last read), and
+# leg-origin.sh isn't run: nothing can be compared.
+message_held() {
+    reset; key "$W"
+    mkdir -p "$ST/rows"
+    jq -cn '{worker:"alpha", dispatch_status:"dispatched", return_path:"leg req_a:work-on"}' >"$ST/rows/alpha.json"
+    jq -cn '{path:"leg", topic:"beta", request:"req_z", leg:"scope"}' >"$ST/ctx/wait_target"
+    printf message >"$ST/ctx/report_source"
+    printf alpha >"$ST/ctx/report_topic"
+    touch "$ST/req/req_a.gone"
+}
+message_held
+run enter
+eq  "message held: exit 0" 0 "$RC"
+eq  "message held: says the status" "origin_hold=not_confirmed" "$OUT"
+eq  "message held: origin_hold names the holding's leg, not wait_target's" "alpha req_a:work-on" "$(field topic) $(field request):$(field leg)"
+eq  "message held: reason request_not_on_host" request_not_on_host "$(field reason)"
+eq  "message held: its phrase" "not confirmed as the delegate's" "$(field phrase)"
+eq  "message held: no answer yet" "" "$(field answer)"
+lacks "message held: leg-origin isn't run" "$(cat "$ST/calls.log")" "request get"
+has "message held: the entry gives the reason" "$(cat "$ST/entries.log")" "not confirmed as the delegate's (reason request_not_on_host)"
+clean "message held"
+OUT=$(bash "$S" content --session coord --out "$T/content.json" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
+eq  "message held: content exit 0" 0 "$RC"
+has "message held: the content says why" "$(jq -r .problem "$T/content.json")" "doesn't hold its leg's request"
+clean "message held content"
+printf '%s' "$Q" >"$ST/ctx/origin_question"; : >"$ST/entries.log"
+rm -f "$ST/ctx/legs/req_a/work-on"
+history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person verified
+run settle
+eq  "message held, accept with no leg key: exit 0" 0 "$RC"
+eq  "message held, accept with no leg key: origin_hold records it" accept "$(field answer)"
+message_held
+jq -cn '{worker:"alpha", dispatch_status:"dispatched", return_path:"message"}' >"$ST/rows/alpha.json"
+run enter
+eq  "message held, the holding on the message path: exit 2" 2 "$RC"
+message_held; rm "$ST/rows/alpha.json"
+run enter
+eq  "message held, no holding: exit 2" 2 "$RC"
 
 echo "== usage =="
 run frobnicate

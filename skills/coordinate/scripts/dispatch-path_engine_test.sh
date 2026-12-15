@@ -1379,8 +1379,8 @@ fi
 if section "deliver execute scope work-on" "the message path: a message from a leg-bound worker"; then
 # A leg-bound worker whose leg is still open here reports through it, so its
 # message goes back to the hub; one whose leg already holds its promoted
-# result (w1's, read above) can only report by message now, and it stands
-# (PRD R16).
+# result (w1's, read above) is never answered by a message: it passes as
+# progress (shirabe#2683; PRD R16 admitted it as the worker's report).
 REQ6=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w6"}' \
     --requested-by coord --coordinator-of-record coordinate-w6 | jq -r .request_id)
 SAVED_ROWS=$(cat "$ST/rows.json")
@@ -1393,8 +1393,96 @@ start
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"report","unit":"w1","report":"one more thing.\n\nQuestions:\n1. Should the loader pin v2?"}'
 eq  "message: a message for a worker whose leg holds its result reaches report_facts" report_facts "$(at)"
-eq  "  ... as a message report" message "$(ctx report_source)"
+eq  "  ... as progress, never its result (report-source.sh exit 4)" progress "$(ctx report_source)"
+case "$(ctx worker_report)" in
+    "leg result:"*) fail "  ... and no leg result stands in for it" "$(ctx worker_report)" ;;
+    *) pass "  ... and no leg result stands in for it" ;;
+esac
 rows "$SAVED_ROWS"
+fi
+
+# --- a message once the leg is spent, or off this host (shirabe#2683) -----------------------------
+#
+# A message is never a leg-bound worker's result. Once the leg is spent it
+# passes as progress (report-source.sh exit 4), even when the owner accepted
+# that leg's result at origin_hold: an accept for a leg result admits no
+# message. When this host's request store doesn't hold the leg's request (the
+# coordinator moved hosts and hasn't reconciled; koto can't read another
+# host's store, tsukumogami/koto#970), the message goes to origin_hold
+# (exit 5) as not confirmed, reason request_not_on_host, and stands only on
+# the owner's settled accept; a refusal goes to leg_spent. origin_hold
+# accepts no report while it holds, so a message reaches take_report only
+# before the hold or after it.
+if section "deliver execute scope work-on" "a message once the leg is spent, or off this host"; then
+export KOTO="$BIN/koto-dec"
+ROWS_BEFORE=$(cat "$ST/rows.json")
+: >"$ST/entries.log"
+REQ65=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w65"}' \
+    --requested-by coord --coordinator-of-record coordinate-w65 | jq -r .request_id)
+rows "[{\"worker\":\"w65\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ65:scope\"}]"
+foreign "$REQ65" w65
+start
+kept "$REQ65" scope w65
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+tick --with-data '{"owner":"raised","question":"sid-coord/000000000005"}'
+answer sid-coord/000000000005 accept
+(cd "$W" && bash "$S/origin-hold.sh" settle --session "$SESS" >/dev/null 2>&1)
+tick
+eq  "spent: the accepted leg result lands" report_facts "$(at)"
+HOLD65=$(ctx origin_hold)
+KEY65=$(ctx "legs/$REQ65/scope")
+start
+put origin_hold "$HOLD65"
+put "legs/$REQ65/scope" "$KEY65"
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"report","unit":"w65","report":"PR #31 is ready; CI is green."}'
+eq  "spent: a later message, the leg's result accepted at the hold, reaches report_facts" report_facts "$(at)"
+eq  "  ... as progress: the leg result's accept admits no message" progress "$(ctx report_source)"
+eq  "  ... its text kept for report_facts to read as progress" "PR #31 is ready; CI is green." "$(ctx worker_report)"
+
+# The leg's request isn't in this host's store: real koto's request get exits
+# 2 for it, as on a host the coordinator moved to.
+GONE=req-0a1b2c3d-0000-4000-8000-000000000070
+rows "[{\"worker\":\"w70\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $GONE:scope\"}]"
+: >"$ST/entries.log"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"report","unit":"w70","report":"PR #32 is ready; CI is green."}'
+eq  "off host: a message whose leg's request isn't here goes to origin_hold (exit 5)" origin_hold "$(at)"
+eq  "  ... held as not confirmed, reason request_not_on_host" "not_confirmed request_not_on_host" "$(ctx origin_hold | jq -r '"\(.status) \(.reason)"')"
+eq  "  ... naming the holding's own leg" "w70 $GONE:scope" "$(ctx origin_hold | jq -r '"\(.topic) \(.request):\(.leg)"')"
+eq  "  ... the message kept" "PR #32 is ready; CI is green." "$(ctx worker_report)"
+case "$(cat "$ST/entries.log")" in
+    *"w70"*"not confirmed as the delegate's (reason request_not_on_host)"*) pass "  ... one record entry naming the worker and the reason" ;;
+    *) fail "  ... one record entry naming the worker and the reason" "$(cat "$ST/entries.log")" ;;
+esac
+tick --with-data '{"event":"report","unit":"w70","report":"really done"}'
+eq  "off host: the hold takes no report while it holds" origin_hold "$(at)"
+tick --with-data '{"owner":"raised","question":"sid-coord/000000000007"}'
+answer sid-coord/000000000007 accept
+tick
+eq  "off host: an answer not yet settled holds" origin_hold "$(at)"
+(cd "$W" && bash "$S/origin-hold.sh" settle --session "$SESS" >/dev/null 2>"$T/settle.err")
+eq  "off host: settle records the owner's accept (exit 0)" 0 "$?"
+tick
+eq  "off host: the accepted message lands at report_facts" report_facts "$(at)"
+eq  "  ... as the message report it was" message "$(ctx report_source)"
+eq  "  ... its text" "PR #32 is ready; CI is green." "$(ctx worker_report)"
+
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"report","unit":"w70","report":"PR #32 is ready; CI is green."}'
+eq  "off host, refused: held" origin_hold "$(at)"
+tick --with-data '{"owner":"raised","question":"sid-coord/000000000008"}'
+answer sid-coord/000000000008 refuse
+(cd "$W" && bash "$S/origin-hold.sh" settle --session "$SESS" >/dev/null 2>"$T/settle.err")
+eq  "off host, refused: settle records it with no request to abandon here (exit 0)" 0 "$?"
+tick
+eq  "off host, refused: goes to leg_spent" leg_spent "$(at)"
+eq  "  ... the message cleared" "" "$(ctx worker_report)"
+rows "$ROWS_BEFORE"
+unset KOTO
 fi
 
 if section "" "the message path: a report with no text or no topic"; then

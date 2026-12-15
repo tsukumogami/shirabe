@@ -32,7 +32,11 @@
 #
 # enter reads wait_target (the leg wait_leg read), runs leg-origin.sh, and,
 # when origin_hold doesn't already name this leg, writes origin_hold and one
-# record entry (state-entry.sh) naming the topic and the phrase. A re-entry
+# record entry (state-entry.sh) naming the topic and the phrase. A message
+# take_report held (report_source message; shirabe#2683: this host's store
+# doesn't hold the leg's request) names the holding's own leg from the
+# record instead, with status not_confirmed and reason request_not_on_host,
+# since nothing can be compared; leg-origin.sh isn't run. A re-entry
 # on the same leg keeps the first status and writes no second entry. Exit 0
 # done; 2 wait_target or the context can't be read or written (the action's
 # fallback says tick again). A failed entry write is said on stderr and is not
@@ -212,19 +216,40 @@ owner_answer() {
 
 case "$MODE" in
 enter)
-    TARGET=$(ctx wait_target) || die 2 "cannot read wait_target"
-    TOPIC=$(jq -r 'select(.path == "leg") | .topic // "" | strings' <<<"$TARGET")
-    REQ=$(jq -r 'select(.path == "leg") | .request // "" | strings' <<<"$TARGET")
-    LEG=$(jq -r 'select(.path == "leg") | .leg // "" | strings' <<<"$TARGET")
-    dc_valid_topic "$TOPIC" || die 2 "wait_target names no leg-bound topic"
-    [[ $REQ =~ $DC_RE_REQ ]] && [[ $LEG =~ $DC_RE_LEG ]] || die 2 "wait_target names no valid leg"
+    SRC=$(ctx report_source) || die 2 "cannot read report_source"
+    if [ "$SRC" = message ]; then
+        # A message held from take_report: the leg is the holding's own, read
+        # from the record, since wait_target names whatever leg the wait last
+        # read.
+        TOPIC=$(ctx report_topic) || die 2 "cannot read report_topic"
+        dc_valid_topic "$TOPIC" || die 2 "report_topic names no valid topic"
+        ROW=$(dc_record_read "$SESSION" "$TOPIC") || die 2 "the record could not be read for $TOPIC"
+        RP=$(dc_rp_from_row "$(jq -r '.return_path // "" | strings' <<<"$ROW")")
+        REQ=${RP%%:*}
+        LEG=${RP#*:}
+        [ "$RP" != message ] && [[ $REQ =~ $DC_RE_REQ ]] && [[ $LEG =~ $DC_RE_LEG ]] || die 2 "the holding for $TOPIC names no valid leg"
+    else
+        TARGET=$(ctx wait_target) || die 2 "cannot read wait_target"
+        TOPIC=$(jq -r 'select(.path == "leg") | .topic // "" | strings' <<<"$TARGET")
+        REQ=$(jq -r 'select(.path == "leg") | .request // "" | strings' <<<"$TARGET")
+        LEG=$(jq -r 'select(.path == "leg") | .leg // "" | strings' <<<"$TARGET")
+        dc_valid_topic "$TOPIC" || die 2 "wait_target names no leg-bound topic"
+        [[ $REQ =~ $DC_RE_REQ ]] && [[ $LEG =~ $DC_RE_LEG ]] || die 2 "wait_target names no valid leg"
+    fi
     OLD=$(ctx origin_hold) || die 2 "cannot read origin_hold"
     if [ -n "$OLD" ] && jq -e --arg r "$REQ" --arg l "$LEG" '.request == $r and .leg == $l' <<<"$OLD" >/dev/null; then
         exit 0
     fi
-    LINE=$(bash "$LEG_ORIGIN" "$SESSION" "$REQ:$LEG" 2>/dev/null)
-    RC=$?
     STATUS=unreadable REASON="" PHRASE="origin unchecked"
+    if [ "$SRC" = message ]; then
+        # This host's store doesn't hold the request, and koto can't read
+        # another host's (tsukumogami/koto#970): nothing can be compared.
+        STATUS=not_confirmed REASON=request_not_on_host PHRASE="not confirmed as the delegate's"
+        RC=1
+    else
+        LINE=$(bash "$LEG_ORIGIN" "$SESSION" "$REQ:$LEG" 2>/dev/null)
+        RC=$?
+    fi
     if [ "$RC" -eq 0 ]; then
         case "$LINE" in
             origin=unchecked) STATUS=unchecked ;;
@@ -234,7 +259,7 @@ enter)
             *) STATUS=unreadable ;;
         esac
     fi
-    case "$REASON" in '' | id_differs | stamp_unknown | stamp_missing | different_driver) ;; *) REASON="" ;; esac
+    case "$REASON" in '' | id_differs | stamp_unknown | stamp_missing | different_driver | request_not_on_host) ;; *) REASON="" ;; esac
     NEW=$(jq -cn --arg t "$TOPIC" --arg r "$REQ" --arg l "$LEG" --arg s "$STATUS" --arg why "$REASON" --arg p "$PHRASE" \
         '{topic:$t, request:$r, leg:$l, status:$s, reason:$why, phrase:$p, answer:""}')
     put origin_hold "$NEW" || die 2 "cannot write origin_hold"
@@ -249,9 +274,10 @@ enter)
     ;;
 content)
     hold
-    case "$(jq -r '.status' <<<"$HOLD")" in
-        not_confirmed) WHY="the result reached the coordinator's leg, but the session that wrote it could not be matched with the worker the coordinator launched ($(jq -r '.reason' <<<"$HOLD"))" ;;
-        unchecked) WHY="the coordinator kept no identity for the worker when it launched it, so there is nothing to compare the result's writer with" ;;
+    case "$(jq -r '"\(.status) \(.reason)"' <<<"$HOLD")" in
+        "not_confirmed request_not_on_host") WHY="the worker reported by message, and the koto store on this host doesn't hold its leg's request (the coordinator moved hosts), so the coordinator can't read the leg's result or which session wrote it" ;;
+        not_confirmed*) WHY="the result reached the coordinator's leg, but the session that wrote it could not be matched with the worker the coordinator launched ($(jq -r '.reason' <<<"$HOLD"))" ;;
+        unchecked*) WHY="the coordinator kept no identity for the worker when it launched it, so there is nothing to compare the result's writer with" ;;
         *) WHY="the coordinator could not read what it needs to compare the result's writer with the worker it launched" ;;
     esac
     jq -n --arg t "$TOPIC" --arg p "$PHRASE" --arg why "$WHY" '{
@@ -296,9 +322,16 @@ settle)
             </dev/null >/dev/null 2>"$WD/abandon.err" ||
             printf '%s: request %s was not abandoned here (%s); dispatch-worker.sh --releg abandons it\n' "$PROG" "$REQ" "$(head -n 1 "$WD/abandon.err")" >&2
     fi
-    KEY=$(dc_leg_get "$SESSION" "$REQ" "$LEG") || die 2 "cannot read the leg key for $REQ:$LEG"
-    KEY=$(dc_leg_field "$KEY" origin_answer "$ANSWER") || die 2 "cannot set origin_answer on the leg key"
-    dc_leg_put "$SESSION" "$REQ" "$LEG" "$KEY" || die 2 "cannot write the leg key for $REQ:$LEG"
+    # A leg with no key (one opened before keys) has nowhere to keep the
+    # answer; origin_hold keeps it, and --releg replaces a leg koto no longer
+    # holds as a missing one.
+    KEY=$(dc_leg_get "$SESSION" "$REQ" "$LEG")
+    case "$?" in
+        0) KEY=$(dc_leg_field "$KEY" origin_answer "$ANSWER") || die 2 "cannot set origin_answer on the leg key"
+           dc_leg_put "$SESSION" "$REQ" "$LEG" "$KEY" || die 2 "cannot write the leg key for $REQ:$LEG" ;;
+        1) ;;
+        *) die 2 "cannot read the leg key for $REQ:$LEG" ;;
+    esac
     put origin_hold "$(jq -c --arg a "$ANSWER" '.answer = $a' <<<"$HOLD")" || die 2 "cannot write origin_hold"
     if [ "$ANSWER" = accept ]; then
         entry "Origin: $TOPIC -- the owner accepted the leg result, which stays $PHRASE; it lands."

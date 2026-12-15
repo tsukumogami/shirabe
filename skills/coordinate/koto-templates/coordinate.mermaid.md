@@ -271,6 +271,8 @@ stateDiagram-v2
     take_milestone_write --> wait : gates.take_milestone_write_verdict.exit_code: 57
     take_report --> report_facts : gates.report_present.matches: true, gates.report_source_ok.exit_code: 0
     take_report --> wait : gates.report_source_ok.exit_code: 1
+    take_report --> report_facts : gates.report_source_ok.exit_code: 4
+    take_report --> origin_hold : gates.report_source_ok.exit_code: 5
     take_report --> wait : gates.report_present.matches: false, gates.report_source_ok.exit_code: 0, withdrawn: withdrawn
     take_report --> surface : gates.report_source_ok.exit_code: 3
     take_report --> wait : gates.report_source_ok.exit_code: 2, withdrawn: withdrawn
