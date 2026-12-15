@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The coordinate skill's scripts decide a manager's active count, the worker
   paired with each holding and each holding's branch and pull request from the
@@ -9,14 +9,35 @@ problem: |
   niwa keeps its slot and two long, alike topics match each other's workers.
   Branch and pull request are written only when a report links a pull request
   and nothing refreshes them in the loop.
+decision: |
+  Keep each worker's niwa dispatch_id, instance name, session name, Claude
+  session id and workspace root beside its holding in record/holdings, taken at
+  confirm from niwa dispatch --json or a text fallback. A new sourced library,
+  worker-join.sh, pairs every holding with its worker by that identity (topic
+  fallback only for holdings without one, reporting ambiguous rather than first
+  match), reads niwa's listing once per root per script run under a shared
+  20-second budget, and answers live, gone or unknown for every reader. At
+  pick_facts the same library reads GitHub once per repository, carries live
+  branch and pull request values into the pick facts, and writes the holding
+  through state-holding.sh only on drift.
+rationale: |
+  The dispatch identity is the one value niwa returns at launch and lists for
+  every instance that the 40-character cut can't collide, and keeping it on the
+  holding covers both return paths and survives takeover without a schema
+  change. One library makes the dozen readers agree and collapses three copies
+  of the slug rule. A three-way liveness answer keeps the rule that only a good
+  read frees a slot. Refreshing at the step that already reads the cap, with one
+  list per repository and writes only on drift, keeps the cost low and the
+  record writes rare, and none of it needs a template or niwa change.
 upstream: docs/prds/PRD-cf3-record-matches-niwa.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: The coordinator's record matches niwa and GitHub
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
