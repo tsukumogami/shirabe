@@ -7,7 +7,8 @@
 # Discipline scope has nothing to read and always answers `discipline`.
 #
 # Verdict tokens:
-#   active                 the roadmap reads Active
+#   active                 the roadmap reads Active; its frontmatter `issue:`
+#                          (`none` without one) is stored as coord/roadmap_issue
 #   not-active <status>    any other status; <status> is the frontmatter value
 #                          when it is a plain word, `unset` when there is no
 #                          status line, `other` for anything else (a value from
@@ -58,7 +59,7 @@ lib_facts
 # `..`, nothing that would change the API path or its query.
 lib_roadmap_path
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/start-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/start-check.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
 
 lib_default_branch || lib_die2 "cannot read $REPO's default branch, or it is not a branch name"
@@ -74,7 +75,14 @@ esac
 STATUS=$(tr -d '\r' < "$T/roadmap.md" | awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit }
     /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }')
 case "$STATUS" in \"*\") STATUS=${STATUS#\"}; STATUS=${STATUS%\"} ;; \'*\') STATUS=${STATUS#\'}; STATUS=${STATUS%\'} ;; esac
-if [ "$STATUS" = Active ]; then lib_emit start active "" ""; fi
+# An Active roadmap's own issue, its frontmatter `issue:` (or `none`), goes to
+# coord/roadmap_issue, which take_roadmap takes and the release states hand back.
+if [ "$STATUS" = Active ]; then
+    tr -d '\r' < "$T/roadmap.md" | awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit }
+        /^issue:/ { s = $0; sub(/^issue:[ \t]*/, "", s); sub(/[ \t]+$/, "", s); gsub(/^["\x27]|["\x27]$/, "", s); print s; exit }' > "$T/issue"
+    [ -s "$T/issue" ] || echo none > "$T/issue"
+    lib_emit start active coord/roadmap_issue "$T/issue"
+fi
 if [ -z "$STATUS" ]; then STATUS=unset
 elif ! [[ $STATUS =~ ^[A-Za-z][A-Za-z-]{0,31}$ ]]; then STATUS=other; fi
 lib_emit start "not-active $STATUS" "" ""

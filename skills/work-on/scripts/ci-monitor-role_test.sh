@@ -187,6 +187,11 @@ $(stub_gates "$CI_PASS_COUNTING" "${3:-0}" "${4:-0}" "${5:-0}")
     terminal: true
   done:
     terminal: true
+  # The hand-back every stop passes on its way to done_blocked; with
+  # nothing taken it passes at once, so the fixture passes straight through.
+  release_issue:
+    transitions:
+      - target: done_blocked
   done_blocked:
     terminal: true
     failure: true
@@ -221,6 +226,9 @@ Stub terminal standing in for the cascade path.
 
 ## done
 Done.
+
+## release_issue
+Hand-back.
 
 ## done_blocked
 Blocked.

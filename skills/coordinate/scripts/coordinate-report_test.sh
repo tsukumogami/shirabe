@@ -36,6 +36,9 @@ host=acme/widgets
 record=coordinate-roadmap-widgets-20261101T090000Z
 successor=widgets-successor-1"
 case_ "a successor that isn't a topic is dropped" '{outcome: "handed_over", successor: "Widgets; rm"}' "outcome=handed_over"
+case_ "a declined roadmap names held" '{outcome: "held", scope: "roadmap", host: "acme/widgets"}' "outcome=held
+scope=roadmap
+host=acme/widgets"
 case_ "an unknown outcome is dropped" '{outcome: "merged everything!", scope: "roadmap"}' "scope=roadmap"
 case_ "a value with a newline is dropped" '{outcome: "closed\noutcome=stopped", scope: "roadmap"}' "scope=roadmap"
 case_ "a foreign record URL is dropped" '{outcome: "stopped", record: "https://evil.example/acme/widgets/issues/1"}' "outcome=stopped"

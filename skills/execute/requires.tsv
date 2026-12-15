@@ -97,7 +97,7 @@
 # shared script, which the one-directional requires check does not treat as a
 # finding.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.48.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.49.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, and a child's result is delivered under --no-cleanup) is
 # behaviour with no flag to declare, so no record here carries it. The preflight
 # compares koto's version with that minimum at load instead
@@ -144,6 +144,13 @@
 # `--pr-body` and `--pr-title`, and coord-merge.sh and the loop's
 # evaluate-coordination step run `--merge-gate --mode=ready` with one `--pr`
 # per indexed ref.
+#
+# claim_check's gate runs claim-check.sh read, which calls the shared
+# scripts/unit-claim.sh read (one `gh api graphql` call per plan issue, its
+# answer classified with jq) and writes exec/claims.json with `koto context
+# add --from-file`, reading `repos` with `koto context exists` and `get`;
+# spawn_and_await's claim-check.sh spawn reads the key back the same way. It
+# writes nothing to GitHub. All of these fall under the records below.
 koto	init	--template,--var,--vars-file,--attach-live,--replace-terminal,--koto-leg	always
 koto	next	--with-data,--no-cleanup	always
 koto	context add	--from-file	always

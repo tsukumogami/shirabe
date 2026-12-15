@@ -1267,7 +1267,7 @@ fi
 # walk records the write set first, as write_set_record's own script would.
 record_write_set execute-paused
 for t in orchestrator_setup settled_branch_record drift_facts worktree_sync worktree_discipline_check \
-         spawn_and_await pr_finalization paused_for_review; do
+         claim_check spawn_and_await pr_finalization paused_for_review; do
     k_agent next execute-paused --to "$t" --rationale probe --no-cleanup >/dev/null 2>&1
 done
 if [ "$(k status execute-paused | jq -r .current_state)" = paused_for_review ]; then
@@ -1334,7 +1334,7 @@ PEER
         k session link "execute-$1" --dispatched-by hold-peer >/dev/null 2>&1
         record_write_set "execute-$1"
         for t in orchestrator_setup settled_branch_record drift_facts worktree_sync worktree_discipline_check \
-                 spawn_and_await pr_finalization paused_for_review; do
+                 claim_check spawn_and_await pr_finalization paused_for_review; do
             k_agent next "execute-$1" --to "$t" --rationale probe --no-cleanup >/dev/null 2>&1
         done
         [ "$(k status "execute-$1" | jq -r .current_state)" = paused_for_review ]
@@ -1502,7 +1502,7 @@ fi
 run_open '["docs/plans/PLAN-swap.md"]' CLAUDE_PLUGIN_ROOT="$WALK_ROOT"
 record_write_set execute-swap
 for t in orchestrator_setup settled_branch_record drift_facts worktree_sync worktree_discipline_check \
-         spawn_and_await pr_finalization paused_for_review; do
+         claim_check spawn_and_await pr_finalization paused_for_review; do
     k_agent next execute-swap --to "$t" --rationale probe --no-cleanup >/dev/null 2>&1
 done
 coord_plan swap
