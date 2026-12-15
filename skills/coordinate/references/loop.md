@@ -596,6 +596,21 @@ stopping a live worker. The teardown pass and `--retire` end the holding, and
 passes eight states: `off_path_facts`, `record`, the five teardown states and
 `record` again.
 
+The write and the record check are two reads of GitHub, and a pull request
+can still change between them. Then the check reads `conflict` and the run
+goes to `record_conflict` with `teardown_topic` cleared. There, before the
+usual repair, run `state-holding.sh --session <s> --topic <unit> --off-path
+--withdraw`: from the sealed capture alone, it puts back the row's Pull
+request and Verified head cells and the Side effects merge row the write
+dropped, and appends `off-path <unit>: withdrawn`. It is safe to run again
+(exit 0, nothing changed), exits 14 when the row went back but its entry
+didn't (run it again), and refuses (exit 65, nothing written) a row that is
+neither what the check read nor what the write put there. When the write
+itself stopped halfway (exit 14: the row written, its entry not), running
+`--off-path` again reads GitHub once more and writes only the entry, or
+refuses (exit 65) with no entry when GitHub no longer gives the outcome; the
+record check then reads the same change and the withdrawal undoes the row.
+
 A unit that ended with nothing merged onto its default branch (its pull
 requests closed unmerged or merged into another base, or none at all)
 closes the same way as `ended`, or as `handled` when the event also cites,

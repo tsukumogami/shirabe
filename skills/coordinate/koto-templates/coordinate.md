@@ -701,12 +701,19 @@ states:
       - target: pick_facts
         when:
           gates.record_verdict.exit_code: 50  # confirmed
+      # A refused record leaves no topic behind: an off-path write that a
+      # pull request change made stale is withdrawn at record_conflict, and
+      # no teardown takes its unit.
       - target: record_conflict
         when:
           gates.record_verdict.exit_code: 52  # conflict
+        context_assignments:
+          teardown_topic: ""
       - target: record_conflict
         when:
           gates.record_verdict.exit_code: 54  # directed
+        context_assignments:
+          teardown_topic: ""
       # An off-path outcome written and confirmed: the unit's instance goes
       # through the teardown pass, teardown_topic kept from wait's off-path
       # edge.
@@ -2945,6 +2952,10 @@ its record line.
 
 ## record_conflict
 
+When the run came here from `record` after `off_path_facts` (an off-path
+outcome GitHub no longer gives), first run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session {{SESSION_NAME}} --topic <the unit coord/off_path_facts.json names> --off-path --withdraw`.
+
 The record can't be adopted as it stands. Report what you found to the human
 and ask once, with a recommendation; submit `recheck` after they resolve it, or
 `stop` when they say to stop.
@@ -2956,6 +2967,20 @@ of this scope (`malformed`), or a record check that found a `koto next --to` in
 this run. It is also reached from the decision states: a message the workflow
 refused to render (`refused`: the entry no longer owes it as recorded, so the
 record changed underneath). Don't repair a record by hand: the human decides.
+
+From `off_path_facts`, a pull request changed between the off-path write and
+record's check (a new one, a state, a draft flag, a merge commit, or whether
+that commit is on the default branch; `coord/record_confirm.json` names it),
+and `teardown_topic` is already cleared. `--off-path --withdraw` puts back the
+row's Pull request and Verified head cells and the Side effects merge row the
+write dropped, from the sealed capture, and appends one
+`off-path <unit>: withdrawn` entry; it removes no entry. It exits 0 with
+nothing changed when nothing was written or the capture is already withdrawn,
+so running it again is safe; exit 14 means the row was put back and its entry
+wasn't, so run it again; exit 65 means the row is neither what the check read
+nor what the write put there, and nothing was written: tell the human. Then
+the repair below goes on as for any conflict, and the unit closes only
+through a new off-path event from `wait`.
 
 At discipline scope it is also reached from a predecessor
 the find read as `unreadable <session>` (the reason is in coord/record_find.json),
@@ -3554,7 +3579,9 @@ means the row was written and the entry wasn't: run it again. Exit 65 means
 GitHub, the row or the cited decision changed since the check read them, and
 nothing was written; the check confirms nothing then, and the run goes on
 from what the record says. Confirmed, the run goes to `teardown` for the
-unit's instance, as a `retire` would.
+unit's instance, as a `retire` would. A pull request that changes after the
+write makes the check read `conflict`: the run goes to `record_conflict` with
+`teardown_topic` cleared, and the write is withdrawn there.
 
 ## wait
 

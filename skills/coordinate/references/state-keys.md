@@ -1001,6 +1001,24 @@ so the record step's check (`off-path-closed`) finds both, written after the
 capture; for `ended` and `handled` the row keeps the cells the check read
 and the check finds the entry alone.
 
+The facts also keep, as `prior`, what the write may change: the row's Pull
+request and Verified head cells as the check read them, and for `landed` the
+Side effects merge row the write drops, `{at, row}` with its index, or
+`null` (`state-holding.sh --merge-row` reads it). A pull request that
+changes after the write sends the run from `record` to `record_conflict`,
+where `state-holding.sh --off-path --withdraw` puts those back and appends
+the withdrawal, the same kind from the same writer:
+
+```
+off-path <unit>: withdrawn
+```
+
+once per capture; a second run, or one where nothing was written, appends
+nothing. No entry is removed, so the account keeps both the outcome and its
+withdrawal. After it, `--off-path` refuses (exit 65) the same capture, and
+`--retire` doesn't take the row on the withdrawn entry: the unit closes only
+through a new off-path event.
+
 ### The alignment entry
 
 A director's call on a lane pull request is an `alignment` entry. It stays in
