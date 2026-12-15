@@ -759,6 +759,10 @@ states:
       from:
         type: string
         description: With a director-hold event, the sender's messaging address as the arriving message names it.
+      wake:
+        type: enum
+        values: [ring, checks, bound, message]
+        description: What woke you for this tick, so the run's log is its wake record (coord-log.sh wake-record). ring, checks or bound for the watcher's cause; message for a worker's message that arrived as its own turn. Leave it off the follow-up leg ticks after a ring, and off a tick nothing woke you for.
     transitions:
       # A director's hold, lift or address message, on a manager's run: the
       # copy is recorded at director_hold. Its unit is the Worker topic of the
