@@ -171,6 +171,7 @@ eq "escalation: a question whose answer is kept is left out of the render" "0 me
 eq "  ... and out of the entries the prompt carries" "entries:3@1" "$(printf '%s' "$OUT" | tr ' ' '\n' | grep '^entries:')"
 case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 4" escalate escalation
 eq "escalation: a routed entry whose answer is kept renders nothing and takes the record route" "0 message|" "$RC $(word)|$(calls render)"
+koto context exists "$S" coord/decision_question.json; eq "  ... and the earlier render's prompt input is removed" 1 "$?"
 eq "  ... naming the kept answer" "$(printf 'Waiting on the owner on the record, by identity (no prompt opened):\n\n%s (answer kept; the root of its tree relays it)\n%s' "$QB" "$QA")" "$(msg)"
 PENDING= PRE_IDS=$QA
 refused "escalation: a ground that isn't pass-up's is refused" "[$(HELD 3 "$QA" '.grounds = "scope"')]" "escalate 3" escalate escalation

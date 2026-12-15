@@ -322,6 +322,10 @@ elif [ "$KIND" = escalation ]; then
                   + (map(.id + (if (.id as $i | $kept | index($i)) then " (answer kept; the root of its tree relays it)" else "" end)) | join("\n"))' \
                 "$T/batch.json" > "$T/message.txt" || lib_die2 "cannot render the escalation"
             ELIST=$(jq -r 'map("\(.n)@\(.r)") | join(".")' "$T/batch.json") || lib_die2 "cannot read the escalated entries"
+            # No prompt input outlives this render: an earlier escalation's
+            # would put other questions to the owner.
+            koto context remove "$SESSION" coord/decision_question.json > /dev/null 2>&1 \
+                || lib_die2 "cannot remove an earlier coord/decision_question.json"
         fi
     else
         # To a coordinator: each identity, and no text of the question's.
