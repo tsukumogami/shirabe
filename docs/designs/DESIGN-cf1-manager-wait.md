@@ -51,7 +51,7 @@ they send back. Between events it sits at the `wait` state of
 Waking paragraph tells it to keep one background `koto request watch
 --session <run> --timeout-secs 7200` armed while a leg-bound worker's leg is
 open. That watch returns when koto rings the run's wake file
-(`~/.koto/wakes/<session>`), which koto does when a leg is resolved,
+(`<koto home>/wakes/<session>`), which koto does when a leg is resolved,
 abandoned or closed, when a question the run raised is answered, and on a
 takeover.
 
@@ -512,7 +512,7 @@ one at a time still costs a turn each; the wake record shows it as one unit
 with many `ring` wakes, which the existing misbehavior finding path takes
 up. The koto change's own review carries the rate point.
 
-**The wake file.** koto creates `~/.koto/wakes/<session>` under the user's
+**The wake file.** koto creates `<koto home>/wakes/<session>` under the user's
 koto directory with the user's permissions, and it validates the session
 name before it builds the path, as it does for every ring today. The change
 adds no new writer outside koto.

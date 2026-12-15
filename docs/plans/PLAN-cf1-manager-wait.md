@@ -90,7 +90,7 @@ hears a question addressed to it.
 
 **Acceptance Criteria**:
 - [ ] `koto decisions record --kind escalation` with a session recipient
-  appends to `~/.koto/wakes/<recipient>` after the record is written; a
+  appends to `<koto home>/wakes/<recipient>` after the record is written; a
   `koto request watch --session <recipient>` armed before the record
   returns `woke: true`.
 - [ ] An anchor recipient rings the anchor's live session; an anchor with no
