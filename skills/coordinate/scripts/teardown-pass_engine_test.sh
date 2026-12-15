@@ -103,7 +103,7 @@ done
 # questions from, so the pass's questions step runs a stand-in that finds
 # none open. teardown-questions_engine_test.sh runs the real helper on real
 # koto sessions, and teardown-pass_test.sh covers the step's refusals.
-printf '#!/usr/bin/env bash\necho "teardown-questions: done 0 withdrawn"\n' >"$S/teardown-questions.sh"
+printf '#!/usr/bin/env bash\necho "teardown-questions: done 0 carried"\n' >"$S/teardown-questions.sh"
 export ST="$T/state"
 mkdir -p "$ST"
 

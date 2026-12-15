@@ -71,7 +71,11 @@
 # while a trap is being installed, which a TERM can, and the group id needs no
 # `ps` check: it is the pid of a child not yet reaped, which no other group can
 # carry. Without job control the group kill fails and the watchdog alone is
-# signalled, as before. preflight_probe_leaves_no_sleep counts what is left.
+# signalled, as before. One KILL is not enough when the probe returns while the
+# watchdog is still forking its sleep: the KILL reaches the watchdog and misses
+# the child being made, so preflight_probe_stop_watchdog KILLs the group again
+# once the watchdog is reaped. preflight_probe_leaves_no_sleep counts what is
+# left.
 # skills/coordinate/scripts/dispatch-common.sh's dc_with_deadline solves the
 # same problem with a trapped background sleep, and is not reused here: it runs
 # `sleep`, `mktemp` and `rm` from PATH, writes a file per call, and stops a
@@ -241,6 +245,25 @@ preflight_probe_watchdog() {
     return 0
 }
 
+# preflight_probe_stop_watchdog <pid>
+#
+# Stops a watchdog started under `set -m` and its sleep with it, then reaps the
+# watchdog. The group is KILLed twice, once before the reap and once after: a
+# KILL that lands while the watchdog is still forking its sleep reaches the
+# watchdog and misses the child being made, which then runs out the budget
+# under pid 1 in the dead watchdog's group. Measured on macOS bash 3.2 under
+# CPU load, 1 to 6 of every 300 fast probes left one (ppid 1, pgid the
+# watchdog's pid). Once `wait` has returned the watchdog can fork nothing more,
+# so the second KILL reaches every member the group will ever have; and while
+# such a sleep lives the group exists, so no unrelated process can be given
+# its id. Both KILLs are builtins: stopping costs no fork.
+preflight_probe_stop_watchdog() {
+    kill -KILL -- "-$1" 2>/dev/null || kill "$1" 2>/dev/null
+    wait "$1" 2>/dev/null
+    kill -KILL -- "-$1" 2>/dev/null
+    return 0
+}
+
 # Output cap in bytes. One byte more than this is read, which is what makes a
 # capped read distinguishable from an exactly-full one.
 PREFLIGHT_PROBE_CAP=65536
@@ -388,9 +411,7 @@ _preflight_probe_bounded() {
             wait "$_preflight_probe_pid"
             _preflight_probe_status=$?
 
-            kill -KILL -- "-$_preflight_probe_watchdog" 2>/dev/null \
-                || kill "$_preflight_probe_watchdog" 2>/dev/null
-            wait "$_preflight_probe_watchdog" 2>/dev/null
+            preflight_probe_stop_watchdog "$_preflight_probe_watchdog"
 
             exit "$_preflight_probe_status"
         } | "$PREFLIGHT_PROBE_HEAD" -c "$cap"
