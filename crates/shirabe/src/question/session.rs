@@ -587,9 +587,10 @@ pub fn owner_typed(turn: &question_guard::Turn) -> bool {
 /// typed ([`owner_typed`]). Stricter than [`no_person_turn`], which lets a
 /// prompt open wherever a person may be attending and leaves the rest to the
 /// question guard at the prompt: a write such as an adoption has no prompt
-/// behind it, so nothing else would check it. It refuses in a session that
-/// reads as unattended unless its record shows a typed later turn, with no
-/// harness record to read, and with a latest turn that isn't the owner's.
+/// behind it, so nothing else would check it. It refuses when no harness
+/// record can be read (an unattended run reads only the record under the
+/// account's home that `answer` reads, never one a variable points at), and
+/// when the record's latest turn isn't one the owner typed.
 pub fn no_owner_typed_turn() -> Option<&'static str> {
     let mode = run_mode();
     let record = if mode == RunMode::Unattended {

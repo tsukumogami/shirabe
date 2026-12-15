@@ -1705,7 +1705,10 @@ fn read_fleet(
 }
 
 /// How many of a session's earlier runs a listing reads for questions
-/// carried in from them, nearest first.
+/// carried in from them, nearest first. Each is a whole combined read under
+/// the listing's one time cap, so the number is kept small; the open step
+/// carries a predecessor's questions as it takes over, so they sit at the
+/// nearest run, and anything older is named in `unread`.
 const PREDECESSOR_READS: usize = 3;
 
 /// The combined read `v` from `position`, put right for `own`'s succession
@@ -1720,7 +1723,9 @@ const PREDECESSOR_READS: usize = 3;
 ///   read that fails or runs out of time is named in `unread`, never taken
 ///   as nothing carried in.
 ///
-/// A session with no chain koto can read is listed as koto read it.
+/// Earlier runs past the nearest `PREDECESSOR_READS` are named in `unread`.
+/// A session with no chain koto can read (no successor record at all, which
+/// is most sessions) is listed as koto read it.
 fn with_succession(mut v: Value, position: &str, own: &str, started: Instant, cap: Duration) -> Value {
     let Some((older, newer)) = koto::succession(own) else {
         return v;
@@ -1774,11 +1779,29 @@ fn with_succession(mut v: Value, position: &str, own: &str, started: Instant, ca
             })),
         }
     }
+    // Earlier runs past the nearest few aren't read, so a question carried
+    // in from one of them would be missed: say so rather than list as if
+    // the chain had been read whole.
+    if older.len() > PREDECESSOR_READS {
+        unread.push(json!({
+            "machine": "this machine",
+            "part": format!(
+                "{} earlier runs of {own} before the nearest {PREDECESSOR_READS}",
+                older.len() - PREDECESSOR_READS
+            ),
+            "reason": "a listing reads only the nearest earlier runs for questions carried in",
+        }));
+    }
     if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
         items.extend(added);
     }
-    if let Some(u) = v.get_mut("unread").and_then(Value::as_array_mut) {
-        u.extend(unread);
+    if !unread.is_empty() {
+        if !v.get("unread").is_some_and(Value::is_array) {
+            v["unread"] = json!([]);
+        }
+        if let Some(u) = v.get_mut("unread").and_then(Value::as_array_mut) {
+            u.extend(unread);
+        }
     }
     v
 }

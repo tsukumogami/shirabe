@@ -19,8 +19,8 @@
 # the unit's. "Waiting on one of them" holds for an addressee of kind
 # `session` or `anchor`: a question raised below an anchor that is one of
 # the unit's sessions waits on `anchor:<name>`, and that anchor is in the
-# unit as much as a named session is. Each is carried to the dispatcher with one koto write recorded in
-# the dispatcher's session:
+# unit as much as a named session is. Each is carried to the dispatcher with
+# one koto write recorded in the dispatcher's session:
 #
 #   koto decisions carry --in <dispatcher> --to <kind>:<dispatcher>
 #       --reason <text> --by=session -- <raiser> <decision id>

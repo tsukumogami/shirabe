@@ -269,6 +269,8 @@ on a koto session anchor open --harness-session keeper --source startup >/dev/nu
 o0=$(on a koto session origin -- anchor-loose | jq -S -c .)
 for how in "KOTO_RUN_MODE=unattended" "SHIRABE_ADOPT_TEST=no-variables" \
     "CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=lifecycle-test-no-record"; do
+    # SHIRABE_ADOPT_TEST=no-variables sets nothing the guard reads: it is the
+    # run with no run mode and no harness id.
     # shellcheck disable=SC2086 # one or two NAME=VALUE words, split on purpose
     out=$(on a env $how "$SH" question adopt anchor-loose --under anchor-keeper); rc=$?
     if [ "$rc" -eq 9 ] && [ "$(on a koto session origin -- anchor-loose | jq -S -c .)" = "$o0" ]; then

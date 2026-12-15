@@ -741,10 +741,7 @@ impl History {
     /// session that holds it now, but a carry only moves where the question
     /// is listed: a question the owner was to answer stays the owner's.
     pub fn carried_from_person(&self, person: &str) -> bool {
-        let counts = |e: &Value| {
-            e.get("counted").and_then(Value::as_bool) != Some(false)
-                && e.get("counts").and_then(Value::as_bool) != Some(false)
-        };
+        let counts = |e: &Value| e.get("counted").and_then(Value::as_bool) != Some(false);
         let mut to = super::recipient_string(self.q("recipient").unwrap_or(&Value::Null));
         for e in self.entries() {
             if !counts(e) {
