@@ -959,7 +959,7 @@ nested() {
     printf '%s' "$1" | (cd "$T" && koto context add "$1" record_url >/dev/null)
 }
 leg_view() { koto request get "$1" | jq -r "(.request // .) | .legs.coordinate | $2"; }
-SUCC_ID=c0ffee00-1111-2222-3333-444455556666
+SUCC_ID=c0ffee00111122223333444455556666
 cat >"$T/brief-coord.json" <<'EOF'
 {"topic": "w51", "repo": "acme/widgets", "unit": "Feature 9",
  "entry_point": "coordinate", "entry_args": ["docs/roadmaps/ROADMAP-sub.md"], "run_mode": "", "phase": "executing",

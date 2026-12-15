@@ -3227,7 +3227,7 @@ has "successor: ... and names this run as its dispatcher" "$(cat "$SBRIEF")" "--
 # `Dispatched session` line names in coord/successor_id, which nothing prints.
 # A line with no id, or an id that isn't one, keeps neither key, so the run
 # closes as before, and the dispatch still succeeds.
-SKID=c0ffee00-1111-2222-3333-444455556666
+SKID=c0ffee00111122223333444455556666
 sreset; export NIWA_HID=$SKID
 OUT=$(srun 2>"$T/err"); RC=$?
 eq  "successor kept: exit 0" "0 session=$SUCC_S" "$RC $OUT"
