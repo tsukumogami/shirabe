@@ -15,7 +15,17 @@
 # check confirms, never of a live leg-bound holding or a merged one the check
 # doesn't confirm; and --retire of a holding torn down outside the run, merged
 # or not, once the check's reason carries the removed marker, with an entry
-# saying the teardown was not the run's own (shirabe#1196).
+# saying the teardown was not the run's own (shirabe#1196). --merge-row
+# printing the Side effects merge row the merged pair drops, with its index,
+# null, or refused when two match. --off-path after the real off-path-facts.sh
+# and --off-path --withdraw putting the row and Side effects back byte for
+# byte with one `withdrawn` entry; a second withdrawal, and one with nothing
+# written, changing nothing; refusals with nothing written (a capture from an
+# earlier visit, another unit, a row that is neither the cells read nor the
+# written pair, --off-path on a withdrawn capture or a merge row moved since
+# the check); --retire refusing a withdrawn row; an ended outcome withdrawn
+# by its entry alone; and partial writes (exit 14) finished by a re-run that
+# reads GitHub again, or refused with no entry when GitHub changed.
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
@@ -615,5 +625,169 @@ for topic in scopeauth scopecache workdocs workindex worksearch reviewfix; do
 done
 eq "  ... every one of the six is gone" "" "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
 eq "  ... and nothing is written on GitHub" "" "$(gh_writes)"
+
+echo "== --merge-row: the Side effects merge row the merged pair drops =="
+# Read-only: the row the drop would remove at that head, with its index, or
+# null; two rows refuse, since no write could tell which one to put back.
+OPH=3333333333333333333333333333333333333333 OPMC=4444444444444444444444444444444444444444
+OPSE=$(jq -nc --argjson a "$(MERGE_ROW acme/widgets#40 "$SHA_OTHER")" --argjson m "$(MERGE_ROW acme/widgets#12 "$OPH")" \
+    --argjson t "$(MERGE_ROW acme/widgets#12 "$OPH" teardown)" '[$a, $m, $t]')
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding feat-1)" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')"
+eq "the merge row for #12 at the head, with its index" "$(jq -nc --argjson r "$(MERGE_ROW acme/widgets#12 "$OPH")" '{at: 1, row: $r}')" \
+    "$(h --topic feat-1 --merge-row "$OPH")"
+eq "none at another head: null" null "$(h --topic feat-1 --merge-row "$SHA_HEAD")"
+h --topic feat-9 --merge-row "$OPH" >/dev/null 2>&1; eq "no holding for the topic: exit 1" 1 $?
+h --topic feat-1 --merge-row nothex >/dev/null 2>&1; eq "a head that isn't a sha: usage" 64 $?
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding feat-1 '{"pull_request": ""}')" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')"
+eq "a cell that links no pull request: null" null "$(h --topic feat-1 --merge-row "$OPH")"
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding feat-1)" \
+    --argjson se "$(jq -c --argjson u "$(MERGE_ROW 'merge of https://github.com/acme/widgets/pull/12' "$OPH")" '. + [$u]' <<< "$OPSE")" \
+    '.holdings = [$h] | .side_effects = $se')"
+h --topic feat-1 --merge-row "$OPH" >/dev/null 2>"$T/err"; eq "two merge rows for #12 at the head: refused" 65 $?
+grep -q 'rows 1, 3' "$T/err" && ok "  ... naming both" || bad "  ... naming both" "$(cat "$T/err")"
+
+echo "== --off-path and --withdraw (DESIGN-cf2-off-path-exit) =="
+# A run at record after off_path_facts read feat-1, its row linking
+# acme/widgets#12, with Side effects holding a merge row for #12 at its head
+# between two other rows. The real off-path-facts.sh reads GitHub (the db
+# stand-in) and the record, and its token is captured as koto would.
+printf '[]' > "$NIWA_OUT"; rm -f "$NIWA_FAIL"
+OPREC=$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1)" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')
+# op_db [closed]: GitHub has #12 merged onto main (its merge commit behind
+# main), or closed unmerged.
+op_db() {
+    db_init
+    if [ "${1-}" = closed ]; then dbpr 12 CLOSED; else dbpr 12 MERGED; fi
+    db '.compare = {"acme/widgets": {($m + "..." + $c): "behind"}}' --arg m "$SHA_MAIN" --arg c "$OPMC"
+}
+OPN=0 SO=
+# op_run: a fresh run of roadmap off-path, at record after off_path_facts
+# read feat-1 from GitHub as the DB has it, teardown_topic feat-1. OPTOK is
+# the captured token.
+op_run() {
+    [ -z "$SO" ] || log_end "$SO"
+    OPN=$((OPN + 1))
+    SO=coordinate-roadmap-off-path-20261201T07$(printf '%02d' "$OPN")00Z
+    seed_session "$SO" "$OPREC"
+    found_session "$SO" "$(roadmap_vars off-path)"
+    log_to "$SO" reconcile wait 2026-12-01T09:00:00.000Z
+    log_evidence "$SO" wait '{"event":"off-path","unit":"feat-1","report":"merged by hand"}' 2026-12-01T09:00:01.000Z
+    log_to "$SO" wait off_path_facts 2026-12-01T09:00:01.000Z
+    OPTOK=$(cd "$WS" && NIWA="$T/niwa-stand-in.sh" NIWA_OUT=$NIWA_OUT NIWA_FAIL=$NIWA_FAIL bash "$HERE/off-path-facts.sh" --session "$SO" 2>"$T/opf.err")
+    log_capture "$SO" OFF_PATH_FACTS "$OPTOK" 2026-12-01T09:00:02.000Z
+    log_to "$SO" off_path_facts record 2026-12-01T09:00:02.000Z
+    printf 'feat-1' | koto context add "$SO" teardown_topic
+}
+op() { (cd "$WS" && bash "$H" --session "$SO" --topic "${OPT:-feat-1}" "$@" >/dev/null 2>"$T/err"); }
+op_rec() { session_state "$SO" | jq -c '{holdings, side_effects}'; }
+op_entries() { bash "$HERE/state-entry.sh" --session "$SO" --list | jq -r '[.[] | select(.kind == "off-path") | .text | split(";")[0]] | join("|")'; }
+op_row() { session_state "$SO" | jq -r '.holdings[] | select(.worker == "feat-1") | "[\(.pull_request)] [\(.verified_head)]"'; }
+CELL12='[#12](https://github.com/acme/widgets/pull/12)'
+
+op_db; op_run
+eq "off_path_facts reads landed" "landed feat-1 keyseal" "$(printf '%s' "$OPTOK" | cut -d: -f1)"
+eq "  ... and keeps the merge row the write drops in prior.merge_row" \
+    "$(jq -nc --argjson r "$(MERGE_ROW acme/widgets#12 "$OPH")" '{at: 1, row: $r}')" \
+    "$(koto context get "$SO" coord/off_path_facts.json | jq -c '.prior.merge_row')"
+BEFORE=$(op_rec)
+op --off-path; eq "--off-path writes the landed outcome" 0 $?
+eq "  ... the row holds the merged pair" "[] [$OPH]" "$(op_row)"
+eq "  ... and the merge row for #12 at that head is dropped" 2 "$(op_rec | jq '.side_effects | length')"
+op --off-path --withdraw; eq "--withdraw puts it back" 0 $?
+eq "  ... the row and Side effects are the record before the write, byte for byte" "$BEFORE" "$(op_rec)"
+eq "  ... and the entries are the outcome, then its withdrawal" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+SNAP=$(session_snapshot "$SO")
+op --off-path --withdraw; eq "a second --withdraw exits 0" 0 $?
+grep -q 'already withdrawn' "$T/err" && ok "  ... saying it is already withdrawn" || bad "  ... saying it is already withdrawn" "$(cat "$T/err")"
+eq "  ... changes nothing" "$SNAP" "$(session_snapshot "$SO")"
+eq "  ... and appends no second entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+op --off-path; eq "--off-path on a withdrawn capture is refused" 65 $?
+grep -q 'was withdrawn' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+eq "  ... and writes nothing" "$SNAP" "$(session_snapshot "$SO")"
+echo 0 > "$CHECK_RC"; echo "teardown-pass: teardown-confirmed: the instance and the job are gone and the archive is whole" > "$CHECK_MSG"
+(export STATE_HOLDING_TEARDOWN_PASS=$CHECK && op --retire); eq "--retire doesn't take a row whose latest off-path entry is a withdrawal" 65 $?
+grep -q 'no off-path entry closed it as ended or handled' "$T/err" && ok "  ... saying why" || bad "  ... saying why" "$(cat "$T/err")"
+: > "$CHECK_MSG"
+
+op_db; op_run
+SNAP=$(session_snapshot "$SO")
+op --off-path --withdraw; eq "--withdraw with nothing written exits 0" 0 $?
+grep -q 'nothing to withdraw' "$T/err" && ok "  ... saying there is nothing to withdraw" || bad "  ... saying there is nothing to withdraw" "$(cat "$T/err")"
+eq "  ... changes nothing" "$SNAP" "$(session_snapshot "$SO")"
+eq "  ... and appends no entry" "" "$(op_entries)"
+
+# Refusals, each with nothing written.
+op_db; op_run
+op --off-path
+SNAP=$(session_snapshot "$SO") ENTS=$(op_entries)
+log_to "$SO" record wait 2026-12-01T09:01:00.000Z
+log_evidence "$SO" wait '{"event":"off-path","unit":"feat-1","report":"again"}' 2026-12-01T09:01:01.000Z
+log_to "$SO" wait off_path_facts 2026-12-01T09:01:01.000Z
+op --off-path --withdraw; eq "--withdraw of a capture from an earlier visit is refused" 65 $?
+eq "  ... nothing written" "$SNAP $ENTS" "$(session_snapshot "$SO") $(op_entries)"
+op_db; op_run
+op --off-path
+SNAP=$(session_snapshot "$SO") ENTS=$(op_entries)
+OPT=feat-2 op --off-path --withdraw; eq "--withdraw for a unit the capture doesn't name is refused" 65 $?
+grep -q 'read feat-1, not feat-2' "$T/err" && ok "  ... naming both" || bad "  ... naming both" "$(cat "$T/err")"
+eq "  ... nothing written" "$SNAP $ENTS" "$(session_snapshot "$SO") $(op_entries)"
+holding feat-1 "{\"verified_head\": \"$SHA_OTHER\"}" > "$T/third.json"
+(cd "$WS" && bash "$H" --session "$SO" --topic feat-1 --row-file "$T/third.json" >/dev/null 2>&1)
+SNAP=$(session_snapshot "$SO")
+op --off-path --withdraw; eq "--withdraw of a row that is neither the cells read nor the written pair is refused" 65 $?
+grep -q 'is neither the cells off_path_facts read nor the pair the write put there' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+eq "  ... nothing written" "$SNAP $ENTS" "$(session_snapshot "$SO") $(op_entries)"
+
+# ended: the write leaves the cells, so the withdrawal only appends its entry.
+op_db closed; op_run
+eq "a closed pull request reads ended, with prior.merge_row null" "ended feat-1 keyseal null" \
+    "$(printf '%s' "$OPTOK" | cut -d: -f1) $(koto context get "$SO" coord/off_path_facts.json | jq -c '.prior.merge_row')"
+BEFORE=$(op_rec)
+op --off-path; eq "--off-path writes the ended outcome" 0 $?
+op --off-path --withdraw; eq "--withdraw of an ended outcome exits 0" 0 $?
+eq "  ... the row and Side effects as they were" "$BEFORE" "$(op_rec)"
+eq "  ... and the withdrawn entry follows the ended one" "off-path feat-1: ended|off-path feat-1: withdrawn" "$(op_entries)"
+
+# A Side effects merge row that moved since the check: no write could put it back.
+op_db; op_run
+jq -c '.[1].attempted = "2026-12-01T09:30Z"' "$KOTO_STORE/context/$SO/record/side-effects" > "$T/se.json" \
+    && cp "$T/se.json" "$KOTO_STORE/context/$SO/record/side-effects"
+SNAP=$(session_snapshot "$SO")
+op --off-path; eq "--off-path with the merge row changed since the check is refused" 65 $?
+grep -q 'Side effects merge row for acme/widgets#12 changed' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+eq "  ... nothing written" "$SNAP " "$(session_snapshot "$SO") $(op_entries)"
+
+echo "== a partial off-path write finishes, or is refused, on a re-run =="
+# The row written and the entry not (exit 14): a re-run reads GitHub again
+# before it writes only the entry, and writes none when GitHub changed.
+op_db; op_run
+BEFORE=$(op_rec)
+KOTO_FAIL_ADD=record/entries/000001 op --off-path; eq "the entry's add fails: exit 14" 14 $?
+eq "  ... the row is written" "[] [$OPH]" "$(op_row)"
+eq "  ... and no entry" "" "$(op_entries)"
+reset_calls
+op --off-path; eq "a re-run with GitHub unchanged writes the entry" 0 $?
+grep -q 'pr view 12' "$GH_DB.calls" && ok "  ... after reading the pull requests again" || bad "  ... after reading the pull requests again" "$(calls)"
+eq "  ... once" "off-path feat-1: landed" "$(op_entries)"
+op_db; op_run
+KOTO_FAIL_ADD=record/entries/000001 op --off-path; eq "a second partial write: exit 14" 14 $?
+dbpr 13 OPEN
+reset_calls
+op --off-path; eq "a re-run once a pull request opened from the branch is refused" 65 $?
+grep -q 'pr list' "$GH_DB.calls" && ok "  ... after reading the pull requests again" || bad "  ... after reading the pull requests again" "$(calls)"
+grep -q 'acme/widgets#13' "$T/err" && ok "  ... naming it" || bad "  ... naming it" "$(cat "$T/err")"
+eq "  ... with no entry written" "" "$(op_entries)"
+op --off-path --withdraw; eq "--withdraw puts the partly written row back" 0 $?
+eq "  ... the record before the write" "$BEFORE" "$(op_rec)"
+eq "  ... with only the withdrawn entry" "off-path feat-1: withdrawn" "$(op_entries)"
+op_db; op_run
+op --off-path
+KOTO_FAIL_ADD=record/entries/000002 op --off-path --withdraw; eq "a withdrawal whose entry's add fails: exit 14" 14 $?
+eq "  ... the row is put back" "$BEFORE" "$(op_rec)"
+eq "  ... with no withdrawn entry yet" "off-path feat-1: landed" "$(op_entries)"
+op --off-path --withdraw; eq "  ... a re-run appends it" 0 $?
+eq "  ... once" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+eq "  ... and the record is still the one before the write" "$BEFORE" "$(op_rec)"
+eq "nothing is written on GitHub" "" "$(gh_writes)"
 
 done_tests state-holding

@@ -376,7 +376,8 @@ up_merged_list() {
 # capture must be sealed to the latest entry into off_path_facts (a capture
 # from an earlier visit is refused), its `keyseal:` must verify the bytes of
 # context key coord/off_path_facts.json, and those facts must name the same
-# verdict, unit and visit as the token. Writes the facts to <out> and sets
+# verdict, unit and visit as the token, with a prior.merge_row that is null
+# or {at, row}. Writes the facts to <out> and sets
 # UP_WORD, UP_UNIT, UP_VISIT and UP_CAP_TIME (the capture's log time).
 # Returns 0 read; 1 refused, the reason in UP_WHY; 2 the log can't be read.
 up_sealed_facts() {
@@ -404,6 +405,11 @@ up_sealed_facts() {
     jq -e --arg v "$UP_WORD" --arg u "$UP_UNIT" --argjson n "$UP_VISIT" \
         '.verdict == $v and .unit == $u and .visit == $n and (.prs | type) == "array" and (.prior | type) == "object"' \
         "$out" >/dev/null || { UP_WHY="the stored off-path facts don't name the token's verdict, unit and visit"; return 1; }
+    # prior.merge_row is what a withdrawal puts back; facts without it (from
+    # before it was kept) could never be withdrawn whole, so they fail closed.
+    jq -e '.prior | has("merge_row") and (.merge_row == null
+            or ((.merge_row | type) == "object" and (.merge_row.at | type) == "number" and (.merge_row.row | type) == "object"))' \
+        "$out" >/dev/null || { UP_WHY="the stored off-path facts keep no Side effects merge row (prior.merge_row)"; return 1; }
     UP_CAP_TIME=$(bash "$HERE/coord-log.sh" captures --session "$s" --name OFF_PATH_FACTS --after "$((UP_VISIT - 1))" 2>/dev/null \
         | tail -1 | jq -r '.timestamp // ""')
     [ -n "$UP_CAP_TIME" ] || { UP_WHY="the OFF_PATH_FACTS capture has no time in the log"; return 2; }

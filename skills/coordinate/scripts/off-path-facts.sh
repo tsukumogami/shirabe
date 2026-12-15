@@ -14,7 +14,8 @@
 # `;` stripped, so it can't forge a field of the entry it ends up in. Its
 # `decision`, when set, cites a koto decision as `<session> <12-digit id>`.
 #
-# The holding is read through state-holding.sh --read; its pull requests
+# The holding is read through state-holding.sh --read (and, for `landed`,
+# its Side effects merge row through --merge-row); its pull requests
 # through unit-prs.sh (the row's own Pull request cell, and every pull request
 # from the row's Branch in the row's Repo whose head is that repository
 # itself); its worker's instance through niwa's listing at the workspace
@@ -61,17 +62,25 @@
 #
 #   {verdict, unit, visit, prs: [...unit-prs.sh's records], instance,
 #    decision: null | {session, id, decider_kind, decider, surface, reading,
-#    reason, time}, reason, prior: {pr_cell, verified_head, repo, branch}}
+#    reason, time}, reason, prior: {pr_cell, verified_head, repo, branch,
+#    merge_row}}
 #
 # where `visit` is the log position of this entry into off_path_facts and
 # `prior` the row's cells before any write (the re-reads take the repository,
-# branch and cell from there, since the write blanks the cell), and the token
+# branch and cell from there, since the write blanks the cell). For `landed`,
+# prior.merge_row is the Side effects merge row the write drops, the merge at
+# the head it writes, as {at: <its index>, row: {...}}
+# (state-holding.sh --merge-row), or null when there is none; for `ended`
+# and `handled` it is null. state-holding.sh --off-path --withdraw puts the
+# cells and that row back from here. Two such rows exit 2: no write could
+# tell which one to put back. The key seal covers every field. The token
 # `<verdict> <unit> keyseal:<seq>:<sha256>` is printed sealed to this visit
 # (captured as OFF_PATH_FACTS). state-holding.sh --off-path and
 # state-confirm.sh read the facts only through that key seal.
 #
-# Exit codes: 0 a token printed; 2 the holding, niwa's listing or the
-# manager's log couldn't be read (tick again once the cause is fixed); 64
+# Exit codes: 0 a token printed; 2 the holding, its Side effects merge row,
+# niwa's listing or the manager's log couldn't be read (tick again once the
+# cause is fixed); 64
 # usage.
 set -uo pipefail
 
@@ -183,11 +192,25 @@ if [ "$VERDICT" = ended ]; then
     jq -e '. != null' "$T/decision.json" >/dev/null && VERDICT=handled
 fi
 
+# The Side effects merge row a landed write drops (the merge at the head it
+# writes), kept with its position so a withdrawal can put it back; null when
+# nothing merged onto the default branch, since no other write drops one.
+MR=null
+if [ "$VERDICT" = landed ]; then
+    MHEAD=$(up_latest_merge "$T/prs.json" | jq -r '.head_oid // ""')
+    MR=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$UNIT" --merge-row "$MHEAD")
+    case $? in
+        0) ;;
+        65) die2 "the record's Side effects can't be kept for a withdrawal; repair it and tick again" ;;
+        *) die2 "the Side effects read failed" ;;
+    esac
+    jq -e 'type == "null" or type == "object"' <<< "$MR" > /dev/null || die2 "the Side effects read printed no merge row"
+fi
 jq -n --arg v "$VERDICT" --arg u "$UNIT" --argjson visit "$CUR" --slurpfile p "$T/prs.json" \
     --arg i "$INSTANCE" --arg r "$REASON" --arg c "$PR_CELL" --arg h "$PRIOR_HEAD" \
-    --arg repo "$UREPO" --arg b "$UBRANCH" --slurpfile dec "$T/decision.json" \
+    --arg repo "$UREPO" --arg b "$UBRANCH" --slurpfile dec "$T/decision.json" --argjson mr "$MR" \
     '{verdict: $v, unit: $u, visit: $visit, prs: $p[0], instance: $i, decision: $dec[0], reason: $r,
-      prior: {pr_cell: $c, verified_head: $h, repo: $repo, branch: $b}}' > "$T/facts.json" || die2 "cannot build the facts"
+      prior: {pr_cell: $c, verified_head: $h, repo: $repo, branch: $b, merge_row: $mr}}' > "$T/facts.json" || die2 "cannot build the facts"
 echo "$PROG: $VERDICT: $UNIT (merged: $(up_merged_list "$T/prs.json"); closed: $(up_closed_list "$T/prs.json")); instance $INSTANCE" >&2
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state off_path_facts --file "$T/facts.json" --key coord/off_path_facts.json) \
     || die2 "cannot store the facts"

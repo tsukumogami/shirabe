@@ -4,8 +4,11 @@
 # to and refuses what doesn't hold.
 #
 # Covers: landed for a holding pull request merged onto the default branch,
-# its facts key-sealed with the repository, branch and cell the re-reads take;
-# open-pr for the holding's own pull request open, and for a merged one beside
+# its facts key-sealed with the repository, branch and cell the re-reads take,
+# and with the Side effects merge row the write drops (prior.merge_row, read
+# through state-holding.sh --merge-row at the merged head, an explicit null
+# when there is none or the unit ended, under the key seal), two such rows
+# exiting 2 with nothing stored; open-pr for the holding's own pull request open, and for a merged one beside
 # a draft from the unit's branch, naming it in the token and the stored
 # reason, sealed and with no key seal; a fork's pull request from the same
 # branch name ignored, so the unit reads landed; two merges read landed, both
@@ -90,6 +93,42 @@ eq "a merged holding pull request onto main: landed, exit 0" "0 landed feat-1 ke
 sealed && ok "sealed to the latest entry into off_path_facts" || bad "sealed to the latest entry into off_path_facts" "$OUT"
 eq "the facts keep the repository, branch and cell the re-reads take" "acme/widgets|feat/x|$CELL|gone" \
     "$(facts | jq -r '[.prior.repo, .prior.branch, .prior.pr_cell, .instance] | join("|")')"
+
+echo "== landed keeps the Side effects merge row the write drops =="
+MROW='{"at":1,"row":{"action":"merge","target":"acme/widgets#12","verified_head":"'$MOVED'","attempted":"2026-12-01T09:00Z","how_to_confirm":"gh pr view 12"}}'
+keyseal() { printf '%s' "$OUT" | tr ' ' '\n' | sed -n 's/^keyseal:/sealed:/p'; }
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; reach $MC12 behind
+printf '%s\n' "$MROW" > "$BT_STATE/merge_row"; : > "$BT_STATE/holding.calls"
+run
+eq "a merge row at the merged head: landed, exit 0" "0 landed" "$RC ${OUT%% feat-1*}"
+eq "  ... prior.merge_row keeps it, row and index" "$(jq -c . <<< "$MROW")" "$(facts | jq -c '.prior.merge_row')"
+grep -q -- "--topic feat-1 --merge-row $MOVED\$" "$BT_STATE/holding.calls" && ok "  ... asked of state-holding.sh at the merged head" \
+    || bad "  ... asked of state-holding.sh at the merged head" "$(cat "$BT_STATE/holding.calls")"
+bash "$CL" check --session "$S" --state off_path_facts --sealed "$(keyseal)" --key coord/off_path_facts.json > /dev/null 2>&1
+eq "  ... the key seal verifies the stored facts" 0 $?
+F="$KOTO_BOARD_DIR/sessions/$S/ctx/coord__off_path_facts.json"
+jq -c '.prior.merge_row.at = 0' "$F" > "$T/f" && cp "$T/f" "$F"
+bash "$CL" check --session "$S" --state off_path_facts --sealed "$(keyseal)" --key coord/off_path_facts.json > /dev/null 2>&1
+eq "  ... and fails once prior.merge_row is edited: the seal covers it" 1 $?
+rm -f "$BT_STATE/merge_row"
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; reach $MC12 behind
+run
+eq "no merge row: landed, prior.merge_row an explicit null" "0 landed true null" \
+    "$RC ${OUT%% feat-1*} $(facts | jq -c '(.prior | has("merge_row")), .prior.merge_row' | paste -sd' ' -)"
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; printf '%s\n' "$MROW" > "$BT_STATE/merge_row"; : > "$BT_STATE/holding.calls"
+run
+eq "ended: prior.merge_row null, whatever Side effects holds" "0 ended true null" \
+    "$RC ${OUT%% feat-1*} $(facts | jq -c '(.prior | has("merge_row")), .prior.merge_row' | paste -sd' ' -)"
+grep -q -- '--merge-row' "$BT_STATE/holding.calls" && bad "  ... with no merge row asked for" "$(cat "$BT_STATE/holding.calls")" \
+    || ok "  ... with no merge row asked for"
+rm -f "$BT_STATE/merge_row"
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; reach $MC12 behind
+echo 65 > "$BT_STATE/merge_row.rc"
+run
+eq "two merge rows at the merged head (state-holding.sh exits 65): exit 2, nothing printed" "2 " "$RC $OUT"
+eq "  ... and no facts stored" "" "$(facts)"
+grep -q "Side effects can't be kept" "$T/err" && ok "  ... saying why" || bad "  ... saying why" "$(cat "$T/err")"
+rm -f "$BT_STATE/merge_row.rc"
 
 echo "== open-pr =="
 # open_pr <label> <token name> <named>: refused as open-pr, the token
