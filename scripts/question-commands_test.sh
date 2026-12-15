@@ -85,6 +85,8 @@ for tool in koto jq; do
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/question-commands-test.XXXXXX") || { fail "mktemp failed"; finish; }
+# Kept answers go under the run's own state directory, never the account's.
+export XDG_STATE_HOME="$T/state"
 ACCOUNT_HOME=$(eval echo "~$(id -un)")
 RECORDS=""
 cleanup() {
@@ -360,7 +362,8 @@ entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 
 # refused_ok <what> <check> <question> <manager before> [open: 1|0] -> PASS/FAIL
 # on $T/r.out, $T/r.err and $RC: exit 4, the check named, nothing added to
-# manager, the question still open, and no text value of the harness record
+# manager, the question still open (listed under kept when koto refused the
+# pick, which answer keeps rather than asking again), and no text value of the harness record
 # (each one carries ZQX-MARKER) in anything printed. The call id is the
 # pointer's own part, which the command is given, so it may be named.
 refused_ok() {
@@ -370,7 +373,10 @@ refused_ok() {
         && [ "$(entries manager)" = "$before" ] \
         && ! grep -q 'ZQX-MARKER' "$T/r.out" "$T/r.err" \
         && { [ "$open" = 0 ] || "$SHIRABE" question pending --in solo \
-            | jq -e --arg q "$q" '[.questions[] | select(.identity == $q)] | length == 1' >/dev/null; }; then
+            | jq -e --arg q "$q" --argjson kept "$(jq '.error.kept != null' "$T/r.out")" \
+                'if $kept then ([.kept[] | select(.identity == $q)] | length == 1)
+                   and ([.questions[] | select(.identity == $q)] | length == 0)
+                 else [.questions[] | select(.identity == $q)] | length == 1 end' >/dev/null; }; then
         pass "$what is refused with koto's '$check' check and nothing is recorded"
     else
         fail "$what: exit $RC, check $(jq -r '.error.check' "$T/r.out" 2>/dev/null), manager $(entries manager) (was $before): $(cat "$T/r.out" "$T/r.err")"
