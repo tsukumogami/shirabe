@@ -942,7 +942,7 @@ bind_leg() {
         printf '%s\n' "$out" | grep '^leg=' || true
         return 0
     fi
-    code=$(printf '%s\n' "$out" | sed -n 's/^refused=//p; s/^failed=//p' | head -1)
+    code=$(sed -n -e '/^refused=/{s///p;q;}' -e '/^failed=/{s///p;q;}' <<<"$out")
     echo "leg_refused=${code:-$rc}"
     echo "coordinate-open: $1 wasn't bound to $LEG ($(printf '%s' "$out" | tr '\n' ' '))" >&2
     return 0

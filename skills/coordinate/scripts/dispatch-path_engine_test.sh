@@ -63,6 +63,8 @@
 # section runs. scripts/check-handoff.sh sets it for its routes check.
 #
 # Needs koto, git and jq; SKIPs (exit 0) without koto.
+# The superseded case is left out, and says so, on a koto that predates
+# bound_superseded (0.49.0); the floor koto runs the rest.
 # Usage: [HANDOFF_ROUTE=coordinate|deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-path_engine_test.sh
 # Exit codes: 0 all pass (SKIP when a tool is absent); 1 a failure, or a
 # HANDOFF_ROUTE this suite has no sections for.
@@ -1060,7 +1062,7 @@ rows "[$(coord_row w52 "$REQ52")]"
 nested coordinate-w52 "$REQ52"
 (cd "$T" && koto init coordinate-w52-x --template "$T/tpl/coordinate.md" --continues coordinate-w52 --supersede >/dev/null 2>&1)
 if [ "$(leg_view "$REQ52" '.bound_superseded')" = null ]; then
-    echo "SKIP superseded: this koto doesn't report bound_superseded (koto 0.49.0 does)"
+    echo "left out superseded: this koto doesn't report bound_superseded (koto 0.49.0 does)"
 else
     eq  "superseded: the leg view says bound_superseded" true "$(leg_view "$REQ52" .bound_superseded)"
     start

@@ -2454,13 +2454,14 @@ esac
 # rationale `superseded`, before the new leg opens (shirabe#2681). open_leg
 # finds only this topic's own requests, so the old topic's are closed here.
 abandon_stranded_legs() {
-    local rp req st
+    local rp req st view
     while IFS= read -r rp; do
         rp=$(dc_rp_from_row "$rp")
         case "$rp" in message | '') continue ;; esac
         req=${rp%%:*}
         grep -Eq "$RE_REQ" <<<"$req" || continue
-        st=$("$KOTO" request get "$req" </dev/null | jq -r '(.request // .) | .request_state // "" | strings' 2>/dev/null) || st=""
+        view=$("$KOTO" request get "$req" </dev/null) || view=""
+        st=$(jq -r '(.request // .) | .request_state // "" | strings' <<<"$view") || st=""
         [ "$st" = open ] || continue
         "$KOTO" request abandon-request "$req" --rationale superseded </dev/null >/dev/null ||
             die 2 "could not close the stranded leg $rp of unit [$UNIT_IN] as superseded"
