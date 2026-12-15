@@ -56,7 +56,7 @@ stateDiagram-v2
     dispatch --> record : dispatched: sent, gates.holding_recorded.exit_code: 0
     dispatch --> failure : dispatched: failed
     dispatch --> wait : dispatched: paused
-    dispatch_check --> dispatch : gates.dispatch_check_verdict.exit_code: 40
+    dispatch_check --> take_milestone : gates.dispatch_check_verdict.exit_code: 40
     dispatch_check --> deferral_dispose : gates.dispatch_check_verdict.exit_code: 41
     dispatch_check --> record_find : gates.dispatch_check_verdict.exit_code: 42
     dispatch_check --> wait : gates.dispatch_check_verdict.exit_code: 43
@@ -155,6 +155,8 @@ stateDiagram-v2
     pick_facts --> roadmap_close : gates.pick_facts_verdict.exit_code: 31
     pick_facts --> rotation_end : gates.pick_facts_verdict.exit_code: 32
     pick_facts --> decision_next : gates.pick_facts_verdict.exit_code: 136
+    pick_facts --> wait : gates.pick_facts_verdict.exit_code: 33
+    pick_facts --> release_milestone : gates.pick_facts_verdict.exit_code: 34
     posture_ask --> record : merge: permitted
     posture_ask --> record : merge: reserved
     predecessor_carry --> record_find : carry: carried
@@ -179,7 +181,7 @@ stateDiagram-v2
     record --> record_conflict : gates.record_verdict.exit_code: 54
     record --> teardown : gates.record_verdict.exit_code: 55
     record_conflict --> record_find : resolution: recheck
-    record_conflict --> done_stopped : resolution: stop
+    record_conflict --> release_roadmap_stopped : resolution: stop
     record_find --> reconcile_pass : gates.record_find_verdict.exit_code: 10
     record_find --> record_open : gates.record_find_verdict.exit_code: 11
     record_find --> record_open : gates.record_find_verdict.exit_code: 12
@@ -191,6 +193,10 @@ stateDiagram-v2
     record_find --> predecessor_carry : gates.record_find_verdict.exit_code: 206
     record_find --> record_conflict : gates.record_find_verdict.exit_code: 172
     record_open --> record_find : opened: opened
+    release_milestone --> pick_facts : gates.release_milestone_verdict.exit_code: 58
+    release_roadmap_declined --> done_declined : gates.release_roadmap_declined_verdict.exit_code: 58
+    release_roadmap_handed_over --> done_handed_over : gates.release_roadmap_handed_over_verdict.exit_code: 58
+    release_roadmap_stopped --> done_stopped : gates.release_roadmap_stopped_verdict.exit_code: 58
     report_facts --> report_questions : gates.report_facts_verdict.exit_code: 60, gates.report_input.exists: true
     report_facts --> report_questions : gates.report_facts_verdict.exit_code: 61
     report_facts --> report_questions : gates.report_facts_verdict.exit_code: 62
@@ -225,18 +231,18 @@ stateDiagram-v2
     roadmap_close_step --> done : gates.cut_capture_close.exit_code: 127, step: closed
     roadmap_close_step --> done : gates.cut_capture_close.exit_code: 137, step: closed
     roadmap_close_step --> done : gates.cut_capture_close.exit_code: 143, step: closed
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 0, step: handed_over
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: -1, step: handed_over
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 1, step: handed_over
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 126, step: handed_over
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 127, step: handed_over
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 137, step: handed_over
-    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 143, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 0, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: -1, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 1, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 126, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 127, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 137, step: handed_over
+    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 143, step: handed_over
     roadmap_status --> record : evidence.unit: present, status: opened
     roadmap_status --> milestone_verdict : evidence.unit: present, status: verdict_owed
     roadmap_status --> wait : status: failed
     rotation_end --> done : gates.reasoning_written.exit_code: 0, reasoning: written
-    start --> start_posture : gates.start_verdict.exit_code: 20
+    start --> take_roadmap : gates.start_verdict.exit_code: 20
     start --> start_posture : gates.start_verdict.exit_code: 21
     start --> done_not_active : gates.start_verdict.exit_code: 22
     start_posture --> record_find : gates.start_posture_verdict.exit_code: 25
@@ -247,12 +253,27 @@ stateDiagram-v2
     surface --> decision_raise : surfaced: decision
     surface_check --> wait : gates.need_verdict.exit_code: 190
     surface_check --> surface : gates.need_verdict.exit_code: 62
+    take_milestone --> take_milestone_write : gates.take_milestone_verdict.exit_code: 23
+    take_milestone --> dispatch : gates.take_milestone_verdict.exit_code: 24
+    take_milestone --> pick_facts : gates.take_milestone_verdict.exit_code: 27
+    take_milestone --> pick_facts : gates.take_milestone_verdict.exit_code: 28
+    take_milestone --> pick_facts : gates.take_milestone_verdict.exit_code: 46
+    take_milestone_write --> dispatch : gates.take_milestone_write_verdict.exit_code: 29
+    take_milestone_write --> release_milestone : gates.take_milestone_write_verdict.exit_code: 56
+    take_milestone_write --> wait : gates.take_milestone_write_verdict.exit_code: 57
     take_report --> report_facts : gates.report_present.matches: true, gates.report_source_ok.exit_code: 0
     take_report --> wait : gates.report_source_ok.exit_code: 1
     take_report --> wait : gates.report_present.matches: false, gates.report_source_ok.exit_code: 0, withdrawn: withdrawn
     take_report --> surface : gates.report_source_ok.exit_code: 3
     take_report --> wait : gates.report_source_ok.exit_code: 2, withdrawn: withdrawn
     take_report --> surface : gates.report_source_ok.exit_code: 2, withdrawn: unreadable
+    take_roadmap --> take_roadmap_write : gates.take_roadmap_verdict.exit_code: 23
+    take_roadmap --> start_posture : gates.take_roadmap_verdict.exit_code: 24
+    take_roadmap --> done_declined : gates.take_roadmap_verdict.exit_code: 27
+    take_roadmap --> start_posture : gates.take_roadmap_verdict.exit_code: 28
+    take_roadmap_write --> start_posture : gates.take_roadmap_write_verdict.exit_code: 29
+    take_roadmap_write --> release_roadmap_declined : gates.take_roadmap_write_verdict.exit_code: 56
+    take_roadmap_write --> done_declined : gates.take_roadmap_write_verdict.exit_code: 57
     teardown --> teardown_inventory : teardown: stopped
     teardown --> teardown_inventory : teardown: removed
     teardown --> record : teardown: kept
@@ -301,7 +322,7 @@ stateDiagram-v2
     wait --> reconcile_pass : event: moved
     wait --> failure : event: redispatch
     wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
-    wait --> done_stopped : event: end, vars.DISCIPLINE: {"is_set":false}
+    wait --> release_roadmap_stopped : event: end, vars.DISCIPLINE: {"is_set":false}
     wait_leg --> take_report : gates.leg_origin.exit_code: 0, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> origin_hold : gates.leg_origin.exit_code: 3, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> origin_hold : gates.leg_origin.exit_code: 4, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
@@ -313,6 +334,7 @@ stateDiagram-v2
     wait_leg --> leg_pick : gates.leg_result.disposition: open, watch: rescan
     wait_leg --> wait : gates.leg_result.disposition: open, watch: back
     done --> [*]
+    done_declined --> [*]
     done_handed_over --> [*]
     done_not_active --> [*]
     done_stopped --> [*]
@@ -406,6 +428,18 @@ stateDiagram-v2
     note left of record_find
         gate: record_find_verdict
     end note
+    note left of release_milestone
+        gate: release_milestone_verdict
+    end note
+    note left of release_roadmap_declined
+        gate: release_roadmap_declined_verdict
+    end note
+    note left of release_roadmap_handed_over
+        gate: release_roadmap_handed_over_verdict
+    end note
+    note left of release_roadmap_stopped
+        gate: release_roadmap_stopped_verdict
+    end note
     note left of report_facts
         gate: report_facts_verdict
     end note
@@ -439,6 +473,12 @@ stateDiagram-v2
     note left of surface_check
         gate: need_verdict
     end note
+    note left of take_milestone
+        gate: take_milestone_verdict
+    end note
+    note left of take_milestone_write
+        gate: take_milestone_write_verdict
+    end note
     note left of take_report
         gate: cut_capture_loop
     end note
@@ -447,6 +487,12 @@ stateDiagram-v2
     end note
     note left of take_report
         gate: report_source_ok
+    end note
+    note left of take_roadmap
+        gate: take_roadmap_verdict
+    end note
+    note left of take_roadmap_write
+        gate: take_roadmap_write_verdict
     end note
     note left of teardown_confirm
         gate: confirm_verdict

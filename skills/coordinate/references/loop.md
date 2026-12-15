@@ -233,15 +233,22 @@ release.
 
 ## Before Dispatching an Issue
 
-List the pull requests that reference the issue from its timeline:
+The read is the workflow's, not yours. `pick_facts` reads every roadmap
+unit's issue, its assignees and the pull requests that close or mention it,
+in one GraphQL read, and gives each unit a claim in `coord/pick.json`: a unit
+held, contested, unreadable or raced (this run's take of it was crowded
+twice) is listed under `held` in the slice and isn't offered.
 
-```bash
-gh api "repos/<owner/repo>/issues/<n>/timeline" --paginate \
-  --jq '.[] | select(.event == "cross-referenced") | .source.issue | select(.pull_request) | {number, state, url: .html_url}'
-```
-
-An open or merged one that closes the issue means the unit is taken or
-done; read it before dispatching anything.
+Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
+again, fresh, with the roadmap's issue as its parent, for the unit you submit
+(its tag in `coord/pick.json`). A free issue goes to `take_milestone_write`:
+run the add-assignee command `coord/take.json` names, which adds only this
+session's login, and submit `write: ran`; the state reads it back. Held or
+closed goes back to `pick_facts` with no write, and another account taking it
+at the same time sends the run through `release_milestone`, which removes this
+session's login. The run's takes and hand-backs are in `coord/takes.json`;
+the roadmap's own issue is taken the same way at `take_roadmap`, and handed
+back before the run stops or hands over.
 
 ## Checking a Worker's Premise
 

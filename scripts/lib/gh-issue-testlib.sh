@@ -1,16 +1,72 @@
 # gh-issue-testlib.sh -- for the work-on suites that walk a real koto session of
-# work-on.md past fix_determination. Sourced, never run.
+# work-on.md past fix_determination, and for the suites of the claim reading
+# (scripts/unit-claim.sh and its callers). Sourced, never run.
 #
 #   gh_issue_stand_in <dir>
-#       writes <dir>/gh and puts <dir> first on PATH. fix_determination's
-#       action, fix-kind.sh resolve, reads an issue-backed run's labels with
-#       `gh issue view <n> [--repo <r>] --json labels,body`, and fails the run
-#       there when gh can't answer. The stand-in answers exactly that call
-#       with an unlabelled issue, so every issue-backed walk is a change and
-#       goes on to implementation, as before fix_determination existed. Every
-#       other gh call fails the way gh does in a repository with no GitHub
-#       remote, which is what the suites' fixtures already get from a real gh,
-#       so check-staleness.sh still finds itself unavailable.
+#       writes <dir>/gh and puts <dir> first on PATH. The stand-in answers:
+#
+#       `gh issue view <n> [--repo <r>] --json labels,body`
+#           fix_determination's action, fix-kind.sh resolve, reads an
+#           issue-backed run's labels with it, and fails the run there when
+#           gh can't answer. The stand-in answers with an unlabelled issue, so
+#           every issue-backed walk is a change and goes on to implementation,
+#           as before fix_determination existed.
+#       `gh api graphql ...`
+#           the claim read (unit-claim.sh). It prints <dir>/claim.json, which
+#           gh_issue_claim writes; with none it prints an open issue in
+#           acme/widgets assigned to the login `me` alone, read by that login:
+#           an issue-backed walk takes it at take_issue with no write and goes
+#           on to setup, as a run on an issue already its own does. A suite
+#           that wants a free issue sets one (gh_issue_claim <dir> '{}'). With
+#           <dir>/claim.fail present (gh_issue_claim_fail) it prints that
+#           file's text on stderr and exits 1, as gh does on a failed call.
+#       `gh api user ...`
+#           prints <dir>/login, or `me`.
+#       `gh issue edit <n> ... --add-assignee <login>` / `--remove-assignee <login>`
+#           succeeds, the log records it, and the claim read's answer
+#           changes with it: the login joins or leaves the issue's assignees
+#           in <dir>/claim.json (written from the default first when absent),
+#           so a read-back after the write sees it. With <dir>/edit.drop
+#           present the write changes nothing, as GitHub does for an
+#           assignee without access; with <dir>/edit.crowd present, the
+#           account it names is assigned too, as a second taker racing the
+#           same issue. Any other `gh issue edit` changes nothing.
+#
+#       A read with <dir>/claim.seq.<k>.json present answers from those
+#       first, one per read in order (gh_issue_claim_seq); the last of them
+#       answers every read after it.
+#
+#       Every other gh call fails the way gh does in a repository with no
+#       GitHub remote, which is what the suites' fixtures already get from a
+#       real gh, so check-staleness.sh still finds itself unavailable.
+#
+#       Every call, answered or not, is appended to <dir>/calls.log as one line
+#       of its arguments, so a suite can assert which reads ran and that no
+#       write did (gh_issue_writes).
+#
+#   gh_issue_claim <dir> <facts-json>
+#       sets the claim read's answer from the facts the classifier reads
+#       (scripts/lib/claim-state.sh), written the short way:
+#         {repo, number, state, updatedAt, assignees: [login],
+#          closing: [{number, url, state, merged, author, association,
+#                     updatedAt}],
+#          referencing: [{state, updatedAt}],
+#          parent: null or {repo, number, state, assignees: [login]},
+#          viewer, truncated: "assignees" | "closing" | "parent"}
+#       Every key is optional; `author: null` is a deleted account.
+#
+#   gh_issue_claim_seq <dir> <facts-json>...
+#       sets the answers of the next reads, one per read in order, in the
+#       short form gh_issue_claim takes: a read-back that lags behind a write.
+#
+#   gh_issue_claim_fail <dir> <stderr text>
+#       makes the claim read fail with that text, as a rate limit or a network
+#       error does.
+#
+#   gh_issue_writes <dir>
+#       prints the logged calls that would change GitHub (an issue edit, a
+#       comment, a label, an api call with a method other than GET); empty
+#       when none ran.
 #
 # Call it before `koto init`: koto keeps the PATH a session was created with
 # for the commands it runs. Written for the bash 3.2 floor.
@@ -20,6 +76,8 @@ gh_issue_stand_in() {
     cat > "$1/gh" <<'EOF'
 #!/bin/sh
 # gh stand-in from scripts/lib/gh-issue-testlib.sh.
+d=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+{ printf '%s' "$*" | tr '\n' ' '; echo; } >> "$d/calls.log"
 if [ "$1" = issue ] && [ "$2" = view ]; then
     for a in "$@"; do
         if [ "$a" = labels,body ]; then
@@ -28,10 +86,113 @@ if [ "$1" = issue ] && [ "$2" = view ]; then
         fi
     done
 fi
+default_claim() {
+    echo '{"data":{"viewer":{"login":"me"},"repository":{"nameWithOwner":"acme/widgets","issue":{"state":"OPEN","updatedAt":"2026-12-01T00:00:00Z","assignees":{"pageInfo":{"hasNextPage":false},"nodes":[{"login":"me"}]},"closedByPullRequestsReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]}}}}}'
+}
+if [ "$1" = issue ] && [ "$2" = edit ]; then
+    add="" rm=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --add-assignee) add="$2"; shift ;;
+            --remove-assignee) rm="$2"; shift ;;
+        esac
+        shift
+    done
+    [ -n "$add$rm" ] || exit 0
+    [ -f "$d/edit.drop" ] && exit 0
+    [ -f "$d/claim.json" ] || default_claim > "$d/claim.json"
+    crowd=""
+    [ -n "$add" ] && [ -f "$d/edit.crowd" ] && crowd=$(cat "$d/edit.crowd")
+    jq -c --arg add "$add" --arg rm "$rm" --arg crowd "$crowd" '
+        .data.repository.issue.assignees.nodes |= (
+            map(select(.login != $rm))
+            + (if $add != "" and (map(.login) | index($add) | not) then [{login: $add}] else [] end)
+            + (if $crowd != "" and (map(.login) | index($crowd) | not) then [{login: $crowd}] else [] end))
+        ' "$d/claim.json" > "$d/claim.json.tmp" && mv "$d/claim.json.tmp" "$d/claim.json"
+    exit 0
+fi
+if [ "$1" = api ] && [ "$2" = graphql ]; then
+    if [ -f "$d/claim.fail" ]; then
+        cat "$d/claim.fail" >&2
+        exit 1
+    fi
+    n=$(cat "$d/claim.reads" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$d/claim.reads"
+    if [ -f "$d/claim.seq.1.json" ]; then
+        k=$n
+        while [ "$k" -gt 1 ] && [ ! -f "$d/claim.seq.$k.json" ]; do k=$((k - 1)); done
+        cat "$d/claim.seq.$k.json"
+    elif [ -f "$d/claim.json" ]; then
+        cat "$d/claim.json"
+    else
+        default_claim
+    fi
+    exit 0
+fi
+if [ "$1" = api ] && [ "$2" = user ]; then
+    if [ -f "$d/login" ]; then cat "$d/login"; else echo me; fi
+    exit 0
+fi
 echo "no git remotes found" >&2
 exit 1
 EOF
     chmod +x "$1/gh" || return 1
     PATH="$1:$PATH"
     export PATH
+}
+
+gh_issue_claim() {
+    rm -f "$1/claim.fail" "$1"/claim.seq.*.json "$1/claim.reads"
+    gh_issue_claim_json "$2" > "$1/claim.json"
+}
+
+gh_issue_claim_seq() {
+    local d="$1" k=0 f
+    shift
+    rm -f "$d/claim.fail" "$d"/claim.seq.*.json "$d/claim.reads"
+    for f in "$@"; do
+        k=$((k + 1))
+        gh_issue_claim_json "$f" > "$d/claim.seq.$k.json" || return 1
+    done
+}
+
+# gh_issue_claim_json <facts-json>: the GraphQL answer for those facts.
+gh_issue_claim_json() {
+    printf '%s' "$1" | jq -c '
+        def conn($nodes; $trunc): {pageInfo: {hasNextPage: $trunc}, nodes: $nodes};
+        . as $f
+        | {data: ({
+            viewer: {login: ($f.viewer // "me")},
+            repository: {
+              nameWithOwner: ($f.repo // "acme/widgets"),
+              issue: {
+                state: ($f.state // "OPEN"),
+                updatedAt: ($f.updatedAt // "2026-12-01T00:00:00Z"),
+                assignees: conn(($f.assignees // []) | map({login: .}); $f.truncated == "assignees"),
+                closedByPullRequestsReferences: conn(($f.closing // []) | map({
+                    number: (.number // 1), url: (.url // "https://github.com/acme/widgets/pull/\(.number // 1)"),
+                    state: (.state // "OPEN"), merged: (.merged // false),
+                    updatedAt: (.updatedAt // "2026-12-01T00:00:00Z"),
+                    authorAssociation: (.association // "COLLABORATOR"),
+                    author: (if has("author") and .author == null then null else {login: (.author // "someone-else")} end)
+                  }); $f.truncated == "closing"),
+                timelineItems: {nodes: (($f.referencing // []) | map({source: {state: (.state // "OPEN"), updatedAt: .updatedAt}}))}
+              }
+            }
+          }
+          + (if $f.parent == null then {} else {parent: {
+              nameWithOwner: ($f.parent.repo // "acme/roadmaps"),
+              issue: {state: ($f.parent.state // "OPEN"),
+                      assignees: conn(($f.parent.assignees // []) | map({login: .}); $f.truncated == "parent")}}} end))
+        }'
+}
+
+gh_issue_claim_fail() {
+    printf '%s\n' "$2" > "$1/claim.fail"
+}
+
+gh_issue_writes() {
+    [ -f "$1/calls.log" ] || return 0
+    grep -E '^(issue (edit|comment|close|reopen|lock|delete)|pr (edit|comment|close)|label |api .*(-X|--method) *(POST|PATCH|PUT|DELETE))' "$1/calls.log" || true
 }

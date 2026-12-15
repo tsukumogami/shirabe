@@ -87,6 +87,22 @@
 # three and nothing else: gh for the issue and its milestone, git log for the
 # files the issue names, and jq for the age arithmetic and its report.
 #
+# scripts/unit-claim.sh, which scripts/work-on-open.sh runs before any koto
+# call on an issue-backed open, reads the issue's claim in one `gh api
+# graphql` call (assignees, closing pull requests, the token's login) and
+# classifies it with jq through scripts/lib/claim-state.sh. It writes nothing
+# to GitHub. Both tools are the `always` gh and jq records below; it adds none.
+#
+# The take and hand-back (work-on.md's take_issue, take_issue_write and
+# release_issue) run scripts/issue-take.sh, which calls unit-claim.sh read,
+# verify-take and verify-release (the same one `gh api graphql` call, up to
+# three times for a verify) and stores what they print with `koto context
+# add`, reading `koto context get` and `koto context exists`; take_issue's
+# claim gate reads its word with `koto context get`. The one GitHub write,
+# `gh issue edit <n> --repo <owner/repo> --add-assignee <login>` or
+# `--remove-assignee <login>`, is the agent's, the command the directive
+# names. All of these are records already listed below; it adds none.
+#
 # ps reads processes for two scripts. scripts/run-verification.sh tells its
 # own supervisor from a recycled pid (`ps -p <pid> -o command=`) and counts a
 # process group (`ps -A -o pgid=`); scripts/test-change.sh stamps its lock
