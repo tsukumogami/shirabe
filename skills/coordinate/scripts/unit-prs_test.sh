@@ -223,10 +223,14 @@ fresh "" "$(jq -nc '[range(1; 101) | {number: ., state: "CLOSED", isDraft: false
 untrusted "a list of exactly 100 well-formed closed pull requests" "may be cut short" feat/x ''
 
 echo "== a read past its deadline is unreadable, naming the read =="
-# late <key>: the response for <key> comes after the deadline (1 s here).
-late() { echo 3 > "$GH_BOARD_DIR/$1.sleep"; }
+# late <key>: the response for <key> comes after the deadline. BL_START is
+# bash's whole-second SECONDS, so the fast reads before the late one can
+# cross a second tick and spend part of the budget; at 3 s that leaves the
+# late read at least 2 s to run past, where 1 s let an earlier read run out
+# of time first and name itself in UP_WHY.
+late() { echo 8 > "$GH_BOARD_DIR/$1.sleep"; }
 SAVED_DEADLINE=$BL_DEADLINE
-BL_DEADLINE=1
+BL_DEADLINE=3
 fresh "$(merged 12 $MC12 $H12 2026-12-01T10:00:00Z)" "[$(merged 12 $MC12 $H12 2026-12-01T10:00:00Z)]"
 reach $MC12 behind; late prview-12
 untrusted "the pull request view past the deadline" "acme/widgets#12 could not be read (deadline)"

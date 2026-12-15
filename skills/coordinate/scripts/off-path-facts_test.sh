@@ -244,8 +244,10 @@ echo 'not json' > "$GH_BOARD_DIR/prlist.out"
 unreadable "a branch list that isn't JSON" "are not a list"
 at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12 | jq -c 'del(.mergedAt)')]"; reach $MC12 behind
 unreadable "a merged list entry missing its merge time" "not the shape asked for"
-at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; echo 3 > "$GH_BOARD_DIR/prlist.sleep"
-OUT=$(cd "$WS" && BOARD_DEADLINE_SECS=1 bash "$OPF" --session "$S" 2>"$T/err"); RC=$?
+# A 3 s deadline, not 1: the deadline counts whole seconds from the start, and
+# the reads before the list can cross a tick and spend part of it.
+at_facts "$(merged 12 $MC12)" "[$(merged 12 $MC12)]"; echo 8 > "$GH_BOARD_DIR/prlist.sleep"
+OUT=$(cd "$WS" && BOARD_DEADLINE_SECS=3 bash "$OPF" --session "$S" 2>"$T/err"); RC=$?
 eq "the branch list past the deadline: unreadable" "0 unreadable feat-1" "$RC ${OUT% sealed:*}"
 eq "  ... naming the read" "true" "$(facts | jq -r '.why | contains("could not be listed (deadline)")')"
 at_facts "" "[]"
