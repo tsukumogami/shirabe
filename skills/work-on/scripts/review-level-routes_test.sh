@@ -224,7 +224,7 @@ case "$GOT" in
     *"level "*"--exit|"*"check "*"--ledger") pass "level_route reads the ledger's level and level_floor judges it" ;;
     *) fail "level_route|level_floor commands are [$GOT]" ;;
 esac
-GOT=$(jq -r '[.states.review_level_check.transitions[] | select(.target != "done_blocked")
+GOT=$(jq -r '[.states.review_level_check.transitions[] | select(.target != "done_blocked" and .target != "release_issue")
               | "\(.target):\(.when["gates.level_route.exit_code"]):\(.when["gates.level_floor.exit_code"])"] | join(",")' "$COMPILED" 2>/dev/null)
 [ "$GOT" = "light_review:11:0,scrutiny:12:0,scrutiny:13:0" ] \
     && pass "the level check routes 11 to light_review and 12 and 13 to scrutiny, each behind level_floor" \

@@ -51,6 +51,27 @@
 # exits 64 with `error=usage` and makes no koto call. koto-open.sh adds two: an
 # args file inside the work tree, and no koto binary.
 #
+# An issue held by someone else is declined here, before any session exists.
+# An issue-backed open (an ISSUE_NUMBER --var of digits, not
+# --continue-waiting) first reads the issue's claim with scripts/unit-claim.sh
+# read, on `<ISSUE_REPO>#<n>` when an ISSUE_REPO --var names the repository and
+# on the bare number otherwise (the current directory's repository). The read
+# is one gh call and writes nothing. When the issue reads:
+#
+#   - held or contested (assigned to another account, or an open closing pull
+#     request a person has to judge): `refused=held`, `holder=<logins>`,
+#     `issue=` and `next=`, exit 2;
+#   - done (closed, or merged by a closing pull request): `refused=done`,
+#     `issue=` and `next=`, exit 2;
+#   - unreadable (a failed read, which is never taken as free):
+#     `refused=unreadable`, `issue=`, `reason=` and `next=`, exit 2.
+#
+# Each makes no koto call, so no session exists afterwards, and under
+# --koto-leg the leg stays open and unbound. A free issue, or one assigned to
+# the session's own login, opens exactly as before, with nothing added to the
+# output. The read runs before the level and kind reads, so a declined issue
+# costs nothing else.
+#
 # Usage:
 #   work-on-open.sh --workflow <name> [--var NAME=VALUE]...
 #                   [--dispatched-by <dispatcher>] [--continue-waiting]
@@ -211,7 +232,7 @@
 # at done_waiting, the run that raised a question at decide_first and ended
 # waiting on it, and the open continues that run instead of opening a new one.
 # SKILL.md's Resume passes the flag once it has read the session there;
-# without it the open is exactly as it was, and makes no read first. Each
+# without it the open is exactly as it was, and makes none of the reads below. Each
 # continuation is a new session, so the script first finds the newest,
 # following the `successors` `koto session hierarchy --json` reports, at
 # most 32 of them. Then, at the newest session:
@@ -476,6 +497,53 @@ if [ "$DELIVERY" = partial ]; then
     PLAN=$(plan_among "$REST")
     [ -z "$PLAN" ] \
         || own_refusal "--delivery=partial does not apply to a PLAN ($PLAN): one declaration would cover every issue the plan runs"
+fi
+
+# The claim read (see the header): decline an issue held elsewhere before any
+# session exists.
+if [ "$CONTINUE" -eq 0 ]; then
+    CLAIM_NUM=""
+    CLAIM_REPO=""
+    for v in ${VARS[@]+"${VARS[@]}"}; do
+        case "$v" in
+            ISSUE_NUMBER=*) CLAIM_NUM=${v#ISSUE_NUMBER=} ;;
+            ISSUE_REPO=*) CLAIM_REPO=${v#ISSUE_REPO=} ;;
+        esac
+    done
+    # A value that isn't a number is koto's to refuse (invalid_var), as before.
+    if [[ "$CLAIM_NUM" =~ ^[1-9][0-9]*$ ]]; then
+        CLAIM_ISSUE="$CLAIM_NUM"
+        [ -z "$CLAIM_REPO" ] || CLAIM_ISSUE="$CLAIM_REPO#$CLAIM_NUM"
+        CLAIM_RC=0
+        CLAIM_OUT=$(bash "$PLUGIN_DIR/scripts/unit-claim.sh" read --issue "$CLAIM_ISSUE" 2>/dev/null) || CLAIM_RC=$?
+        claim_line() { sed -n "/^$1=/{s/^$1=//p;q;}" <<<"$CLAIM_OUT"; }
+        case "$CLAIM_RC" in
+            0) ;;
+            10|11)
+                remove_tokens
+                printf 'refused=held\nholder=%s\nissue=%s\nnext=%s\n' \
+                    "$(claim_line holders)" "$(claim_line issue)" "$(claim_line next)"
+                echo "$PROG: $(claim_line issue) is $(claim_line claim) by $(claim_line holders), so no session was opened" >&2
+                exit 2
+                ;;
+            12)
+                remove_tokens
+                printf 'refused=done\nissue=%s\nnext=%s\n' "$(claim_line issue)" "$(claim_line next)"
+                echo "$PROG: $(claim_line issue) is already done, so no session was opened" >&2
+                exit 2
+                ;;
+            *)
+                remove_tokens
+                CLAIM_REASON=$(claim_line reason)
+                CLAIM_NEXT=$(claim_line next)
+                printf 'refused=unreadable\nissue=%s\nreason=%s\nnext=%s\n' \
+                    "$(claim_line issue)" "${CLAIM_REASON:-unit-claim.sh read exited $CLAIM_RC}" \
+                    "${CLAIM_NEXT:-re-run once the issue can be read}"
+                echo "$PROG: the claim on issue $CLAIM_ISSUE could not be read, so no session was opened" >&2
+                exit 2
+                ;;
+        esac
+    fi
 fi
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$PLUGIN_DIR}"

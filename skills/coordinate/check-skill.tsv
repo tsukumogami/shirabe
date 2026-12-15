@@ -104,6 +104,7 @@ cost	teardown-pass_engine_test.sh	55
 cost	question-ladder_engine_test.sh	55
 cost	discipline-session_engine_test.sh	55
 cost	land-merge_test.sh	53
+cost	take-release_engine_test.sh	52
 cost	holding-link_test.sh	48
 cost	board-land_engine_test.sh	47
 cost	quiet-check_test.sh	46
