@@ -41,7 +41,8 @@ that is a stage-2 anti-signal rather than a judgment made here.
 The arm is done. Close the session; its keys stay readable:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome execute --reason "<one sentence: what was built>"
 ```
 
 ## Artifact State

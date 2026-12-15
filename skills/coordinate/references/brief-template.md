@@ -266,6 +266,10 @@ its brief tells it how: the Goal names your run as
 | `/coordinate` | `coordinate-open.sh --plugin-root ... --dispatched-by <your run> --brief '<path>' "$ARGS_DIR/args.json"`, in place of the open its skill shows |
 | `/explore`, `/decision`, `/release` | `skill-session.sh open <skill> <topic> --dispatched-by <your run>`, in place of the open its skill shows |
 
+Since shirabe#2680 a first dispatch of `/explore`, `/decision` or `/release`
+opens a leg, and the skill answers it at its close; its worker reaches the
+message path, and this row, only when a re-brief moves it off its leg.
+
 `--brief <path>` names the file the brief is written to,
 `<workspace root>/.niwa/dispatch-briefs/<topic>.md`, single-quoted.
 `coordinate-open.sh` checks it (an absolute path to a readable regular file
