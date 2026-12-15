@@ -76,9 +76,10 @@ pub struct Opt {
 ///
 /// A need carries options too: the ways the person can answer it, each
 /// saying what happens next, the first the raiser's recommendation. A need
-/// stored before needs carried options has none (`options` empty); it reads
-/// and renders, with [`DEFAULT_NEED_OPTIONS`] in its prompt, but koto has no
-/// stored options to check an answer to it against.
+/// stored before needs carried options has none (`options` empty): it reads
+/// back unchanged, but koto has no stored options to check an answer to it
+/// against, so it is never put to the person ([`NEED_WITHOUT_OPTIONS`]).
+/// The raiser withdraws it and raises it again.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     Options(Vec<Opt>),
@@ -106,6 +107,10 @@ pub const DEFAULT_NEED_OPTIONS: [(&str, &str); 3] = [
         "Say how in a free-text answer; the work that waits on it follows that instead.",
     ),
 ];
+
+/// What a need stored before needs carried options says in place of a
+/// prompt: koto would refuse any answer to it, so it is not put to the person.
+pub const NEED_WITHOUT_OPTIONS: &str = "raised before needs carried options; the raiser must raise it again";
 
 /// [`DEFAULT_NEED_OPTIONS`] as options.
 pub fn default_need_options() -> Vec<Opt> {
@@ -598,14 +603,21 @@ impl Content {
         }
     }
 
-    /// The options the prompt offers: a decision question's own; a need's
-    /// own, or [`DEFAULT_NEED_OPTIONS`] for a need stored with none.
+    /// The options the prompt offers: a decision question's own, or a
+    /// need's own. A need stored before needs carried options has none and
+    /// offers nothing ([`Content::need_without_options`]).
     pub fn prompt_options(&self) -> Vec<Opt> {
         match &self.body {
             Body::Options(o) => o.clone(),
-            Body::Need { options, .. } if options.is_empty() => default_need_options(),
             Body::Need { options, .. } => options.clone(),
         }
+    }
+
+    /// Whether this is a need stored before needs carried options: koto has
+    /// no options stored with it to check an answer against, so it refuses
+    /// every answer, and the need is not put to the person.
+    pub fn need_without_options(&self) -> bool {
+        matches!(&self.body, Body::Need { options, .. } if options.is_empty())
     }
 
     /// Whether anything in the question carries the standing mark.
@@ -830,8 +842,10 @@ mod tests {
         let c = Content::from_stored(legacy.as_bytes()).unwrap();
         assert!(matches!(&c.body, Body::Need { options, .. } if options.is_empty()));
         assert_eq!(c.stored(), legacy.as_bytes());
-        // Its prompt still offers the default options.
-        assert_eq!(c.prompt_options().len(), 3);
+        // It offers no options, and reads as a need koto would refuse an
+        // answer to.
+        assert!(c.prompt_options().is_empty());
+        assert!(c.need_without_options());
     }
 
     #[test]

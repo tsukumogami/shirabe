@@ -99,6 +99,39 @@ ID3=${R3#raised }
 K3=$(. "$HERE/need-lib.sh"; need_key "reserved-step teardown https://github.com/acme/widgets/pull/13")
 [ "$K3" != "$KEY" ] && ok "  ... under a key of its own" || bad "  ... under a key of its own" "$K3"
 
+# --- a need raised before needs carried options --------------------------------
+# Stored the old way under the need's own key, with no options: koto would
+# refuse any answer to it. Raising the need again withdraws it and raises it
+# with its options under the same key, so the person is never shown it.
+OLD="reserved-step teardown https://github.com/acme/widgets/pull/14"
+KO=$(. "$HERE/need-lib.sh"; need_key "$OLD")
+jq -cnj '{context: "Coordinated work is held at a teardown.", problem: "The worker cannot finish until it is torn down.",
+    ask: "Will you tear it down?", question: "Coordinated work is held at a teardown.\n\nThe worker cannot finish until it is torn down.\n\nWill you tear it down?",
+    need: "reserved-step", needed: "teardown #14, reserved for a person", ground: "A step reserved to the owner: the coordinator may not take it.",
+    waiting: [], label: "reserved-step teardown #14"}' > "$T/legacy.bytes"
+LPKT="sha256:$( (sha256sum 2> /dev/null || shasum -a 256) < "$T/legacy.bytes" | cut -d' ' -f1)"
+LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=question=q "--subject=text=Will you tear it down?" \
+    --subject=recipient=person:owner "--subject=label=reserved-step teardown #14" --subject=need=reserved-step \
+    "--subject=packet=$LPKT" "--subject=key=$KO" --by=session -- coord 2>> "$T/stderr.log" | jq -r '.id // empty')
+QO=$(koto decisions content write "--file=$T/legacy.bytes" -- coord "$LID" 2>> "$T/stderr.log" | jq -r '.question // empty')
+"$SHIRABE" question render --need "$QO" > "$T/old.json" 2> /dev/null; RC=$?
+[ -n "$QO" ] && [ "$RC" = 5 ] && [ "$(jq -r '.error.code' "$T/old.json")" = need_without_options ] \
+    && [ "$(pending | jq -r --arg q "$QO" '[.needs[] | select(.identity == $q) | .unanswerable][0]')" = "raised before needs carried options; the raiser must raise it again" ] \
+    && ok "a need stored with no options gets no prompt, and pending says the raiser must raise it again" \
+    || bad "a need stored with no options gets no prompt" "[$QO] exit $RC: $(cat "$T/old.json")"
+RO=$(raise --need "$OLD"); RC=$?
+IDO=${RO#raised }
+pending > "$T/pending-old.json"
+[ "$RC" = 0 ] && [ "${RO%% *}" = raised ] && [ "$IDO" != "$QO" ] \
+    && [ "$(jq --arg q "$QO" '[.needs[] | select(.identity == $q)] | length' "$T/pending-old.json")" = 0 ] \
+    && [ "$(jq -r --arg k "$KO" '[.needs[] | select(.key == $k) | .identity] | join(" ")' "$T/pending-old.json")" = "$IDO" ] \
+    && grep -qF "withdrew $QO" "$T/raise.err" \
+    && ok "raising it again withdraws it and raises it with its options under the same key" \
+    || bad "raising it again withdraws the option-less need" "exit $RC [$RO] old $QO: $(cat "$T/raise.err") $(jq -c '[.needs[] | {identity, key}]' "$T/pending-old.json")"
+"$SHIRABE" question render --need "$IDO" > "$T/new.json" 2> /dev/null
+eq "  ... and the person is shown its options" '["I tore it down","Keep it","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/new.json" 2> /dev/null)"
+
 # --- the two cases of #2633 ---------------------------------------------------
 TO="reserved-step transition manager-a"
 HOST="reserved-step host /srv/ws/instance-3"

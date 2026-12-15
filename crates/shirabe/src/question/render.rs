@@ -145,10 +145,17 @@ pub fn text(item: &Item, source: Source) -> String {
                 "Needed ({kind}): {}",
                 shown(&display(needed), source)
             ));
-            for (i, o) in c.prompt_options().iter().enumerate() {
-                parts.push(option_line(o, i == 0, false, false, source));
+            if c.need_without_options() {
+                parts.push(format!(
+                    "Not put to the person: {}.",
+                    super::content::NEED_WITHOUT_OPTIONS
+                ));
+            } else {
+                for (i, o) in c.prompt_options().iter().enumerate() {
+                    parts.push(option_line(o, i == 0, false, false, source));
+                }
+                parts.push(NEED_FREE_TEXT.to_string());
             }
-            parts.push(NEED_FREE_TEXT.to_string());
         }
     }
     parts.push(format!(
@@ -174,11 +181,11 @@ pub const NEED_FREE_TEXT: &str = "Or answer in your own words. A credential is s
 /// The prompt input for one owner-addressed need: its stored question text
 /// (the context, the problem and the question) with its stored options, each
 /// saying what happens next and the first marked as the recommendation, in
-/// the shape `render` prints. A need stored with no options offers
-/// [`super::content::DEFAULT_NEED_OPTIONS`]. The question tool adds a
-/// free-text answer itself. `None` when the item is not a need.
+/// the shape `render` prints. The question tool adds a free-text answer
+/// itself. `None` when the item is not a need, or is a need stored before
+/// needs carried options, which koto would refuse every answer to.
 pub fn need_prompt(item: &Item) -> Option<Value> {
-    if !matches!(item.content.body, Body::Need { .. }) {
+    if !matches!(item.content.body, Body::Need { .. }) || item.content.need_without_options() {
         return None;
     }
     let question = prompt_question(item, &item.content.prompt_options());

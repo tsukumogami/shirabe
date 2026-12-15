@@ -535,10 +535,14 @@ stop.
 question: the stored question text (context, problem and question) with the
 need's stored options, each description saying what happens next, the first
 opening with `Recommended.`. A need raised with no options was stored with
-`Done`, `Can't do it` and `Do it another way`; a need stored before needs
-carried options has none stored, and its prompt offers those three, though
-koto has no stored options to check the owner's pick against, so the answer
-is refused on koto's `content` check. The question tool adds a free-text
+`Done`, `Can't do it` and `Do it another way`. A need stored before needs
+carried options has none stored, so koto would refuse any pick on its
+`content` check: it is never put to the person. `--need` prints no prompt
+for it and exits 5 (`need_without_options`), its plain `text` says why in
+place of options, and `pending` lists it with `unanswerable` set to `raised
+before needs carried options; the raiser must raise it again`. The raiser
+withdraws it and raises it again with options (`need-raise.sh` does this
+itself when it meets one under its key). The question tool adds a free-text
 answer beside the options. The plain `text` lists the options as
 `Recommended:` and `Alternative:` lines after the `Needed` line. The same
 need renders the same bytes every time. A decision
@@ -1109,7 +1113,8 @@ ground, waiting, label, depends_on?
 A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
 another way` when it gave none, filled in at raise so koto can check the
 owner's pick against them. A need stored before needs carried options has no
-`options` key and reads back as stored.
+`options` key and reads back as stored; it is listed as `unanswerable` and
+never rendered as a prompt.
 
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto

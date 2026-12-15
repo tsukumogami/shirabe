@@ -238,6 +238,11 @@ what happens next, and record the reply the same way:
 shirabe question render --need <identity>
 ```
 
+A need listed with `unanswerable` was raised before needs carried options:
+koto would refuse any answer to it, so don't put it to the person (`render
+--need` prints no prompt for it and exits 5). Tell them which session raised
+it and that the raiser must raise it again, which withdraws the old one.
+
 A session started outside the fleet (a background session the owner opened
 by hand, say) has no dispatcher, so its owner questions list nowhere above
 it. In a turn the owner typed, and only when the owner asks for it, link it

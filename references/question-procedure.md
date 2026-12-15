@@ -219,7 +219,10 @@ owner` and `--need` apply the same rule and exit 9 where it would deny
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
 recorded. A need renders with `shirabe question render --need <identity>`,
-whose options are the ones the need was raised with. A session that cannot open a prompt
+whose options are the ones the need was raised with. A need `pending` lists
+as `unanswerable` was raised before needs carried options and koto would
+refuse any answer to it: it is never put to the person, and its raiser
+withdraws it and raises it again. A session that cannot open a prompt
 leaves the question waiting and carries on with work that does not depend on
 it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.

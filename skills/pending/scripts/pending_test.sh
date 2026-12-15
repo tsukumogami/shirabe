@@ -850,8 +850,9 @@ fi
 # Before needs carried options: a need stored the old way, with no options
 # key, written to koto directly as shirabe used to store it. koto checks a
 # prompt against the stored options (its Expected::from_content) and finds
-# none, so the owner's pick is refused on the content check and the need
-# stays open.
+# none, so it would refuse any pick. The need is never put to the person:
+# render --need prints no prompt (exit 5), and pending lists it with what has
+# to happen instead, the raiser raising it again.
 jq -cj '{context, problem, ask: .question, question: ([.context, .problem, .question] | join("\n\n")), need, needed, ground, waiting, label}' \
     "$T/need-bare.json" > "$T/legacy.bytes"
 LPKT="sha256:$( (sha256sum 2>/dev/null || shasum -a 256) < "$T/legacy.bytes" | cut -d' ' -f1)"
@@ -860,19 +861,16 @@ LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=questi
     "--subject=label=legacy need" --subject=need=reserved-step "--subject=packet=$LPKT" --by=session -- solo 2>>"$T/stderr.log" | jq -r '.id // empty')
 QL=$(koto decisions content write "--file=$T/legacy.bytes" -- solo "$LID" 2>>"$T/stderr.log" | jq -r '.question // empty')
 q render --need "$QL" >"$T/nl.out" 2>"$T/nl.err"
-sleep 1
-h=$(hid)
-record "$T/nl.out" "$h" "Done"
-CLAUDE_CODE_SESSION_ID="$h" q answer "$QL" >"$T/nla.out" 2>"$T/nla.err"
 RC=$?
 q pending --in solo >"$T/pnl.out" 2>>"$T/stderr.log"
-if [ -n "$QL" ] && [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/nla.out")" = prompt_unverified ] \
-    && [ "$(jq -r .error.check "$T/nla.out")" = content ] && [ "$(in_list "$T/pnl.out" "$QL")" = 1 ]; then
-    pass "before: the owner's pick on a need stored with no options is refused on koto's content check (exit 4), and the need stays open"
+UNA=$(jq -r --arg q "$QL" '[(.needs // [])[] | select(.identity == $q) | .unanswerable // empty][0] // empty' "$T/pnl.out" 2>>"$T/stderr.log")
+if [ -n "$QL" ] && [ "$RC" -eq 5 ] && [ "$(jq -r .error.code "$T/nl.out")" = need_without_options ] \
+    && [ "$(jq -r '.prompts // empty' "$T/nl.out")" = "" ] \
+    && [ "$UNA" = "raised before needs carried options; the raiser must raise it again" ]; then
+    pass "a need stored with no options is never put to the person (render exit 5), and pending lists it for the raiser to raise again"
 else
-    fail "legacy need answer [$QL]: exit $RC, listed $(in_list "$T/pnl.out" "$QL"): $(cat "$T/nla.out" "$T/nla.err" "$T/nl.err")"
+    fail "legacy need [$QL]: render exit $RC, unanswerable [$UNA]: $(cat "$T/nl.out" "$T/nl.err")"
 fi
-
 # After: the owner picks one of the need's own options. koto checks the
 # prompt against the options stored with the need and records the pick,
 # verified; the need closes, and the raiser reads which option was picked.

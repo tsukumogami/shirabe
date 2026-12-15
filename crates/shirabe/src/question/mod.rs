@@ -1971,6 +1971,11 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             "need".into(),
             content.as_ref().map_or(Value::Null, |c| json!(c.need())),
         );
+        // A need stored before needs carried options can't be answered (koto
+        // refuses any pick), so it is listed with what has to happen instead.
+        if content.as_ref().is_some_and(|c| c.need_without_options()) {
+            e.insert("unanswerable".into(), json!(content::NEED_WITHOUT_OPTIONS));
+        }
         e.insert("waiting".into(), json!(waiting));
         e.insert(
             "raised".into(),
@@ -3029,6 +3034,18 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         .with("identity", json!(identity)));
     }
     let item = render_item(identity)?;
+    if item.content.need_without_options() {
+        // koto checks an answer against the options stored with the need and
+        // finds none, so it would refuse whatever the person picked.
+        return Err(Failure::unpresentable(
+            "need_without_options",
+            format!(
+                "{identity} was {}: koto would refuse any answer to it, so it is not put to the person",
+                content::NEED_WITHOUT_OPTIONS
+            ),
+        )
+        .with("identity", json!(identity)));
+    }
     render::need_prompt(&item).ok_or_else(|| {
         Failure::refused(
             "need",
