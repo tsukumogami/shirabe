@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A /coordinate manager decides how many workers are active, which unit each
   worker holds, and each unit's branch and pull request from its own record,
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-cf3-record-matches-niwa](docs/briefs/BRIEF-cf3-record-matches-niwa.md); carried in Absorbed Brief.
 
