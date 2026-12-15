@@ -94,8 +94,9 @@ open13() {
         headRefName: "feat/x", headRefOid: "4444444444444444444444444444444444444444", mergeCommit: null, mergedBy: null, mergedAt: null}]' \
         "$GH_BOARD_DIR/prlist.out" > "$GH_BOARD_DIR/prlist.new" && mv "$GH_BOARD_DIR/prlist.new" "$GH_BOARD_DIR/prlist.out"
 }
-# the record and the entries, as the session holds them
-record_sum() { { live_body; cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list; } 2>/dev/null | cksum; }
+# the record and the entries, as the session holds them, compared whole
+# (byte for byte) rather than through a checksum tool the runner may lack
+record_sum() { { live_body; cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list; } 2>/dev/null; }
 directed() { jq -s '[.[] | select(.type == "directed_transition")] | length' "$(logf)"; }
 off_path() { at --with-data "$(jq -nc --arg r "$REASON" '{event: "off-path", unit: "feat-1", report: $r}')"; }
 # refused_back <label> <verdict> <named>: off-path from the saved wait reads
