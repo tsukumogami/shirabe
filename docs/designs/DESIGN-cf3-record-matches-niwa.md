@@ -238,13 +238,15 @@ Key assumptions:
 A new `skills/coordinate/scripts/worker-join.sh`, sourced by
 `dispatch-common.sh` and `reconcile-deps.sh`, owns the identity match, the topic
 fallback, the per-step listing cache and the budget. Every caller asks it.
-The entry script of a step (`pick-facts.sh`, `deferral-check.sh`,
-`reconcile-check.sh`, `handover-classify.sh`, `teardown-handoff.sh`,
-`teardown-pass.sh`, `state-handover.sh`) opens a step with `wj_step_open`, which
-creates a cache directory and records the budget's start, and exports
-`WJ_STEP_DIR` so child scripts share it. The listing for a root is read once,
-saved in that directory with its outcome, and reused by every later question in
-the step. The deadline uses `rd_deadline`'s watcher, moved from
+A step is one run of one entry script. The first library call in a run opens
+the step: it creates a private cache directory with `mktemp -d` (mode 0700),
+records the budget's start, and removes the directory when the script exits.
+No step is shared between two script runs, so no cache outlives the run that
+read it. The listing for a root is read once per step, saved in that directory
+with its outcome, and reused by every later question in the same run.
+`pick-facts.sh` and `deferral-check.sh` are separate runs, so each reads the
+listing once; their counts agree because they apply the same function to a
+listing read moments apart, and the tests pin that with one stand-in listing. The deadline uses `rd_deadline`'s watcher, moved from
 `reconcile-deps.sh` into the library, since macOS has no `timeout`.
 `dc_niwa_slug` stays to pick the dispatch `--name` and to form the fallback
 match; `rd_slug` and `teardown-handoff.sh`'s regex go away in favour of the
@@ -284,8 +286,9 @@ Key assumptions:
 --state open` per repository of the run and one `gh pr view` per linked pull
 request missing from those lists. It joins the results to each holding by its
 stored branch and produces, per holding, the live pull request, its state and
-draft flag, the open candidates on the branch and a verdict: `same`, `link`,
-`replace`, `merged-outside`, `conflict` or `stale`. `lib_parked` takes parked
+draft flag, the open candidates on the branch and a verdict: `none` (no
+branch), `same`, `link`, `replace`, `merged-outside`, `closed` (closed without a
+merge and not replaced), `conflict` or `stale`. `lib_parked` takes parked
 and merged from those facts instead of calling `gh` itself. The live values go
 into `coord/pick.json` every step. Only `link` and `replace` write the holding,
 through `state-holding.sh`, with the same checks `holding-link.sh` makes, and
@@ -323,8 +326,9 @@ Key assumptions:
 #### Chosen: Resolve the sender with the kept session name
 
 `state-holding.sh --by-session NAME` prints the Worker of the one holding whose
-kept session name is `NAME` (exit 1 when none, 3 when more than one, which
-can't happen with kept identities but is checked). The pick facts and the
+kept session name is `NAME` (exit 1 when none, which includes a holding with no
+kept identity yet, and 3 when more than one). On exit 1 the manager names the
+topic the report itself names, as it does today. The pick facts and the
 progress table carry each holding's session name, and the coordinate skill's
 loop reference tells the manager to name a message report's `unit` from that
 lookup. `report-source.sh` then checks the named topic as it does today. No
@@ -429,17 +433,17 @@ per step. `dispatch-worker.sh` writes each holding's identity at confirm, and
   `branch`, live pull request fields, `pr_state`, `stale` and `conflict` to each
   holding in `coord/pick.json`, plus an `orphans` list. A failed GitHub read no
   longer exits.
-- **`deferral-check.sh`**: opens its step (or joins the step `pick-facts.sh`
-  opened, when the same visit's cache is present) and counts active holdings the
-  same way.
+- **`deferral-check.sh`**: reads the listing in its own step and counts active
+  holdings the same way.
 - **`reconcile-check.sh`**: host and teardown kinds call `wj_liveness` and
   `wj_jobs_finished` instead of `rd_slug` regexes, and read niwa through `NIWA`
   like the other scripts.
 - **`handover-classify.sh`**: live maps to live, unknown to pending (with its
   existing 30-second re-read), gone to missing.
 - **`teardown-handoff.sh` / `teardown-pass.sh` / `teardown-inventory.sh`**:
-  removed mode refuses while the worker reads live or unknown and proceeds only
-  on gone; the instance-path regex is replaced by the kept `instance_name`, or
+  removed mode refuses while the worker reads live or unknown, and proceeds only
+  on gone with the kept instance's directory also absent on disk and no
+  unfinished Claude job paired with the holding; the instance-path regex is replaced by the kept `instance_name`, or
   the fallback when there is none.
 - **`state-holding.sh` retire, `rebrief-record.sh`**: the dispatch-failed retire
   and the worker-gone check use `wj_liveness`.
@@ -467,24 +471,35 @@ an absolute path with no newline), and a value that fails is left out.
 Library functions (all return 0 on an answer, 2 on a read the caller must treat
 as failed):
 
-- `wj_step_open` / `wj_step_close`: create or reuse `WJ_STEP_DIR` and record the
-  budget's start. Budget and per-read deadline come from `COORD_READ_BUDGET`
-  (default 20) and `COORD_READ_DEADLINE` (default 10), in seconds.
+- The step: opened by the first library call in a script run (`mktemp -d`,
+  mode 0700, removed by an exit trap), never shared with another run. Budget
+  and per-read deadline come from `COORD_READ_BUDGET` (default 20) and
+  `COORD_READ_DEADLINE` (default 10), in seconds. So `dispatch-worker.sh`,
+  `rebrief-record.sh`, `teardown-inventory.sh` and every other caller get a step
+  without opening one themselves.
 - `wj_listing <root>`: prints the cached listing path and sets `WJ_OUTCOME` to
   `good`, `listing-failed`, `listing-timeout`, `listing-invalid` or
   `workspace-unreadable`. The first call per root in a step runs `"${NIWA:-niwa}"
   list --json` from that root under `rd_deadline` with the smaller of the
   per-read deadline and the budget left; a call with no budget left records
   `listing-timeout` without running anything. A root is unreadable when it
-  isn't a directory or holds no `.niwa/` workspace marker.
+  isn't a directory, holds no `.niwa/` workspace marker, or isn't the manager's
+  own workspace root: a kept root is only ever compared with the manager's root
+  and never used as a working directory otherwise, which also keeps a stored
+  path from steering the read.
 - `wj_liveness <holding-json>`: prints `{liveness, reason, row}` by the rules of
   R2 to R6. With an identity, the root is its `workspace_root`, and a row pairs
   when `.dispatch_id`, `.authority.dispatch_id` or `.name` equals the kept
-  value. With none, the root is the manager's own, and a row matches when its
-  `.session_name`, or `.name` after the `+`, is the reduced topic plus `-` and
-  eight lowercase hex digits; one match prints its row so the caller can store
-  the identity, more than one gives *ambiguous*. A holding whose dispatch status
-  is `dispatching` gives unknown with *dispatching* before any read.
+  value; a row matching on the top-level `dispatch_id` is preferred, and two or
+  more rows pairing with one identity give *ambiguous*. With none, the root is
+  the manager's own, and a row matches when its `.session_name`, or `.name`
+  after the `+`, is the reduced topic plus `-` and eight lowercase hex digits.
+  One match reads live and prints its row; the caller stores that row's identity
+  only when the row has a top-level `dispatch_id` and `session_name` (both come
+  from niwa's session mapping, outside the instance) and no parent field names
+  a session other than this manager. More than one match gives *ambiguous*. A
+  holding whose dispatch status is `dispatching` gives unknown with
+  *dispatching* before any read.
 - `wj_jobs_finished <holding-json>`: 0 when the paired Claude jobs on this host
   are all finished and at least one was seen, 1 otherwise, 2 on a failed read.
   Jobs pair by `.name` equal to the kept session name or `.sessionId` equal to
@@ -494,10 +509,16 @@ as failed):
   pr, pr_state, is_draft, candidates, verdict, stale}`, with `verdict` one of
   `none` (no branch), `same`, `link`, `replace`, `merged-outside`, `closed`,
   `conflict` or `stale`. It skips holdings with no branch and merged holdings
-  (their blank cell stays), makes one `gh pr list --repo R --state open --json
+  (their blank cell stays), makes one `gh pr list --repo R --state open --limit
+  1000 --json
   number,url,state,isDraft,headRefName,headRefOid,isCrossRepository,headRepositoryOwner`
   per repository, and one `gh pr view --json state,isDraft,headRefName` for each
-  linked pull request missing from those lists, all under the same budget.
+  linked pull request missing from those lists, all under the same budget. A
+  GitHub read is good only when it exits zero within its deadline and prints a
+  JSON array (an object for a view); a list that returns the full 1,000 rows is
+  treated as incomplete. Any other read makes the holdings it covers *stale*.
+  Because each list is per repository, a candidate's base repository is always
+  the one the holding names.
 - `wj_orphans <listing> <manager-ids>`: rows whose `authority.parent_dispatch_id`
   or `parent_session_id` equals the manager's own dispatch id or Claude session
   id and that pair with no holding.
@@ -523,7 +544,8 @@ gets its identity written through `state-holding.sh --identity`. Then
 `coord/pick.json` is written with the live values, `stale` and `conflict` marks,
 liveness and orphans, and `active` counts holdings that are not parked, merged,
 stopped or gone. `deferral-check.sh`, run before a dispatch in the same loop,
-reads the same step cache when it's present, so its count matches.
+reads the listing in its own step and applies the same function, so its count
+matches.
 
 Reconcile at start or takeover, handover classification, the teardown checks
 and the handover's merged-and-finished set each open their own step and ask the
@@ -539,6 +561,7 @@ order of its commits; each leaves the tests passing.
 
 Write `worker-join.sh` with the step cache, the budget (moving `rd_deadline`
 from `reconcile-deps.sh`), `wj_listing`, `wj_liveness` and `wj_jobs_finished`,
+source it from `dispatch-common.sh` and `reconcile-deps.sh`,
 and its own unit tests against the `NIWA`, `DC_CLAUDE_CLI` and `DC_CLAUDE_HOME`
 stand-ins, including listings that fail, sleep, print a non-array, or come from
 a root that isn't a workspace.
@@ -546,14 +569,16 @@ a root that isn't a workspace.
 Deliverables:
 - `skills/coordinate/scripts/worker-join.sh`
 - `skills/coordinate/scripts/worker-join_test.sh`
-- `reconcile-deps.sh` sourcing the library for `rd_deadline`
+- `dispatch-common.sh` and `reconcile-deps.sh` sourcing the library
 
 ### Phase 2: Keeping the identity
 
 Add the side `identity` object to the write core and `state-holding.sh`
 (`--identity`, `--by-session`, printed by `--read`/`--list`), then capture it in
 `dispatch-worker.sh` from `--json` or the fallback, for both return paths, and
-replace it on rebind.
+replace it on rebind. The "already live" check before a launch and the
+post-launch settle move from `dc_find_session`'s first match to `wj_liveness`
+here too.
 
 Deliverables:
 - `state-write-core.sh`, `state-write.sh`, `state-holding.sh` and their tests
@@ -570,6 +595,8 @@ Make `lib_parked` and `lib_worker_finished` use the library, add liveness to
 and `deferral-check.sh`. Flip the `pick-facts_test.sh` case that says a topic
 with no job seen counts as active: with a good listing that lacks the worker it
 now reads gone, and with a failed listing it stays active as unknown.
+`lib_parked` keeps its own `gh pr view` reads for parked and merged until Phase
+5 replaces them.
 
 Deliverables:
 - `state-common.sh`, `pick-facts.sh`, `deferral-check.sh` and their tests,
@@ -599,7 +626,8 @@ Deliverables:
 - `worker-join.sh` (`wj_pr_refresh`), `state-common.sh`, `pick-facts.sh`
 - `testdata/gh`
 - tests for link, replace, merged-outside, closed, conflict, stale, no-branch
-  and no-drift, and the call-count and budget test
+  and no-drift, the call-count and budget test, and a first-step test that
+  `state-write.sh` takes a drift write during the `pick_facts` visit
 
 ### Phase 6: The table and the report lookup
 
@@ -627,29 +655,56 @@ are compared only as data, through `jq --arg`, never put into a regex, a
 command line or `eval`. The top-level `dispatch_id`, which comes from niwa's
 session mapping outside the instance, is checked first. A spoofed row can only
 make a worker read live or *ambiguous*, which keeps a slot: the worst it can do
-is the stall this feature reduces, never a freed slot. Branch names and pull
-request URLs reach the table through `progress-view.sh`'s existing cell
-escaping. `workspace_root` is only ever the working directory for `niwa list`,
-after the directory and workspace-marker check.
+is the stall this feature reduces. Two rules keep a planted row from becoming
+a kept identity: two or more rows pairing with one identity read *ambiguous*,
+and the topic fallback stores a row's identity only when the row has a
+top-level `dispatch_id` and `session_name` from niwa's mapping and no parent
+field naming another session; otherwise the holding reads live and nothing is
+stored. Every value shown to the manager or a person (session names, branch
+names, pull request URLs, orphan rows) passes the same shape check with a
+length cap before it reaches `coord/pick.json`, and the table escapes cells as
+`progress-view.sh` already does. A kept `workspace_root` is compared with the
+manager's own root and is never used as a working directory unless it is that
+root; any other root reads *workspace-unreadable*. Orphans come from parent
+fields a worker may be able to edit, so they are display only: they never
+change the count, a record cell or a teardown.
 
 **Adoption can't take a pull request the run doesn't own.** The refresh adopts
 only what `holding-link.sh` would: a pull request in one of the run's
 repositories, not from a fork (`isCrossRepository`), whose head is the holding's
 branch, and not linked by another holding. More than one candidate is a
-conflict, never an adoption. The write goes through `state-write.sh`'s
-provenance and visibility checks, and the land step still re-reads the pull
-request before it merges.
+conflict, never an adoption. Each open listing is read per repository, so a
+candidate's base repository is the one the holding names. The list call passes
+`--limit 1000`, and a list that comes back full, or a read that fails, is late,
+or isn't a JSON array, makes its holdings *stale*, so a truncated list can't
+fake "exactly one other open". The adopted head is kept as the pushed head, as
+`holding-link.sh` keeps it; it isn't required to equal the verified head,
+because a pull request opened before the first report has no verified head yet.
+The write goes through `state-write.sh`'s provenance and visibility checks, and
+the land step still re-reads the pull request and checks its head before it
+merges.
 
 **Gone is the dangerous answer, so it needs a good read.** A false *gone* would
 free a slot, letting the manager dispatch past its cap or let teardown proceed
 on a live worker. Gone needs a listing that exited zero, printed a JSON array
-within its deadline, and has no row pairing with the holding; teardown proceeds
-only on gone. Anything that makes niwa or GitHub unreadable stops new
-dispatches instead, which is intended. One window remains: while niwa recovers
-a removal, the instance is renamed to a tombstone and drops out of the listing,
-so a live worker can read gone for one step. The manager might dispatch one
-extra unit in that step, and teardown of the instance is still refused by
-`teardown-pass.sh`'s own instance checks. This residual risk is accepted.
+within its deadline, and has no row pairing with the holding. Teardown needs
+more: gone, the kept instance's directory absent on disk, and no unfinished
+Claude job paired with the holding, so a listing that drops a live worker can't
+by itself lead to teardown and lost work. Anything that makes niwa or GitHub
+unreadable stops new dispatches instead, which is intended. The step cache is a
+fresh `mktemp -d` directory (mode 0700) per script run, removed on exit, so no
+earlier listing is ever reused.
+
+The trust boundary is the user account. Workers run as the same user as the
+manager and as each other, and `niwa list` reads instance state from disk, so a
+worker that tampers with a sibling's instance files or with the workspace can
+make that sibling drop out of the listing. That reads as gone for the sibling:
+its slot frees and the manager may dispatch one unit more than its cap until the
+next good read, but teardown still refuses while the instance directory or a
+paired job remains. The same window opens without any tampering while niwa
+recovers a removal, since the instance is briefly renamed to a tombstone. Both
+are accepted: the cost is one extra unit's worth of parallel work, not a lost
+worker.
 
 **Data stays in the manager's session.** The kept identity (session id, instance
 name, workspace path) sits in the manager's koto session beside values of the
