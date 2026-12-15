@@ -499,7 +499,7 @@ words on unused codes:
 | `take-held` | 27 | both | `done_declined` (roadmap) or `pick_facts` (milestone) |
 | `take-done` | 28 | both | `start_posture` (roadmap: the close path runs as today and starts no unit's work) or `pick_facts` |
 | `nothing-free` | 33 | `pick_facts` | `wait` |
-| `take-confirmed` | 55 | the write states | `start_posture` or `dispatch` |
+| `take-confirmed` | 29 | the write states | `start_posture` or `dispatch` |
 | `take-crowded` | 56 | the write states | `release_roadmap_declined` (roadmap), whose `released` goes to `done_declined`, or `release_milestone` then `pick_facts` (milestone) |
 | `take-dropped` | 57 | the write states, on `verify-take` exit 13 (login missing) | `done_declined` (roadmap) or `wait` (milestone), with the `next=` line in the capture |
 | `release-owed` | 34 | `pick_facts` | `release_milestone`, then `pick_facts` |

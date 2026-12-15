@@ -2828,7 +2828,7 @@ states:
     transitions:
       - target: start_posture
         when:
-          gates.take_roadmap_write_verdict.exit_code: 55  # take-confirmed
+          gates.take_roadmap_write_verdict.exit_code: 29  # take-confirmed
       - target: release_roadmap_declined
         when:
           gates.take_roadmap_write_verdict.exit_code: 56  # take-crowded
@@ -2890,7 +2890,7 @@ states:
     transitions:
       - target: dispatch
         when:
-          gates.take_milestone_write_verdict.exit_code: 55  # take-confirmed
+          gates.take_milestone_write_verdict.exit_code: 29  # take-confirmed
       - target: release_milestone
         when:
           gates.take_milestone_write_verdict.exit_code: 56  # take-crowded

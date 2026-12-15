@@ -253,7 +253,7 @@ stateDiagram-v2
     take_milestone --> pick_facts : gates.take_milestone_verdict.exit_code: 27
     take_milestone --> pick_facts : gates.take_milestone_verdict.exit_code: 28
     take_milestone --> pick_facts : gates.take_milestone_verdict.exit_code: 46
-    take_milestone_write --> dispatch : gates.take_milestone_write_verdict.exit_code: 55
+    take_milestone_write --> dispatch : gates.take_milestone_write_verdict.exit_code: 29
     take_milestone_write --> release_milestone : gates.take_milestone_write_verdict.exit_code: 56
     take_milestone_write --> wait : gates.take_milestone_write_verdict.exit_code: 57
     take_report --> report_facts : gates.report_present.matches: true, gates.report_source_ok.exit_code: 0
@@ -266,7 +266,7 @@ stateDiagram-v2
     take_roadmap --> start_posture : gates.take_roadmap_verdict.exit_code: 24
     take_roadmap --> done_declined : gates.take_roadmap_verdict.exit_code: 27
     take_roadmap --> start_posture : gates.take_roadmap_verdict.exit_code: 28
-    take_roadmap_write --> start_posture : gates.take_roadmap_write_verdict.exit_code: 55
+    take_roadmap_write --> start_posture : gates.take_roadmap_write_verdict.exit_code: 29
     take_roadmap_write --> release_roadmap_declined : gates.take_roadmap_write_verdict.exit_code: 56
     take_roadmap_write --> done_declined : gates.take_roadmap_write_verdict.exit_code: 57
     teardown --> teardown_inventory : teardown: stopped

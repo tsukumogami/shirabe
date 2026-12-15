@@ -59,7 +59,7 @@ case "$WORD" in
     # take_roadmap, take_milestone (take_milestone also with unknown-topic 46)
     take-free) exit 23 ;; take-own) exit 24 ;; take-held) exit 27 ;; take-done) exit 28 ;;
     # take_roadmap_write, take_milestone_write
-    take-confirmed) exit 55 ;; take-crowded) exit 56 ;; take-dropped) exit 57 ;;
+    take-confirmed) exit 29 ;; take-crowded) exit 56 ;; take-dropped) exit 57 ;;
     # release_roadmap_stopped, release_roadmap_handed_over, release_roadmap_declined, release_milestone
     released) exit 58 ;; release-pending) exit 59 ;;
     # pick_facts
