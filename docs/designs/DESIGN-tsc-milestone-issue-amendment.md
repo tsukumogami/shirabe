@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   roadmap-issues.sh picks a repository per milestone from the `**Issue:**`
   line, checks visibility to decide whether to link or publish, and runs a
@@ -38,7 +38,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
