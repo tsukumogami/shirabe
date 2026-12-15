@@ -993,9 +993,9 @@ lib_link_merge_frees() {
 # stopped. The stopped mark is set beside parked and merged, not in place of
 # them: it takes a row out of the active count only, and a row that is both
 # stopped and parked still counts as parked. Each row also gets `liveness`
-# (live, gone or unknown), its `reason` and the worker's `session_name` (null
-# when none is known), from worker-join.sh wj_liveness: the step opens in the
-# directory <out> is in, so the listing is read once for every row. A gone
+# (live, gone or unknown) and its `reason`, from worker-join.sh wj_liveness:
+# the step opens in the directory <out> is in, so the listing is read once
+# for every row. A gone
 # worker, one a good listing no longer shows, holds no slot either, and a row
 # whose listing couldn't be read (unknown) keeps its slot. With
 # <identity-json-file> (rs_record's <out>.identity, {worker: identity}), each
@@ -1036,10 +1036,8 @@ lib_parked() {
         sp=false
         dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$row" | jq -r '.worker // ""')" && sp=true
         lv=$(wj_liveness "$row") || return 2
-        printf '%s' "$row" | jq -c -L "$HERE" --argjson p "$st" --argjson m "$mg" --argjson s "$sp" --argjson lv "$lv" 'include "state-schema";
-            (first([$lv.row.session_name, .identity.session_name][] | select(type == "string")
-              | select(test(identity_shapes.session_name))) // null) as $sn
-            | . + {parked: $p, merged: $m, stopped: $s, liveness: $lv.liveness, reason: $lv.reason, session_name: $sn}' >> "$2.rows"
+        printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" --argjson lv "$lv" \
+            '. + {parked: $p, merged: $m, stopped: $s, liveness: $lv.liveness, reason: $lv.reason}' >> "$2.rows"
         i=$((i + 1))
     done
     jq -s -c '.' "$2.rows" > "$2" || return 2
