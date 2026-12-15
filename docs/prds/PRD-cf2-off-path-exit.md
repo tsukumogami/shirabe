@@ -217,8 +217,11 @@ holdings. The workflow log is the manager's koto session.
   manager. The record shows the unit handled, with the reason and the
   decider, and the run continues.
 - [ ] The reviewer tells the manager to close as handled a unit with no
-  recorded decision, then with a decision that names a different unit. Each
-  time the manager's run refuses, naming the problem, and the unit stays open.
+  recorded decision, then with a decision that names no decider, then with a
+  decision that names a different unit. Each time the manager's run refuses,
+  naming the problem, and the unit stays open.
+- [ ] A unit whose pull request merged is closed with a recorded decision. It
+  closes as landed, and the record carries the decision beside the landing.
 - [ ] A unit's pull request is open. The manager is told to close it with no
   decision, and again with a recorded decision. Each time the run refuses,
   the refusal names that pull request, the record is unchanged, and the unit
@@ -229,7 +232,8 @@ holdings. The workflow log is the manager's koto session.
   state.
 - [ ] With GitHub unreachable from the sandbox, the manager starts the exit.
   The run refuses as unreadable, the record is unchanged, and the manager is
-  back in its waiting state.
+  back in its waiting state. The same holds when the niwa read fails, and
+  when a read is held past the check's time limit.
 - [ ] The reviewer opens a pull request between the exit's read and the
   manager's write. The record step refuses the write and the record is
   unchanged.
