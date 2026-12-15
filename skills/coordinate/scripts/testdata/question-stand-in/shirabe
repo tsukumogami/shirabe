@@ -11,7 +11,9 @@
 #   question pending --in S
 #       pending/<S>.json; none: no questions.
 #   question render <identity>... --in S
-#       Exit 8 when render-closed exists. Otherwise a prompt that holds none
+#       Exit 8 when render-closed exists, 9 (no_person_turn) when
+#       render-nobody exists, and 1 with a refusal naming field kept when
+#       render-kept exists. Otherwise a prompt that holds none
 #       of the question's own content: its text names only the identities, so
 #       a suite can tell the prompt came from here and from nowhere else.
 #   question answer|settle <identity> ...
@@ -44,6 +46,10 @@ case "${2:-}" in
         ;;
     render)
         [ ! -e "$D/render-closed" ] || { echo "shirabe question render: a question is no longer open" >&2; exit 8; }
+        [ ! -e "$D/render-nobody" ] || { echo "shirabe question render: nobody is attending" >&2
+            jq -nc '{error: {exit: 9, code: "no_person_turn", message: "nobody is attending"}}'; exit 9; }
+        [ ! -e "$D/render-kept" ] || { echo "shirabe question render: the answer is kept" >&2
+            jq -nc '{error: {exit: 1, code: "refused", field: "kept", message: "the answer is kept"}}'; exit 1; }
         shift 2
         ids=()
         while [ $# -gt 0 ]; do case "$1" in --in) shift ;; *) ids+=("$1") ;; esac; shift; done

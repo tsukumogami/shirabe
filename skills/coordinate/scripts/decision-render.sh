@@ -281,7 +281,17 @@ elif [ "$KIND" = escalation ]; then
         case $rc in
             0) ;;
             8) refuse "a question escalated here is no longer open: $(lib_scrub < "$T/shirabe.err" | head -1)" ;;
-            *) lib_scrub < "$T/shirabe.err" >&2; echo >&2; lib_die2 "shirabe question render exited $rc" ;;
+            # A prompt opens only where a person is attending this session:
+            # the escalation waits for a turn the person is in.
+            9) refuse "nobody is attending this session to answer, so no prompt opens and the escalation waits on the record: $(lib_scrub < "$T/shirabe.err" | head -1)" ;;
+            *)
+                # The owner already answered a question escalated here and
+                # koto refused the pick: the answer is kept on this machine
+                # and the question is not put to them again.
+                if [ "$rc" = 1 ] && jq -e '.error.field == "kept"' "$T/render.json" > /dev/null 2>&1; then
+                    refuse "the owner's answer to a question escalated here is kept and is not asked again; the root of its tree relays it: $(lib_scrub < "$T/shirabe.err" | head -1)"
+                fi
+                lib_scrub < "$T/shirabe.err" >&2; echo >&2; lib_die2 "shirabe question render exited $rc" ;;
         esac
         jq -e '(.prompts // []) | length > 0' "$T/render.json" > /dev/null \
             || refuse "shirabe question render gave no prompt: a need is a request, never a question tool's"

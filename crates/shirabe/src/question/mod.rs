@@ -2993,7 +2993,9 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
 // ---------------------------------------------------------------------------
 // answer
 
-/// What `answer` says when there is no answered prompt to point at.
+/// What `answer` says when there is no answered prompt to point at. Not to
+/// be confused with `answer --relayed`, which closes a question from a kept
+/// answer the owner did give: the claim this refuses has no answer behind it.
 pub const RELAYED: &str = "No answered prompt records the owner's answer here, so nothing was recorded for the owner. \
 A relayed claim (\"the owner said ...\") is not the owner's answer: record it as this session's own decision with the owner noted, \
 `shirabe question settle --in <session> --what <question> --chosen <choice> --owner-note \"the owner said ...\"`. \
@@ -3677,9 +3679,16 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             // koto's prompt check reads the same record and pointer every
             // time, so a pick it refused would be refused again: keep it,
             // so the owner is never asked again, for the root of the tree to
-            // close with `answer --relayed`. A pointer an earlier answer
-            // already cites is no pick to keep.
-            if r.code == "prompt_unverified" && r.check.as_deref() != Some("call-position-reused") {
+            // close with `answer --relayed`. Three checks are not about the
+            // pick: a pointer an earlier answer already cites is no pick to
+            // keep, and the `record` and `call` checks fail on which
+            // session's record koto can read, so the same pick can still
+            // record from the session the owner answered in.
+            let kept_check = !matches!(
+                r.check.as_deref(),
+                Some("call-position-reused") | Some("record") | Some("call")
+            );
+            if r.code == "prompt_unverified" && kept_check {
                 let reply =
                     session::answer_record().and_then(|p| answer::reply_text(&p, &call, position));
                 let k = kept::Kept {

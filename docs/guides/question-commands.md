@@ -464,9 +464,9 @@ the header is derived instead, the way koto derives it (`#` and the first 11
 hex characters of the SHA-256 of the identity), and the question is named in
 `derived_headers`. koto checks an answer's prompt against the question
 itself, so a derived header that ever differs from koto's makes koto refuse
-the answer (`prompt_unverified`), and the answer stays owed rather than
-recorded against another question: `answer` exits 4, the question stays
-open, and it is presented again once its header reads. The fallback is there
+the answer (`prompt_unverified`) rather than record it against another
+question: `answer` exits 4 and keeps the pick, as for any other refusal of
+the pick, for the root of the tree to relay. The fallback is there
 only until tsukumogami/koto#841 is released and backfilled.
 
 Every form of `render` (`--person owner`, `--need` and named identities)
@@ -601,14 +601,18 @@ Refusals:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
   `session`, `sidechain`, `identity` and the others koto names. koto reads
   the same record and pointer each time, so it would refuse the same pick
-  again: unless the check is `call-position-reused`, the pick is kept on
-  this machine (under `$XDG_STATE_HOME/shirabe/kept-answers`, else
-  `~/.local/state/shirabe/kept-answers`, one file per question identity,
+  again. Unless the check is `call-position-reused`, `record` or `call`,
+  which turn on the pointer or on which session's record koto can read
+  rather than on the pick, the pick is kept on this machine (under
+  `$XDG_STATE_HOME/shirabe/kept-answers`, else
+  `$HOME/.local/state/shirabe/kept-answers`, one file per question identity,
   readable only by the user), and the error carries `kept`, the `root` of
   the question's tree and the `relay_command` that closes it. From then on
   `pending` and `render --person owner` list it under `kept` and never
-  prompt it, and `answer` and `render <identity>` refuse it (`field`
-  `kept`);
+  prompt it, and `answer`, `render <identity>` and `render --need` refuse it
+  (`field` `kept`). The filter is this machine's: koto still holds the
+  question open until the root relays it, so a script reading `pending`
+  elsewhere still sees it under `questions`;
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and

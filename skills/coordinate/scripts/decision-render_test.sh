@@ -156,6 +156,12 @@ ATTEMPT_RESULT=
 pre_closed() { pre; : > "$KOTO_STORE/decisions/render-closed"; }
 PRE=pre_closed
 refused "escalation: a question render finds closed is refused" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation
+pre_nobody() { pre; : > "$KOTO_STORE/decisions/render-nobody"; }
+PRE=pre_nobody
+refused "escalation: a render with nobody attending is refused, not a read failure" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation
+pre_kept() { pre; : > "$KOTO_STORE/decisions/render-kept"; }
+PRE=pre_kept
+refused "escalation: a question whose answer is kept is refused, not a read failure" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation
 PRE=pre
 refused "escalation: a ground that isn't pass-up's is refused" "[$(HELD 3 "$QA" '.grounds = "scope"')]" "escalate 3" escalate escalation
 refused "escalation: a target other than the run's is refused" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation ws

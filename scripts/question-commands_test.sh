@@ -363,7 +363,9 @@ entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 # refused_ok <what> <check> <question> <manager before> [open: 1|0] -> PASS/FAIL
 # on $T/r.out, $T/r.err and $RC: exit 4, the check named, nothing added to
 # manager, the question still open (listed under kept when koto refused the
-# pick, which answer keeps rather than asking again), and no text value of the harness record
+# pick, which answer keeps rather than asking again; never kept on the call,
+# record or call-position-reused checks, which aren't about the pick), and no
+# text value of the harness record
 # (each one carries ZQX-MARKER) in anything printed. The call id is the
 # pointer's own part, which the command is given, so it may be named.
 refused_ok() {
@@ -371,6 +373,7 @@ refused_ok() {
     if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.code' "$T/r.out")" = prompt_unverified ] \
         && [ "$(jq -r '.error.check' "$T/r.out")" = "$check" ] \
         && [ "$(entries manager)" = "$before" ] \
+        && { case $check in call | record | call-position-reused) jq -e '.error.kept == null' "$T/r.out" >/dev/null ;; *) true ;; esac; } \
         && ! grep -q 'ZQX-MARKER' "$T/r.out" "$T/r.err" \
         && { [ "$open" = 0 ] || "$SHIRABE" question pending --in solo \
             | jq -e --arg q "$q" --argjson kept "$(jq '.error.kept != null' "$T/r.out")" \

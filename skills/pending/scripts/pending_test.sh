@@ -467,6 +467,7 @@ attend() {
     record "$T/at.render" "$h" Postgres
     { cat "$T/at.pre"; jq -c 'if .type == "user" then .promptId = "P3" else . end' "$RECORDS/$h.jsonl"; } > "$T/at.rec"
     mv "$T/at.rec" "$RECORDS/$h.jsonl"
+    BEFORE=$(koto decisions list solo --format v1 | cksum)
     CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_SESSION_ID="$h" q answer "$AQ" --in solo >"$T/at.out" 2>"$T/at.err"
     RC=$?
 }
@@ -482,10 +483,9 @@ for how in notice skill; do
 done
 
 attend attend-late 40
-before=$(koto decisions list solo --format v1 | cksum)
 if [ "$RR" -eq 9 ] && [ "$(jq -r .error.code "$T/at-r.out")" = no_person_turn ] \
     && [ "$RC" -eq 9 ] && [ "$(jq -r .error.code "$T/at.out")" = no_person_turn ] \
-    && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ]; then
+    && [ "$BEFORE" = "$(koto decisions list solo --format v1 | cksum)" ]; then
     pass "forty minutes after the person typed: render and answer both refuse with exit 9 no_person_turn, nothing recorded"
 else
     fail "late notice turn: render exit $RR, answer exit $RC: $(cat "$T/at-r.out" "$T/at.out")"
@@ -929,10 +929,11 @@ jq -c '.timestamp = "2020-01-01T00:00:00.000Z"' "$RECORDS/$KH.jsonl" > "$T/k.rec
 CLAUDE_CODE_SESSION_ID="$KH" q answer "$QK" --in worker >"$T/k1.out" 2>"$T/k1.err"
 RC=$?
 if [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/k1.out")" = prompt_unverified ] \
+    && [ "$(jq -r .error.check "$T/k1.out")" = time ] \
     && [ "$(jq -r .error.kept.identity "$T/k1.out")" = "$QK" ] \
     && [ "$(jq -r .error.kept.reply "$T/k1.out")" = Postgres ] \
     && [ "$(jq -r .error.root "$T/k1.out")" = director ]; then
-    pass "koto refuses the owner's pick ($(jq -r .error.check "$T/k1.out") check) and shirabe keeps it, naming director as the root"
+    pass "koto refuses the owner's pick on its time check and shirabe keeps it, naming director as the root"
 else
     fail "kept pick: exit $RC: $(cat "$T/k1.out" "$T/k1.err")"
 fi

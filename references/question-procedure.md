@@ -254,12 +254,14 @@ non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
-exit 4), it would refuse the same pick again, so the answer is never dropped
+exit 4) for a reason about the pick itself, it would refuse the same pick
+again, so the answer is never dropped
 and the owner is never asked again. `answer` keeps the pick on this machine,
 by question identity, and says so in the refusal's `kept`, naming the
 `root` of the question's tree and the `relay_command` that closes it.
 `pending` and `render --person owner` list it under `kept` and never prompt
-it, and a second `answer` to it is refused. The root closes it by quoting the
+it, and a second `answer`, `render <identity>` or `render --need` for it
+is refused. The root closes it by quoting the
 kept reply:
 
 ```bash
