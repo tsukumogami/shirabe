@@ -293,6 +293,8 @@ on b koto session anchor open --harness-session far --source startup \
 # as pending_test.sh does for answers, where koto reads records: the
 # account's .claude/projects.
 ACCOUNT_HOME=$(eval echo "~$(id -un)")
+# A fresh CI runner has no .claude/projects yet; pending_test.sh makes it too.
+mkdir -p "$ACCOUNT_HOME/.claude/projects" || fail "cannot make $ACCOUNT_HOME/.claude/projects"
 RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-lifecycle-test.XXXXXX") || { fail "no record directory"; RECORDS=""; }
 ktg_on_exit 's3_stop; rm -rf "$T"; [ -n "$RECORDS" ] && rm -rf "$RECORDS"'
 CALL=toolu_ZQXMARKERcall000000000001
