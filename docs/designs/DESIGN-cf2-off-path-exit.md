@@ -127,11 +127,11 @@ Delegated to /decision. **Chosen: a koto decision cited by session and 12-digit 
 existing `standing-provenance.sh`.** The decision is a `judgment` recorded
 `settled`, by the deciding session or, for a person's word, with
 `--by person:<handle>` and its surface and link, and it carries
-`--subject unit=<topic>`. `standing-provenance.sh` prints its status,
+`--subject pointer=unit:<topic>` (koto takes no `unit` subject on a judgment). `standing-provenance.sh` prints its status,
 decider, koto's reading and the quoted subject, checking nothing itself; a
 standing rule row whose source is a decision is read the same way today. The
 exit refuses a decision koto can't find, one reversed or refused, one with no
-decider, one whose `unit` subject isn't exactly the unit's topic, one
+decider, one whose `unit:` pointer subject isn't exactly the unit's topic, one
 recorded before the unit's holding was dispatched (so an old decision can't
 close a re-dispatched unit), and one whose decider is the manager's own
 session or run. It doesn't judge whether a person decider was allowed to
