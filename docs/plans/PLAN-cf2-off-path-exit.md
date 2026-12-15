@@ -93,22 +93,23 @@ pull request change overtook.
 - [ ] With the holding's pull request merged and a second same-repository pull request from the unit's branch stubbed as a draft, the exit still refuses with `open-pr` naming the draft.
 - [ ] A pull request from a fork whose branch has the same name as the unit's branch is not counted: with only that fork pull request open, the exit prints `landed` for a merged holding pull request.
 - [ ] With two merged pull requests and none open, the exit prints `landed`, the row takes the later merge by merge time, and the entry lists both under `merged:`.
-- [ ] A pull request merged into a base other than the default branch doesn't read as `landed`: with only that merge, the exit prints `ended` and the entry lists it under `closed:` with its base.
-- [ ] A row whose pull request cell names a pull request whose head isn't the unit's branch, or one in another repository, prints `unreadable` and leaves the record unchanged.
+- [ ] A pull request merged into a base other than the default branch doesn't read as `landed`: with only that merge, `off-path-facts.sh` prints no `landed` token and stores no facts, and the record is byte-for-byte unchanged. The `ended` outcome that closes such a unit arrives in step 3.
+- [ ] A row whose pull request cell names a pull request whose head isn't the unit's branch, or one in another repository, prints `unreadable`, the run is back at `wait` with `teardown_topic` empty, and the record is unchanged.
+- [ ] `off_path_facts` routes `open-pr` and `unreadable` back to `wait` through new `coord-verdict.sh` arms, every gate stays `overridable: false`, and the workflow log of each engine scenario in `off-path_engine_test.sh` shows no directed transition.
 - [ ] A pull request stubbed to change between `off_path_facts` and `state-holding.sh --off-path` makes `--off-path` refuse with a nonzero exit, and the record is byte-for-byte unchanged.
 - [ ] `--off-path` refuses a capture that isn't from the latest `off_path_facts` visit, or whose unit isn't `teardown_topic`, without writing.
 - [ ] `state-entry.sh` refuses an `off-path` entry not written through `state-holding.sh --off-path`.
 - [ ] `state-holding.sh --retire` on a removed-outside-the-run row whose unit has an open pull request exits 65, names the pull request, and leaves the row in place; with no open pull request it retires as it does today.
 
-**Check**: Run `bash skills/coordinate/scripts/unit-prs_test.sh`, `bash skills/coordinate/scripts/off-path-facts_test.sh`, `bash skills/coordinate/scripts/state-holding_test.sh` and `bash skills/coordinate/scripts/off-path_engine_test.sh`. Look for the `open-pr` cases printing the named `repo#n` with the record's checksum unchanged and the run back at `wait`, the fork case printing `landed`, the non-default-base case printing `ended`, the two-merge case's entry listing both, the `--off-path` refusals with the checksum unchanged, and the `--retire` case exiting 65. All four exit 0.
+**Check**: Run `bash skills/coordinate/scripts/unit-prs_test.sh`, `bash skills/coordinate/scripts/off-path-facts_test.sh`, `bash skills/coordinate/scripts/state-holding_test.sh` and `bash skills/coordinate/scripts/off-path_engine_test.sh`. Look for the `open-pr` cases printing the named `repo#n` with the record's checksum unchanged and the run back at `wait`, the fork case printing `landed`, the non-default-base case printing no `landed` token with the checksum unchanged, the two-merge case's entry listing both, the `--off-path` refusals with the checksum unchanged, the `--retire` case exiting 65, and no directed transition in any engine scenario's log. All four exit 0. CI runs the coordinate suites; this host's local `check-skill` run is not the build of record for this PLAN.
 
 **Dependencies**: Step 1
 
-**Files**: `skills/coordinate/scripts/unit-prs.sh` (branch list, head-repository filter), `skills/coordinate/scripts/off-path-facts.sh` (`open-pr`), `skills/coordinate/scripts/coord-verdict.sh` (`open-pr` arm), `skills/coordinate/koto-templates/coordinate.md` (`off_path_facts` `open-pr` arm), `skills/coordinate/scripts/state-holding.sh` (removed-outside-the-run guard, `--off-path` re-read and capture checks), `skills/coordinate/scripts/state-entry.sh`, `skills/coordinate/scripts/unit-prs_test.sh` (new), `skills/coordinate/scripts/off-path-facts_test.sh` (new), `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`
+**Files**: `skills/coordinate/scripts/unit-prs.sh` (branch list, head-repository filter), `skills/coordinate/scripts/off-path-facts.sh` (`open-pr`, `unreadable`), `skills/coordinate/scripts/coord-verdict.sh` (`open-pr` and `unreadable` arms), `skills/coordinate/koto-templates/coordinate.md` (`off_path_facts` arms back to `wait`), `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/scripts/state-holding.sh` (removed-outside-the-run guard, `--off-path` re-read and capture checks), `skills/coordinate/scripts/state-entry.sh`, `skills/coordinate/scripts/unit-prs_test.sh` (new), `skills/coordinate/scripts/off-path-facts_test.sh` (new), `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`
 
 ### Step 3: Ended and handled outcomes, with a cited decision and the unmerged-work refusal
 
-A unit with no merged pull request closes as ended, or as handled when a valid koto decision names it, through `off-path-facts.sh` and `standing-provenance.sh`, with `bad-decision` (missing, reversed, naming another unit, recorded before dispatch, or decided by the manager's own run, checked again at `--off-path` and at the record check) and `unmerged-work` refused, the decision's quoted reason in the entry, and `state-holding.sh --retire` accepting the off-path row.
+A unit with no merged pull request closes as ended, or as handled when a valid koto decision names it, through `off-path-facts.sh` and `standing-provenance.sh`, with `bad-decision` (missing, reversed, naming another unit, recorded before dispatch, or decided by the manager's own run, checked again at `--off-path` and at the record check) and `unmerged-work` refused, the decision's quoted reason in the entry, and `state-holding.sh --retire` accepting the off-path row. A pull request merged into a base other than the default branch, with the instance gone, closes as `ended` and the entry lists it under `closed:` with its base; the same merge with a live instance whose branch has commits reads `unmerged-work`.
 
 ### Step 4: Unreadable facts fail closed
 
@@ -116,10 +117,10 @@ A truncated (100 results), timed-out (20 seconds), malformed or mis-shaped read 
 
 ### Step 5: A pull request that changes mid-write is withdrawn
 
-A pull request change between the manager's write and the record check makes `state-confirm.sh` return `conflict`, and `state-holding.sh --off-path --withdraw`, named in the `record_conflict` directive, restores the row's prior cells from the capture before the existing repair, `record`'s `conflict` and `directed` arms clear `teardown_topic`, and `--off-path` finishes a partial write (row written, entry not) on a re-run.
+A pull request change between the manager's write and the record check makes `state-confirm.sh` return `conflict`, and `state-holding.sh --off-path --withdraw`, named in the `record_conflict` directive, restores the row's prior cells from the capture before the existing repair, `record`'s `conflict` and `directed` arms clear `teardown_topic`, and `--off-path` finishes a partial write (row written, entry not) on a re-run, re-reading the pull requests before it writes the entry. The capture's `prior` also keeps the Side effects merge row `--off-path` drops, so the withdrawal restores it.
 
 ## Implementation Sequence
 
-The steps run in order. Step 5 needs only step 1, so a second worker can take
-it beside step 2; steps 3 and 4 both need step 2 and can run side by side
-after it. Two workers at most.
+The steps run in order, one at a time. Step 5's withdrawal builds on the
+`--off-path` re-read and capture checks step 2 adds, so it depends on step 2,
+not only step 1.
