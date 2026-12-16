@@ -80,6 +80,8 @@ re-leg a spent leg whose worker is live, and fix the redispatch topic.
 
 **Goal**: A holding with no kept identity pairs only with a listing row whose session name, or instance name after the `+`, is its full reduced topic plus `-` and eight lowercase hex digits, and reads unknown with reason *ambiguous* when more than one row matches. Every way a holding gets a worker keeps or replaces its identity: the leg path, the message return path, a rebind, and an older niwa without `--json`, where one listing read on the exact `session name:` value fills in the rest. A fallback holding with exactly one safe match has that row's identity stored at pick time. Two or more rows pairing with one identity read *ambiguous*. The "already live" check before a launch and the settle after it ask worker-join's liveness instead of taking `dc_find_session`'s first match.
 
+Step 1 already gave `wj_liveness` the full-topic match and the *ambiguous* answer for a holding with no kept identity, so this step adds what it left out: storing the identity of a unique safe match, *ambiguous* for a kept identity two rows pair with, and the identity on every return path. Any script that newly reads liveness here opens the step first with `wj_open <dir>` in its main shell; called before that, `wj_listing` and `wj_liveness` answer `listing-failed` without running niwa.
+
 **Acceptance Criteria**:
 
 - [ ] With the niwa stand-in listing live workers for two holdings whose topics share their first 40 characters and differ after, and neither holding has a kept identity, `coord/pick.json` shows each holding live with its own session name, and both holdings count as active.
