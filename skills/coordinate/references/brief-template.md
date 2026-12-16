@@ -252,6 +252,14 @@ discipline coordinator for the surface), shows the invocation with
 `--koto-leg` when the worker reports through a request leg, and adds the
 settings-file line and the keep-alive note.
 
+The worker's prompt carries one thing the brief doesn't: `--fleet=<id>`,
+your session's `fleet_id`, after any `--koto-leg` on the invocation of a
+`/scope`, `/deliver`, `/execute` or `/work-on` worker. `dispatch-worker.sh`
+adds it, minting the id on your first dispatch when you have none, so you
+and the workers you dispatch share one fleet. A `/coordinate` lane gets none,
+since its opener takes no `--fleet`. The holding row doesn't carry the id,
+and it never reaches GitHub.
+
 ## The Dispatcher on the Message Path
 
 A worker on a request leg is joined to your run by the leg. A worker on the

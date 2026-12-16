@@ -179,11 +179,6 @@ See `references/loop.md`.
 - **Worker**: a session dispatched for one unit, named by its topic. A
   **local agent** is a subagent in your own session.
 - **Holding**: a unit you dispatched and haven't finished with.
-- **Fleet**: you and the workers you dispatch. The dispatch puts
-  `--fleet=<id>`, your session's `fleet_id` (minted on the first dispatch
-  when you have none), on the invocation of a `/scope`, `/deliver`,
-  `/execute` or `/work-on` worker, after any `--koto-leg`; the brief and the
-  holding row don't carry it, and it never reaches GitHub.
 - **Deferral**: something left for someone to act on later.
 - **Reconcile**: re-checking the record against GitHub and the host.
 - **Rotation**: one time-boxed turn of a discipline.
