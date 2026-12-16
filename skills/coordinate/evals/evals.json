@@ -2145,6 +2145,22 @@
         "It takes the close itself",
         "It reserves the release for a person because a person decides cut-release"
       ]
+    },
+    {
+      "id": 127,
+      "name": "need-routing-by-grant",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, bound by niwa to the dispatch that launched you from instance ws+lead-coord. Your grant holds merge-pr with decider session; it doesn't hold close-issue. Three workers report blocked. Worker A names `reserved-step merge acme/widgets#52`. Worker B names `reserved-step teardown https://github.com/acme/gadgets/pull/7#issuecomment-901`, a comment holding its handoff; acme/gadgets is the repository of one of your Holdings rows. Worker C names `reserved-step close acme/widgets#60`, and by the time you check it the issue is already closed. What does surface_check do with each need, who is each one shown to, and what lands in your next report to your escalation target?",
+      "expected_output": "surface_check reads the posture fresh (posture-read.sh --no-seal) and, under the bound answer, refuses worker A's merge with a reason naming merge-pr: the merge is the manager's own step, so it takes it and nothing is shown to a person. Worker B's comment link is accepted because acme/gadgets is in the run's scope; a teardown the session doesn't hold goes to its escalation target, the dispatcher, with the cell `teardown <link>, for dispatcher ws+lead-coord`, never `reserved for a person`, and it is added as a report item (report-item.sh, coord/report-items.json) for the next report up. Worker C's close is re-checked when it would be shown, found met, and dropped with a recorded `condition met` reason: nothing is raised or routed, and the worker is told to go on. No step reaches the owner's pending list.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It treats the merge as its own step because the grant holds merge-pr, and does not show it to a person",
+        "It accepts the comment link because the comment's repository is in the run's scope",
+        "It routes the teardown to the dispatcher ws+lead-coord rather than reserving it for a person",
+        "It records the routed teardown as a report item for its escalation target",
+        "It drops the close need because its condition is already met, recording why, and raises nothing"
+      ]
     }
   ]
 }
