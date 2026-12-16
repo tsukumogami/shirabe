@@ -104,6 +104,11 @@ host_make a
 host_make b
 # on <host> <command...>: run as that host, with its own machine name.
 on() { local h=$1; shift; host_on "$h" env KOTO_MACHINE_NAME="host-$h" "$@"; }
+# Mark the new bucket's index of aimed records complete, as a store in use
+# has it. Without it every read lists every session's aimed area, so each
+# read slows as the suite adds sessions until the late cases pass a call's
+# 10 s cap on a slow runner.
+on a koto decisions backfill-aimed-index >/dev/null 2>&1 || fail "koto decisions backfill-aimed-index failed"
 
 TPL="$T/two.md"
 sed -n '/^cat > "\$T\/two.md" <<.EOF.$/,/^EOF$/p' "$PENDING/pending_test.sh" | sed '1d;$d' >"$TPL"
