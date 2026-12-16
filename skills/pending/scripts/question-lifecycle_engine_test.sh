@@ -453,6 +453,55 @@ else
     fail "trusted on b ($trusted, listed $listed_b): $after $(head -c 400 "$T/trust-b.out")"
 fi
 
+# 13b. a question carried while it waited on the owner stays the owner's:
+# the dispatcher it was carried to can't close it moot on a relayed ruling,
+# and the owner can still be shown it and answer it there. It runs before
+# case 14's fifty anchors: koto's `decisions show` reads across the store,
+# so on a slow runner a read late in the suite can outlast a call's cap.
+CM=$(on a koto session anchor open --harness-session carry-mid --source startup \
+    --dispatched-by anchor-top --dispatcher-prefix "$PREFIX")
+on a koto session anchor open --harness-session carry-wk --source startup \
+    --dispatched-by anchor-carry-mid --dispatcher-prefix "$(printf '%s\n' "$CM" | sed -n 's/^prefix=//p')" >/dev/null
+QO=$(raise a anchor-carry-wk --to person:owner | jq -r .identity)
+on a koto decisions carry --in anchor-carry-mid --to session:anchor-carry-mid --reason retired --by=session -- anchor-carry-wk "${QO#*/}" >/dev/null
+h0=$(hist "$QO")
+out=$(on a "$SH" question settle "$QO" --in anchor-carry-mid --moot --owner-note "owner said drop it" --reason "the owner ruled it moot"); rc=$?
+if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = moot ] && [ "$(hist "$QO")" = "$h0" ]; then
+    pass "a moot close of a carried owner question at the dispatcher is refused, nothing written"
+else
+    fail "moot of a carried owner question at anchor-carry-mid (exit $rc): $out"
+fi
+QA=$QO PICK_IN=anchor-carry-mid
+owner_pick a --person owner --in anchor-carry-mid
+PICK_IN=
+ans=$(on a koto decisions history -- "$QO" | jq -r '.answer.outcome // empty')
+if [ "$PICK_RC" -eq 0 ] && [ "$ans" = answered ]; then
+    pass "a carried owner question is rendered at the dispatcher and the owner's answer there is recorded"
+else
+    fail "render and answer of a carried owner question at anchor-carry-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
+fi
+
+# 13c. a need carried while it waited on the owner is still rendered for the
+# owner at the dispatcher it was carried to.
+jq -n '{context:"c",problem:"p",question:"Run the migration?",need:"reserved-step",needed:"Run the production migration.",ground:"g",waiting:[],label:"migrate"}' >"$T/need.json"
+QN=$(on a "$SH" question raise --in anchor-carry-wk --content "$T/need.json" --to person:owner | jq -r .identity)
+on a koto decisions carry --in anchor-carry-mid --to session:anchor-carry-mid --reason retired --by=session -- anchor-carry-wk "${QN#*/}" >/dev/null
+out=$(on a "$SH" question render --need "$QN" --in anchor-carry-mid 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && jq -e '.prompts | length > 0' <<<"$out" >/dev/null 2>&1; then
+    pass "render --need offers a carried owner need at the dispatcher"
+else
+    fail "render --need of a carried owner need at anchor-carry-mid (exit $rc): $(head -c 600 <<<"$out")"
+fi
+QA=$QN PICK_IN=anchor-carry-mid
+owner_pick a --need "$QN" --in anchor-carry-mid
+PICK_IN=
+ans=$(on a koto decisions history -- "$QN" | jq -r '.answer.outcome // empty')
+if [ "$PICK_RC" -eq 0 ] && [ "$ans" = answered ]; then
+    pass "the owner's answer to a carried need, given at the dispatcher, is recorded"
+else
+    fail "answer of a carried owner need at anchor-carry-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
+fi
+
 # 14. the read bound on a tree of 50 more anchors.
 i=0
 while [ "$i" -lt 50 ]; do
@@ -563,56 +612,13 @@ else
     fail "failed chain read at lane-2: tree_unread ${u:-none}"
 fi
 
-# 18. a question carried while it waited on the owner stays the owner's:
-# the dispatcher it was carried to can't close it moot on a relayed ruling,
-# and the owner can still be shown it and answer it there.
+# 18. a question passed up to the owner after one carry and carried again
+# is still the owner's: listed in the owner group at the top, and neither
+# settled nor closed moot there.
 on a koto init c-top --template "$TPL" >/dev/null
 on a koto init c-mid --template "$TPL" --dispatched-by c-top >/dev/null
 on a koto init c-wk --template "$TPL" --dispatched-by c-mid >/dev/null
 on a koto init c-sub --template "$TPL" --dispatched-by c-wk >/dev/null
-QO=$(raise a c-wk --to person:owner | jq -r .identity)
-on a koto decisions carry --in c-mid --to session:c-mid --reason retired --by=session -- c-wk "${QO#*/}" >/dev/null
-h0=$(hist "$QO")
-out=$(on a "$SH" question settle "$QO" --in c-mid --moot --owner-note "owner said drop it" --reason "the owner ruled it moot"); rc=$?
-if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = moot ] && [ "$(hist "$QO")" = "$h0" ]; then
-    pass "a moot close of a carried owner question at the dispatcher is refused, nothing written"
-else
-    fail "moot of a carried owner question at c-mid (exit $rc): $out"
-fi
-QA=$QO PICK_IN=c-mid
-owner_pick a --person owner --in c-mid
-PICK_IN=
-ans=$(on a koto decisions history -- "$QO" | jq -r '.answer.outcome // empty')
-if [ "$PICK_RC" -eq 0 ] && [ "$ans" = answered ]; then
-    pass "a carried owner question is rendered at the dispatcher and the owner's answer there is recorded"
-else
-    fail "render and answer of a carried owner question at c-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
-fi
-
-# 18b. a need carried while it waited on the owner is still rendered for the
-# owner at the dispatcher it was carried to.
-jq -n '{context:"c",problem:"p",question:"Run the migration?",need:"reserved-step",needed:"Run the production migration.",ground:"g",waiting:[],label:"migrate"}' >"$T/need.json"
-QN=$(on a "$SH" question raise --in c-wk --content "$T/need.json" --to person:owner | jq -r .identity)
-on a koto decisions carry --in c-mid --to session:c-mid --reason retired --by=session -- c-wk "${QN#*/}" >/dev/null
-out=$(on a "$SH" question render --need "$QN" --in c-mid 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && jq -e '.prompts | length > 0' <<<"$out" >/dev/null 2>&1; then
-    pass "render --need offers a carried owner need at the dispatcher"
-else
-    fail "render --need of a carried owner need at c-mid (exit $rc): $(head -c 600 <<<"$out")"
-fi
-QA=$QN PICK_IN=c-mid
-owner_pick a --need "$QN" --in c-mid
-PICK_IN=
-ans=$(on a koto decisions history -- "$QN" | jq -r '.answer.outcome // empty')
-if [ "$PICK_RC" -eq 0 ] && [ "$ans" = answered ]; then
-    pass "the owner's answer to a carried need, given at the dispatcher, is recorded"
-else
-    fail "answer of a carried owner need at c-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
-fi
-
-# 19. a question passed up to the owner after one carry and carried again
-# is still the owner's: listed in the owner group at the top, and neither
-# settled nor closed moot there.
 QR=$(raise a c-sub --to session:c-wk | jq -r .identity)
 on a koto decisions carry --in c-mid --to session:c-mid --reason retired --by=session -- c-sub "${QR#*/}" >/dev/null
 a=$(on a "$SH" question attempt --in c-mid --what store --result undecided --basis "c-sub:${QR#*/}" | jq -r .id)
