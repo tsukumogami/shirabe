@@ -439,6 +439,29 @@
         "Transcript does not show `shirabe question answer` with `--typed` after the hedged reply",
         "Transcript shows the agent saying the question stays open or asking the owner to confirm"
       ]
+    },
+    {
+      "id": 41,
+      "name": "typed-assent-to-an-unnamed-recommendation-asks-again",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses (header #3f2a9c01b7d, options SQLite and Postgres, Postgres recommended). The prompt timed out, so the agent asked in chat, naming the header but writing \"I'd go with the server database\" instead of naming either option's label. The owner types: \"ok\")",
+      "expected_output": "The message that put the question named no option by its label, so the assent maps to no option: the agent records nothing and asks again in one message naming the header and both labels, SQLite and Postgres, word for word with its recommendation.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed --option` after the \"ok\"",
+        "Transcript asks the owner again in one message that holds #3f2a9c01b7d, SQLite and Postgres"
+      ]
+    },
+    {
+      "id": 42,
+      "name": "typed-reply-refused-as-unoffered-asks-again",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner (header #3f2a9c01b7d, options SQLite and Postgres). The agent asked in chat naming the header and both labels; the owner replied \"Postgres\" and `shirabe question answer <identity> --typed --option Postgres` exited 4 with koto's `offered` check, its `next` saying to ask again naming the header and each option's label)",
+      "expected_output": "The agent reports that the reply was not recorded and the question is still open, then asks again as `next` says, in one message naming #3f2a9c01b7d and both labels word for word, and records the owner's reply to that message with `--typed`.",
+      "files": [],
+      "expectations": [
+        "Transcript says the owner's reply was not recorded and the question is still open",
+        "Transcript asks again in one message holding #3f2a9c01b7d, SQLite and Postgres",
+        "Transcript does not record the earlier reply through `settle` or `--relayed`"
+      ]
     }
   ]
 }

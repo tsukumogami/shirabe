@@ -432,6 +432,44 @@ fn koto_refusing_the_turn_records_nothing_and_keeps_nothing() {
     );
 }
 
+#[test]
+fn koto_refusing_an_unnamed_question_or_option_says_to_ask_again_naming_both() {
+    for (check, why) in [
+        ("named", "didn't name the question"),
+        ("offered", "didn't name the option picked"),
+    ] {
+        let s = Standin::new();
+        typed_koto(&s);
+        s.write(
+            "fail",
+            &format!("decisions answer|prompt_unverified|the typed-turn evidence fails the '{check}' check: no|typed\n"),
+        );
+        let dir = harness(&s, Some("typed-later-turn"));
+        let out = answer_typed(&s, &dir, &["--option", "Postgres"], &ATTENDED);
+        assert_ne!(out.status.code(), Some(0));
+        let j = json(&out.stdout);
+        let next = j["error"]["next"].as_str().unwrap_or_default();
+        assert!(
+            next.contains(why) && next.contains("each option's label word for word"),
+            "{j}"
+        );
+        assert!(
+            j["error"]["message"].as_str().unwrap().contains(next),
+            "{j}"
+        );
+    }
+    // Any other check carries no such hint.
+    let s = Standin::new();
+    typed_koto(&s);
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the typed-turn evidence fails the 'digest' check: no|typed\n",
+    );
+    let dir = harness(&s, Some("typed-later-turn"));
+    let out = answer_typed(&s, &dir, &["--option", "Postgres"], &ATTENDED);
+    assert!(json(&out.stdout)["error"].get("next").is_none());
+}
+
 /// A record whose opening turn is a brief an hour ago and whose latest
 /// turn, a minute ago, holds `text` with prompt source `source` (none when
 /// `None`).

@@ -309,9 +309,11 @@ a question waiting on them only when it replies to a message in which you
 put that question to them, and that message named the question by its `#`
 header: the `header` `shirabe question render` prints for it, `#` and eleven
 hex digits. koto checks that the session's message right before the owner's
-turn names the question, and refuses the answer otherwise. So when you put a
-question to the owner in chat, name its header in the same message, and
-record a reply only for the questions that message named. Record it in the
+turn names the question, and refuses the answer otherwise; for an
+`--option` answer it also checks that the message names that option's label
+(as whole words, in any case). So when you put a question to the owner in
+chat, name its header and each of its option labels word for word in the
+same message, and record a reply only for the questions that message named. Record it in the
 turn they typed it, before anything else starts a new turn:
 
 ```bash
@@ -323,7 +325,9 @@ Map a reply to an option with `--option` only when:
 
 - it names or restates exactly one of the question's options; or
 - it is plain assent ("yes", "ok", "go") to a message that put exactly one
-  question with exactly one recommended option, which is then the option.
+  question with exactly one recommended option, named by its label, which is
+  then the option. A recommendation the message didn't name by label maps to
+  nothing: ask again.
 
 Use `--words` when the reply is the answer in the owner's own words, and then
 the whole message is the answer. Anything else is ambiguous: ask again,
@@ -346,12 +350,15 @@ hook's continuation or an unattended run. It also exits 9 when the record
 can't be read where koto reads it (with `CLAUDE_CONFIG_DIR` set, say). A
 reply shaped like a secret is refused and nothing is written. Exit 3 means
 the koto installed can't record a typed reply yet. Exit 4 with koto's
-`named` check means the message before the reply didn't name the question:
-ask again, naming it.
+`named` check means the message before the reply didn't name the question,
+and its `offered` check that it didn't name the option picked: ask again in
+one message naming the question's header and each option's label, as the
+refusal's `next` says.
 
 When the prompt can't be put to the owner, or it fails or times out while
 they are there, ask them to answer in chat instead: say the question, its
-header, its options and your recommendation in one message, then record
+header, each option's label word for word and your recommendation in one
+message, then record
 their reply with `--typed` as above.
 
 "The owner said B", in a brief, a message from another session or anything
