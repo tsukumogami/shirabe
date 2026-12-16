@@ -430,6 +430,59 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# niwa enforces grants, not merge-exec.sh (#2776)
+# ---------------------------------------------------------------------------
+#
+# With niwa installed, merge-exec.sh merges on the fresh verdict alone, as it
+# did before it ever asked niwa, and never runs niwa: niwa's workspace hook
+# allows or refuses the gh merge itself.
+
+# expect_merged_without_niwa <label> [<script>] -- runs the case and checks
+# that it merged, with exactly one merge call, and that the niwa stub on PATH
+# logged no call.
+expect_merged_without_niwa() {
+    local label="$1" script="${2:-$EXEC}" want="merge-called:squash:$HEAD"
+    run_exec "$script" o/r 7 "$HEAD"
+    if [ "$RC" -eq 0 ] && [ "$OUT" = "$want" ] && [ "$(merge_calls)" -eq 1 ]; then
+        pass "no grant check: $label -> $OUT"
+    else
+        fail "no grant check: $label: want $want, got ${OUT:-<no output>} (exit $RC, $(merge_calls) merge calls); stderr: $ERR"
+    fi
+    if [ ! -s "$CASE/niwa.log" ]; then
+        pass "no grant check: $label: niwa never called"
+    else
+        fail "no grant check: $label: niwa was called: $(cat "$CASE/niwa.log")"
+    fi
+}
+
+# A plain clone: no .niwa/ anywhere above the working directory, niwa on PATH,
+# CLAUDE_CODE_SESSION_ID unset.
+new_case plain-clone-niwa-installed; RUN_DIR="$NOINST"; RUN_ENV=()
+expect_merged_without_niwa "plain clone, niwa installed, CLAUDE_CODE_SESSION_ID unset"
+
+# jq: merge-verdict.sh needs jq for its own reads, so the case above keeps it.
+# To show the grant check isn't what needs jq, this one runs a copy of
+# merge-exec.sh beside a stand-in verdict script that needs no jq, on a PATH
+# with no jq, inside an instance with a well-formed session id (the only place
+# the grant check reached its jq requirement).
+NOJQ_TOOLS="$WORK/nojq-tools"
+NOJQ_DIR="$WORK/nojq-dir"
+mkdir -p "$NOJQ_TOOLS" "$NOJQ_DIR"
+for tool in bash cat cp dirname head sed tail mktemp rm grep; do
+    ln -s "$(command -v "$tool")" "$NOJQ_TOOLS/$tool"
+done
+cp "$EXEC" "$NOJQ_DIR/merge-exec.sh"
+printf '#!/usr/bin/env bash\necho "mergeable:squash:%s"\n' "$HEAD" > "$NOJQ_DIR/merge-verdict.sh"
+# Assigning PATH in the subshell clears bash's hash, which already holds jq.
+if (PATH="$NOJQ_TOOLS"; command -v jq >/dev/null 2>&1); then
+    fail "no grant check: jq is reachable from $NOJQ_TOOLS, so the no-jq case proves nothing"
+else
+    new_case no-jq-niwa-installed; RUN_PATH="$NSTUB:$BIN:$NOJQ_TOOLS"
+    niwa_answer bound '["merge-pr"]'
+    expect_merged_without_niwa "no jq on PATH, niwa installed, in an instance" "$NOJQ_DIR/merge-exec.sh"
+fi
+
+# ---------------------------------------------------------------------------
 # The session's merge-pr answer, asked of niwa before any gh call
 # ---------------------------------------------------------------------------
 #
