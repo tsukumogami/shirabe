@@ -8,6 +8,7 @@
 # and a script a template starts running gets its line here.
 
 class	engine	**/*-open.sh
+class	engine	scripts/fleet-id.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
