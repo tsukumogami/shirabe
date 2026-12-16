@@ -88,7 +88,26 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 
 ### Step 3: A subset run lists the checks it left out
 
-JSON `checks_not_run` and the human `Not run (not selected):` line come from a per-format list of applicable checks, with a fixture-coverage test and the contract guide updated for exits 3 and 4.
+**Goal**: Someone who runs `shirabe validate --check <codes>` can see which checks that apply to their documents the run skipped, instead of reading a narrow run as a full one. `crates/shirabe-validate/src/validate.rs` gains `applicable_checks(format: Option<&FormatSpec>) -> Vec<&'static str>`, the selectable codes a format's structural pass and the prose family can emit (Markdown with no artifact prefix gets the prose family only), with a unit test that runs each format's fixtures through `validate_file` and fails when an emitted selectable code is missing from that format's list. Step 2 left `RunSummary { inputs, message }` in `crates/shirabe-validate/src/report.rs`, passed as `Option<&RunSummary>` to `render_json_with_advisory` and `render_human_with_advisory`, with `inputs` then `message` appended after every existing JSON key and the human `Inputs:` line printed last; this step adds `checks_not_run` to `RunSummary`, computed in `run_validate` (`crates/shirabe/src/main.rs`) as the sorted union of `applicable_checks` over the inputs it validated, minus the selected codes, and empty when `--check` isn't given. `docs/guides/multi-consumer-cli-contract.md` gets the per-file exit codes 0 to 4 with the precedence 3, 1, 2, 4, 0, an instruction per consumer (CI, the workflow skills, pre-commit hooks) for exit 3 and exit 4, a note that `--check` can't deselect SCHEMA or IO, and the selectable codes copied from the binary's unknown-code message. The comment above `validates_structure` in `skills/scope/scripts/hop-complete.sh` still says a run that deselects SCHEMA stays clean; correct it to say SCHEMA always surfaces. The doc comment on `ValidateOutcome::Incomplete` in `crates/shirabe/src/main.rs` still describes only a skipped document; extend it to say a run given no files also lands there.
+
+**Acceptance Criteria**:
+
+- [ ] `shirabe validate --check FC01 --format json` on a valid DESIGN exits 0 and its envelope has a `checks_not_run` array that names the other checks that apply to a DESIGN (FC03 among them), sorted, without FC01 and without any code that can't apply to a DESIGN (no PLAN-only or ROADMAP-only code)
+- [ ] The same run in human format prints a line starting `Not run (not selected):` naming the same codes, before the `Inputs:` line, which stays last
+- [ ] Annotation output for the same run prints no `Not run` line and its finding lines are unchanged
+- [ ] A run without `--check` has no `checks_not_run` key in JSON and no `Not run` line in human output
+- [ ] A `--check` run whose inputs are only unreadable or not applicable has an empty `checks_not_run`
+- [ ] In JSON, `checks_not_run` sits after `advisory` and before `inputs`, every existing key keeps its order, and the envelope stays valid JSON with and without `skipped`, `advisory` and `message`
+- [ ] A unit test fails when a format's fixtures emit a selectable code that format's `applicable_checks` list doesn't include
+- [ ] The contract guide states exit codes 0 to 4 for the per-file run with the precedence 3, 1, 2, 4, 0, says what CI, the workflow skills and pre-commit hooks do on exit 3 and exit 4, says SCHEMA and IO can't be deselected, and lists the selectable codes exactly as the binary's unknown-code message does
+- [ ] The `ValidateOutcome::Incomplete` doc comment names both the skipped-document and the no-files cases
+- [ ] The `hop-complete.sh` comment no longer claims a deselected SCHEMA stays clean, and `bash skills/scope/scripts/hop-complete_test.sh` still passes
+
+**Check**: Run `cargo test -p shirabe-validate applicable_checks` and see the fixture-coverage test pass. Copy a valid DESIGN to a temporary directory and run `cargo run -p shirabe -- validate --check FC01 --format json <that file>; echo "exit=$?"`, and see `exit=0` and a sorted `checks_not_run` that names FC03 and no plan-only code; run the same with `--format human` and see the `Not run (not selected):` line above the final `Inputs:` line. Run `cargo test -p shirabe --test cli` and `bash skills/scope/scripts/hop-complete_test.sh` and see both pass.
+
+**Dependencies**: Step 2
+
+**Files**: `crates/shirabe-validate/src/validate.rs`, `crates/shirabe-validate/src/report.rs`, `crates/shirabe/src/main.rs`, `crates/shirabe/tests/cli.rs`, `docs/guides/multi-consumer-cli-contract.md`, `skills/scope/scripts/hop-complete.sh`
 
 ### Step 4: A Planned DESIGN with no PLAN gets L12 in ready lifecycle mode
 
