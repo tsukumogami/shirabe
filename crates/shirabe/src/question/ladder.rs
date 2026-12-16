@@ -40,7 +40,7 @@ use super::content::holds_secret;
 use super::koto::{self, History};
 use super::{
     check_identity, check_name, check_recipient_resolves, default_recipient, name_ok,
-    parse_recipient, recipient_string, run_mode, Failure, OWNER,
+    parse_recipient, recipient_string, run_mode, Failure, Instead, OWNER,
 };
 
 /// The ground a coordinator may give when a question is merely outside the
@@ -239,12 +239,17 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
         ));
     }
     // The session's own recorded dispatcher, or person:owner for a session
-    // nothing dispatched.
-    let (above, _) = default_recipient(i.session)?;
+    // nothing dispatched. A chain whose dispatcher can't answer, with no live
+    // one above it, is refused unless --to names the owner.
     let target = match i.to {
-        None => above.clone(),
+        None => default_recipient(i.session, Instead::PassUp)?.0,
         Some(t) => {
             let r = parse_recipient(t)?;
+            let above = if r == owner() {
+                r.clone()
+            } else {
+                default_recipient(i.session, Instead::PassUp)?.0
+            };
             if r != owner() && r != above {
                 return Err(Failure::refused(
                     "to",

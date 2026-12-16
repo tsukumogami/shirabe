@@ -254,6 +254,33 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   one dispatched-by link, to its reviewer (or none), and is joined to the
   earlier run through `chain/parent`, so the origin names the reviewer, never
   the finished predecessor.
+
+  A dispatcher that can't answer isn't the recipient. One fenced by a
+  confirmed supersede (`koto session chain`) is replaced by the newest run
+  that superseded it, the run that took its place. The exception is when that
+  run is the raiser or another member of the raiser's own chain: then the
+  fenced run was the raiser's predecessor, and the recipient is read from the
+  fenced run's own origin. One koto records as cancelled
+  (`koto session hierarchy`) with no run superseding it is stepped past to
+  its own origin. A successor that is dead too is judged the same way, at
+  most 32 sessions in all. This covers a run carried before shirabe 0.67.0,
+  whose dispatched-by link names the run it carried, and a worker whose
+  coordinator was taken over.
+  A session with no origin of its own that superseded another run through
+  koto's fence (a takeover whose route link was never written) takes that
+  run's origin the same way. A takeover chain that never had a dispatcher
+  still goes to `person:owner`, as a run nothing dispatched does. A walk
+  that stepped past a dead dispatcher and finds no live one is refused with
+  exit 1, field `to`, nothing recorded, and a message naming the dead
+  dispatchers it stepped past: give `--to`. It never falls back to
+  `person:owner` then, since the chain had a dispatcher. The liveness reads
+  share a 10-second budget, and `koto session hierarchy` is read only for a
+  dispatcher no supersede fenced. A read that fails or runs out of time
+  leaves that dispatcher taken as live, as its origin names it, so a koto
+  that can't answer one (a malformed retention setting, say) doesn't stop the
+  raise. An anchor dispatcher is taken as the origin names it. `pass-up`
+  resolves the dispatcher it passes up to the same way; when that walk is
+  refused, its refusal names `--to person:owner`, which still works.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't
