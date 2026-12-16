@@ -161,7 +161,7 @@ the event in a `context_assignments` entry (`resume_event: <event>`).
 exits 0 whatever the read returned (an unreadable read is a result, not a
 failure of the state). Its transitions route on a `context-matches` gate over
 `resume_event`, one edge per event, to the same handler the event reaches
-today. This is the pattern `leg_pick` already uses to route on what its action wrote. Some of `wait`'s edges route on more than the event: `end` on `vars.DISCIPLINE` and the `successor_kept` gate, `landed` and `failure` on `vars.ROADMAP`, and `failure` on `evidence.unit`. Each `resume_read` edge repeats its `wait` edge's conditions and declares the same gates, adding the `resume_event` match; `wait` also carries the event's evidence fields its handler routes on (`unit`) as context assignments, and the `resume_read` edge tests those in place of `evidence.unit`. The template compiler checks that every `wait` edge has its counterpart.
+today. This is the pattern `leg_pick` already uses to route on what its action wrote. Some of `wait`'s edges route on more than the event: `end` on `vars.DISCIPLINE` and the `successor_kept` gate, `landed` and `failure` on `vars.ROADMAP`, and `failure` on `evidence.unit`. Each `resume_read` edge repeats its `wait` edge's conditions and declares the same gates, adding the `resume_event` match; `wait` also carries the event's evidence fields its handler routes on (`unit`) as context assignments, and the `resume_read` edge tests the carried `unit` with a `context-matches` gate on `\S`, as `report_present` does. Every `wait` edge writes that key, empty when its event has no unit, so a stale value can't satisfy the `failure` edge. A missing counterpart edge would strand the run at `resume_read`, which has no evidence to retry with, so phase 3 adds a script case that compares the two edge sets.
 
 *Alternative: re-enter `start_posture`.* Routing resumes back through
 `start_posture` would reuse the existing reader and seal, but `start_posture`
@@ -194,7 +194,7 @@ settings for that step's command (both already done by `posture-read.sh
 stricter of the grant verdict and the workspace verdict, each keeping its
 `source` and `why`, then any record row that holds the step. The start
 capture is not an input. `bl_merge_posture` loses its "start deny is never
-lifted" rule and its start-capture read; it becomes the stricter-of fold over one fresh detail read. That also drops today's path where an unreadable start read becomes `permit` through `bl_human_holds_merge`: an unreadable step read hands the merge over (R11), and a person's answer on GitHub still decides it there. The `board-lib_test.sh` cases for the start-capture fold are rewritten to the new one. A hand-off lists every input that held the step: the
+lifted" rule and its start-capture read; it becomes the stricter-of fold over one fresh detail read. That also drops today's path where an unreadable start read becomes `permit` through `bl_human_holds_merge`: an unreadable step read hands the merge over (R11), and the person resolves that hand-off. The `board-lib_test.sh` cases for the start-capture fold are rewritten to the new one. A hand-off lists every input that held the step: the
 grant's `why` ("the grant holds close-issue; needs merge-pr", or the decider
 niwa names), the workspace rule (`deny Bash(gh pr merge:*)`), the failed read
 (`lookup: failed (timeout)`), and the row.
@@ -325,10 +325,10 @@ Paths are under `skills/coordinate/` unless named otherwise.
 |-----------|------|--------|
 | `scripts/authority-read.sh` | new | The one reader. Bounded `niwa authority check --json --session <id> -C <root> --point ...` (default three seconds, `NIWA_LOOKUP_SECONDS`), validation moved from `posture-read.sh`, output the answer or `lookup: failed (<how>)` with exit 0 on both. |
 | `scripts/authority-refresh.sh` | new | `resume_read`'s action. One read of all three points. On accepted, appends one entry to `record/authority.jsonl` per difference from `coord/authority_read.json`'s `accepted` read, then replaces `accepted` and `latest`. On unreadable, sets only `latest` to `{at, lookup: failed, how}`, leaving `accepted` as it was, and appends an `unreadable` entry (once per run of consecutive failures). |
-| `scripts/step-read.sh` | new | First action of the close-out and release states: one read for the step's point plus the workspace rules for the step's command, printing `take`, `hand-over` or `hold` with every cause. Replaced by `settle-check.sh` when the settled-steps work is built. |
+| `scripts/step-read.sh` | new | First action of the close-out and release states: one read for the step's point plus the workspace rules for the step's command, printing `take` or `hand-over` with every cause (an unreadable read is a `hand-over` naming the failed read). Replaced by `settle-check.sh` when the settled-steps work is built. |
 | `scripts/posture-read.sh` | changed | Calls `authority-read.sh` instead of niwa; gains `--point <p>` to restrict a no-seal read to one step. Start behaviour unchanged, plus writing `coord/authority_read.json` (`accepted` and `latest`) as the first baseline and the `start` entries. |
 | `scripts/board-lib.sh` (`bl_merge_posture`) | changed | Drops the start-capture input and the "start deny never lifted" rule; folds one fresh detail read (grant and workspace, stricter wins) and returns every cause. |
-| `scripts/need-check.sh` | changed | Reads `coord/authority_read.json` instead of `coord/posture.json`: routes from `accepted`, or to a person with the failure named when `latest` failed. |
+| `scripts/need-check.sh` | changed | Reads `coord/authority_read.json` instead of `coord/posture.json`: routes from `accepted`, or to a person with the failure named when `latest` failed. When no read has been accepted yet (the start read itself failed), it routes to a person. |
 | `scripts/dispatch-worker.sh` | changed | Before a dispatch whose `grant` is non-empty or `own`, calls `authority-read.sh` (a fresh read, not `coord/authority_read.json`). Passes only authorities that read shows held; `own` resolves from that read. An unreadable read refuses the dispatch with exit and reason; a dispatch with no grant doesn't read. Removes the "niwa never changes a running session's grant" comment. |
 | `../execute/scripts/merge-exec.sh` | changed | Gains `--authority-answer <file>`: when the land step passes the answer it just read, it checks `merge-pr` from that answer instead of calling niwa again. Called without it (outside coordinate), it reads through `authority-read.sh` as before. |
 | `scripts/state-stored-set.sh` (`--rules`) | changed | Calls `authority-read.sh` (no point). |
@@ -445,7 +445,7 @@ prove it. A record row can hold a step but never take one (R9).
 **Narrowing is immediate at the next step; widening needs a fresh accepted
 read.** The removal of the start-deny veto widens what the run can do, but
 only to what niwa's gate would allow at that moment, which is the gate's own
-answer (niwa#1004). The land step reads again just before the command and hands that answer to `merge-exec.sh` (`--authority-answer`), so a merge needs two accepted reads that agree.
+answer (niwa#1004). The land step reads again just before the command and hands that answer to `merge-exec.sh` (`--authority-answer`), so a merge needs two accepted reads, each letting the session take it: the first decides take or hand-over, and the second is checked for `merge-pr` before the command.
 
 **An unreadable read never falls back.** A timeout, a schema mismatch or an
 unknown value holds every finishing step and every authority-passing

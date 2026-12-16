@@ -70,7 +70,10 @@ reports no failure.
 `skills/coordinate/scripts/posture-read.sh`,
 `skills/coordinate/scripts/board-lib.sh`,
 `skills/execute/scripts/merge-exec.sh`,
-`skills/coordinate/scripts/state-stored-set.sh`
+`skills/coordinate/scripts/state-stored-set.sh`,
+`skills/coordinate/scripts/land-check.sh`,
+`skills/coordinate/scripts/land-merge.sh`,
+`skills/coordinate/scripts/board-lib_test.sh`
 
 ### Step 2: a step the run can no longer take is handed over naming every cause
 

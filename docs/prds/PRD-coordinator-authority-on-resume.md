@@ -204,7 +204,7 @@ Terms.
   read is accepted. It writes an entry saying the read failed and how, says
   so in its next report, and reads again at its next finishing step or
   dispatch. It never falls back to an earlier read to take a step or pass an
-  authority. A dispatch that passes no authority goes ahead.
+  authority. A dispatch that passes no authority goes ahead; one asked to carry the run's own grant passes authority, so it waits like any other.
 - **R12. The run keeps its place.** A resume and its read change none of the
   run's units, legs, record rows, or review rounds; only authority entries
   are added. No new run, takeover or restart is needed.
