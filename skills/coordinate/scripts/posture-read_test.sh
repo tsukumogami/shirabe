@@ -588,8 +588,34 @@ for pair in "merge|Keep merges for the dispatcher." "close|Don't close issues in
 done
 NM=coordinate-plugin-system-20260926T091500Z
 run_with "$NM" "[$(nrow s1 merge "Keep merges for the dispatcher.")]"
-answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
-eq "a narrowing row changes nothing under a non-bound answer" "$TODAY_D" "$(read_s "$NM")"
+# Under any answer that isn't bound, and with no niwa at all, a narrowing row
+# still holds its own step over settings that allow it, and a step with no
+# row keeps the settings' reading (#2811, #2807).
+NREL=coordinate-plugin-system-20260926T091700Z
+run_with "$NREL" "[$(nrow s1 release "Cutting releases is the manager's.")]"
+NONE=coordinate-plugin-system-20260926T091800Z
+run_with "$NONE" '[]'
+fresh; in_settings '{"permissions":{"allow":["Bash(gh pr merge:*)","Bash(gh release create:*)"]}}'
+ND='{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
+RUA='{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
+for st in record-unusable not-dispatched absent; do
+    case $st in
+        record-unusable) answer "$RUA"; how="PATH=$STUB:$PATH" ;;
+        not-dispatched) answer "$ND"; how="PATH=$STUB:$PATH" ;;
+        absent) how="PATH=$NOPATH" ;;
+    esac
+    rn() { rm -f "$T/d.json"; seen "$(env CLAUDE_CODE_SESSION_ID=$SID "$how" bash "$PRD" --session "$1" --instance-root "$IN" \
+        --workspace-root "$WS" --no-seal --detail "$T/d.json" 2>"$T/err")"; }
+    eq "$st: a merge narrowing row holds the merge over settings that allow it" \
+        "merge:deny" "$(rn "$NM" | grep -o 'merge:[a-z]*')"
+    eq "  ... its why naming the row" "record narrowing row s1 holds the merge step" \
+        "$(jq -r '.steps.merge | "\(.source) \(.why)"' "$T/d.json")"
+    eq "$st: a release narrowing row holds the release over settings that allow it" \
+        "release:deny" "$(rn "$NREL" | grep -o 'release:[a-z]*')"
+    eq "$st: with no row the settings decide the merge and the release" \
+        "merge:permit release:permit" "$(rn "$NONE" | grep -o 'merge:[a-z]*\|release:[a-z]*' | tr '\n' ' ' | sed 's/ $//')"
+done
+gate_fixture default
 answer "$(bound_doc "$ALL3" autonomous)"
 eq "with no --session no row is read and the grant decides" "readable merge:permit close:permit teardown:confirm release:permit" "$(read_grant)"
 run_with "$NM" "[$(nrow s1 merge "Keep merges for the dispatcher."), $(nrow s2 close "Don't close issues in this lane.")]"
