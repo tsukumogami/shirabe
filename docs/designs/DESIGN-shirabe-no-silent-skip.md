@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Four suite launchers judge a suite by its exit code alone, or by a line
   pattern that can't tell a whole-suite skip from a per-case one, so a suite
@@ -9,14 +9,35 @@ problem: |
   never run; and a case disabled inside a suite leaves no machine-readable
   trace. The fix has to add a skip result, a disabled-case count and a
   no-case exit across shared shell tooling without changing any skill.
+decision: |
+  A suite skips itself by calling a shared `suite_skip` helper that prints
+  a `SUITE-SKIPPED:` reason and exits 87; all four launchers judge on that
+  code through one verdict function, report `self-skipped`, fail it under
+  a non-empty `CI` unless `scripts/ci/declared-skips.tsv` declares the
+  suite with its expected reason, and count `DISABLED` lines printed by a
+  `case_disabled` helper. A static check keeps suites and lists on the
+  helpers, and a `ci-static.yml` step fails when an issue a disabled case
+  names is closed. The 719 unrun eval cases are marked
+  `"grader": "description"`, a selection that ran no case exits 4,
+  uncovered skills are named and ratcheted against a committed list, and
+  the unreachable model-graded path is removed.
+rationale: |
+  An exit code is the only signal that comes from the suite's own process,
+  so fixture logs can't fake a skip, and 87 is free where the conventional
+  77 already means "refused". One declaration table with a pinned reason
+  serves all four launchers' formats. The issue lookup needs a token, so it
+  lives in one CI step that reads source, keeping suites offline. Marking
+  descriptions in place keeps their text and the ten skills' only entries,
+  and a new exit code leaves the 0 to 3 codes consumers read untouched.
 upstream: docs/prds/PRD-shirabe-no-silent-skip.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: shirabe-no-silent-skip
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
