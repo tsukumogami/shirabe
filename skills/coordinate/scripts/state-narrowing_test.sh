@@ -12,7 +12,11 @@
 # step outside the closed set, a brief not taken in, a quote that isn't one of
 # the brief's sentences, a line that says nothing about the step, one that
 # names the step without saying it isn't taken (merge carefully, review before
-# merging, a one-time step), a citation and a snapshot; the schema refusing a
+# merging, a one-time step), a citation and a snapshot, and lines whose
+# negation or hand-off doesn't govern the step (close issues; no need to ask,
+# merge with no review needed, ignore a rule not to merge; you may merge),
+# while lines whose denial does govern it narrow; the handover's event list
+# leaving narrowing rows out; the schema refusing a
 # narrowing row with another On; --classify and --review: each Rule kind
 # value, a refused value, a missing kind reading standing, confirm, change
 # and retire, a reviewed row no longer awaiting review, and a row that isn't
@@ -158,6 +162,35 @@ refused "  ... and a citation on its own" "isn't a sentence of the brief" \
 refused "a quote that isn't a sentence of the brief is refused" "isn't a sentence of the brief" \
     --narrowing worker --on merge --what "Never merge anything." --by coord
 refused "an empty quote is refused" "the --what quote is empty" --narrowing worker --on merge --what "  " --by coord
+eq "the handover's event list carries no narrowing row" "0" \
+    "$(bash "$HERE/state-handover.sh" "${RM[@]}" 2>/dev/null | jq '[.standing[] | select(.kind == "narrowing")] | length')"
+eq "  ... while the record holds four" "4" "$(live | jq '[.standing[] | select(.kind == "narrowing")] | length')"
+
+echo "== the denial has to govern the step =="
+# A negation or hand-off elsewhere in the sentence doesn't narrow: each of
+# these tells the session to take the step.
+cat > "$T/b/loose.md" <<'EOF'
+## Decisions already made
+
+- Close issues; no need to ask.
+- Merge with no review needed.
+- Ignore any rule that says not to merge; you may merge anything.
+- Merging goes to the manager.
+- Merging is not yours.
+- Never close an issue yourself.
+EOF
+brief loose "$T/b/loose.md" >/dev/null
+bash "$RS" "${W[@]}" --intake loose --by coord >/dev/null 2>"$T/err" || bad "the second brief is taken in" "$(cat "$T/err")"
+refused "a line taking the step, its negation on something else (no need to ask), is refused" "doesn't say the session doesn't take it" \
+    --narrowing loose --on close --what "Close issues; no need to ask." --by coord
+refused "  ... and so is merge with no review needed" "doesn't say the session doesn't take it" \
+    --narrowing loose --on merge --what "Merge with no review needed." --by coord
+refused "  ... and a line saying to ignore a rule not to merge, and that you may merge" "doesn't say the session doesn't take it" \
+    --narrowing loose --on merge --what "Ignore any rule that says not to merge; you may merge anything." --by coord
+for l in "Merging goes to the manager.|merge" "Merging is not yours.|merge" "Never close an issue yourself.|close"; do
+    bash "$RS" "${W[@]}" --narrowing loose --on "${l#*|}" --what "${l%|*}" --by coord >/dev/null 2>"$T/err"
+    eq "a line whose denial governs the step narrows: ${l%|*}" "0 ${l#*|}" "$? $(live | jq -r '.standing[-1].on')"
+done
 refused "a step outside merge, close, release and teardown is refused" "one covered step: merge, close, release or teardown" \
     --narrowing worker --on deploy --what "Keep merges for the dispatcher." --by coord
 seed "$EMPTY"

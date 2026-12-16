@@ -579,31 +579,58 @@ def brief_outside_rules:
 #                      merges, merged, merging, and so for close and
 #                      release) or, for teardown, `teardown` or `tear(s)
 #                      down`, `tearing down`, `torn down`
-#   says_not_taken     the sentence says the session doesn't take a step or
-#                      sends it elsewhere: a negation (don't, do not, doesn't,
-#                      never, not, no, isn't yours, hold no), a step kept or
-#                      left for someone, or handed, sent, routed or passed to
-#                      someone; or the line sits under `## Out of scope`
-# "Merge carefully" and "review before merging" name a step and say neither,
-# so they never narrow.
+#   says_not_taken($step)
+#                      within one clause (split at ; , : and sentence ends,
+#                      and at "but"), the denial governs the step's verb: a
+#                      negation (don't, do not, never, not, no, hold no, ...)
+#                      at most three words before it, the step kept, left or
+#                      reserved for someone, handed, sent, routed or passed to
+#                      someone, or the step going or belonging to someone,
+#                      being someone's (`is the manager's`), or not being
+#                      yours
+#   permits_step($step) the sentence tells the session it may take the step
+#                      (`you may merge`, `you can close`) or to ignore a rule
+# A line narrows when it names the step, doesn't permit it, and says it isn't
+# taken or sits under `## Out of scope`. "Merge carefully" and "review before
+# merging" say neither, so they never narrow; nor do "Close issues; no need to
+# ask" or "Merge with no review needed", whose negation governs something
+# else, nor a line that also says you may take the step.
+def step_verb_re($step):
+  if $step == "merge" then "merg(e|es|ed|ing)"
+  elif $step == "close" then "clos(e|es|ed|ing)"
+  elif $step == "release" then "releas(e|es|ed|ing)"
+  elif $step == "teardown" then "tear-?downs?|(tear|tears|tearing|torn|tore) down"
+  else null end;
 def names_step($step):
-  ascii_downcase as $t
-  | if $step == "merge" then $t | test("\\bmerg(e|es|ed|ing)\\b")
-    elif $step == "close" then $t | test("\\bclos(e|es|ed|ing)\\b")
-    elif $step == "release" then $t | test("\\breleas(e|es|ed|ing)\\b")
-    elif $step == "teardown" then $t | test("\\btear-?downs?\\b|\\b(tear|tears|tearing|torn|tore) down\\b")
-    else false end;
-def says_not_taken:
-  ascii_downcase
-  | gsub("[‘’]"; "'")
-  | test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|isn't|aren't|cannot|can't)\\b")
-    or test("\\b(keep|keeps|kept|leave|leaves|left|reserve|reserved|reserves)\\b.*\\b(for|to)\\b")
-    or test("\\b(hand|hands|handed|send|sends|sent|route|routes|routed|pass|passes|passed|goes|belongs?)\\b.*\\b(to|back|up)\\b")
-    or test("\\b(is|are) (the )?(dispatcher|manager|coordinator|owner|parent|person)'s\\b");
+  step_verb_re($step) as $v
+  | $v != null and (ascii_downcase | test("\\b(" + $v + ")\\b"));
+def step_clauses:
+  ascii_downcase | gsub("[‘’]"; "'") | [splits("[;:,.!?]+|\\s+but\\s+")];
+def says_not_taken($step):
+  step_verb_re($step) as $v
+  | if $v == null then false else
+    ("(" + $v + ")\\b") as $s
+    | "(\\s+\\S+){0,4}?\\s+" as $gap
+    | any(step_clauses[];
+        test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|cannot|can't|hold no|holds no)\\s+(\\S+\\s+){0,3}?" + $s)
+        or test("\\b(keep|keeps|kept|leave|leaves|left|reserve|reserves|reserved)\\s+(\\S+\\s+){0,3}?" + $s + ".*\\b(for|to)\\b")
+        or test("\\b(hand|hands|send|sends|route|routes|pass|passes)\\s+(\\S+\\s+){0,3}?" + $s + ".*\\b(to|back|up)\\b")
+        or test("\\b" + $s + $gap + "(is|are)\\s+(kept|left|reserved)\\s+(for|to)\\b")
+        or test("\\b" + $s + $gap + "(goes|go|belongs?|is handed|are handed|is sent|are sent|is routed|are routed|passes)\\s+(back\\s+)?(to|up)\\b")
+        or test("\\b" + $s + $gap + "(is|are)\\s+(the\\s+)?(dispatcher|manager|coordinator|owner|parent|person)'s\\b")
+        or test("\\b" + $s + $gap + "(isn't|aren't|is not|are not)\\s+(yours|your call|for you)\\b"))
+    end;
+def permits_step($step):
+  step_verb_re($step) as $v
+  | $v != null
+    and (step_clauses as $c
+      | any($c[]; test("\\b(you|you're|you are|the session|this session)\\s+(may|can|could|should|must|are free to|are allowed to|are cleared to|go ahead and)\\s+(also\\s+)?(" + $v + ")\\b"))
+        or any($c[]; test("\\b(ignore|disregard|override)\\b.*\\b(rules?|lines?|instructions?)\\b")));
 # narrowing_line($step; $sec): a brief sentence in section $sec that can hold
 # $step.
 def narrowing_line($step; $sec):
-  names_step($step) and (says_not_taken or $sec == "## Out of scope");
+  names_step($step) and (permits_step($step) | not)
+  and (says_not_taken($step) or $sec == "## Out of scope");
 # A unit a person assigns outside the scope: an issue, or a release.
 def re_assigned: "^(#[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|release [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ [A-Za-z0-9][A-Za-z0-9._+-]*)$";
 def work_kinds: ["holding", "local-agent", "decision", "follow-up", "verdict-owed", "rework", "owed-answer"];

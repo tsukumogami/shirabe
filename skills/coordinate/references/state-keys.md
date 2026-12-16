@@ -625,7 +625,11 @@ a Run `briefs` row pins, and Owner, Relayed by and Until are blank. Only a
 narrowing row holds a covered step. `--narrowing <label> --on <step> --what
 <the line>` writes one after `--intake`, refusing an empty quote, any other
 step, a quote that isn't one of the brief's sentences, and a line that doesn't
-name the step or doesn't say it isn't taken. `--rules` gives it with `step`
+name the step or doesn't say it isn't taken. The denial has to govern the
+step within one clause: "Close issues; no need to ask" and "Merge with no
+review needed" are refused, since their negation is about something else, and
+so is a line that also says you may take the step or to ignore a rule. A
+narrowing row isn't in the handover's event list. `--rules` gives it with `step`
 and `quote`.
 
 Which lines narrow is the coordinator's reading at intake; there is no parser,
