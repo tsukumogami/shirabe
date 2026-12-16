@@ -130,8 +130,9 @@
 # that failed leaves its row, and once the run has moved past the dispatch state
 # for that topic (a run continued by a takeover, say) nothing else removes it,
 # while pick still counts it against the cap. It goes only when no worker exists
-# for its topic: niwa lists no session for it (dc_find_session, the test
-# dispatch-worker.sh made before it wrote the row dispatch-failed), and no
+# for its topic: niwa's listing reads its worker gone (worker-join.sh
+# wj_liveness, the holding paired by its kept identity, the cap count's
+# reading), and no
 # Claude job under DC_CLAUDE_HOME (default $HOME/.claude) whose name is the
 # topic's session name is unfinished (dc_job_finished). A job state file with
 # no string name is ruled out only by what it carries itself (shirabe#1937):
@@ -139,8 +140,9 @@
 # cwd lies in an instance niwa lists for a session other than the topic's. One
 # that isn't JSON, or that neither fact places, refuses too, since it can't be
 # ruled out. Either one found refuses the retire (65) with what was found; a
-# listing that can't be read, or no workspace root to read it from, exits 2
-# with nothing written. Both checks
+# listing that can't be read (failed, invalid, timed out, or two rows pairing),
+# or no workspace root to read it from, exits 2 with nothing written: the
+# worker can't be ruled out. Both checks
 # see only this host: the niwa listing of the workspace the current directory
 # is in, and the jobs under DC_CLAUDE_HOME. NIWA names a stand-in for niwa
 # (tests).
@@ -410,16 +412,25 @@ strand|retire)
     else
         if [ "$ST" = dispatch-failed ]; then
             # A failed launch's row goes only once no worker exists for its
-            # topic (shirabe#1612): no niwa session, then no unfinished job.
+            # topic (shirabe#1612): niwa's listing reads its worker gone
+            # (worker-join.sh wj_liveness, the holding paired by its kept
+            # identity, the other holdings' claimed), then no unfinished job.
             . "$HERE/dispatch-common.sh" || lib_die2 "cannot source dispatch-common.sh"
             WS_ROOT=$(dc_workspace_root) || lib_die2 "no workspace root to look for $TOPIC's instance from"
-            FOUND=$(dc_find_session "$WS_ROOT" "$TOPIC")
-            case $? in
-                0)
-                    echo "$PROG: refused: niwa lists $TOPIC's session $(printf '%s' "${FOUND%%	*}" | lib_scrub) at $(printf '%s' "${FOUND#*	}" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
+            declare -F wj_open > /dev/null || . "$HERE/worker-join.sh" || lib_die2 "worker-join.sh could not be loaded"
+            wj_open "$T" || lib_die2 "cannot open the worker-join step"
+            WJ_H=$(jq -c --arg t "$TOPIC" --slurpfile i "$T/parsed.json.identity" \
+                '{worker: $t} + (if ($i[0][$t] | type) == "object" then {identity: $i[0][$t]} else {} end)' -n) \
+                || lib_die2 "jq failed"
+            WJ_C=$(jq -c --arg t "$TOPIC" '[to_entries[] | select(.key != $t) | .value | objects]' "$T/parsed.json.identity") \
+                || lib_die2 "jq failed"
+            WJ_A=$(wj_liveness "$WJ_H" "$WJ_C") || lib_die2 "cannot read $TOPIC's worker from niwa's listing"
+            case "$(jq -r '.liveness' <<< "$WJ_A")" in
+                live)
+                    echo "$PROG: refused: niwa lists $TOPIC's session $(jq -r '.row | .session_name // .name // "" | strings' <<< "$WJ_A" | lib_scrub) at $(jq -r '.row.path // "" | strings' <<< "$WJ_A" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
                     exit 65 ;;
-                1) ;;
-                *) lib_die2 "niwa's listing can't be read, so $TOPIC's worker can't be ruled out" ;;
+                gone) ;;
+                *) lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
             esac
             JOBS_HOME=${DC_CLAUDE_HOME:-$HOME/.claude}
             OTHER_ROOTS=

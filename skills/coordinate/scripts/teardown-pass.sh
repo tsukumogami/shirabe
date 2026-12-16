@@ -130,9 +130,14 @@
 #       Removed mode, when the verdict says `removed yes` (the unit was torn
 #       down outside the pass; teardown-handoff.sh): the instance name is
 #       `-` and the job line may be `job -`. Step 2 checks the pull requests
-#       and the handoff comment as above, then that niwa lists no instance
-#       at the path or for the topic and Claude Code lists no job there (a
-#       listing that can't be read refuses); there is no job or instance to
+#       and the handoff comment as above, then that the worker is gone as
+#       worker-join.sh reads it for the cap count (wj_liveness over the
+#       record's holding, live or unknown refusing), its instance directory
+#       is off the disk (wj_instance_dirs finds none and the path isn't a
+#       directory), no Claude Code job paired with it is still running
+#       (wj_jobs_clear; a jobs read that fails refuses too), niwa lists no
+#       instance at the path and Claude Code lists no job there (a listing
+#       that can't be read refuses); there is no job or instance to
 #       re-read and step 3 is skipped. Step 4 preserves what survives (the
 #       project directories, as above, and koto sessions by
 #       execution_dir), 4a captures as above, and RESULT says done: steps 5
@@ -234,12 +239,17 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # The collection it shares with the capture after a removal.
 # shellcheck source=archive-common.sh
 . "$HERE/archive-common.sh"
+# Whether a removed unit's worker is gone, as the cap count reads it.
+# shellcheck source=worker-join.sh
+declare -F wj_open >/dev/null || . "$HERE/worker-join.sh"
 
 KOTO="${KOTO:-koto}"
 GH="${GH:-gh}"
 NIWA="${NIWA:-niwa}"
 CLAUDE_CLI="${CLAUDE_CLI:-claude}"
 CLAUDE_HOME="${TEARDOWN_CLAUDE_HOME:-$HOME/.claude}"
+# The jobs worker-join.sh pairs with the worker are this Claude home's.
+DC_CLAUDE_HOME=$CLAUDE_HOME
 KOTO_SESSIONS="${TEARDOWN_KOTO_SESSIONS:-$HOME/.koto/sessions}"
 ARCHIVE_ROOT="${TEARDOWN_ARCHIVE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive}"
 FETCH_SECS="${TEARDOWN_FETCH_SECS:-8}"
@@ -534,13 +544,32 @@ if [ "$REMOVED" = 1 ]; then
     # listing names it; a listing that can't be read refuses), then preserve
     # what survives. There is no job to check and no instance to inventory,
     # and nothing below this branch destroys or removes anything.
-    NL=$(niwa_list) || refused "niwa list could not be read"
+    # Whether the worker is gone is worker-join.sh's answer, as the seal read
+    # it: live or unknown refuses, and gone still needs the instance
+    # directory off the disk and no paired Claude Code job running here.
+    wj_open "$T" || refused "the niwa listing step could not be opened"
+    rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+    HOLD=$(wj_holding_of "$TOPIC" "$rows")
+    live=$(wj_liveness "$HOLD" "$(wj_claimed_of "$TOPIC" "$rows")") || refused "the holding for $TOPIC can't be read against niwa's listing"
+    case "$(printf '%s' "$live" | jq -r '.liveness // ""')" in
+        gone) ;;
+        live) refused "niwa lists an instance for $TOPIC ($(printf '%s' "$live" | jq -r '.row | "session \(.session_name // "-"), instance \(.name // "-")"'))" ;;
+        *) refused "whether the worker of $TOPIC is gone can't be told from niwa's listing ($(printf '%s' "$live" | jq -r '.reason // ""'))" ;;
+    esac
+    wj_listing "$ROOT" >/dev/null
+    [ "$WJ_OUTCOME" = good ] && NL=$(cat "$WJ_LISTING") || refused "niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg p "$IPATH" 'type == "array" and (any(.[]; .path == $p) | not)' >/dev/null \
         || refused "niwa lists an instance at $IPATH"
-    printf '%s' "$NL" | jq -r '.[] | .session_name | strings' >"$T/niwa-sessions"
-    while IFS= read -r n; do
-        dc_session_matches "$TOPIC" "$n" && refused "niwa lists an instance for $TOPIC (session $n)"
-    done <"$T/niwa-sessions"
+    if dirs=$(wj_instance_dirs "$HOLD"); then
+        refused "niwa lists no instance for $TOPIC, but its instance directory ${dirs%%$'\n'*} is still on disk"
+    fi
+    [ -d "$IPATH" ] && refused "niwa lists no instance for $TOPIC, but $IPATH is still on disk"
+    wj_jobs_clear "$HOLD"
+    case $? in
+        0) ;;
+        1) refused "a Claude Code job of $TOPIC's worker is still running on this host" ;;
+        *) refused "the Claude Code jobs of $TOPIC's worker could not be read" ;;
+    esac
     AG=$(agents) || refused "claude agents could not be read"
     printf '%s' "$AG" | jq -e --arg p "$IPATH" --arg j "$JOB" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; (.cwd | in_dir($p)) or ($j != "" and .id == $j)) | not)' >/dev/null \
         || refused "claude agents lists a job for $IPATH"

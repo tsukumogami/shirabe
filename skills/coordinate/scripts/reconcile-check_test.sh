@@ -36,7 +36,7 @@ export DC_CLAUDE_CLI="$T/claude-cli"
 # The copied tree: reconcile's scripts, /execute's validators, and the two
 # stand-in record-feature checks beside reconcile's scripts.
 mkdir -p "$T/tree/skills/coordinate/scripts" "$T/tree/skills/execute/scripts" "$T/bin"
-cp "$HERE"/reconcile-check.sh "$HERE"/reconcile-deps.sh "$HERE"/inventory-common.sh "$HERE"/github-refs.sh "$HERE"/worker-join.sh "$T/tree/skills/coordinate/scripts/"
+cp "$HERE"/reconcile-check.sh "$HERE"/reconcile-deps.sh "$HERE"/inventory-common.sh "$HERE"/github-refs.sh "$HERE"/worker-join.sh "$HERE"/state-schema.jq "$T/tree/skills/coordinate/scripts/"
 # The record feature's merge check and what it sources, which the merge
 # subcommand calls rather than copies.
 cp "$HERE"/board-lib.sh "$HERE"/state-common.sh "$HERE"/dispatch-common.sh "$HERE"/state-read.sh "$T/tree/skills/coordinate/scripts/"
@@ -171,9 +171,15 @@ new_case() {
 }
 serve() { printf '%s' "$3" > "$CASE/$1.out.$2"; }           # serve <key> <n> <stdout>
 fail_with() { echo "$3" > "$CASE/$1.rc.$2"; [ -n "${4-}" ] && printf '%s' "$4" > "$CASE/$1.err.$2"; return 0; }
+# host and teardown read niwa through worker-join.sh, which reads only the
+# manager's own workspace root: they run from $T/ws, a workspace root, with
+# DC_CLAUDE_HOME at an empty job store unless the case names one.
+mkdir -p "$T/ws/.niwa" "$T/claude-empty/jobs" && : > "$T/ws/.niwa/workspace.toml"
 run() {
-    STUB_LOG="$CASE/log" STUB_DIR="$CASE" PATH="$T/bin:$PATH" \
-      RECONCILE_READ_DEADLINE="${DL:-5}" RECONCILE_BOARD_DEADLINE="${BDL:-5}" "$BASH" "$S" "$@"
+    local dir=.
+    case "$1" in host|teardown) dir=$T/ws ;; esac
+    (cd "$dir" && STUB_LOG="$CASE/log" STUB_DIR="$CASE" PATH="$T/bin:$PATH" DC_CLAUDE_HOME="${DC_CLAUDE_HOME:-$T/claude-empty}" \
+      RECONCILE_READ_DEADLINE="${DL:-5}" RECONCILE_BOARD_DEADLINE="${BDL:-5}" "$BASH" "$S" "$@")
 }
 expect() {  # expect <label> <jq predicate> <output>
     if printf '%s' "$3" | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$3 | log: $(cat "$CASE/log")"; fi
@@ -370,6 +376,57 @@ expect "an instance directory still on disk is not confirmed" '.verdict == "not_
 new_case teardown-listed
 serve niwa-list 1 "$TLIST"
 expect "a topic still listed is not confirmed" '.verdict == "not_confirmed" and (.reason | test("listed"))' "$(run teardown --topic keep)"
+new_case teardown-job-running
+mkdir -p "$T/claude-td/jobs/d1d1d1d1"
+jq -nc --arg n "run_topic-$C8" '{name: $n, state: "working"}' > "$T/claude-td/jobs/d1d1d1d1/state.json"
+serve niwa-list 1 "$TLIST"
+expect "a gone worker whose paired Claude job still runs is not confirmed" '.verdict == "not_confirmed" and (.reason | test("still running"))' \
+    "$(DC_CLAUDE_HOME="$T/claude-td" run teardown --topic run-topic)"
+new_case teardown-kept-name
+mkdir -p "$W/ws+renamed-$C8"
+KH=$(jq -nc --arg n "ws+renamed-$C8" '{worker: "kept-topic", identity: {instance_name: $n}}')
+serve niwa-list 1 "$TLIST"
+expect "a kept instance name still on disk is not confirmed, though the topic's slug doesn't match it" '.verdict == "not_confirmed" and (.reason | test("directory"))' \
+    "$(run teardown --topic kept-topic --holding "$KH")"
+new_case teardown-fails
+fail_with niwa-list 1 1 "boom"
+expect "a failed listing read is not verified, never confirmed" '.status == "not_verified"' "$(run teardown --topic gone-topic)"
+
+echo "== host and teardown pair by the kept identity =="
+# Two holdings whose topics share their first 40 characters: niwa's slug is
+# the same for both, so only the kept session name tells their jobs and
+# rows apart (worker-join.sh).
+P40=abcdefghij-abcdefghij-abcdefghij-abcdefgh
+SL=abcdefghij_abcdefghij_abcdefghij_abcdefg
+SA="$SL-$A8" SB="$SL-$B8"
+DA=11111111-1111-4111-8111-111111111111 DB=22222222-2222-4222-8222-222222222222
+PLIST=$(jq -nc --arg sa "$SA" --arg sb "$SB" --arg da "$DA" --arg db "$DB" \
+    '[{name: ("ws+" + $sa), path: ("/w/ws+" + $sa), session_name: $sa, dispatch_id: $da},
+      {name: ("ws+" + $sb), path: ("/w/ws+" + $sb), session_name: $sb, dispatch_id: $db}]')
+HA=$(jq -nc --arg t "$P40-one" --arg sa "$SA" --arg da "$DA" '{worker: $t, identity: {session_name: $sa, dispatch_id: $da}}')
+HB=$(jq -nc --arg t "$P40-two" --arg sb "$SB" --arg db "$DB" '{worker: $t, identity: {session_name: $sb, dispatch_id: $db}}')
+CA=$(jq -nc --argjson h "$HB" '[$h.identity]') CB=$(jq -nc --argjson h "$HA" '[$h.identity]')
+PH="$T/claude-prefix"
+mkdir -p "$PH/jobs/a0a0a0a0" "$PH/jobs/b0b0b0b0"
+jq -nc --arg n "$SA" '{name: $n, state: "done"}' > "$PH/jobs/a0a0a0a0/state.json"
+jq -nc --arg n "$SB" '{name: $n, state: "working"}' > "$PH/jobs/b0b0b0b0/state.json"
+new_case host-prefix-one
+serve niwa-list 1 "$PLIST"
+expect "a holding whose kept session's job finished reads found and stopped" ".state == \"found\" and .stopped == true and .path == \"/w/ws+$SA\"" \
+    "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-one" --holding "$HA" --claimed "$CA")"
+new_case host-prefix-two
+serve niwa-list 1 "$PLIST"
+expect "  ... its sibling sharing 40 characters, with a working job, reads found and not stopped" ".state == \"found\" and .stopped == false and .path == \"/w/ws+$SB\"" \
+    "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-two" --holding "$HB" --claimed "$CB")"
+new_case host-prefix-noid
+mkdir -p "$PH/jobs/b1b1b1b1" && jq -nc --arg n "$SB" '{name: $n, state: "done"}' > "$PH/jobs/b1b1b1b1/state.json"
+rm -rf "$PH/jobs/b0b0b0b0"
+serve niwa-list 1 "$PLIST"
+expect "a holding with no kept identity whose topic matches two workers' finished jobs is not stopped" '.stopped == false' \
+    "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-one")"
+new_case host-bad-holding
+expect "a holding that is not a JSON object is not verified" '.status == "not_verified"' "$(run host --topic x-y --holding '[1]')"
+expect "  ... nor claimed identities that are not an array" '.status == "not_verified"' "$(run host --topic x-y --claimed '{}')"
 
 echo "== leg =="
 REQ_JSON='{"request_id":"req1","request_state":"open","legs":{"deliver":{"name":"deliver","disposition":"resolved","bound_child":"deliver-x","result":{"status":"success","summary":"done","payload":{"outcome":"merged","step":null}},"result_source":"promoted"},"work-on":{"name":"work-on","disposition":"resolved","bound_child":"w","result":{"status":"success","summary":"completed at done"},"result_source":"promoted","result_final_state":"done"},"refused":{"name":"refused","disposition":"resolved","bound_child":null,"result":{"status":"failure","summary":"refused","payload":{"outcome":"error","reason":"var-mismatch:TOPIC"}},"result_source":"refused"},"waiting":{"name":"waiting","disposition":"open","bound_child":"w2","result":null,"result_source":null}}}'

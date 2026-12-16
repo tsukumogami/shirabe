@@ -109,6 +109,35 @@
 #       niwa listing. Only 0 frees anything, so every doubt reads as not
 #       finished.
 #
+#   wj_jobs_clear <holding-json>
+#       Whether no Claude job on this host that pairs with the holding is
+#       still running, paired as wj_jobs_finished pairs them: 0 when none
+#       pairs or every one that does is finished, 1 when one is unfinished
+#       or the topic fallback matched two session names, 2 when a read
+#       failed. A teardown asks it: a gone worker with a job still running
+#       here is not torn down.
+#
+#   wj_instance_named <holding-json> <directory-name>
+#       0 when <directory-name> is the holding's niwa instance: equal to its
+#       kept `instance_name`, or, with none kept, `<anything>+<niwa slug>-<8
+#       hex>` for its topic (dc_session_matches). Compared as data only.
+#
+#   wj_instance_dirs <holding-json>
+#       Prints each directory under the holding's root (its kept
+#       workspace_root, else the manager's own) that wj_instance_named takes,
+#       one per line. 0 when it printed one, 1 when none is on disk.
+#
+#   wj_holding_of <topic> <rows-json>
+#       The holding a reader passes to wj_liveness for <topic>: {worker} and,
+#       when the record row for it keeps one, its identity. <rows-json> is the
+#       Holdings rows as state-holding.sh --list prints them; with none (or
+#       no row for the topic) it is just {worker}. The dispatch status is left
+#       out, so a row still `dispatching` is read rather than answered.
+#
+#   wj_claimed_of <topic> <rows-json>
+#       The identities every other holding keeps, the <claimed-json>
+#       wj_liveness takes.
+#
 # It also holds rd_idle and rd_deadline, the pure-bash deadline every read
 # here and in reconcile runs under (reconcile-deps.sh sources this file).
 #
@@ -400,13 +429,18 @@ wj_row_identity() {
         {dispatch_id, session_name, instance_name: .name, workspace_root: $r} | identity_clean'
 }
 
-wj_jobs_finished() {
-    local h=$1 home=${DC_CLAUDE_HOME:-$HOME/.claude} id sn sid topic slug f fields name job row seen=0 first=""
+# wj_jobs_scan <holding-json>: the scan wj_jobs_finished and wj_jobs_clear
+# share. Sets WJ_JOBS_SEEN to 1 when at least one job paired. Returns 0 when
+# every paired job is finished (or none paired), 1 when one is unfinished or
+# the topic fallback matched two session names, 2 when a read failed.
+wj_jobs_scan() {
+    local h=$1 home=${DC_CLAUDE_HOME:-$HOME/.claude} id sn sid topic slug f fields name job row first=""
+    WJ_JOBS_SEEN=0
     id=$(printf '%s' "$h" | jq -c -L "$WJ_HERE" 'include "state-schema";
         if type == "object" then .identity // {} | identity_clean else error("not an object") end' 2> /dev/null) || return 2
     sn=$(printf '%s' "$id" | jq -r '.session_name // ""')
     sid=$(printf '%s' "$id" | jq -r '.session_id // ""')
-    [ -d "$home/jobs" ] || return 1
+    [ -d "$home/jobs" ] || return 0
     declare -F dc_job_finished > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 2
     if [ -n "$sn" ] || [ -n "$sid" ]; then
         # A grep for the kept values picks the few state files worth
@@ -419,19 +453,19 @@ wj_jobs_finished() {
             [ "$fields" = pair ] || continue
             job=${f%/state.json}
             job=${job##*/}
+            WJ_JOBS_SEEN=1
             row=$(dc_job_row "$job") || return 2
             dc_job_finished "$home" "$job" "$row" > /dev/null || return 1
-            seen=1
         done < <(grep -lF ${sn:+-e "$sn"} ${sid:+-e "$sid"} -- "$home"/jobs/*/state.json 2> /dev/null)
-        [ "$seen" = 1 ]
-        return
+        return 0
     fi
     topic=$(printf '%s' "$h" | jq -r '.worker // ""')
     slug=$(dc_niwa_slug "$topic")
-    [ -n "$slug" ] || return 1
+    [ -n "$slug" ] || return 0
     while IFS= read -r f; do
         name=$(jq -r '.name // "" | strings' "$f" 2> /dev/null) || return 2
         dc_session_matches "$topic" "$name" || continue
+        WJ_JOBS_SEEN=1
         # A second session name among the matches: whose job is whose is
         # unknown, so not finished.
         [ -z "$first" ] || [ "$first" = "$name" ] || return 1
@@ -440,7 +474,73 @@ wj_jobs_finished() {
         job=${job##*/}
         row=$(dc_job_row "$job") || return 2
         dc_job_finished "$home" "$job" "$row" > /dev/null || return 1
-        seen=1
     done < <(grep -lF -- "$slug-" "$home"/jobs/*/state.json 2> /dev/null)
-    [ "$seen" = 1 ]
+    return 0
+}
+
+wj_jobs_finished() {
+    local rc
+    wj_jobs_scan "$1"
+    rc=$?
+    [ "$rc" = 0 ] || return "$rc"
+    [ "$WJ_JOBS_SEEN" = 1 ]
+}
+
+wj_jobs_clear() {
+    wj_jobs_scan "$1"
+}
+
+# wj_root_of <holding-json>: the root the holding's instance sits in: its
+# kept workspace_root, else the manager's own (WJ_OWN_ROOT, or
+# dc_workspace_root when no step is open). Prints nothing when there is none.
+wj_root_of() {
+    local root
+    root=$(printf '%s' "$1" | jq -r -L "$WJ_HERE" 'include "state-schema";
+        (.identity // {} | identity_clean | .workspace_root) // "" | strings' 2> /dev/null) || root=""
+    [ -n "$root" ] || root=$WJ_OWN_ROOT
+    if [ -z "$root" ]; then
+        declare -F dc_workspace_root > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 0
+        root=$(dc_workspace_root 2> /dev/null) || root=""
+    fi
+    printf '%s\n' "$root"
+}
+
+wj_instance_named() {
+    local h=$1 base=$2 iname topic slug
+    case "$base" in */* | "" | . | ..) return 1 ;; esac
+    iname=$(printf '%s' "$h" | jq -r -L "$WJ_HERE" 'include "state-schema";
+        (.identity // {} | identity_clean | .instance_name) // "" | strings' 2> /dev/null) || return 1
+    if [ -n "$iname" ]; then
+        [ "$base" = "$iname" ]
+        return
+    fi
+    case "$base" in *+*) ;; *) return 1 ;; esac
+    topic=$(printf '%s' "$h" | jq -r '.worker // "" | strings' 2> /dev/null) || return 1
+    declare -F dc_session_matches > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 1
+    dc_session_matches "$topic" "${base#*+}"
+}
+
+wj_instance_dirs() {
+    local h=$1 root d found=1
+    root=$(wj_root_of "$h")
+    [ -n "$root" ] && [ -d "$root" ] || return 1
+    for d in "$root"/*+*; do
+        [ -d "$d" ] || continue
+        wj_instance_named "$h" "${d##*/}" || continue
+        printf '%s\n' "$d"
+        found=0
+    done
+    return "$found"
+}
+
+wj_holding_of() {
+    printf '%s' "${2:-[]}" | jq -c --arg t "$1" '
+        ([.[]? | objects | select(.worker == $t)][0] // {worker: $t})
+        | {worker: $t} + (if (.identity | type) == "object" then {identity} else {} end)' 2> /dev/null \
+        || jq -nc --arg t "$1" '{worker: $t}'
+}
+
+wj_claimed_of() {
+    printf '%s' "${2:-[]}" | jq -c --arg t "$1" '[.[]? | objects | select(.worker != $t) | .identity | objects]' 2> /dev/null \
+        || printf '[]\n'
 }

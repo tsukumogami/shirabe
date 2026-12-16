@@ -107,17 +107,6 @@ rd_sha256() {
 # rd_now -- the time a read finished, ISO 8601 UTC.
 rd_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# rd_slug TOPIC -- the workspace manager's slug for a dispatch topic, by its
-# own rule: lowercase, every run of characters outside [a-z0-9] collapsed to
-# one "_", leading and trailing "_" trimmed, capped at 40 characters (and
-# re-trimmed). Instance names end "+<slug>-<8 hex>" and session names are
-# "<slug>-<8 hex>", so a worker is found by its topic without ever using a
-# session id or an instance path from the record.
-rd_slug() {
-    printf '%s' "$1" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/_/g; s/^_+//; s/_+$//' \
-        | cut -c1-40 | sed -E 's/_+$//'
-}
-
 # rd_git ARGS... -- git that reads a worker's clone without running anything
 # the clone's config names and without taking its index lock: no fsmonitor,
 # no hooks, no transport. GIT_ALLOW_PROTOCOL holds where `-c protocol.allow`

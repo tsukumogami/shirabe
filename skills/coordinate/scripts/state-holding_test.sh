@@ -404,9 +404,10 @@ eq "  ... with the entry alone" "entry|Holding eta (unit $(holding eta | jq -r .
 
 echo "== a dispatch-failed holding retired (shirabe#1612) =="
 # A failed launch's row goes through --retire only when no worker exists for
-# its topic: niwa lists no session for it, and no unfinished Claude job carries
-# its session name. Either one found refuses it, and a listing that can't be
-# read writes nothing. The runs start in a stand-in workspace root, with
+# its topic: niwa's listing reads its worker gone (worker-join.sh
+# wj_liveness), and no unfinished Claude job carries its session name. Either
+# one found refuses it, and a listing that reads unknown (failed, not JSON,
+# two rows pairing) exits 2 and writes nothing. The runs start in a stand-in workspace root, with
 # stand-ins for niwa's listing and the Claude job directory.
 WS="$T/ws"
 mkdir -p "$WS/.niwa" "$T/claude/jobs"
@@ -432,8 +433,18 @@ grep -q "niwa lists delta's session delta-0123abcd" "$T/err" && ok "  ... and sa
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 : >"$NIWA_FAIL"
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing can't be read" 2 $?
+grep -q "listing-failed), so delta's worker can't be ruled out" "$T/err" && ok "  ... reading it unknown, not gone" || bad "  ... reading it unknown, not gone" "$(cat "$T/err")"
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 rm -f "$NIWA_FAIL"
+# worker-join.sh wj_liveness reads these unknown too: never gone.
+echo 'not json' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing isn't JSON" 2 $?
+grep -q "listing-invalid" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+echo '[{"name": "tsuku+delta", "session_name": "delta-0123abcd", "path": "/ws/tsuku+delta"},
+       {"name": "tsuku+delta-b", "session_name": "delta-89abcdef", "path": "/ws/tsuku+delta-b"}]' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when two listing rows pair with it" 2 $?
+grep -q "ambiguous" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 echo '[{"name": "tsuku+deltav2", "session_name": "deltav2-0123abcd", "path": "/ws/tsuku+deltav2"}]' >"$NIWA_OUT"
 job 0a1b2c3d delta-89abcdef working
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire refuses a dispatch-failed holding while an unfinished job carries its session" 65 $?
@@ -544,7 +555,7 @@ TW="$TT/ws"
 mkdir -p "$TS" "$TB" "$TW/.niwa" "$TT/home" "$TT/claude" "$TT/koto-sessions"
 : >"$TW/.niwa/workspace.toml"
 : >"$TW/.niwa/instance.json"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$TS/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$TS/"
 cp "$HERE/teardown-handoff.sh" "$TS/teardown-handoff.real.sh"
 cat >"$TS/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash

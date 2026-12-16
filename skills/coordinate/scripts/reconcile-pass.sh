@@ -425,6 +425,12 @@ plan() {
           def holding_repo($n): [$rec.holdings[].row | select((.pull_request | prnum) == $n) | pr_repo] | unique
             | if length == 1 then .[0] elif index($rec.scope.repo) != null then $rec.scope.repo else null end;
           def holds_pr($repo; $n): any($rec.holdings[].row; (.pull_request | prnum) == $n and pr_repo == $repo);
+          # The holding a host or teardown re-check pairs by (worker-join.sh):
+          # the topic with its kept identity, and the identities every other
+          # holding keeps, as JSON arguments.
+          def hold_args($t): (($rec.identities // {}) | if type == "object" then . else {} end) as $ids
+            | ["--holding", ({worker: $t} + (if ($ids[$t] | type) == "object" then {identity: $ids[$t]} else {} end) | tojson),
+               "--claimed", ([$ids | to_entries[] | select(.key != $t) | .value | objects] | tojson)];
         [ ($rec.holdings | to_entries[] | .key as $i | .value.row as $h | "h\($i)" as $p
             | ($h.pull_request | prnum) as $n | ($h | pr_repo) as $pr_repo
             | (if $n != null then
@@ -441,9 +447,9 @@ plan() {
                else
                  (if ($h.branch // "") != "" then {id: "\($p).appeared", sub: "appeared", args: ["--repo", $h.repo, "--branch", $h.branch], natural: 8} else empty end),
                  (if ($h.worker // "") != "" then
-                    {id: "\($p).host1", sub: "host", args: ["--topic", $h.worker], natural: 8},
+                    {id: "\($p).host1", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8},
                     (if okf("\($p).host1") and $f["\($p).host1"].state == "missed" then
-                       {id: "\($p).host2", sub: "host", args: ["--topic", $h.worker], natural: 8, due: ($f["\($p).host1"].t + 30)}
+                       {id: "\($p).host2", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8, due: ($f["\($p).host1"].t + 30)}
                      else empty end),
                     ([$f["\($p).host1"], $f["\($p).host2"]] | map(select(. != null and .status == "ok" and .state == "found")) | .[0]) as $found
                     | (if $found != null then {id: "\($p).inv", sub: "inventory", args: ["--path", $found.path], natural: 20} else empty end),
@@ -481,8 +487,8 @@ plan() {
                  else empty end
                end),
               (if $a == "teardown" then
-                 {id: $p, sub: "teardown", args: ["--topic", ($s.target // "")], natural: 8},
-                 (if ($f[$p].verdict // "") == "confirmed" then {id: "\($p).2", sub: "teardown", args: ["--topic", ($s.target // "")], natural: 8, due: ($f[$p].t + 30)} else empty end)
+                 {id: $p, sub: "teardown", args: (["--topic", ($s.target // "")] + hold_args($s.target // "")), natural: 8},
+                 (if ($f[$p].verdict // "") == "confirmed" then {id: "\($p).2", sub: "teardown", args: (["--topic", ($s.target // "")] + hold_args($s.target // "")), natural: 8, due: ($f[$p].t + 30)} else empty end)
                else empty end)),
           ($rec.deferrals | to_entries[] | "d\(.key)" as $p
             | {id: $p, sub: "deferral", args: ["--repo", $rec.scope.repo, "--row-file", "\($w)/\($p).row.json", "--run-start", $work.run_start, "--chain-start", $work.chain_start], natural: 8}),

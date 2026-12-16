@@ -57,19 +57,30 @@
 # Removed mode. When the sealed inventory is `absent` (niwa lists no instance
 # for the topic; teardown-verdict.sh read answers 5) and the latest teardown
 # evidence is `teardown: removed`, the unit was torn down outside the pass,
-# and the verdict describes what is left of it instead:
+# and the verdict describes what is left of it instead. Whether the worker is
+# gone is worker-join.sh's answer, the one the cap count reads: the holding
+# (wj_holding_of, from the record's Holdings rows, or just the topic when the
+# record can't be read) read against niwa's listing by wj_liveness. Only
+# `gone` goes on; `live` refuses, and `unknown` refuses too, or stops the
+# seal (exit 2) when the listing itself couldn't be read. A gone worker
+# still needs its instance directory off the disk (wj_instance_dirs finds
+# none, and the recovered path below isn't a directory) and no Claude Code
+# job paired with it still running here (wj_jobs_clear 0; an unfinished job
+# refuses, a jobs read that fails stops the seal):
 #
 #   removed yes
 #   instance - <path>              the instance's path, recovered: from koto
 #                                  session headers whose execution_dir is at
-#                                  or under a path whose last component is
-#                                  `<anything>+<niwa slug of the topic>-<8
-#                                  hex>`, else from transcript `cwd` values
-#                                  in Claude Code project directories named
-#                                  for such a path. It must be absolute, hold
-#                                  no `..`, and sit directly under the
-#                                  workspace root; no candidate, or two
-#                                  distinct ones, refuses
+#                                  or under a path one of whose components
+#                                  is the holding's instance
+#                                  (wj_instance_named: its kept instance
+#                                  name, else `<anything>+<niwa slug of the
+#                                  topic>-<8 hex>`), else from transcript
+#                                  `cwd` values in Claude Code project
+#                                  directories named for such a path. It
+#                                  must be absolute, hold no `..`, and sit
+#                                  directly under the workspace root; no
+#                                  candidate, or two distinct ones, refuses
 #   job <id> <session id> | job -  the worker's session: of the main session
 #                                  transcripts (`<session id>.jsonl` directly
 #                                  in the project directory named for the
@@ -104,9 +115,10 @@
 #   inventory <sealed:...>
 #
 # It fails closed: a niwa or Claude Code listing that can't be read or parsed
-# stops the seal (exit 2), and it refuses when niwa lists an instance for the
-# topic or at the path, or Claude Code lists a job whose cwd is the path or
-# lies under it. The path is only ever compared and used to name directories
+# stops the seal (exit 2), and it refuses when the worker reads live or
+# unknown, niwa lists an instance at the path, the instance directory is
+# still on disk, a job paired with the worker is unfinished, or Claude Code
+# lists a job whose cwd is the path or lies under it. The path is only ever compared and used to name directories
 # to read; nothing here or in the pass removes anything in removed mode.
 #
 # Nothing here comes from an argument: the topic and the inventory from the
@@ -143,12 +155,16 @@ PROG=teardown-handoff
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dispatch-common.sh
 . "$HERE/dispatch-common.sh"
+# shellcheck source=worker-join.sh
+declare -F wj_open >/dev/null || . "$HERE/worker-join.sh"
 
 KOTO="${KOTO:-koto}"
 GH="${GH:-gh}"
 CLAUDE_CLI="${CLAUDE_CLI:-claude}"
 NIWA="${NIWA:-niwa}"
 CLAUDE_HOME="${TEARDOWN_CLAUDE_HOME:-$HOME/.claude}"
+# The jobs worker-join.sh pairs with the worker are this Claude home's.
+DC_CLAUDE_HOME=$CLAUDE_HOME
 KOTO_SESSIONS="${TEARDOWN_KOTO_SESSIONS:-$HOME/.koto/sessions}"
 FETCH_SECS="${TEARDOWN_FETCH_SECS:-8}"
 
@@ -301,15 +317,16 @@ stopped_mode() {
 project_dir_name() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
 
 # instance_of <path>: the shortest prefix of an absolute path whose last
-# component is `<anything>+<slug>-<8 hex>`, the shape of a niwa instance
-# directory for the topic; 1 when there is none.
+# component is the holding's instance directory, as worker-join.sh
+# wj_instance_named reads it (its kept instance name, else `<anything>+<niwa
+# slug>-<8 hex>` for the topic); 1 when there is none.
 instance_of() {
     local rest=${1#/} acc="" c
     case "$1" in /*) ;; *) return 1 ;; esac
     while [ -n "$rest" ]; do
         c=${rest%%/*}
         acc="$acc/$c"
-        if [[ $c =~ $RE_INSTANCE ]]; then
+        if wj_instance_named "$HOLD" "$c"; then
             printf '%s\n' "$acc"
             return 0
         fi
@@ -343,25 +360,43 @@ sort_key() {
 # removed_mode: the unit was torn down outside the pass. Read what is left of
 # it, refusing on any sign that it isn't gone.
 removed_mode() {
-    local slug enc re_dir f ed c n d name ts key best_ts="" best="" sid
+    local slug enc re_dir f ed c n d name ts key best_ts="" best="" sid rows live why iname needle dirs
     line "removed yes"
-    niwa_list
-    # niwa lists nothing for the topic: no session named for it.
-    printf '%s' "$NL" | jq -r '.[] | .session_name | strings' >"$T/niwa-sessions"
-    while IFS= read -r n; do
-        dc_session_matches "$TOPIC" "$n" && refuse "niwa lists an instance for $TOPIC (session $n); it was not removed"
-    done <"$T/niwa-sessions"
+    ROOT=$(dc_workspace_root) || refuse "no workspace root found"
+    # Whether the worker is gone: worker-join.sh's answer, for the holding the
+    # record keeps (its kept identity, when it has one), read against niwa's
+    # listing once for this seal.
+    wj_open "$T" || die2 "the niwa listing step could not be opened"
+    rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+    HOLD=$(wj_holding_of "$TOPIC" "$rows")
+    live=$(wj_liveness "$HOLD" "$(wj_claimed_of "$TOPIC" "$rows")") || die2 "the holding for $TOPIC can't be read against niwa's listing"
+    why=$(printf '%s' "$live" | jq -r '.reason // ""')
+    case "$(printf '%s' "$live" | jq -r '.liveness // ""')" in
+        gone) ;;
+        live) refuse "niwa lists an instance for $TOPIC ($(printf '%s' "$live" | jq -r '.row | "session \(.session_name // "-"), instance \(.name // "-")"')); it was not removed" ;;
+        *)
+            case "$why" in listing-failed | listing-timeout | listing-invalid) die2 "niwa list could not be read ($why)" ;; esac
+            refuse "whether the worker of $TOPIC is gone can't be told from niwa's listing ($why); it was not shown removed" ;;
+    esac
+    # The listing wj_liveness read, for the path check below.
+    wj_listing "$ROOT" >/dev/null
+    [ "$WJ_OUTCOME" = good ] || die2 "niwa list could not be read ($WJ_OUTCOME)"
+    NL=$(cat "$WJ_LISTING") || die2 "niwa list could not be read"
 
     slug=$(dc_niwa_slug "$TOPIC")
     [ -n "$slug" ] || refuse "the topic has no niwa slug"
-    RE_INSTANCE="^[^/]+\\+${slug}-[0-9a-f]{8}\$"
+    # The string a file must hold to name the instance: its kept name, else
+    # the `+<slug>-` every fallback instance name carries.
+    iname=$(printf '%s' "$HOLD" | jq -r -L "$HERE" 'include "state-schema"; (.identity // {} | identity_clean | .instance_name) // "" | strings')
+    needle="+${slug}-"
+    [ -n "$iname" ] && needle=$iname
     # The instance's path. koto's session headers first: a worker's sessions
     # record the directory they ran in.
     : >"$T/cands"
     # `<candidate>\t<session file>` for each header that named one, so the
     # worker's own sessions can be judged when no handoff link was submitted.
     : >"$T/cand-files"
-    # Only a session file holding `+<slug>-` can record a path candidate()
+    # Only a session file holding the needle can record a path candidate()
     # accepts, so one grep picks the files whose header is worth opening; a
     # koto home with a thousand sessions would otherwise cost a head and a jq
     # for each of them. grep reads every session file whole, not only its
@@ -375,7 +410,7 @@ removed_mode() {
     : >"$T/headers"
     set -- "$KOTO_SESSIONS"/*/koto-*.state.jsonl
     if [ -e "$1" ] || [ -L "$1" ]; then
-        printf '%s\0' "$@" | xargs -0 grep -lsF --null -e "+${slug}-" -- >"$T/headers" 2>>"$T/grep.err"
+        printf '%s\0' "$@" | xargs -0 grep -lsF --null -e "$needle" -->"$T/headers" 2>>"$T/grep.err"
     fi
     while IFS= read -r -d '' f; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
@@ -390,8 +425,14 @@ removed_mode() {
     # Else the transcripts' cwd values, in the project directories named for
     # such a path (the instance itself, or a directory under it).
     if [ ! -s "$T/cands.u" ]; then
-        enc=$(project_dir_name "$slug")
-        re_dir="-${enc}-[0-9a-f]{8}(-|\$)"
+        # project_dir_name leaves only [A-Za-z0-9-], so the name is safe in
+        # the pattern.
+        if [ -n "$iname" ]; then
+            re_dir="-$(project_dir_name "$iname")(-|\$)"
+        else
+            enc=$(project_dir_name "$slug")
+            re_dir="-${enc}-[0-9a-f]{8}(-|\$)"
+        fi
         for d in "$CLAUDE_HOME/projects"/*/; do
             [ -d "$d" ] && [ ! -L "${d%/}" ] || continue
             name=$(basename "$d")
@@ -415,6 +456,19 @@ removed_mode() {
     IPATH=$(cat "$T/cands.u")
     printf '%s' "$NL" | jq -e --arg p "$IPATH" 'any(.[]; .path == $p) | not' >/dev/null \
         || refuse "niwa lists an instance at $IPATH; it was not removed"
+    # Gone from niwa's listing is not yet gone: the instance directory must be
+    # off the disk too, and no Claude Code job paired with the worker may
+    # still be running here.
+    if dirs=$(wj_instance_dirs "$HOLD"); then
+        refuse "niwa lists no instance for $TOPIC, but its instance directory ${dirs%%$'\n'*} is still on disk; it was not removed"
+    fi
+    [ -d "$IPATH" ] && refuse "niwa lists no instance for $TOPIC, but $IPATH is still on disk; it was not removed"
+    wj_jobs_clear "$HOLD"
+    case $? in
+        0) ;;
+        1) refuse "a Claude Code job of $TOPIC's worker is still running on this host; it was not removed" ;;
+        *) die2 "the Claude Code jobs of $TOPIC's worker could not be read" ;;
+    esac
     agents_list
     printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null \
         || refuse "Claude Code lists job $(printf '%s' "$AG" | jq -r --arg p "$IPATH" "$DC_JQ_IN_DIR"'[.[] | select(.cwd | in_dir($p)) | .id] | join(", ")') in $IPATH; it was not removed"

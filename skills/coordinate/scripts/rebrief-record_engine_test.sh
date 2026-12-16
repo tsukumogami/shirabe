@@ -12,7 +12,9 @@
 #                not-told gap;
 #   worker_gone  goes through rebrief_record and back through pick: with niwa
 #                still listing an instance for feat-1 it is recorded pending
-#                and the gate passes; with none, nothing is recorded.
+#                and the gate passes; with none, nothing is recorded; with a
+#                listing that can't be read, rebrief_record refuses (exit 2,
+#                nothing sealed), never reading the worker as gone.
 #
 # The koto store is asserted under the suite's scratch directory before any
 # case runs: koto-test-guard.sh clears every KOTO_SESSION_* variable,
@@ -29,11 +31,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 export KOTO_HOME="$HOME/.koto"
 
-# A niwa stand-in whose listing is NIWA_LIST (an empty list unless set).
+# A niwa stand-in whose listing is NIWA_LIST (an empty list unless set); with
+# NIWA_FAIL set the listing fails.
 mkdir -p "$T/niwa-rb"
 cat > "$T/niwa-rb/niwa" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 ${2-}" = "list --json" ] || exit 2
+[ -z "${NIWA_FAIL-}" ] || { echo "niwa: cannot list" >&2; exit 1; }
 printf '%s\n' "${NIWA_LIST:-[]}"
 EOF
 chmod +x "$T/niwa-rb/niwa"
@@ -146,6 +150,24 @@ if to_rebrief; then
     eq "  ... nothing recorded, and the gate keeps its not-told gap" "|1 not-told feat-1" "$TS|$G"
 else
     bad "worker_gone with no instance: reach rebrief" "$(cat "$T/tick.err" 2>/dev/null)"
+fi
+
+echo "== worker_gone, niwa's listing can't be read =="
+if to_rebrief; then
+    : > "$T/work/.niwa/workspace.toml"
+    ST=$(NIWA_FAIL=1 at --with-data '{"sent":"worker_gone"}')
+    (cd "$WD" && NIWA_FAIL=1 bash "$PS/rebrief-record.sh" --session "$S") > /dev/null 2> "$T/rb.err"
+    RB_RC=$?
+    rm -f "$T/work/.niwa/workspace.toml"
+    from_to rebrief_record pick_facts && bad "worker_gone, a failed listing: rebrief_record doesn't go on" "$ST" \
+        || ok "worker_gone, a failed listing: rebrief_record doesn't go on"
+    eq "  ... rebrief-record.sh exits 2" 2 "$RB_RC"
+    grep -q "listing-failed" "$T/rb.err" && ok "  ... reading the worker unknown, not gone" \
+        || bad "  ... reading the worker unknown, not gone" "$(cat "$T/rb.err")"
+    told_set; gate
+    eq "  ... nothing recorded, and the gate keeps its not-told gap" "|1 not-told feat-1" "$TS|$G"
+else
+    bad "worker_gone, a failed listing: reach rebrief" "$(cat "$T/tick.err" 2>/dev/null)"
 fi
 
 echo

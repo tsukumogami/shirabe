@@ -74,3 +74,4 @@ skills/coordinate/scripts/roadmap-status_test.sh
 skills/coordinate/scripts/state-stored-set_test.sh
 skills/coordinate/scripts/state-entry_test.sh
 skills/coordinate/scripts/milestone-verdicts_test.sh
+skills/coordinate/scripts/reader-agreement_test.sh

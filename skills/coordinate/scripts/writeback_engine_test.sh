@@ -66,7 +66,7 @@ db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-writeback.md"] = $t' --ar
 # Feature 1's worker: its pull request merged and the merge confirmed (a
 # Verified head, the Pull request cell cleared), waiting for its teardown.
 # Its worker has finished: its one Claude job on this host has stopped
-# (DC_CLAUDE_HOME, dispatch-common.sh dc_topic_stopped; shirabe#2080).
+# (DC_CLAUDE_HOME, worker-join.sh wj_jobs_finished; shirabe#2080).
 export DC_CLAUDE_HOME="$T/claude"
 # A seeded job's listing row (dispatch-common.sh dc_job_row) comes from a
 # stub `claude agents --json --all` that lists nothing, never the host's real

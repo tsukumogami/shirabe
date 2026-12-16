@@ -36,6 +36,13 @@
 # header that names the topic's instance through a JSON escape stays
 # unparsed, so the refusal shows no unrelated header was parsed, whatever
 # read it; the same header, once grep can see the slug, recovers the path.
+# Whether the worker is gone is worker-join.sh's: a worker niwa lists (by
+# the topic or by the instance name the record keeps) refuses, two sessions
+# for the topic refuse, and a listing that fails stops the seal; a gone
+# worker whose instance directory is still on disk, or whose paired Claude
+# Code job is unfinished, refuses, and one whose paired job can't be checked
+# because the agents read fails stops the seal; gone, off the disk and every
+# paired job finished is ready.
 #
 # teardown-pass_engine_test.sh keeps one refusal (an unmerged pull request)
 # to prove the refused arm reaches surface in real koto, and drives the
@@ -64,7 +71,7 @@ has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "missing [$3] in [$2]" ;; es
 S="$T/plugin/skills/coordinate/scripts"
 BIN="$T/bin"
 mkdir -p "$S" "$BIN"
-cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$S/"
+cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/"
 
 # teardown-verdict.sh read: the sealed inventory, durable, for the instance;
 # with $ST/inventory-rc, it answers that code (5: the inventory says absent).
@@ -112,19 +119,23 @@ case "$cmd" in
     *) exit 64 ;;
 esac
 EOF
-# state-holding.sh --read: the holding's row.
+# state-holding.sh --read: the holding's row; --list: Holdings, that one row.
 cat >"$S/state-holding.sh" <<'EOF'
 #!/usr/bin/env bash
+case " $* " in *" --list "*) jq -c '[.]' "$ST/row.json"; exit 0 ;; esac
 cat "$ST/row.json"
 EOF
-# niwa list and claude agents read their listings; any other call is logged.
+# niwa list and claude agents read their listings ($ST/niwa-fail and
+# $ST/agents-fail fail them); any other call is logged.
 cat >"$BIN/niwa" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" = list ] && [ -f "$ST/niwa-fail" ] && { echo "niwa stand-in: list failed" >&2; exit 1; }
 [ "$1" = list ] && { cat "$ST/niwa.json"; exit 0; }
 printf 'niwa %s\n' "$*" >>"$ST/calls"; exit 64
 EOF
 cat >"$BIN/claude" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" = agents ] && [ -f "$ST/agents-fail" ] && { echo "claude stand-in: agents failed" >&2; exit 1; }
 [ "$1" = agents ] && { cat "$ST/agents.json"; exit 0; }
 printf 'claude %s\n' "$*" >>"$ST/calls"; exit 64
 EOF
@@ -496,6 +507,71 @@ header wk-rm "$RINST/public/repo"
 printf '[{"id":"9c9c9c9c","cwd":"%s-other","sessionId":"9c9c9c9c-0000-4000-8000-00000000"}]\n' "$RINST" >"$ST/agents.json"
 cseal
 case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "removed, a job in a sibling sharing the path as a prefix is not the unit's" ;; *) bad "removed, a job in a sibling sharing the path as a prefix is not the unit's" "$OUT $(cat "$T/seal.err") $(verdict)" ;; esac
+
+# Whether the worker is gone is worker-join.sh's answer (wj_liveness), and a
+# gone worker still needs its instance directory off the disk and no paired
+# Claude Code job running here (wj_instance_dirs, wj_jobs_clear).
+# nostop <label> <reason>: the seal stops (exit 2), saying why, nothing sealed.
+nostop() {
+    cseal
+    eq  "$1: exit 2" 2 "$RC"
+    has "$1: says why" "$(cat "$T/seal.err")" "$2"
+    eq  "$1: no verdict" "" "$(verdict)"
+}
+RNAME=$(basename "$RINST")
+RSESS=${RNAME#*+}
+PJOB="$TEARDOWN_CLAUDE_HOME/jobs/77aa77aa"
+# pjob <state>: a Claude Code job named for the worker's session, in <state>.
+pjob() {
+    mkdir -p "$PJOB"
+    printf '{"state":"%s","name":"%s","sessionId":"77aa77aa-0000-4000-8000-000000000000"}\n' "$1" "$RSESS" >"$PJOB/state.json"
+}
+# Live: niwa lists a session named for the topic.
+rfixture
+header wk-rm "$RINST/public/repo"
+jq -nc --arg n "$RNAME" --arg p "$RINST" --arg s "$RSESS" '[{name: $n, path: $p, session_name: $s}]' >"$ST/niwa.json"
+refused "removed, the worker reads live" "niwa lists an instance for w5 (session $RSESS, instance $RNAME); it was not removed"
+# Live by the kept identity: the record keeps the instance's name, and niwa
+# lists that instance under a session name the topic wouldn't match.
+rfixture
+header wk-rm "$RINST/public/repo"
+jq -c --arg n "$RNAME" '.identity = {instance_name: $n}' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+jq -nc --arg n "$RNAME" '[{name: $n, path: "/elsewhere", session_name: "renamed-0f0f0f0f"}]' >"$ST/niwa.json"
+refused "removed, the worker reads live by its kept instance name" "niwa lists an instance for w5 (session renamed-0f0f0f0f, instance $RNAME)"
+# Unknown: two sessions for the topic, and a listing that can't be read.
+rfixture
+header wk-rm "$RINST/public/repo"
+printf '[{"name":"a+w5-11111111","session_name":"w5-11111111"},{"name":"b+w5-22222222","session_name":"w5-22222222"}]\n' >"$ST/niwa.json"
+refused "removed, the worker reads unknown (two sessions)" "whether the worker of w5 is gone can't be told from niwa's listing (ambiguous)"
+rfixture
+header wk-rm "$RINST/public/repo"
+: >"$ST/niwa-fail"
+nostop "removed, the worker reads unknown (the listing fails)" "niwa list could not be read (listing-failed)"
+# Gone, but the instance directory is still on disk.
+rfixture
+header wk-rm "$RINST/public/repo"
+mkdir -p "$RINST"
+refused "removed, gone but the instance directory is on disk" "niwa lists no instance for w5, but its instance directory $RINST is still on disk"
+rmdir "$RINST"
+# Gone, but a job paired with the worker is unfinished.
+rfixture
+header wk-rm "$RINST/public/repo"
+pjob working
+refused "removed, gone but a paired job is unfinished" "a Claude Code job of w5's worker is still running on this host"
+# Gone, a paired job reads done, but the agents read that would show its pid
+# fails.
+rfixture
+header wk-rm "$RINST/public/repo"
+pjob done
+: >"$ST/agents-fail"
+nostop "removed, gone but the agents read fails with a paired job" "the Claude Code jobs of w5's worker could not be read"
+# Gone, the directory off the disk and every paired job finished: ready.
+rfixture
+header wk-rm "$RINST/public/repo"
+pjob done
+cseal
+eq  "removed, gone, no directory, every paired job finished: ready" "0|$RVERDICT" "$RC|$(verdict | tr '\n' '|' | sed 's/|$//')"
+rm -rf "$PJOB"
 
 # A header symlinked into the store is never read, even when it names the slug.
 rfixture

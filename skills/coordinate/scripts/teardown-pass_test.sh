@@ -64,6 +64,12 @@
 # sends none; and a helper that exits non-zero or is missing leaves the exit
 # code, output, stderr and RESULT as they were.
 #
+# And removed mode's read of the worker, worker-join.sh's: a worker niwa
+# lists, a listing that fails, the instance path or an instance directory
+# for the topic still on disk, a paired Claude Code job unfinished, and an
+# agents read that fails with a paired job each refuse the pass, nothing
+# destroyed; gone, off the disk and every paired job finished is done.
+#
 # And `confirm` over an archive of 3,000 files: it confirms inside its
 # archive read's bound, reading sizes with a few wc runs rather than one
 # process per file; a file cut short, gone or replaced by a link, a MANIFEST
@@ -116,7 +122,7 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 # prints whatever verdict the case put in $T/verdict.
 S="$T/plugin/skills/coordinate/scripts"
 mkdir -p "$S" "$T/bin" "$T/ws/.niwa"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/"
 cat >"$S/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash
 cat "$VERDICT_FILE"
@@ -192,7 +198,7 @@ mkdir -p "$ST"
 P2="$T/plugin2/skills/coordinate/scripts"
 B2="$T/bin2"
 mkdir -p "$P2" "$B2"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$P2/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$P2/"
 cp "$S/teardown-handoff.sh" "$P2/"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$P2/teardown-inventory.sh"
 cat >"$P2/coord-log.sh" <<'EOF'
@@ -493,6 +499,7 @@ coord_request() {
 # removed_verdict [job-line]: the verdict of a unit torn down outside the
 # pass, its instance and job gone from both listings.
 removed_verdict() {
+    rm -rf "$IP"
     echo '[]' >"$ST/niwa.json"
     echo '[]' >"$ST/agents.json"
     printf 'topic w5\ninstance - %s\n%s\n%s\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nremoved yes\nkeyseal %s\n' \
@@ -578,6 +585,53 @@ run_pass
 [ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: claude agents lists a job for $IP" ] \
     && ok "removed mode, a job still listed under the instance path: refused" \
     || bad "removed mode, a job still listed under the instance path: refused" "exit $RC: $LAST"
+
+echo "== removed mode reads the worker as worker-join.sh does =="
+# rrefused <label> <reason>: the removed pass refuses, exit 1, nothing destroyed.
+rrefused() {
+    run_pass
+    [ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: $2" ] && [ -z "$(line_of 'niwa destroy')" ] \
+        && ok "removed mode, $1: refused" || bad "removed mode, $1: refused" "exit $RC: $LAST"
+}
+PJOB="$TEARDOWN_CLAUDE_HOME/jobs/77aa77aa"
+# pjob <state>: a Claude Code job named for the worker's session, in <state>.
+pjob() {
+    mkdir -p "$PJOB"
+    printf '{"state":"%s","name":"w5-1a2b3c4d","sessionId":"77aa77aa-0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
+}
+setup_run
+removed_verdict
+echo '[{"name":"ws+w5-1a2b3c4d","path":"/elsewhere","session_name":"w5-1a2b3c4d"}]' >"$ST/niwa.json"
+rrefused "the worker reads live" "niwa lists an instance for w5 (session w5-1a2b3c4d, instance ws+w5-1a2b3c4d)"
+setup_run
+removed_verdict
+: >"$ST/list-fails"
+rrefused "the worker reads unknown (the listing fails)" "whether the worker of w5 is gone can't be told from niwa's listing (listing-failed)"
+setup_run
+removed_verdict
+mkdir -p "$IP"
+rrefused "gone, but the instance path is still a directory" "niwa lists no instance for w5, but $IP is still on disk"
+setup_run
+removed_verdict
+mkdir -p "$T/ws/ws+w5-1a2b3c4d"
+rrefused "gone, but an instance directory for the topic is still on disk" "niwa lists no instance for w5, but its instance directory $T/ws/ws+w5-1a2b3c4d is still on disk"
+rm -rf "$T/ws/ws+w5-1a2b3c4d"
+setup_run
+removed_verdict
+pjob working
+rrefused "gone, but a paired job is unfinished" "a Claude Code job of w5's worker is still running on this host"
+setup_run
+removed_verdict
+pjob done
+: >"$ST/agents-fails"
+rrefused "gone, but the agents read fails with a paired job" "the Claude Code jobs of w5's worker could not be read"
+setup_run
+removed_verdict
+pjob done
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ -z "$(line_of 'niwa destroy')" ] \
+    && ok "removed mode, gone, off the disk, every paired job finished: the pass is done" \
+    || bad "removed mode, gone, off the disk, every paired job finished: the pass is done" "exit $RC: $OUT $ERR"
 
 echo "== a job niwa destroy already removed =="
 setup_run
@@ -876,7 +930,7 @@ P3="$T/plugin3/skills/coordinate/scripts"
 B3="$T/bin3"
 C3="$T/c3"
 mkdir -p "$P3" "$B3" "$C3"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/teardown-handoff.sh" "$P3/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/teardown-handoff.sh" "$P3/"
 cat >"$P3/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do [ "$1" = --token ] && echo "$2"; shift; done

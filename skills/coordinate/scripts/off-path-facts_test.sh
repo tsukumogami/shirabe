@@ -36,7 +36,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/off-path-facts-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
 . "$HERE/testdata/board/helpers.sh"
 bt_setup
-cp "$HERE/off-path-facts.sh" "$HERE/unit-prs.sh" "$PS/"
+cp "$HERE/off-path-facts.sh" "$HERE/unit-prs.sh" "$HERE/worker-join.sh" "$PS/"
 OPF="$PS/off-path-facts.sh"
 CL="$PS/coord-log.sh"
 PERMIT="readable merge:permit close:permit teardown:permit release:permit"
@@ -45,7 +45,8 @@ PERMIT="readable merge:permit close:permit teardown:permit release:permit"
 WS="$T/ws"
 mkdir -p "$WS/.niwa"
 : > "$WS/.niwa/workspace.toml"
-printf '#!/usr/bin/env bash\n[ "$1 ${2-}" = "list --json" ] || exit 2\ncat "%s" 2>/dev/null || echo "[]"\n' "$T/niwa-list" > "$T/bin/niwa"
+# With $T/niwa-fail there, the listing fails (exit 1).
+printf '#!/usr/bin/env bash\n[ "$1 ${2-}" = "list --json" ] || exit 2\n[ -e "%s" ] && exit 1\ncat "%s" 2>/dev/null || echo "[]"\n' "$T/niwa-fail" "$T/niwa-list" > "$T/bin/niwa"
 chmod +x "$T/bin/niwa"
 export NIWA="$T/bin/niwa"
 
@@ -313,6 +314,56 @@ NOREPO=$(grep -v -e ' --repo acme/widgets\( \|$\)' -e ' repos/acme/widgets\(/\|$
 eq "  ... every call (view, list, ref, repository, comparison) names acme/widgets" "" "$NOREPO"
 eq "  ... five calls" 5 "$(grep -c . "$GH_BOARD_DIR/calls")"
 rm -f "$T/niwa-list"
+
+echo "== the instance is what worker-join.sh wj_liveness reads of the same listing =="
+# Each case writes one listing and the Holdings rows, reads wj_liveness
+# directly from the workspace root (the holding by its kept identity, the
+# other holdings' identities claimed), and runs off-path-facts on a closed
+# unit with nothing beyond the default branch: live is `present`, gone is
+# `gone`, and unknown is a refusal (exit 2) with no facts stored.
+D1=0a1b2c3d-1111-4111-8111-111111111111
+D2=0a1b2c3d-2222-4222-8222-222222222222
+mkdir -p "$T/wj"
+wj_read() {
+    (cd "$WS" && PROG=off-path-facts-test && . "$PS/worker-join.sh" && wj_open "$T/wj" \
+        && R=$(cat "$BT_STATE/holdings") \
+        && wj_liveness "$(wj_holding_of feat-1 "$R")" "$(wj_claimed_of feat-1 "$R")" | jq -r '.liveness')
+}
+# wj_case <label> <listing> <holdings-jq-edit> <want-liveness> [niwa-fails]
+wj_case() {
+    at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; branch_at $HB 0
+    printf '%s\n' "$2" > "$T/niwa-list"
+    jq -c "$3" "$BT_STATE/holdings" > "$T/h" && cp "$T/h" "$BT_STATE/holdings"
+    rm -f "$T/niwa-fail"; [ -z "${5-}" ] || : > "$T/niwa-fail"
+    local lv want
+    lv=$(wj_read)
+    eq "$1: wj_liveness reads $4" "$4" "$lv"
+    case "$lv" in
+        live) want="0 ended present" ;;
+        gone) want="0 ended gone" ;;
+        *) want="2  " ;;
+    esac
+    run
+    eq "  ... off-path-facts reads the same" "$want" "$RC ${OUT%% feat-1*} $(facts | jq -r '.instance // ""')"
+    rm -f "$T/niwa-fail" "$T/niwa-list"
+}
+ROW1="{\"session_name\": \"feat_1-$HX\", \"name\": \"tsuku+feat_1-$HX\", \"path\": \"/w/feat_1-$HX\""
+wj_case "the topic's row listed" "[$ROW1}]" '.' live
+wj_case "nothing listed" '[]' '.' gone
+wj_case "a kept dispatch id the listing doesn't carry, the topic's row listed" "[$ROW1, \"dispatch_id\": \"$D2\"}]" \
+    ".[0].identity = {dispatch_id: \"$D1\"}" gone
+wj_case "a kept dispatch id the listing carries" "[$ROW1, \"dispatch_id\": \"$D1\"}]" \
+    ".[0].identity = {dispatch_id: \"$D1\"}" live
+wj_case "the topic's row claimed by another holding's kept identity" "[$ROW1, \"dispatch_id\": \"$D2\"}]" \
+    ". + [{worker: \"feat-2\", unit: \"Feature 2\", repo: \"acme/widgets\", branch: \"feat/y\", identity: {dispatch_id: \"$D2\"}}]" gone
+wj_case "two rows pairing with the topic" "[$ROW1}, {\"session_name\": \"feat_1-9f8e7d6c\", \"path\": \"/w/feat_1-9f8e7d6c\"}]" '.' unknown
+wj_case "a listing that isn't JSON" 'not json' '.' unknown
+wj_case "a listing that fails" "[$ROW1}]" '.' unknown fail
+at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; : > "$T/niwa-fail"
+run
+grep -q "listing-failed), so feat-1's instance can't be told" "$T/err" && ok "a failed listing's refusal says why" \
+    || bad "a failed listing's refusal says why" "$(cat "$T/err")"
+rm -f "$T/niwa-fail"
 
 echo
 echo "off-path-facts: $PASS passed, $FAIL failed"

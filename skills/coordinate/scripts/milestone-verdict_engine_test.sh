@@ -168,7 +168,7 @@ EOF
 MV=$(cat "$T/mv.md")
 # MV1's holding is merged and waiting for its teardown, as is Feature 1's on
 # the feature run below: each worker has finished, its one Claude job on this
-# host stopped (DC_CLAUDE_HOME, dispatch-common.sh dc_topic_stopped;
+# host stopped (DC_CLAUDE_HOME, worker-join.sh wj_jobs_finished;
 # shirabe#2080).
 export DC_CLAUDE_HOME="$T/claude"
 # A seeded job's listing row (dispatch-common.sh dc_job_row) comes from a

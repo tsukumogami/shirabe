@@ -32,7 +32,11 @@
 # durable verdict passes, an edited one fails its seal, a directed transition
 # since the teardown entry refuses the destroy. An instance niwa doesn't list
 # seals `absent` only when the listing read and parsed (a failed or garbled
-# listing is exit 2, nothing sealed); the gate answers 2 for it without
+# listing is exit 2, nothing sealed), and, as worker-join.sh reads the
+# worker, only when its instance directory is off the disk and no paired
+# Claude Code job is unfinished or unreadable (each of those, and two rows
+# for the topic, is exit 2, nothing sealed; a listed worker's row names the
+# instance inventoried); the gate answers 2 for it without
 # --absent-route, and with it 5 after `teardown: removed`, 6 after `stopped`;
 # read admits it only beside a handoff verdict saying `removed yes`.
 #
@@ -732,6 +736,7 @@ case "$(cat "$ST/niwa-mode")" in
     empty) printf '[]\n' ;;
     fails) echo "niwa: cannot read the workspace" >&2; exit 1 ;;
     garbled) printf 'not json\n' ;;
+    file) cat "$ST/niwa.json" ;;
 esac
 EOF
 chmod +x "$NBIN/niwa"
@@ -759,6 +764,61 @@ done
 printf 'empty' >"$ST/niwa-mode"
 (cd "$WS" && PATH="$NBIN:$PATH" bash "$S" --topic plugin-api >/dev/null 2>&1)
 eq  "unsealed: no instance is still exit 2 (no verdict to route)" 2 "$?"
+
+# Whether the worker is there is worker-join.sh's answer (wj_liveness), and a
+# gone worker seals absent only once its instance directory is off the disk
+# and no Claude Code job paired with it still runs here (wj_instance_dirs,
+# wj_jobs_clear). The jobs are read from a Claude home of the test's own,
+# through the Claude stand-in.
+export DC_CLAUDE_HOME="$T/chome" DC_CLAUDE_CLI="$HERE/testdata/claude"
+PJOB="$DC_CLAUDE_HOME/jobs/77aa77aa"
+# pjob <state>: a Claude Code job named for the worker's session, in <state>.
+pjob() {
+    mkdir -p "$PJOB"
+    printf '{"state":"%s","name":"plugin_api-1a2b3c4d","sessionId":"77aa77aa-0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
+}
+# stopped <label> <reason>: the seal exits 2, saying why, nothing sealed.
+stopped() {
+    rm -f "$ST/ctx/teardown_verdict"
+    TOK=$(seal_in_ws); RC=$?
+    eq  "$1: exit 2" 2 "$RC"
+    eq  "$1: prints no token" "" "$TOK"
+    has "$1: says why" "$(cat "$T/seal.err")" "$2"
+    [ -e "$ST/ctx/teardown_verdict" ] && bad "$1: nothing is sealed" "$(cat "$ST/ctx/teardown_verdict")" \
+        || ok "$1: nothing is sealed"
+}
+printf 'file' >"$ST/niwa-mode"
+# Live: the listing row paired with the topic names the instance inventoried.
+jq -nc --arg p "$I2" '[{name: "x+plugin_api-1a2b3c4d", path: $p, session_name: "plugin_api-1a2b3c4d"}]' >"$ST/niwa.json"
+rm -f "$ST/ctx/teardown_verdict"
+TOK=$(seal_in_ws); RC=$?
+eq  "live: the seal inventories the listed instance" "0|durable|instance $I2" \
+    "$RC|$(sed -n 1p "$ST/ctx/teardown_verdict" 2>/dev/null)|$(sed -n 2p "$ST/ctx/teardown_verdict" 2>/dev/null)"
+# Unknown: two rows for the topic.
+printf '[{"name":"a+plugin_api-1a2b3c4d","session_name":"plugin_api-1a2b3c4d"},{"name":"b+plugin_api-5e6f7a8b","session_name":"plugin_api-5e6f7a8b"}]\n' >"$ST/niwa.json"
+stopped "unknown (two rows for the topic)" "unknown (ambiguous)"
+printf '[]\n' >"$ST/niwa.json"
+# Gone, but the instance directory is still on disk.
+mkdir -p "$WS/x+plugin_api-1a2b3c4d"
+stopped "gone, but the instance directory is on disk" "its instance directory $WS/x+plugin_api-1a2b3c4d is still on disk"
+rmdir "$WS/x+plugin_api-1a2b3c4d"
+# Gone, but a paired job is unfinished.
+pjob working
+stopped "gone, but a paired job is unfinished" "a Claude Code job of its worker is still running"
+# Gone, a paired job reads done, but the agents read that would show its pid
+# fails.
+pjob done
+export CLAUDE_AGENTS_MODE=fail
+stopped "gone, but the agents read fails with a paired job" "its worker's Claude Code jobs could not be read"
+unset CLAUDE_AGENTS_MODE
+# Gone, off the disk, every paired job finished: absent.
+rm -f "$ST/ctx/teardown_verdict"
+TOK=$(seal_in_ws); RC=$?
+eq  "gone, off the disk, every paired job finished: absent is sealed" "0|absent|instance -|topic plugin-api" \
+    "$RC|$(tr '\n' '|' <"$ST/ctx/teardown_verdict" 2>/dev/null | sed 's/|$//')"
+rm -rf "$DC_CLAUDE_HOME"
+unset DC_CLAUDE_HOME DC_CLAUDE_CLI
+printf 'empty' >"$ST/niwa-mode"
 
 # The gate: absent is 2 without --absent-route (a template compiled before
 # the route), and with it 5 after removed, 6 after stopped, 2 otherwise.

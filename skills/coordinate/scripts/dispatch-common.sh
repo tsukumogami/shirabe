@@ -347,22 +347,6 @@
 #       messaging address. Returns 0; 1 when no job names the session or its
 #       name isn't a session name.
 #
-#   dc_topic_stopped <claude-home> <topic>
-#       0 when the topic's worker is stopped on this host: at least one
-#       Claude job under <claude-home>/jobs carries the topic's session (its
-#       state file's `name` passes dc_session_matches) and every such job is
-#       finished (dc_job_finished, given the job's dc_job_row: the same
-#       listing-row pid check dc_session_live applies, so a worker whose state
-#       file reads done while its listing row shows its live pid is not
-#       stopped, shirabe#1594). 1 otherwise: no job for the topic is seen
-#       here (a worker on another host, or none yet), one of them is
-#       unfinished, a state file that names the topic's slug can't be
-#       read, or the listing can't be read (dc_job_row's 2, shirabe#2134).
-#       Only a positive answer frees anything, so every doubt reads as not
-#       stopped. reconcile-check.sh reads it; a holding's cap count and
-#       handover read worker-join.sh wj_jobs_finished instead, which pairs
-#       jobs by the holding's kept identity.
-#
 #   dc_job_row <job-id>
 #       Prints the job's row from `claude agents --json --all` as compact
 #       JSON, for dc_job_finished, or `{}` when the listing has no row for
@@ -1111,24 +1095,6 @@ dc_claude_name() {
     name=$(jq -r '.name // "" | strings' "$home/jobs/$job/state.json" 2>/dev/null) || return 1
     [[ $name =~ $DC_RE_SESSION ]] || return 1
     printf '%s\n' "$name"
-}
-
-dc_topic_stopped() {
-    local home="$1" topic="$2" slug f name job row seen=0
-    slug=$(dc_niwa_slug "$topic")
-    [ -n "$slug" ] && [ -d "$home/jobs" ] || return 1
-    # A grep for the slug picks the few state files worth parsing, so a large
-    # jobs directory costs one grep per holding rather than one jq per job.
-    while IFS= read -r f; do
-        name=$(jq -r '.name // "" | strings' "$f" 2>/dev/null) || return 1
-        dc_session_matches "$topic" "$name" || continue
-        job=${f%/state.json}
-        job=${job##*/}
-        row=$(dc_job_row "$job") || return 1
-        dc_job_finished "$home" "$job" "$row" > /dev/null || return 1
-        seen=1
-    done < <(grep -lF -- "$slug-" "$home"/jobs/*/state.json 2>/dev/null)
-    [ "$seen" = 1 ]
 }
 
 dc_job_row() {

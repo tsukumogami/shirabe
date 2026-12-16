@@ -66,8 +66,10 @@
 #   --topic     the worker's dispatch topic; with --seal it is read from the
 #               session's `teardown_topic` context key instead, as every other
 #               step reads its inputs, and --topic is refused
-#   --instance  the instance directory; found by the topic's worker session
-#               in `niwa list --json` when absent
+#   --instance  the instance directory; when absent, the path of the
+#               listing row worker-join.sh wj_liveness pairs with the
+#               topic's holding (its kept identity, else the topic's niwa
+#               session name) in `niwa list --json`
 #   --seal      run as the teardown_inventory state's default action: store the verdict
 #               in the context key `teardown_verdict` through the record
 #               feature's seal helper and print the bare token
@@ -79,11 +81,16 @@
 #               stored verdict against the seal, so it can't be edited after
 #               the fact, and the destroy directive reads it through
 #               teardown-verdict.sh, which also refuses a destroy entered by a
-#               directed transition (koto#251). When niwa's listing was read
-#               and parsed and holds no instance for the topic, the verdict is
-#               `absent`, `instance -`, `topic <topic>` and nothing more: the
-#               worker's instance is already gone. A listing that can't be
-#               read or parsed still exits 2 with nothing sealed.
+#               directed transition (koto#251). When the worker reads gone
+#               (niwa's listing was read and parsed and holds no instance
+#               for it), its instance directory is off the disk
+#               (wj_instance_dirs) and no paired Claude Code job is still
+#               running (wj_jobs_clear 0), the verdict is `absent`,
+#               `instance -`, `topic <topic>` and nothing more: the worker's
+#               instance is already gone. A worker that reads unknown (a
+#               listing that can't be read or parsed, two rows for it), or
+#               gone with its directory on disk or a paired job unfinished
+#               or unreadable, exits 2 with nothing sealed.
 #
 # Output: one line per repository, `durable <path> (vs <target>)` or
 # `unique <path>: <why> (vs <target>)` or `error <path>: <why>`, each path
@@ -112,6 +119,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/dispatch-common.sh"
 # shellcheck source=inventory-common.sh
 . "$HERE/inventory-common.sh"
+# shellcheck source=worker-join.sh
+declare -F wj_open >/dev/null || . "$HERE/worker-join.sh"
 
 GH="${GH:-gh}"
 FETCH_SECS="${TEARDOWN_FETCH_SECS:-6}"
@@ -156,13 +165,15 @@ unfound() {
     exit 0
 }
 
-# absent: under --seal, niwa's listing was read and parsed and holds no
-# instance for the topic. That is a fact about the workspace, not a failed
-# read, so it is sealed as its own word rather than as an error: the gate
-# routes it by the coordinator's latest teardown evidence (a unit already
-# removed outside the pass, or a stop that found nothing to stop). Only
-# dc_find_session's 1 reaches here; a listing that fails to read or parse is
-# still exit 2 with nothing sealed.
+# absent: under --seal, the worker reads gone (worker-join.sh wj_liveness:
+# niwa's listing was read and parsed and holds no instance for the holding),
+# its instance directory is off the disk and no Claude Code job paired with
+# it still runs here. That is a fact about the workspace, not a failed read,
+# so it is sealed as its own word rather than as an error: the gate routes it
+# by the coordinator's latest teardown evidence (a unit already removed
+# outside the pass, or a stop that found nothing to stop). A worker that
+# reads unknown, or gone with its directory still on disk or a paired job
+# unfinished or unreadable, is still exit 2 with nothing sealed.
 absent() {
     printf '%s: niwa lists no instance for %s\n' "$PROG" "$TOPIC" >&2
     printf 'absent\ninstance -\ntopic %s\n' "$TOPIC" >"$WORK/sealed"
@@ -182,14 +193,39 @@ if [ "$SEAL" = 1 ]; then
 fi
 dc_valid_topic "$TOPIC" || usage
 
+# stop <reason>: the instance can't be decided on this tick: exit 2, nothing
+# sealed.
+stop() { printf '%s: %s\n' "$PROG" "$1" >&2; exit 2; }
+
 if [ -z "$INSTANCE" ]; then
-    ROOT=$(dc_workspace_root) || unfound "no workspace root found"
-    FOUND=$(dc_find_session "$ROOT" "$TOPIC")
-    case "$?" in
-        0) INSTANCE=${FOUND#*	} ;;
-        1) [ "$SEAL" = 1 ] && absent
-           unfound "no instance for $TOPIC" ;;
-        *) printf '%s: niwa list could not be read\n' "$PROG" >&2; exit 2 ;;
+    dc_workspace_root >/dev/null || unfound "no workspace root found"
+    # The worker, as worker-join.sh reads it for the cap count: the holding
+    # the record keeps for the topic (just the topic when there is no session
+    # or the record can't be read), against niwa's listing.
+    wj_open "$WORK" || stop "the niwa listing step could not be opened"
+    ROWS='[]'
+    if [ -n "$SESSION" ]; then ROWS=$(dc_record_list "$SESSION" 2>/dev/null) || ROWS='[]'; fi
+    HOLD=$(wj_holding_of "$TOPIC" "$ROWS")
+    LIVE=$(wj_liveness "$HOLD" "$(wj_claimed_of "$TOPIC" "$ROWS")") || stop "the holding for $TOPIC can't be read against niwa's listing"
+    case "$(printf '%s' "$LIVE" | jq -r '.liveness // ""')" in
+        live)
+            INSTANCE=$(printf '%s' "$LIVE" | jq -r '.row.path // "" | strings')
+            [ -n "$INSTANCE" ] || unfound "niwa's row for $TOPIC names no instance path" ;;
+        gone)
+            # Gone from the listing is absent only once the instance directory
+            # is off the disk and no paired Claude Code job still runs here.
+            if DIRS=$(wj_instance_dirs "$HOLD"); then
+                stop "niwa lists no instance for $TOPIC, but its instance directory ${DIRS%%$'\n'*} is still on disk"
+            fi
+            wj_jobs_clear "$HOLD"
+            case $? in
+                0) ;;
+                1) stop "niwa lists no instance for $TOPIC, but a Claude Code job of its worker is still running on this host" ;;
+                *) stop "niwa lists no instance for $TOPIC, but its worker's Claude Code jobs could not be read" ;;
+            esac
+            [ "$SEAL" = 1 ] && absent
+            unfound "no instance for $TOPIC" ;;
+        *) stop "whether the worker of $TOPIC is there can't be told from niwa's listing: unknown ($(printf '%s' "$LIVE" | jq -r '.reason // ""'))" ;;
     esac
 fi
 INSTANCE=$(cd "$INSTANCE" 2>/dev/null && pwd -P) || unfound "no instance directory for $TOPIC"
