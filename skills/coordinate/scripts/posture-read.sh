@@ -93,12 +93,11 @@
 #                      held, decider session, author exclusion on     deny
 #                        (the escalation target settles it)
 #                    teardown reads as below, or by the own-worker rule.
-#   record-unusable  merge and release are deny (niwa answers this only for
-#                    the dispatch's own session, so it can't show the grant);
-#                    every other step reads as below. This is stricter than
-#                    today's reading, never a widening of it, so it stays.
-#   anything else    (not-dispatched, a failed lookup, no lookup) every step
-#                    reads as below, as it did before the grant existed.
+#   anything else    (record-unusable, not-dispatched, a failed lookup, no
+#                    lookup) every step reads as below, as it did before the
+#                    grant existed. record-unusable takes no step away
+#                    either: niwa's hook allows or refuses the step's command,
+#                    and shirabe doesn't refuse on niwa's behalf.
 # Whenever the answer isn't a usable bound one, the detail's grant_check
 # carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
 # found`, `no session id` (none, or a malformed one), `no instance root` or
@@ -739,8 +738,6 @@ GRANT
     fi
     if [ "$ALL_UNREAD" = 1 ] && [ -z "$IROOT$WROOT" ]; then
         v=unread; why="no niwa instance or workspace root found"
-    elif [ "$GRANT_STATE" = record-unusable ] && { [ "$step" = merge ] || [ "$step" = release ]; }; then
-        v=deny; why="niwa authority check: the session's dispatch record is unusable"; src=grant
     else
         for kind in deny ask allow; do
             while IFS='	' read -r k rule; do
