@@ -18,8 +18,9 @@
 # the roadmap's `# ` heading (a leading `ROADMAP: ` removed) and its body the
 # frontmatter `theme` text. A milestone is unfinished while its Status doesn't
 # close (the status table's `closes`, read through state-common.sh): its issue
-# lands in the repository its `**Issue:** owner/repo` line names, or the
-# roadmap's own without one. Its title is the heading's title, its tag left
+# lands in the roadmap's own repository, whatever its `**Issue:**` line holds
+# short of a recorded `owner/repo#n` pointer; a bare `owner/repo` is unpaired
+# and the new pointer replaces it. Its title is the heading's title, its tag left
 # out, and its body the Outcome and then the Evidence clauses. Nothing else
 # goes into either: no tool name, run id, label or comment.
 #
@@ -67,11 +68,6 @@
 # <TAG|roadmap> <owner/repo#n>`, is recorded as a created one is, and is
 # linked by the rule creation links by unless it is already a sub-issue; its
 # title, body and state are never touched.
-#
-# A milestone is refused, and the others still go ahead, when its target is
-# another owner's repository (`owner`), or when the pair's visibility says it
-# can't be published (`visibility`): a public roadmap naming a private
-# repository, an internal repository, or one whose visibility can't be read.
 #
 # A private roadmap's milestone landing in a public repository of the same
 # owner is published from the author's one-line `**Public title:**` and
@@ -134,7 +130,7 @@
 # -- close it by hand`, `linked <TAG> <owner/repo#n>` (a link at creation or
 # adoption), `linked <owner/repo#n>` (a link repaired), `unchanged
 # <owner/repo#n>`, `recorded <path>`, `pr <url>`, `pending <url>`, `refused
-# <TAG|roadmap> <reason> -- <edit>` (reasons `owner`, `visibility`,
+# <TAG|roadmap> <reason> -- <edit>` (reasons `visibility`,
 # `public-field-missing`, `leak:<rule>` and `ambiguous`), `awaiting-verdict
 # <TAG> <owner/repo#n>`, `disagree <TAG|roadmap> <owner/repo#n> <want>
 # <have>`, `missing <TAG>`, `leak-drift <TAG> <rule>`, `closed <owner/repo#n>
@@ -432,7 +428,6 @@ else
     fi
 fi
 ri_repo_ok "$ROADMAP_REPO" || { echo "$PROG: $ROADMAP_REPO is not an owner/repo" >&2; exit 64; }
-OWNER=${ROADMAP_REPO%%/*}
 RERUN="$PROG ensure $ROADMAP_FILE"
 [ "$NO_PR" = 1 ] && RERUN="$RERUN --no-pr"
 [ "$ACTIVATING" = 1 ] && RERUN="$RERUN --activating"
@@ -549,18 +544,10 @@ while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
     fi
     # A finished milestone gets no new issue.
     jq -e .closes "$T/m.json" > /dev/null && continue
-    if [ -z "$ISSUE" ]; then
-        TARGET=$ROADMAP_REPO
-    elif ri_repo_ok "$ISSUE"; then
-        TARGET=$ISSUE
-    else
-        echo "refused $TAGV visibility -- edit the **Issue:** line of $TAGV to name a repository this roadmap may record"
-        REFUSED=1; continue
-    fi
-    if [ "${TARGET%%/*}" != "$OWNER" ]; then
-        echo "refused $TAGV owner -- edit the **Issue:** line of $TAGV to name a repository this roadmap may record"
-        REFUSED=1; continue
-    fi
+    # Every new milestone issue goes to the roadmap's repository. An Issue
+    # line that holds anything but a pointer (a bare owner/repo, #n, a URL)
+    # is unpaired, and the pointer made here replaces it.
+    TARGET=$ROADMAP_REPO
     ri_visibility "$TARGET"
     TVIS=$RI_V
     PUBLISH=0
