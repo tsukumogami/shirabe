@@ -910,8 +910,9 @@ lib_row_merged() {
     printf '%s' "$1" | jq -e '((.verified_head // "") != "") and ((.pull_request // "") == "")' > /dev/null
 }
 
-# lib_worker_finished <row-json> [<identity-json-file>]: has the row's worker finished, so it has
-# nothing left to report? The pair lib_row_merged reads doesn't say so alone:
+# lib_worker_finished <row-json> [<identity-json-file>]: has the row's
+# worker finished, so it has nothing left to report? The pair lib_row_merged
+# reads doesn't say so alone:
 # a worker that goes on past its unit's first merged pull request keeps that
 # Verified head and a blank Pull request cell until it links the next one
 # (shirabe#2080). A leg-bound row's worker has finished when its leg is no
@@ -925,8 +926,8 @@ lib_row_merged() {
 # kept identity. The caller opens the worker-join step (wj_open) first;
 # without one the listing reads unknown and only the jobs decide. A leg this
 # store doesn't hold, a failed read, an unknown worker with no finished job,
-# or no job seen here is not finished: the worker is treated as live. The handover's live set and the reconcile
-# report's teardown read it beside lib_row_merged; a merged row (the pair)
+# or no job seen here is not finished: the worker is treated as live. The
+# handover's live set reads it beside lib_row_merged; a merged row (the pair)
 # whose worker has finished is merged and waiting only for its teardown.
 lib_worker_finished() {
     local rp req leg out
@@ -1007,16 +1008,17 @@ LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped
 # kept until its pull request merges, but nothing runs for it, so it takes no
 # slot under the cap whatever its pull request's state (shirabe#1419). With
 # no job seen here, two workers' jobs matching its topic, or a failed read,
-# the row isn't stopped. The stopped mark is set beside parked and merged, not in place of
-# them: it takes a row out of the active count only, and a row that is both
-# stopped and parked still counts as parked. Each row also gets `liveness`
-# (live, gone or unknown) and its `reason`, from worker-join.sh wj_liveness:
-# the step opens in the directory <out> is in, so the listing is read once
-# for every row. A gone worker, one a good listing no longer shows, holds no
-# slot either, and a row whose listing couldn't be read (unknown) keeps its
-# slot. With <identity-json-file> (rs_record's <out>.identity, {worker:
-# identity}), each row is paired by its kept identity; without, by its topic,
-# with the rows every other holding's kept identity pairs with left out. A row
+# the row isn't stopped. The stopped mark is set beside parked and merged,
+# not in place of them: it takes a row out of the active count only, and a
+# row that is both stopped and parked still counts as parked. Each row also
+# gets `liveness` (live, gone or unknown) and its `reason`, from
+# worker-join.sh wj_liveness: the step opens in the directory <out> is in, so
+# the listing is read once for every row. A gone worker, one a good listing
+# no longer shows, holds no slot either, and a row whose listing couldn't
+# be read (unknown) keeps its slot. With <identity-json-file> (rs_record's
+# <out>.identity, {worker: identity}), each row is paired by its kept
+# identity; without, by its topic, with the rows every other holding's kept
+# identity pairs with left out. A row
 # paired by its topic alone whose one match wj_storable takes gets a line
 # {worker, identity} in <out>.store, the identity that row gives; the caller
 # decides whether to keep it (pick-facts.sh does).
@@ -1025,7 +1027,6 @@ LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped
 # counted. Returns 2 on a failed read.
 lib_parked() {
     local n i row vh pr st mg sp lv claimed
-    declare -F dc_job_finished > /dev/null || . "$HERE/dispatch-common.sh" || return 2
     declare -F wj_jobs_finished > /dev/null || . "$HERE/worker-join.sh" || return 2
     # The step's listing cache goes in the caller's own directory, beside <out>.
     wj_open "$(dirname "$2")" || return 2
