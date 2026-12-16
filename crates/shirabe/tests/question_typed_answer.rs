@@ -7,6 +7,11 @@
 //! command hands koto the turn's pointer, the digest of its text and the
 //! option or the owner's words, and koto checks them against the record.
 //! What real koto decides is in scripts/question-commands_test.sh.
+//!
+//! The record is read where koto reads it, under the account's home from
+//! the user database, so each test writes its record there, in a project
+//! directory and under a harness session id of its own, and removes the
+//! directory when it is done, as scripts/question-commands_test.sh does.
 
 mod guard_records;
 mod question_support;
@@ -18,7 +23,6 @@ use question_support::{good, json, stored_of, Standin};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-const HID: &str = "harness-one";
 const QUESTION: &str = "sid-solo/000000000001";
 
 fn guard_fixture(name: &str) -> PathBuf {
@@ -27,36 +31,94 @@ fn guard_fixture(name: &str) -> PathBuf {
         .join(format!("{name}.record.jsonl"))
 }
 
-/// A harness directory under the stand-in's root holding `fixture` as the
-/// record of harness session `HID`, or no record at all.
-fn harness(s: &Standin, fixture: Option<&str>) -> PathBuf {
-    let dir = s.root.join("claude");
-    let proj = dir.join("projects").join("p");
-    std::fs::create_dir_all(&proj).unwrap();
-    if let Some(f) = fixture {
-        guard_records::place_record(&guard_fixture(f), &proj.join(format!("{HID}.jsonl")));
+/// The account's home directory from the user database, where koto and
+/// shirabe read a typed reply's record.
+fn account_home() -> PathBuf {
+    use std::ffi::CStr;
+    // SAFETY: getpwuid_r writes only into the buffers passed, which outlive
+    // the read of `pw_dir`.
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut buf = vec![0 as libc::c_char; 16 * 1024];
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let rc = libc::getpwuid_r(
+            libc::getuid(),
+            &mut pwd,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut result,
+        );
+        assert!(rc == 0 && !result.is_null(), "no account home");
+        PathBuf::from(CStr::from_ptr(pwd.pw_dir).to_str().unwrap())
     }
-    dir
 }
 
+/// A project directory under the account's home holding the record of a
+/// harness session id of its own; removed when dropped.
+struct Home {
+    dir: PathBuf,
+    hid: String,
+}
+
+impl Home {
+    fn record(&self) -> PathBuf {
+        self.dir.join(format!("{}.jsonl", self.hid))
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A fresh [`Home`] holding `fixture` as its record, or no record at all.
+fn harness(_s: &Standin, fixture: Option<&str>) -> Home {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let tag = format!(
+        "{}.{}.{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = account_home()
+        .join(".claude/projects")
+        .join(format!("shirabe-typed-answer-test.{tag}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let home = Home {
+        dir,
+        // Letters, digits and dashes only, as niwa names a ledger file.
+        hid: format!("shirabe-typed-test-{}", tag.replace('.', "-")),
+    };
+    if let Some(f) = fixture {
+        guard_records::place_record(&guard_fixture(f), &home.record());
+    }
+    home
+}
+
+/// "HID" in a value stands for the [`Home`]'s harness session id.
 const ATTENDED: [(&str, &str); 2] = [
     ("CLAUDE_CODE_SESSION_ATTENDED", "1"),
-    ("CLAUDE_CODE_SESSION_ID", HID),
+    ("CLAUDE_CODE_SESSION_ID", "HID"),
 ];
 
 fn answer_typed(
     s: &Standin,
-    dir: &Path,
+    h: &Home,
     flag: &[&str],
     env: &[(&str, &str)],
 ) -> std::process::Output {
     let mut args = vec!["answer", QUESTION, "--in", "manager", "--typed"];
     args.extend_from_slice(flag);
     let mut c = s.cmd(&args);
-    c.env("CLAUDE_CONFIG_DIR", dir)
+    c.env_remove("CLAUDE_CONFIG_DIR")
         .env("SHIRABE_PRE_ACTION_HOOK", "off");
     for (k, v) in env {
-        c.env(k, v);
+        c.env(k, if *v == "HID" { h.hid.as_str() } else { v });
     }
     c.output().unwrap()
 }
@@ -89,18 +151,19 @@ fn digest(text: &str) -> String {
 }
 
 /// A record of two typed turns, the second `woke_ms`, and a niwa workspace
-/// whose session-state directory holds the ledger for `HID`.
-fn woken(s: &Standin, woke_ms: i64) -> (PathBuf, PathBuf) {
+/// whose session-state directory holds the ledger for the harness session.
+fn woken(s: &Standin, woke_ms: i64) -> (Home, PathBuf) {
     let dir = harness(s, None);
+    let hid = dir.hid.clone();
     let turn = |pid: &str, index: u64, at: &str, text: &str| {
         json!({"type":"user","promptId":pid,"turnPromptId":pid,"isSidechain":false,
                "origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human",
-               "timestamp":at,"sessionId":HID,"message":{"role":"user","content":text},
+               "timestamp":at,"sessionId":hid,"message":{"role":"user","content":text},
                "turnPosition":{"promptIndex":index,"turnIndex":index}})
         .to_string()
     };
     std::fs::write(
-        dir.join("projects/p").join(format!("{HID}.jsonl")),
+        dir.record(),
         format!(
             "{}\n{}\n",
             turn("brief", 1, &stamp(woke_ms - 60 * 60_000), "the brief"),
@@ -116,10 +179,10 @@ fn woken(s: &Standin, woke_ms: i64) -> (PathBuf, PathBuf) {
     (dir, state)
 }
 
-fn write_ledger(state: &Path, at_ms: i64) {
+fn write_ledger(state: &Path, hid: &str, at_ms: i64) {
     use std::os::unix::fs::PermissionsExt;
-    let p = state.join(format!("{HID}.json"));
-    let body = json!({"schema":"niwa.session-state/v1","session_id":HID,
+    let p = state.join(format!("{hid}.json"));
+    let body = json!({"schema":"niwa.session-state/v1","session_id":hid,
            "ledger":[{"at":stamp(at_ms),"kind":"observe",
                       "by":{"watcher":{"pid":1,"host":"h","start":stamp(at_ms - 60_000)},
                             "armed_by_user":"u"}}]});
@@ -134,7 +197,7 @@ fn a_typed_answer_is_refused_unless_the_owner_typed_the_latest_turn() {
     // written.
     let unattended = [
         ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
-        ("CLAUDE_CODE_SESSION_ID", HID),
+        ("CLAUDE_CODE_SESSION_ID", "HID"),
     ];
     let cases: Vec<(&str, Option<&str>, Vec<(&str, &str)>)> = vec![
         ("no variables at all", None, vec![]),
@@ -178,7 +241,7 @@ fn a_typed_answer_is_refused_unless_the_owner_typed_the_latest_turn() {
             Some("typed-later-turn"),
             vec![
                 ("KOTO_RUN_MODE", "unattended"),
-                ("CLAUDE_CODE_SESSION_ID", HID),
+                ("CLAUDE_CODE_SESSION_ID", "HID"),
             ],
         ),
     ];
@@ -209,7 +272,7 @@ fn a_typed_answer_is_refused_in_a_wake_up_niwas_ledger_claims() {
     let s = Standin::new();
     typed_koto(&s);
     let (dir, state) = woken(&s, woke);
-    write_ledger(&state, woke - 1000);
+    write_ledger(&state, &dir.hid, woke - 1000);
     let state_s = state.display().to_string();
     let mut env = ATTENDED.to_vec();
     env.push(("NIWA_SESSION_STATE_DIR", state_s.as_str()));
@@ -327,10 +390,11 @@ fn a_typed_option_pick_is_handed_to_koto_with_the_turn_and_its_digest() {
         String::from_utf8_lossy(&out.stdout)
     );
     let j = json(&out.stdout);
-    assert_eq!(j["typed"], json!(format!("{HID}/LATER-ID-2")), "{j}");
+    let hid = &dir.hid;
+    assert_eq!(j["typed"], json!(format!("{hid}/LATER-ID-2")), "{j}");
     assert_eq!(j["reading"], json!("verified"), "{j}");
     let want = format!(
-        "decisions answer solo 000000000001 --in manager --by person:owner --typed {HID}/LATER-ID-2 --digest {} --option Postgres",
+        "decisions answer solo 000000000001 --in manager --by person:owner --typed {hid}/LATER-ID-2 --digest {} --option Postgres",
         digest("LATER-TEXT-39")
     );
     assert_eq!(answers(&s), vec![want], "{:?}", s.log());
@@ -348,11 +412,20 @@ fn the_owners_words_are_read_from_the_turn() {
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
+    // The words reach koto on its standard input, never in its arguments.
     let want = format!(
-        "decisions answer solo 000000000001 --in manager --by person:owner --typed {HID}/LATER-ID-2 --digest {} --words LATER-TEXT-39",
+        "decisions answer solo 000000000001 --in manager --by person:owner --typed {}/LATER-ID-2 --digest {} --words-file -",
+        dir.hid,
         digest("LATER-TEXT-39")
     );
     assert_eq!(answers(&s), vec![want], "{:?}", s.log());
+    assert_eq!(
+        std::fs::read_to_string(s.data.join("words-stdin")).unwrap(),
+        "LATER-TEXT-39"
+    );
+    assert!(!std::fs::read_to_string(s.data.join("rawlog"))
+        .unwrap()
+        .contains("LATER-TEXT-39"));
 }
 
 #[test]
@@ -384,4 +457,135 @@ fn koto_refusing_the_turn_records_nothing_and_keeps_nothing() {
         "{}",
         String::from_utf8_lossy(&relay.stdout)
     );
+}
+
+/// A record whose opening turn is a brief an hour ago and whose latest
+/// turn, a minute ago, holds `text` with prompt source `source` (none when
+/// `None`).
+fn later_turn(h: &Home, text: &str, source: Option<&str>) {
+    let now = now_ms();
+    let turn = |pid: &str, index: u64, at: i64, text: &str, source: Option<&str>| {
+        let mut e = json!({"type":"user","promptId":pid,"turnPromptId":pid,"isSidechain":false,
+               "origin":{"kind":"human"},"turnOrigin":"human",
+               "timestamp":stamp(at),"sessionId":h.hid,"message":{"role":"user","content":text},
+               "turnPosition":{"promptIndex":index,"turnIndex":index}});
+        if let Some(s) = source {
+            e["promptSource"] = json!(s);
+        }
+        e.to_string()
+    };
+    std::fs::write(
+        h.record(),
+        format!(
+            "{}\n{}\n",
+            turn("brief", 1, now - 60 * 60_000, "the brief", Some("typed")),
+            turn("reply", 2, now - 60_000, text, source)
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_reply_typed_while_a_turn_ran_or_from_a_suggestion_is_the_owners() {
+    // koto and the question guard read a queued prompt, an accepted
+    // suggestion and an entry with no prompt source as typed by the person;
+    // so does the typed answer.
+    for source in [Some("queued"), Some("suggestion_accepted"), None] {
+        let s = Standin::new();
+        typed_koto(&s);
+        let h = harness(&s, None);
+        later_turn(&h, "go with postgres", source);
+        let out = answer_typed(&s, &h, &["--words"], &ATTENDED);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{source:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let want = format!(
+            "decisions answer solo 000000000001 --in manager --by person:owner --typed {}/reply --digest {} --words-file -",
+            h.hid,
+            digest("go with postgres")
+        );
+        assert_eq!(answers(&s), vec![want], "{source:?}: {:?}", s.log());
+        assert_eq!(
+            std::fs::read_to_string(s.data.join("words-stdin")).unwrap(),
+            "go with postgres",
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reply_from_a_source_no_person_entered_is_refused() {
+    let s = Standin::new();
+    typed_koto(&s);
+    let h = harness(&s, None);
+    later_turn(&h, "go with postgres", Some("system"));
+    let out = answer_typed(&s, &h, &["--option", "Postgres"], &ATTENDED);
+    assert_eq!(
+        out.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(s.log().is_empty(), "{:?}", s.log());
+}
+
+#[test]
+fn a_secret_shaped_reply_is_refused_before_koto_records_it() {
+    let secret = format!("postgres, and the token is ghp_{}", "z".repeat(30));
+    for flag in [&["--option", "Postgres"][..], &["--words"][..]] {
+        let s = Standin::new();
+        typed_koto(&s);
+        let h = harness(&s, None);
+        later_turn(&h, &secret, Some("typed"));
+        let out = answer_typed(&s, &h, flag, &ATTENDED);
+        assert_ne!(out.status.code(), Some(0), "{flag:?}");
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("reply"), "{flag:?}: {j}");
+        assert!(answers(&s).is_empty(), "{flag:?}: {:?}", s.log());
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!all.contains("ghp_"), "{flag:?}: the refusal echoed it");
+    }
+}
+
+#[test]
+fn a_record_koto_cannot_find_is_refused_before_koto_is_asked() {
+    // With CLAUDE_CONFIG_DIR set the harness keeps its record where koto
+    // doesn't read it; two records for the session are one too many for
+    // koto. Neither reaches koto.
+    let s = Standin::new();
+    typed_koto(&s);
+    let h = harness(&s, Some("typed-later-turn"));
+    let mut env = ATTENDED.to_vec();
+    let dir = s.root.join("claude");
+    let dir_s = dir.display().to_string();
+    env.push(("CLAUDE_CONFIG_DIR", dir_s.as_str()));
+    let out = answer_typed(&s, &h, &["--words"], &env);
+    assert_eq!(
+        out.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(s.log().is_empty(), "{:?}", s.log());
+
+    let s = Standin::new();
+    typed_koto(&s);
+    let h = harness(&s, Some("typed-later-turn"));
+    let twin = harness(&s, None);
+    std::fs::copy(h.record(), twin.dir.join(format!("{}.jsonl", h.hid))).unwrap();
+    let out = answer_typed(&s, &h, &["--words"], &ATTENDED);
+    assert_eq!(
+        out.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(s.log().is_empty(), "{:?}", s.log());
 }

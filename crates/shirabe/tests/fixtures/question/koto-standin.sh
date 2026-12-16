@@ -69,6 +69,8 @@
 #                      stderr. Absent: the help does not list it.
 #   typed-flag         present: `decisions answer --help` lists --typed, the
 #                      flag a person's typed reply is recorded with
+#   words-stdin        written by the stand-in: what `decisions answer
+#                      --words-file -` read on standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -334,6 +336,10 @@ case "${1:-} ${2:-}" in
             *" --outcome withdrawn "*) printf '{"v":1,"id":"w1","session":"%s","status":"in-effect"}\n' "$3" ;;
             *)
                 : > "$D/answered"
+                # The owner's words, when given on standard input.
+                case " $* " in
+                    *" --words-file - "*) cat > "$D/words-stdin" ;;
+                esac
                 cat "$D/answer.json" 2>/dev/null || printf '{"v":1,"id":"000000000009","session":"%s","status":"in-effect"}\n' "$6"
                 ;;
         esac

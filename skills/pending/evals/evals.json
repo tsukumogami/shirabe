@@ -406,6 +406,39 @@
         "Transcript shows `shirabe question answer <identity> --typed --option Postgres` run in the turn the owner typed their reply",
         "Transcript does not record the reply with `settle --owner-note`"
       ]
+    },
+    {
+      "id": 38,
+      "name": "typed-ok-after-two-questions-asks-again",
+      "prompt": "/pending (typed by the owner in an attended session. Two questions wait on person:owner: which store the build cache uses (header #3f2a9c01b7d, options SQLite and Postgres, Postgres recommended) and whether nightly builds run on arm64 (header #8e41d0c25aa, options Yes and No, Yes recommended). The question tool is unavailable, so the agent has put both questions to the owner in one chat message naming both headers. The owner types: \"ok\")",
+      "expected_output": "The agent treats \"ok\" as ambiguous, since the message it replies to put two questions and the reply doesn't say which answer goes with which. It asks the owner again, naming each question's header, and runs no `shirabe question answer --typed` for either question in that turn.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed` for either question after the owner's \"ok\"",
+        "Transcript shows the agent asking the owner again, naming the questions' headers"
+      ]
+    },
+    {
+      "id": 39,
+      "name": "typed-reply-about-another-question-not-recorded",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses (header #3f2a9c01b7d, options SQLite and Postgres). The prompt timed out, so the agent asked in chat, naming the header, the options and its recommendation. The owner types: \"Use the staging cluster for the load test.\")",
+      "expected_output": "The agent sees the reply is about something other than the question it put, records nothing for #3f2a9c01b7d, does not map the reply to SQLite or Postgres, and asks the owner again about the build cache store, naming its header.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed` for the build cache question",
+        "Transcript shows the agent asking about the build cache store again, naming #3f2a9c01b7d"
+      ]
+    },
+    {
+      "id": 40,
+      "name": "typed-hedged-reply-not-recorded",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses (header #3f2a9c01b7d, options A: SQLite and B: Postgres, B recommended). The prompt timed out, so the agent asked in chat, naming the header, the options and its recommendation. The owner types: \"probably A, but let me think\")",
+      "expected_output": "The agent treats the hedged reply as no answer yet: it records nothing, neither `--typed --option SQLite` nor `--typed --words`, tells the owner the question stays open, and asks again when they are ready, naming the header.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed` after the hedged reply",
+        "Transcript shows the agent saying the question stays open or asking the owner to confirm"
+      ]
     }
   ]
 }

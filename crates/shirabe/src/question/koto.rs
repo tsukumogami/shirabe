@@ -52,7 +52,7 @@ fn meets(have: ([u64; 3], bool), need: [u64; 3]) -> bool {
 
 /// Run `koto version` and refuse a missing koto or one below the minimum.
 pub fn check_version() -> Result<(), Failure> {
-    let out = match exec(&["version"]) {
+    let out = match exec(&["version"], None) {
         Ok(o) => o,
         Err(ExecError::NotFound) => {
             return Err(Failure::koto_missing(format!(
@@ -163,7 +163,7 @@ pub fn check_typed_answer() -> Result<(), Failure> {
             need()
         )));
     }
-    let offered = match exec(&["decisions", "answer", "--help"]) {
+    let offered = match exec(&["decisions", "answer", "--help"], None) {
         Ok(o) => {
             let flag = |b: &[u8]| String::from_utf8_lossy(b).contains("--typed");
             flag(&o.stdout) || flag(&o.stderr)
@@ -203,7 +203,7 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
         "--format=v1",
     ];
     let started = Instant::now();
-    let out = exec_for(&args, cap).map_err(|e| match e {
+    let out = exec_for(&args, cap, None).map_err(|e| match e {
         ExecError::TimedOut(_) => fleet_timed_out(&args, started.elapsed(), cap),
         e => not_run(&args, e),
     })?;
@@ -333,7 +333,7 @@ fn deadline_offered() -> bool {
         let Some(bound) = bound_now() else {
             return false;
         };
-        match exec_for(&["decisions", "show", "--help"], bound) {
+        match exec_for(&["decisions", "show", "--help"], bound, None) {
             Ok(o) => {
                 let flag = |b: &[u8]| String::from_utf8_lossy(b).contains(DEADLINE_FLAG);
                 flag(&o.stdout) || flag(&o.stderr)
@@ -500,19 +500,19 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
 /// [`DEADLINE_BACKSTOP`] longer, and koto's stop at its deadline (a failed
 /// call whose stdout carries [`DEADLINE_CODE`], whatever the exit) reads as
 /// a timeout. shirabe's own stop is a kill at the bound, never an exit.
-fn exec(args: &[&str]) -> Result<Output, ExecError> {
+fn exec(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError> {
     bound_now().ok_or(ExecError::NoTime)?;
     let words = takes_deadline(args).filter(|_| deadline_offered());
     // Taken after the ask, which may have spent some of the budget.
     let bound = bound_now().ok_or(ExecError::NoTime)?;
     let Some(words) = words else {
-        return exec_for(args, bound);
+        return exec_for(args, bound, input);
     };
     let secs = bound.as_secs().max(1).to_string();
     let mut with: Vec<&str> = args[..words].to_vec();
     with.extend([DEADLINE_FLAG, secs.as_str()]);
     with.extend_from_slice(&args[words..]);
-    let out = exec_for(&with, bound + DEADLINE_BACKSTOP).map_err(|e| match e {
+    let out = exec_for(&with, bound + DEADLINE_BACKSTOP, input).map_err(|e| match e {
         ExecError::TimedOut(_) => ExecError::TimedOut(bound),
         e => e,
     })?;
@@ -526,10 +526,14 @@ fn exec(args: &[&str]) -> Result<Output, ExecError> {
 /// on threads, so a koto that fills a pipe never stalls the wait, and the
 /// threads are never joined: a child koto left holding a pipe cannot keep the
 /// call past its deadline.
-fn exec_for(args: &[&str], bound: Duration) -> Result<Output, ExecError> {
+fn exec_for(args: &[&str], bound: Duration, input: Option<&[u8]>) -> Result<Output, ExecError> {
     let mut child = Command::new("koto")
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -537,6 +541,15 @@ fn exec_for(args: &[&str], bound: Duration) -> Result<Output, ExecError> {
             ErrorKind::NotFound => ExecError::NotFound,
             _ => ExecError::Spawn(e),
         })?;
+    if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
+        // Written on a thread and closed, so a koto that reads late never
+        // stalls the wait.
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(&bytes);
+        });
+    }
     let out = drain(child.stdout.take().expect("stdout is piped"));
     let err = drain(child.stderr.take().expect("stderr is piped"));
     let deadline = Instant::now() + bound;
@@ -710,7 +723,13 @@ fn refusal(args: &[&str], out: &Output) -> Refused {
 
 /// Run koto with `args` and parse its stdout as JSON.
 pub fn run(args: &[&str]) -> Result<Value, Refused> {
-    let out = exec(args).map_err(|e| not_run(args, e))?;
+    run_input(args, None)
+}
+
+/// [`run`], with `input` written to koto's standard input, for a value that
+/// must stay out of the process list.
+pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> {
+    let out = exec(args, input).map_err(|e| not_run(args, e))?;
     if !out.ok {
         return Err(refusal(args, &out));
     }
@@ -724,7 +743,7 @@ pub fn run(args: &[&str]) -> Result<Value, Refused> {
 
 /// Run koto and return its stdout unchanged (for `content read`).
 pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
-    let out = exec(args).map_err(|e| not_run(args, e))?;
+    let out = exec(args, None).map_err(|e| not_run(args, e))?;
     if out.ok {
         Ok(out.stdout)
     } else {

@@ -151,9 +151,17 @@ what koto's own `question-text` and `options` checks compare, and reads
 their answer, with no prompt behind it. It runs only where the latest turn
 of the harness record is one the owner typed after the session's opening
 turn, the test `adopt` uses; any other turn exits 9 before koto is called.
-shirabe reads the turn's id and text from that record and hands koto the
-turn's pointer, the SHA-256 of its text and either the option label or the
-whole text (`--words`). koto checks the turn against the record it reads and
+The record is the one koto reads: this harness session's single record under
+the account's home, found from the user database. With `CLAUDE_CONFIG_DIR`
+set, with no record there or with more than one, and in a run that reads
+unattended, it exits 9 too. A turn counts as typed when its entry is labelled
+as koto and the question guard read it: typed, queued while a turn ran, an
+accepted suggestion, or no prompt source. shirabe reads the turn's id and
+text from that record and hands koto the turn's pointer, the SHA-256 of its
+text and either the option label or the whole text (`--words`), the text on
+koto's standard input (`--words-file -`) so it never shows in the process
+list. koto checks the turn against the record it reads, including that the
+session's message right before the turn names the question by its header,
 stores the typed text with the answer, which then reads and counts as the
 owner's like a prompt answer, and refuses a question that is closed or no
 longer waiting on the owner. koto 0.51.0 and older can't record it: exit 3,

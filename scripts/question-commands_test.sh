@@ -40,7 +40,9 @@
 #     with decision_not_found
 #   an answer the owner typed in a later turn (answer --typed) is recorded as
 #     theirs, reads verified with the typed text stored, and pending stops
-#     listing the question; from the opening turn it is refused (exit 9).
+#     listing the question; from the opening turn it is refused (exit 9);
+#     a reply to a message that didn't name the question's header is refused;
+#     the owner's words (--words) reach koto and are stored.
 #     Skipped, saying so, under a koto whose decisions answer has no --typed
 #   a twenty-first question for the owner is refused by koto
 #
@@ -491,24 +493,30 @@ fi
 
 # --- an answer the owner typed in the session ---------------------------------
 
-# typed_record <harness id> <text>: a record whose opening turn is a brief and
-# whose latest turn the owner typed, now.
+# typed_record <harness id> <text> <asked>: a record whose opening turn is a
+# brief, then the session's message <asked> (where it puts a question to the
+# owner by its header), then a turn the owner typed, now, replying to it.
 typed_record() {
     local now
     now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-    jq -nc --arg h "$1" --arg now "$now" --arg text "$2" '
+    jq -nc --arg h "$1" --arg now "$now" --arg text "$2" --arg asked "${3:-}" '
         def turn($id; $i; $t): {type: "user", isSidechain: false, promptId: $id,
             turnPromptId: $id, sessionId: $h, timestamp: $now,
             origin: {kind: "human"}, promptSource: "typed", turnOrigin: "human",
             turnPosition: {promptIndex: $i, turnIndex: $i},
             message: {role: "user", content: $t}};
-        turn("brief-turn"; 1; "the brief"), turn("typed-turn"; 2; $text)' > "$RECORDS/$1.jsonl"
+        turn("brief-turn"; 1; "the brief"),
+        {type: "assistant", isSidechain: false, sessionId: $h, timestamp: $now,
+            message: {role: "assistant", content: [{type: "text", text: $asked}]}},
+        turn("typed-turn"; 2; $text)' > "$RECORDS/$1.jsonl"
 }
+
 
 if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     content "$T/typed.json" "case typed" "Which store, case typed?"
     raise solo "$T/typed.json" --attempt "$(attempt solo)"
     Q_TYPED=$(jq -r '.identity' "$T/raise.out")
+    H_TYPED=$(jq -r '.prompt_header' "$T/raise.out")
     listed() {
         "$SHIRABE" question pending --in solo 2>/dev/null \
             | jq --arg q "$Q_TYPED" '[.questions[], .held[] | select(.identity == $q)] | length'
@@ -517,7 +525,7 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     sleep 1
     h=$(harness_id)
     TYPED_TEXT='Postgres, since every runner shares it.'
-    typed_record "$h" "$TYPED_TEXT"
+    typed_record "$h" "$TYPED_TEXT" "Which store, case typed? ($H_TYPED) SQLite or Postgres; I recommend Postgres."
     CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_TYPED" \
         --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
     RC=$?
@@ -537,8 +545,9 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     content "$T/typed2.json" "case typed brief" "Which store, case typed brief?"
     raise solo "$T/typed2.json" --attempt "$(attempt solo)"
     Q_BRIEF=$(jq -r '.identity' "$T/raise.out")
+    H_BRIEF=$(jq -r '.prompt_header' "$T/raise.out")
     h=$(harness_id)
-    typed_record "$h" "Postgres"
+    typed_record "$h" "Postgres" "$H_BRIEF"
     jq -c 'select(.promptId == "brief-turn")' "$RECORDS/$h.jsonl" > "$T/brief.jsonl"
     cp "$T/brief.jsonl" "$RECORDS/$h.jsonl"
     before=$(entries manager)
@@ -550,6 +559,42 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
         pass "a typed answer from the session's opening turn is refused (exit 9) with nothing recorded"
     else
         fail "typed answer in the opening turn: exit $RC: $(cat "$T/t.out" "$T/t.err")"
+    fi
+
+    # A reply to a message that didn't name the question: koto refuses it.
+    content "$T/typed3.json" "case typed unnamed" "Which store, case typed unnamed?"
+    raise solo "$T/typed3.json" --attempt "$(attempt solo)"
+    Q_UNNAMED=$(jq -r '.identity' "$T/raise.out")
+    H_UNNAMED=$(jq -r '.prompt_header' "$T/raise.out")
+    sleep 1
+    h=$(harness_id)
+    typed_record "$h" "ok" "Thanks, carrying on."
+    before=$(entries manager)
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_UNNAMED" \
+        --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    if [ "$RC" -ne 0 ] && [ "$(entries manager)" = "$before" ] \
+        && grep -q named "$T/t.out" "$T/t.err"; then
+        pass "a typed reply to a message that didn't name the question is refused with nothing recorded"
+    else
+        fail "typed answer to an unnamed question: exit $RC: $(cat "$T/t.out" "$T/t.err")"
+    fi
+
+    # The owner's words reach koto on its standard input, and are stored.
+    sleep 1
+    h=$(harness_id)
+    WORDS='Postgres for now; revisit after the migration.'
+    typed_record "$h" "$WORDS" "Which store, case typed unnamed? $H_UNNAMED"
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_UNNAMED" \
+        --in manager --typed --words >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    W_ID=$(jq -r '.id // empty' "$T/t.out")
+    W_IN=$(jq -r '.session // empty' "$T/t.out")
+    if [ "$RC" -eq 0 ] && koto decisions show "$W_IN" "$W_ID" 2>/dev/null \
+        | jq -e --arg t "$WORDS" '.reading == "verified" and ([.. | objects | select(.typed? .text? == $t)] | length >= 1)' >/dev/null; then
+        pass "the owner's typed words are handed to koto and stored with the answer"
+    else
+        fail "typed words: exit $RC: $(cat "$T/t.out" "$T/t.err")"
     fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"

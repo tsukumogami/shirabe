@@ -54,6 +54,27 @@ pub fn record_path(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
     )
 }
 
+/// The record of harness session `sid` exactly as koto finds it for a
+/// typed reply: the one regular file `<home>/.claude/projects/<dir>/<sid>.jsonl`,
+/// with `<dir>` a real directory. `None` when there is none or more than
+/// one, where koto refuses too.
+pub fn single_record(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
+    if sid.is_empty() || sid.contains('/') || sid.contains("..") {
+        return None;
+    }
+    let root = std::fs::canonicalize(home.join(".claude").join("projects")).ok()?;
+    let name = format!("{sid}.jsonl");
+    let mut found = std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+        .map(|d| d.join(&name))
+        .filter(|c| std::fs::symlink_metadata(c).is_ok_and(|m| m.is_file()));
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
 /// The newest `<projects>/*/<name>` by modification time. A session's record
 /// can sit under more than one project directory (a resume from another
 /// working directory leaves an older copy behind), and the copy the harness

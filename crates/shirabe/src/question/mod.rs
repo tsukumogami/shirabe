@@ -4333,9 +4333,11 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                 format!("--typed={pointer}"),
                 format!("--digest={}", typed_digest(&t.text)),
             ];
+            // The owner's words go to koto on its standard input, never in
+            // the process list.
             match &a.option {
                 Some(o) => args.push(format!("--option={o}")),
-                None => args.push(format!("--words={}", t.text)),
+                None => args.push("--words-file=-".to_string()),
             }
             (pointer, args)
         }
@@ -4348,7 +4350,11 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let mut args: Vec<&str> = vec!["decisions", "answer", &in_arg, &by_arg];
     args.extend(evidence.iter().map(String::as_str));
     args.extend(["--", &raiser, &id]);
-    let rec = koto::run(&args);
+    let words = typed
+        .as_ref()
+        .filter(|_| a.option.is_none())
+        .map(|t| t.text.as_bytes());
+    let rec = koto::run_input(&args, words);
     let rec = match rec {
         Ok(r) => r,
         Err(r) if typed.is_some() => {
