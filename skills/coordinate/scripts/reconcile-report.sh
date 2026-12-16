@@ -430,13 +430,15 @@ def board_of:
 
 # A leg spent before its worker reported: abandoned, or resolved with a
 # result the session of its worker did not promote (a cancellation, a
-# refusal at the preflight of the entry point). With no pull request and the
-# worker found,
-# the holding is recoverable: its leg is replaced (dispatch-worker.sh
-# --releg), the worker kept.
+# refusal at the preflight of the entry point, the cancellation of a retired
+# batch promoted as a failure). With the worker found, the holding is recoverable
+# whether or not it links a pull request: its leg is replaced
+# (dispatch-worker.sh --releg), the worker and any linked pull request kept.
+# A worker missed or unread gets no such offer.
 def leg_spent_early:
   fact("leg") as $l
   | ok($l) and ($l.disposition == "abandoned" or ($l.disposition == "resolved" and ($l.source // "") != "promoted"));
+def releggable: fact("host") as $h | leg_spent_early and ok($h) and $h.state == "found";
 
 # The next line is decided as a token, the one readers route on (the pick
 # side counts and routes on these); the sentence the agent reads is looked
@@ -448,15 +450,19 @@ def next_code_of:
       (if $pr.state == "MERGED" then "teardown"
        elif $pr.state == "CLOSED" then "decide"
        elif phase_key == "held" then "held"
-       elif ((board_of // "") | startswith("fails")) then "fix_ci"
-       elif ((board_of // "") | startswith("not run")) then "not_run"
        elif (board_of == "holds") and ((.row.verified_head // "") != "")
             and ($pr.head == .row.verified_head) then "land"
+       # An open pull request whose leg was spent before its worker reported:
+       # the worker can never answer that leg, so the leg is replaced before
+       # anything else waits on the worker.
+       elif releggable then "replace_leg"
+       elif ((board_of // "") | startswith("fails")) then "fix_ci"
+       elif ((board_of // "") | startswith("not run")) then "not_run"
        else "wait" end)
     elif merged_awaiting_teardown then "teardown"
     elif merged_pair then "wait"
     elif has_pr then "read_again"
-    elif leg_spent_early and ok($h) and $h.state == "found" then "replace_leg"
+    elif releggable then "replace_leg"
     elif ok($h) and $h.state == "found" then "wait"
     else "read_again" end;
 def next_text:

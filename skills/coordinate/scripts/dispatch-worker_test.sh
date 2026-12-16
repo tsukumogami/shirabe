@@ -1797,10 +1797,63 @@ OUT=$(run --releg 2>"$ST/err"); RC=$?
 eq  "releg: the owner accepted the handover: the successor's leg opens, exit 0" 0 "$RC"
 has "releg: ... naming the successor" "$OUT" "successor=plugin-api-next"
 eq  "releg: ... its key holding the successor's id" "$HOID" "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_2/scope" 2>/dev/null)"
+# A holding that links a pull request (shirabe#2759): its leg spent early by
+# a refused koto init or a retired batch's cancellation is replaced while its
+# worker reads live, the Pull request cell kept; gone or unread refuses, and
+# every other leg state still refuses.
+PR9="[#9](https://github.com/acme/widgets/pull/9)"
+linked() { # linked <disposition> <result_source>: a dispatched holding linking #9, its leg as given
+    reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c --arg p "$PR9" '.pull_request = $p' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+    spent "$1" "$2"
+    printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+    : >"$ST/calls.log"
+}
+for src in refused explicit; do
+    linked resolved "$src"
+    OUT=$(run --releg 2>"$ST/err"); RC=$?
+    eq  "releg linked [$src]: a spent leg whose worker reads live is replaced, exit 0" 0 "$RC"
+    has "releg linked [$src]: ... prints the new leg" "$OUT" "leg=req_2:scope"
+    eq  "releg linked [$src]: ... the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
+    eq  "releg linked [$src]: ... the Pull request cell is unchanged" "$PR9" "$(row pull_request)"
+    eq  "releg linked [$src]: ... no launch, the worker is kept" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+    linked resolved "$src"; printf '[]\n' >"$ST/sessions.json"
+    ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+    eq  "releg linked [$src]: a worker gone: exit 9" 9 "$RC"
+    has "releg linked [$src]: ... says the worker is gone" "$ERR" "its worker is gone"
+    eq  "releg linked [$src]: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+    linked resolved "$src"; export NIWA_LIST_FAIL=1
+    ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+    unset NIWA_LIST_FAIL
+    eq  "releg linked [$src]: a listing that fails (unknown): exit 9" 9 "$RC"
+    has "releg linked [$src]: ... says the worker could not be read" "$ERR" "could not be read"
+    eq  "releg linked [$src]: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+done
+linked abandoned ""
+run --releg >/dev/null 2>&1; eq "releg linked: an abandoned leg whose worker reads live is replaced, exit 0" 0 "$?"
+eq  "releg linked: ... the Pull request cell is unchanged" "$PR9" "$(row pull_request)"
+linked resolved promoted
+run --releg >/dev/null 2>&1; eq "releg linked: a promoted result is the worker's report: exit 9" 9 "$?"
+eq  "releg linked: ... nothing written" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+linked resolved promoted
+jq -c '.origin_answer = "refuse"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+run --releg >/dev/null 2>&1; eq "releg linked: a promoted result the owner refused still refuses with a pull request: exit 9" 9 "$?"
+linked open ""
+ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+eq  "releg linked: an open leg: exit 9" 9 "$RC"
+has "releg linked: ... saying the leg is open" "$ERR" "is open"
+eq  "releg linked: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+linked open ""
+jq -nc '{request_id: "req_1", request_state: "open", legs: {scope: {name: "scope", disposition: "open", bound_child: "scope-plugin-api", result: null, result_source: null}}}' >"$ST/request_get.json"
+run --releg >/dev/null 2>&1; eq "releg linked: a bound leg: exit 9" 9 "$?"
+linked resolved explicit
+jq -nc '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved", result: {status: "success"}, result_source: "explicit"}}}' >"$ST/request_get.json"
+run --releg >/dev/null 2>&1; eq "releg linked: a hand-made success: exit 9" 9 "$?"
+eq  "releg linked: ... nothing written" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+# With no linked pull request the liveness read is not asked, as before.
 reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-spent resolved explicit
-jq -c '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
-run --releg >/dev/null 2>&1; eq "releg: a holding with a pull request isn't spent early: exit 9" 9 "$?"
+spent resolved refused; printf '[]\n' >"$ST/sessions.json"; : >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: no pull request, a spent leg is replaced as before whatever the listing reads" 0 "$?"
 reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"

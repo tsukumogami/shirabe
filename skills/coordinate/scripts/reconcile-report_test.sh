@@ -286,6 +286,45 @@ facts "[$(holding pm "[$HF,$PROM]" '{"return_path":"leg req1:deliver","pull_requ
 HM='{"kind":"host","status":"ok","state":"missed","reads":2,"read_at":"2026-09-27T09:58:00Z"}'
 facts "[$(holding gone "[$HM,$(printf '%s' "$PROM" | jq -c '.source = "refused"')]" '{"return_path":"leg req1:deliver","pull_request":"","verified_head":""}')]" | report \
   | jq -e '.holdings[0].next_code == "read_again"' >/dev/null && ok "a spent leg whose worker wasn't found is read again, not replaced" || bad "a spent leg with no worker found"
+# The same with a linked open pull request (shirabe#2759): a leg resolved by
+# a refused koto init, or by a retired batch's cancellation promoted as a
+# failure, is replaced while the worker reads live; gone or unread is not.
+PO=$(jq -nc --arg h "$VH" '{kind: "pr", status: "ok", state: "OPEN", head: $h, draft: false, read_at: "t"}')
+LREF='{"kind":"leg","status":"ok","disposition":"resolved","source":"refused","result":"refused:origin-mismatch","read_at":"t"}'
+LCAN='{"kind":"leg","status":"ok","disposition":"resolved","source":"explicit","result":"failure","read_at":"t"}'
+HNV='{"kind":"host","status":"not_verified","reason":"listing-failed","read_at":"t"}'
+LROW='{"return_path":"leg req1:deliver","pull_request":"[#9](https://github.com/o/r/pull/9)","verified_head":""}'
+for lg in "$LREF" "$LCAN"; do
+    nm=$(printf '%s' "$lg" | jq -r .source)
+    facts "[$(holding lk "[$PO,$HF,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "replace_leg" and ([.table[] | select(.session == "lk") | .kind] == ["Ongoing"])' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm) and whose worker reads live: replace the leg" \
+      || bad "a linked holding whose leg was spent early ($nm) and whose worker reads live: replace the leg"
+    facts "[$(holding lk "[$PO,$HM,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm), worker gone: no replace_leg" \
+      || bad "a linked holding whose leg was spent early ($nm), worker gone: no replace_leg"
+    facts "[$(holding lk "[$PO,$HNV,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm), worker unread: no replace_leg" \
+      || bad "a linked holding whose leg was spent early ($nm), worker unread: no replace_leg"
+    facts "[$(holding lk "[$PO,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm), no host read: no replace_leg" \
+      || bad "a linked holding whose leg was spent early ($nm), no host read: no replace_leg"
+done
+facts "[$(holding lk "[$PO,$HF,$PROM]" "$LROW")]" | report \
+  | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+  && ok "a linked holding with a promoted result and a live worker waits" || bad "a linked holding with a promoted result and a live worker waits"
+PM=$(printf '%s' "$PO" | jq -c '.state = "MERGED"'); PC=$(printf '%s' "$PO" | jq -c '.state = "CLOSED"')
+facts "[$(holding lk "[$PM,$HF,$LREF]" "$LROW")]" | report | jq -e '.holdings[0].next_code == "teardown"' >/dev/null \
+  && ok "a merged pull request is torn down, not re-legged" || bad "a merged pull request is torn down, not re-legged"
+facts "[$(holding lk "[$PC,$HF,$LREF]" "$LROW")]" | report | jq -e '.holdings[0].next_code == "decide"' >/dev/null \
+  && ok "a closed pull request is decided, not re-legged" || bad "a closed pull request is decided, not re-legged"
+PNV='{"kind":"pr","status":"not_verified","reason":"timeout"}'
+facts "[$(holding lk "[$PNV,$HF,$LREF]" "$LROW")]" | report \
+  | jq -e '.holdings[0].next_code == "read_again"' >/dev/null \
+  && ok "an unread linked pull request is read again, not re-legged" || bad "an unread linked pull request is read again, not re-legged"
 LBAD='{"kind":"leg","status":"not_verified","reason":"request store not on this host"}'
 out=$(facts "[$(holding a "[$P,$LBAD]")]" | report)
 printf '%s' "$out" | jq -e '.holdings[0].leg == null and (.not_verified | any(.what == "a: leg" and .reason == "request store not on this host"))' >/dev/null \

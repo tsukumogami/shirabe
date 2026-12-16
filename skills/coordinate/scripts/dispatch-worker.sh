@@ -313,8 +313,13 @@
 #
 # --releg replaces a leg spent before its worker reported (shirabe#506): one
 # cancelled, refused at the entry point's preflight, abandoned, or missing,
-# with no promoted result on it. The holding must be `dispatched` on a leg,
-# with no pull request. Its entry point, repository and flags come from the
+# with no promoted result on it. The holding must be `dispatched` on a leg.
+# A holding that links a pull request is re-legged only when its leg was
+# resolved with a result its worker's session did not promote, or abandoned
+# (koto's refused init, a retired batch's cancellation; shirabe#2759), and
+# its worker reads live in niwa's listing (worker-join.sh wj_liveness); its
+# Pull request cell is kept. A worker gone, unread or ambiguous, or any other
+# leg state, is exit 9 with nothing written for it. Its entry point, repository and flags come from the
 # holding; the brief input supplies the rest of the brief, as for --rebrief.
 # Every request still open under the topic's coordinator is abandoned, a new
 # one-leg request is opened, the brief is rendered with the new
@@ -509,8 +514,8 @@
 #      in the run log): the run must restart before it writes again
 #   9  --releg on a leg that isn't spent early (still open, holding the
 #      worker's promoted result, or resolved by hand as a success), on a
-#      holding that links a pull request, or for an entry point that takes no
-#      leg; a send_execution whose scoping leg a worker is still bound to;
+#      holding that links a pull request unless its leg is spent and its
+#      worker reads live, or for an entry point that takes no leg; a send_execution whose scoping leg a worker is still bound to;
 #      a --rebrief of a unit whose leg's result waits on a question koto
 #      still reads open; nothing written. --releg-imported refused: the holding isn't
 #      dispatched on a leg, its leg key is missing, names another worker or
@@ -2009,8 +2014,8 @@ fi
 if [ "$RELEG" = 1 ]; then
     [ "$HAVE_ROW" = 1 ] || die 2 "no holding for $TOPIC to re-bind"
     [ "$STATUS" = dispatched ] || die 2 "the holding for $TOPIC is $STATUS, not dispatched"
-    [ -z "$(printf '%s' "$ROW" | jq -r '.pull_request // "" | strings')" ] ||
-        die 9 "the holding for $TOPIC links a pull request: its worker produced something, so its leg isn't spent early"
+    LINKED=0
+    [ -z "$(printf '%s' "$ROW" | jq -r '.pull_request // "" | strings')" ] || LINKED=1
     OLD_RP=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     case "$OLD_RP" in
         message | '') die 9 "the holding for $TOPIC reports by message: it has no leg to replace" ;;
@@ -2035,6 +2040,25 @@ if [ "$RELEG" = 1 ]; then
         esac
     fi
     RELEG_WHY="the leg $OLD_RP of $TOPIC was spent before the worker reported; it is replaced"
+    # A holding that links a pull request is re-legged only when its leg was
+    # spent early (resolved with a result its worker's session did not
+    # promote, or abandoned: koto's refused init, a retired batch's
+    # cancellation) and its worker reads live (wj_liveness, through
+    # find_worker). The pull request it linked stays linked: the rebind
+    # rewrites only the Return path and Dispatched. Every other leg state
+    # (open, bound, promoted, a hand-made success, superseded, missing) and a
+    # worker gone, unread or ambiguous refuse, with nothing written.
+    if [ "$LINKED" = 1 ]; then
+        [ "$SPENT" = spent ] ||
+            die 9 "the holding for $TOPIC links a pull request and its leg $OLD_RP is $SPENT, not spent before the worker reported: nothing to replace"
+        find_worker >/dev/null
+        case "$?" in
+            0) ;;
+            1) die 9 "the holding for $TOPIC links a pull request and its worker is gone: its leg isn't replaced" ;;
+            3) die 9 "the holding for $TOPIC links a pull request and more than one worker pairs with it: its leg isn't replaced" ;;
+            *) die 9 "the holding for $TOPIC links a pull request and its worker could not be read: its leg isn't replaced" ;;
+        esac
+    fi
     case "$SPENT" in
         open | bound) die 9 "the leg $OLD_RP of $TOPIC is still open: nothing to replace" ;;
         # A bound session superseded by one nobody dispatched, for any

@@ -443,7 +443,20 @@ plan() {
                     {id: "\($p).board.l", sub: "board", args: ["--repo", $pr_repo, "--sha", $f["\($p).pr"].head, "--base", ($f["\($p).pr"].base // "")], natural: 26}
                   else empty end),
                  (if ($h.branch // "") != "" then {id: "\($p).branch", sub: "branch", args: ["--repo", $pr_repo, "--branch", $h.branch], natural: 8} else empty end),
-                 (if (($h.phase // "") == "scoping-ahead" or ($h.phase // "") == "scoping") then {id: "\($p).files", sub: "files", args: ["--repo", $pr_repo, "--number", $n], natural: 8} else empty end)
+                 (if (($h.phase // "") == "scoping-ahead" or ($h.phase // "") == "scoping") then {id: "\($p).files", sub: "files", args: ["--repo", $pr_repo, "--number", $n], natural: 8} else empty end),
+                 # A linked holding whose leg was spent before its worker
+                 # reported (abandoned, or resolved with a result its session
+                 # did not promote) is replaceable only while its worker reads
+                 # live, so its worker is read too, as for a holding with no
+                 # pull request (no inventory, no settle).
+                 (if ($h.worker // "") != "" and okf("\($p).leg")
+                     and ($f["\($p).leg"].disposition == "abandoned"
+                          or ($f["\($p).leg"].disposition == "resolved" and ($f["\($p).leg"].source // "") != "promoted")) then
+                    {id: "\($p).host1", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8},
+                    (if okf("\($p).host1") and $f["\($p).host1"].state == "missed" then
+                       {id: "\($p).host2", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8, due: ($f["\($p).host1"].t + 30)}
+                     else empty end)
+                  else empty end)
                else
                  (if ($h.branch // "") != "" then {id: "\($p).appeared", sub: "appeared", args: ["--repo", $h.repo, "--branch", $h.branch], natural: 8} else empty end),
                  (if ($h.worker // "") != "" then
