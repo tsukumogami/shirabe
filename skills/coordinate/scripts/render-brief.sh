@@ -181,7 +181,7 @@
 #                                 worker reads the answer. Refused when it
 #                                 isn't identities. Absent, the brief is
 #                                 what it was before the field existed.
-#   fix_round          work-on only, written by dispatch-worker.sh
+#   fix_round           work-on only, written by dispatch-worker.sh
 #                                 --rebrief and never by hand: true on the
 #                                 re-brief of a leg-bound /work-on worker,
 #                                 which re-legs it (shirabe#2675). On a leg
