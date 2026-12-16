@@ -19,8 +19,7 @@
     "Never dispatch your own continuation."
   ],
   "leg": [
-    "- Plugins load eagerly.",
-    "(the owner)",
+    "- Plugins load eagerly. (the owner)",
     "- The CLI's help text.",
     "- Anything you find that should be closed, report to the coordinator with its number, the reason and the evidence; whether you may close it yourself is the workspace's call.",
     "- Don't file new issues: propose them in a report.",
@@ -42,8 +41,7 @@
     "Never dispatch your own continuation."
   ],
   "base": [
-    "- Plugins load eagerly.",
-    "(the owner)",
+    "- Plugins load eagerly. (the owner)",
     "- The CLI's help text.",
     "- Anything you find that should be closed, report to the coordinator with its number, the reason and the evidence; whether you may close it yourself is the workspace's call.",
     "- Don't file new issues: propose them in a report.",

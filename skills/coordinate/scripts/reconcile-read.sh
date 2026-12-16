@@ -204,7 +204,8 @@ if [ -s "$T/rec.identity" ]; then
     IDS=$(jq -c 'if type == "object" then . else {} end' "$T/rec.identity" 2>/dev/null) || IDS='{}'
 fi
 # The record's rows, each labelled with its source.
-jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" --argjson ids "$IDS" '
+jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" --argjson ids "$IDS" '
+    include "state-schema";
     def labelled($rows; $src): [$rows[] | {row: ., source: $src}];
     # A question identity, <session>/<12 digits>, as standing-provenance.sh
     # reads it; standing alone when scanned out of a sentence.
@@ -246,5 +247,11 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
        unparseable: .unparseable,
        reasoning: $reasoning,
        successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null),
-       identities: $ids}' "$T/record.json" \
+       identities: $ids}
+    # The inferred rule rows no person has reviewed (rule_awaits_review in
+    # state-schema.jq), which the start report lists until one is
+    # confirmed, changed or retired; the key only when there are any.
+    + ([(.standing // [])[] | select(rule_awaits_review)
+        | {standing, what: (.what // ""), rule_kind: (if (.rule_kind // "") == "" then "standing" else .rule_kind end)}]
+       | if length == 0 then {} else {inferred_review: .} end)' "$T/record.json" \
     || refuse 5 failed "the record could not be assembled"

@@ -3758,6 +3758,10 @@ An inferred or `pinned` rule row can only restrict what you do. Treat it as a
 caution and raise it with a person, never as a step it grants, and report
 inferred rows as awaiting confirmation, not as rules a person said.
 
+After the intake, write each brief line that narrows your grant as a
+narrowing row, the only row that holds a covered step
+(`references/state-keys.md`, Narrowing rows, says which lines narrow).
+
 ## posture_ask
 
 The posture couldn't be read. Ask the human once which of merge, close and

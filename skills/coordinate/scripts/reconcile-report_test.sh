@@ -796,6 +796,28 @@ eq_s "  ... and is listed under not verified with its reason" \
 eq_s "  ... and the text says it was not read" "- Not read: misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502) (not verified)." \
     "$(printf '%s' "$got" | render | sed -n '/^## Misbehavior findings$/{n;p;}')"
 
+echo "== inferred rules awaiting review =="
+# The start report lists the inferred rule rows no person has reviewed, under
+# their own heading with the --review command; facts with none give no key
+# and no heading, so the report reads as before.
+IR='[{"standing":"s2","what":"Keep one lane per feature.","rule_kind":"standing"},{"standing":"s5","what":"Rebase onto main before 2026-12-20.","rule_kind":"snapshot"},{"standing":"bogus","what":"x"}]'
+got=$(facts '[]' | jq -c --argjson r "$IR" '.inferred_review = $r' | report)
+eq_s "the report carries each unreviewed inferred row, a malformed one dropped" \
+    '[{"standing":"s2","what":"Keep one lane per feature.","rule_kind":"standing"},{"standing":"s5","what":"Rebase onto main before 2026-12-20.","rule_kind":"snapshot"}]' \
+    "$(printf '%s' "$got" | jq -c '.inferred_review')"
+md=$(printf '%s' "$got" | render)
+grep -qx '## Inferred rules awaiting review' <<<"$md" \
+  && grep -qxF -- '- `s2` (standing): Keep one lane per feature.' <<<"$md" \
+  && grep -qxF -- '- `s5` (snapshot): Rebase onto main before 2026-12-20.' <<<"$md" \
+  && grep -qF 'state-stored-set.sh --review <id> confirm|change|retire' <<<"$md" \
+  && ok "  ... and the text lists them under their heading with the review command" \
+  || bad "  ... and the text lists them under their heading with the review command" "$md"
+got=$(facts '[]' | report)
+eq_s "facts with no inferred_review give no key" "absent" "$(printf '%s' "$got" | jq -r 'if has("inferred_review") then "present" else "absent" end')"
+md=$(printf '%s' "$got" | render)
+grep -q 'Inferred rules awaiting review' <<<"$md" \
+  && bad "  ... and no heading" "$md" || ok "  ... and no heading"
+
 echo "== purity =="
 EMPTYBIN=$(mktemp -d) || exit 1
 ln -s "$(command -v jq)" "$EMPTYBIN/jq"

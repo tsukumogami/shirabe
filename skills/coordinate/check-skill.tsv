@@ -93,6 +93,7 @@ cost	reconcile-check_test.sh	113
 cost	state-stored-set_test.sh	112
 cost	milestone-verdicts_test.sh	106
 cost	report-questions_test.sh	100
+cost	state-narrowing_test.sh	90
 cost	milestone-verdict_engine_test.sh	71
 cost	roadmap-status-entry_test.sh	71
 cost	report-facts_test.sh	63

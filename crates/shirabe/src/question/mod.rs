@@ -407,6 +407,25 @@ struct AnswerArgs {
     /// from. It never reads as the owner's own answer.
     #[arg(long, requires = "in_", conflicts_with_all = ["call", "position"])]
     relayed: bool,
+    /// Record the owner's reply typed in this session, rather than a pick in
+    /// a question prompt: the latest turn of the session, which must be one
+    /// the owner typed. koto checks the turn against the harness record and
+    /// stores the typed text with the answer. Takes --option or --words.
+    #[arg(long, conflicts_with_all = ["call", "position", "relayed"])]
+    typed: bool,
+    /// With --typed: the question's option the owner's typed reply chose,
+    /// by its label. The turn's whole text is stored beside it.
+    #[arg(
+        long,
+        value_name = "LABEL",
+        requires = "typed",
+        conflicts_with = "words"
+    )]
+    option: Option<String>,
+    /// With --typed: the owner's typed reply is the answer, in their own
+    /// words: the turn's whole text, read from the record.
+    #[arg(long, requires = "typed")]
+    words: bool,
 }
 
 #[derive(Args)]
@@ -3746,6 +3765,9 @@ struct AnswerReady {
     position: usize,
     resolved: session::Resolved,
     redirected: bool,
+    /// With --typed: the owner's typed turn, in place of the call and
+    /// position.
+    typed: Option<session::TypedTurn>,
 }
 
 fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
@@ -3790,6 +3812,13 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
             json!(sid)
         },
     );
+    if a.typed {
+        retry.push("--typed".to_string());
+        match &a.option {
+            Some(o) => retry.extend(["--option".to_string(), o.clone()]),
+            None => retry.push("--words".to_string()),
+        }
+    }
     if let Some((c, p)) = &known.call {
         retry.extend([
             "--call".to_string(),
@@ -3966,9 +3995,38 @@ fn cross_machine_key(
 }
 
 fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, Failure> {
-    // The koto minimum comes first, so a koto too old to verify a prompt
+    // A typed reply has no prompt behind it, so nothing but the record shows
+    // the owner gave it: the latest turn must be one the owner typed, the
+    // test an adoption passes, before anything else is read. A dispatch
+    // brief, a wake-up, a notice or another session's message never is.
+    let typed = if a.typed {
+        if a.option.is_none() && !a.words {
+            return Err(Failure::usage(
+                "--typed takes --option <label>, the option the owner's reply chose, or --words, when the reply is the answer in their own words",
+            ));
+        }
+        match session::owner_typed_turn() {
+            Ok(t) => Some(t),
+            Err(why) => {
+                return Err(session::no_person_failure(
+                    why,
+                    &format!(
+                        "no typed reply is recorded as the owner's and {} stays open",
+                        a.identity
+                    ),
+                )
+                .with("identity", json!(a.identity)))
+            }
+        }
+    } else {
+        None
+    };
+    // The koto minimum comes next, so a koto too old to verify a prompt
     // exits 3 whatever else is wrong; `koto version` takes no caller value.
     koto::check_version()?;
+    if typed.is_some() {
+        koto::check_typed_answer()?;
+    }
     if let Some(s) = &a.in_ {
         check_name("in", "--in", s)?;
     }
@@ -4025,6 +4083,38 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         f.field = Some("prompt".into());
         f
     };
+    if let Some(t) = typed {
+        // The typed text is stored with the answer whichever flag maps it,
+        // so text with a secret's shape is refused before koto sees it, as a
+        // prompt's free-text reply is. The text itself is never printed.
+        if content::holds_secret(&t.text) {
+            return Err(Failure::refused(
+                "reply",
+                format!("the owner's typed reply has the shape of a secret, so it is not recorded and {} stays open; a credential is supplied outside the session's conversation", a.identity),
+            )
+            .with("identity", json!(a.identity)));
+        }
+        if sid.is_empty() {
+            return Err(unverifiable(
+                "session",
+                "No harness session id (CLAUDE_CODE_SESSION_ID) names the record koto checks the typed turn against.",
+            ));
+        }
+        let redirected = a.in_.as_deref() == Some(raiser.as_str());
+        let given = if redirected { None } else { a.in_.as_deref() };
+        let resolved = session::for_write(given, Some(&raiser))?;
+        known.in_ = Some(resolved.name.clone());
+        return Ok(AnswerReady {
+            raiser,
+            id,
+            sid,
+            call: String::new(),
+            position: 0,
+            resolved,
+            redirected,
+            typed: Some(t),
+        });
+    }
     let (call, position) = match (&a.call, a.position) {
         (Some(c), Some(p)) => (c.clone(), p as usize),
         _ => {
@@ -4121,6 +4211,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         position,
         resolved,
         redirected,
+        typed: None,
     })
 }
 
@@ -4222,6 +4313,20 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
     Ok(out)
 }
 
+/// What to do after koto refuses a typed reply because the message the
+/// owner replied to didn't put the question (`named`) or the option picked
+/// (`offered`) to them: ask again, in one message naming both.
+fn reask_hint(check: &str, identity: &str) -> Option<String> {
+    let what = match check {
+        "named" => "didn't name the question",
+        "offered" => "didn't name the option picked",
+        _ => return None,
+    };
+    Some(format!(
+        "The message the owner replied to {what}: ask them again in one message naming {identity}'s `#` header and each option's label word for word, then record their reply to that message."
+    ))
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -4231,23 +4336,56 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         position,
         resolved,
         redirected,
+        typed,
     } = r;
-    let pointer = format!("{sid}/{call}/{position}");
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");
-    let prompt_arg = format!("--prompt={pointer}");
-    let rec = koto::run(&[
-        "decisions",
-        "answer",
-        &in_arg,
-        &by_arg,
-        &prompt_arg,
-        "--",
-        &raiser,
-        &id,
-    ]);
+    let (pointer, evidence) = match &typed {
+        Some(t) => {
+            let pointer = format!("{sid}/{}", t.turn);
+            let mut args = vec![
+                format!("--typed={pointer}"),
+                format!("--digest={}", typed_digest(&t.text)),
+            ];
+            // The owner's words go to koto on its standard input, never in
+            // the process list.
+            match &a.option {
+                Some(o) => args.push(format!("--option={o}")),
+                None => args.push("--words-file=-".to_string()),
+            }
+            (pointer, args)
+        }
+        None => {
+            let pointer = format!("{sid}/{call}/{position}");
+            let arg = format!("--prompt={pointer}");
+            (pointer, vec![arg])
+        }
+    };
+    let mut args: Vec<&str> = vec!["decisions", "answer", &in_arg, &by_arg];
+    args.extend(evidence.iter().map(String::as_str));
+    args.extend(["--", &raiser, &id]);
+    let words = typed
+        .as_ref()
+        .filter(|_| a.option.is_none())
+        .map(|t| t.text.as_bytes());
+    let rec = koto::run_input(&args, words);
     let rec = match rec {
         Ok(r) => r,
+        Err(r) if typed.is_some() => {
+            // koto read the turn from the record and refused it: nothing was
+            // written, and nothing is kept, since a typed reply is in the
+            // record for the owner to give again.
+            let mut f = Failure::koto(&r);
+            f.message = format!(
+                "{} The owner's typed reply was not recorded and {} is still open.",
+                f.message, a.identity
+            );
+            if let Some(hint) = r.check.as_deref().and_then(|c| reask_hint(c, &a.identity)) {
+                f.message = format!("{} {hint}", f.message);
+                f = f.with("next", json!(hint));
+            }
+            return Err(discarded(f, &resolved));
+        }
         Err(r) => {
             let mut f = Failure::koto(&r);
             // koto's prompt check reads the same record and pointer every
@@ -4349,7 +4487,20 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     if redirected {
         out["redirected_from"] = json!(raiser);
     }
+    if typed.is_some() {
+        out["prompt"] = Value::Null;
+        out["typed"] = json!(pointer);
+    }
     Ok(out)
+}
+
+/// The digest koto checks a typed turn's text against: `sha256:` and the
+/// hex SHA-256 of the text as the record holds it.
+fn typed_digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(text.as_bytes());
+    let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
+    format!("sha256:{hex}")
 }
 
 #[cfg(test)]
