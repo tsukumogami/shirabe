@@ -17,21 +17,21 @@
 # repository `gh repo view` names from the roadmap's directory): its title is
 # the roadmap's `# ` heading (a leading `ROADMAP: ` removed) and its body the
 # frontmatter `theme` text. A milestone is unfinished while its Status doesn't
-# close (the status table's `closes`, read through state-common.sh): its issue
-# lands in the roadmap's own repository, whatever its `**Issue:**` line holds
-# short of a recorded `owner/repo#n` pointer; a bare `owner/repo` is unpaired
-# and the new pointer replaces it. Its title is the heading's title, its tag left
-# out, and its body the Outcome and then the Evidence clauses. Nothing else
-# goes into either: no tool name, run id, label or comment.
+# close (the status table's `closes`, read through state-common.sh): its
+# issue lands in the roadmap's own repository, whatever its `**Issue:**` line
+# holds short of a recorded `owner/repo#n` pointer; a bare `owner/repo` is
+# unpaired and the new pointer replaces it. Its title is the heading's title,
+# its tag left out, and its body the Outcome and then the Evidence clauses.
+# Nothing else goes into either: no tool name, run id, label or comment.
 #
 # A milestone issue is linked as a sub-issue of the roadmap's issue. The
-# pointers are recorded in the
-# roadmap: frontmatter `issue: owner/repo#n` after the `status:` line, and
-# `**Issue:** owner/repo#n` under the milestone, rewriting its Issue line or
-# added after its Status line. A milestone whose Issue line already names an
-# issue, and a roadmap whose frontmatter already does, are left alone. With
-# --no-pr the edit is made in the working tree only, for a caller whose own
-# pull request carries it (the activation path).
+# pointers are recorded in the roadmap: frontmatter `issue: owner/repo#n`
+# after the `status:` line, and `**Issue:** owner/repo#n` under the
+# milestone, rewriting its Issue line or added after its Status line. A
+# milestone whose Issue line already names an issue, and a roadmap whose
+# frontmatter already does, are left alone. With --no-pr the edit is made in
+# the working tree only, for a caller whose own pull request carries it (the
+# activation path).
 #
 # Without --no-pr the pointers go into a pull request of their own (the
 # coordinator's reconcile). The run first asks whether the branch
@@ -47,25 +47,25 @@
 # default branch, prints `pr <url>`, and puts the working-tree roadmap back to
 # its committed copy. The pull request's title, body and commit message name
 # the roadmap's path and no issue, so the pull request puts no
-# cross-reference on any issue's timeline. A git or GitHub failure on the way leaves the
-# pointers in the working tree and exits 4 naming the rerun, which opens the
-# pull request from them.
+# cross-reference on any issue's timeline. A git or GitHub failure on the
+# way leaves the pointers in the working tree and exits 4 naming the rerun,
+# which opens the pull request from them.
 #
 # Before creating an issue, ensure adopts one that already exists, so a run
 # never makes a second issue for something that has one. An issue the older
-# populate command filed for a milestone, linked from the roadmap's generated
-# `## Implementation Issues` table, is adopted when it sits in the roadmap's
-# repository; one anywhere else is not, and
-# after the milestone's own line `not-adopted <TAG> <owner/repo#n> -- close it
-# by hand` names it. Otherwise ensure looks, among the issues (open and
-# closed) in the target repository that the gh caller's own login opened,
-# for one whose title is exactly the title it would create (the roadmap's
-# title for the roadmap's own), leaving out any issue the roadmap
-# already records. One match is adopted, two or more refuse the milestone as
-# `ambiguous`, naming every candidate. An adopted issue prints `adopted
-# <TAG|roadmap> <owner/repo#n>`, is recorded as a created one is, and is
-# linked under the roadmap's issue unless it is already a sub-issue; its
-# title, body and state are never touched.
+# populate command filed for a milestone, linked from the roadmap's
+# generated `## Implementation Issues` table, is adopted when it sits in the
+# roadmap's repository; one anywhere else is not, and after the milestone's
+# own line `not-adopted <TAG> <owner/repo#n> -- close it by hand` names it.
+# Otherwise ensure looks, among the issues (open and closed) in the roadmap's
+# repository that the gh caller's own login opened, for one whose title is
+# exactly the title it would create (the roadmap's title for the roadmap's
+# own), leaving out any issue the roadmap already records. One match is
+# adopted, two or more refuse the milestone as `ambiguous`, naming every
+# candidate. An adopted issue prints `adopted <TAG|roadmap> <owner/repo#n>`,
+# is recorded as a created one is, and is linked under the roadmap's issue
+# unless it is already a sub-issue; its title, body and state are never
+# touched.
 #
 # A recorded milestone issue that is nobody's sub-issue (its link failed
 # after the create) is linked on the next ensure or sync when it sits in the
@@ -79,9 +79,9 @@
 # The roadmap's own issue is open while the frontmatter `status:` reads
 # Active and closed as completed once it reads Done. One case is agreement
 # although the states differ: a milestone the table keeps open whose issue a
-# merged pull request closed (the issue's last ClosedEvent names a merged
-# pull request as its closer). The merge of the milestone's work closed it,
-# and its verdict is still owed.
+# merged pull request in the roadmap's repository closed (the issue's last
+# ClosedEvent names a merged pull request as its closer). That merge closed
+# it ahead of the milestone's verdict, which is still owed.
 #
 # check reads every recorded issue and changes nothing. It prints
 # `awaiting-verdict <TAG> <owner/repo#n>` for a merge-closed issue awaiting

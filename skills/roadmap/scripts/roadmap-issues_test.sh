@@ -90,9 +90,12 @@ eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi
 
 N=0
 # world <fixture> [<owner/repo> <visibility>]...: a fresh gh stand-in whose
-# `gh repo view` is acme/widgets (public) plus the repositories named, and a
-# copy of the fixture at $RM, in a docs/roadmaps directory of its own. The
-# stand-in serves issues only in a repository it holds a visibility for.
+# `gh repo view` is acme/widgets, and a copy of the fixture, as committed, at
+# $RM in a docs/roadmaps directory of its own. The stand-in knows a
+# repository by its file under vis/: acme/widgets and each one named. It
+# serves issues only in a repository it knows. The script under test never
+# reads the visibility written there; a case that sets it to internal or
+# private does so only to show nothing changes.
 world() {
     N=$((N + 1))
     export RI_GH="$T/gh$N"

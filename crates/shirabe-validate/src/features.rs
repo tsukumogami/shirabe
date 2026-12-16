@@ -176,9 +176,9 @@ pub struct Feature {
     pub description: String,
     /// 1-indexed absolute line number of the item's heading.
     pub heading_line: usize,
-    /// The `**Issue:**` value, trimmed, as written: the milestone's recorded
-    /// issue (`owner/repo#n`) when the line is well formed. `None` when the
-    /// item has no Issue line.
+    /// The `**Issue:**` value, trimmed, as written, whatever it holds. A well
+    /// formed line holds the milestone's recorded issue (`owner/repo#n`);
+    /// FC21 reports any other value. `None` when the item has no Issue line.
     pub issue: Option<String>,
     /// 1-indexed absolute line number of the `**Issue:**` line; 0 when the
     /// item has none.

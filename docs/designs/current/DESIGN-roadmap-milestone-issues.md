@@ -14,26 +14,29 @@ problem: |
   confirm and close roadmap work.
 decision: |
   The roadmap document stays the only record: frontmatter `issue:` names
-  the roadmap's issue and each milestone's `**Issue:**` line names where
-  its work lands and, once created, its issue. One new script,
+  the roadmap's issue and each milestone's `**Issue:**` line records its
+  issue as `owner/repo#n` and nothing else. One new script,
   `skills/roadmap/scripts/roadmap-issues.sh` (plan, ensure, check, sync,
-  resolve), creates, adopts, links as sub-issues where both sides share a
-  visibility, records, checks and syncs.
+  resolve), creates or adopts every milestone issue in the roadmap's own
+  repository, links each as a sub-issue of the roadmap's issue, records,
+  checks and syncs; any other `**Issue:**` value is unpaired and replaced.
   `/roadmap` activation and the coordinator's reconcile run `ensure`; the
   coordinator's pick carries `issue` beside each tag and `dispatch-worker.sh`
-  refuses an unpaired unit through its existing brief-refused exit;
-  `roadmap-status.sh --confirm` calls `sync --confirmed` so the checked verdict decides every reopen and
-  every final close reason; a milestone's pull request closes its issue
-  when it carries the milestone's work; the cascade leaves the roadmap's
-  issue to the pull request that closes it. Private roadmaps publish to public
-  repositories only through author-written public fields that pass a
-  normalized, deterministic leak check against live visibility.
+  refuses an unpaired unit through its existing brief-refused exit, while
+  the worker's brief names no milestone issue;
+  `roadmap-status.sh --confirm` calls `sync --confirmed` so the checked
+  verdict decides every close, reopen and close reason; a milestone issue
+  closes only through that sync or a pull request in the roadmap's
+  repository; the cascade leaves the roadmap's issue to the pull request
+  that closes it. DESIGN-milestone-issue-placement replaced the first
+  version's per-milestone target, publish route and visibility rules.
 rationale: |
   Every hook adds one call to one script and one field or output line, so
   the shared coordinator files change only by addition and the unit stays
   tag-keyed for the assignment work that follows. Keeping the record in the
-  roadmap avoids a second source of truth, and closing on the confirmed
-  verdict keeps issue state honest after a merge. A compiled
+  roadmap avoids a second source of truth, keeping every milestone issue in
+  the roadmap's repository makes it as visible as its roadmap and no more,
+  and closing on the confirmed verdict keeps issue state honest. A compiled
   subcommand, an extended populate, issue-keyed units, generated redaction
   and declared visibility were each rejected for widening shared surfaces
   or risking a silent leak.
@@ -46,6 +49,15 @@ decision_provenance: inline-resolved
 ## Status
 
 Current
+
+Amended in place: every milestone issue now lives in the roadmap's own
+repository as a sub-issue of the roadmap's issue, and the worker's brief no
+longer names it.
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+replaced the per-milestone target repository, the publish route for private
+roadmaps with its text check, the visibility reads and visibility-matched
+link, and the closing reference in a worker's pull request. Passages marked
+"as first shipped" record what it replaced.
 
 ## Context and Problem Statement
 
@@ -111,17 +123,15 @@ What the requirements ask, carried here so this design stands on its own:
   roadmap's title, with its `theme` text as the body; every unfinished
   milestone has one issue, titled with the milestone's title without its
   tag, holding its Outcome and Evidence (R1, R2, R5).
-- A milestone's issue lives in the repository the author names per
-  milestone, defaulting to the roadmap's, under the same GitHub owner; it
-  is a GitHub sub-issue of the roadmap's issue when both share a
-  visibility (R3, R4).
-- Visibility is read from GitHub at run time. Public-to-public and
-  private-to-private use the milestone's own text; private roadmap to
-  public issue uses author-written public title and text that must pass a
-  leak check (no `docs/` substring, no `.md` token, no match for the
-  roadmap repository's name, no URL into it, no `#n`, no match for any
-  milestone tag; whole-token, case-insensitive); public roadmap to private
-  repository, internal repositories, and unreadable visibility are refused
+- Every milestone's issue lives in the roadmap's own repository, whatever
+  its visibility and wherever the work is built, and is a GitHub sub-issue
+  of the roadmap's issue. The milestone's `**Issue:**` line only records
+  `owner/repo#n`; any other value is unpaired and replaced. A pointer
+  recorded in another repository under the earlier rule is kept and synced,
+  never linked (R3, R4).
+- No repository's visibility is read and no author-written public fields
+  are taken: an issue in the roadmap's repository has the roadmap's
+  visibility by construction. The one refusal left is two adoption matches
   (R6).
 - Text the toolkit composes itself carries no `<!--`, no `shirabe`, `koto`
   or `niwa`, no `/skill` name, no 32-hex run id, no `req-` id, no open koto
@@ -129,21 +139,21 @@ What the requirements ask, carried here so this design stands on its own:
 - The roadmap records `owner/repo#n` references and is the only lookup;
   issue text is written once; only open or closed is synced, one way, from
   status to issue (R8). Status to issue state: Not started is open; In
-  progress is open, or closed by the merge of a pull request that carried
-  the milestone's work while its verdict is owed; Completed, Done,
+  progress is open, or closed by the merge of a pull request in the
+  roadmap's repository while its verdict is owed; Completed, Done,
   Shipped, Closed and Verified are closed as completed; Dropped is closed
   as not planned.
 - Creation is idempotent; an interrupted run adopts its own issue by exact
-  title among the issues its own account opened in the target repository,
-  refusing on two matches (R9).
+  title among the issues its own account opened in the roadmap's
+  repository, refusing on two matches (R9).
 - The issue step runs at activation, on every coordinator start or
   reconcile, and by hand; activation is the approval (R10).
 - Pick facts carry `owner/repo#n` per unit; an unpaired unit is reported
-  with the creating command and refused at dispatch; the brief carries the
-  issue (R11).
-- A pull request carrying a milestone's work closes its issue
-  (`Closes owner/repo#n`); one carrying part of it writes
-  `Part of owner/repo#n` (R12).
+  with the creating command and refused at dispatch; the brief names no
+  milestone issue in any form (R11).
+- A work pull request neither names nor closes the milestone's issue; the
+  issue closes only through `sync` on a closing status or a pull request in
+  the roadmap's repository (R12).
 - The verdict confirmation moves the issue in the same run, reopening it on
   a confirmed reopen or changes-needed verdict; a failure there
   doesn't fail the confirmation and is caught by the agreement check (R13).
@@ -155,8 +165,9 @@ What the requirements ask, carried here so this design stands on its own:
   closes it (R16).
 - `/work-on` with no issue creates one first or declines (R17).
 - Older Active roadmaps get issues on first run, adopting older populate
-  issues where allowed (R18). `populate --issues` refuses and names the
-  issue step; the `## Roadmap Issues:` header stops selecting a mode (R19).
+  issues that sit in the roadmap's repository (R18). `populate --issues`
+  refuses and names the issue step; the `## Roadmap Issues:` header stops
+  selecting a mode (R19).
 - Prefix labels render by label everywhere in the generated table and graph
   (R20). No assignee read or write (R21).
 - Scripts run from a plain shell with documented exit codes and line
@@ -182,8 +193,9 @@ What the requirements ask, carried here so this design stands on its own:
   there and keeps unit identity tag-keyed.
 - **Deterministic and recoverable.** Every step works from a plain shell,
   idempotently, and every refusal names a way forward.
-- **Visibility safety by construction.** The leak check sits in the one
-  place that writes public issue text.
+- **Visibility safety by construction.** Every milestone issue lives in the
+  roadmap's repository, so none can be more visible than its roadmap and no
+  check on the text has to guard one.
 - **Shell where the coordinator lives, Rust where the validator lives.**
   The coordinator and work-on scripts are Bash with `jq` and `gh`; roadmap
   parsing and validation are in `crates/`.
@@ -197,34 +209,37 @@ What the requirements ask, carried here so this design stands on its own:
 Resolved inline.
 
 The roadmap must record which issue is the roadmap's and which is each
-milestone's (`owner/repo#n`), let the author say where a milestone's work
-lands before any issue exists, and hold the author's public title and text
-for the private-to-public case. The roadmap format already allows field
-lines it doesn't define, and extra frontmatter keys on a roadmap aren't
-subject to a key-order rule.
+milestone's (`owner/repo#n`). The roadmap format already allows field lines
+it doesn't define, and extra frontmatter keys on a roadmap aren't subject
+to a key-order rule.
 
 Key assumptions:
 
-- Most milestones land in the roadmap's own repository, so the field is
-  usually absent until creation fills it.
+- A milestone carries no `**Issue:**` line until creation adds one.
 
-#### Chosen: One `**Issue:**` field, frontmatter `issue:`, two public fields
+#### Chosen: One `**Issue:**` field and frontmatter `issue:`
 
 The roadmap's issue is the frontmatter key `issue: owner/repo#n`. A
-milestone carries `**Issue:** owner/repo` to name where its work lands, and
-creation rewrites that same line to `**Issue:** owner/repo#n`. With no line,
-the target is the roadmap's repository and creation adds the line. A
-milestone that will land in a public repository from a private roadmap
-carries `**Public title:**` and `**Public text:**`. The validator accepts
-the three field names and the frontmatter key, and checks the value shapes
-(`owner/repo` or `owner/repo#n`). One field serves both the target and the
-pointer, so the two can't disagree.
+milestone's issue is `**Issue:** owner/repo#n`, written by `ensure` and by
+nothing else; with no line, creation adds one. Any other value (an older
+bare `owner/repo`, an empty value, `#n`, a URL) doesn't pair the milestone:
+`ensure` creates its issue in the roadmap's repository and replaces the
+value through the same in-place line edit. The validator accepts the field
+and the frontmatter key and checks the value's shape, `owner/repo#n` only,
+reporting anything else under FC21.
+
+As first shipped, the same line also named where the milestone's work would
+land (`**Issue:** owner/repo`, rewritten to the pointer at creation), and
+two more milestone fields carried author-written text for the publish
+route. [DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed the target meaning and both fields.
 
 #### Alternatives Considered
 
 - **Separate `**Lands in:**` and `**Issue:**` fields.** Two lines that can
   disagree once an issue is moved; rejected for adding a consistency rule
-  with no benefit.
+  with no benefit. The placement design later removed the target
+  altogether, so neither line carries it now.
 - **The generated Implementation Issues table as the record.** Populate
   regenerates that table and keys it by label, so a pointer would be
   overwritten, and the table's parse is fragile; rejected.
@@ -260,19 +275,20 @@ the coordinator already uses.
   the CLI, which the repository's CLI rule reserves for validation, and
   splits `gh` stubbing across two languages; rejected.
 - **Extending `populate --issues`.** Populate renders tables; it would need a
-  roadmap issue, landing repositories, sub-issues, visibility and adoption,
-  which is the whole new component inside a renderer; rejected.
+  roadmap issue, placement, sub-issues and adoption, which is the whole new
+  component inside a renderer; rejected.
 
 ### Decision 3: How the coordinator uses issues
 
 Resolved inline.
 
-The coordinator must create missing issues, name an issue per unit, carry it
-into the brief, and never dispatch a unit without one, while
-`pick-facts.sh`, `koto-templates/coordinate.md` and `roadmap-status.sh`
-change only by addition. Its template runs no write script as an action or a
-gate. Units are tag-keyed today, matched by `dc_unit_forms`, and
-`coord/pick.json` is read by 34 files under `skills/`.
+The coordinator must create missing issues, name an issue per unit, and
+never dispatch a unit without one, while keeping the milestone issue out of
+the worker's brief, and while `pick-facts.sh`,
+`koto-templates/coordinate.md` and `roadmap-status.sh` change only by
+addition. Its template runs no write script as an action or a gate. Units
+are tag-keyed today, matched by `dc_unit_forms`, and `coord/pick.json` is
+read by 34 files under `skills/`.
 
 Key assumptions:
 
@@ -293,9 +309,8 @@ ensure <roadmap>`. Only an explicit `"issue": null` refuses: a unit with no
 `issue` key (a discipline unit) and a unit the pick didn't list both pass
 this check, so the jq tests key presence (`has("issue")`) rather than
 `// null`, which can't tell absent from null. The check runs on the `$m`
-that jq already builds there, so the unit facts it writes gain an `issue`
-field, and the refusal fires only when `$m` is non-null, `$m | has("issue")`
-holds and `$m.issue` is null.
+that jq already builds there, and the refusal fires only when `$m` is
+non-null, `$m | has("issue")` holds and `$m.issue` is null.
 
 The coordinator template already handles every exit 1 the same way: it
 follows the refusal's text, writes nothing, and runs the script again, or
@@ -306,9 +321,15 @@ its pointer pull request, then go back to pick. That is directive text in
 an existing state, with no new state or transition. Since the pick already
 hides unpaired units, this refusal is a backstop.
 
-`render-brief.sh` gains an optional `issue` field
-and `dispatch-worker.sh` passes it from the pick. Unit identity and holding
-matching stay tag-keyed.
+The brief doesn't carry the issue. `dispatch-worker.sh` writes no `issue`
+into the brief input and `render-brief.sh` has no such field, so no worker
+is told to name, work on or close the milestone issue. The unit facts keep
+`issue` for the pick and for the reads that tell whether a unit is held.
+Unit identity and holding matching stay tag-keyed. (As first shipped,
+`render-brief.sh` took an optional `issue` field that `dispatch-worker.sh`
+filled from the pick, and the brief told the worker to close it;
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed both.)
 
 #### Alternatives Considered
 
@@ -363,11 +384,11 @@ The status-to-state table is the fixed one under Key Interfaces. It does
 not derive from `milestone-statuses.json`'s `closes`, because `roadmap/v4`'s
 Completed has `closes: false` (the roadmap keeps it until verified) while
 the milestone's work is finished and its issue is closed. A milestone
-reading In progress whose issue a merged pull request closed is in
-agreement, reported by `check` as `awaiting-verdict` rather than as a
-disagreement. An issue counts as closed by a merge when its last
-`ClosedEvent` names a merged pull request as its closer, read with one
-query per issue:
+reading In progress whose issue a merged pull request in the roadmap's
+repository closed is in agreement, reported by `check` as
+`awaiting-verdict` rather than as a disagreement. An issue counts as
+closed by a merge when its last `ClosedEvent` names a merged pull request
+as its closer, read with one query per issue:
 `gh api graphql` over `repository(owner,name){issue(number){state
 stateReason timelineItems(last: 20, itemTypes: CLOSED_EVENT){nodes{... on
 ClosedEvent{closer{... on PullRequest{merged}}}}}}}`.
@@ -379,77 +400,83 @@ the verdict has landed: a milestone still reading In progress after a
 confirmed verdict is a changes-needed or reopen, and its closed issue is
 reopened.
 
-A milestone's work closes its issue on merge, through the pull request's
-closing keyword (Decision 6), so the close itself comes from the merge.
-The verdict still governs everything after it. A confirmed verified or
-done verdict leaves the issue closed as completed. A confirmed drop sets
-the reason to not planned. A confirmed reopen or changes-needed verdict
-reopens it. A merge that the verdict later rejects is undone at
-confirmation, and `check` reports it until then.
+A work pull request doesn't close the milestone's issue (Decision 6), so
+the issue normally stays open until the confirmed verdict moves it. A
+confirmed verified or done verdict closes it as completed. A confirmed drop
+closes it as not planned. A confirmed reopen or changes-needed verdict
+reopens it if it was closed. A pull request in the roadmap's repository can
+still close a milestone issue before its verdict lands; the merge-closed
+rule above covers that case, a verdict that rejects it reopens the issue
+at confirmation, and `check` reports `awaiting-verdict` until then.
 
 #### Alternatives Considered
 
 - **A separate agent step after confirm in the coordinator template.** A
   template change and a step that can be skipped; rejected.
 - **No closing keyword, closing only at confirmation.** Keeps issue state
-  off the merge entirely, but the later claim rule counts a milestone as
-  claimed only while an open pull request closes its issue, so a
-  non-closing reference would leave every in-flight milestone looking
-  unclaimed; rejected.
+  off the merge entirely. Rejected when first shipped, because the later
+  claim rule counts a milestone as claimed only while an open pull request
+  closes its issue and a non-closing reference would leave every in-flight
+  milestone looking unclaimed. The placement design later took this route
+  for work pull requests, which no longer reference the milestone issue at
+  all, and kept the merge-closed rule for pull requests in the roadmap's
+  repository.
 - **The coordinator's close step closing the roadmap's issue.** The
   coordinator never sets a roadmap Done; the author does; rejected.
 
-### Decision 5: Keeping public issues from private roadmaps leak-free
+### Decision 5: Keeping private roadmap text out of public issues
 
 Delegated to /decision.
 
-A public issue from a private roadmap must name no private file, path,
-repository or issue, its text must be the author's, and refusals must be
-deterministic. The decider recorded four alternatives and stalled before its
-report; the orchestrator settled the question from those alternatives.
+A milestone issue must never carry a private roadmap's text into a public
+place, and must name no private file, path, repository or issue there.
 
 Key assumptions:
 
-- How GitHub renders a private parent on a public sub-issue, and what the
-  public issue's timeline shows about it, is not relied on: no sub-issue
-  link is made across visibility.
+- No milestone issue is created outside the roadmap's repository, so no
+  sub-issue link this design makes crosses a visibility boundary.
 
-#### Chosen: Author fields, a pure leak check, live three-valued visibility
+#### Chosen: No publish route; every issue in the roadmap's repository
 
-`roadmap-issues.sh` reads each repository's visibility once per run with
-`gh api repos/<o>/<r> --jq .visibility`, as `public`, `private` or
-`internal`; a failed or empty read is `unreadable`. Same-visibility pairs use
-the milestone's own text. A private roadmap's milestone landing in a public
-repository is not linked as a sub-issue of the private roadmap issue; the
-two are paired only through the roadmap's own pointers. It uses
-`**Public title:**` and `**Public text:**`, which must pass
-the leak check. The check first normalizes the text (Unicode NFKC, format
-and zero-width characters removed, case folded) and splits it into tokens on
-every character that isn't a letter or digit. It refuses any `@`, any
-`http://` or `https://`, any markdown link and any HTML tag outright, and
-then applies the terms: no `docs/` substring, no token ending `.md`, no whole-token,
-case-insensitive match for the roadmap repository's name (as `owner/repo`
-or bare) or for any other private repository the roadmap records, also
-matched with its own separators removed so `build-kit` catches `buildkit`
-and `build kit`, no URL into those repositories, no `#n`, and no match for any of the roadmap's
-milestone tags. A public roadmap with a private target, an internal
-repository, and unreadable visibility are refused. Each refusal names the
-milestone tag, the rule that fired (`leak:path`, `leak:repo-name`,
-`leak:issue-ref`, `leak:tag`, `leak:mention`, `leak:link`), and the field;
-it never prints the matched text, so a log that reaches a public place
-doesn't carry the name the check was guarding. The other milestones
-proceed.
+Every milestone issue lives in the roadmap's own repository, so it has the
+roadmap's visibility and carries the milestone's own Outcome and Evidence.
+`roadmap-issues.sh` reads no repository's visibility, takes no
+author-written public fields and runs no check on issue text; `ambiguous`
+is its only refusal. A private roadmap's milestones have no public issue.
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+chose this and replaced the outcome described next.
+
+As first shipped, the decider recorded four alternatives and stalled before
+its report, and the orchestrator settled the question from them with author
+fields, a pure text check and live three-valued visibility. The script read
+each repository's visibility once per run (`public`, `private`, `internal`,
+or `unreadable` on a failed read). A private roadmap's milestone landing in
+a public repository was created from two author-written public fields,
+paired only through the roadmap's pointers rather than a sub-issue link,
+and its text had to pass a normalized, whole-token check: no `@`, URL,
+markdown link or HTML tag, no `docs/` substring, no `.md` token, no match
+for any private repository the roadmap recorded (with separators removed,
+so `build-kit` caught `buildkit`), no `#n`, and no milestone tag. A public
+roadmap naming a private repository, an internal repository and unreadable
+visibility were refused, and each refusal named the rule (`leak:path`,
+`leak:repo-name`, `leak:issue-ref`, `leak:tag`, `leak:mention`,
+`leak:link`) without printing the matched text. That route was the one
+place an issue could be more visible than its roadmap, held safe only by a
+check on the text, which is why the placement design removed it.
 
 #### Alternatives Considered
 
 - **Toolkit-generated text with redaction.** A pattern that misses one term
   publishes it, and the toolkit rather than the author decides what the
   public reads; rejected.
-- **Refusing private-to-public creation.** Contradicts placing a milestone's
-  issue where its work lands, and pushes people to file by hand, past the
-  check; rejected.
+- **Refusing to publish a private roadmap's milestone publicly.** Rejected
+  when first shipped because it contradicted placing a milestone's issue
+  where its work was built and pushed people to file by hand. The placement
+  design later chose a stronger form of it: every issue in the roadmap's
+  repository, so nothing is published at all.
 - **Visibility declared in the roadmap, or cached across runs.** Goes stale
-  silently, and a stale value is a leak; rejected.
+  silently, and a stale value is a leak; rejected. With no visibility read
+  at all, the question no longer arises.
 
 ### Decision 6: Work with no issue, the older filing command, label rendering
 
@@ -470,19 +497,18 @@ Key assumptions:
 - Roadmaps with prefix labels accept a one-time change in their generated
   sections.
 
-#### Chosen: Create before open, closing delivery, retire filing, label aliases
+#### Chosen: Create before open, no milestone reference in the brief, retire filing, label aliases
 
 `/work-on`'s mode detection, before `work-on-open.sh`, runs
 `create-issue.sh --repo <current>` with the task's first line as title and
 the text as body, then opens issue-backed; on failure it prints the reason
 and the continuing command and stops. `create-issue.sh` gains `--repo`. A
-coordinator brief for a milestone unit runs `/work-on owner/repo#n` with
-full delivery, so the pull request carries `Closes owner/repo#n`, which
-the existing gate accepts as a closing keyword (it refuses a pull request
-with none); the worker's pull request lands in the
-milestone's landing repository, where its issue lives. A brief that hands
-out only part of a milestone sets `--delivery=partial` and the gate
-requires `Part of owner/repo#n` instead. `populate --issues` exits 2 naming
+coordinator brief for a milestone unit names no milestone issue: no
+`/work-on` on it and no `Closes`, `Fixes`, `Resolves` or `Part of` line, so
+the worker's pull request in its work repository leaves the milestone issue
+alone. The worker's own implementation issue, when it has one, lives in the
+work repository, as `/plan` and free-form `/work-on` file it.
+`populate --issues` exits 2 naming
 `roadmap-issues.sh ensure`, and populate ignores `## Roadmap Issues:`.
 Populate uses a milestone's prefix label (`^[A-Za-z]+[0-9]+[a-z]?$` before
 the heading's first colon) as its alias in rows, Dependencies cells and graph
@@ -491,6 +517,13 @@ because `roadmap-issues-lib.sh` already reads a split milestone such as `M2a`
 as a milestone, and a label the issue step files under has to be one populate
 and FC06 can resolve.
 
+As first shipped, the brief ran `/work-on owner/repo#n` with full delivery,
+so the worker's pull request carried `Closes owner/repo#n` (or `Part of
+owner/repo#n` for a partial brief) and closed the milestone issue on merge.
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed that, because a partial change then closed a whole milestone from a
+repository that doesn't hold the roadmap.
+
 #### Alternatives Considered
 
 - **Declining every free-form task.** Moves the same step onto the person;
@@ -498,37 +531,44 @@ and FC06 can resolve.
 - **`Part of` on every milestone pull request.** Keeps the merge from
   closing the issue, but leaves an in-flight milestone with no open pull
   request that closes its issue, which is the claim signal the later
-  milestones read; rejected.
+  milestones read; rejected. The placement design went further and removed
+  every milestone reference from work pull requests.
 - **Repairing `populate --issues`.** Rebuilds the new component inside a
   renderer; rejected.
 
 ## Decision Outcome
 
 The roadmap document is the only record. Its frontmatter `issue:` names the
-roadmap's issue and each milestone's `**Issue:**` line names its issue (or,
-before creation, where it will land). One script, `roadmap-issues.sh`,
-creates what is missing, links each milestone issue as a sub-issue of the
-roadmap's issue when the two share a visibility, writes the pointers back through an edit to the roadmap,
-checks agreement, and moves issue states. It runs in three places: inside
-the `/roadmap` activation, so a new roadmap's pointers land with its
-activation; in the coordinator's reconcile, which catches up older
-roadmaps and milestones added later; and by hand.
+roadmap's issue and each milestone's `**Issue:**` line records its issue as
+`owner/repo#n` and nothing else. One script, `roadmap-issues.sh`, creates
+or adopts what is missing in the roadmap's own repository, whatever its
+visibility and wherever the work is built, links each milestone issue as a
+sub-issue of the roadmap's issue, writes the pointers back through an edit
+to the roadmap, checks agreement, and moves issue states. An `**Issue:**`
+value that isn't a pointer is unpaired, and `ensure` replaces it. A pointer
+recorded in another repository under the earlier rule is kept, synced and
+never linked. The script runs in three places: inside the `/roadmap`
+activation, so a new roadmap's pointers land with its activation; in the
+coordinator's reconcile, which catches up older roadmaps and milestones
+added later; and by hand.
 
 The coordinator reads `issue` beside each unit's tag from the default
 branch, hides unpaired units from the pick and refuses them at dispatch
-through the existing brief-refused exit, and passes the issue into the
-worker's brief, where the pull request that carries the milestone's work
-closes it. The verdict confirmation that already moves a milestone's
-Status calls `sync` for that milestone in the same run, so the checked
-verdict decides whether a merged milestone's issue stays closed, and why,
-or reopens. The cascade scans milestone pointers, never the roadmap's own
-issue, and leaves the roadmap's issue to the pull request that
-closes it, closing it itself only when none does.
+through the existing brief-refused exit. The worker's brief names no
+milestone issue, so the worker's pull request, wherever it lands, neither
+names nor closes it. The verdict confirmation that already moves a
+milestone's Status calls `sync` for that milestone in the same run, so the
+checked verdict decides when the issue closes, and why, or reopens it; the
+only other way a milestone issue closes is a pull request in the roadmap's
+repository, which the merge-closed `awaiting-verdict` rule covers. The
+cascade scans milestone pointers, never the roadmap's own issue, and leaves
+the roadmap's issue to the pull request that closes it, closing it itself
+only when none does.
 
-Visibility is read live from GitHub each run. A private roadmap's public
-milestone issue carries only the author's public title and text, after a
-deterministic leak check. `populate --issues` stops filing, and populate's
-generated table names prefixed milestones by their labels.
+No repository's visibility is read: an issue in the roadmap's repository is
+as visible as the roadmap and no more, so no text check guards it and the
+one refusal left is `ambiguous`. `populate --issues` stops filing, and
+populate's generated table names prefixed milestones by their labels.
 
 The pieces fit because each hook adds a call to the one script and a field
 or output line, and none changes what an existing field means. The tag stays
@@ -544,14 +584,16 @@ milestone will read it.
   roadmap holds one-way `owner/repo#n` pointers; issue bodies never name the
   roadmap and are written once; only open or closed moves, from the
   roadmap's status on the default branch to the issue.
-- *Where a roadmap's issue lives when its milestones land elsewhere.* In the
-  roadmap's repository, with each milestone issue in its landing repository
-  as a GitHub sub-issue, which works across repositories of one owner, as
-  long as both share a visibility. A public milestone issue under a
-  private roadmap is paired only through the roadmap's pointers.
+- *Where milestone issues live when the work is built elsewhere.* In the
+  roadmap's repository, each as a GitHub sub-issue of the roadmap's issue.
+  As first shipped, each milestone issue went to the repository its work
+  landed in and was linked only when both shared a visibility;
+  [DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+  replaced that.
 - *Pre-existing roadmaps.* The first `ensure` (the coordinator's reconcile,
   or by hand) gives an Active roadmap its issues, adopting older populate
-  issues where placement and visibility allow and naming the rest.
+  issues that sit in the roadmap's repository and naming the rest as
+  `not-adopted`.
 
 ## Solution Architecture
 
@@ -561,30 +603,27 @@ A new script owns every GitHub issue operation on a roadmap. The existing
 flows call it, each through one added call: `/roadmap` activation and done,
 the coordinator's reconcile, `roadmap-status.sh --confirm`, the work-on
 cascade, and (for free-form work) `/work-on`'s mode detection, which uses the
-existing `create-issue.sh`. The coordinator's pick and brief read the
-pointers the script records. The Rust side validates the new fields and
-fixes populate.
+existing `create-issue.sh`. The coordinator's pick reads the pointers the
+script records. The Rust side validates the new fields and fixes populate.
 
 ### Components
 
 ```
 skills/roadmap/scripts/roadmap-issues.sh        new: plan|ensure|check|sync|resolve
-skills/roadmap/scripts/roadmap-issues-lib.sh    new: parse pointers, status table,
-                                                 visibility, leak check (sourced)
+skills/roadmap/scripts/roadmap-issues-lib.sh    new: parse pointers, status table (sourced)
 skills/roadmap/scripts/roadmap-issues_test.sh   new: stubbed-gh tests
 skills/roadmap/SKILL.md, references/phases/phase-4-validate.md
                                                  activate runs ensure; done runs sync;
                                                  populate --issues text replaced
-skills/roadmap/references/roadmap-format.md     documents issue:, **Issue:**,
-                                                 **Public title:**, **Public text:**
+skills/roadmap/references/roadmap-format.md     documents issue: and **Issue:**
 crates/shirabe-validate/src/checks.rs           accepts the fields; FC06 accepts labels
 crates/shirabe/src/populate.rs                  --issues refuses; label aliases
 skills/coordinate/scripts/state-common.sh       lib_roadmap_features emits issue
 skills/coordinate/scripts/pick-facts.sh         issue per unit, unpaired list
 skills/coordinate/scripts/pick-slice.jq         carries issue
-skills/coordinate/scripts/render-brief.sh       optional issue field
+skills/coordinate/scripts/render-brief.sh       no issue field
 skills/coordinate/scripts/dispatch-worker.sh    refuses an unpaired unit (exit 1);
-                                                 passes issue into the brief input
+                                                 writes no issue into the brief input
 skills/coordinate/scripts/roadmap-status.sh     --confirm calls sync
 skills/coordinate/scripts/progress-view.sh      shows the issue in the Unit cell
 skills/coordinate/references/loop.md            reconcile step runs ensure
@@ -598,6 +637,12 @@ koto-templates/work-on.md                       free-form creates the issue firs
 references/fixes/claude-md-conventions.md       Roadmap Issues header retired
 skills/<each changed skill>/evals/evals.json    scenarios, in the phase that edits it
 ```
+
+As first shipped, the library also held the visibility reads and the text
+check, `roadmap-format.md` documented two public fields, `render-brief.sh`
+took an optional `issue` field, and `dispatch-worker.sh` filled it;
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed each of them.
 
 The coordinator, the cascade and `/work-on` find the script as
 `${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh`, and the
@@ -618,11 +663,12 @@ status: Active
 issue: acme/plans#40            # added by ensure
 ---
 ### M2: Search index
-**Issue:** acme/search          # author: where the work lands (optional)
-**Issue:** acme/search#118      # after ensure
-**Public title:** Search index for the registry       # private -> public only
-**Public text:** Builds the index the search command reads ...
+**Issue:** acme/plans#118       # added by ensure, in the roadmap's repository
 ```
+
+A milestone has no `**Issue:**` line until `ensure` adds one. Any other
+value on the line (a bare `acme/search`, for one) is unpaired; `ensure`
+creates the issue in the roadmap's repository and replaces the value.
 
 **`roadmap-issues.sh`.**
 
@@ -641,29 +687,24 @@ roadmap-issues.sh resolve <roadmap> TAG             print owner/repo#n or exit 3
 
 Output lines, one per item, each a fixed prefix then fields:
 `created <TAG|roadmap> <owner/repo#n>`, `adopted <TAG|roadmap> <owner/repo#n>`,
+`not-adopted <TAG> <owner/repo#n> -- close it by hand`,
 `linked <TAG> <owner/repo#n>`, `recorded <path>`, `pending <pr-url>`,
-`refused <TAG> <reason> -- <command or edit>`, `disagree <TAG|roadmap>
+`refused <TAG> ambiguous -- <edit>`, `disagree <TAG|roadmap>
 <issue> <want> <have>`, `missing <TAG>`, `closed <issue> completed|not-planned`,
 `reopened <issue>`, `unchanged <issue>`, `awaiting-verdict <TAG> <issue>`,
-`leak-drift <TAG> <rule>`, `failed <operation> <detail> -- <command>`.
+`failed <operation> <detail> -- <command>`.
 `roadmap-status.sh --confirm` adds one line of its own,
 `issue-sync-failed <TAG> <reason> -- <command>`. The `closed` line's reason
 is one of the two tokens shown; `not planned`, with a space, is only what is
 passed to `gh issue close --reason`. Closing an open issue prints `closed`;
 an issue already in the wanted state prints `unchanged`.
 
-Refusal reasons are a closed set: `owner` (another owner's repository),
-`visibility` (a public roadmap naming a private repository, an internal
-repository, or unreadable visibility), `public-field-missing` (private to
-public with no `**Public title:**` or `**Public text:**`),
-`leak:path|repo-name|issue-ref|tag|mention|link`, and `ambiguous` (two
-adoption matches). Each reason prints one fixed way forward, so a test
-asserts the full line: `owner` and `visibility` print `edit the **Issue:**
-line of <TAG> to name a repository this roadmap may record`;
-`public-field-missing` prints `add **Public title:** and **Public text:**
-under <TAG>`; a `leak:` rule prints `rewrite the public fields of <TAG>`;
-`ambiguous` prints `record the right issue on the **Issue:** line of
-<TAG>`.
+Refusal reasons are a closed set of one: `ambiguous` (two or more adoption
+matches in the roadmap's repository), which prints `record the right issue
+on the **Issue:** line of <TAG>` and names every candidate, so a test
+asserts the full line. As first shipped, the set also held `owner`,
+`visibility`, a missing-field refusal for the publish route and the
+`leak:` rules; the placement design removed them with the route.
 
 Exit codes: 0 all done (or, for `check`, agreement); 1 `check` found
 disagreement; 2 refusal on at least one milestone, others done; 3 `resolve`
@@ -671,36 +712,36 @@ found no pointer; 4 a GitHub or git failure, work done so far recorded; 64
 usage.
 
 `ensure` records pointers by editing the roadmap on a branch
-`roadmap-issues/<roadmap-slug>` and opening one pull request, or, with
-`--no-pr`, by editing the working tree only (the activation path, whose own
-pull request carries the edit). When the branch's pull request is open it
-prints `pending <url>` and creates nothing new.
+`roadmap-issues/<roadmap-slug>` and opening one pull request in the
+roadmap's repository, or, with `--no-pr`, by editing the working tree only
+(the activation path, whose own pull request carries the edit). When the
+branch's pull request is open it prints `pending <url>` and creates nothing
+new.
 
 **Pick facts.** Each roadmap unit in `coord/pick.json` gains
 `"issue": "owner/repo#n"` or `null`; the object gains
 `"unpaired": ["TAG", ...]`. Nothing existing is renamed.
 
-**Brief input.** `render-brief.sh` accepts an optional `"issue":
-"owner/repo#n"`, checked with the `owner/repo#n` pattern it already uses for
-`read_first`, rendered under Goal as the issue the work closes. When `issue` is
-present the brief's work command reads `/work-on <owner/repo#n>`, and the
-existing pull request gate requires a closing keyword for it; the brief
-tells the worker to write `Closes owner/repo#n`, which the gate accepts.
-The brief input needs no second field.
+**Brief input.** No `issue` field. `render-brief.sh` accepts none and
+`dispatch-worker.sh` writes none, so the brief names the milestone issue in
+no form: no reference, no `/work-on` on it, no `Closes`, `Fixes`,
+`Resolves` or `Part of`. The unit facts `dispatch-worker.sh` reads from
+pick keep `issue` and `unpaired`.
 
 **Status to issue state.** A fixed table, keyed on the status spellings in
 `milestone-statuses.json`: Not started is open; In progress is open, or
-closed by a merged pull request while its verdict is owed (`awaiting-verdict`);
-Completed, Done (and its spellings Shipped and Closed) and Verified are
-closed as completed; Dropped is closed as not planned. The roadmap's issue
-is open at Active and closed at Done.
+closed by a merged pull request in the roadmap's repository while its
+verdict is owed (`awaiting-verdict`); Completed, Done (and its spellings
+Shipped and Closed) and Verified are closed as completed; Dropped is closed
+as not planned. The roadmap's issue is open at Active and closed at Done.
 
 ### Data Flow
 
 1. **Activation.** `/roadmap` Phase 4.6 runs populate, then
-   `roadmap-issues.sh ensure <path> --no-pr`, then `shirabe transition
-   <path> Active`, and commits the roadmap with its new pointers into the
-   activation pull request.
+   `roadmap-issues.sh ensure <path> --no-pr`, which creates every missing
+   issue in the roadmap's repository and links each milestone issue under
+   the roadmap's, then `shirabe transition <path> Active`, and commits the
+   roadmap with its new pointers into the activation pull request.
 2. **Coordinator start or reconcile.** After the reconcile report, the agent
    runs `roadmap-issues.sh ensure <roadmap>`. On `pending <url>` or a new
    pointer pull request, it lands that PR the way it lands roadmap edits.
@@ -709,14 +750,15 @@ is open at Active and closed at Done.
 3. **Pick and dispatch.** The agent picks among paired units only. A named
    unpaired unit is refused by `dispatch-worker.sh` with exit 1 and
    `unit <TAG> has no issue; run roadmap-issues.sh ensure <roadmap>`.
-   `dispatch-worker.sh` copies the unit's `issue` into the brief input.
-4. **Work.** The worker's PR body carries `Closes owner/repo#n`, so the
-   milestone reads as claimed while the pull request is open, and the merge
-   closes the issue. A free-form `/work-on` with no issue creates one first.
+   `dispatch-worker.sh` renders the brief with no issue in it.
+4. **Work.** The worker's pull request lands in its work repository and
+   names no milestone issue, so its merge leaves the issue as it was. A
+   free-form `/work-on` with no issue creates one first.
 5. **Verdict.** `roadmap-status.sh --verdict` opens the Status edit as today.
    Once the edit merges, `--confirm TAG` removes the row, then calls `sync
-   --tag TAG --confirmed`, which keeps the issue closed, sets its reason, or reopens it
-   per the table.
+   --tag TAG --confirmed`, which closes the issue in the roadmap's
+   repository, sets its reason, keeps it closed, or reopens it per the
+   table.
 6. **Done.** The author's `/roadmap done` runs `sync` without `--tag`,
    which closes the roadmap's issue. The cascade, deleting a finished
    feature roadmap after confirming every `**Issue:**` pointer is closed,
@@ -726,7 +768,8 @@ is open at Active and closed at Done.
    an already-closed issue prints `unchanged` and exits 0, so whichever
    path runs second does nothing.
 7. **Agreement.** `check` reads the roadmap at the default branch and every
-   recorded issue's state; `sync` with no `--tag` repairs every
+   recorded issue's state, including pointers recorded in other
+   repositories under the earlier rule; `sync` with no `--tag` repairs every
    disagreement toward the roadmap.
 
 ## Implementation Approach
@@ -738,8 +781,9 @@ is independent of everything else.
 
 Deliverables:
 
-- `crates/shirabe-validate/src/checks.rs`: accept `issue:` and the three
-  milestone fields with shape checks; FC06 resolves prefix labels.
+- `crates/shirabe-validate/src/checks.rs`: accept `issue:` and the
+  milestone `**Issue:**` field with shape checks; FC06 resolves prefix
+  labels.
 - `crates/shirabe/src/populate.rs`: prefix labels as aliases in rows,
   Dependencies cells and graph nodes; `--issues` refuses naming
   `roadmap-issues.sh ensure`; the header no longer selects a mode.
@@ -754,14 +798,22 @@ Depends on Phase 1 for the field shapes.
 Deliverables:
 
 - `skills/roadmap/scripts/roadmap-issues-lib.sh` and `roadmap-issues.sh`
-  with all five subcommands, the visibility table and the leak check.
+  with all five subcommands, placing every milestone issue in the roadmap's
+  repository and linking it under the roadmap's issue.
 - `skills/roadmap/scripts/roadmap-issues_test.sh`: stubbed `gh` covering
-  every exit code, each refusal, each failure class, adoption, two-match
-  refusal, idempotence, caller-authored adoption, `leak-drift` and the
-  leak-check fixtures (one per rule, plus normalization, separator and
-  zero-width variants).
-- Pairs that differ in visibility are never linked as sub-issues; a test
-  asserts `ensure` makes no sub-issue call for them.
+  every exit code, the `ambiguous` refusal, each failure class, adoption
+  from the roadmap's repository only, a legacy entry elsewhere reported
+  `not-adopted`, idempotence, caller-authored adoption, a bare `owner/repo`
+  value replaced by a pointer in the roadmap's repository, and a pointer in
+  another repository left unlinked but synced.
+- Every created issue is linked; an adopted issue that already has a parent
+  isn't; a recorded issue in the roadmap's repository that nobody parents is
+  linked on the next run. A call-log assertion shows no visibility read.
+
+As first shipped, this phase also delivered the visibility table, the text
+check with one fixture per rule, and `check`'s drift report for published
+milestones; [DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed them and their tests.
 
 ### Phase 3: `/roadmap` activation and done
 
@@ -784,13 +836,21 @@ milestones also edit, so its changes stay additive.
 Deliverables:
 
 - `state-common.sh` (`lib_roadmap_features` emits `issue`), `pick-facts.sh`,
-  `pick-slice.jq`, `render-brief.sh`,
-  `dispatch-worker.sh`, `progress-view.sh`, with added test cases in their
-  existing test files.
+  `pick-slice.jq`, `dispatch-worker.sh` (the unpaired refusal),
+  `progress-view.sh`, with added test cases in their existing test files.
+- `render-brief.sh` and `dispatch-worker.sh` carry no milestone issue into
+  the brief; a test asserts a paired unit's brief contains no form of its
+  issue reference and none of `/work-on`, `Closes`, `Fixes`, `Resolves` or
+  `Part of`.
 - `references/loop.md`: the ensure step in reconcile.
 - `koto-templates/coordinate.md`: one sentence in the dispatch exit-1
   paragraph for the missing-issue refusal (text only).
 - `skills/coordinate/evals/evals.json`: an unpaired-unit scenario.
+
+As first shipped, this phase added an `issue` field to `render-brief.sh`
+and had `dispatch-worker.sh` fill it;
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed both.
 
 ### Phase 5: Issue state on the verdict
 
@@ -825,98 +885,105 @@ Deliverables:
 ## Security Considerations
 
 The design takes author text from a roadmap and turns it into GitHub issue
-titles and bodies, and it can publish into a public repository from a
-private one. Three dimensions apply; one doesn't.
+titles and bodies, always in the roadmap's own repository. Three
+dimensions apply; one doesn't.
 
-**Input handling.** Titles, Outcome, Evidence, the public fields and every
-`owner/repo` value come from the roadmap. Bodies go to `gh` with
-`--body-file`, titles and repositories as separate arguments, never through
-`eval` or an interpolated command string. `owner/repo` and `owner/repo#n`
-values are checked against `^[A-Za-z0-9-]+/[A-Za-z0-9._-]+(#[0-9]+)?$` with
-the repository segment never `.` or `..`, by the validator and again by the
-script before any value reaches a `gh api repos/...` path, and a target
-must share the roadmap's owner.
+**Input handling.** Titles, Outcome, Evidence and every pointer come from
+the roadmap. Bodies go to `gh` with `--body-file`, titles and repositories
+as separate arguments, never through `eval` or an interpolated command
+string. `owner/repo#n` values are checked against
+`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+$` with the repository segment never
+`.` or `..`, by the validator and again by the script before any value
+reaches a `gh` call. A non-pointer `**Issue:**` value is never used as a
+repository name, so author text can't choose a `gh` target.
 
 **Permissions.** The script uses the caller's existing `gh` login and needs
-Issues write on the roadmap's repository and each landing repository. It
-reads no settings file, token or environment block and changes none. A
+Issues write on the roadmap's repository to create and link. `check` and
+`sync` on a roadmap with pointers recorded in other repositories under the
+earlier rule also need access there, to read and set those issues' state.
+It reads no settings file, token or environment block and changes none. A
 permission failure prints `failed` with the operation and a continuing
 command and exits 4; the next run adopts whatever was already created.
 
-**Data exposure.** The main risk is a public issue naming something private.
-Public text comes only from the author's `**Public title:**` and
-`**Public text:**`, which must pass the deterministic leak check, with test
-fixtures for each pattern. A public roadmap can't target a private
-repository, and internal or unreadable visibility is refused. Visibility is
-read live on every run, so a stale value can't send private text out. The
-toolkit writes no reference to a private issue into public text. Refusal
-lines name the rule and the field, never the matched text, so a refusal
-that lands in a public CI log leaks nothing. Adoption considers only issues
-whose author is the `gh` caller's own login, so an outsider who opens an
-issue with a milestone's exact title in a public repository can't have it
-adopted and then closed or reopened by `sync`. `check` re-reads the
-visibility of every private-to-public pair and re-runs the leak check on its
-public fields, reporting `leak-drift TAG <rule>` when an edit or a
-visibility change broke a pair that passed at creation; it never edits the
-issue. The closing reference a worker's pull request carries names the
-milestone's own issue,
-which lives in the landing repository where the worker's pull request also
-lands, so it never crosses visibility. Running `ensure` twice at once can
-create duplicates; exact-title adoption, the two-match refusal and the
-fixed pointer branch per roadmap recover from it.
+**Data exposure.** The main risk is private roadmap text reaching a public
+place. Every milestone issue lives in the roadmap's repository and carries
+the milestone's own Outcome and Evidence, so it reaches exactly the
+audience the roadmap and its own issue already reach, and no visibility
+read or text check is needed to keep it there. Everything therefore rests
+on resolving the roadmap's repository correctly (`--repo`, else `gh repo
+view` in the roadmap's directory): a private roadmap in a clone whose
+default remote is a public fork, or a public `--repo`, would put its text in
+a public issue. The roadmap's own issue has always gone to the same
+resolved repository, so this is accepted rather than mitigated. The
+worker's brief names no milestone issue, so a public work pull request
+never references an issue in a private roadmap's repository. Adoption
+considers only issues in the roadmap's repository whose author is the `gh`
+caller's own login, so an outsider who opens an issue with a milestone's
+exact title can't have it adopted and then closed or reopened by `sync`.
+Running `ensure` twice at once can create duplicates; exact-title
+adoption, the two-match refusal and the fixed pointer branch per roadmap
+recover from it. As first shipped, a publish route copied author-written
+fields from a private roadmap into public issues behind a text check;
+[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+removed it rather than disabling it.
 
 **Dependencies.** Not applicable: nothing new is added. The script uses
 `gh`, `jq` and `git`, which the coordinator and populate already require.
 
-**Residual risk.** No pattern can judge private ideas in plain author text;
-the author owns what the public text says. How GitHub shows a private
-parent on a public sub-issue, on the page and in its timeline, isn't
-something the design relies on. A public milestone issue under a private
-roadmap is never linked as a sub-issue, and nothing the toolkit writes in
-the private repository (the pointer pull request's title, body and commit
-message) names the public issue, so no cross-reference event reaches the
-public timeline. The pointer exists only as file content in the roadmap,
-which GitHub doesn't turn into a reference. Two narrower residuals stay accepted:
-moving within private visibility (a team-private repository to an
-organization-wide private one) widens the audience in a way GitHub's
-visibility field doesn't show, and a public issue's text edited by hand
-after creation is only caught by `check`.
+**Residual risk.** A mis-resolved roadmap repository exposes milestone text
+as it already exposed the roadmap's issue. `sync` closes or reopens
+whatever `owner/repo#n` a roadmap line records, in any repository the
+caller's token can write; the roadmap is reviewed text on the default
+branch, so this is recorded rather than restricted. Issues published to
+public repositories under the earlier route stay public, and nothing now
+re-checks their text against a later private edit; moving or closing them
+is the owner's call, by hand. Moving within private visibility (a
+team-private repository to an organization-wide private one) widens the
+audience in a way GitHub's visibility field doesn't show.
 
 ## Consequences
 
 ### Positive
 
 - Every Active roadmap and unfinished milestone is visible on GitHub to
-  anyone with access to its repository, without the session that drives it.
-- One script holds every issue write, so visibility and leak rules are
-  enforced in one place and tested once.
+  anyone with access to the roadmap's repository, without the session that
+  drives it, and the roadmap's issue lists every milestone issue created
+  from now on as a sub-issue.
+- One script holds every issue write and the one placement rule, tested
+  once.
 - The coordinator's unit identity, holdings and record are unchanged; the
   assignment milestone reads the `issue` field this adds.
-- An in-flight milestone reads as claimed on GitHub, because its open pull
-  request closes its issue, and the confirmed verdict still decides every
-  reopen and close reason after the merge.
+- No work pull request in another repository can close a milestone issue,
+  so a milestone closes when its confirmed verdict says so, or through a
+  pull request in the roadmap's repository.
 
 ### Negative
 
 - Pointers count only once they reach the default branch, so a roadmap
   caught up by the coordinator can't dispatch until its pointer PR lands.
-- A public issue from a private roadmap needs the author to write public
-  text; without it that milestone has no issue and can't be dispatched.
+- A private roadmap's milestones have no public issue; public readers see
+  the work only through the work repositories' own issues and pull
+  requests.
 - Issue text is never resynced, so a milestone whose Outcome is rewritten
   keeps its original issue text.
 - If an activation pull request is closed unmerged, the issues it created
   remain with no roadmap pointing at them.
 - Prefixed roadmaps see one-time churn in their generated sections.
-- A merge closes a milestone's issue before its verdict is checked, so for
-  a while a closed issue can mean work landed but not yet verified.
-- A public milestone issue under a private roadmap has no sub-issue link,
-  so its roadmap can't be reached from GitHub's issue view.
+- A pull request in the roadmap's repository can close a milestone's issue
+  before its verdict is checked, so for a while a closed issue can mean
+  work landed but not yet verified.
+- Roadmaps with pointers already in other repositories stay split until
+  someone moves those issues by hand, and those issues are never linked.
+- A worker no longer sees which issue tracks its milestone, and an in-flight
+  milestone no longer reads as claimed through an open closing pull
+  request.
 
 ### Mitigations
 
 - The activation path writes pointers in the activation pull request, so
   the catch-up gap applies once per older roadmap.
-- The refusal names the missing fields and the edit that adds them.
+- Publishing a private roadmap's milestone publicly is out of scope here
+  and would need its own design; the removal leaves no half-working path.
 - Authors edit the issue by hand when its text matters; the roadmap stays
   the record of progress.
 - `ensure` adopts its own issues by exact title on the next run, and `plan`
@@ -924,6 +991,8 @@ after creation is only caught by `check`.
 - The churn lands in one commit and is called out in the release notes.
 - `check` reports such a milestone as `awaiting-verdict`, and a rejected
   verdict reopens the issue at confirmation.
-- A public milestone issue under a private roadmap has no sub-issue link
-  by design: the public reader sees the issue, and the private roadmap
-  names it through its pointer.
+- `check` and `sync` keep holding older pointers' states to the roadmap,
+  so a split roadmap still reports and repairs drift.
+- The brief still names the unit and its goal, which is what the worker
+  needs; the milestone's state is the coordinator's concern, and the
+  pick's `issue` field stays where the assignment work reads it.
