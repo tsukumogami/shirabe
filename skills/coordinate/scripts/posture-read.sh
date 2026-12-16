@@ -677,7 +677,10 @@ else
     if [ "$GRANT_STATE" = bound ]; then
         # The gate table first (the header's): a refused gate operation of the
         # step, or an unreadable table, is the grant side's deny, source
-        # gate-table. Then the decider table: a step held with decider session
+        # gate-table. The operations decide, never the point's own `refused`:
+        # niwa marks a point refused only when every operation listed under
+        # it is (CheckDoc.SetOperations), so a refused point always lists
+        # them. Then the decider table: a step held with decider session
         # and author exclusion off is the session's; one not held, or one the
         # dispatcher settles or author exclusion covers, goes to the
         # escalation target (deny here); one a person settles is reserved
@@ -696,8 +699,6 @@ else
                elif ([$refused[].operation] | unique | length) == ($want | length) then
                   ["deny", ([$refused[] | "gate table denies \(.operation): \((.source // "") | text), \((.reason // "") | text)"]
                       | join("; ")), "gate-table"]
-               elif $p.refused == true and (($p.operations // []) | length) == 0 then
-                  ["deny", "gate table denies every operation under \($a): \(($p.source // "") | text)", "gate-table"]
                elif (any($d.grant[]; .authority == $a) | not) then
                   ["deny", "the grant holds \($holds); needs \($a)", "grant"]
                elif $p.decider == "dispatcher" then
