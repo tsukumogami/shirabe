@@ -467,7 +467,34 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The validator reads files named on its command line, and in CI those names and
+contents come from a contributor's pull request. Three parts of this design
+touch them.
+
+**Echoed paths and error text.** The new `IO` finding for an unreadable input
+puts the path and the operating system's error text into the output. In
+annotation mode a newline or `::` in either could forge an extra workflow
+command. The finding goes through the existing `format_error`, which sanitizes
+the file and message of every annotation, so it gets the same protection as
+every other finding. The `no files given` message is a fixed string.
+
+**The workflow script.** `validate-docs-run.sh` passes paths to the binary as
+quoted arguments (`"$@"`), never evaluates them, and prints error annotations
+whose titles are fixed strings, not built from document text. It runs from the
+`.shirabe-src` checkout the reusable workflow already makes and builds the
+binary from, at the same ref, so it adds no new source of code and no new
+trust root.
+
+**What doesn't change.** The existence check uses file metadata, which follows
+a symlink exactly as the existing read does, so nothing outside what the
+validator already opens is touched. Nothing is written, fetched or executed by
+the binary, the job's permissions are unchanged, and the output carries only
+the paths the caller passed, structural messages and counts.
+
+Residual risk: the workflow still builds its file list by word-splitting the
+output of `git diff`, as it does today. A file name with spaces is split into
+several paths; with this change each fragment shows up as an unreadable input
+and exits 3, which is louder than today's silent skip and no less safe.
 
 ## Consequences
 
