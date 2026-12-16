@@ -135,19 +135,335 @@ The requirements this design answers, stated in full:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: How the per-file run accounts for each input
+
+Resolved inline.
+
+The exit code, the `summary.outcome` label, the envelope's `skipped` array and
+the new `inputs` counts all have to agree, and the `--check` filter must not be
+able to change whether an input counts as checked. Today the outcome is folded
+from the findings the run keeps, after the filter, so a dropped SCHEMA finding
+takes the "not checked" fact with it.
+
+Key assumptions:
+
+- The SCHEMA skip finding is the only signal that a routed input wasn't checked.
+- `parse_doc` returns `ParseError::Io` for a read failure and `Yaml` or
+  `Unclosed` for a frontmatter that won't parse, so the two can be told apart.
+
+#### Chosen: a per-input disposition record
+
+`run_validate` gives each path exactly one disposition, decided before the
+`--check` filter sees any finding: `Validated`, `NotApplicable` (exists, no
+artifact prefix, not Markdown), `NotChecked` (routed, but the SCHEMA skip
+fired), or `Unreadable` (doesn't exist, can't be opened, or is a directory). A
+frontmatter parse failure on an artifact file isn't a disposition; it stays a
+tool error, as today. The outcome folds `Io` for any `Unreadable`, `Incomplete`
+for any `NotChecked`, `Violations` for any kept error-level finding, and
+`ToolError` for a parse failure; the severity order the enum already has (`Io`
+above `ToolError` above `Violations` above `Incomplete` above `Clean`) gives the
+PRD's precedence 3, 1, 2, 4, 0 unchanged. The `inputs` counts are tallies of
+the dispositions. The `--check` filter now only decides which findings are
+reported, and the SCHEMA finding is exempt from it, the same way the `IO`
+finding already is, so the `skipped` array keeps the input.
+
+#### Alternatives Considered
+
+**Derive the counts from the findings vector after the loop.** Rejected: the
+findings `--check` dropped are gone by then, which is the bug being fixed.
+
+**Exempt SCHEMA from the filter and change nothing else.** Rejected: it fixes
+the subset case alone and leaves the empty argument list, the silent skip of a
+missing non-Markdown path and the counts unsolved.
+
+### Decision 2: How a subset run knows which checks it left out
+
+Resolved inline.
+
+The PRD asks for the applicable checks a `--check` run didn't select, not every
+code the binary knows. Nothing in the code says which codes a format can emit.
+
+Key assumptions:
+
+- Every selectable code `validate_file` and `validate_prose` can emit for a
+  format can be listed statically.
+
+#### Chosen: a static per-format list beside `is_known_check_code`
+
+`validate.rs` gains `applicable_checks(format: Option<&FormatSpec>) -> Vec<&'static str>`,
+returning the selectable codes a format's structural pass and the prose family
+can emit; Markdown with no artifact prefix gets the prose family only.
+`checks_not_run` is the sorted union of `applicable_checks` over the routed,
+read inputs, minus the selected codes, and is empty when `--check` isn't given.
+A unit test runs each format's existing test fixtures through `validate_file`
+and asserts every emitted selectable code is in that format's list, so the
+table can't silently fall behind a new check.
+
+#### Alternatives Considered
+
+**List every known code that wasn't selected.** Rejected: it names checks that
+could never apply, such as plan checks on a brief, which the PRD rules out.
+
+**Have each check report that it ran.** Rejected: it touches every check
+function to serve a listing, a far larger change than the problem needs.
+
+### Decision 3: Where the Planned-DESIGN-with-no-PLAN finding lives
+
+Resolved inline.
+
+The lifecycle check builds obligations only from chains rooted at a present PLAN
+or ROADMAP, and the orphan rule tolerates a document no chain reaches. The new
+finding has to fire on a DESIGN at Planned that no PLAN names, without changing
+either of those.
+
+Key assumptions:
+
+- The inverse-upstream graph (`build_inverse_upstream`) records every referrer
+  for both the scalar and list forms of `upstream:`, since it's built from the
+  same `extract_upstreams` the chains use.
+- Chain-targeted mode runs `emit_document_findings` over its own scope, so it
+  reports the new code for the documents it covers.
+
+#### Chosen: a new draft-tolerable code, L12, emitted beside L11
+
+`check_planned_design_without_plan(doc, idx, inv)` runs from
+`emit_document_findings`, next to `check_location` (L07) and
+`check_draft_design` (L11), over every document in scope. A document with format
+Design and status Planned whose referrers in `inv` include no document of format
+Plan gets one L12 finding: `DESIGN at status 'Planned' but no PLAN names it as
+upstream; expected docs/plans/PLAN-<name>.md`, where `<name>` is the design's
+file stem without the `DESIGN-` prefix. L12 joins the draft-tolerable arm of
+`posture_class`, so draft posture makes it a notice and ready posture an error,
+gets an entry in `advisory.rs` beside L11, and stays out of the `--check`
+registry like every other L-code.
+
+#### Alternatives Considered
+
+**Root a chain at a Planned DESIGN in `discover_chains`.** Rejected: it changes
+the passing-state obligations every chain computes and collides with the orphan
+rule's recorded decision.
+
+**Require PRD Done and DESIGN Current once no PLAN exists.** Rejected: it fires
+on chains the orphan rule tolerates on purpose, including one in this
+repository's own corpus.
+
+### Decision 4: How FC07 says it examined nothing
+
+Resolved inline.
+
+`class_vs_status_pass` only compares nodes whose id matches `^I[0-9]+$`. On a
+roadmap whose nodes are named after features it compares nothing and emits
+nothing.
+
+Key assumptions:
+
+- FC07 stays in `is_intrinsic_notice`, so every FC07 finding is a notice.
+
+#### Chosen: an FC07 notice from `class_vs_status_pass`
+
+The pass counts the diagram's status-class assignments and the issue-keyed ones
+it compared. When there's at least one assignment and none was compared, it
+emits one FC07 finding at line 1:
+`FC07 skipped: examined 0 of <N> status-class assignments; no node is issue-keyed (I<number>)`.
+Because FC07 is already an intrinsic notice, the finding never fails a run, and
+because its code is FC07 it survives `--check FC07`. This copies the voice of
+FC09's existing skipped notice.
+
+#### Alternatives Considered
+
+**Match feature-named nodes to table rows.** Rejected: roadmaps have no naming
+convention that maps a node to a row, and the PRD defers it.
+
+**Give the skip its own code.** Rejected: `--check FC07` would drop it, which is
+the case the PRD asks to cover.
+
+### Decision 5: Where the workflow's exit-code mapping lives
+
+Resolved inline.
+
+The reusable workflow has to turn exit 2, 3 and 4 into distinct error
+annotations, and the PRD asks for that logic to run under a test outside GitHub
+Actions.
+
+Key assumptions:
+
+- Calling repositories already check shirabe out at `.shirabe-src` in this
+  workflow, so a script there is reachable from the step.
+
+#### Chosen: a script in `scripts/` with a test beside it
+
+`scripts/validate-docs-run.sh` takes the changed paths as arguments. With none,
+it prints the existing `::notice::No doc files changed in this PR` and exits 0
+without calling the validator. Otherwise it runs `shirabe validate` with the
+flags the workflow passes through its environment, and on exit 2, 3 or 4 prints
+`::error title=Document violations::`, `::error title=Unreadable input::` or
+`::error title=Document not checked::` with a one-line explanation, then exits
+with the validator's code. `scripts/validate-docs-run_test.sh` puts a stub
+`shirabe` on PATH that exits a chosen code and asserts the title and exit for
+each case, and that the stub isn't called for an empty list.
+
+#### Alternatives Considered
+
+**A `case` statement inline in the workflow.** Rejected: no test can drive it
+outside Actions.
+
+**Have the CLI print error annotations for exit 3 and 4.** Rejected: it changes
+annotation bytes for existing inputs, which the stability requirement forbids.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The five choices share one idea: decide what happened to an input before
+deciding what to show. The per-input disposition (Decision 1) is the single
+record the exit code, the `skipped` array, the `inputs` counts and the
+`checks_not_run` list (Decision 2) are all read from, and the `--check` filter
+is demoted to a reporting filter that can't touch any of them. The
+no-arguments case becomes a zero-input run with an explicit message and exit 4,
+and a missing path of any extension becomes an `Unreadable` disposition and
+exit 3, which also wires the `Io` variant that was reserved and never emitted.
+
+The lifecycle finding (Decision 3) and the FC07 notice (Decision 4) apply the
+same principle inside two checks: each says out loud the case it used to pass
+in silence, through the existing severity machinery (draft-tolerable for L12,
+intrinsic notice for FC07), so neither needs a new posture rule. The workflow
+script (Decision 5) carries the distinction to the checks UI without touching
+the CLI's annotation bytes.
+
+Every newly non-zero case is one the PRD lists for the pull request: no inputs
+(0 to 4), a missing non-Markdown path (0 to 3), a subset run on a schema-less
+document (0 to 4), a Planned DESIGN with no PLAN in ready posture (0 to 2), and a
+missing or unreadable path or a directory (1 to 3).
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The change lives in the per-file loop of `run_validate`, two renderers in
+`report.rs`, one helper in `validate.rs`, one lifecycle check, one structural
+check, one new script, one workflow step and two guides. No new crate, flag or
+mode.
+
+### Components
+
+- **`crates/shirabe/src/main.rs`, `run_validate`.** Gains a `Disposition` enum
+  (`Validated`, `NotApplicable`, `NotChecked`, `Unreadable`) and an
+  `InputTally` with the five counts. The no-files branch prints the message and
+  exits 4 instead of returning `Clean`. The loop checks existence first (a
+  missing path, an unopenable one, or a directory is `Unreadable` with an `IO`
+  error finding naming the path and merges `Io`), then the non-Markdown skip
+  (`NotApplicable`), then reads and validates. A routed input whose findings
+  include `SCHEMA` is `NotChecked`. The `--check` filter passes `IO` and
+  `SCHEMA` findings through unconditionally.
+- **`crates/shirabe-validate/src/validate.rs`.** Adds `applicable_checks` and
+  `L12` to the draft-tolerable arm of `posture_class`. Updates the unknown-code
+  message's list to `L01-L12`.
+- **`crates/shirabe-validate/src/report.rs`.** `render_json_with_advisory` and
+  `render_human_with_advisory` take a `RunSummary` (tally, `checks_not_run`,
+  optional `message`) as one more argument. JSON gains an `inputs` object, a
+  `checks_not_run` array (only when `--check` was given) and a `message` string
+  (only when set), each additive after the existing keys. Human output gains one
+  count line after the findings, `Inputs: <given> given, <validated> validated,
+  <not_applicable> not applicable, <not_checked> not checked, <unreadable>
+  unreadable`, and, for a subset run, `Not run (not selected): <codes>`. The
+  lifecycle, merge-gate and PR-body callers pass no summary and render as today.
+- **`crates/shirabe-validate/src/lifecycle.rs`.** Adds
+  `check_planned_design_without_plan`, called from `emit_document_findings`.
+- **`crates/shirabe-validate/src/advisory.rs`.** Adds the L12 hint: write the
+  PLAN with `/plan`, or move the design to Current if its PLAN was already
+  carried out.
+- **`crates/shirabe-validate/src/checks.rs`, `class_vs_status_pass`.** Counts
+  assignments and compared nodes, and emits the FC07 skipped notice.
+- **`scripts/validate-docs-run.sh` and its `_test.sh`.** The exit-to-annotation
+  mapping.
+- **`.github/workflows/validate-docs.yml`.** The validate step computes `FILES`
+  as today and calls the script.
+- **`.github/workflows/lifecycle.yml`.** Comments only: once the PLAN is
+  deleted, the check flags a DESIGN still at Planned and doesn't verify that the
+  PRD is Done or the DESIGN is Current.
+- **`docs/guides/multi-consumer-cli-contract.md`.** The exit table gets codes 0
+  to 4 and the precedence; each consumer (CI, the workflow skills, pre-commit
+  hooks) gets an instruction for exit 3 and exit 4; the per-check section says
+  SCHEMA can't be deselected and lists the selectable codes from the binary's
+  unknown-code message.
+- **`crates/shirabe/tests/cli.rs`.** `no_files_exits_zero_with_no_output`
+  becomes `no_files_exits_four_and_says_nothing_was_checked`, and new tests pin
+  each behaviour.
+
+### Key Interfaces
+
+- Exit codes for the per-file run: 0 clean, 1 tool error, 2 violations, 3
+  unreadable input, 4 not checked; most severe wins in the order 3, 1, 2, 4, 0.
+- JSON envelope (`shirabe-validate/v1`, additive):
+  `"inputs": {"given": N, "validated": N, "not_applicable": N, "not_checked": N, "unreadable": N}`,
+  `"checks_not_run": ["FC02", ...]`, `"message": "no files given: nothing was checked"`.
+- Messages: `no files given: nothing was checked`;
+  `<path>: no such file or directory` (or the OS error text) for an unreadable
+  path; the existing directory message; the L12 and FC07 texts above.
+- Script: `validate-docs-run.sh [path...]`, environment `SHIRABE_VISIBILITY` and
+  `CUSTOM_STATUSES`, exits with the validator's code.
+
+### Data Flow
+
+Paths arrive from the command line (or, in CI, from `git diff` through the
+script). Each path gets a disposition and, if read, a findings list. The
+dispositions produce the tally and the outcome; the findings, filtered by
+`--check` except for `IO` and `SCHEMA`, produce the reported list. The renderer
+receives findings, outcome label and run summary, and the process exits with the
+outcome's code. In CI the script reads that code and prints the matching error
+annotation. Nothing is written to disk.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: Per-input accounting in the per-file run
+
+Add `Disposition`, `InputTally` and `RunSummary`; move the existence check ahead
+of the non-Markdown skip; exempt `SCHEMA` from the `--check` filter; replace the
+no-files early return; emit `Io` for unreadable paths and directories. Extend the
+two renderers with the summary. Update the no-files test and add tests for the
+subset skip, missing paths of both extensions, a directory, an unreadable file
+(skipped when running as root), mixed-input precedence, the counts in both
+formats and an unknown code.
+
+Deliverables:
+
+- `crates/shirabe/src/main.rs`, `crates/shirabe-validate/src/report.rs`
+- `crates/shirabe/tests/cli.rs`
+
+### Phase 2: Listing the checks a subset left out
+
+Add `applicable_checks` and its fixture-coverage unit test, compute
+`checks_not_run`, and render it in JSON and human output. Test a `--check FC01`
+run on a valid DESIGN.
+
+Deliverables:
+
+- `crates/shirabe-validate/src/validate.rs`, `crates/shirabe/src/main.rs`
+- tests in `crates/shirabe/tests/cli.rs`
+
+### Phase 3: L12 and the FC07 notice
+
+Add `check_planned_design_without_plan`, the posture class and advisory entry,
+and the FC07 counting. Test L12 in ready and draft posture and its three
+negative trees, and FC07 on feature-keyed roadmap and plan diagrams and its two
+negative cases.
+
+Deliverables:
+
+- `crates/shirabe-validate/src/lifecycle.rs`, `validate.rs`, `advisory.rs`,
+  `checks.rs`
+- tests in `crates/shirabe/tests/`
+
+### Phase 4: Workflow, guides and callers
+
+Add the script and its test, call it from `validate-docs.yml`, reword
+`lifecycle.yml`'s comments, update the contract guide, and run the in-repo
+callers' existing tests (the pre-commit hook path in `main.rs` and
+`skills/scope/scripts/hop-complete.sh`) to confirm they still pass.
+
+Deliverables:
+
+- `scripts/validate-docs-run.sh`, `scripts/validate-docs-run_test.sh`
+- `.github/workflows/validate-docs.yml`, `.github/workflows/lifecycle.yml`
+- `docs/guides/multi-consumer-cli-contract.md`
 
 ## Security Considerations
 
@@ -155,4 +471,34 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A clean exit from the per-file run now means every named input was read and
+  checked by every check that decides its verdict, which is what callers already
+  assumed.
+- The exit code alone separates a sound document, a defective one, an unreadable
+  input and an unchecked one, and the reusable workflow shows which.
+- The outcome, `skipped`, `inputs` and `checks_not_run` come from one per-input
+  record, so they can't disagree.
+- A finalising pull request that deletes the PLAN but leaves its DESIGN at
+  Planned no longer passes in ready posture.
+
+### Negative
+
+- Five cases change exit code, and callers pinned to `@main` get them at once.
+- The per-format list of applicable checks is a second place to update when a
+  check is added.
+- Ready-posture lifecycle runs on trees with a Planned DESIGN and no PLAN start
+  failing; none exist in this repository today, but other repositories may have
+  some.
+- FC07 still doesn't check feature-keyed roadmaps; it only says so.
+
+### Mitigations
+
+- The pull request names each changed exit code, and the contract guide tells
+  each consumer what to do with exits 3 and 4.
+- The fixture-coverage unit test fails when a format emits a code its list lacks.
+- L12 is draft-tolerable, so draft pull requests see it as a notice first, and
+  its advisory names the two ways to clear it.
+- The FC07 notice names the reason, so a roadmap author knows the check didn't
+  run rather than believing it passed.
