@@ -137,8 +137,9 @@ Terms.
   nothing.
 - **R3. Each finishing step reads.** Every merge, close and release reads the
   answer at the step and decides from that read, so a change reaches the
-  step even when no resume or notice preceded it. Teardown keeps its current
-  source, since niwa's answer has no teardown point.
+  step even when no resume or notice preceded it. Teardown keeps its current source, the
+  workspace permission settings and the session's launch mode, since niwa's
+  answer has no teardown point.
 - **R4. A fresh answer can widen.** When the read at a step lets the session
   take it, the run takes the step after its review, even when an earlier
   read in the same run did not. No earlier read and no stored copy of one
@@ -186,8 +187,8 @@ Terms.
   run's units, legs, record rows, or review rounds; only authority entries
   are added. No new run, takeover or restart is needed.
 - **R13. One way to read.** The run reads authority only through `niwa
-  authority check`, through the coordinate skill's one authority reader once
-  that reader exists. No script or instruction under `skills/coordinate/`
+  authority check`, through the coordinate skill's one authority reader once that reader exists,
+  and by calling it directly until then. No script or instruction under `skills/coordinate/`
   reads or tells the agent to read niwa's authority record file.
 
 ### Non-functional
@@ -228,6 +229,9 @@ check` that returns the documents described.
 - [ ] After that resume, the authority entries show `merge-pr` `gained` with
   the read's time, and the progress view shows `merge-pr` held since that
   time (R8).
+- [ ] At start, the authority entries hold one entry per named authority the
+  answer shows held and one for the level, each with the start read's time
+  (R8).
 - [ ] A later resume with no authority change writes no authority entry (R8).
 - [ ] The owner removes `merge-pr` and niwa retasks the manager. The next merge
   goes to a person, the hand-off names the grant, and the entries show
@@ -235,7 +239,8 @@ check` that returns the documents described.
 - [ ] Re-adding `merge-pr` after that shows held-since equal to the re-add
   read's time, not the first gain's (R8).
 - [ ] A manager given `close-issue` after start closes the next issue its
-  run closes itself instead of handing it over (R3, R4).
+  run closes itself instead of handing it over; after `close-issue` is
+  removed, the next close is handed over and names the grant (R3, R4, R5).
 - [ ] The owner moves the level so the answer names `person` as the merge's
   decider; the entries show the level `moved`, and the next merge goes to a
   person though `merge-pr` is still held (R3, R5, R8).
@@ -273,7 +278,8 @@ check` that returns the documents described.
 - [ ] A search of `skills/coordinate/`, scripts and prose, finds no read of
   `authority.json` and no instruction to read it (R13).
 - [ ] Counting `niwa authority check` calls over a resume that reaches no
-  finishing step shows one call (R14).
+  finishing step shows one call; over a close, one call; over a merge, at
+  most two; over a dispatch that passes an authority, one (R14).
 - [ ] A search of `skills/coordinate/` finds no table of grants, levels or
   deciders other than the step-to-grant mapping (R15).
 
