@@ -35,20 +35,28 @@ BL_RE_BRANCH='^[A-Za-z0-9._/-]+$'
 BL_RE_SESSION='^[A-Za-z0-9._-]+$'
 KOTO=${KOTO_BIN:-koto}
 
+# Each check matches under LC_ALL=C. Under a UTF-8 locale a bracket range such
+# as A-Z or a-z can admit non-ASCII letters (`fé` passed as a branch name), so
+# the closed patterns above would accept more than ASCII depending on the host.
+# unit-prs_test.sh's branch refusal case for `fé` is the test: it failed under
+# en_US.UTF-8 and passed under C.UTF-8 before this, which kept the coordinate
+# suites from passing on every host the brief change had to be verified on.
 bl_repo_ok() {
+    local LC_ALL=C
     [[ $1 =~ $BL_RE_REPO ]] || return 1
     case "/$1/" in */./*|*/../*) return 1 ;; esac
     return 0
 }
-bl_pr_ok() { [[ $1 =~ $BL_RE_PR ]] && [ ${#1} -le 9 ]; }
-bl_sha_ok() { [[ $1 =~ $BL_RE_SHA ]]; }
+bl_pr_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_PR ]] && [ ${#1} -le 9 ]; }
+bl_sha_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_SHA ]]; }
 bl_branch_ok() {
+    local LC_ALL=C
     [[ $1 =~ $BL_RE_BRANCH ]] || return 1
     case "$1" in *..*|/*|*/|*//*|.*) return 1 ;; esac
     return 0
 }
-bl_session_ok() { [[ $1 =~ $BL_RE_SESSION ]]; }
-bl_topic_ok() { [[ $1 =~ $RE_TOPIC ]]; }
+bl_session_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_SESSION ]]; }
+bl_topic_ok() { local LC_ALL=C; [[ $1 =~ $RE_TOPIC ]]; }
 
 BL_DEADLINE=24
 case "${BOARD_DEADLINE_SECS-}" in

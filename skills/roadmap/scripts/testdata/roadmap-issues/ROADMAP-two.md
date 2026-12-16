@@ -48,7 +48,6 @@ the index being read again.
 
 **Left open:** None
 
-**Issue:** acme/secret
 **Dependencies:** M1
 **Status:** Not started
 
