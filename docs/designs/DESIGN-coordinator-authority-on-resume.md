@@ -149,6 +149,8 @@ that work would have to undo.
 
 ### Decision 1: How a resume re-enters the authority read
 
+Resolved inline.
+
 Today no edge out of `wait` reads authority. R1 needs a read on every resume,
 before the next finishing step or dispatch, without recognising the notice,
 and R12 needs the run to keep its place.
@@ -179,6 +181,8 @@ twenty places to keep in step, and a handler revisited for reasons other than
 a resume would read again, breaking R14's one read per resume. Rejected.
 
 ### Decision 2: How a step combines the fresh answer with what came before, and tells a grant refusal from a workspace rule
+
+Resolved inline.
 
 R4 says a fresh answer can widen; R5 says it narrows at once; R6 says
 workspace rules still win; R7 says the hand-off names every cause; R9 says
@@ -214,6 +218,8 @@ the resume and the step (a long review, a second retask still queued) would
 be missed, and R3 asks for the step's own read. Rejected.
 
 ### Decision 3: Where the reads live, and how this sequences against the settled-steps design
+
+Resolved inline.
 
 R3 asks for a read at each merge, close and release; R10 for a read before a
 dispatch that passes an authority; R13 for one way to read. The settled-steps
@@ -254,6 +260,8 @@ and R13's "one authority reader once that reader exists" would need a second
 pass. Rejected.
 
 ### Decision 4: Where the authority entries live and how "since when" is computed
+
+Resolved inline.
 
 R8 needs entries at start and on each difference, a held-since per authority
 that resets on a regain, a progress view that shows it, and no reader that
