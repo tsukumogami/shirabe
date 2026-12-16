@@ -153,6 +153,7 @@ class	engine	skills/coordinate/scripts/state-write.sh
 class	engine	skills/coordinate/scripts/template-fingerprint.jq
 class	engine	skills/coordinate/scripts/template-fingerprint.sh
 class	engine	skills/coordinate/scripts/unit-cost.sh
+class	engine	skills/coordinate/scripts/worker-join.sh
 class	engine	skills/coordinate/scripts/reconcile-owe.sh
 class	engine	skills/coordinate/scripts/roadmap-status.sh
 class	engine	skills/coordinate/scripts/owed-answer.sh
