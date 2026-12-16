@@ -416,7 +416,8 @@ unit-claim.sh verify-release --issue <owner/repo#n> [--login L] [--allow-repos R
 `--login` is given, the reads take it as the session's login in place of `gh
 api user`, so a walkthrough with one account can play the second. An
 invalid value reads unreadable. Writes still go out under the token's
-account. The manager's pick facts take it the same way.
+account, so `verify-take` and `verify-release`, which check a write, ignore
+it. The manager's pick facts take it the same way.
 `--allow-repos` is a comma-separated list of `owner/repo`; an issue outside
 it exits 2. The manager passes the roadmap's own repository and the
 repositories its units already name. `/work-on` and `/execute` pass nothing:

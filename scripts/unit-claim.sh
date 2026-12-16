@@ -75,9 +75,11 @@
 # Test hooks: UNIT_CLAIM_NOW (epoch seconds) stands in for the clock, and
 # UNIT_CLAIM_RETRY_DELAY (seconds) for the verify modes' pause between reads.
 # The test setting SHIRABE_TEST_LOGIN, when no --login is given, is the login
-# the read compares against in place of the token's (claim-state.sh
+# a read compares against in place of the token's (claim-state.sh
 # cs_test_login): a walkthrough's stand-in for a second account, never a
-# feature. A value outside the login pattern is a failed read.
+# feature. It applies to `read` only: verify-take and verify-release check a
+# write, which GitHub made under the token's account, so they always compare
+# against that. A value outside the login pattern is a failed read.
 #
 # Requires: bash 3.2+, gh, jq.
 
@@ -164,8 +166,9 @@ unreadable() {
 
 LOGIN_NEXT="run gh auth login, then re-run"
 # The test setting SHIRABE_TEST_LOGIN (scripts/lib/claim-state.sh
-# cs_test_login) stands in for the token's login when no --login is given.
-if [ "$HAVE_LOGIN" -eq 0 ]; then
+# cs_test_login) stands in for the token's login when no --login is given, in
+# read mode only: a verify mode checks a write made under the token's account.
+if [ "$HAVE_LOGIN" -eq 0 ] && [ "$MODE" = read ]; then
     TL_RC=0
     TL=$(cs_test_login) || TL_RC=$?
     case "$TL_RC" in
@@ -285,10 +288,14 @@ fetch() {
 
     # --issue-parent: the issue's own parent, when it is in the issue's
     # repository, becomes the parent the read names; the classifier then reads
-    # it from the same place as a --parent read's second alias.
+    # it from the same place as a --parent read's second alias. This sets the
+    # global PARENT, which a --parent read takes from the command line; COMMAND
+    # was built before, so a re-run line still names --issue-parent. GitHub
+    # names repositories without regard to case, so the comparison ignores it.
     if [ "$ISSUE_PARENT" -eq 1 ]; then
         PARENT=$(jq -r --arg repo "$REPO" '.data.repository.issue.parent // empty
-            | select(.repository.nameWithOwner == $repo) | "\(.repository.nameWithOwner)#\(.number)"' "$T/out.json")
+            | select((.repository.nameWithOwner | ascii_downcase) == ($repo | ascii_downcase))
+            | "\(.repository.nameWithOwner)#\(.number)"' "$T/out.json")
         if [ -n "$PARENT" ]; then
             [[ "$PARENT" =~ $RE_REF ]] || unreadable "GitHub returned a parent issue that could not be read" "re-run: $COMMAND"
             jq -e '.data.repository.issue.parent.assignees.pageInfo.hasNextPage | not' "$T/out.json" > /dev/null 2>&1 \

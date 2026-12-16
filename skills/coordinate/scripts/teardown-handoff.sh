@@ -570,9 +570,17 @@ esac
 # roadmap's `**Issue:**` lines) give the issue its tag stands for. Only an
 # issue in the holding's repository counts, as above. No pick facts, or a tag
 # they don't list, leaves the unit with no issue.
-if [ -z "$INUM" ] && [ -n "$UNIT" ] && "$KOTO" context exists "$SESSION" coord/pick.json >/dev/null 2>&1; then
+if [ -z "$INUM" ] && [ -n "$UNIT" ] && "$KOTO" context exists "$SESSION" coord/pick.json >/dev/null 2>"$T/pick-exists.err"; then
     "$KOTO" context get "$SESSION" coord/pick.json >"$T/pick.json" 2>"$T/pick.err" || die2 "the pick's facts could not be read"
-    PISSUE=$(jq -r --arg u "$UNIT" '[.units[]? | .unit as $x | select($x != null and ($x == $u or ($u | startswith($x + ": "))))][0].issue // ""' \
+    # Tags compare by state-common.sh's tag_key, as pick-facts.sh compares
+    # them, so `Feature 1` and `Milestone 1` name the same unit; a title after
+    # the tag is set aside first.
+    TAG_KEY=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>&1; printf '%s' "${JQ_TAG_KEY:-}")
+    [ -n "$TAG_KEY" ] || die2 "state-common.sh's tag rule could not be read"
+    PISSUE=$(jq -r --arg u "$UNIT" "$TAG_KEY"'
+        ($u | if index(": ") then .[:index(": ")] else . end) as $ut
+        | [.units[]? | .unit as $x | select($x != null and ($x == $u or ($u | startswith($x + ": "))
+              or ($x | tag_key) == ($ut | tag_key)))][0].issue // ""' \
         "$T/pick.json" 2>>"$T/jq.err") || die2 "the pick's facts are not readable JSON"
     case "$PISSUE" in "$REPO#"[1-9]*) INUM=${PISSUE#"$REPO#"} ;; esac
     [[ $INUM =~ ^[1-9][0-9]*$ ]] || INUM=""

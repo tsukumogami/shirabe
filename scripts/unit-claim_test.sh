@@ -150,6 +150,9 @@ read_claim "{$IP\"assignees\":[]}}" --login me --issue-parent
 eq "a sub-issue under a free roadmap: free" "0 free acme/widgets#3" "$RC $(line claim) $(line parent)"
 read_claim "{\"issue_parent\":{\"repo\":\"acme/elsewhere\",\"number\":3,\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
 eq "a parent in another repository is not read: free, parent= empty" "0 free " "$RC $(line claim) $(line parent)"
+read_claim "{\"issue_parent\":{\"repo\":\"Acme/Widgets\",\"number\":3,\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
+eq "a parent whose repository GitHub spells in another case is the same repository" "10 held Acme/Widgets#3" \
+    "$RC $(line claim) $(line parent)"
 read_claim '{}' --login me --issue-parent
 eq "an issue with no parent reads by itself" "0 free " "$RC $(line claim) $(line parent)"
 read_claim "{\"assignees\":[\"me\"],$IP\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
@@ -238,6 +241,10 @@ verify() {
 }
 verify verify-take '{"assignees":["me"]}'
 eq "the login alone: exit 0" 0 "$RC"
+gh_issue_claim_seq "$GHD" '{"assignees":["me"]}'
+SHIRABE_TEST_LOGIN=tester bash "$UC" verify-take --issue acme/widgets#7 >"$T/out" 2>"$T/err"
+eq "the test login doesn't apply to a verify mode: the token's write reads confirmed" "0 me take-confirmed" \
+    "$? $(sed -n 's/^login=//p' "$T/out") $(sed -n 's/^verdict=//p' "$T/out")"
 eq "  ... claim=own verdict=take-confirmed, one read" "own take-confirmed 1" "$(line claim) $(line verdict) $READS"
 eq "  ... no next=, no write" "no|" "$(has next)|$WRITES"
 verify verify-take '{"assignees":["me","someone-else"]}'

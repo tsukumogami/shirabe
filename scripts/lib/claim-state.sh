@@ -67,7 +67,11 @@ CS_SILENT_HOURS=168
 CS_RE_SILENT_HOURS='^(0|[1-9][0-9]{0,5})$'
 
 # CS_JQ_DEFS: own_of and classify as jq, so pick-facts.sh can run them over a
-# whole batch inside one jq program and unit-claim.sh over one issue.
+# whole batch inside one jq program and unit-claim.sh over one issue. It is
+# built from CS_JQ_DEFS_SRC below by cs_set_silent_hours, which fills in the
+# silence threshold: set the threshold only through that function, and before
+# CS_JQ_DEFS is read or copied, since assigning CS_SILENT_HOURS alone changes
+# nothing.
 #
 # own_of($login): input an array of assignee logins; "none" for an empty list,
 # "own" for the login alone, "contested" for the login beside another account,

@@ -64,7 +64,11 @@ has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "missing [$3] in [$2]" ;; es
 S="$T/plugin/skills/coordinate/scripts"
 BIN="$T/bin"
 mkdir -p "$S" "$BIN"
-cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$S/"
+cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$HERE/state-common.sh" "$S/"
+# state-common.sh, for the tag rule a milestone tag is matched by, sources the
+# shared claim library from the plugin's scripts/lib.
+mkdir -p "$T/plugin/scripts/lib"
+cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/"
 
 # teardown-verdict.sh read: the sealed inventory, durable, for the instance;
 # with $ST/inventory-rc, it answers that code (5: the inventory says absent).
@@ -824,6 +828,14 @@ ofixture "" absent
 jq -c '.unit = "Milestone 1: the alpha note"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
 OUT=$(seal); RC=$?
 case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a milestone tag with its title: ready" ;; *) bad "a milestone tag with its title: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+ofixture "" absent
+jq -c '.unit = "Feature 1"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "Feature 1 names the pick's Milestone 1, by the shared tag rule: ready" ;; *) bad "Feature 1 names the pick's Milestone 1: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+ofixture "" absent
+jq -c '.unit = "Feature 1: the alpha note"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "Feature 1 with a title: ready" ;; *) bad "Feature 1 with a title: ready" "$OUT $(cat "$T/seal.err")" ;; esac
 ofixture "" absent
 jq -c '.unit = "Milestone 2"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
 refused "a milestone tag whose issue isn't the link's" "the holding names no branch, and the handoff link is not a comment on the unit's issue acme/widgets#592"
