@@ -615,7 +615,8 @@ start report lists every inferred row with a blank Reviewed until then. A
 confirmed row still reads `inferred`; the review records that a person saw it
 and grants nothing. A brief sentence's trailing parenthesised citation stays
 with the sentence, in its row's What, and `--rules` gives it as the row's
-`citation`.
+`citation`. The citation lives in that `--rules` field only, never in the
+row's Source: the Source still names the brief the sentence came from.
 
 **Narrowing rows.** A Standing row of kind `narrowing` is a brief line that
 narrows the session's grant: On is exactly one covered step, `merge`, `close`,

@@ -1167,9 +1167,11 @@ def rule_view($session; $entries):
 # a `pinned` row, an unreadable row, a row not in force (superseded,
 # unconfirmed) and a row with a reversal (an `asserted` one leaves it in force
 # but never lets it grant).
+# A narrowing row is on the floor by its kind, whatever its Source says: it
+# only takes a step away, never stands under the grant.
 def rule_floor:
   ((.source // "") | split(" ")[0] // "") as $f
-  | .kind == "pause" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
+  | .kind == "pause" or .kind == "narrowing" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
     or .status != "in-force" or .reversal != null;
 # rule_anchored($facts): false for a `skill` row citing any repository but the
 # one the installed plugin's manifest names ($facts.plugin_repo, null when it

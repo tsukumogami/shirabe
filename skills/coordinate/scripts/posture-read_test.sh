@@ -349,14 +349,18 @@ eq "the lookup asks for this session, the instance root and the three points" \
     "authority check --json --session $SID -C $(cd "$IN" && pwd -P) --point merge-pr --point close-issue --point cut-release" \
     "$(cat "$T/niwa.calls")"
 # The re-read before a merge (board-lib.sh's bl_merge_posture) runs with
-# --session and --no-seal from inside the instance, the roots found by walking up.
+# --session and --no-seal from inside the instance, the roots found by walking
+# up. The session is a run's: its record's narrowing rows are read (it has
+# found none yet, so it has none).
+S=coordinate-plugin-system-20260926T075900Z
+log_new "$S" "$(roadmap_vars plugin-system)"
 eq "the re-read before a merge permits it too" "readable merge:permit close:permit teardown:permit release:permit" \
-    "$(seen "$(cd "$IN/public/repo" && CLAUDE_CODE_SESSION_ID=$SID PATH="$STUB:$PATH" bash "$PRD" --session s --no-seal 2>"$T/err")")"
+    "$(seen "$(cd "$IN/public/repo" && CLAUDE_CODE_SESSION_ID=$SID PATH="$STUB:$PATH" bash "$PRD" --session "$S" --no-seal 2>"$T/err")")"
 answer "$(bound_doc close-issue,cut-release autonomous)"
 eq "bound without merge-pr denies the merge" "readable merge:deny close:permit teardown:permit release:permit" "$(read_grant)"
 answer "$(bound_doc "$ALL3" strict)"
-eq "at strict a person settles each step: merge and release deny, close confirms" \
-    "readable merge:deny close:confirm teardown:permit release:deny" "$(read_grant)"
+eq "at strict a person settles each step: merge, close and release are reserved (confirm)" \
+    "readable merge:confirm close:confirm teardown:permit release:confirm" "$(read_grant)"
 answer "$(bound_doc "$ALL3" supervised)"
 eq "at supervised the dispatcher settles every step: deny" \
     "readable merge:deny close:deny teardown:permit release:deny" "$(read_grant)"
@@ -367,11 +371,11 @@ answer "$(bound_doc '' autonomous)"
 eq "bound with no grant denies merge, close and release" \
     "readable merge:deny close:deny teardown:permit release:deny" "$(read_grant)"
 answer "$(bound_doc "$ALL3" autonomous | jq -c '.points[].author_exclusion = "on"')"
-eq "author exclusion denies merge and release and confirms close" \
-    "readable merge:deny close:confirm teardown:permit release:deny" "$(read_grant)"
+eq "author exclusion sends merge, close and release to the escalation target (deny)" \
+    "readable merge:deny close:deny teardown:permit release:deny" "$(read_grant)"
 answer "$(bound_doc "$ALL3" autonomous | jq -c '(.points[] | select(.point == "cut-release")).decider = "person"')"
-eq "cut-release settled by a person denies the release alone" \
-    "readable merge:permit close:permit teardown:permit release:deny" "$(read_grant)"
+eq "cut-release settled by a person reserves the release alone" \
+    "readable merge:permit close:permit teardown:permit release:confirm" "$(read_grant)"
 answer "$(bound_doc "$ALL3" autonomous | jq -c '(.points[] | select(.point == "close-issue")).decider = "person"')"
 eq "close-issue settled by a person still confirms the close" \
     "readable merge:permit close:confirm teardown:permit release:permit" "$(read_grant)"
@@ -489,6 +493,227 @@ eq "an allow rule doesn't lift a grant that lacks merge-pr" "readable merge:deny
 in_local 'not json'
 answer "$(bound_doc "$ALL3" autonomous)"
 eq "an unparseable settings file still leaves the bound steps unread" "unread merge:unread close:unread teardown:unread release:unread" "$(read_grant)"
+
+echo "== the grant-first rule (shirabe#2789) =="
+# Each case reads the posture fresh for a run (--session, --no-seal), as a
+# finishing step does, under an instance whose gate hook names the merge,
+# close and release commands and whose settings carry no defaultMode: the
+# hook text and the default mode would confirm every step, so a permit shows
+# neither was read for a bound step.
+DG=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# nrow <id> <step> <line>: a narrowing row quoting a pinned brief's line.
+nrow() {
+    jq -nc --arg i "$1" --arg s "$2" --arg w "$3" --arg dg "$DG" '{standing: $i, kind: "narrowing", on: $s, until: "",
+        what: $w, owner: "", relayed_by: "", set: "2026-09-26T10:00Z", source: "pinned worker \($dg)"}'
+}
+# run_with <session> <standing-json-array>: a run that has found its record,
+# the record holding those Standing rows beside the brief they pin.
+run_with() {
+    found_session "$1" "$(roadmap_vars plugin-system)"
+    seed_session "$1" "$(record_json roadmap plugin-system | jq -c --arg dg "$DG" --argjson st "$2" \
+        '.run = [{key: "briefs", value: "worker \($dg)", set_by: "coord", set: "2026-09-26T10:00Z"}] | .standing = $st')" \
+        || bad "the record of $1 is seeded"
+}
+# read_s <session> [args...]: a fresh read for the run, its detail in $T/d.json.
+read_s() {
+    local s=$1
+    shift
+    rm -f "$T/d.json"
+    seen "$(CLAUDE_CODE_SESSION_ID=$SID PATH="$STUB:$PATH" bash "$PRD" --session "$s" --instance-root "$IN" --workspace-root "$WS" \
+        --no-seal --detail "$T/d.json" "$@" 2>"$T/err")"
+}
+note() { jq -r '.grant_check.note // "none"' "$T/d.json" 2>/dev/null; }
+GF=coordinate-plugin-system-20260926T090000Z
+run_with "$GF" '[]'
+TODAY_D="readable merge:confirm close:confirm teardown:confirm release:confirm"
+
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+eq "grant-first: held, decider session, exclusion off: merge, close and release are the session's" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+eq "  ... from the grant, with no note" "grant grant grant none" \
+    "$(jq -r '"\(.steps.merge.source) \(.steps.close.source) \(.steps.release.source)"' "$T/d.json") $(note)"
+answer "$(bound_doc close-issue autonomous)"
+eq "grant-first: not held: merge and release go to the escalation target (deny)" \
+    "readable merge:deny close:permit teardown:confirm release:deny" "$(read_s "$GF")"
+answer "$(bound_doc "$ALL3" autonomous | jq -c '.points[].decider = "dispatcher"')"
+eq "grant-first: decider dispatcher sends each step to the escalation target (deny)" \
+    "readable merge:deny close:deny teardown:confirm release:deny" "$(read_s "$GF")"
+eq "  ... and says so" "level autonomous: merge-pr is settled by dispatcher, the escalation target" "$(jq -r .steps.merge.why "$T/d.json")"
+answer "$(bound_doc "$ALL3" autonomous | jq -c '.points[].decider = "person"')"
+eq "grant-first: decider person reserves each step (confirm)" \
+    "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_s "$GF")"
+eq "  ... from the grant" "grant level autonomous: close-issue is settled by person; reserved for a person" \
+    "$(jq -r '"\(.steps.close.source) \(.steps.close.why)"' "$T/d.json")"
+answer "$(bound_doc "$ALL3" autonomous | jq -c '.points[].author_exclusion = "on"')"
+eq "grant-first: author exclusion on, decider session, sends each step to the escalation target (deny)" \
+    "readable merge:deny close:deny teardown:confirm release:deny" "$(read_s "$GF")"
+answer "$(bound_doc "$ALL3" autonomous)"
+in_local "$(perm deny 'Bash(gh release create:*)')"
+eq "grant-first: an explicit deny rule holds the step it names" \
+    "readable merge:permit close:permit teardown:confirm release:deny" "$(read_s "$GF")"
+eq "  ... as the workspace's, naming the rule" "workspace deny Bash(gh release create:*)" \
+    "$(jq -r '.steps.release | "\(.source) \(.why)"' "$T/d.json")"
+in_local "$(perm ask 'Bash(gh issue close *)')"
+eq "grant-first: an explicit ask rule holds the step it names (confirm)" \
+    "readable merge:permit close:confirm teardown:confirm release:permit" "$(read_s "$GF")"
+rm -f "$IN/.claude/settings.local.json"
+
+# A narrowing row per step: it holds that step alone, ahead of the grant's permit.
+gate_fixture default
+n=0
+for pair in "merge|Keep merges for the dispatcher." "close|Don't close issues in this lane." "release|Cutting releases is the manager's."; do
+    st=${pair%%|*} line=${pair#*|}
+    n=$((n + 1))
+    NR=coordinate-plugin-system-20260926T09100${n}Z
+    run_with "$NR" "[$(nrow s1 "$st" "$line")]"
+    want="readable merge:permit close:permit teardown:confirm release:permit"
+    want=${want/$st:permit/$st:deny}
+    eq "grant-first: a narrowing row on $st holds the $st step (deny)" "$want" "$(read_s "$NR")"
+    eq "  ... its why naming the row and its step" "record narrowing row s1 holds the $st step" \
+        "$(jq -r --arg s "$st" '.steps[$s] | "\(.source) \(.why)"' "$T/d.json")"
+done
+NM=coordinate-plugin-system-20260926T091500Z
+run_with "$NM" "[$(nrow s1 merge "Keep merges for the dispatcher.")]"
+answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
+eq "a narrowing row changes nothing under a non-bound answer" "$TODAY_D" "$(read_s "$NM")"
+answer "$(bound_doc "$ALL3" autonomous)"
+eq "with no --session no row is read and the grant decides" "readable merge:permit close:permit teardown:confirm release:permit" "$(read_grant)"
+run_with "$NM" "[$(nrow s1 merge "Keep merges for the dispatcher."), $(nrow s2 close "Don't close issues in this lane.")]"
+jq -c '.[1].kind = "no-such-kind"' "$KOTO_STORE/context/$NM/record/standing" > "$T/standing.bad"
+koto context add "$NM" record/standing < "$T/standing.bad"
+eq "rows that can't be read leave every step the grant decides unread" \
+    "unread merge:unread close:unread teardown:confirm release:unread" "$(read_s "$NM")"
+eq "  ... saying why" "the run record's narrowing rows couldn't be read" "$(jq -r .steps.close.why "$T/d.json")"
+in_settings "$(perm deny 'Bash(gh pr merge:*)')"
+eq "  ... while a deny rule stays deny" "unread merge:deny close:unread teardown:confirm release:unread" "$(read_s "$NM")"
+
+echo "== the posture read fresh at each step =="
+gate_fixture default
+answer "$(bound_doc "$ALL3" autonomous)"
+eq "fresh read: a held merge-pr is the session's at the first step" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+answer "$(bound_doc close-issue,cut-release autonomous)"
+eq "fresh read: merge-pr withdrawn before the next step is seen there (deny)" \
+    "readable merge:deny close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
+eq "fresh read: no grant at the first step reads today's settings" "$TODAY_D" "$(read_s "$GF")"
+answer "$(bound_doc "$ALL3" autonomous)"
+eq "fresh read: a grant added before the next step is seen there (permit)" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+
+echo "== the skipped-lookup note =="
+# Every answer that isn't a usable bound one reads today's settings, the
+# detail noting why; the token never carries the note.
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+skipped() { # skipped <label> <reason> <token>
+    eq "skipped: $1 reads today's settings" "$TODAY_D" "$3"
+    eq "  ... noted grant lookup skipped: $2" "grant lookup skipped: $2" "$(note)"
+}
+read_env() { # read_env <env assignment>...: a read under exactly those variables
+    rm -f "$T/d.json"
+    seen "$(env "$@" bash "$PRD" --session "$GF" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/d.json" 2>"$T/err")"
+}
+skipped "niwa absent" "niwa not found" "$(read_env CLAUDE_CODE_SESSION_ID=$SID PATH="$NOPATH")"
+eq "  ... keeping niwa: absent for the callers" "skipped absent" "$(jq -r '.grant_check | "\(.lookup) \(.niwa)"' "$T/d.json")"
+skipped "no session id" "no session id" "$(read_env PATH="$STUB:$PATH")"
+skipped "a malformed session id" "no session id" "$(read_env CLAUDE_CODE_SESSION_ID='-x;y' PATH="$STUB:$PATH")"
+rm -f "$T/d.json"
+skipped "no instance root" "no instance root" \
+    "$(seen "$(CLAUDE_CODE_SESSION_ID=$SID PATH="$STUB:$PATH" bash "$PRD" --session "$GF" --workspace-root "$WS" --no-seal --detail "$T/d.json" 2>"$T/err")")"
+mode exit1
+skipped "niwa exiting non-zero" "niwa error" "$(read_s "$GF")"
+eq "  ... keeping lookup: failed for the callers" "failed" "$(jq -r .grant_check.lookup "$T/d.json")"
+mode hang
+skipped "a timeout" "niwa error" "$(NIWA_LOOKUP_SECONDS=1 read_s "$GF")"
+answer 'not json'
+skipped "unparsable output" "niwa error" "$(read_s "$GF")"
+answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
+skipped "state not-dispatched" "niwa error" "$(read_s "$GF")"
+eq "  ... keeping lookup: answered and the state for the callers" "answered not-dispatched" "$(jq -r '.grant_check | "\(.lookup) \(.state)"' "$T/d.json")"
+answer '{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
+eq "skipped: state record-unusable keeps its stricter deny of merge and release" \
+    "readable merge:deny close:confirm teardown:confirm release:deny" "$(read_s "$GF")"
+eq "  ... noted grant lookup skipped: niwa error" "grant lookup skipped: niwa error" "$(note)"
+for patch in '.points[0].decider = "owner"' '.level = "relaxed"' '.grant[0].authority = "push-tag"' 'del(.level)' \
+             '.session = {session_id: "another-session", instance: "coordinator-instance"}' '.session = "not-an-object"'; do
+    answer "$(bound_doc "$ALL3" autonomous | jq -c "$patch")"
+    skipped "a bound answer with [$patch]" "niwa error" "$(read_s "$GF")"
+done
+answer "$(bound_doc "$ALL3" autonomous | jq -c --arg s "$SID" '.session = {session_id: $s, instance: "inst"}')"
+eq "a bound answer naming this session counts" "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+eq "  ... with no note" "none" "$(note)"
+
+echo "== no token is consulted =="
+# The read never consults a token, a login or gh auth: gh logs any call.
+mkdir -p "$T/ghstub"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/gh.calls"\nexit 1\n' "$T" > "$T/ghstub/gh"
+chmod +x "$T/ghstub/gh"
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+rm -f "$T/gh.calls"
+A=$(seen "$(env -u GH_TOKEN -u GITHUB_TOKEN CLAUDE_CODE_SESSION_ID=$SID PATH="$T/ghstub:$STUB:$PATH" \
+    bash "$PRD" --session "$GF" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/tok-unset.json" 2>"$T/err")")
+B=$(seen "$(env GH_TOKEN=ghp_anotheraccounttoken000000000000000000 CLAUDE_CODE_SESSION_ID=$SID PATH="$T/ghstub:$STUB:$PATH" \
+    bash "$PRD" --session "$GF" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/tok-other.json" 2>"$T/err")")
+eq "GH_TOKEN unset and set to another account's token give the same token" "$A" "$B"
+cmp -s "$T/tok-unset.json" "$T/tok-other.json" && ok "  ... and the same detail" \
+    || bad "  ... and the same detail" "$(diff "$T/tok-unset.json" "$T/tok-other.json" | head -5)"
+[ -e "$T/gh.calls" ] && bad "  ... and gh is never run" "$(cat "$T/gh.calls")" || ok "  ... and gh is never run"
+
+echo "== the own-worker teardown rule =="
+# A run that dispatched dsp-own (its leg key carries the dispatch id) and, for
+# the cases that need it, holds a sealed teardown verdict for that worker with
+# its handoff link. Today's teardown under this fixture is confirm.
+URL="https://github.com/acme/widgets/pull/600#issuecomment-1001"
+leg() { # leg <session> <dispatch id>
+    jq -nc --arg d "$2" '{request: "req-1", leg: "leg-1", state: "open", child: "w5", dispatch_id: $d}' \
+        | koto context add "$1" legs/req-1/leg-1
+}
+handoff() { # handoff <session> <dispatch id>: the sealed teardown verdict naming that worker
+    local ks tok
+    log_to "$1" reconcile teardown_handoff
+    printf 'ready\ntopic w5\ninstance tsuku+w5 /ws/tsuku+w5\npr acme/widgets#600 %s\nhandoff %s\ndispatch %s\ninventory sealed:3:%064d\n' \
+        "$SHA_MAIN" "$URL" "$2" 0 > "$T/verdict"
+    ks=$(bash "$HERE/coord-log.sh" seal --session "$1" --state teardown_handoff --file "$T/verdict" --key teardown_handoff) || bad "the verdict of $1 is sealed"
+    tok=$(bash "$HERE/coord-log.sh" seal --session "$1" --state teardown_handoff --token "handoff-ready keyseal:${ks#sealed:}") || bad "the token of $1 is sealed"
+    log_capture "$1" TEARDOWN_HANDOFF "$tok"
+    printf 'w5' | koto context add "$1" teardown_topic
+}
+OWN=coordinate-plugin-system-20260926T092000Z
+run_with "$OWN" '[]'; leg "$OWN" dsp-own; handoff "$OWN" dsp-own
+bash "$HERE/teardown-handoff.sh" read --session "$OWN" > "$T/handoff.out" 2>"$T/err" \
+    && ok "the fixture's verdict reads back through teardown-handoff.sh read" || bad "the fixture's verdict reads back through teardown-handoff.sh read" "$(cat "$T/err")"
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+eq "teardown: own worker, handoff written, bound: the session's step (permit)" \
+    "readable merge:permit close:permit teardown:permit release:permit" "$(read_s "$OWN" --teardown-of dsp-own)"
+eq "  ... from the own-worker rule" "grant the own-worker teardown rule: this session dispatched dsp-own and its handoff is written" \
+    "$(jq -r '.steps.teardown | "\(.source) \(.why)"' "$T/d.json")"
+eq "teardown: the same run without the flag reads today's" "confirm" "$(read_s "$OWN" | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+OTHER=coordinate-plugin-system-20260926T092100Z
+run_with "$OTHER" '[]'; leg "$OTHER" dsp-own; handoff "$OTHER" dsp-theirs
+eq "teardown: a worker another session dispatched is not covered (today's)" "confirm" \
+    "$(read_s "$OTHER" --teardown-of dsp-theirs | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+NOHO=coordinate-plugin-system-20260926T092200Z
+run_with "$NOHO" '[]'; leg "$NOHO" dsp-own
+eq "teardown: own worker whose handoff isn't written is not covered (today's)" "confirm" \
+    "$(read_s "$NOHO" --teardown-of dsp-own | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+TNR=coordinate-plugin-system-20260926T092300Z
+run_with "$TNR" "[$(nrow s1 teardown "Do not tear down your workers.")]"; leg "$TNR" dsp-own; handoff "$TNR" dsp-own
+eq "teardown: a teardown narrowing row holds the step (deny)" "deny record narrowing row s1 holds the teardown step" \
+    "$(read_s "$TNR" --teardown-of dsp-own | sed 's/.*teardown:\([a-z]*\).*/\1/') $(jq -r '.steps.teardown | "\(.source) \(.why)"' "$T/d.json")"
+in_local "$(perm deny 'Bash(niwa destroy:*)')"
+eq "teardown: an explicit deny rule on niwa destroy holds the step (deny)" "deny" \
+    "$(read_s "$OWN" --teardown-of dsp-own | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+in_local "$(perm ask 'Bash(claude rm:*)')"
+eq "teardown: an explicit ask rule holds the step (confirm)" "confirm" \
+    "$(read_s "$OWN" --teardown-of dsp-own | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+rm -f "$IN/.claude/settings.local.json"
+eq "teardown: with no niwa the reading is today's" "confirm" \
+    "$(seen "$(CLAUDE_CODE_SESSION_ID=$SID PATH="$NOPATH" bash "$PRD" --session "$OWN" --instance-root "$IN" --workspace-root "$WS" --no-seal --teardown-of dsp-own 2>"$T/err")" | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
+eq "teardown: under a non-bound answer the reading is today's" "confirm" \
+    "$(read_s "$OWN" --teardown-of dsp-own | sed 's/.*teardown:\([a-z]*\).*/\1/')"
+bash "$PRD" --session "$OWN" --no-seal --teardown-of '-x;y' >/dev/null 2>&1
+eq "a malformed --teardown-of is a usage error" 64 "$?"
 
 echo "== the launch's permission mode =="
 # A session launched with --permission-mode bypassPermissions carries no
