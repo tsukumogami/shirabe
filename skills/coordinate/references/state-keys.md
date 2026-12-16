@@ -606,6 +606,28 @@ person; `skill` reads `skill-says`; `doc` and `pinned` read `charter`. The
 Run `rules` rows read beside them: a `skill-` label `skill-says`, a
 `workspace-` label `charter`, any other label `inferred`.
 
+A rule row may carry two more columns. **Rule kind** is `standing`,
+`one-time` or `snapshot` (blank reads `standing`, so a row written before the
+column still reads); `--classify <id> <kind>` sets it on an inferred row.
+**Reviewed** is `confirmed` or `changed`, on an inferred row only:
+`--review <id> confirm|change|retire` records a person's word on one, and the
+start report lists every inferred row with a blank Reviewed until then. A
+confirmed row still reads `inferred`; the review records that a person saw it
+and grants nothing. A brief sentence's trailing parenthesised citation stays
+with the sentence, in its row's What, and `--rules` gives it as the row's
+`citation`.
+
+**Narrowing rows.** A Standing row of kind `narrowing` is a brief line that
+narrows the session's grant: On is exactly one covered step, `merge`, `close`,
+`release` or `teardown` (of the session's own workers), What is the brief's
+sentence verbatim, Source is `pinned <label> sha256:<64 hex>` naming the brief
+a Run `briefs` row pins, and Owner, Relayed by and Until are blank. Only a
+narrowing row holds a covered step. `--narrowing <label> --on <step> --what
+<the line>` writes one after `--intake`, refusing an empty quote, any other
+step, a quote that isn't one of the brief's sentences, and a line that doesn't
+name the step or doesn't say it isn't taken. `--rules` gives it with `step`
+and `quote`.
+
 A `decision` row's class is read from the decision it cites, through
 `standing-provenance.sh`, which makes read calls only (`koto decisions show`,
 then `koto decisions content read` of an owner's answer's question) and opens
