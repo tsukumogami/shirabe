@@ -52,7 +52,11 @@
 #                     updatedAt}],
 #          referencing: [{state, updatedAt}],
 #          parent: null or {repo, number, state, assignees: [login]},
-#          viewer, truncated: "assignees" | "closing" | "parent"}
+#          issue_parent: null or {repo, number, state, assignees: [login]},
+#          viewer, truncated: "assignees" | "closing" | "parent" | "issue_parent"}
+#       `parent` answers a --parent read's second alias; `issue_parent` is the
+#       issue's own GitHub parent, which an --issue-parent read asks for
+#       (its repo defaults to the issue's).
 #       Every key is optional; `author: null` is a deleted account.
 #
 #   gh_issue_claim_seq <dir> <facts-json>...
@@ -166,7 +170,7 @@ gh_issue_claim_json() {
             viewer: {login: ($f.viewer // "me")},
             repository: {
               nameWithOwner: ($f.repo // "acme/widgets"),
-              issue: {
+              issue: ({
                 state: ($f.state // "OPEN"),
                 updatedAt: ($f.updatedAt // "2026-12-01T00:00:00Z"),
                 assignees: conn(($f.assignees // []) | map({login: .}); $f.truncated == "assignees"),
@@ -179,6 +183,11 @@ gh_issue_claim_json() {
                   }); $f.truncated == "closing"),
                 timelineItems: {nodes: (($f.referencing // []) | map({source: {state: (.state // "OPEN"), updatedAt: .updatedAt}}))}
               }
+              + (if $f.issue_parent == null then {} else {parent: {
+                  number: ($f.issue_parent.number // 1),
+                  repository: {nameWithOwner: ($f.issue_parent.repo // ($f.repo // "acme/widgets"))},
+                  state: ($f.issue_parent.state // "OPEN"),
+                  assignees: conn(($f.issue_parent.assignees // []) | map({login: .}); $f.truncated == "issue_parent")}} end))
             }
           }
           + (if $f.parent == null then {} else {parent: {

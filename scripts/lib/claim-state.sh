@@ -60,7 +60,11 @@ lib_scrub() {
 }
 
 # The silence threshold: a held unit untouched this many hours is named silent.
+# 168 (a week) unless a caller sets another with cs_set_silent_hours; the
+# coordinate manager's pick takes a coordinator record's Run `silent-hours` row
+# there, so a person can shorten it for one run.
 CS_SILENT_HOURS=168
+CS_RE_SILENT_HOURS='^(0|[1-9][0-9]{0,5})$'
 
 # CS_JQ_DEFS: own_of and classify as jq, so pick-facts.sh can run them over a
 # whole batch inside one jq program and unit-claim.sh over one issue.
@@ -77,7 +81,7 @@ CS_SILENT_HOURS=168
 #    parent: null or {state, assignees: [login]}}
 # output {claim, holders, claim_via, pr, pr_open, last_activity, age_hours,
 # silent}. $now is epoch seconds.
-CS_JQ_DEFS='
+CS_JQ_DEFS_SRC='
 def cs_lc: ascii_downcase;
 def own_of($login):
     . as $a
@@ -127,9 +131,34 @@ def classify($login; $now):
         last_activity: (if $last == null then "" else ($last | todate) end),
         age_hours: $age,
         silent: ($r.claim == "held" and ($r.claim_via == "assignee" or $r.claim_via == "pr")
-                 and $age >= '"$CS_SILENT_HOURS"')
+                 and $age >= @CS_SILENT_HOURS@)
       };
 '
+
+# cs_set_silent_hours <hours>: the threshold CS_JQ_DEFS's classify names a
+# held unit silent at, a whole number from 0 to 999999. Returns 1, changing
+# nothing, on any other value.
+cs_set_silent_hours() {
+    [[ "${1-}" =~ $CS_RE_SILENT_HOURS ]] || return 1
+    CS_SILENT_HOURS=$((10#$1))
+    CS_JQ_DEFS=${CS_JQ_DEFS_SRC//@CS_SILENT_HOURS@/$CS_SILENT_HOURS}
+}
+cs_set_silent_hours "$CS_SILENT_HOURS"
+
+# cs_test_login: the login a session treats as its own in place of the
+# token's, from SHIRABE_TEST_LOGIN. A TEST SETTING, not a feature: it lets a
+# walkthrough on a host with one GitHub account run live sessions as another
+# login against issues really assigned to that account. It changes only which
+# login the claim reads compare against (unit-claim.sh without --login, and the
+# coordinate manager's pick); every write still goes out under the token's
+# own account. Prints the login and returns 0 when the variable is set and
+# matches RE_LOGIN; returns 1, printing nothing, when it is unset or empty;
+# returns 2 when it is set to anything else.
+cs_test_login() {
+    [ -n "${SHIRABE_TEST_LOGIN-}" ] || return 1
+    [[ "$SHIRABE_TEST_LOGIN" =~ $RE_LOGIN ]] || return 2
+    printf '%s\n' "$SHIRABE_TEST_LOGIN"
+}
 
 # cs_classify <login> <now-epoch>: the issue facts on stdin, one JSON object
 # per line out (see classify above). Exits non-zero when jq can't read them.

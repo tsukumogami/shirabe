@@ -246,6 +246,17 @@ lib_parked "$T/holdings.json" "$T/counted.json" || lib_die2 "a holding's pull re
 # The cap and parked bound a person set in the record's Run section win over
 # the session's.
 lib_bounds "$T/state.json"
+# The silence threshold the claim read names a held unit silent at: the Run
+# section's `silent-hours` row when it has one, else claim-state.sh's 168.
+SH=$(jq -r '[(.run // [])[] | select(.key == "silent-hours") | .value][0] // empty' "$T/state.json") \
+    || lib_die2 "cannot read the record's Run section"
+[ -z "$SH" ] || cs_set_silent_hours "$SH" || lib_die2 "the Run section's silent-hours is not a whole number from 0 to 999999"
+# The test setting SHIRABE_TEST_LOGIN (claim-state.sh cs_test_login): the
+# login the claim read compares against in place of the viewer's.
+TEST_LOGIN=
+TL_RC=0
+TEST_LOGIN=$(cs_test_login) || TL_RC=$?
+[ "$TL_RC" -le 1 ] || lib_die2 "the test setting SHIRABE_TEST_LOGIN does not match the login pattern"
 
 # The session's login, as the claim read's viewer reads it; empty when no
 # claim read ran.
@@ -296,9 +307,9 @@ claims_read() {
         err="the claim read failed: $(lib_scrub < "$T/claims-read.err" | tr '\n' ' ')"
     fi
     jq -c --slurpfile resp "$T/claims-read.json" --arg err "$err" --arg rmi "$rmi" --arg perr "$perr" \
-        --arg re "$RE_LOGIN" --argjson now "${UNIT_CLAIM_NOW:-$(date +%s)}" "$CS_JQ_DEFS"'
+        --arg re "$RE_LOGIN" --arg tl "$TEST_LOGIN" --argjson now "${UNIT_CLAIM_NOW:-$(date +%s)}" "$CS_JQ_DEFS"'
         ($resp[0].data // null) as $d
-        | (if $d == null then "" else ($d.viewer.login // "") end) as $vl
+        | (if $d == null then "" elif $tl != "" then $tl else ($d.viewer.login // "") end) as $vl
         | ($vl | type == "string" and test($re)) as $lok
         | def trunc: (.pageInfo.hasNextPage // false) == true;
           def badlogin: type != "string" or (test($re) | not);

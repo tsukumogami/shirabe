@@ -811,6 +811,44 @@ refused "no branch, no handoff link" "the holding names no branch, and teardown:
 ofixture "" absent
 jq -c '.unit = "spike-koto-547"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
 refused "no branch, a unit that names no issue" "the holding names no branch, and the unit names no issue in acme/widgets for its handoff comment"
+# A unit named by its milestone tag names the issue the pick's facts list for
+# it, so a milestone dropped before its pull request opened is handed back.
+ofixture "" absent
+jq -c '.unit = "Milestone 1"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+mkdir -p "$KOTO_STORE/context/coord/coord"
+printf '{"units":[{"unit":"Milestone 2","issue":"acme/widgets#592"},{"unit":"Milestone 1","issue":"acme/widgets#591"}]}\n' >"$KOTO_STORE/context/coord/coord/pick.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a milestone tag with no pull request: ready" ;; *) bad "a milestone tag with no pull request: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+eq  "  ... the verdict says branch none and pr none beside the handoff on its issue" "$OHEAD|branch none|pr none|$OTAIL" "$(verdict | tr '\n' '|' | sed 's/|$//')"
+ofixture "" absent
+jq -c '.unit = "Milestone 1: the alpha note"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a milestone tag with its title: ready" ;; *) bad "a milestone tag with its title: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+ofixture "" absent
+jq -c '.unit = "Milestone 2"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+refused "a milestone tag whose issue isn't the link's" "the holding names no branch, and the handoff link is not a comment on the unit's issue acme/widgets#592"
+ofixture "" absent
+jq -c '.unit = "Milestone 3"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+refused "a milestone tag the pick doesn't list" "the holding names no branch, and the unit names no issue in acme/widgets for its handoff comment"
+printf '{"units":[{"unit":"Milestone 1","issue":"acme/tools#591"}]}\n' >"$KOTO_STORE/context/coord/coord/pick.json"
+ofixture "" absent
+jq -c '.unit = "Milestone 1"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+refused "a milestone tag whose issue is in another repository" "the holding names no branch, and the unit names no issue in acme/widgets for its handoff comment"
+rm -f "$KOTO_STORE/context/coord/coord/pick.json"
+# The handoff comment names nothing that identifies the run behind it.
+ofixture "" absent
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"Handoff for worker `w5`: findings."}\n' >"$ST/comment-1005.json"
+refused "a handoff comment naming the worker's topic" "the handoff comment names [w5], which identifies the run behind it; edit the comment to say what the work found and what remains, in the repository's own terms"
+ofixture "" absent
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"See session %s."}\n' "$SID" >"$ST/comment-1005.json"
+refused "a handoff comment naming the worker's session id" "the handoff comment names [$SID]"
+ofixture "" absent
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"Retired by coord on the person'"'"'s word."}\n' >"$ST/comment-1005.json"
+refused "a handoff comment naming this session" "the handoff comment names [coord]"
+ofixture "" absent
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"The w5x parser and w5-era notes stay; nothing else remains."}\n' >"$ST/comment-1005.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "  ... a word that only contains the topic is not the topic: ready" ;; *) bad "  ... a word containing the topic was refused" "$OUT $(cat "$T/seal.err")" ;; esac
 # The comment is still read back: one that doesn't exist refuses.
 ofixture "" absent
 rm "$ST/comment-1005.json"

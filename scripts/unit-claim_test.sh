@@ -134,6 +134,48 @@ eq "a collaborator's open pull request reads as without --parent" "10 held bob p
 read_claim '{}' --login me --parent acme/roadmaps#1
 eq "a parent GitHub doesn't return: exit 2, unreadable" "2 unreadable" "$RC $(line claim)"
 
+echo "== --issue-parent =="
+IP='"issue_parent":{"number":3,'
+read_claim "{$IP\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
+eq "a sub-issue under a held roadmap: exit 10, held through it" "10 held someone-else roadmap take-held" \
+    "$RC $(line claim) $(line holders) $(line via) $(line verdict)"
+eq "  ... parent= names the issue's own parent" acme/widgets#3 "$(line parent)"
+eq "  ... one read call, no write" "1|" "$READS|$WRITES"
+case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"parent { number"*) ok "  ... the issue's parent is asked in the same call" ;;
+    *) bad "  ... the query does not ask the issue's parent" ;; esac
+read_claim "{$IP\"assignees\":[\"me\"]}}" --login me --issue-parent
+eq "a sub-issue under the login's own roadmap: own through it, take-free" "0 own roadmap take-free" \
+    "$RC $(line claim) $(line via) $(line verdict)"
+read_claim "{$IP\"assignees\":[]}}" --login me --issue-parent
+eq "a sub-issue under a free roadmap: free" "0 free acme/widgets#3" "$RC $(line claim) $(line parent)"
+read_claim "{\"issue_parent\":{\"repo\":\"acme/elsewhere\",\"number\":3,\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
+eq "a parent in another repository is not read: free, parent= empty" "0 free " "$RC $(line claim) $(line parent)"
+read_claim '{}' --login me --issue-parent
+eq "an issue with no parent reads by itself" "0 free " "$RC $(line claim) $(line parent)"
+read_claim "{\"assignees\":[\"me\"],$IP\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
+eq "an issue assigned to the login reads own as without a parent" "0 own assignee" "$RC $(line claim) $(line via)"
+read_claim "{\"truncated\":\"issue_parent\",$IP\"assignees\":[\"someone-else\"]}}" --login me --issue-parent
+eq "a truncated parent assignee list: exit 2, unreadable" "2 unreadable" "$RC $(line claim)"
+read_claim '{}' --login me --issue-parent --parent acme/roadmaps#1
+eq "--issue-parent with --parent: exit 64" 64 "$RC"
+bash "$UC" verify-take --issue acme/widgets#7 --login me --issue-parent >/dev/null 2>&1
+eq "verify-take accepts no --issue-parent: exit 64" 64 $?
+
+echo "== SHIRABE_TEST_LOGIN (a test setting) =="
+export SHIRABE_TEST_LOGIN=tester
+read_claim '{"assignees":["me"]}'
+eq "the test login stands in for the viewer: the token's own issue reads held" "10 tester held me" \
+    "$RC $(line login) $(line claim) $(line holders)"
+case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"viewer"*) bad "  ... the viewer is still asked" ;;
+    *) ok "  ... the viewer is not asked" ;; esac
+read_claim '{"assignees":["me"]}' --login me
+eq "--login wins over the test login" "0 me own" "$RC $(line login) $(line claim)"
+SHIRABE_TEST_LOGIN='bad login!' read_claim '{}'
+eq "a test login outside the login pattern: exit 2, unreadable, no read" "2 unreadable 0" "$RC $(line claim) $READS"
+SHIRABE_TEST_LOGIN= read_claim '{"assignees":["me"]}'
+eq "an empty test login is unset: the viewer's own reads own" "0 own" "$RC $(line claim)"
+unset SHIRABE_TEST_LOGIN
+
 echo "== failed reads are never free =="
 unreadable_case() { # unreadable_case <label>
     eq "$1: exit 2" 2 "$RC"
