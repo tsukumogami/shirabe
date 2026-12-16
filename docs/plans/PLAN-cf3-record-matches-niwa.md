@@ -195,7 +195,21 @@ Each script that newly reads liveness opens the step with `wj_open <dir>` in its
 
 ### Step 7: a leg spent early while its worker reads live can be re-legged even with a linked pull request
 
-leg_spent_early and dispatch-worker.sh --releg accept a leg resolved without the worker's promoted result (a refused koto init, a retired execute batch as in shirabe#2759) whenever wj_liveness reads the worker live, linked pull request or not, and keep refusing a promoted result, a hand-made success and a leg still open or bound.
+**Goal**: A holding's leg can resolve without its worker's result: koto writes a refused `koto init` onto the leg (a worker resuming its topic from a new niwa instance gets `origin-mismatch`), and retiring a stalled `/execute` batch under `--koto-leg` promotes the cancellation as a failure (shirabe#2759). Today `reconcile-report.sh`'s `leg_spent_early` offers `replace_leg`, and `dispatch-worker.sh --releg` accepts it, only for a holding with no linked pull request and a worker the topic join found. After this step, a leg resolved with a result its worker's session did not promote (or abandoned) is spent early whenever `wj_liveness` reads the holding's worker live, whether or not the holding links a pull request. `--releg` drops its linked-pull-request refusal for that case and keeps its other refusals: a promoted result, a hand-made success, a leg still open or bound. A pull request linked before the leg was spent stays linked. A worker that reads gone or unknown gets no `replace_leg` offer: the manager retires, re-dispatches or ticks `off-path` as it does today. Each script that newly reads liveness opens the step with `wj_open <dir>` in its main shell.
+
+**Acceptance Criteria**:
+
+- [ ] A holding with a linked pull request whose leg was resolved by a refused `koto init` (source `refused`) and whose worker reads live is offered `replace_leg` by `reconcile-report.sh`, and `dispatch-worker.sh --releg` replaces the leg and keeps the Pull request cell unchanged.
+- [ ] The same with a leg resolved by a retired batch's cancellation promoted as a failure (a result the worker's session did not promote).
+- [ ] With the worker reading gone, or unknown (a failed listing), neither case is offered `replace_leg`, and `--releg` refuses.
+- [ ] `--releg` still refuses a leg holding the worker's own promoted result, a hand-made success, and a leg still open or bound, with or without a linked pull request.
+- [ ] A holding with no linked pull request behaves as before for every case above.
+
+**Check**: Run `bash skills/coordinate/scripts/dispatch-worker_test.sh`, `reconcile-report_test.sh` (or the suite that covers `reconcile-report.sh`), `worker-join_test.sh` and `reader-agreement_test.sh` from the repository root with only the `testdata` stand-ins, no network; all exit 0. `bash scripts/check-tool-diagnostic-discards.sh` and `bash scripts/check-cost-rows.sh` exit 0. If a gate script changes, re-record the coordinate template's `gate_scripts` digest with `scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print` at the current compat number when exit meanings are unchanged.
+
+**Dependencies**: Step 6
+
+**Files**: `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/reconcile-report.sh`, its test, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/testdata/`, `skills/coordinate/koto-templates/coordinate.compat.json`
 
 ### Step 8: a redispatch from failure dispatches the failing unit, not the last unit pick chose
 
