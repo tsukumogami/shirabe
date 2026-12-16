@@ -92,13 +92,41 @@ pub fn skipped_inputs(findings: &[ValidationError]) -> Vec<SkippedInput> {
         .collect()
 }
 
+/// How many inputs a per-file run was given and what happened to each. The
+/// four disposition counts always add up to `given`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputTally {
+    pub given: usize,
+    pub validated: usize,
+    pub not_applicable: usize,
+    pub not_checked: usize,
+    pub unreadable: usize,
+}
+
+/// What a per-file run adds to its envelope beyond the findings: the input
+/// tally and, for a run that had nothing to check, a message saying so. The
+/// lifecycle, merge-gate and PR-body modes pass none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunSummary {
+    pub inputs: InputTally,
+    pub message: Option<String>,
+}
+
+/// The human count line for a tally, with no trailing newline.
+fn tally_line(t: &InputTally) -> String {
+    format!(
+        "Inputs: {} given, {} validated, {} not applicable, {} not checked, {} unreadable",
+        t.given, t.validated, t.not_applicable, t.not_checked, t.unreadable
+    )
+}
+
 /// Render the findings as the `shirabe-validate/v1` JSON envelope: a
 /// `schema_version`, a `summary` block (the outcome label plus error and
 /// notice counts), and a flat `findings` array. Each finding carries its
 /// `code`, derived `severity`, `message`, `file`, and `line` (`null` when
 /// the engine's no-line sentinel `0` is present).
 pub fn render_json(findings: &[ValidationError], outcome: &str, posture: ReviewPosture) -> String {
-    render_json_with_advisory(findings, outcome, posture, None)
+    render_json_with_advisory(findings, outcome, posture, None, None)
 }
 
 /// Like [`render_json`], but additionally emits an `advisory` object built
@@ -115,11 +143,16 @@ pub fn render_json(findings: &[ValidationError], outcome: &str, posture: ReviewP
 /// The advisory strings were already sanitized by `advisory::explain`; they
 /// are still passed through [`json_string`] here so the envelope stays
 /// well-formed JSON regardless.
+///
+/// A `summary` appends an `inputs` object and, when its message is set, a
+/// `message` string, after every other key. Without one the envelope is
+/// unchanged.
 pub fn render_json_with_advisory(
     findings: &[ValidationError],
     outcome: &str,
     posture: ReviewPosture,
     advisory: Option<&AdvisoryReport>,
+    summary: Option<&RunSummary>,
 ) -> String {
     let errors = findings.iter().filter(|e| !is_notice(e, posture)).count();
     let notices = findings.iter().filter(|e| is_notice(e, posture)).count();
@@ -144,12 +177,17 @@ pub fn render_json_with_advisory(
     // The findings array is emitted with a trailing comma only when a block
     // follows it, so the existing bytes are unchanged while the additive
     // blocks stay well-formed.
-    let findings_trailer = if advisory.is_some() || !skipped.is_empty() {
+    let findings_trailer = if advisory.is_some() || !skipped.is_empty() || summary.is_some() {
         ","
     } else {
         ""
     };
-    let skipped_trailer = if advisory.is_some() { "," } else { "" };
+    let skipped_trailer = if advisory.is_some() || summary.is_some() {
+        ","
+    } else {
+        ""
+    };
+    let advisory_trailer = if summary.is_some() { "," } else { "" };
 
     if findings.is_empty() {
         out.push_str(&format!("  \"findings\": []{}\n", findings_trailer));
@@ -222,7 +260,22 @@ pub fn render_json_with_advisory(
             }
             out.push_str("    ]\n");
         }
-        out.push_str("  }\n");
+        out.push_str(&format!("  }}{}\n", advisory_trailer));
+    }
+
+    if let Some(sum) = summary {
+        let t = &sum.inputs;
+        let inputs_trailer = if sum.message.is_some() { "," } else { "" };
+        out.push_str("  \"inputs\": {\n");
+        out.push_str(&format!("    \"given\": {},\n", t.given));
+        out.push_str(&format!("    \"validated\": {},\n", t.validated));
+        out.push_str(&format!("    \"not_applicable\": {},\n", t.not_applicable));
+        out.push_str(&format!("    \"not_checked\": {},\n", t.not_checked));
+        out.push_str(&format!("    \"unreadable\": {}\n", t.unreadable));
+        out.push_str(&format!("  }}{}\n", inputs_trailer));
+        if let Some(message) = &sum.message {
+            out.push_str(&format!("  \"message\": {}\n", json_string(message)));
+        }
     }
 
     out.push_str("}\n");
@@ -237,7 +290,7 @@ pub fn render_json_with_advisory(
 /// (the engine already embeds the check code in it, as the annotation mode
 /// surfaces), so the code is not repeated.
 pub fn render_human(findings: &[ValidationError], outcome: &str, posture: ReviewPosture) -> String {
-    render_human_with_advisory(findings, outcome, posture, None)
+    render_human_with_advisory(findings, outcome, posture, None, None)
 }
 
 /// Like [`render_human`], but appends a sanitized advisory block when one is
@@ -254,16 +307,24 @@ pub fn render_human(findings: &[ValidationError], outcome: &str, posture: Review
 /// run through `advisory::sanitize` (control/escape stripping) in
 /// `advisory::explain`, so appending them verbatim cannot leak control or
 /// escape bytes into a terminal or CI log.
+///
+/// A `summary` ends the output with its `Inputs:` count line. A run whose
+/// summary carries a message (nothing was given to check) prints no "All
+/// checks passed." line: the caller prints the message on stderr.
 pub fn render_human_with_advisory(
     findings: &[ValidationError],
     outcome: &str,
     posture: ReviewPosture,
     advisory: Option<&AdvisoryReport>,
+    summary: Option<&RunSummary>,
 ) -> String {
     let mut out = String::new();
     if findings.is_empty() {
-        out.push_str("All checks passed.\n");
+        if summary.map_or(true, |s| s.message.is_none()) {
+            out.push_str("All checks passed.\n");
+        }
         append_human_advisory(&mut out, advisory);
+        append_human_tally(&mut out, summary);
         return out;
     }
     for e in findings {
@@ -291,7 +352,17 @@ pub fn render_human_with_advisory(
         errors, notices, outcome
     ));
     append_human_advisory(&mut out, advisory);
+    append_human_tally(&mut out, summary);
     out
+}
+
+/// Append the `Inputs:` count line, the last line of a per-file run's human
+/// output. No-op without a summary.
+fn append_human_tally(out: &mut String, summary: Option<&RunSummary>) {
+    if let Some(sum) = summary {
+        out.push_str(&tally_line(&sum.inputs));
+        out.push('\n');
+    }
 }
 
 /// Append the advisory block to `out`. No-op when `advisory` is `None`. The
@@ -404,6 +475,7 @@ mod tests {
             "incomplete",
             ReviewPosture::Draft,
             Some(&adv),
+            None,
         );
         // Both additive blocks present, and the separators between the three
         // arrays are what keeps this parseable.
@@ -495,5 +567,78 @@ mod tests {
         );
         assert!(out.contains("a.md notice note"));
         assert!(!out.contains("a.md:0"));
+    }
+
+    fn tally(given: usize, v: usize, na: usize, nc: usize, u: usize) -> RunSummary {
+        RunSummary {
+            inputs: InputTally {
+                given,
+                validated: v,
+                not_applicable: na,
+                not_checked: nc,
+                unreadable: u,
+            },
+            message: None,
+        }
+    }
+
+    #[test]
+    fn json_appends_inputs_after_every_other_key() {
+        let adv = AdvisoryReport {
+            summary: "s".to_string(),
+            notes: Vec::new(),
+        };
+        let sum = tally(2, 1, 0, 1, 0);
+        let out = render_json_with_advisory(
+            &[err("b.md", 1, "SCHEMA", "schema field missing, skipping")],
+            "incomplete",
+            ReviewPosture::Draft,
+            Some(&adv),
+            Some(&sum),
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).expect("well-formed JSON");
+        assert_eq!(v["inputs"]["given"], 2);
+        assert_eq!(v["inputs"]["not_checked"], 1);
+        assert!(v.get("message").is_none());
+        let pos = |k: &str| out.find(&format!("\"{k}\":")).unwrap();
+        assert!(pos("advisory") < pos("inputs"));
+        assert!(pos("skipped") < pos("advisory"));
+    }
+
+    #[test]
+    fn json_carries_the_message_last_when_set() {
+        let mut sum = tally(0, 0, 0, 0, 0);
+        sum.message = Some("no files given: nothing was checked".to_string());
+        let out =
+            render_json_with_advisory(&[], "incomplete", ReviewPosture::Draft, None, Some(&sum));
+        let v: serde_json::Value = serde_json::from_str(&out).expect("well-formed JSON");
+        assert_eq!(v["message"], "no files given: nothing was checked");
+        assert_eq!(v["inputs"]["given"], 0);
+        assert!(out.find("\"inputs\":").unwrap() < out.find("\"message\":").unwrap());
+    }
+
+    #[test]
+    fn human_ends_with_the_tally_line() {
+        let sum = tally(4, 1, 1, 1, 1);
+        let out = render_human_with_advisory(
+            &[err("a.md", 3, "FC01", "missing field")],
+            "io",
+            ReviewPosture::Draft,
+            None,
+            Some(&sum),
+        );
+        assert!(out.ends_with(
+            "Inputs: 4 given, 1 validated, 1 not applicable, 1 not checked, 1 unreadable\n"
+        ));
+    }
+
+    #[test]
+    fn human_empty_run_with_a_message_does_not_claim_success() {
+        let mut sum = tally(0, 0, 0, 0, 0);
+        sum.message = Some("no files given: nothing was checked".to_string());
+        let out =
+            render_human_with_advisory(&[], "incomplete", ReviewPosture::Draft, None, Some(&sum));
+        assert!(!out.contains("All checks passed."));
+        assert!(out.starts_with("Inputs: 0 given"));
     }
 }

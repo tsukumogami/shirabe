@@ -82,7 +82,8 @@ fn custom_statuses_over_cap_is_rejected() {
 fn custom_statuses_at_cap_is_accepted() {
     // Exactly 64 KiB is allowed (the guard is strictly greater-than). The
     // value is valid YAML (one mapping entry padded with a comment) so the
-    // cap check passes and parsing succeeds; no files means exit 0.
+    // cap check passes and parsing succeeds; with no files the run then
+    // reports that it checked nothing (exit 4), not a rejected value (exit 1).
     let mut value = String::from("design/v1: [Drafting]\n");
     value.push_str(&"#".repeat(64 * 1024 - value.len()));
     assert_eq!(value.len(), 64 * 1024);
@@ -91,19 +92,34 @@ fn custom_statuses_at_cap_is_accepted() {
         .arg("--custom-statuses")
         .arg(value)
         .assert()
-        .success()
-        .stdout("");
+        .code(4)
+        .stdout("")
+        .stderr("no files given: nothing was checked\n");
 }
 
 #[test]
-fn no_files_exits_zero_with_no_output() {
-    // Mirrors the Go `len(args) == 0 { return nil }` path.
+fn no_files_exits_four_and_says_nothing_was_checked() {
+    // This used to exit 0 with no output: a run given nothing to check
+    // reported success.
     shirabe()
         .arg("validate")
         .assert()
-        .success()
+        .code(4)
         .stdout("")
-        .stderr("");
+        .stderr("no files given: nothing was checked\n");
+    shirabe()
+        .arg("validate")
+        .arg("--format")
+        .arg("human")
+        .assert()
+        .code(4)
+        .stdout(contains("All checks passed.").not())
+        .stderr("no files given: nothing was checked\n");
+    let (code, envelope) = validate_json(&[]);
+    assert_eq!(code, 4);
+    assert_eq!(envelope["summary"]["outcome"], "incomplete");
+    assert_eq!(envelope["message"], "no files given: nothing was checked");
+    assert_eq!(envelope["inputs"]["given"], 0);
 }
 
 #[test]
@@ -892,4 +908,231 @@ fn valid_document_output_is_unchanged() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, expected);
+}
+
+// --- Inputs that weren't checked (exit 4) and the input tally ---
+
+/// A DESIGN with no `schema:` line: routed to the design format, then not
+/// checked against it.
+const DESIGN_WITHOUT_SCHEMA: &str = "---\nstatus: Proposed\n---\n# x\n";
+
+/// Writes `body` to `name` in a fresh scratch directory and returns the path.
+fn scratch_file(tag: &str, name: &str, body: &str) -> std::path::PathBuf {
+    let path = scratch_dir(tag).join(name);
+    std::fs::write(&path, body).unwrap();
+    path
+}
+
+/// The golden corpus's clean STRATEGY, copied into a fresh scratch directory.
+fn clean_document(tag: &str) -> std::path::PathBuf {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/golden/corpus/synthetic/STRATEGY-clean.md");
+    let path = scratch_dir(tag).join("STRATEGY-clean.md");
+    std::fs::copy(golden, &path).unwrap();
+    path
+}
+
+#[test]
+fn subset_run_keeps_a_schema_less_document_in_skipped_and_exits_four() {
+    // `--check FC01` used to drop the SCHEMA finding, and the run exited 0
+    // having checked nothing in the file.
+    let doc = scratch_file("subset-json", "DESIGN-no-schema.md", DESIGN_WITHOUT_SCHEMA);
+    let (code, envelope) = validate_json(&["--check".as_ref(), "FC01".as_ref(), doc.as_os_str()]);
+    assert_eq!(code, 4);
+    assert_eq!(envelope["summary"]["outcome"], "incomplete");
+    let skipped: Vec<&str> = envelope["skipped"]
+        .as_array()
+        .expect("skipped array")
+        .iter()
+        .map(|s| s["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(skipped, vec![doc.to_str().unwrap()]);
+    assert_eq!(envelope["inputs"]["not_checked"], 1);
+}
+
+#[test]
+fn subset_run_prints_the_schema_finding_in_human_format() {
+    let doc = scratch_file("subset-human", "DESIGN-no-schema.md", DESIGN_WITHOUT_SCHEMA);
+    shirabe()
+        .args(["validate", "--check", "FC01", "--format", "human"])
+        .arg(&doc)
+        .assert()
+        .code(4)
+        .stdout(contains("schema field missing, skipping"));
+}
+
+#[test]
+fn subset_run_still_reports_a_missing_path() {
+    let (code, envelope) = validate_json(&[
+        "--check".as_ref(),
+        "FC01".as_ref(),
+        "docs/does-not-exist.md".as_ref(),
+    ]);
+    assert_eq!(code, 3);
+    assert_eq!(io_findings(&envelope).len(), 1);
+}
+
+/// One valid document, one non-Markdown file with no artifact prefix, one
+/// schema-less DESIGN and one missing path, all in one scratch directory.
+fn four_kinds_of_input(tag: &str) -> Vec<std::ffi::OsString> {
+    let clean = clean_document(tag);
+    let dir = clean.parent().unwrap().to_path_buf();
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "plain text\n").unwrap();
+    let design = dir.join("DESIGN-no-schema.md");
+    std::fs::write(&design, DESIGN_WITHOUT_SCHEMA).unwrap();
+    vec![
+        clean.into_os_string(),
+        notes.into_os_string(),
+        design.into_os_string(),
+        dir.join("missing.md").into_os_string(),
+    ]
+}
+
+#[test]
+fn json_tally_counts_each_input_once() {
+    let inputs = four_kinds_of_input("tally-json");
+    let args: Vec<&std::ffi::OsStr> = inputs.iter().map(|s| s.as_os_str()).collect();
+    let (code, envelope) = validate_json(&args);
+    assert_eq!(code, 3);
+    assert_eq!(
+        envelope["inputs"],
+        serde_json::json!({
+            "given": 4,
+            "validated": 1,
+            "not_applicable": 1,
+            "not_checked": 1,
+            "unreadable": 1
+        })
+    );
+    assert!(envelope.get("message").is_none());
+}
+
+#[test]
+fn json_keeps_its_existing_keys_in_order_with_the_new_ones_last() {
+    // serde_json's map is ordered by key, so read the order off the raw text.
+    let inputs = four_kinds_of_input("key-order");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--format", "json"])
+        .args(&inputs)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let top: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("  \""))
+        .filter_map(|l| l.split('"').next())
+        .collect();
+    assert_eq!(
+        top,
+        vec![
+            "schema_version",
+            "summary",
+            "findings",
+            "skipped",
+            "advisory",
+            "inputs"
+        ]
+    );
+    let empty = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--format", "json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(empty.stdout).unwrap();
+    let top: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("  \""))
+        .filter_map(|l| l.split('"').next())
+        .collect();
+    assert_eq!(
+        top,
+        vec![
+            "schema_version",
+            "summary",
+            "findings",
+            "advisory",
+            "inputs",
+            "message"
+        ]
+    );
+}
+
+#[test]
+fn human_output_ends_with_the_tally_and_annotations_have_none() {
+    let inputs = four_kinds_of_input("tally-human");
+    let human = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--format", "human"])
+        .args(&inputs)
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(3));
+    let stdout = String::from_utf8(human.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().last(),
+        Some("Inputs: 4 given, 1 validated, 1 not applicable, 1 not checked, 1 unreadable"),
+        "{stdout}"
+    );
+
+    let annotations = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .arg("validate")
+        .args(&inputs)
+        .output()
+        .unwrap();
+    assert_eq!(annotations.status.code(), Some(3));
+    let stdout = String::from_utf8(annotations.stdout).unwrap();
+    assert!(!stdout.contains("Inputs:"), "{stdout}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "the SCHEMA notice and the IO error: {stdout}"
+    );
+    assert!(lines[0].starts_with("::notice file="), "{stdout}");
+    assert!(
+        lines[0].ends_with("::schema field missing, skipping"),
+        "{stdout}"
+    );
+    assert!(lines[1].starts_with("::error file="), "{stdout}");
+}
+
+#[test]
+fn unparseable_frontmatter_counts_as_not_checked_and_exits_one() {
+    let doc = scratch_file(
+        "unclosed",
+        "DESIGN-unclosed.md",
+        "---\nschema: design/v1\nstatus: Proposed\n",
+    );
+    let (code, envelope) = validate_json(&[doc.as_os_str()]);
+    assert_eq!(code, 1);
+    assert_eq!(envelope["inputs"]["given"], 1);
+    assert_eq!(envelope["inputs"]["not_checked"], 1);
+}
+
+#[test]
+fn mixed_inputs_resolve_by_precedence() {
+    let design = scratch_file("precedence", "DESIGN-no-schema.md", DESIGN_WITHOUT_SCHEMA);
+    let violating = make_brief("precedence", BRIEF_NAMING_A_DESIGN);
+    let clean = clean_document("precedence-clean");
+    let code = |args: &[&std::ffi::OsStr]| validate_json(args).0;
+
+    assert_eq!(
+        code(&[
+            "docs/does-not-exist.md".as_ref(),
+            violating.as_os_str(),
+            design.as_os_str()
+        ]),
+        3,
+        "unreadable outranks violations and a skip"
+    );
+    assert_eq!(
+        code(&[violating.as_os_str(), design.as_os_str()]),
+        2,
+        "violations outrank a skip"
+    );
+    assert_eq!(
+        code(&[design.as_os_str(), clean.as_os_str()]),
+        4,
+        "a skip outranks clean"
+    );
+    assert_eq!(code(&[clean.as_os_str()]), 0, "clean alone");
 }

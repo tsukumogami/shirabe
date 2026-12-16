@@ -23,5 +23,12 @@
   "advisory": {
     "summary": "Draft posture: no draft-tolerable findings to flag.",
     "notes": []
+  },
+  "inputs": {
+    "given": 1,
+    "validated": 0,
+    "not_applicable": 0,
+    "not_checked": 1,
+    "unreadable": 0
   }
 }

@@ -73,7 +73,8 @@ pub use pr_body::{
 };
 pub use repoint::{repoint_references, FileRewrite, RepointError};
 pub use report::{
-    render_human, render_human_with_advisory, render_json, render_json_with_advisory,
+    render_human, render_human_with_advisory, render_json, render_json_with_advisory, InputTally,
+    RunSummary,
 };
 pub use table::{
     is_stable_table_key, parse_issue_outlines, parse_issues_table, parse_outline_acs, Entry,

@@ -20,8 +20,9 @@ use shirabe_validate::{
     render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
     root_has_artifact_dirs, run_lifecycle_chain_check, run_lifecycle_check, run_merge_gate,
     run_transition, validate_file, walk_chain_mode, AdvisoryReport, Config, Flags,
-    GhSubprocessClient, GhVisibilityResolver, MergeGateOutcome, Mode, ParseError, PrPosture,
-    ReviewPosture, SlugPrefixCheck, ValidationError, ARTIFACT_DIRS, SCHEMA_SKIP_CODE,
+    GhSubprocessClient, GhVisibilityResolver, InputTally, MergeGateOutcome, Mode, ParseError,
+    PrPosture, ReviewPosture, RunSummary, SlugPrefixCheck, ValidationError, ARTIFACT_DIRS,
+    SCHEMA_SKIP_CODE,
 };
 use shirabe_validate::{check_pr_writing_style, suppressed_terms};
 
@@ -614,11 +615,11 @@ enum ValidateOutcome {
 }
 
 /// What happened to one input named on the command line of a per-file run.
-/// Each path gets exactly one, decided before any `--check` filtering. Today
-/// only `Unreadable` decides part of the outcome by itself (see
-/// [`Disposition::outcome`]); violations, a schema skip and a frontmatter
-/// that won't parse still reach the outcome through the findings that
-/// `validate_one_input` merges as it goes.
+/// Each path gets exactly one, decided before any `--check` filtering, so a
+/// subset run can't turn a skipped input into a checked one. The
+/// dispositions decide the `inputs` tally and their part of the outcome (see
+/// [`Disposition::outcome`]); violations and a frontmatter that won't parse
+/// still reach the outcome through what `validate_one_input` merges.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Disposition {
     /// Read and run through its checks.
@@ -635,17 +636,32 @@ enum Disposition {
 
 impl Disposition {
     /// The part of the run's outcome the disposition decides by itself. An
-    /// unreadable input makes the run exit 3 whatever else it found; the
-    /// other dispositions leave the outcome to the findings.
+    /// unreadable input makes the run exit 3 whatever else it found, and an
+    /// input that wasn't checked keeps it from exiting 0; the other
+    /// dispositions leave the outcome to the findings.
     fn outcome(self) -> ValidateOutcome {
         match self {
             Disposition::Unreadable => ValidateOutcome::Io,
-            Disposition::Validated | Disposition::NotApplicable | Disposition::NotChecked => {
-                ValidateOutcome::Clean
-            }
+            Disposition::NotChecked => ValidateOutcome::Incomplete,
+            Disposition::Validated | Disposition::NotApplicable => ValidateOutcome::Clean,
+        }
+    }
+
+    /// Counts this disposition in `tally`.
+    fn count(self, tally: &mut InputTally) {
+        tally.given += 1;
+        match self {
+            Disposition::Validated => tally.validated += 1,
+            Disposition::NotApplicable => tally.not_applicable += 1,
+            Disposition::NotChecked => tally.not_checked += 1,
+            Disposition::Unreadable => tally.unreadable += 1,
         }
     }
 }
+
+/// The message a per-file run given no files prints, on stderr in the
+/// annotation and human formats and as the envelope's `message` in JSON.
+const NO_FILES_MESSAGE: &str = "no files given: nothing was checked";
 
 /// Pushes an error-level `IO` finding for `path`. `IO` findings are added
 /// outside the `--check` filter, so every run reports them.
@@ -779,9 +795,11 @@ fn resolve_posture(strict: bool, mode: PostureMode) -> ReviewPosture {
 
 /// Runs the `validate` subcommand. Returns the multi-level exit code per
 /// the `ValidateOutcome` contract: `0` clean, `1` tool-error (bad
-/// invocation, unreadable or unparseable file), `2` violations found
-/// (any error-level result), `3` I/O. Notice-level results never make a
-/// run non-clean. Across multiple documents the most-severe outcome wins.
+/// invocation or unparseable frontmatter), `2` violations found (any
+/// error-level result), `3` an input couldn't be read, `4` an input (or the
+/// whole run, given no files) wasn't checked. Other notice-level results
+/// never make a run non-clean. Across inputs the most severe outcome wins,
+/// in the order 3, 1, 2, 4, 0.
 /// The annotation output bytes are unchanged from the prior behavior.
 fn run_validate(args: &ValidateArgs) -> ExitCode {
     // The two lifecycle modes (whole-tree `--lifecycle <ROOT>` and
@@ -883,10 +901,6 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
         );
     }
 
-    if args.files.is_empty() {
-        return ValidateOutcome::Clean.exit();
-    }
-
     let custom_statuses = match parse_custom_statuses(&args.custom_statuses) {
         Ok(map) => map,
         Err(msg) => {
@@ -912,6 +926,7 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     // used, so its output bytes are unchanged.
     let mut worst = ValidateOutcome::Clean;
     let mut findings: Vec<ValidationError> = Vec::new();
+    let mut summary = RunSummary::default();
     for path in &args.files {
         let disposition = validate_one_input(
             path,
@@ -923,6 +938,17 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
             &mut worst,
         );
         worst = worst.merge(disposition.outcome());
+        disposition.count(&mut summary.inputs);
+    }
+
+    // No files is a run that checked nothing, not a clean one. It renders
+    // like any other run, with an empty findings list and a zero tally.
+    if args.files.is_empty() {
+        worst = worst.merge(ValidateOutcome::Incomplete);
+        summary.message = Some(NO_FILES_MESSAGE.to_string());
+        if args.format != Format::Json {
+            eprintln!("{NO_FILES_MESSAGE}");
+        }
     }
 
     match args.format {
@@ -939,14 +965,26 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
             let advisory = compute_advisory(&findings, posture);
             print!(
                 "{}",
-                render_json_with_advisory(&findings, worst.label(), posture, Some(&advisory))
+                render_json_with_advisory(
+                    &findings,
+                    worst.label(),
+                    posture,
+                    Some(&advisory),
+                    Some(&summary),
+                )
             )
         }
         Format::Human => {
             let advisory = compute_advisory(&findings, posture);
             print!(
                 "{}",
-                render_human_with_advisory(&findings, worst.label(), posture, Some(&advisory))
+                render_human_with_advisory(
+                    &findings,
+                    worst.label(),
+                    posture,
+                    Some(&advisory),
+                    Some(&summary),
+                )
             )
         }
     }
@@ -1064,29 +1102,23 @@ fn validate_one_input(
     let mut disposition = Disposition::Validated;
     for ve in file_findings {
         if ve.code == SCHEMA_SKIP_CODE {
+            // The schema gate fired, so `validate_structural` returned this
+            // finding and ran nothing else: the document was routed to a
+            // format and then not checked against it. The disposition, not
+            // the finding, makes the run incomplete, so `--check` can't
+            // take the fact away, and the finding itself is exempt from
+            // the filter below so the envelope's `skipped` list keeps it.
             disposition = Disposition::NotChecked;
-        }
-        // When --check selects a subset, skip any finding whose code was
-        // not requested: it is neither reported nor counted toward the
-        // outcome (so selecting only a check that passes is a clean run,
-        // even if an unselected check would have failed). The IO findings
-        // above are orthogonal and always surface.
-        if !args.check.is_empty() && !args.check.iter().any(|c| c == &ve.code) {
+        } else if !args.check.is_empty() && !args.check.iter().any(|c| c == &ve.code) {
+            // When --check selects a subset, skip any finding whose code
+            // was not requested: it is neither reported nor counted toward
+            // the outcome (so selecting only a check that passes is a clean
+            // run, even if an unselected check would have failed). The IO
+            // findings above and the SCHEMA skip always surface.
             continue;
         }
         if !is_notice(&ve, posture) {
             *worst = worst.merge(ValidateOutcome::Violations);
-        } else if ve.code == SCHEMA_SKIP_CODE {
-            // The schema gate fired, so `validate_structural` returned
-            // this finding and ran nothing else: the document was routed
-            // to a format and then not checked against it. Reporting
-            // clean here is what #276 is about.
-            //
-            // This sits inside the retained-finding branch on purpose, so
-            // `--check` selection drives the outcome exactly as it drives
-            // reporting: a run that deselected SCHEMA has not been told to
-            // care about the skip and stays clean.
-            *worst = worst.merge(ValidateOutcome::Incomplete);
         }
         findings.push(ve);
     }
@@ -1552,14 +1584,14 @@ fn render_lifecycle(
             let advisory = compute_advisory(findings, posture);
             print!(
                 "{}",
-                render_json_with_advisory(findings, worst.label(), posture, Some(&advisory))
+                render_json_with_advisory(findings, worst.label(), posture, Some(&advisory), None)
             )
         }
         Format::Human => {
             let advisory = compute_advisory(findings, posture);
             print!(
                 "{}",
-                render_human_with_advisory(findings, worst.label(), posture, Some(&advisory))
+                render_human_with_advisory(findings, worst.label(), posture, Some(&advisory), None)
             )
         }
     }
