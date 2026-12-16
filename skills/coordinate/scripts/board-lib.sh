@@ -38,6 +38,9 @@ KOTO=${KOTO_BIN:-koto}
 # Each check matches under LC_ALL=C. Under a UTF-8 locale a bracket range such
 # as A-Z or a-z can admit non-ASCII letters (`fé` passed as a branch name), so
 # the closed patterns above would accept more than ASCII depending on the host.
+# unit-prs_test.sh's branch refusal case for `fé` is the test: it failed under
+# en_US.UTF-8 and passed under C.UTF-8 before this, which kept the coordinate
+# suites from passing on every host the brief change had to be verified on.
 bl_repo_ok() {
     local LC_ALL=C
     [[ $1 =~ $BL_RE_REPO ]] || return 1
