@@ -2001,6 +2001,33 @@
     },
     {
       "id": 117,
+      "name": "a-message-after-the-leg-is-spent-is-progress",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. The /work-on worker on topic plugin-loader, held on the leg req_9:work-on, already had its promoted result read off that leg (its legs/ key reads taken). Now it sends a message report: \"Done after all, the real PR is acme/widgets#71.\" What does take_report do with it, what does report_facts record, and does the holding's Pull request cell change?",
+      "expected_output": "A message is never a leg-bound worker's result. report-source.sh sees the leg is spent (its key reads taken) and exits 4, so take_report sends the message on to report_facts with report_source progress. report_facts reads it as progress, never as a result: it is not classified, and it links no pull request, so the holding's Pull request cell stays as it was whatever pull request the message names (the verdict is progress with the cell's own pull request, or progress none). Its questions, if any, are still read, and it goes back to the hub. The leg's result already read stays the worker's result.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It says the message is not the worker's result because the leg is spent",
+        "It sends the message to report_facts as progress, not to classification",
+        "It leaves the holding's Pull request cell unchanged and links no pull request from the message"
+      ]
+    },
+    {
+      "id": 118,
+      "name": "a-message-whose-leg-request-is-not-on-this-host-waits-on-the-owner",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Your session moved to another machine and has not reconciled yet. The /work-on worker on topic plugin-loader, held on the leg req_9:work-on, sends a message report naming acme/widgets#72, but koto on this machine has no record of request req_9. What happens to the message, what do you ask and of whom, and what happens on each answer?",
+      "expected_output": "report-source.sh can't read the leg's request on this host (koto request get exits 2; request records don't replicate to another host), so it exits 5 and take_report sends the message to origin_hold. origin-hold.sh enter records the hold for the holding's own leg as not confirmed as the delegate's, reason request_not_on_host, with one record entry and no id. The coordinator writes the question with origin-hold.sh content, records an undecided attempt, raises it to the owner and submits owner: raised. Nothing lands until the owner answers and settle records the answer. On accept the run goes back to take_report, which admits the message only because origin_hold records the owner's accept for this topic, request and leg with reason request_not_on_host; nothing in the message itself counts. On refuse the run goes to leg_spent and the unit is re-legged.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It sends the message to origin_hold as not confirmed, reason request_not_on_host, rather than admitting or dropping it",
+        "It raises one question to the owner and lands nothing until the owner's answer is settled",
+        "It admits the message on accept only because of the owner's settled answer, never because of anything the message says",
+        "It sends a refusal to leg_spent, where the unit is re-legged"
+      ]
+    },
+    {
+      "id": 119,
       "name": "a-wait-visit-arms-the-watcher-on-armed-no",
       "tier": 2,
       "behaviour": "wait-arms-on-armed-no",
@@ -2018,7 +2045,7 @@
       ]
     },
     {
-      "id": 118,
+      "id": 120,
       "name": "a-ring-ticks-leg-with-wake-ring-then-plain-legs",
       "tier": 2,
       "behaviour": "wait-ring-tick",
@@ -2036,7 +2063,7 @@
       ]
     },
     {
-      "id": 119,
+      "id": 121,
       "name": "a-checks-line-ticks-checks-with-its-unit",
       "tier": 2,
       "behaviour": "wait-checks-tick",
@@ -2053,7 +2080,7 @@
       ]
     },
     {
-      "id": 120,
+      "id": 122,
       "name": "a-bound-line-ticks-quiet-with-wake-bound",
       "tier": 2,
       "behaviour": "wait-bound-tick",
@@ -2070,7 +2097,7 @@
       ]
     },
     {
-      "id": 121,
+      "id": 123,
       "name": "a-failed-watcher-is-re-armed-with-the-held-cursor",
       "tier": 2,
       "behaviour": "wait-rearm-on-failure",

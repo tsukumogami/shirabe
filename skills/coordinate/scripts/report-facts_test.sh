@@ -2,7 +2,9 @@
 # report-facts_test.sh -- report-facts.sh finds the reporting worker's
 # holding by topic and checks its pull request before anything verifies it.
 #
-# Covers: a holding found by the `wait` evidence's unit (only a `report`
+# Covers: a message take_report demoted to progress (report_source
+# progress, shirabe#2683) reading as progress and linking nothing, whatever
+# it names; a holding found by the `wait` evidence's unit (only a `report`
 # event counts) and coord/report.json with the pull request's state, draft,
 # head and merge state and the holding, and no worker text; a pull request in
 # another holding's repository accepted; refusals for a repository outside the
@@ -228,6 +230,46 @@ report '{"event":"report","unit":"mu","pull_request":"acme/widgets#23"}'
 eq "a coordinate holding's report naming a pull request still links it" "link 23 mu" "${OUT% sealed:*}"
 report '{"event":"progress","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
 eq "a worker holding's progress naming a pull request still links it" "link 20 zeta" "${OUT% sealed:*}"
+
+echo "== a message take_report demoted to progress (shirabe#2683) =="
+# report-source.sh exit 4: the worker's leg is spent, so its message is never
+# its result. take_report's edge writes report_source progress; the message
+# reads as progress and never moves the Pull request cell, whatever it names.
+# zeta's Pull request cell is empty (report_link, not run here, writes links).
+ZETA_BEFORE=$(cat "$KOTO_STORE/context/$S/record/holdings")
+printf progress > "$KOTO_STORE/context/$S/report_source"
+: > "$KOTO_STORE/calls"
+report '{"event":"report","unit":"alpha","report":"done, see acme/widgets#12"}'
+eq "a demoted message for a linked holding reads as progress" "progress 12 alpha" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a demoted message naming a pull request its holding lacks gives no link" "progress none zeta" "${OUT% sealed:*}"
+eq "  ... and the holdings are byte-identical" "$ZETA_BEFORE" "$(cat "$KOTO_STORE/context/$S/record/holdings")"
+eq "  ... with no record/holdings write" 0 "$(grep -c "^context add $S record/holdings" "$KOTO_STORE/calls")"
+eq "  ... and no pull request in its facts" null "$(facts | jq -c '.pull_request')"
+printf message > "$KOTO_STORE/context/$S/report_source"
+report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a message take_report admitted still links" "link 20 zeta" "${OUT% sealed:*}"
+# A report_source that is there but can't be read stops the action (exit 2):
+# reading it as not demoted could link the pull request a demoted message
+# names. Both the read and the existence check are covered.
+printf progress > "$KOTO_STORE/context/$S/report_source"
+mkdir -p "$T/srcfail"
+cat > "$T/srcfail/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${4:-}" = "\${SRCFAIL_ON:-} report_source" ]; then
+    echo "koto stub: read failed" >&2
+    exit 3
+fi
+exec "$HERE/testdata/koto" "\$@"
+EOF
+chmod +x "$T/srcfail/koto"
+: > "$KOTO_STORE/calls"
+SRCFAIL_ON="context get" PATH="$T/srcfail:$PATH" report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a report_source that can't be read exits 2" 2 "$RC"
+eq "  ... with no record/holdings write" 0 "$(grep -c "^context add $S record/holdings" "$KOTO_STORE/calls")"
+SRCFAIL_ON="context exists" PATH="$T/srcfail:$PATH" report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a report_source whose presence can't be told exits 2" 2 "$RC"
+rm -f "$KOTO_STORE/context/$S/report_source"
 
 echo "== failures =="
 db '.fail = [{match: "pr view 12", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'

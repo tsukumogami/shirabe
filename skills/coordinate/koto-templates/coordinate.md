@@ -1099,7 +1099,10 @@ states:
 
   origin_hold:
     # A promoted leg result whose origin wait_leg's leg_origin didn't confirm
-    # (shirabe#2682). Nothing lands until the owner answers. The action
+    # (shirabe#2682), or a message from a leg-bound worker whose request this
+    # host's store doesn't hold, from take_report (shirabe#2683: status
+    # not_confirmed, reason request_not_on_host). Nothing lands until the
+    # owner answers. The action
     # records the status once per leg (origin-hold.sh enter: origin_hold and
     # one record entry naming the topic and the phrase, never an id); the
     # agent raises one question to the owner and submits its identity as
@@ -1215,6 +1218,45 @@ states:
       - target: wait
         when:
           gates.report_source_ok.exit_code: 1
+        context_assignments:
+          worker_report: ""
+          report_topic: ""
+      # A message from a worker whose leg is spent (shirabe#2683): never its
+      # result. report_facts records it as progress, linking nothing. Like
+      # exit 0, it needs text: an empty one is withdrawn to the hub below.
+      - target: report_facts
+        when:
+          gates.report_source_ok.exit_code: 4
+          gates.report_present.matches: true
+        context_assignments:
+          report_source: progress
+      - target: wait
+        when:
+          gates.report_source_ok.exit_code: 4
+          gates.report_present.matches: false
+          withdrawn: withdrawn
+        context_assignments:
+          worker_report: ""
+          report_topic: ""
+      # A message from a leg-bound worker whose request this host's store
+      # doesn't hold (the coordinator moved here and hasn't reconciled; koto
+      # can't read another host's store): the owner decides at origin_hold,
+      # reason request_not_on_host. An accept, settled there, brings it back
+      # here, where report-source.sh admits it on that settled answer alone.
+      # An empty one asks the owner nothing: it is withdrawn to the hub.
+      # This edge sets no report_source: the key still reads message, as
+      # wait's report edge wrote it, and origin-hold.sh enter reads that to
+      # know a message is held. Every edge into origin_hold must leave
+      # report_source naming the path it came from (wait_leg's write leg).
+      - target: origin_hold
+        when:
+          gates.report_source_ok.exit_code: 5
+          gates.report_present.matches: true
+      - target: wait
+        when:
+          gates.report_source_ok.exit_code: 5
+          gates.report_present.matches: false
+          withdrawn: withdrawn
         context_assignments:
           worker_report: ""
           report_topic: ""
@@ -4351,7 +4393,9 @@ the leg is offered again with disposition `answered`.
 
 The leg result for `report_topic` reached the leg, but the coordinator can't
 confirm it came from the worker it launched: the record now says it is "not
-confirmed as the delegate's" or "origin unchecked". Nothing lands until the
+confirmed as the delegate's" or "origin unchecked". Or the worker reported by
+message, and this host's store doesn't hold its leg's request, so the result
+can't be read at all (reason `request_not_on_host`). Nothing lands until the
 owner answers. Write the question with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" content --session
 "{{SESSION_NAME}}" --out <file>`, record an undecided attempt (`shirabe
@@ -4360,8 +4404,9 @@ undecided`), raise it with `shirabe question raise --in {{SESSION_NAME}} --to
 person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
 the `question` identity it printed. When the owner has answered, run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" settle --session
-"{{SESSION_NAME}}"` and tick with no evidence: accept lands the result,
-refuse goes to `leg_spent`.
+"{{SESSION_NAME}}"` and tick with no evidence: accept lands the result (a
+held message goes back through `take_report`, which admits it on the settled
+accept alone), refuse goes to `leg_spent`.
 
 <!-- details -->
 
@@ -4429,16 +4474,21 @@ naming the worker.
 
 A report is admitted only when it has text and when it may stand for its
 worker: a message for a worker on the message path, a leg result for the leg
-the record names, or a progress report from any worker with a holding. A message for a leg-bound worker goes back to the hub; read
-that worker's leg instead. Once that leg is read (its `legs/` key reads
-`taken`, or koto's own record of the leg holds the worker's promoted result),
-or can't be watched from this host (`unwatchable`, or a request this host's
-store doesn't hold), a message is the only way the worker can
-report, so it stands as a message report from `worker <topic>`, questions
-included. So does a message whose unit's run promoted its result to an
-earlier leg of the same unit (a `legs/` key whose unit is the holding's),
-as a run that moved to a continuation under another topic does: the run stays
-bound to the leg it started on. A leg report must be exactly the result koto holds
+the record names, or a progress report from any worker with a holding. A
+message is never a leg-bound worker's result. While its leg is open it goes
+back to the hub; read that worker's leg instead. Once the leg is spent (its
+`legs/` key reads `taken` or `unwatchable`, or koto's own record of the leg is
+no longer open), the message goes on as progress: `report_facts` records it
+without a classification and links no pull request, so a message never moves
+the holding's Pull request cell. A message with no text is withdrawn to the
+hub in every one of these cases, as above. When this host's store doesn't hold
+the leg's request (the coordinator moved here and hasn't reconciled the leg),
+the message goes to `origin_hold` for the owner, and it stands only once the
+owner's accept is settled there. The owner's answer is about the worker, not
+one message: an accept says the worker reporting on that leg is the delegate,
+so later messages on the same leg are admitted on it until the leg is
+reconciled, and a refusal sends the unit to `leg_spent`. A run that moved to a continuation answers the continuation's
+own leg, so an earlier leg of the same unit admits nothing. A leg report must be exactly the result koto holds
 for that leg, promoted by the worker's own session; the gate reads the leg
 from koto rather than trusting the report's text. One that isn't goes to the
 human with the report cleared: name the worker in `report_topic`, and the
