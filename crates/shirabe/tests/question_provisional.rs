@@ -367,3 +367,74 @@ fn raise_still_refuses_a_provisional_attempt() {
     .code(1);
     assert!(s.writes().is_empty());
 }
+
+/// The reasons come from one `decisions list` of each session the
+/// decisions are in, not from one `decisions show` per decision: on a cloud
+/// store each koto call costs a round trip, and `pending` waits on this
+/// listing.
+#[test]
+fn the_reasons_come_from_one_list_per_session_not_a_show_per_decision() {
+    let s = Standin::new();
+    three(&s);
+    let judgment = |id: &str| {
+        json!({"id": id, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled", "reason": REASON,
+            "subject": {"what": "table name", "result": "provisional"},
+        }})
+    };
+    s.write(
+        "list/worker",
+        json!({"v": 1, "session": "worker", "decisions": [
+            judgment("000000000001"), judgment("000000000002"), judgment("000000000003"),
+        ]})
+        .to_string(),
+    );
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    let ds = j["decisions"].as_array().unwrap();
+    assert_eq!(ds.len(), 3, "{j}");
+    for d in ds {
+        assert_eq!(d["chosen"], json!("cache_entries"), "{d}");
+        assert_eq!(d["undo_reason"], json!("a rename touches one migration"));
+    }
+    let log = s.log();
+    let shows: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .collect();
+    assert!(shows.is_empty(), "{log:?}");
+    let lists = log
+        .iter()
+        .filter(|l| l.starts_with("decisions list"))
+        .count();
+    assert_eq!(lists, 1, "{log:?}");
+}
+
+/// A decision the session's list doesn't carry still gets its reason, from
+/// `decisions show`.
+#[test]
+fn a_reason_the_list_lacks_is_read_with_show() {
+    let s = Standin::new();
+    three(&s);
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    for d in j["decisions"].as_array().unwrap() {
+        assert_eq!(d["chosen"], json!("cache_entries"), "{d}");
+    }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 3, "{:?}", s.log());
+}

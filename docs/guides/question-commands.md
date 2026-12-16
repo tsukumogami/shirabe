@@ -1105,8 +1105,10 @@ shirabe question provisional --review <session>:<id> [--in <session>]
 ```
 
 Without `--review` it reads only: one `koto decisions attempts --at <session>
---result provisional` read, plus a `koto decisions show` per decision for its
-recorded reason. It lists the provisional decisions an unattended run
+--result provisional` read, plus one `koto decisions list --format=v1
+--kind=judgment` per session those decisions are in, for their recorded
+reasons (a `koto decisions show` reads the reason of a decision that list
+doesn't carry). It lists the provisional decisions an unattended run
 recorded at and below the session, most recent last, and with
 `--awaiting-review` only those no person has reviewed yet.
 

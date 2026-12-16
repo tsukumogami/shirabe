@@ -154,6 +154,9 @@ fn assert_stopped_at_cap(e: &Value, cap: u64) {
     assert!(msg.contains("koto decisions open"), "{msg}");
     assert!(msg.contains("seconds of wall time"), "{msg}");
     assert!(msg.contains(&format!("{cap}-second cap")), "{msg}");
+    // shirabe can't see why koto was slow, so it names no cause.
+    assert!(msg.contains("shirabe can't tell why"), "{msg}");
+    assert!(!msg.contains("aimed index"), "{msg}");
     assert!(
         msg.contains("the owner's answers can't be taken, until this read succeeds"),
         "{msg}"
