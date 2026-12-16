@@ -14,7 +14,8 @@ goals: |
   that runs several sessions. The holder of a roadmap can publish one free
   milestone to a work repository, where anyone who can see that repository can
   take it, and the original issue stops reading as free.
-upstream: docs/briefs/BRIEF-tsc-convention-page.md
+absorbed:
+  - docs/briefs/BRIEF-tsc-convention-page.md
 ---
 
 # PRD: Convention Page
@@ -22,6 +23,37 @@ upstream: docs/briefs/BRIEF-tsc-convention-page.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-tsc-convention-page](docs/briefs/BRIEF-tsc-convention-page.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because the rules that decide whether a roadmap or
+milestone is free, held or done live only inside the skills. A teammate
+without the toolkit can't read them, so they can't tell what is free or take
+and release work in a way the skills respect, and a contributor who can't see
+a private roadmap's repository has no issue to take at all. This document's
+Problem Statement states that in full.
+
+The outcome it asked for is a teammate with only a GitHub account who follows
+one short page to see what is taken, take a unit and give it back, and a
+person running several sessions on one login who knows what makes a
+hand-taken claim count; and a roadmap's holder who publishes one free
+milestone to the repository where its work lands, with the original no longer
+reading as free and nothing private reaching the new issue. The Goals and User
+Stories carry that, along with the four paths it was framed around: a
+teammate taking a milestone by hand, the same teammate giving it back, a
+person with several sessions on one login, and a roadmap's holder publishing a
+milestone and being refused on a held one.
+
+Its boundary holds the page, keeping the page in step with the skills, and the
+one-milestone publish step that refuses a held milestone, marks the original
+and keeps private references out; it pushes out GitHub Apps, per-fleet
+identities and labels or markers as protocol, review between fleets, taking
+over silent claims, handing milestones to people, changing the claim rules,
+publishing more than one milestone or syncing after publishing, and release,
+deployment, merge ordering and freezes. The Requirements and Out of Scope
+sections carry those lines.
 
 ## Problem Statement
 
