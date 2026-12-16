@@ -197,8 +197,16 @@ declares the key in `[env.vars.optional]` with a one-line description and adds
 it to `[claude.env].promote`, as it does for `SHIRABE_FLOOR_REQUIRE_ROOTLESS`.
 One script, `scripts/held-setting.sh`, is the only reader: unset, empty or
 `off` prints `held=off`; `on` prints `held=on`; any other value exits 2 with
-`next=set SHIRABE_HELD_PR to on or off in your personal niwa overlay under
-[workspaces.<scope>.env.vars]`. No niwa change is needed.
+`next=set SHIRABE_HELD_PR to on or off in the environment the session starts
+with (docs/guides/held-pull-request.md)`. No niwa change is needed.
+
+The setting also works with no dot-niwa change at all, which is how it ships
+first: a contributor sets `SHIRABE_HELD_PR=on` in the environment their session
+starts with, exported in the shell that starts it or in the `env` block of the
+clone's untracked `.claude/settings.local.json`. `held-setting.sh` reads the
+variable whichever way it arrived, and `docs/guides/held-pull-request.md` names
+both. The dot-niwa declaration only carries an overlay value into every clone,
+so it can follow later.
 
 When the personal layer is missing, or niwa can't reach its source and applies
 a cached copy without the key, the key is absent from the session and the
@@ -807,8 +815,11 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
 ## Implementation Approach
 
 The build starts after the issue work and the assignment work have both merged
-and been released. Each step is one pull request in shirabe unless it says
-otherwise.
+and been released. Phases 1 to 6 land in shirabe as one pull request, with this
+design and its plan. Two pieces are later pull requests: dot-niwa's declaration
+of the key (Phase 1's last deliverable), since the setting already works turned
+on locally, and Phase 7, which has to wait until no old-shape pull request is
+open.
 
 ### Phase 1: Setting, fleet id and record
 
@@ -821,7 +832,8 @@ Deliverables:
 - `scope-open.sh`, `deliver-open.sh`, `execute-open.sh` and work-on's setup
   accept and record `--fleet=`, minting an id when they are a fleet's root;
   `skills/coordinate/scripts/dispatch-worker.sh` passes `--fleet=`
-- in dot-niwa: `.niwa/workspace.toml` (`[env.vars.optional]` entry and
+- `docs/guides/held-pull-request.md`, naming how to turn the setting on locally
+- later, in dot-niwa: `.niwa/workspace.toml` (`[env.vars.optional]` entry and
   `[claude.env].promote`), with `tests/config-load.test.sh` and
   `tests/session-config.test.sh` updated
 

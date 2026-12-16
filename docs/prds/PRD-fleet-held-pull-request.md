@@ -143,7 +143,10 @@ without finishing.
   It is set per user and per workspace: it applies to every fleet that user
   runs in that workspace, on any of their machines, and to nobody else. The
   shared workspace configuration that every contributor's hosts apply does not
-  hold it.
+  hold it. The first release reads it from the session's environment, which a
+  contributor sets locally per clone; carrying a personal overlay value into
+  every clone and machine needs the workspace configuration to declare the
+  key, and lands after it.
 - **R2.** The accepted values are `on` and `off`. Unset or empty means `off`.
   Any other value stops the step that reads it, with a message naming the
   accepted values and where the setting is declared; it is never read as on or
