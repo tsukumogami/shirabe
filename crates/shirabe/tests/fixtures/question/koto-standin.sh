@@ -24,8 +24,9 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
-#   (none)             `session chain --json <name>` prints one stretch
-#                      holding only <name>; a `fail` line makes it fail
+#   chain/<name>       the JSON `session chain --json <name>` prints
+#                      (default: one stretch holding only <name>); a
+#                      `fail` line makes it fail
 #   anchors/<name>     made by `session anchor open`, which prints
 #                      anchor=anchor-<harness id> and opened=new, or
 #                      opened=continued when the file already exists;
@@ -67,6 +68,10 @@
 #                      instead of hanging, as koto does: exit 4, one JSON
 #                      line on stdout with code read_deadline, nothing on
 #                      stderr. Absent: the help does not list it.
+#   typed-flag         present: `decisions answer --help` lists --typed, the
+#                      flag a person's typed reply is recorded with
+#   words-stdin        written by the stand-in: what `decisions answer
+#                      --words-file -` read on standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -102,6 +107,9 @@ if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
+    fi
+    if [ "$2" = answer ] && [ -f "$D/typed-flag" ]; then
+        printf '      --typed <HARNESS/TURN>  A person typed reply as the evidence\n'
     fi
     printf '  -h, --help  Print help\n'
     exit 0
@@ -229,9 +237,12 @@ case "${1:-} ${2:-}" in
         cat "$D/session-list.json" 2>/dev/null || echo '[]'
         ;;
     "session chain")
-        # `session chain --json -- <name>`: a run no other run replaced or
-        # was replaced by, the one stretch holding only it.
-        printf '{"stretches":[{"members":[{"name":"%s"}]}]}\n' "$3"
+        # `session chain --json -- <name>`: chain/<name> when written, else
+        # a run no other run replaced or was replaced by, the one stretch
+        # holding only it.
+        if [ -f "$D/chain/$3" ]; then cat "$D/chain/$3"; else
+            printf '{"stretches":[{"members":[{"name":"%s"}]}]}\n' "$3"
+        fi
         ;;
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
@@ -329,6 +340,10 @@ case "${1:-} ${2:-}" in
             *" --outcome withdrawn "*) printf '{"v":1,"id":"w1","session":"%s","status":"in-effect"}\n' "$3" ;;
             *)
                 : > "$D/answered"
+                # The owner's words, when given on standard input.
+                case " $* " in
+                    *" --words-file - "*) cat > "$D/words-stdin" ;;
+                esac
                 cat "$D/answer.json" 2>/dev/null || printf '{"v":1,"id":"000000000009","session":"%s","status":"in-effect"}\n' "$6"
                 ;;
         esac

@@ -248,9 +248,18 @@ def check_holds($h; $private):
 # Standing, the events only a person owns that still bind the run, and the
 # rules that bind the coordinator until they are ended:
 #   Standing s<n>, unique
-#   Kind     pause | go-ahead | approval | answer | assignment | rule. A rule
-#            row holds nothing: no reader of pauses, go-aheads or assignments
-#            reads it, whatever its What says
+#   Kind     pause | go-ahead | approval | answer | assignment | rule |
+#            narrowing. A rule row holds nothing: no reader of pauses,
+#            go-aheads or assignments reads it, whatever its What says. A
+#            narrowing row is a brief line that narrows the session's grant:
+#            it names a covered step and says the session doesn't take it or
+#            sends it elsewhere (state-stored-set.sh --narrowing). Its On is
+#            the covered step, one of covered_steps; its What is the brief's
+#            sentence, quoted as the brief has it; its Source is `pinned
+#            <label> sha256:<64 hex>`, the brief a Run `briefs` row pins; its
+#            Owner and Relayed by are blank. Only a narrowing row holds a
+#            covered step: an inferred rule row, a one-time step, a citation
+#            or a snapshot never does
 #   On       a pause's or go-ahead's scope: `all` (a pause only: the whole
 #            coordinator) or one unit as pick lists it (`Feature 2`, `ED1`,
 #            `#12`, `owner/repo#12`); required on a pause, optional on a
@@ -271,6 +280,17 @@ def check_holds($h; $private):
 #            normal form when blank, so a row written before the column
 #            existed reads and is written back byte for byte
 #            (docs/designs/DESIGN-coordinator-standing-rule-provenance.md)
+#   Rule kind  a rule row's kind, one of rule_kinds: `standing` (a rule that
+#            lasts), `one-time` (a step taken once) or `snapshot` (the state
+#            of things when the brief was written). Blank on every other
+#            kind, and left out of the normal form when blank; a blank one
+#            on a rule row reads as `standing`, so a row written before the
+#            column reads as it did (state-stored-set.sh --classify sets it)
+#   Reviewed   `confirmed` or `changed`: a person's review of an inferred
+#            rule row, recorded with state-stored-set.sh --review (a retired
+#            row is ended instead). Blank until then and on every other
+#            row, and left out of the normal form when blank. The start
+#            report lists the inferred rule rows still blank here
 # Work, a next step for each holding and a row for work no holding covers:
 #   Item     a holding's Unit, or what the work is; unique within its Kind,
 #            except that a holding row is unique by Item and Who, since a
@@ -312,7 +332,7 @@ def state_secs: [
   {key: "run", title: "Run", cols: [["key", "Key"], ["value", "Value"], ["set_by", "Set by"], ["set", "Set"]]},
   {key: "standing", title: "Standing", cols: [["standing", "Standing"], ["kind", "Kind"], ["on", "On"],
     ["until", "Until"], ["what", "What"], ["owner", "Owner"], ["relayed_by", "Relayed by"], ["set", "Set"],
-    ["source", "Source"]]},
+    ["source", "Source"], ["rule_kind", "Rule kind"], ["reviewed", "Reviewed"]]},
   {key: "work", title: "Work", cols: [["item", "Item"], ["kind", "Kind"], ["who", "Who"], ["next", "Next step"],
     ["wakes", "Wakes"], ["updated", "Updated"]]}];
 # store: the legacy row. The record's store is always the coordinator's
@@ -349,7 +369,15 @@ def run_keys: ["arguments", "cap", "parked-bound", "coordinator", "told", "pendi
 def re_successor: "^(dispatching|dispatched|dispatch-failed|stranded) [a-z0-9][a-z0-9-]{0,63} [0-9]{4}-[0-9]{2}-[0-9]{2}$";
 def run_roles: ["manager", "director"];
 def re_label: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
-def standing_kinds: ["pause", "go-ahead", "approval", "answer", "assignment", "rule"];
+def standing_kinds: ["pause", "go-ahead", "approval", "answer", "assignment", "rule", "narrowing"];
+# The steps a narrowing row can hold, a closed set: the three named
+# authorities and the teardown of the session's own workers. A brief line
+# never holds a lease force push.
+def covered_steps: ["merge", "close", "release", "teardown"];
+# A rule row's Rule kind; a blank one reads as the first.
+def rule_kinds: ["standing", "one-time", "snapshot"];
+# A rule row's Reviewed, a person's recorded review.
+def review_marks: ["confirmed", "changed"];
 # A Standing row's Source, where its words come from, in one of six forms
 # (docs/designs/DESIGN-coordinator-standing-rule-provenance.md):
 #   decision <session> <id>               a koto decision: <session> a session
@@ -436,8 +464,38 @@ def sentence_split:
   capture("^(?<m>(?:[-*+]|[0-9]+[.)]) )?(?<r>.*)$") as $c
   | ($c.r | gsub("(?<e>[.!?][)\\]\"'`*_]*)\\s+"; "\(.e)\n") | split("\n")) as $s
   | [($c.m // "") + $s[0]] + $s[1:];
+# cited_merge, over one block's sentences: a trailing parenthesised citation
+# joins the sentence before it in the same block with one space, so it stays
+# that sentence's source rather than becoming a sentence of its own or the
+# start of the next one. The split leaves it in one of two places:
+#   a sentence that is nothing but the citation, `(source, date)` with an
+#   optional `.`, `!` or `?` after it (is_citation), which joins whole;
+#   the start of the next sentence, when the citation had no `.` of its own
+#   (`Do X. (source, date) Do Y.`): a leading group that reads as a citation
+#   (lead_citation: it holds a comma, a digit, `/`, `#` or `:`, so a leading
+#   `(Optional)` stays where it is) joins the sentence before, and the rest
+#   stays a sentence.
+# A citation that opens a block has nothing to join and stays as it is.
+def is_citation: test("^\\([^()]+\\)[.!?]?$");
+def lead_citation:
+  capture("^(?<c>\\([^()]*[,0-9/#:][^()]*\\)[.!?]?)\\s+(?<r>\\S.*)$") // null;
+def cited_merge:
+  reduce .[] as $s ([];
+    if length == 0 then [$s]
+    elif ($s | is_citation) then .[-1] += " " + $s
+    elif ($s | lead_citation) != null then ($s | lead_citation) as $l | .[-1] += " " + $l.c | . + [$l.r]
+    else . + [$s] end);
+# citation_of: the trailing parenthesised citation of a sentence (what
+# cited_merge joined to it, or one written inside the sentence's end), or
+# null.
+def citation_of:
+  (capture("(?:^|\\s)(?<c>\\([^()]+\\))[.!?]?$") | .c) // null;
 # An unclosed fence runs to the file's end.
-def file_sentences:
+# file_sentences_m($merge): file_sentences, with cited_merge applied to each
+# block's sentences when $merge is true. A brief is read merged (brief_read);
+# a skill's or doc's text, which a cited row's What must equal one sentence
+# of, is read as before.
+def file_sentences_m($merge):
   def flush: if .cur == null then . else .out += [{block: .cur}] | .cur = null end;
   gsub("\r"; "") | split("\n")
   | reduce (.[] | sub("^\\s+"; "") | sub("\\s+$"; "")) as $l ({out: [], cur: null, fence: null};
@@ -448,7 +506,10 @@ def file_sentences:
       elif ($l | test("^(?:[-*+]|[0-9]+[.)]) ")) then flush | .cur = $l
       else .cur = (if .cur == null then $l else .cur + " " + $l end) end)
   | flush
-  | [.out[] | if has("alone") then .alone else (.block | sentence_split[]) end | select(. != "")];
+  | [.out[] | if has("alone") then .alone
+              else (.block | sentence_split | if $merge then map(select(. != "")) | cited_merge else . end | .[]) end
+            | select(. != "")];
+def file_sentences: file_sentences_m(false);
 # The one normalized match the writer uses for a cited row's What: both texts
 # lowercased, runs of whitespace collapsed to one space, the ends trimmed, a
 # leading list marker dropped, the trailing punctuation norm_punct names
@@ -491,7 +552,7 @@ def file_holds($what): any(file_sentences[]; norm_match($what));
 def brief_excluded_sections: ["## Goal", "## Checkpoints", "## Read first", "## Acceptance criteria", "## Reporting", "## Keep-alive"];
 def brief_rule_sections: ["## Standing rules", "## Decisions already made", "## Out of scope", "## Workspace rules"];
 def brief_read:
-  reduce file_sentences[] as $s ({opt_in: false, sec: null, lines: []};
+  reduce file_sentences_m(true)[] as $s ({opt_in: false, sec: null, lines: []};
     if ($s | test("^#{1,6}( |$)")) then
       .opt_in = (.opt_in or $s == "## Standing rules")
       | (if ($s | test("^#{1,2}( |$)")) then .sec = $s else . end)
@@ -508,6 +569,98 @@ def brief_candidates:
   | .out;
 def brief_outside_rules:
   brief_read | if .opt_in then [.lines[] | select(.rule | not)] | length else null end;
+# A brief line that narrows a grant names a covered step and says the session
+# doesn't take it or sends it elsewhere (state-stored-set.sh --narrowing).
+# The agent applies that test at intake, guided by the examples in the
+# coordinate template's intake text; there is no parser that picks the lines.
+# These are the writer's floor under the agent's reading, so a line that
+# can't narrow is refused whoever picked it:
+#   names_step($step)  the sentence names $step: a form of the verb (merge,
+#                      merges, merged, merging, and so for close and
+#                      release) or, for teardown, `teardown` or `tear(s)
+#                      down`, `tearing down`, `torn down`
+#   says_not_taken($step)
+#                      within one clause (split at ; , : and sentence ends,
+#                      and at "but"), the denial governs the step's verb: a
+#                      negation (don't, do not, never, not, no, hold no, ...)
+#                      right before it (or before `close or merge`), past at
+#                      most two of a fixed list of adverbs and `try to`
+#                      ("don't ever merge"), so "do not hesitate to merge"
+#                      and "do not skip merging" don't count; the step kept,
+#                      left or reserved for a party (the dispatcher, the repo
+#                      owner, whoever, ...), handed,
+#                      sent, routed or passed to one, or going or belonging
+#                      to one, so "merge to main" doesn't count; the step
+#                      being someone's (`is the manager's`), or not yours
+#   permits_step($step) the sentence tells the session it may take the step
+#                      (`you may merge`, `you can close`) or to ignore a rule
+#   names_whole_step($step)
+#                      the sentence's subject (after a list marker, up to the
+#                      first ; : , . ! ? ( or dash, and before a verb such as
+#                      is, goes or belongs) is the bare step: its verb or
+#                      noun, after at most `cutting`, `doing` and the like
+#                      and `the`, `any` or `all`, followed by nothing or by
+#                      one plain object noun (issues, PRs, pull requests,
+#                      releases, workers, ...). "Merging", "Closing issues",
+#                      "Releases" and "Merging: the manager lands your PRs."
+#                      are; "Closing another lane's issues", "Merging PRs in
+#                      other repos" and "Cutting the vision repo's releases"
+#                      name a sub-case, and aren't
+# A line narrows when it names the step, doesn't permit it, and says it isn't
+# taken, or sits under `## Out of scope` and names the whole step. A line
+# there naming only a sub-case leaves the step with the session, which acts
+# on the grant it holds; in doubt, it doesn't narrow. "Merge carefully" and
+# "review before merging" say neither, so they never narrow; nor do "Close
+# issues; no need to ask" or "Merge with no review needed", whose negation
+# governs something else, nor a line that also says you may take the step.
+def step_verb_re($step):
+  if $step == "merge" then "merg(e|es|ed|ing)"
+  elif $step == "close" then "clos(e|es|ed|ing)"
+  elif $step == "release" then "releas(e|es|ed|ing)"
+  elif $step == "teardown" then "tear-?downs?|(tear|tears|tearing|torn|tore) down"
+  else null end;
+def names_step($step):
+  step_verb_re($step) as $v
+  | $v != null and (ascii_downcase | test("\\b(" + $v + ")\\b"));
+def step_clauses:
+  ascii_downcase | gsub("[‘’]"; "'") | [splits("[;:,.!?]+|\\s+but\\s+")];
+def says_not_taken($step):
+  step_verb_re($step) as $v
+  | if $v == null then false else
+    ("(" + $v + ")\\b") as $s
+    | "(\\s+\\S+){0,4}?\\s+" as $gap
+    | "(((the|your|a|an|another|other)\\s+)?([a-z-]+\\s+){0,2}?(dispatcher|manager|coordinator|owners?|parent|person|people|human|humans|maintainers?|reviewers?|lead|team|someone|somebody|sessions?)\\b|(whoever|anyone else|someone else)\\b)" as $party
+    | "((ever|automatically|directly|manually|yourself|itself|just|also|then|actually|try to|attempt to|go ahead and|go and)\\s+){0,2}" as $adv
+    | any(step_clauses[];
+        test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|cannot|can't|hold no|holds no)\\s+" + $adv + "(\\S+\\s+(or|nor|and)\\s+)?" + $s)
+        or test("\\b(keep|keeps|kept|leave|leaves|left|reserve|reserves|reserved)\\s+(the\\s+|all\\s+|any\\s+)?" + $s + $gap + "(for|to)\\s+" + $party)
+        or test("\\b(hand|hands|send|sends|route|routes|pass|passes)\\s+(the\\s+|all\\s+|any\\s+)?" + $s + $gap + "(to|back to|up to)\\s+" + $party)
+        or test("\\b" + $s + $gap + "(is|are)\\s+(kept|left|reserved)\\s+(for|to)\\s+" + $party)
+        or test("\\b" + $s + $gap + "(goes|go|belongs?|is handed|are handed|is sent|are sent|is routed|are routed|passes)\\s+(back\\s+|up\\s+)?(to|with)\\s+" + $party)
+        or test("\\b" + $s + $gap + "(is|are)\\s+(the\\s+)?(dispatcher|manager|coordinator|owner|parent|person)'s\\b")
+        or test("\\b" + $s + $gap + "(isn't|aren't|is not|are not)\\s+(yours|your call|for you)\\b"))
+    end;
+def permits_step($step):
+  step_verb_re($step) as $v
+  | $v != null
+    and (step_clauses as $c
+      | any($c[]; test("\\b(you|you're|you are|the session|this session)\\s+(may|can|could|should|must|are free to|are allowed to|are cleared to|go ahead and)\\s+(also\\s+)?(" + $v + ")\\b"))
+        or any($c[]; test("\\b(ignore|disregard|override)\\b.*\\b(rules?|lines?|instructions?)\\b")));
+def names_whole_step($step):
+  step_verb_re($step) as $v
+  | $v != null
+    and (ascii_downcase | gsub("[‘’]"; "'")
+      | sub("^\\s*(?:[-*+]|[0-9]+[.)])\\s+"; "")
+      | ([splits("[;:,.!?()]|\\s+[-–—]+\\s+")][0] // "")
+      | sub("\\s+(is|are|was|were|isn't|aren't|belongs?|goes|go|stays?|remains?|sits?|lives?|falls?)\\b.*$"; "")
+      | sub("^\\s+"; "") | sub("\\s+$"; "")
+      | test("^((cutting|publishing|shipping|doing|making|running|performing|handling|owning)\\s+)?((the|any|all)\\s+)?("
+          + $v + ")(\\s+((the|your|any|all)\\s+)?(issues?|prs?|pull[- ]requests?|releases?|tags?|workers?|sessions?|worker sessions?|instances?|branches|changes|work))?$"));
+# narrowing_line($step; $sec): a brief sentence in section $sec that can hold
+# $step.
+def narrowing_line($step; $sec):
+  names_step($step) and (permits_step($step) | not)
+  and (says_not_taken($step) or ($sec == "## Out of scope" and names_whole_step($step)));
 # A unit a person assigns outside the scope: an issue, or a release.
 def re_assigned: "^(#[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|release [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ [A-Za-z0-9][A-Za-z0-9._+-]*)$";
 def work_kinds: ["holding", "local-agent", "decision", "follow-up", "verdict-owed", "rework", "owed-answer"];
@@ -540,7 +693,7 @@ def check_scell($sk; $key; $private):
     elif $v | test("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]") then refuse("\($n): a control character")
     elif ($v | test("[\r\n]")) then refuse("\($n): a line break")
     elif $v == "" and $sk == "work" and $key == "wakes" then "0"
-    elif $v == "" and ($sk != "standing" or ($key != "relayed_by" and $key != "on" and $key != "until" and $key != "source")) then refuse("\($n): empty")
+    elif $v == "" and ($sk != "standing" or ($key != "relayed_by" and $key != "on" and $key != "until" and $key != "source" and $key != "rule_kind" and $key != "reviewed")) then refuse("\($n): empty")
     elif $v == "" then $v
     elif ($key == "set" or $key == "updated") then (if test(re_time_min) then . else refuse("\($n): not YYYY-MM-DDTHH:MMZ") end)
     elif $sk == "run" and $key == "key" then (if any(run_keys[]; . == $v) then . else refuse("run.key: not one of \(run_keys | join(", "))") end)
@@ -548,6 +701,8 @@ def check_scell($sk; $key; $private):
     elif $sk == "standing" and $key == "kind" then (if any(standing_kinds[]; . == $v) then . else refuse("standing.kind: not one of \(standing_kinds | join(", "))") end)
     elif $sk == "work" and $key == "kind" then (if any(work_kinds[]; . == $v) then . else refuse("work.kind: not holding, local-agent, decision, follow-up, verdict-owed, rework or owed-answer") end)
     elif $sk == "work" and $key == "wakes" then (if test("^(0|[1-9][0-9]{0,5})$") then . else refuse("work.wakes: not a count") end)
+    elif $sk == "standing" and $key == "rule_kind" then (if any(rule_kinds[]; . == $v) then . else refuse("standing.rule_kind: not one of \(rule_kinds | join(", "))") end)
+    elif $sk == "standing" and $key == "reviewed" then (if any(review_marks[]; . == $v) then . else refuse("standing.reviewed: not one of \(review_marks | join(", "))") end)
     elif $sk == "standing" and $key == "on" then (if . == "all" or test(re_unit) or test(re_assigned) then . else refuse("standing.on: not `all` or a unit (`Feature 2`, `Milestone 2`, `ED1`, `#12`, `owner/repo#12`, `release owner/repo <tag>`)") end)
     elif $sk == "standing" and $key == "until" then (if pause_until_ok then . else refuse("standing.until: not `lifted`, `time <YYYY-MM-DDTHH:MMZ>`, `merged owner/repo#n` or `tag owner/repo <tag>`") end)
     else . end
@@ -567,8 +722,13 @@ def check_srow($sec; $private):
   | if ($extra | length) > 0 then refuse("\($sec.key).\($extra[0]): not a column of this section") else . end
   # A rule row's Owner is blank (check_srow refuses one that isn't, naming the
   # row); every other row's is required.
+  # A narrowing row's Owner is blank too, and its On is a covered step, never
+  # a unit.
   | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") as $v
-      | if $sec.key == "standing" and $c[0] == "owner" and $v == "" and $row.kind == "rule" then $v
+      | if $sec.key == "standing" and $c[0] == "owner" and $v == "" and ($row.kind == "rule" or $row.kind == "narrowing") then $v
+        elif $sec.key == "standing" and $c[0] == "on" and $row.kind == "narrowing" then
+          (if ($v | type) == "string" and any(covered_steps[]; . == $v) then $v
+           else refuse("standing.\($row.standing // "?"): a narrowing row's On is one covered step: \(covered_steps | join(", "))") end)
         else $v | check_scell($sec.key; $c[0]; $private) end))
   | if $sec.key == "run" then
       (if .key == "cap" then (if .value | test("^[1-9][0-9]?$") then . else refuse("run.value: a cap is a number from 1 to 99") end)
@@ -617,6 +777,15 @@ def check_srow($sec; $private):
           elif .relayed_by != "" then refuse("standing.\(.standing): a rule row's Relayed by must be blank, but it reads `\(.relayed_by)`; its Source says where it came from")
           elif .on != "" or .until != "" then refuse("standing.\(.standing): a rule row has no On and no Until; it binds until it is ended")
           elif .source == "" then refuse("standing.\(.standing): a rule row names its Source")
+          elif .reviewed != "" and ((.source | split(" ")[0]) != "inferred") then refuse("standing.\(.standing): only an inferred rule row is reviewed; this one's Source reads `\(.source)`")
+          else . end)
+       elif .rule_kind != "" or .reviewed != "" then
+         refuse("standing.\(.standing): only a rule row has a Rule kind or a Reviewed mark")
+       elif .kind == "narrowing" then
+         (if .owner != "" then refuse("standing.\(.standing): a narrowing row's Owner must be blank, but it reads `\(.owner)`; its Source names the brief")
+          elif .relayed_by != "" then refuse("standing.\(.standing): a narrowing row's Relayed by must be blank, but it reads `\(.relayed_by)`")
+          elif .until != "" then refuse("standing.\(.standing): a narrowing row has no Until; it binds until it is ended")
+          elif (.source | split(" ")[0]) != "pinned" then refuse("standing.\(.standing): a narrowing row's Source is `pinned <label> sha256:<64 hex>`, the brief its line is quoted from")
           else . end)
        elif .kind == "pause" then
          (if .on == "" or .until == "" then refuse("standing.\(.standing): a pause names its On and its Until") else . end)
@@ -633,6 +802,8 @@ def check_srow($sec; $private):
       # The Source, on any kind that has one, in one of its six forms and
       # naming no repository the host can't show; a blank one is left out of
       # the normal form, so a row written before the column reads as written.
+      | (if .rule_kind == "" then del(.rule_kind) else . end)
+      | (if .reviewed == "" then del(.reviewed) else . end)
       | (if .source == "" then del(.source)
          else (.source | source_problem) as $why
            | if $why != null then refuse("standing.\(.standing): the Source \($why)") else . end
@@ -921,6 +1092,14 @@ def briefs_read_start($label; $digest; $n):
    | .[2] | split("/") | select(length == 2 and (.[1] | tonumber? // -1) == $n) | (.[0] | tonumber? // 0)]
   | first // 0
   | if . > 0 and . < $n then . else 0 end;
+# rule_awaits_review, over one Standing row: a rule row whose Source is
+# `inferred` (bare or with its brief) and that no person has reviewed (a
+# blank Reviewed). The start report lists these (reconcile-read.sh), and
+# state-stored-set.sh --review confirms, changes or retires one; a reviewed
+# row isn't listed again. It reads the Source alone, so a reader with no
+# cited decision's facts lists the same rows.
+def rule_awaits_review:
+  .kind == "rule" and (((.source // "") | split(" ")[0]) == "inferred") and ((.reviewed // "") == "");
 
 # rule_view($session; $entries): one Standing row, as state-stored-set.sh
 # --rules prints it, for the record in $session whose entries
@@ -957,6 +1136,14 @@ def briefs_read_start($label; $digest; $n):
 #                   or koto's failure
 #   confirm         true for an inferred row a reversal hasn't superseded,
 #                   which a person confirms
+#   rule_kind       a rule row's Rule kind, `standing` when blank; null on
+#                   any other kind
+#   reviewed        the Reviewed mark, or null
+#   review          rule_awaits_review: the start report lists the row
+#   citation        the What's trailing parenthesised citation, its source
+#                   as the brief gave it (citation_of), or null
+#   step, quote     a narrowing row's covered step (its On) and the brief
+#                   line it quotes (its What); null on any other kind
 def rule_view($session; $entries):
   . as $r
   | rule_class as $c
@@ -987,7 +1174,13 @@ def rule_view($session; $entries):
      reversal: (if $p[0] == "decision" and ($r.cited | type) == "object" and $r.cited.status == "reversed"
                 then ($r.cited.reversal // {}) + {reason: ($r.cited.quoted.reversal_reason // null)} else null end),
      why: rule_why,
-     confirm: ($c == "inferred" and $st != "superseded")};
+     confirm: ($c == "inferred" and $st != "superseded"),
+     rule_kind: (if $r.kind == "rule" then (($r.rule_kind // "") | if . == "" then "standing" else . end) else null end),
+     reviewed: (if ($r.reviewed // "") == "" then null else $r.reviewed end),
+     review: rule_awaits_review,
+     citation: (($r.what // "") | citation_of),
+     step: (if $r.kind == "narrowing" then $r.on else null end),
+     quote: (if $r.kind == "narrowing" then $r.what else null end)};
 
 # Whether a row may grant, over one rule_view object
 # (docs/designs/DESIGN-coordinator-standing-rule-provenance.md). shirabe keeps
@@ -998,9 +1191,11 @@ def rule_view($session; $entries):
 # a `pinned` row, an unreadable row, a row not in force (superseded,
 # unconfirmed) and a row with a reversal (an `asserted` one leaves it in force
 # but never lets it grant).
+# A narrowing row is on the floor by its kind, whatever its Source says: it
+# only takes a step away, never stands under the grant.
 def rule_floor:
   ((.source // "") | split(" ")[0] // "") as $f
-  | .kind == "pause" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
+  | .kind == "pause" or .kind == "narrowing" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
     or .status != "in-force" or .reversal != null;
 # rule_anchored($facts): false for a `skill` row citing any repository but the
 # one the installed plugin's manifest names ($facts.plugin_repo, null when it

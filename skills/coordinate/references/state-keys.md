@@ -606,6 +606,54 @@ person; `skill` reads `skill-says`; `doc` and `pinned` read `charter`. The
 Run `rules` rows read beside them: a `skill-` label `skill-says`, a
 `workspace-` label `charter`, any other label `inferred`.
 
+A rule row may carry two more columns. **Rule kind** is `standing`,
+`one-time` or `snapshot` (blank reads `standing`, so a row written before the
+column still reads); `--classify <id> <kind>` sets it on an inferred row.
+**Reviewed** is `confirmed` or `changed`, on an inferred row only:
+`--review <id> confirm|change|retire` records a person's word on one, and the
+start report lists every inferred row with a blank Reviewed until then. A
+confirmed row still reads `inferred`; the review records that a person saw it
+and grants nothing. A brief sentence's trailing parenthesised citation stays
+with the sentence, in its row's What, and `--rules` gives it as the row's
+`citation`. The citation lives in that `--rules` field only, never in the
+row's Source: the Source still names the brief the sentence came from.
+
+**Narrowing rows.** A Standing row of kind `narrowing` is a brief line that
+narrows the session's grant: On is exactly one covered step, `merge`, `close`,
+`release` or `teardown` (of the session's own workers), What is the brief's
+sentence verbatim, Source is `pinned <label> sha256:<64 hex>` naming the brief
+a Run `briefs` row pins, and Owner, Relayed by and Until are blank. Only a
+narrowing row holds a covered step. `--narrowing <label> --on <step> --what
+<the line>` writes one after `--intake`, refusing an empty quote, any other
+step, a quote that isn't one of the brief's sentences, and a line that doesn't
+name the step or doesn't say it isn't taken. The denial has to govern the
+step within one clause: "Close issues; no need to ask" and "Merge with no
+review needed" are refused, since their negation is about something else, and
+so is a line that also says you may take the step or to ignore a rule. A
+narrowing row isn't in the handover's event list. `--rules` gives it with `step`
+and `quote`.
+
+Which lines narrow is the coordinator's reading at intake; there is no parser,
+and the writer's refusals are only a floor under that reading. A line narrows
+when it names a covered step and says you don't take it or that it goes
+elsewhere. "Keep merges for the dispatcher" and "don't close issues in this
+lane" narrow; so do "do not tear down your workers" and an Out of scope line
+such as "cutting releases is the manager's". An Out of scope line narrows only
+when it names the step itself ("Closing issues", "Merging: the manager lands
+your PRs."): one naming a sub-case of it, such as "Closing another lane's
+issues" or "Merging PRs in other repos", leaves the step yours. "Merge
+carefully" and "review before merging" don't, nor does an inferred rule that
+only cautions, a one-time step ("merge the docs pull request once CI is
+green"), a citation, or a snapshot ("the merge queue is empty today"). Write
+each narrowing line with
+`state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
+--what "<the line>" --by <you>`; the write ends the inferred row for the same
+line. A narrowing row only takes a step away; nothing in a brief adds one. The
+start report lists the inferred rows no person has reviewed: record a person's
+word on one with `--review <id> confirm|change|retire` (`change` with
+`--what` or `--rule-kind`), and its kind with `--classify <id>
+standing|one-time|snapshot`.
+
 A `decision` row's class is read from the decision it cites, through
 `standing-provenance.sh`, which makes read calls only (`koto decisions show`,
 then `koto decisions content read` of an owner's answer's question) and opens

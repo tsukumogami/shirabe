@@ -153,10 +153,6 @@ bl_unit_repo() {
     printf '%s\n' "$repos"
 }
 
-# bl_posture_rank <v>: permit 0, unread 1, confirm 2, deny 3 (stricter is higher).
-bl_posture_rank() {
-    case "$1" in permit) echo 0 ;; unread) echo 1 ;; confirm) echo 2 ;; deny) echo 3 ;; *) echo 9 ;; esac
-}
 # bl_posture_merge <token>: the merge step's value in a posture token
 # (`readable|unread merge<sep><v> ...`). The separator may be `=` or `:`:
 # koto refuses a capture holding `=`, so the captured form may use `:`.
@@ -199,43 +195,34 @@ bl_human_holds_merge() {
 }
 
 # bl_merge_posture <session>: the merge step's effective posture, printed as
-# permit, deny or confirm. The start's read (the POSTURE capture, sealed at
-# start_posture) and a fresh posture-read.sh can only narrow each other: the
-# stricter wins (deny > confirm > unread > permit). An unread result becomes
-# permit only when the start read was unread for merge and the human's answer
-# at posture_ask permitted the merge and is on GitHub now (bl_human_holds_merge),
-# and confirm otherwise. A missing or invalid start capture counts as unread
-# with no recorded answer. One exception: when the fresh read's merge step
-# came from the coordinator's bound grant (its detail's source `grant`), the
-# fresh value stands, since the grant is the dispatch's own answer and a start
-# value sealed from settings silent on the merge is no decision against it;
-# an explicit deny or ask rule keeps the step the workspace's, so it still
-# narrows. A start deny is never lifted this way. Known limit: the start
-# capture records only whether the grant or the workspace decided a step, not
-# why, so a start confirm an ask rule caused is lifted too once that rule is
-# gone at land. With a second argument, the
-# fresh read's detail is also copied to that file, for a caller that reports
-# its grant lookup. Returns 0 printed; 2 the fresh read failed.
+# permit, deny or confirm, from a fresh posture-read.sh at the step. The fresh
+# read decides, in both directions: a merge permitted at the start and
+# narrowed since (a grant withdrawn, a deny or ask rule added, a narrowing
+# row written) reads as narrowed now, and one denied or confirmed at the
+# start and permitted now (a grant added since) reads permit. The start's
+# read (the POSTURE capture, sealed at start_posture) stays for the start
+# report and for one case only, the posture_ask path: a fresh merge that
+# reads unread becomes permit only when the start read was unread for merge
+# too and the human's answer at posture_ask permitted the merge and is on
+# GitHub now (bl_human_holds_merge), and confirm otherwise. A missing or
+# invalid start capture counts as unread with no recorded answer. With a
+# second argument, the fresh read's detail is also copied to that file, for
+# a caller that reports its grant lookup. Returns 0 printed; 2 the fresh read
+# failed.
 bl_merge_posture() {
-    local s=$1 out=${2:-} start start_v start_known=1 now now_v eff rs rn d src
-    start=$(bl_capture "$s" POSTURE start_posture 2>/dev/null)
-    start_v=$(bl_posture_merge "$start")
-    case "$start_v" in permit|deny|confirm|unread) ;; *) start_v=unread; start_known=0 ;; esac
+    local s=$1 out=${2:-} start start_v start_known=1 now now_v eff d
     d=$(mktemp -d "${TMPDIR:-/tmp}/board-posture.XXXXXX") || return 2
     now=$(bash "$HERE/posture-read.sh" --session "$s" --no-seal --detail "$d/detail.json") || { rm -rf "$d"; echo "$PROG: the posture re-read failed" >&2; return 2; }
-    src=$(jq -r '.steps.merge.source // "" | strings' "$d/detail.json")
     [ -z "$out" ] || cp "$d/detail.json" "$out" 2>/dev/null || : > "$out"
     rm -rf "$d"
     now_v=$(bl_posture_merge "$now")
     case "$now_v" in permit|deny|confirm|unread) ;; *) echo "$PROG: the posture re-read printed [$now]" >&2; return 2 ;; esac
-    if [ "$src" = grant ] && [ "$start_v" != deny ]; then
-        case "$now_v" in permit|deny|confirm) printf '%s\n' "$now_v"; return 0 ;; esac
-    fi
-    rs=$(bl_posture_rank "$start_v"); rn=$(bl_posture_rank "$now_v")
-    eff=$start_v
-    [ "$rn" -gt "$rs" ] && eff=$now_v
+    eff=$now_v
     if [ "$eff" = unread ]; then
         eff=confirm
+        start=$(bl_capture "$s" POSTURE start_posture 2>/dev/null)
+        start_v=$(bl_posture_merge "$start")
+        case "$start_v" in permit|deny|confirm|unread) ;; *) start_v=unread; start_known=0 ;; esac
         if [ "$start_known" = 1 ] && [ "$start_v" = unread ]; then
             bl_human_holds_merge "$s" && eff=permit
         fi
