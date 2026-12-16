@@ -403,4 +403,66 @@ eq "  ... run again with --role it reads as carried" "0 carried=$P" "$rc $(print
 eq "  ... having written the row, set by the start's --role" "manager|start --role" "$(srole)"
 grep -Eq '^(pr create|pr ready|api --method (POST|DELETE|PUT))' "$GH_DB.calls" && bad "no role write reached GitHub" "$(cat "$GH_DB.calls")" || ok "no role write reached GitHub"
 
+echo "== the flush's retry follows koto's code, not its message =="
+# core_flush_window decides by the `code` of the object koto prints; the
+# message text is only read from a koto that prints no code. FK_OUT is what
+# the stand-in flush prints (exit 3), each call counted in $T/fk-calls.
+mkdir -p "$T/fk"
+cat > "$T/fk/koto" <<'EOF'
+#!/usr/bin/env bash
+echo x >> "$FK_CALLS"
+printf '%s\n' "$FK_OUT"
+exit 3
+EOF
+chmod +x "$T/fk/koto"
+flush_tries() { # flush_tries <koto output>: how many flushes core_flush_window made
+    rm -f "$T/fk-calls"
+    ( PROG=carry; KOTO_BIN="$T/fk/koto"; FK_CALLS="$T/fk-calls"; FK_OUT=$1; export FK_CALLS FK_OUT
+      . "$HERE/state-common.sh"; . "$HERE/state-write-core.sh"; CORE_FLUSH_PAUSES="0 0 0"
+      core_flush_window "$DST" "$T/fk-err" ) > /dev/null 2>&1
+    wc -l < "$T/fk-calls" | tr -d ' '
+}
+eq "push_owed (unreachable) is tried four times" 4 \
+    "$(flush_tries '{"error":"x","code":"push_owed","reason":"unreachable","applied":true}')"
+eq "  ... whatever its message says, a session conflict's text included" 4 \
+    "$(flush_tries '{"error":"session conflict: local version 3","code":"push_owed","reason":"unreachable"}')"
+eq "  ... and session_lookup_failed too" 4 \
+    "$(flush_tries '{"error":"x","code":"session_lookup_failed","reason":"unreachable"}')"
+eq "push_owed with rejected credentials is tried once" 1 \
+    "$(flush_tries '{"error":"x","code":"push_owed","reason":"credentials_rejected"}')"
+eq "session_conflict is tried once, with a message that reads like an unreachable bucket" 1 \
+    "$(flush_tries '{"error":"the bucket could not be reached","code":"session_conflict"}')"
+eq "store_mismatch is tried once" 1 "$(flush_tries '{"error":"x","code":"store_mismatch"}')"
+eq "a koto that prints no code: a conflict's text is tried once" 1 \
+    "$(flush_tries 'session conflict: local version 3 (machine a), remote version 4 (machine b)')"
+eq "  ... and an unreachable bucket's text four times" 4 \
+    "$(flush_tries '{"error":"flush failed: the bucket could not be reached"}')"
+
+echo "== a stop on a failed flush names koto's code and what it owes =="
+printf 'warning: something on stderr\n%s\n' \
+    '{"error":"the push did not reach the bucket","code":"push_owed","reason":"unreachable","applied":true,"owed":[{"object":"state_log"},{"object":"context","key":"record/run"},{"object":"version_record"}],"push_command":"koto session flush s"}' \
+    > "$T/why"
+eq "core_koto_why leads with the code, then the owed list, then koto's error" \
+    "code push_owed; owed: state_log, context record/run, version_record; the push did not reach the bucket" \
+    "$( PROG=carry; . "$HERE/state-common.sh"; . "$HERE/state-write-core.sh"; core_koto_why "$T/why")"
+printf 'session conflict: local version 3\n' > "$T/why"
+eq "  ... and a koto with no code is quoted as it printed" "session conflict: local version 3" \
+    "$( PROG=carry; . "$HERE/state-common.sh"; . "$HERE/state-write-core.sh"; core_koto_why "$T/why")"
+big_record
+: > "$KOTO_STORE/wcalls"
+cat > "$T/wkoto-owed" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "session flush" ]; then
+    [ "\${3:-}" = --help ] && { echo "Usage: koto session flush <NAME>"; exit 0; }
+    printf '%s\n' '{"error":"push owed","code":"push_owed","reason":"unreachable","applied":true,"owed":[{"object":"state_log"}]}'
+    exit 3
+fi
+exec "$T/wkoto/koto" "\$@"
+EOF
+chmod +x "$T/wkoto-owed"
+( export KOTO_BIN="$T/wkoto-owed"; carry "$SRC" "$DST" ) > /dev/null 2>"$T/err"
+eq "a carry whose flush stays push_owed stops (11)" 11 $?
+grep -q "failed closing its write window: code push_owed; owed: state_log; push owed" "$T/err" \
+    && ok "  ... naming the code and the owed list" || bad "  ... naming the code and the owed list" "$(cat "$T/err")"
+
 done_tests state-carry_test

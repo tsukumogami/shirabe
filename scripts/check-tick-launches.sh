@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# check-tick-launches.sh -- no koto tick launches a worker that inherits koto's
-# cloud settings.
+# check-tick-launches.sh -- no koto tick launches a worker whose koto loses
+# the session's store.
 #
 # koto runs a template's gate commands and default actions inside a tick, and
 # what they run inherits the tick's environment, KOTO_SESSION_* included: the
 # cloud backend, its bucket and its credentials. A worker started from there,
-# a `niwa dispatch` or a `claude` session, would carry them into a session that
-# was never meant to have them. No shirabe path does this today; this check
-# keeps it so, and lets a path that comes to need a launch through once it
-# unsets KOTO_SESSION_* first.
+# a `niwa dispatch` or a `claude` session, runs koto on the same sessions, so
+# it must keep those settings. A launch that strips them (KOTO_SESSION_*, or
+# the AWS_* credentials the cloud backend falls back on) leaves a koto that
+# resolves the local backend and acts on the cloud sessions' local copies in
+# the same koto home: it appends to them, pushes nothing, and at a terminal
+# removes them. Such a launch passes only when it also gives the worker its
+# own koto home (KOTO_HOME), where no cloud session's copy is. A launch that
+# keeps the settings passes as it is.
 #
 # What it reads:
 #
@@ -39,13 +43,17 @@
 #   `--version`, `-v`, `--help`, `-h`;
 #   in Python, `"claude"` or `"niwa", "dispatch"` as list items.
 #
-# A launch passes when the launch line or an earlier line of the same command
-# or script unsets KOTO_SESSION_*: a line naming KOTO_SESSION_ after `unset`,
-# `env ... -u`, or, in Python, `.pop`, `del` or `startswith`.
+# A launch fails when the launch line or an earlier line of the same command
+# or script strips the store settings: a line naming KOTO_SESSION_ or AWS_
+# after `unset`, `env ... -u`, or, in Python, `.pop`, `del` or `startswith`;
+# unless the launch line or an earlier line also gives the worker its own koto
+# home: `KOTO_HOME=<value>` (an assignment, an export or an `env` argument) or,
+# in Python, `["KOTO_HOME"] = <value>` or a `"KOTO_HOME": <value>` item. Every
+# other launch passes.
 #
 # Limits, stated rather than hidden. The scan reads lines, not shell scope:
-# an unset anywhere above a launch in the same file clears it, even one inside
-# another function or branch. A launch through a variable is seen only when
+# a strip or a KOTO_HOME anywhere above a launch in the same file counts for it,
+# even one inside another function or branch. A launch through a variable is seen only when
 # the variable is named for the tool (NIWA, CLAUDE, or either with _BIN, _CLI,
 # _CMD, _COMMAND or _EXE). A script is followed only by a path written in a
 # command or script; a mode the callee takes from its arguments is not, which
@@ -60,8 +68,8 @@
 #
 # Output: one line per offending launch on stdout, naming the template line of
 # the command that reaches it and, for a script, the script's own line:
-#   <template>:<line>: the command, its line <n>: launches <what> without unsetting KOTO_SESSION_*
-#   <template>:<line> runs <script>:<n>: launches <what> without unsetting KOTO_SESSION_*
+#   <template>:<line>: the command, its line <n>: launches <what> after stripping KOTO_SESSION_* without its own KOTO_HOME
+#   <template>:<line> runs <script>:<n>: launches <what> after stripping KOTO_SESSION_* without its own KOTO_HOME
 # <line> is the template line of the command's `command:` key; <n> counts the
 # lines of the command itself (2 is a block scalar's second line) or of the
 # script.
@@ -69,7 +77,8 @@
 # read once and named under the first.
 #
 # Exit codes:
-#   0  no launch inside a tick, or every one unsets KOTO_SESSION_* first
+#   0  no launch inside a tick strips the store settings without its own
+#      KOTO_HOME
 #   1  at least one launch that doesn't
 #   2  usage error, a template or root that can't be read, or the run's
 #      temporary directory lost mid-run ("is gone or unreadable"), so
@@ -147,7 +156,8 @@ fi
 # reinterpreted. Q is a single quote.
 Q="'"
 TAB=$(printf '\t')
-export CTL_UNSET='(unset|env[[:space:]].*-u|[.]pop|del[[:space:]]|startswith)[^#]*KOTO_SESSION_'
+export CTL_UNSET='(unset|env[[:space:]].*-u|[.]pop|del[[:space:]]|startswith)[^#]*(KOTO_SESSION_|AWS_)'
+export CTL_HOME="(^|[^A-Za-z0-9_])KOTO_HOME=[^[:space:];|&]|[[][\"$Q]KOTO_HOME[\"$Q][]][[:space:]]*=[^=]|[\"$Q]KOTO_HOME[\"$Q][[:space:]]*:[[:space:]]*[^[:space:]]"
 TOOLVAR='(_(BIN|CLI|CMD|COMMAND|EXE))?[}]?'
 export CTL_NIWA="(^|[^A-Za-z0-9_./-])([^[:space:]\"$Q=;|&()]*/)?(niwa|[\$][{]?NIWA$TOOLVAR)[\"$Q]?[[:space:]]+dispatch([^A-Za-z0-9_-]|\$)"
 export CTL_NIWA_SAFE="dispatch[[:space:]]+(--help|-h)([[:space:]]|\$|[;|&)\"$Q])"
@@ -185,20 +195,22 @@ AWK_TEXT='
     }
 '
 
-# launches <file> -- print `<line>\t<what>` for each launch in <file> that no
-# earlier line, nor the line itself, unsets KOTO_SESSION_* for.
+# launches <file> -- print `<line>\t<what>` for each launch in <file> that an
+# earlier line, or the line itself, strips the store settings for, with no
+# KOTO_HOME given at or before it.
 launches() {
     awk "$AWK_TEXT"'
         BEGIN {
-            unset_re = ENVIRON["CTL_UNSET"]; niwa_re = ENVIRON["CTL_NIWA"]
+            unset_re = ENVIRON["CTL_UNSET"]; home_re = ENVIRON["CTL_HOME"]; niwa_re = ENVIRON["CTL_NIWA"]
             claude_re = ENVIRON["CTL_CLAUDE"]; safe_re = ENVIRON["CTL_CLAUDE_SAFE"]
             niwa_safe_re = ENVIRON["CTL_NIWA_SAFE"]; py_re = ENVIRON["CTL_PY"]
         }
         /^[[:space:]]*#/ { next }
         {
             line = $0
-            if (line ~ unset_re) cleared = 1
-            if (cleared) next
+            if (line ~ home_re) homed = 1
+            if (line ~ unset_re) stripped = 1
+            if (!stripped || homed) next
             if (line ~ py_re) { print NR "\tclaude or niwa dispatch (as a Python argument list)"; next }
             line = text(line)
             # A subcommand that starts nothing is set aside where it occurs,
@@ -251,7 +263,7 @@ report() {
     local where="$1" f="$2" n what
     while IFS="$TAB" read -r n what; do
         [ -n "$n" ] || continue
-        printf '%s%s: launches %s without unsetting KOTO_SESSION_*\n' "$where" "$n" "$what"
+        printf '%s%s: launches %s after stripping KOTO_SESSION_* without its own KOTO_HOME\n' "$where" "$n" "$what"
         COUNT=$((COUNT + 1))
     done <<EOF_LAUNCHES
 $(launches "$f")
@@ -357,8 +369,8 @@ if [ "$CHECK_STALE" -eq 1 ] && [ -s "$WORK/allow" ]; then
 fi
 
 if [ "$COUNT" -gt 0 ]; then
-    printf '%s: %s launch(es) inside a koto tick would inherit KOTO_SESSION_*; unset it first, or move the launch out of the gate or action\n' "$PROG" "$COUNT" >&2
+    printf '%s: %s launch(es) inside a koto tick strip KOTO_SESSION_* and leave the worker in the same koto home; keep the settings, or give the worker its own KOTO_HOME\n' "$PROG" "$COUNT" >&2
     exit 1
 fi
-printf '%s: OK (%s template command(s) and the %s script(s) they run; no launch inside a tick)\n' "$PROG" "$COMMANDS" "$SCRIPTS" >&2
+printf '%s: OK (%s template command(s) and the %s script(s) they run; no launch inside a tick strips the store settings without its own KOTO_HOME)\n' "$PROG" "$COMMANDS" "$SCRIPTS" >&2
 exit 0
