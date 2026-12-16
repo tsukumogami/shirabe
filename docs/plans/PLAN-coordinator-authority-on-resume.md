@@ -6,7 +6,7 @@ split_mode_source: none
 tracking_level: none
 upstream: docs/designs/DESIGN-coordinator-authority-on-resume.md
 milestone: "Coordinator authority on resume"
-step_count: 5
+step_count: 6
 ---
 
 # PLAN: Coordinator authority on resume
@@ -17,122 +17,304 @@ Active
 
 ## Scope Summary
 
-The coordinate skill stops deciding from the authority it read at start. A
-resume passes through a new `resume_read` state that reads niwa's answer once
-and records what changed; each merge, close and release reads again for its
-own point and decides from that read and the workspace's rules; a dispatch
-that passes authority reads first and passes only what it shows. Every read
-goes through one new reader, `authority-read.sh`, and the run keeps an
-append-only record of what it holds and since when.
+The coordinate skill already reads its authority fresh at each merge, close
+and release: shirabe#2806 landed that per-step read through `posture-read.sh`,
+in both directions, with the fallback to the settings reading when niwa's
+answer isn't usable, and shirabe#2810 took the niwa lookup out of
+`merge-exec.sh`. This plan builds only what main still lacks.
+`posture-read.sh` learns the answer's gate operations and held-since times,
+so a step the gate table denies is handed over naming the table before it's
+tried. A new `authority-refresh.sh` records every read the run makes into a
+baseline, `coord/authority_read.json`, and an append-only
+`record/authority.jsonl` dated with niwa's own times, and the progress view
+shows it. A resume passes through a new `resume_read` state that reads once.
+`need-check.sh` routes held steps from the baseline, and `dispatch-worker.sh`
+reads fresh before a dispatch that passes authority. No new reader is added:
+every read goes through `posture-read.sh`'s lookup.
 
-This plan covers the whole design in one pull request. niwa#1020 (the
-in-place authority change, its retask, the since-when times and the gate
-operations under each point) and niwa#1004 have landed. Every step is tested against a test double of `niwa authority
-check`, so no step needs a live niwa change to show its behaviour.
+The plan lands as one pull request. niwa#1020 (the in-place authority
+change, its retask, the since-when times and the gate operations under each
+point) and niwa#1004 have landed. Every step is tested against a test double
+of `niwa authority check`, so no step needs a live niwa change to show its
+behaviour.
 
 ## Decomposition Strategy
 
-Walking skeleton. Step 1 crosses the path a widened grant takes, end to end:
-the double's answer goes through the new reader, the merge fold that no
-longer lets a start deny veto a fresh answer, and the command's own check,
-to a merge the run takes itself. Step 2 adds the narrowing side on the same
-path and the close and release steps, with hand-offs that name every cause.
-Steps 3 and 4 add the two other places the run reads (on resume, and before
-a dispatch that passes authority), and step 5 brings the skill's prose in
-line. Each step adds the skill's script eval cases for what it adds.
+Reader first, then the places that use it. Step 1 widens the one reader so
+every later step has the gate operations and held-since times in the detail
+it already writes, and closes the gate-table gap on the steps that read
+today. Step 2 adds the writer that records those reads, which steps 3, 4 and
+5 each rely on: the resume read records through it, routing reads the
+baseline it keeps, and the dispatch read records through it. Steps 3, 4 and 5
+don't depend on each other. Step 6 brings the skill's prose in line. Each
+step adds the skill's script cases for what it adds.
 
 ## Steps
 
-### Step 1: a manager given merge-pr after start merges the next pull request itself
+### Step 1: a step the gate table denies is handed over naming the table, and the read carries held-since times
 
-**Goal**: A coordinate run whose start read lacked `merge-pr`, and whose
-`niwa authority check` now shows it held with decider `session`, takes the
-next reviewed merge itself instead of handing it to a person. The path runs
-through the new single reader, the merge fold and the command's check.
+**Goal**: `posture-read.sh` reads the gate operations and since-when members
+niwa's answer now carries. A merge, close or release whose gate operation
+the answer marks refused, or whose answer says `gate_table: unreadable`, reads
+`deny` with source `gate-table`, ahead of the grant's own answer, and is
+handed over naming the table without the command running. The merge
+hand-off carries the read's `why` and `source`. The detail's `grant_check`
+carries the held-since times the later steps record.
 
 **Acceptance Criteria**:
-- [ ] With a test double whose answer lacks `merge-pr` at start and holds it at land, the land check prints a `permit` merge verdict with source `grant`, and the merge command is invoked with `--authority-answer` naming the pre-command read.
-- [ ] The same run makes exactly two `niwa authority check` calls between
-  the land check and the merge command (the step read and the pre-command
-  read), counted by the double.
-- [ ] A search over `skills/coordinate/` and
-  `skills/execute/scripts/merge-exec.sh` finds `niwa authority` run only by
-  `authority-read.sh`, and no file that opens niwa's own record file.
-- [ ] The existing posture-read and merge-exec script suites pass.
+- [ ] With the double holding `merge-pr` and its `merge-pr` point listing
+  `pr-merge` as `refused: true` with a `source` and `reason`,
+  `posture-read.sh --no-seal` prints `merge:deny`, the detail's merge step
+  has source `gate-table` and a `why` naming `pr-merge` and the table entry,
+  and the land check prints `deny <pr> <sha>` with the merge command never
+  invoked.
+- [ ] The merge-order block `merge-order-entry.sh` words for that merge names
+  the gate table and the table entry; for a merge held by the grant it names
+  what the grant holds and `needs merge-pr`; for one held by a deny rule it
+  names the rule.
+- [ ] With the double's `close-issue` point listing `issue-close` refused and
+  `pr-close` not, `--operation issue-close` prints `close:deny` naming the
+  deny, `--operation pr-close` prints the grant's `close:permit`, and the
+  read without `--operation` prints `close:permit` with `issue-close` listed
+  in `grant_check.gate_denies`.
+- [ ] An answer with `gate_table: unreadable` reads `deny` with source
+  `gate-table` for merge, close and release.
+- [ ] A held authority's `since` and `since_at_or_before`, and the level's
+  `level_since` and `level_since_at_or_before`, appear in the detail's
+  `grant_check.held` and beside `level`; `grant_check.grant` is still the
+  list of names.
+- [ ] An answer whose `since` isn't an RFC 3339 time, whose `refused` isn't a
+  boolean, or whose `gate_table` is outside niwa's set is a failed lookup:
+  every step reads the settings reading and the detail carries `grant lookup
+  skipped: niwa error`.
+- [ ] A search over `skills/coordinate/` finds `niwa authority` run only by
+  `posture-read.sh` and `state-stored-set.sh`, and no file that opens niwa's
+  own record file, `.niwa/authority.json`.
+- [ ] The existing posture-read, land-check, land-merge and board-lib suites
+  pass.
 
-**Check**: Run `scripts/check-skill.sh --changed coordinate` and see the new
-widened-grant case pass with the double's call count of 2; the summary line
-reports no failure.
+**Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
+gate-table merge, partial close, unreadable table and malformed-member cases
+pass; quote the merge-order block the gate-table case prints and the
+double's log showing no `gh pr merge` call.
 
 **Dependencies**: None
 
-**Files**: `skills/coordinate/scripts/authority-read.sh`,
-`skills/coordinate/scripts/posture-read.sh`,
-`skills/coordinate/scripts/board-lib.sh`,
-`skills/execute/scripts/merge-exec.sh`,
-`skills/coordinate/scripts/state-stored-set.sh`,
+**Files**: `skills/coordinate/scripts/posture-read.sh`,
+`skills/coordinate/scripts/posture-read_test.sh`,
 `skills/coordinate/scripts/land-check.sh`,
-`skills/coordinate/scripts/land-merge.sh`,
-`skills/coordinate/scripts/board-lib_test.sh`
+`skills/coordinate/scripts/land-check_test.sh`,
+`skills/coordinate/scripts/merge-order-entry.sh`,
+`skills/coordinate/scripts/coordinate-report_test.sh`,
+`skills/coordinate/koto-templates/coordinate.md`,
+`skills/coordinate/koto-templates/coordinate.compat.json`
 
-### Step 2: a step the run can no longer take is handed over naming every cause
+### Step 2: every read is recorded with niwa's held-since times, and the progress view shows them
 
-**Goal**: The start read writes the baseline `coord/authority_read.json` and one `start` entry per held authority. When the step's own read doesn't let the session take a merge, a
-close or a release, or a workspace rule names the step's command, or the
-read fails, the run hands the step over and the hand-off text names each cause. Routing comes from the last accepted read, not the start
-capture.
+**Goal**: A new `authority-refresh.sh` keeps the baseline
+`coord/authority_read.json` and appends `start`, `gained`, `lost`, `moved`
+and `unreadable` entries to a new record section, `record/authority.jsonl`,
+from every read the run makes: the start read (recorded on the start's
+reconcile pass, once the record is found), the land check's and the land
+step's reads, and the close and release reads. Recording a read another
+script made costs no read. The progress view prints what the run holds and
+since when, and says when the latest read failed.
 
 **Acceptance Criteria**:
-- [ ] After start, `record/authority.jsonl` holds one `start` entry per authority the double's answer holds and one for the level, and `coord/authority_read.json` holds that answer as `accepted`.
-- [ ] With the double holding `merge-pr` at start and not at land, the merge
-  is handed over and the hand-off names "the grant holds" with what it holds
-  and "needs merge-pr".
-- [ ] With `close-issue` removed after start, the next close is handed over
-  naming the grant; with it added after start, the next close is taken.
-- [ ] With `merge-pr` held and a deny rule naming the merge command in the
-  instance's settings, the merge is handed to a person and the hand-off
-  names the deny rule as the cause, though the grant would allow it.
-- [ ] With `merge-pr` held and the double's `merge-pr` point listing
-  `pr-merge` as `refused` by the gate table, the merge is handed to a person
-  without the merge command running, and the hand-off names the denied
-  operation and the table entry.
-- [ ] With the double's `close-issue` point listing `issue-close` refused and
-  `pr-close` not, an issue close is handed over naming the deny and a pull
-  request close is taken; an answer with `gate_table: unreadable` hands
-  every step over naming the unreadable table.
-- [ ] A run already in flight with no `coord/authority_read.json` (started
-  before this change) routes a held step to a person, naming the missing
-  baseline.
-- [ ] With the double timing out at a close, the close isn't taken: it is handed to the person the last accepted read names, the hand-off names the timed-out read, and the next report says so; no earlier read is used to take it.
-- [ ] A held step routes to the person, dispatcher or `reports-to` that the
-  last accepted read names, read from `coord/authority_read.json`.
+- [ ] After a start whose double answer holds `close-issue` and `merge-pr`
+  at level `supervised`, `record/authority.jsonl` holds one `start` entry
+  per authority and one for the level, each with the double's `since` or
+  `level_since`, and `coord/authority_read.json` holds that read as
+  `accepted`.
+- [ ] A recorded read that adds `cut-release` appends one `gained` entry
+  carrying the double's `since`, not the read's time; one that drops
+  `merge-pr` appends one `lost` entry with only `read_at`; one that moves the
+  level appends one `moved` entry with `level_since`; one with a newer
+  `since` for a held authority appends one `gained`; a read that matches the
+  baseline appends nothing.
+- [ ] A failed lookup appends one `unreadable` entry naming how it failed,
+  a second failure in a row appends none, `accepted` is unchanged, and
+  `latest` reads `failed`.
+- [ ] A well-formed answer that isn't `bound`, or a lookup that never ran,
+  appends nothing.
+- [ ] `authority-refresh.sh --from-detail` makes no `niwa authority check`
+  call, counted by the double; a merge still makes two calls in all and a
+  close one.
+- [ ] `progress-view.sh --session` prints an `Authority:` line per held
+  authority and one for the level with the baseline's held-since time,
+  "or earlier" for an at-or-before time and `unknown` for a missing one, and
+  an `Authority: latest read failed` line naming the failure when `latest`
+  failed.
+- [ ] `record/authority.jsonl` is written only by `authority-refresh.sh`: a
+  record write from any other writer that changes it is refused, and a
+  takeover's successor carries it.
 
 **Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
-lost-grant, workspace-rule, gate-table, close and unreadable cases pass;
-quote each case's hand-off line.
+start, gained, lost, moved, newer-since, unreadable and no-change cases
+pass; quote the entries the gained case writes and the `Authority:` lines
+the progress view prints for it.
 
 **Dependencies**: Step 1
 
-**Files**: `skills/coordinate/scripts/step-read.sh`,
-`skills/coordinate/scripts/posture-read.sh`,
-`skills/coordinate/scripts/need-check.sh`,
-`skills/coordinate/scripts/board-lib.sh`,
+**Files**: `skills/coordinate/scripts/authority-refresh.sh`,
+`skills/coordinate/scripts/authority-refresh_test.sh`,
+`skills/coordinate/scripts/state-write-core.sh`,
+`skills/coordinate/scripts/state-read.sh`,
+`skills/coordinate/scripts/state-write_test.sh`,
+`skills/coordinate/scripts/reconcile-pass.sh`,
+`skills/coordinate/scripts/reconcile-pass_test.sh`,
 `skills/coordinate/scripts/land-check.sh`,
+`skills/coordinate/scripts/land-merge.sh`,
+`skills/coordinate/scripts/land-merge_test.sh`,
+`skills/coordinate/scripts/progress-view.sh`,
+`skills/coordinate/scripts/progress-view_test.sh`,
 `skills/coordinate/koto-templates/coordinate.md`
 
-### Step 3: every resume reads once and records what the run holds and since when
+### Step 3: every resume reads once and records it
 
-A resume passes through `resume_read`, which reads once, writes `gained`, `lost`, `moved` or `unreadable` entries only on a difference, dated with niwa's `since` and `level_since` (a `lost` entry with the read's time), and the progress view prints each held authority with its held-since time from niwa. The unreadable-read path is tested through `resume_read` itself.
+**Goal**: A new `resume_read` state sits between `wait` and every handler.
+Each `wait` event edge targets it, carrying the event as `resume_event` and
+the event's `unit`; its action runs `authority-refresh.sh --session S`, which
+makes one read and records it; its edges route to the handler each event
+reaches today, with the same conditions and gates. The run's place is
+unchanged across a resume.
 
-### Step 4: a dispatch passes only the authority the run holds now
+**Acceptance Criteria**:
+- [ ] Every edge of `wait` targets `resume_read`, and for every `wait` edge
+  `resume_read` has one edge to that edge's old target with the same
+  conditions, gates and a `resume_event` match; the template structure test
+  fails if one is missing.
+- [ ] A resume (a `report` event) with no change in the double makes one
+  `niwa authority check` call and appends no authority entry, and the run
+  reaches the report handler as before.
+- [ ] A resume after the double gains `merge-pr` appends one `gained` entry
+  with the double's `since`, and the next merge the run reaches is taken.
+- [ ] A `report` event whose text says the manager gained `merge-pr`, with
+  no change in the double, appends no entry and leaves the next merge with
+  a person.
+- [ ] A `failure` event with an empty `unit` doesn't reach the `failure`
+  handler's unit edge from `resume_read`, as it doesn't from `wait` today.
+- [ ] The run's units, legs, record rows and review rounds read the same
+  before and after a resume; only the baseline and authority entries
+  changed.
+- [ ] An idle tick at `wait` makes no read.
 
-A dispatch that passes authority reads first, passes only what that read shows, resolves `own` from it, refuses on a failed read, and a dispatch with no grant makes no read.
+**Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
+edge-set, no-change, gain, forged-message and place-kept cases pass; quote
+the double's call count for the no-change resume.
 
-### Step 5: the skill's prose describes reading at resume and at each step
+**Dependencies**: Step 2
 
-`SKILL.md`, `references/loop.md` and `references/state-keys.md` describe the resume read, the step reads, `coord/authority_read.json` and the authority entries.
+**Files**: `skills/coordinate/koto-templates/coordinate.md`,
+`skills/coordinate/koto-templates/coordinate.compat.json`,
+`skills/coordinate/scripts/coordinate-template-structure_engine_test.sh`,
+`skills/coordinate/scripts/authority-resume_engine_test.sh`
+
+### Step 4: a held step is routed from the latest read, and a run with no baseline says so
+
+**Goal**: `need-check.sh` reads `coord/authority_read.json` instead of
+`coord/posture.json`. A step the run can't take goes to the dispatcher when
+the latest read is `bound`, by the `reports-to` row or to a person naming
+the failed or skipped lookup when it didn't answer, and to a person when the
+answer isn't `bound`. A run in flight with no baseline routes the step to a
+person and names the missing baseline.
+
+**Acceptance Criteria**:
+- [ ] With a baseline whose `latest` is `bound` and whose `accepted` names a
+  parent instance, a reserved merge is routed to that dispatcher, while
+  `coord/posture.json` still holds a start read that wasn't bound.
+- [ ] With `latest` failed, the step goes to the `reports-to` row's name
+  when the record has one, else to a person with "(the grant lookup
+  failed)" in the cell.
+- [ ] With `latest` answered and not `bound`, the step is reserved for a
+  person, as a root coordinator's.
+- [ ] With no `coord/authority_read.json`, the step is reserved for a
+  person and the cell says no authority baseline is recorded yet.
+- [ ] A teardown, a forced transition and a host change stay reserved for a
+  person, as today.
+
+**Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
+bound, failed, not-bound and missing-baseline cases pass; quote the cell
+each one prints.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/scripts/need-check.sh`,
+`skills/coordinate/scripts/need-check_test.sh`
+
+### Step 5: a dispatch passes only the authority a fresh read shows
+
+**Goal**: `dispatch-worker.sh` makes one read through `posture-read.sh
+--no-seal --detail` before any dispatch whose `grant` is a non-empty list or
+`own`, and records it with `authority-refresh.sh --from-detail`. `own`
+resolves from that read, not the stored start read. A named authority a
+`bound` read doesn't show, or any authority on a failed read, is refused
+before launch. A dispatch with no grant reads nothing.
+
+**Acceptance Criteria**:
+- [ ] A successor dispatched with `grant: own` after the double gained
+  `merge-pr` is launched with `--grant merge-pr`, while
+  `coord/posture.json` still lacks it, and the worker's own `niwa authority
+  check` in the double shows `merge-pr` held.
+- [ ] A successor dispatched with `grant: own` after the double lost
+  `merge-pr` is launched without it, and the double's dispatch doesn't exit
+  11.
+- [ ] A dispatch naming `merge-pr` under a `bound` read that doesn't hold it
+  is refused before launch, naming `merge-pr`, with nothing written.
+- [ ] A dispatch passing `own` or a named grant while the double times out
+  is refused before launch, naming the failed read; the read is recorded as
+  `unreadable`.
+- [ ] A dispatch passing no authority makes no `niwa authority check` call,
+  and one passing authority makes exactly one.
+- [ ] `dispatch-worker.sh` no longer reads `coord/posture.json`, and its
+  comment that niwa never changes a running session's grant is gone.
+
+**Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
+gained, lost, named-not-held, failed-read and no-grant cases pass; quote the
+launch arguments the gained case passes.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/scripts/dispatch-worker.sh`,
+`skills/coordinate/scripts/dispatch-worker_test.sh`,
+`skills/coordinate/references/brief-template.md`
+
+### Step 6: the skill's prose describes the resume read, the gate-table deny and the record
+
+**Goal**: The skill's own documents say what the run now does: it reads on
+every resume, names a gate-table deny before a step, records what it holds
+and since when, routes from the baseline, reads fresh before an
+authority-passing dispatch, and falls back to the settings reading on an
+unreadable read while saying so.
+
+**Acceptance Criteria**:
+- [ ] `references/state-keys.md` documents `coord/authority_read.json`,
+  `record/authority.jsonl` with each entry kind, and `resume_event`, and
+  names `authority-refresh.sh` as the entries' only writer.
+- [ ] `references/loop.md`'s account of the wait says a resume passes
+  through `resume_read`, which reads once, and that the notice is never
+  parsed.
+- [ ] `SKILL.md` says a step the gate table denies is handed over naming the
+  table, and that a failed read falls back to the settings reading and shows
+  in the progress view.
+- [ ] No document under `skills/coordinate/` still says `need-check.sh` or
+  `dispatch-worker.sh` reads the grant from `coord/posture.json`, or that
+  niwa never changes a running session's grant.
+- [ ] A search of `skills/coordinate/` finds no table of grants, levels or
+  deciders beyond the step-to-grant and step-to-operation mappings, and no
+  instruction to read `.niwa/authority.json`.
+
+**Check**: Run `scripts/check-skill.sh --changed coordinate` and see it
+pass; quote the `rg` searches for `coord/posture.json` and `never changes`
+under `skills/coordinate/references/` and `SKILL.md` coming back empty.
+
+**Dependencies**: Step 3, Step 4, Step 5
+
+**Files**: `skills/coordinate/SKILL.md`,
+`skills/coordinate/references/loop.md`,
+`skills/coordinate/references/state-keys.md`
 
 ## Implementation Sequence
 
-The steps run in order. Step 4 depends only on step 1 and can run beside
-steps 2 and 3; step 5 comes last.
+Step 1 comes first and step 2 builds on it. Steps 3, 4 and 5 each need only
+step 2 and can run in any order. Step 6 comes last.
