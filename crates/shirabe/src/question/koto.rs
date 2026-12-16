@@ -782,6 +782,133 @@ pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, S
     Ok(Some((names[..at].to_vec(), names[at + 1..].to_vec())))
 }
 
+/// Where `session` stands in its succession chain (`koto session chain
+/// --json`): the run it superseded, the runs that superseded it in turn
+/// (nearest first, so the last is the newest), and every member of its
+/// stretch. koto lists a member only once it has verified the hop to it (a
+/// hop it can't verify ends the stretch), so a `supersede` join between two
+/// listed members is a confirmed supersede. A `continues` join without the
+/// fence is no supersede. A koto with no `session chain` command, or a chain
+/// that doesn't name the session, gives an empty value.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Succession {
+    pub superseded: Option<String>,
+    pub successors: Vec<String>,
+    pub members: Vec<String>,
+}
+
+pub fn supersedes(session: &str) -> Result<Succession, Refused> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(Succession::default()),
+        Err(r) => return Err(r),
+    };
+    Ok(succession_of(&v, session))
+}
+
+fn succession_of(v: &Value, session: &str) -> Succession {
+    let stretches = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for s in stretches {
+        let members = s
+            .get("members")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let name = |m: &Value| m.get("name").and_then(Value::as_str).map(str::to_string);
+        let by_supersede =
+            |m: &Value| m.get("joined_by").and_then(Value::as_str) == Some("supersede");
+        let Some(at) = members
+            .iter()
+            .position(|m| name(m).as_deref() == Some(session))
+        else {
+            continue;
+        };
+        let superseded = if at > 0 && by_supersede(&members[at]) {
+            name(&members[at - 1])
+        } else {
+            None
+        };
+        let successors = members[at + 1..]
+            .iter()
+            .take_while(|m| by_supersede(m))
+            .filter_map(name)
+            .collect();
+        return Succession {
+            superseded,
+            successors,
+            members: members.iter().filter_map(name).collect(),
+        };
+    }
+    Succession::default()
+}
+
+/// Whether koto records `session` as cancelled: its own member in `koto
+/// session hierarchy --json` carries `close_kind` `cancelled`. `koto status`
+/// doesn't say; a cancelled run reads as not terminal there.
+pub fn cancelled(session: &str) -> Result<bool, Refused> {
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    Ok(h.get("members")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .any(|m| {
+            m.get("name").and_then(Value::as_str) == Some(session)
+                && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
+        }))
+}
+
+/// The context key a `/coordinate` carry writes in the run it carried, naming
+/// the new run that now holds its record. The carry joins the new run to the
+/// old one only from the new run's side (`chain/parent`), and isn't a koto
+/// supersede, so `koto session chain` never reports it; this key is the one
+/// forward pointer.
+pub const CARRIED_BY: &str = "coord/carried-by";
+
+/// The run that carried `session`, from its [`CARRIED_BY`] key. `None` when
+/// the key is absent, empty, or the read fails: the caller then takes
+/// `session` as carried by nothing.
+pub fn carried_by(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, CARRIED_BY]).ok()?;
+    let name = String::from_utf8(raw).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The run `session`'s `coord/predecessor` key names. `None` when the key
+/// is absent, empty, names `session` itself, or the read fails.
+fn predecessor(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
+    let pred = String::from_utf8(raw).ok()?;
+    let pred = pred.trim();
+    (!pred.is_empty() && pred != session).then(|| pred.to_string())
+}
+
+/// The run `session` was carried into: the run its [`CARRIED_BY`] key
+/// names, counted only when that run's `coord/predecessor` names `session`
+/// back. A key left behind by a carry that didn't hold (or written by hand)
+/// then names no successor, and the raise and the pending listing, which
+/// reads the same pair from the other end ([`carried_from`]), agree on
+/// every carry. `None` when either key is absent or a read fails.
+pub fn carried_to(session: &str) -> Option<String> {
+    let to = carried_by(session)?;
+    (predecessor(&to).as_deref() == Some(session)).then_some(to)
+}
+
+/// The run `session` was carried from: the run its `coord/predecessor` key
+/// names, counted only when that run's [`CARRIED_BY`] names `session` back.
+/// `coord/predecessor` also names a run a takeover fenced or a brief started
+/// from, which never point forward, so the pair is what marks a carry. `None`
+/// when either key is absent or a read fails.
+pub fn carried_from(session: &str) -> Option<String> {
+    let pred = predecessor(session)?;
+    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
+}
+
 pub struct History {
     pub raw: Value,
 }

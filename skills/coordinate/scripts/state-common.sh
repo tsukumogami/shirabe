@@ -710,8 +710,8 @@ lib_heading_tag() {
 #      free-prose roadmap mentions one in passing) names nothing.
 #   8. `issue` is the `**Issue:**` value when it is a recorded pointer,
 #      `<owner>/<repo>#<n>` (skills/roadmap/scripts/roadmap-issues.sh writes
-#      it), and null otherwise: no line, or a line naming only the
-#      repository the issue will land in.
+#      it), and null otherwise: no line, or any other value, such as an
+#      older bare `<owner>/<repo>`, which pairs nothing.
 # `dependencies` is those positions, ascending, each once. A paragraph over
 # 4096 bytes fails the read: non-zero, the item's tag on stderr, prefixed by
 # the caller's PROG. So does a status table lib_status_load refuses.

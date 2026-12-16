@@ -233,6 +233,12 @@ mkdir -p "$R" || die "can't create the reads directory"
 rs_once_begin "$T/once" "holdings deferrals side_effects decisions run standing work" || die "can't create the record read's directory"
 
 list_keys
+# Whether a report from an earlier visit is still held, taken before a new
+# visit's discard removes it: a visit with none writes the run's first start
+# report, which carries the one-time grant-first notice. The fact goes in the
+# work file with the visit, so later passes of the visit make no extra call.
+PRIOR_REPORT=0
+{ has_key reconcile/report.json || [ -f "$W/report.json" ]; } && PRIOR_REPORT=1
 # A refusal belongs to the pass that wrote it; progress stays until this pass
 # says pending again (rewriting it), seals or blocks.
 ctx_rm reconcile/refusal
@@ -350,8 +356,9 @@ if [ -z "$WJ" ]; then
     # the 128 KiB one argument may hold on Linux (shirabe#2042).
     printf '%s' "$REC" > "$T/rec.json" || die "the record could not be stored"
     NEW=$(jq -c -n --slurpfile recs "$T/rec.json" --arg v "$VISIT" --arg rs "$RUN_START" --arg b "$BOUND" --argjson place "$PLACE" --argjson owe "$OWE" \
+            --arg prior "$PRIOR_REPORT" \
         '$recs[0] as $rec | {visit: $v, record: $rec, run_start: $rs, chain_start: (if $b == "" then $rs else null end),
-          plugin_root: $place, facts: {}, owe: $owe, done: false}
+          plugin_root: $place, facts: {}, owe: $owe, done: false, first_report: ($prior == "0")}
          + (if $b == "" then {} else {chain_back_to: $b, chain_cursor: null} end)') \
         || die "the record could not be stored"
     save "$NEW"
@@ -833,7 +840,8 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
     + (if (.owe // null) == null then {} else {owe: .owe} end)
     + (if $succ == null then {} else {successor: $succ} end)
     + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
-    + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)' > "$T/facts.json" <<< "$WJ" \
+    + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
+    + (if .first_report == true then {grant_first_notice: true} else {} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" md < "$W/report.json" > "$W/report.md" || die "the report could not be rendered"

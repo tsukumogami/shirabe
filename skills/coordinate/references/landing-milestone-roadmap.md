@@ -33,19 +33,24 @@ confirmed, pick never offers the milestone and dependents stay blocked.
 
 ## The milestone's issue follows the confirmed verdict
 
-When the milestone has an issue recorded (`**Issue:** owner/repo#n`), the
-merge of the pull request that carries its work closes that issue through
-its closing keyword. That close isn't the verdict, so nothing reopens it
-while the verdict is owed: `roadmap-issues.sh check` reports the milestone
-as `awaiting-verdict <tag> <issue>`, which is agreement, not drift.
+When the milestone has an issue recorded (`**Issue:** owner/repo#n`), that
+issue lives in the roadmap's repository, as a sub-issue of the roadmap's
+issue. The worker's brief doesn't name it, so the merge of the pull request
+that carries the milestone's work, in whatever repository the work lands,
+leaves it open. The issue closes when the confirmed verdict's sync acts on
+it, below, or when a pull request in the roadmap's repository closes it.
+That second kind of close isn't the verdict, so nothing reopens it while
+the verdict is owed: `roadmap-issues.sh check` reports the milestone as
+`awaiting-verdict <tag> <issue>`, which is agreement, not drift.
 
 `roadmap-status.sh --confirm "<tag>"` moves the issue in the same run that
 removes the verdict's row, and prints one line for it before the session's
 name. A verified verdict, or Done, Completed or Verified on the default
-branch, leaves the merge-closed issue closed as completed (`unchanged
-<issue>`) or closes one no pull request closed (`closed <issue>
-completed`). Dropped closes it as not planned (`closed <issue>
-not-planned`), changing the reason when the merge closed it as completed.
+branch, closes the issue as completed (`closed <issue> completed`), or
+leaves one a pull request in the roadmap's repository already closed as
+completed (`unchanged <issue>`). Dropped closes it as not planned (`closed
+<issue> not-planned`), changing the reason when a pull request closed it as
+completed.
 A changes-needed verdict or a reopen leaves the milestone In progress, and
 its issue reopens (`reopened <issue>`).
 

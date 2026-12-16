@@ -151,6 +151,9 @@
 #                  dispatch-common.sh dc_successor_pending_msg gave the pass
 #                  for it, the same one dispatch-worker.sh's exit 12 prints.
 #                  Absent, nothing is reported
+#   grant_first_notice optional: true on the run's first start report (the
+#                  pass found no report from an earlier visit); absent or
+#                  any other value, no notice
 #   decisions[]    optional: the escalated entries, {decision, question,
 #                  recommendation, reason, target, identity, koto}. identity
 #                  is the question an entry held by one names (Source
@@ -246,6 +249,11 @@
 #                  Scope line. A stranded or dispatch-failed row, and no
 #                  row, give no key and no line: the slot is free. The key
 #                  is optional, so the schema stays
+#                  coordinate-reconcile-report/v1
+#   grant_first_notice optional: the one-time line saying the grant-first
+#                  rule is in force, present only on the run's first start
+#                  report; the text prints it after the Scope line and any
+#                  successor line. Optional, so the schema stays
 #                  coordinate-reconcile-report/v1
 #   findings       optional: {repo, lines, grade, reason}, present only when
 #                  the facts hold the findings read. lines are the reader's
@@ -523,6 +531,9 @@ def changes_of($written):
 
 . as $in
 | $in.record.written as $w
+| ("Grant-first rule in force: each finishing step reads your posture fresh at the step, and a merge, close"
+   + " or release your grant gives you is yours unless a deny or ask rule, or a narrowing row from a brief"
+   + " you pinned, holds it.") as $grant_first_line
 | {
     schema: "coordinate-reconcile-report/v1",
     header: {scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
@@ -663,6 +674,9 @@ def changes_of($written):
        then {successor: {row: (.row // ""), status: (.status // ""), topic: (.topic // ""), session: (.session // ""),
                          line: ("Successor pending: " + .sentence)}}
        else {} end)
+  # The one-time notice that the grant-first rule is in force, on the first
+  # start report of the run only. No flag, no key, so the report reads as before.
+  + (if $in.grant_first_notice == true then {grant_first_notice: $grant_first_line} else {} end)
   # The inferred rule rows no person has reviewed, each until a confirm,
   # change or retire marks it. None, no key, so the report reads as before.
   + ([$in.inferred_review[]? | select(type == "object" and (.standing | type) == "string" and (.standing | test("^s[1-9][0-9]*$")))
@@ -809,6 +823,7 @@ def code: "`" + . + "`";
      elif .header.plugin_root == "outside" then " The reconcile scripts ran from outside the repository being worked on."
      else "" end),
 (if (.successor.line // null) | type == "string" then .successor.line else empty end),
+(if (.grant_first_notice // null) | type == "string" then .grant_first_notice else empty end),
 "",
 section("Changed since then"; [.changes[] | "- \(.topic | code): "
     + (if .what == "head moved" then "head moved past the verified head"

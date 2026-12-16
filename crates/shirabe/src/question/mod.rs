@@ -1000,33 +1000,222 @@ fn state_ok(s: &str) -> bool {
     }
 }
 
+/// The most sessions [`default_recipient`] steps through looking for a live
+/// dispatcher. It bounds a cycle in a damaged record.
+const MAX_ORIGIN_HOPS: usize = 32;
+
+/// How long [`default_recipient`]'s liveness reads (`koto session chain`,
+/// `koto session hierarchy`) may take in all. A read that fails or runs out
+/// of it leaves the dispatcher taken as live, as koto's origin names it.
+const WALK_BUDGET: Duration = koto::CALL_TIMEOUT;
+
+/// What a refused default recipient tells the caller to give instead.
+#[derive(Clone, Copy)]
+enum Instead {
+    /// `raise`: any session that can answer, or the owner.
+    Raise,
+    /// `pass-up`: only the owner, since a pass-up goes to the session's own
+    /// dispatcher or to the owner.
+    PassUp,
+}
+
+/// How a fenced or cancelled dispatcher stands, read under the walk's
+/// budget. Any read that fails says nothing about it.
+enum Standing {
+    Live,
+    /// Fenced by a confirmed supersede; the newest run that superseded it.
+    Fenced(String),
+    Cancelled,
+}
+
+fn standing(d: &str, deadline: Instant) -> Standing {
+    koto::by(deadline, || {
+        let Ok(chain) = koto::supersedes(d) else {
+            return Standing::Live;
+        };
+        if let Some(newest) = chain.successors.last() {
+            return Standing::Fenced(newest.clone());
+        }
+        match koto::cancelled(d) {
+            Ok(true) => Standing::Cancelled,
+            _ => Standing::Live,
+        }
+    })
+}
+
 /// The default recipient: the session's dispatcher, or person:owner when
 /// nothing dispatched it. `true` when the origin reads unrecorded.
-fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
-    let o = koto::run(&["session", "origin", "--", session])?;
-    let origin = o.get("origin").cloned().unwrap_or(Value::Null);
-    let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
-    match state {
-        "dispatched" => {
-            let d = origin
-                .get("dispatcher")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let kind = match origin.get("dispatcher_kind").and_then(Value::as_str) {
-                Some("anchor") => "anchor",
-                _ => "session",
-            };
-            if !name_ok(d) {
-                return Err(Failure::refused(
-                    "to",
-                    format!("koto names a dispatcher for {session} that is not a session name; give --to"),
-                ));
-            }
-            Ok((format!("{kind}:{d}"), false))
+///
+/// A dispatcher that can no longer answer is not the recipient:
+///
+/// - one a confirmed supersede fenced (`koto session chain`) is replaced by
+///   the newest run that superseded it, the run that took its place, as koto
+///   stands a successor in its predecessor's place on the tree. When that
+///   successor is the raising run itself or another member of the raising
+///   run's own chain, the fenced run was the raising run's predecessor, not
+///   its dispatcher, so the walk goes on from the fenced run's own origin;
+/// - one koto records as cancelled (`koto session hierarchy`, read only when
+///   no fence was found), with no run superseding it, is replaced by the run
+///   that carried it when it names one ([`koto::CARRIED_BY`], read only for
+///   a cancelled dispatcher, and counted only when the run it names holds
+///   `coord/predecessor` naming the dispatcher back, as the pending listing
+///   counts a carry), and otherwise stepped past to its own origin. A carry
+///   pointer naming the raising run, or a run the walk already passed, is
+///   taken as no pointer.
+///
+/// A successor or carrier that is dead too is judged the same way. A session
+/// with no origin of its own that superseded another run, a takeover through
+/// koto's fence, takes that run's place, and the walk goes on from its
+/// origin; a takeover chain that ends with no dispatcher anywhere goes to the
+/// owner, as a run nothing dispatched does. This is how a carried run finds the session
+/// that dispatched its chain when its own link names the run it carried (a
+/// carry written before the coordinate opener kept routes apart) or when it
+/// holds no link at all.
+///
+/// Liveness reads share [`WALK_BUDGET`]; one that fails or times out leaves
+/// that dispatcher taken as live. Only a walk that stepped past a dead
+/// dispatcher and then finds no live one (the chain ends with no origin, an
+/// unrecorded one, comes back on itself, or runs past [`MAX_ORIGIN_HOPS`])
+/// is refused, so nothing is recorded and the caller names `--to`. It never
+/// falls back to person:owner then: the chain had a dispatcher, and the owner
+/// isn't it. An anchor dispatcher is taken as koto names it.
+fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), Failure> {
+    let deadline = Instant::now() + WALK_BUDGET;
+    let mut at = session.to_string();
+    // Every session whose origin the walk has read, so a cycle ends it.
+    let mut seen: Vec<String> = Vec::new();
+    // The dead dispatchers stepped past; a refusal needs at least one.
+    let mut passed: Vec<String> = Vec::new();
+    // The raising run's own chain, read once a fenced dispatcher needs it.
+    let mut own: Option<Vec<String>> = None;
+    let mut hops = 0;
+    // How the walk ended without a recipient: `true` when the last origin
+    // read unrecorded.
+    let mut unrecorded = false;
+    'walk: while hops < MAX_ORIGIN_HOPS {
+        if seen.contains(&at) {
+            break;
         }
-        "none" => Ok((format!("person:{OWNER}"), false)),
-        _ => Ok((format!("person:{OWNER}"), true)),
+        seen.push(at.clone());
+        hops += 1;
+        let o = koto::run(&["session", "origin", "--", &at])?;
+        let origin = o.get("origin").cloned().unwrap_or(Value::Null);
+        let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
+        match state {
+            "dispatched" => {
+                let d = origin
+                    .get("dispatcher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let anchor =
+                    origin.get("dispatcher_kind").and_then(Value::as_str) == Some("anchor");
+                if !name_ok(d) {
+                    return Err(Failure::refused(
+                        "to",
+                        format!("koto names a dispatcher for {at} that is not a session name; give --to"),
+                    ));
+                }
+                if anchor {
+                    return Ok((format!("anchor:{d}"), false));
+                }
+                let mut d = d.to_string();
+                loop {
+                    if seen.contains(&d) {
+                        break 'walk;
+                    }
+                    match standing(&d, deadline) {
+                        Standing::Live => return Ok((format!("session:{d}"), false)),
+                        Standing::Cancelled => {
+                            if !passed.contains(&d) {
+                                passed.push(d.clone());
+                            }
+                            // A run a carry replaced names the run that
+                            // carried it; that run is judged in its place.
+                            // One already passed, or the raiser itself, is
+                            // no successor: step past to the cancelled run's
+                            // own origin, as with no pointer.
+                            let carrier = koto::by(deadline, || koto::carried_to(&d));
+                            match carrier {
+                                Some(c)
+                                    if name_ok(&c)
+                                        && c != session
+                                        && !passed.contains(&c)
+                                        && !seen.contains(&c) =>
+                                {
+                                    hops += 1;
+                                    if hops >= MAX_ORIGIN_HOPS {
+                                        break 'walk;
+                                    }
+                                    d = c;
+                                }
+                                _ => {
+                                    at = d;
+                                    continue 'walk;
+                                }
+                            }
+                        }
+                        Standing::Fenced(newest) => {
+                            if !passed.contains(&d) {
+                                passed.push(d.clone());
+                            }
+                            if own.is_none() {
+                                // Unread, the raiser's chain is taken as
+                                // holding only the raiser.
+                                own = Some(
+                                    koto::by(deadline, || koto::supersedes(session))
+                                        .map(|c| c.members)
+                                        .unwrap_or_default(),
+                                );
+                            }
+                            let ours = newest == session
+                                || own.as_ref().is_some_and(|m| m.contains(&newest));
+                            if ours || !name_ok(&newest) {
+                                at = d;
+                                continue 'walk;
+                            }
+                            hops += 1;
+                            if hops >= MAX_ORIGIN_HOPS {
+                                break 'walk;
+                            }
+                            d = newest;
+                        }
+                    }
+                }
+            }
+            "none" => {
+                // A takeover through koto's fence holds no link of its own;
+                // the run it superseded stands in its place. A read that
+                // fails finds none.
+                let p = koto::by(deadline, || koto::supersedes(&at))
+                    .ok()
+                    .and_then(|c| c.superseded);
+                match p {
+                    Some(p) if name_ok(&p) => at = p,
+                    _ => break,
+                }
+            }
+            _ => {
+                unrecorded = true;
+                break;
+            }
+        }
     }
+    if passed.is_empty() {
+        return Ok((format!("person:{OWNER}"), unrecorded));
+    }
+    let give = match instead {
+        Instead::Raise => format!(
+            "give --to session:<name> naming a live session that can answer it, or --to person:{OWNER}"
+        ),
+        Instead::PassUp => format!("give --to person:{OWNER}"),
+    };
+    Err(Failure::refused(
+        "to",
+        format!(
+            "{session}'s dispatcher can't answer and no live dispatcher was found above it ({} stepped past as cancelled or taken over); nothing was recorded: {give}",
+            passed.join(", ")
+        ),
+    ))
 }
 
 /// The koto name a `session:` or `anchor:` recipient names, with whether it
@@ -1364,7 +1553,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
             (r, false)
         }
         None if is_need => (owner.clone(), false),
-        None => default_recipient(in_)?,
+        None => default_recipient(in_, Instead::Raise)?,
     };
     check_recipient_resolves(&recipient)?;
     let basis = if is_need {
@@ -1788,7 +1977,7 @@ fn with_succession(
 ) -> Value {
     let (older, newer) = match koto::succession(own) {
         Ok(Some(chain)) => chain,
-        Ok(None) => return v,
+        Ok(None) => (Vec::new(), Vec::new()),
         Err(why) => {
             add_unread(
                 &mut v,
@@ -1828,9 +2017,36 @@ fn with_succession(
                 .map(str::to_string)
         })
         .collect();
+    // The earlier runs to read, nearest first: the runs `own` was carried
+    // from, then each run it superseded with the runs that one was carried
+    // from. Collection stops one past the reads, so a longer history is
+    // said to be unread.
+    let deadline = started + cap;
+    let mut earlier: Vec<String> = Vec::new();
+    let superseded: Vec<String> = older.iter().rev().cloned().collect();
+    'collect: for run in std::iter::once(own.to_string()).chain(superseded) {
+        let mut r = run;
+        loop {
+            if r != own {
+                // Met before: its carries are already followed, and a
+                // cycle of carry keys ends here.
+                if earlier.contains(&r) {
+                    break;
+                }
+                if earlier.len() > PREDECESSOR_READS {
+                    break 'collect;
+                }
+                earlier.push(r.clone());
+            }
+            match koto::by(deadline, || koto::carried_from(&r)) {
+                Some(p) if p != own => r = p,
+                _ => break,
+            }
+        }
+    }
     let mut added = Vec::new();
     let mut unread = Vec::new();
-    for pred in older.iter().rev().take(PREDECESSOR_READS) {
+    for pred in earlier.iter().take(PREDECESSOR_READS) {
         let left = cap.saturating_sub(started.elapsed());
         let read = if left.is_zero() {
             Err(format!(
@@ -1860,14 +2076,13 @@ fn with_succession(
         }
     }
     // Earlier runs past the nearest few aren't read, so a question carried
-    // in from one of them would be missed: say so rather than list as if
-    // the chain had been read whole.
-    if older.len() > PREDECESSOR_READS {
+    // in from one of them would be missed: say so, naming the nearest run
+    // left out, rather than list as if the history had been read whole.
+    if let Some(skipped) = earlier.get(PREDECESSOR_READS) {
         unread.push(json!({
             "machine": "this machine",
             "part": format!(
-                "{} earlier runs of {own} before the nearest {PREDECESSOR_READS}",
-                older.len() - PREDECESSOR_READS
+                "earlier runs of {own} from {skipped} back, past the nearest {PREDECESSOR_READS}"
             ),
             "reason": "a listing reads only the nearest earlier runs for questions carried in",
         }));

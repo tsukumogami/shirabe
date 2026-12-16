@@ -144,15 +144,17 @@ while [ \$# -gt 0 ]; do
 done
 cat "$T/now"
 EOF
-# merge_posture <start token> <fresh token> <fresh merge source>
+# merge_posture <start token> <fresh token> <fresh merge source> [holds]:
+# holds 1 makes bl_human_holds_merge pass (the human permitted the merge at
+# posture_ask, on GitHub now).
 merge_posture() {
     printf '%s\n' "$2" > "$T/now"
     jq -nc --arg s "$3" '{steps: {merge: {source: $s}}}' > "$T/now.json"
     (
         HERE="$T/pr"
         bl_capture() { printf '%s\n' "$START_TOKEN"; }
-        bl_human_holds_merge() { return 1; }
-        START_TOKEN=$1 bl_merge_posture s
+        bl_human_holds_merge() { [ "${HOLDS:-0}" = 1 ]; }
+        START_TOKEN=$1 HOLDS=${4:-0} bl_merge_posture s
     )
 }
 eq "a confirm sealed at start doesn't pin a merge the grant now permits" permit \
@@ -161,12 +163,35 @@ eq "a confirm sealed at start doesn't pin a merge the grant now permits" permit 
 eq "a merge the grant denies now is denied" deny \
     "$(merge_posture 'readable merge:permit close:permit teardown:permit release:permit sealed:1:x' \
         'readable merge:deny close:permit teardown:permit release:permit' grant)"
-eq "a workspace reading still takes the stricter of start and now" confirm \
+# The fresh read decides in both directions, whatever decided it.
+eq "lifted: a confirm sealed at start is lifted by a fresh workspace permit" permit \
     "$(merge_posture 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x' \
         'readable merge:permit close:permit teardown:permit release:permit' workspace)"
-eq "a deny sealed at start isn't lifted by a grant reading now" deny \
+eq "lifted: a deny sealed at start is lifted by a fresh grant permit (a grant added since)" permit \
     "$(merge_posture 'readable merge:deny close:confirm teardown:confirm release:confirm sealed:1:x' \
         'readable merge:permit close:permit teardown:confirm release:permit' grant)"
+eq "narrowed: a permit sealed at start is narrowed by a fresh deny (a grant withdrawn since)" deny \
+    "$(merge_posture 'readable merge:permit close:permit teardown:permit release:permit sealed:1:x' \
+        'readable merge:deny close:permit teardown:permit release:permit' grant)"
+eq "narrowed: a permit sealed at start is narrowed by a fresh confirm (an ask rule added since)" confirm \
+    "$(merge_posture 'readable merge:permit close:permit teardown:permit release:permit sealed:1:x' \
+        'readable merge:confirm close:permit teardown:permit release:permit' workspace)"
+eq "narrowed: a permit sealed at start is narrowed by a narrowing row now" deny \
+    "$(merge_posture 'readable merge:permit close:permit teardown:permit release:permit sealed:1:x' \
+        'readable merge:deny close:permit teardown:permit release:permit' record)"
+# A fresh unread is the posture_ask path: permit only on the start's unread
+# and the human's recorded answer, else confirm.
+eq "unread now, unread at start and the human's answer holds: permit" permit \
+    "$(merge_posture 'unread merge:unread close:unread teardown:unread release:unread sealed:1:x' \
+        'unread merge:unread close:unread teardown:unread release:unread' workspace 1)"
+eq "unread now, unread at start, no answer: confirm" confirm \
+    "$(merge_posture 'unread merge:unread close:unread teardown:unread release:unread sealed:1:x' \
+        'unread merge:unread close:unread teardown:unread release:unread' workspace)"
+eq "unread now, permit at start: confirm, the start's permit lifting nothing" confirm \
+    "$(merge_posture 'readable merge:permit close:permit teardown:permit release:permit sealed:1:x' \
+        'unread merge:unread close:unread teardown:unread release:unread' workspace 1)"
+eq "unread now, no start capture: confirm" confirm \
+    "$(merge_posture '' 'unread merge:unread close:unread teardown:unread release:unread' workspace 1)"
 # With a second argument the fresh read's detail is handed back.
 eq "the fresh detail is copied to the file given" grant \
     "$( (HERE="$T/pr"; bl_capture() { printf 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x\n'; }
