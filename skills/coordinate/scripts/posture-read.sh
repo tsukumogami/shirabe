@@ -95,9 +95,11 @@
 #                    teardown reads as below, or by the own-worker rule.
 #   anything else    (record-unusable, not-dispatched, a failed lookup, no
 #                    lookup) every step reads as below, as it did before the
-#                    grant existed. record-unusable takes no step away
-#                    either: niwa's hook allows or refuses the step's command,
-#                    and shirabe doesn't refuse on niwa's behalf.
+#                    grant existed, except that a narrowing row of the run
+#                    record (below) still holds its step. record-unusable
+#                    takes no step away of its own: niwa's hook allows or
+#                    refuses the step's command, and shirabe doesn't refuse
+#                    on niwa's behalf.
 # Whenever the answer isn't a usable bound one, the detail's grant_check
 # carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
 # found`, `no session id` (none, or a malformed one), `no instance root` or
@@ -105,18 +107,19 @@
 # a value outside niwa's vocabularies, a missing key, another session's id,
 # or a well-formed answer whose state isn't bound). The token never carries it.
 #
-# Narrowing rows. With --session and a bound answer, the run record's
-# Standing rows of kind `narrowing` (state-stored-set.sh --session S --rules;
-# references/state-keys.md "Narrowing rows") are read once. An in-force row
-# whose step is merge, close or release makes that step `deny`, ahead of the
-# grant's permit, its why naming the row and its step (source `record`); a
-# `teardown` row holds the own-worker teardown rule below the same way. A
-# session that holds no found record yet (the start read comes before
-# record_find) has no rows. Rows that can't be read (any other failure of the
-# read, or its time bound, POSTURE_RULES_SECONDS, 10) leave every step the
-# grant or the own-worker rule would decide `unread`, why "the run record's
-# narrowing rows couldn't be read". With no --session, or under any answer
-# but bound, no row is read and nothing here changes.
+# Narrowing rows. With --session, whatever niwa answered and with no niwa at
+# all, the run record's Standing rows of kind `narrowing`
+# (state-stored-set.sh --session S --rules; references/state-keys.md
+# "Narrowing rows") are read once. An in-force row whose step is merge, close,
+# release or teardown makes that step `deny`, ahead of the grant's, the
+# own-worker rule's or the settings' permit or confirm, its why naming the row
+# and its step (source `record`). A session that holds no found record yet
+# (the start read comes before record_find) has no rows. Rows that can't be
+# read (any other failure of the read, or its time bound,
+# POSTURE_RULES_SECONDS, 10) leave every step the grant or the own-worker rule
+# would decide `unread`, why "the run record's narrowing rows couldn't be
+# read"; a step the settings decide keeps their reading. With no --session no
+# row is read and nothing here changes.
 #
 # The own-worker teardown rule. With --teardown-of <dispatch id> and
 # --session, under a bound answer, tearing down that worker is the session's
@@ -645,12 +648,14 @@ fi
 [ -z "$NOTE" ] || CHECK_JSON=$(printf '%s' "$CHECK_JSON" | jq -c --arg n "grant lookup skipped: $NOTE" '. + {note: $n}')
 [ -z "$HSID_FROM" ] || CHECK_JSON=$(printf '%s' "$CHECK_JSON" | jq -c --arg f "$HSID_FROM" '. + {session_from: $f}')
 
-# The run record's narrowing rows (the header's), read only for a bound
-# answer and a named session. $T/narrow holds "step<TAB>row" per in-force
-# row. NARROW is `none` (no read), `read` or `unread`.
+# The run record's narrowing rows (the header's), read for a named session
+# whatever niwa answered, or with no niwa at all: a row is the brief taking a
+# step away, and the record is the session's own. $T/narrow holds
+# "step<TAB>row" per in-force row. NARROW is `none` (no read), `read` or
+# `unread`.
 NARROW=none
 : > "$T/narrow"
-if [ "$GRANT_STATE" = bound ] && [ -n "$SESSION" ]; then
+if [ -n "$SESSION" ]; then
     # A session with no found record (coord-log.sh run-facts exit 1; the
     # start read runs before record_find) has no rows. Any other answer
     # than found or not found leaves the rows unread. The lookup runs under
@@ -791,15 +796,17 @@ PATS
         if [ -n "$gv" ] && [ "$(rank "$gv")" -ge "$(rank "$v")" ]; then
             v=$gv; why=$gwhy; src=grant
         fi
-        # A narrowing row takes a step the grant (or the own-worker rule)
-        # would decide away from the session; rows that couldn't be read
-        # leave such a step unread, a confirm an ask rule gave included. A
-        # deny already read stays as it is.
-        if [ -n "$gv" ] && [ "$v" != deny ]; then
+        # A narrowing row takes its step away from the session, whether the
+        # grant, the own-worker rule or the settings decided it. Rows that
+        # couldn't be read leave a step the grant would decide unread, a
+        # confirm an ask rule gave included; a step the settings decide keeps
+        # their reading, as it did before rows were read for it. A deny
+        # already read stays as it is.
+        if [ "$v" != deny ]; then
             nrow=$(awk -F '	' -v s="$step" '$1 == s { print $2; exit }' "$T/narrow")
             if [ -n "$nrow" ]; then
                 v=deny; why="narrowing row $nrow holds the $step step"; src=record
-            elif [ "$NARROW" = unread ]; then
+            elif [ -n "$gv" ] && [ "$NARROW" = unread ]; then
                 v=unread; why="the run record's narrowing rows couldn't be read"; src=workspace
             fi
         fi
