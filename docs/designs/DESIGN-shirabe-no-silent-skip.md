@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   Four suite launchers judge a suite by its exit code alone, or by a line
   pattern that can't tell a whole-suite skip from a per-case one, so a suite
@@ -37,7 +37,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
