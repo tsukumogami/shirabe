@@ -255,7 +255,7 @@
 #                  report; the text prints it after the Scope line and any
 #                  successor line. Optional, so the schema stays
 #                  coordinate-reconcile-report/v1
-#   findings      optional: {repo, lines, grade, reason}, present only when
+#   findings       optional: {repo, lines, grade, reason}, present only when
 #                  the facts hold the findings read. lines are the reader's
 #                  (`#<n> open|traced|fix-named`, `#<n> closed-product
 #                  end=...`, `skipped #<n> <status>`), graded "measured"; a

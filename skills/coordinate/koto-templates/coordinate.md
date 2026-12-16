@@ -3450,11 +3450,12 @@ in the run record taken from a brief you pinned, and the posture names that
 rule or row. When in doubt the step stays with the session, and a session the
 lookup can't place never reads more than today's settings give it. Teardown
 of a worker this session dispatched, once its handoff is written, is yours too
-under a bound grant, unless a deny or ask rule or a narrowing row holds it. Teardown reads the mode this session was
-launched in, when Claude Code records it, ahead of the settings' default mode,
-so a session launched in bypass mode tears down the workers it dispatched. The
-same answer, kept in `coord/posture.json`, is the grant a successor gets and the
-dispatcher a need names.
+under a bound grant, unless a deny or ask rule or a narrowing row holds it.
+Teardown reads the mode this session was launched in, when Claude Code records
+it, ahead of the settings' default mode, so a session launched in bypass mode
+tears down the workers it dispatched. The same answer, kept in
+`coord/posture.json`, is the grant a successor gets and the dispatcher a need
+names.
 
 Read a settings file for the keys you need (its permission lists and hooks) and
 never print one whole: its `env` block can hold credentials, and whatever a
@@ -6345,8 +6346,8 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    reviewer, in the merge-order table, and your reviewer reviews the verdict there.
    Once it is approved, you merge it at the approved head when your posture,
    read fresh with `"$S/posture-read.sh" --session "{{SESSION_NAME}}"
-   --no-seal`, permits a merge; otherwise your reviewer, or whoever above it holds the
-   grant, merges it.
+   --no-seal`, permits a merge; otherwise your reviewer, or whoever above it
+   holds the grant, merges it.
 
    For verified with follow-ups, write each follow-up's milestone section to
    a file outside any repository and add `--follow-ups <file>`: a `new:`
@@ -6468,8 +6469,8 @@ before the milestone goes back to work. The steps, with `S` for `"{{PLUGIN_ROOT}
    reviewer reviews the report.
    Once it is approved, you merge it at the approved head when your posture,
    read fresh with `"$S/posture-read.sh" --session "{{SESSION_NAME}}"
-   --no-seal`, permits a merge; otherwise your reviewer, or whoever above it holds the
-   grant, merges it.
+   --no-seal`, permits a merge; otherwise your reviewer, or whoever above it
+   holds the grant, merges it.
    Only one roadmap edit is pending at a time: a second failure reported
    while one is pending opens nothing, so submit `failed` and report it again
    once the pending edit is confirmed or dropped.

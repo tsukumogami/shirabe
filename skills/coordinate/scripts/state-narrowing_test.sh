@@ -232,6 +232,34 @@ eq "  ... while a rule row with the same view is not" false \
     "$(jq -nc -L "$HERE" 'include "state-schema";
         {kind: "rule", class: "skill-says", status: "in-force", reversal: null, source: "skill acme/widgets SKILL.md 0123456"} | rule_floor')"
 
+echo "== an Out of scope line narrows the whole step only =="
+# Under ## Out of scope a line narrows a step only when it names the step
+# itself ("Closing issues", "Merging: the manager lands your PRs."), not a
+# sub-case of it: "Closing another lane's issues" leaves every other close with
+# the session, which acts on the grant it holds.
+printf '%s\n' '## Out of scope' '' \
+    "- Closing another lane's issues." \
+    '- Merging PRs in other repos.' \
+    "- Cutting the vision repo's releases." \
+    '- Tearing down workers you did not dispatch.' \
+    '- Merging: the manager lands your PRs.' \
+    '- Closing issues.' \
+    '- Releases.' \
+    '- Tearing down workers.' > "$T/b/scope.md"
+seed "$EMPTY"
+brief scope "$T/b/scope.md" >/dev/null
+bash "$RS" "${W[@]}" --intake scope --by coord >/dev/null 2>"$T/err" || bad "the scope brief is taken in" "$(cat "$T/err")"
+for l in "Closing another lane's issues.|close" "Merging PRs in other repos.|merge" \
+         "Cutting the vision repo's releases.|release" "Tearing down workers you did not dispatch.|teardown"; do
+    refused "an Out of scope line naming only a sub-case doesn't narrow: ${l%|*}" "doesn't say the session doesn't take it" \
+        --narrowing scope --on "${l#*|}" --what "${l%|*}" --by coord
+done
+for l in "Merging: the manager lands your PRs.|merge" "Closing issues.|close" "Releases.|release" \
+         "Tearing down workers.|teardown"; do
+    bash "$RS" "${W[@]}" --narrowing scope --on "${l#*|}" --what "${l%|*}" --by coord >/dev/null 2>"$T/err"
+    eq "an Out of scope line naming the whole step narrows: ${l%|*}" "0 ${l#*|}" "$? $(live | jq -r '.standing[-1].on')"
+done
+
 echo "== a restart takes the same brief in again =="
 # A restart runs the intake again for the brief it already pinned: no
 # Standing row is written twice, the narrowing row and the inferred rows alike.

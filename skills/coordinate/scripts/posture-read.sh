@@ -602,7 +602,9 @@ elif ! jq -e --arg sid "$HSID" '
         "$T/check.json" > /dev/null 2>&1; then
     # niwa's CheckSession object (session: {session_id, instance}, omitempty)
     # names the session the answer is about; an answer about another one is
-    # no answer about this one.
+    # no answer about this one. A bound answer with no session object (or
+    # one naming no session_id) is accepted: an older niwa doesn't emit one.
+    # Only a session object naming another session is refused.
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check answered for another session"}'
 else
     GRANT_STATE=$(jq -r .state "$T/check.json")
@@ -652,8 +654,11 @@ NARROW=none
 if [ "$GRANT_STATE" = bound ] && [ -n "$SESSION" ]; then
     # A session with no found record (coord-log.sh run-facts exit 1; the
     # start read runs before record_find) has no rows. Any other answer
-    # than found or not found leaves the rows unread.
-    bash "$HERE/coord-log.sh" run-facts --session "$SESSION" < /dev/null > /dev/null 2>&1
+    # than found or not found leaves the rows unread. The lookup runs under
+    # the rows' own time bound: one past it returns 124, never 1, so a slow
+    # lookup leaves the rows unread rather than read as none.
+    dc_with_deadline "${POSTURE_RULES_SECONDS:-10}" dc_tree bash "$HERE/coord-log.sh" run-facts --session "$SESSION" \
+        < /dev/null > /dev/null 2>&1
     case $? in
         1) NARROW="read" ;;
         0)
@@ -791,7 +796,8 @@ PATS
         fi
         # A narrowing row takes a step the grant (or the own-worker rule)
         # would decide away from the session; rows that couldn't be read
-        # leave such a step unread. A deny already read stays as it is.
+        # leave such a step unread, a confirm an ask rule gave included. A
+        # deny already read stays as it is.
         if [ -n "$gv" ] && [ "$v" != deny ]; then
             nrow=$(awk -F '	' -v s="$step" '$1 == s { print $2; exit }' "$T/narrow")
             if [ -n "$nrow" ]; then

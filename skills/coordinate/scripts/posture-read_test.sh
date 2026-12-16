@@ -586,6 +586,19 @@ eq "rows that can't be read leave every step the grant decides unread" \
 eq "  ... saying why" "the run record's narrowing rows couldn't be read" "$(jq -r .steps.close.why "$T/d.json")"
 in_settings "$(perm deny 'Bash(gh pr merge:*)')"
 eq "  ... while a deny rule stays deny" "unread merge:deny close:unread teardown:confirm release:unread" "$(read_s "$NM")"
+# The record lookup runs under the rows' time bound: a session with no found
+# record whose lookup outlasts it (a koto that answers `context exists` late)
+# leaves the rows unread, never read as none.
+gate_fixture default
+answer "$(bound_doc "$ALL3" autonomous)"
+NF=coordinate-plugin-system-20260926T091600Z
+log_new "$NF" "$(roadmap_vars plugin-system)"
+eq "a session with no found record has no rows: the grant decides" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$NF")"
+printf '#!/bin/sh\n[ "$1 $2" = "context exists" ] && sleep 4\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-koto"
+chmod +x "$T/slow-koto"
+eq "  ... while a record lookup past POSTURE_RULES_SECONDS leaves those steps unread" \
+    "unread merge:unread close:unread teardown:confirm release:unread" "$(KOTO_BIN="$T/slow-koto" POSTURE_RULES_SECONDS=1 read_s "$NF")"
 
 echo "== the posture read fresh at each step =="
 gate_fixture default
@@ -652,7 +665,7 @@ gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
 rm -f "$T/gh.calls"
 A=$(seen "$(env -u GH_TOKEN -u GITHUB_TOKEN CLAUDE_CODE_SESSION_ID=$SID PATH="$T/ghstub:$STUB:$PATH" \
     bash "$PRD" --session "$GF" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/tok-unset.json" 2>"$T/err")")
-B=$(seen "$(env GH_TOKEN=ghp_anotheraccounttoken000000000000000000 CLAUDE_CODE_SESSION_ID=$SID PATH="$T/ghstub:$STUB:$PATH" \
+B=$(seen "$(env GH_TOKEN=not-a-real-token-other-account CLAUDE_CODE_SESSION_ID=$SID PATH="$T/ghstub:$STUB:$PATH" \
     bash "$PRD" --session "$GF" --instance-root "$IN" --workspace-root "$WS" --no-seal --detail "$T/tok-other.json" 2>"$T/err")")
 eq "GH_TOKEN unset and set to another account's token give the same token" "$A" "$B"
 cmp -s "$T/tok-unset.json" "$T/tok-other.json" && ok "  ... and the same detail" \
