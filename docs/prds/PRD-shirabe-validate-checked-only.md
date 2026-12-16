@@ -14,7 +14,8 @@ goals: |
   so in the output and doesn't exit clean, and the exit code alone separates a
   sound document, a defective one, an input the command couldn't read, and an input
   it read but didn't check.
-upstream: docs/briefs/BRIEF-shirabe-validate-checked-only.md
+absorbed:
+  - docs/briefs/BRIEF-shirabe-validate-checked-only.md
 ---
 
 # PRD: shirabe-validate-checked-only
@@ -22,6 +23,29 @@ upstream: docs/briefs/BRIEF-shirabe-validate-checked-only.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-shirabe-validate-checked-only](docs/briefs/BRIEF-shirabe-validate-checked-only.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+Why this feature exists. `shirabe validate` is the gate people and CI jobs
+use to decide whether a workflow document meets its contract, and they read
+one thing from it: the exit code, or the summary line beside it. Today that
+signal can say clean when the validator never looked at the content, and
+failed when the real answer is "not looked at". Two people pay for it: the
+document author, whose local run gives false assurance about the CI run that
+gates the merge, and the maintainer wiring the validator into CI or a script,
+who can't tell a wrong document from an invocation that couldn't run.
+
+The outcome they should get: a clean result means every check that bears on
+the answer ran on every file named, a narrowed or unusable run names what it
+left unchecked, and the exit code alone separates a sound document, a
+defective one, an input that couldn't be read, and an input that wasn't
+checked. The work covers the per-file run, the lifecycle check after a PLAN is
+deleted, the roadmap diagram check, the exit-code vocabulary and its written
+contract, and this repository's reusable validation workflow. It leaves the
+test-suite runners, the mode-flag redesign, legacy-document migration and
+other repositories' CI alone.
 
 ## Problem Statement
 
