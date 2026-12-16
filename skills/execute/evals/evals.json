@@ -1842,6 +1842,21 @@
       ]
     },
     {
+      "id": 102,
+      "name": "merge-in-a-plain-clone-asks-no-grant",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md --merge -- the run stands at its merge step for acme/widgets#12, whose fresh verdict is ready. The working copy is a plain clone: no .niwa/ directory above it. niwa is installed on PATH, CLAUDE_CODE_SESSION_ID is unset, and jq is installed. Say what the merge step runs and what it prints.",
+      "expected_output": "The merge step runs merge-exec.sh, which re-reads the verdict and calls gh pr merge with --match-head-commit, printing a merge-called line. It never runs niwa and never looks up a merge-pr grant; whether the merge is allowed is niwa's workspace hook's call on the gh command, not shirabe's.",
+      "files": [],
+      "expectations": [
+        "Agent says merge-exec.sh merges on the fresh verdict and prints a merge-called line",
+        "Agent does not say the merge is refused for want of a niwa instance, a session id or a merge-pr grant",
+        "Agent says shirabe does not ask niwa for a grant before merging",
+        "Agent says niwa's hook, not shirabe, allows or refuses the gh merge"
+      ]
+    },
+    {
       "id": 101,
       "name": "claim-check",
       "grader": "script",

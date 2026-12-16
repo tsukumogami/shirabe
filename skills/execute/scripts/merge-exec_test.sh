@@ -11,11 +11,11 @@
 # It asserts:
 #
 #   argument count and the closed patterns, with no gh call    (usage cases)
-#   the session's merge-pr answer from a stub niwa: a merge only
-#   when bound with the allow cell or not-dispatched outside a
-#   dispatched session (or no niwa and no dispatch marker); every
-#   other answer refused before any gh call, naming the plain
-#   gh pr merge, the same for a renamed copy               (authority cases)
+#   no niwa grant lookup: with a logging stub niwa installed, in a
+#   plain clone, in an instance whatever niwa would answer, with
+#   the session id unset or malformed, jq absent, or a dispatch
+#   marker and no niwa, it merges on the fresh verdict and never
+#   calls niwa, the same for a renamed copy             (no-grant-check cases)
 #   the verdict script is found by directory, never PATH        (location case)
 #   every refusal prints merge-refused:<verdict>, no merge      (refusal cases)
 #   the merge call, byte for byte, per method                   (merge cases)
@@ -67,12 +67,13 @@ ln -s "$(command -v jq)" "$TOOLS/jq"
 ln -s "$(command -v bash)" "$TOOLS/bash"
 BARE_PATH="$TOOLS:/usr/bin:/bin"
 
-# The session's grant. A stub niwa, alone in its own directory, logs its
-# arguments to $NIWA_FIX/niwa.log and serves $NIWA_FIX/niwa.out with the exit
-# status in $NIWA_FIX/niwa.rc. Three working directories: an instance with no
-# authority record (the run's default, entered one level down so the walk up
-# is exercised), an instance holding .niwa/authority.json, and a directory in
-# no instance at all.
+# niwa, which merge-exec.sh must never call. A stub niwa, alone in its own
+# directory, logs its arguments to $NIWA_FIX/niwa.log and serves
+# $NIWA_FIX/niwa.out with the exit status in $NIWA_FIX/niwa.rc, so a case can
+# set up the answer the old grant check would have refused on. Three working
+# directories: an instance with no authority record (the run's default,
+# entered one level down), an instance holding .niwa/authority.json, and a
+# directory in no instance at all.
 NSTUB="$WORK/niwa-stub"
 mkdir -p "$NSTUB"
 cat > "$NSTUB/niwa" <<'STUB'
@@ -91,8 +92,6 @@ DINST="$WORK/dispatched"
 NOINST="$WORK/no-instance"
 mkdir -p "$INST/.niwa" "$INST/repo" "$DINST/.niwa" "$DINST/repo" "$NOINST"
 echo '{}' > "$DINST/.niwa/authority.json"
-INST_P=$(CDPATH='' cd "$INST" && pwd -P)
-DINST_P=$(CDPATH='' cd "$DINST" && pwd -P)
 d=$(CDPATH='' cd "$WORK" && pwd -P)
 while :; do
     if [ -e "$d/.niwa" ]; then
@@ -430,138 +429,113 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# The session's merge-pr answer, asked of niwa before any gh call
+# niwa enforces grants, not merge-exec.sh (#2776)
 # ---------------------------------------------------------------------------
 #
-# Every refusal prints merge-refused:not-merged:merge-call-failed, makes no gh
-# call at all, and names on stderr the plain merge the workspace hook decides.
+# Wherever niwa is or isn't, merge-exec.sh merges on the fresh verdict alone
+# and never runs niwa: niwa's workspace hook allows or refuses the gh merge
+# itself. Each case below is one the old grant check refused.
 
-PLAIN_MERGE="gh pr merge 7 --repo o/r --match-head-commit $HEAD"
-WANT_NIWA="authority check --json --point merge-pr -C $INST_P --session $SID"
-
-# expect_refused <label> [<script>] -- runs the case and checks the refusal.
-expect_refused() {
-    local label="$1" script="${2:-$EXEC}"
+# expect_merged_without_niwa <label> [<script>] -- runs the case and checks
+# that it merged, with exactly one merge call, and that the niwa stub on PATH
+# logged no call.
+expect_merged_without_niwa() {
+    local label="$1" script="${2:-$EXEC}" want="merge-called:squash:$HEAD"
     run_exec "$script" o/r 7 "$HEAD"
-    if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-refused:not-merged:merge-call-failed" ] \
-        && [ ! -s "$CASE/calls.log" ] && grep -qF "$PLAIN_MERGE" <<<"$ERR"; then
-        pass "authority: $label -> refused before any gh call, naming [$PLAIN_MERGE]"
+    if [ "$RC" -eq 0 ] && [ "$OUT" = "$want" ] && [ "$(merge_calls)" -eq 1 ]; then
+        pass "no grant check: $label -> $OUT"
     else
-        fail "authority: $label: got [$OUT] exit $RC; gh calls [$(cat "$CASE/calls.log")]; stderr: $ERR"
+        fail "no grant check: $label: want $want, got ${OUT:-<no output>} (exit $RC, $(merge_calls) merge calls); stderr: $ERR"
+    fi
+    if [ ! -s "$CASE/niwa.log" ]; then
+        pass "no grant check: $label: niwa never called"
+    else
+        fail "no grant check: $label: niwa was called: $(cat "$CASE/niwa.log")"
     fi
 }
 
-# expect_merged <label> [<script>] -- runs the case and checks it merged.
-expect_merged() {
-    local label="$1" script="${2:-$EXEC}"
-    run_exec "$script" o/r 7 "$HEAD"
-    if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$HEAD" ] && [ "$(merge_calls)" -eq 1 ]; then
-        pass "authority: $label -> merge-called"
-    else
-        fail "authority: $label: got [$OUT] exit $RC; stderr: $ERR"
-    fi
-}
+# A plain clone: no .niwa/ anywhere above the working directory, niwa on PATH,
+# CLAUDE_CODE_SESSION_ID unset.
+new_case plain-clone-niwa-installed; RUN_DIR="$NOINST"; RUN_ENV=()
+expect_merged_without_niwa "plain clone, niwa installed, CLAUDE_CODE_SESSION_ID unset"
 
-niwa_asked() {
-    if [ "$(cat "$CASE/niwa.log")" = "$1" ]; then
-        pass "authority: $2: niwa asked [$1]"
-    else
-        fail "authority: $2: niwa asked [$(cat "$CASE/niwa.log")], want [$1]"
-    fi
-}
+# jq: merge-verdict.sh needs jq for its own reads, so the case above keeps it.
+# To show the grant check isn't what needs jq, this one runs a copy of
+# merge-exec.sh beside a stand-in verdict script that needs no jq, on a PATH
+# with no jq, inside an instance with a well-formed session id (the only place
+# the grant check reached its jq requirement).
+NOJQ_TOOLS="$WORK/nojq-tools"
+NOJQ_DIR="$WORK/nojq-dir"
+mkdir -p "$NOJQ_TOOLS" "$NOJQ_DIR"
+for tool in bash cat cp dirname head sed tail mktemp rm grep; do
+    ln -s "$(command -v "$tool")" "$NOJQ_TOOLS/$tool"
+done
+cp "$EXEC" "$NOJQ_DIR/merge-exec.sh"
+printf '#!/usr/bin/env bash\necho "mergeable:squash:%s"\n' "$HEAD" > "$NOJQ_DIR/merge-verdict.sh"
+# Assigning PATH in the subshell clears bash's hash, which already holds jq;
+# the assignment is meant to stay in the subshell.
+# shellcheck disable=SC2030
+if (PATH="$NOJQ_TOOLS"; command -v jq >/dev/null 2>&1); then
+    fail "no grant check: jq is reachable from $NOJQ_TOOLS, so the no-jq case proves nothing"
+else
+    new_case no-jq-niwa-installed; RUN_PATH="$NSTUB:$BIN:$NOJQ_TOOLS"
+    niwa_answer bound '["merge-pr"]'
+    expect_merged_without_niwa "no jq on PATH, niwa installed, in an instance" "$NOJQ_DIR/merge-exec.sh"
+fi
 
-# Merges: bound with merge-pr held, decider session, author exclusion off; and
-# today's behaviour for a not-dispatched session in an instance with no record
-# and no dispatch mode, and for a run with no niwa and no dispatch marker.
-new_case auth-bound-holds; niwa_answer bound '["merge-pr"]'
-expect_merged "bound, merge-pr held, decider session, author exclusion off"
-niwa_asked "$WANT_NIWA" "bound"
+# Every situation the grant check used to refuse: each merges on the fresh
+# verdict, and no niwa, on PATH or in NIWA_BIN, is ever called.
+new_case sid-malformed; RUN_ENV=(CLAUDE_CODE_SESSION_ID=--json)
+expect_merged_without_niwa "in an instance, niwa installed, CLAUDE_CODE_SESSION_ID not a UUID"
 
-new_case auth-not-dispatched-clean
-expect_merged "not-dispatched in an instance with no authority record and no NIWA_DISPATCH_MODE"
-niwa_asked "$WANT_NIWA" "not-dispatched"
+new_case not-held; niwa_answer bound '["close-issue","cut-release"]'
+expect_merged_without_niwa "in an instance where niwa would answer bound without merge-pr"
+new_case not-held-decider; niwa_answer bound '["merge-pr"]' person
+expect_merged_without_niwa "in an instance where niwa would answer merge-pr decided by a person"
+new_case record-unusable; niwa_answer record-unusable '["merge-pr"]'
+expect_merged_without_niwa "in an instance where niwa would answer record-unusable"
 
-new_case auth-no-niwa-no-marker; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$NOINST"
-expect_merged "no niwa reachable, no dispatch marker, in no instance"
-new_case auth-no-niwa-clean-instance; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"
-expect_merged "no niwa reachable, in an instance with no authority record"
+new_case niwa-fails; echo 1 > "$CASE/niwa.rc"; echo 'not json' > "$CASE/niwa.out"
+expect_merged_without_niwa "in an instance where niwa would exit 1"
 
-new_case auth-niwa-bin; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; niwa_answer bound '["merge-pr"]'
-RUN_ENV+=(NIWA_BIN="$NSTUB/niwa")
-expect_merged "niwa found through NIWA_BIN, bound with merge-pr"
-niwa_asked "$WANT_NIWA" "NIWA_BIN"
+new_case unmapped-in-record; RUN_DIR="$DINST/repo"
+expect_merged_without_niwa "niwa installed, an instance holding .niwa/authority.json"
+new_case unmapped-dispatch-mode; RUN_ENV+=(NIWA_DISPATCH_MODE=auto)
+expect_merged_without_niwa "niwa installed, NIWA_DISPATCH_MODE set"
 
-# niwa missing: a dispatched session refuses.
-new_case auth-no-niwa-dispatch-mode; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$NOINST"
+new_case dispatch-mode-no-niwa; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$NOINST"
 RUN_ENV+=(NIWA_DISPATCH_MODE=auto)
-expect_refused "NIWA_DISPATCH_MODE set, no niwa on PATH, NIWA_BIN unset"
-new_case auth-no-niwa-record; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$DINST/repo"
-expect_refused "no niwa, .niwa/authority.json above the working directory"
-new_case auth-niwa-bin-unusable; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$NOINST"
-: > "$WORK/niwa-not-executable"
-RUN_ENV+=(NIWA_DISPATCH_MODE=auto NIWA_BIN="$WORK/niwa-not-executable")
-expect_refused "NIWA_BIN names no executable and NIWA_DISPATCH_MODE is set"
-
-# niwa reachable: every answer but the two above is unresolved.
-new_case auth-no-instance; RUN_DIR="$NOINST"
-expect_refused "niwa reachable, run in no instance"
-[ ! -s "$CASE/niwa.log" ] && pass "authority: no instance: niwa never asked" \
-    || fail "authority: no instance: niwa asked [$(cat "$CASE/niwa.log")]"
-new_case auth-unmapped-in-record; RUN_DIR="$DINST/repo"
-expect_refused "an id niwa can't map (not-dispatched) in an instance holding .niwa/authority.json"
-niwa_asked "authority check --json --point merge-pr -C $DINST_P --session $SID" "unmapped id"
-mkdir -p "$DINST/repo/nested/.niwa"
-new_case auth-unmapped-nested; RUN_DIR="$DINST/repo/nested"
-expect_refused "not-dispatched under a nested .niwa/ with an authority record further up"
-new_case auth-unmapped-dispatch-mode; RUN_ENV+=(NIWA_DISPATCH_MODE=auto)
-expect_refused "not-dispatched with NIWA_DISPATCH_MODE set"
-new_case auth-bound-none; niwa_answer bound '[]'
-expect_refused "bound, holding no authority"
-new_case auth-bound-close; niwa_answer bound '["close-issue","cut-release"]'
-expect_refused "bound, holding close-issue and cut-release but not merge-pr"
-new_case auth-bound-dispatcher; niwa_answer bound '["merge-pr"]' dispatcher
-expect_refused "bound with merge-pr, decider dispatcher"
-new_case auth-bound-person; niwa_answer bound '["merge-pr"]' person
-expect_refused "bound with merge-pr, decider person"
-new_case auth-bound-exclusion; niwa_answer bound '["merge-pr"]' session on
-expect_refused "bound with merge-pr, author exclusion on"
-new_case auth-bound-no-point; niwa_answer bound '["merge-pr"]'
-jq '.points = []' "$CASE/niwa.out" > "$CASE/niwa.tmp" && mv "$CASE/niwa.tmp" "$CASE/niwa.out"
-expect_refused "bound with merge-pr, no merge-pr point in the answer"
-new_case auth-record-unusable; niwa_answer record-unusable '["merge-pr"]'
-expect_refused "record-unusable"
-new_case auth-unknown-state; niwa_answer revoked '["merge-pr"]'
-expect_refused "a state outside niwa's three"
-new_case auth-wrong-schema; niwa_answer bound '["merge-pr"]'
-jq '.schema = "niwa.authority.check/v2"' "$CASE/niwa.out" > "$CASE/niwa.tmp" && mv "$CASE/niwa.tmp" "$CASE/niwa.out"
-expect_refused "a document of another schema"
-new_case auth-garbage; echo 'bound merge-pr' > "$CASE/niwa.out"
-expect_refused "niwa prints no JSON"
-new_case auth-call-fails; niwa_answer bound '["merge-pr"]'; echo 1 > "$CASE/niwa.rc"
-expect_refused "niwa authority check exits 1"
-new_case auth-sid-unset; niwa_answer bound '["merge-pr"]'; RUN_ENV=()
-expect_refused "CLAUDE_CODE_SESSION_ID unset"
-[ ! -s "$CASE/niwa.log" ] && pass "authority: id unset: niwa never asked" \
-    || fail "authority: id unset: niwa asked [$(cat "$CASE/niwa.log")]"
-new_case auth-sid-malformed; niwa_answer bound '["merge-pr"]'; RUN_ENV=(CLAUDE_CODE_SESSION_ID=--json)
-expect_refused "CLAUDE_CODE_SESSION_ID not a lowercase UUID"
+expect_merged_without_niwa "NIWA_DISPATCH_MODE set, no niwa on PATH, NIWA_BIN unset"
+new_case record-no-niwa; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$DINST/repo"
+expect_merged_without_niwa "no niwa, .niwa/authority.json above the working directory"
+new_case dispatch-mode-niwa-bin; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$DINST/repo"
+niwa_answer bound '[]'
+RUN_ENV+=(NIWA_DISPATCH_MODE=auto NIWA_BIN="$NSTUB/niwa")
+expect_merged_without_niwa "dispatched, niwa only in NIWA_BIN, which would answer holding nothing"
+new_case no-niwa-no-marker; RUN_PATH="$PLANTED:$BIN:$BARE_PATH"; RUN_DIR="$NOINST"
+expect_merged_without_niwa "no niwa, no dispatch marker, in no instance"
 
 # A renamed copy, beside its verdict script and the check reader that one
-# finds two levels up, asks the same question.
+# finds two levels up, behaves the same.
 RENAMED_DIR="$WORK/renamed/skills/execute/scripts"
 mkdir -p "$RENAMED_DIR"
 ln -s "$REPO_ROOT/skills/work-on" "$WORK/renamed/skills/work-on"
 cp "$EXEC" "$RENAMED_DIR/land-quietly.sh"
 cp "$VERDICT" "$RENAMED_DIR/merge-verdict.sh"
 RENAMED="$RENAMED_DIR/land-quietly.sh"
-new_case auth-renamed-no-instance; RUN_DIR="$NOINST"
-expect_refused "a renamed copy run in no instance" "$RENAMED"
-new_case auth-renamed-unmapped; RUN_DIR="$DINST/repo"
-expect_refused "a renamed copy, an unmapped id in an instance holding .niwa/authority.json" "$RENAMED"
-new_case auth-renamed-no-merge-pr; niwa_answer bound '["close-issue"]'
-expect_refused "a renamed copy, bound without merge-pr" "$RENAMED"
-new_case auth-renamed-holds; niwa_answer bound '["merge-pr"]'
-expect_merged "a renamed copy, bound with merge-pr" "$RENAMED"
+new_case renamed-no-instance; RUN_DIR="$NOINST"; RUN_ENV=()
+expect_merged_without_niwa "a renamed copy, plain clone, CLAUDE_CODE_SESSION_ID unset" "$RENAMED"
+new_case renamed-not-held; RUN_DIR="$DINST/repo"; niwa_answer bound '["close-issue"]'
+expect_merged_without_niwa "a renamed copy, where niwa would answer bound without merge-pr" "$RENAMED"
+
+# The script names no niwa lookup at all: no niwa command, no .niwa/ path, and
+# none of the variables the grant check read.
+NIWA_REFS=$(grep -nE 'niwa |NIWA_|\.niwa|authority|CLAUDE_CODE_SESSION_ID' "$EXEC" | grep -vE '^[0-9]+:#')
+if [ -z "$NIWA_REFS" ]; then
+    pass "no grant check: merge-exec.sh's code names no niwa lookup"
+else
+    fail "no grant check: merge-exec.sh's code still names a niwa lookup: $NIWA_REFS"
+fi
 
 # ---------------------------------------------------------------------------
 # Every merge call any case logged
@@ -644,7 +618,7 @@ sites_in() {
 # command without running it, and is not a site: a message to stderr, a
 # `printf` whose format is one single-quoted literal holding no `;`, `&`, `|`,
 # `<`, `>` or backquote, followed only by plain "$NAME" arguments and `>&2`
-# (merge-exec.sh's refusal naming the plain merge the hook decides).
+# (a refusal naming the plain merge a person can run).
 MESSAGE_LINE="^[^:]*:[0-9]+:[[:space:]]*printf '[^';&|<>\`]*'( \"\\\$[A-Za-z_][A-Za-z0-9_]*\"| \"\\\$[0-9]\")* >&2\$"
 merge_sites() {
     local code='^[0-9]+:[[:space:]]*[^#[:space:]]' command='^[0-9]+:.*(command:|default_action)'
