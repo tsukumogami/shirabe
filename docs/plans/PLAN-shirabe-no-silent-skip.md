@@ -6,9 +6,9 @@ split_mode_source: intent
 split_rationale: |
   Incremental Value. Three units each stop one kind of false pass on their
   own: the skip-signal group makes a self-skipped suite fail CI instead of
-  passing, the disabled-cases group makes a disabled case visible and gated
-  on its issue, and the eval-coverage group makes an empty eval selection
-  fail and coverage count only cases that run. Each is reviewable and useful
+  passing, the disabled-cases group makes a disabled case visible and warns
+  once its issue closes, and the eval-coverage group makes an empty eval
+  selection say so and coverage count only cases that run. Each is reviewable and useful
   if the others never land, and the skip-signal migration alone touches
   about 212 files, which keeps it apart from the evals.json edits.
 tracking_level: none
@@ -26,9 +26,19 @@ Active
 ## Scope Summary
 
 Make a self-skipped suite, an eval run that ran no case and an unrun eval
-case impossible to read as a pass, and count and gate disabled cases, by
-changing shirabe's test runners, eval tooling, tests, CI and their docs only.
-No skill's SKILL.md, references, koto template or the shirabe binary changes.
+case impossible to read as a pass, and count disabled cases and warn when
+their issue closes, by changing shirabe's test runners, eval tooling, tests,
+CI and their docs only. No skill's SKILL.md, references, koto template or
+the shirabe binary changes.
+
+By maintainer decision, a red check must not be a wall: an agent has to be
+able to proceed past a reported problem on its own judgment, leaving a
+trace, without needing the owner, and the tooling doesn't grow gates with
+no route around them. A skip or a newly surfaced gap is still reported,
+not hidden. So an undeclared self-skip under `CI` still fails, with a
+message naming the declaration that gets past it, while an eval run that
+executed no case, an uncovered skill and a disabled case whose issue has
+closed are warnings.
 
 The work resolves #214, #202, #327, #258, #2561 and #1822, and item 3 of
 #1626; the pull requests close the ones they resolve. #1242 and items 1 and 2
@@ -40,8 +50,8 @@ of scope too: case 15 is disabled against it, not fixed.
 **Horizontal.** The design changes existing test tooling in phases with
 stable interfaces between them (exit 87 with a `SUITE-SKIPPED:` line, the
 result words `self-skipped` and `self-skipped (declared)`, the `DISABLED`
-marker, the `description` grader and exit 4), so each issue builds one part
-fully. There is no new end-to-end flow to skeleton.
+marker, the `description` grader and the no-case line), so each issue
+builds one part fully. There is no new end-to-end flow to skeleton.
 
 The issues follow the design's implementation phases. In the skip-signal
 group the launchers land before the migration, so a migrated suite can only
@@ -173,10 +183,11 @@ Lists and declarations:
 - [ ] Every chained entry the static rule flags in `scripts/ci/*.list` and `scripts/bash-floor/*.list` is reordered so the suite that can skip runs last, or split into separate entries where two suites in one chain can both skip; no suite is dropped from any list.
 - [ ] `scripts/ci/declared-skips.tsv` gains one row per skip CI expects by design, each with scope, suite, an expected reason the suite's `SUITE-SKIPPED:` text actually starts with, and why it is expected (at least the bash-floor Docker leg's koto-dependent suites, the entry-floor takeover load suite, and the CI-only load suite, as the PR's CI run shows them).
 - [ ] The PR's CI run, with `CI` set on every list, reports no undeclared `self-skipped` suite; every skip it reports reads `self-skipped (declared)`.
+- [ ] The error message `suite_run_skip_policy` in `scripts/lib/suite-run.sh` prints when an undeclared skip fails under a non-empty `CI` names the route past it: add a row to `scripts/ci/declared-skips.tsv` with the expected reason and why the skip is expected. A test in `scripts/lib/suite-run_test.sh` checks the message names the file and both fields. (This lands here rather than in Issue 2, whose code is already reviewed.)
 
 Docs:
 
-- [ ] `CLAUDE.md` and `AGENTS.md` describe the whole-suite skip contract: a suite skips itself only through `suite_skip "<reason>"`, which exits 87; launchers report it as `self-skipped`; under a non-empty `CI` an undeclared skip fails; a deliberate CI skip is declared in `scripts/ci/declared-skips.tsv` with its expected reason; a suite that can skip comes last in a chained list entry; and `check-whole-suite-skip.sh` enforces this. Neither file still tells contributors to skip with `echo "SKIP: ..."; exit 0`.
+- [ ] `CLAUDE.md` and `AGENTS.md` describe the whole-suite skip contract: a suite skips itself only through `suite_skip "<reason>"`, which exits 87; launchers report it as `self-skipped`; under a non-empty `CI` an undeclared skip fails; a deliberate CI skip is declared in `scripts/ci/declared-skips.tsv` with its expected reason; a suite that can skip comes last in a chained list entry; and `check-whole-suite-skip.sh` enforces this. Both describe adding such a row, with the expected reason and why, as the agent's own route past a red skip, taken on its own judgment without waiting for the owner, with the row as its trace. Neither file still tells contributors to skip with `echo "SKIP: ..."; exit 0`.
 
 Downstream:
 
@@ -184,13 +195,13 @@ Downstream:
 
 **Dependencies**: Blocked by <<ISSUE:2>>
 
-### Issue 4: feat(ci): count disabled cases and fail when their issue closes
+### Issue 4: feat(ci): count disabled cases and warn when their issue closes
 
 **Repo**: tsukumogami/shirabe
 
 **Group**: disabled-cases
 
-**Goal**: Give a case disabled inside a suite one machine-readable marker that names an issue, count it in every launcher summary, and fail CI once that issue closes.
+**Goal**: Give a case disabled inside a suite one machine-readable marker that names an issue, count it in every launcher summary, and warn in CI, naming the stale marker and the issue, once that issue closes.
 
 **Acceptance Criteria**:
 Helper
@@ -215,20 +226,20 @@ Closed-issue check
 - [ ] A call whose issue-ref argument isn't a literal (contains `$`, a command substitution or is unquoted-computed) fails the check with file and line named.
 - [ ] The ref grammar is enforced exactly: `#<n>` or `<owner>/<repo>#<n>`; `<n>` is digits without a leading zero; owner and repo start with a letter or digit and are drawn from `[A-Za-z0-9._-]`; the owner must equal this repository's owner (taken from `GITHUB_REPOSITORY`, or the `origin` remote locally). A ref naming any other owner fails.
 - [ ] Each lookup is `gh issue view --repo <owner>/<repo> --json state ... -- <n>`, with each part as its own argument; no `eval`, no shell string built from marker text.
-- [ ] The check fails on a CLOSED issue, a transferred or deleted issue, a rate-limit response, and any lookup that doesn't succeed, each naming the ref and the file and line that cite it; it passes with no calls at all.
+- [ ] On a CLOSED issue the check prints a warning naming the stale marker (its case id), the ref, and the file and line that cite it, and still exits 0. It fails on a transferred or deleted issue, a rate-limit response, and any lookup that doesn't succeed, each naming the ref and the file and line that cite it; it passes with no calls at all.
 - [ ] Ref and reason text the check echoes into `::error` annotations is cleaned like the launchers' text: control characters dropped, a leading `::` removed, cut at 200 characters.
-- [ ] `scripts/check-disabled-cases_test.sh` drives the check through `scripts/lib/gh-issue-testlib.sh` (extending its `gh issue view` stand-in to answer `--json state` if needed) and covers: no calls (pass), open issue (pass), closed issue (fail), lookup failure (fail), rate limit (fail), non-literal ref (fail), each grammar violation including a leading-zero number, an option-looking part such as `--repo` or `-x`, and a foreign owner (fail). The test runs offline.
+- [ ] `scripts/check-disabled-cases_test.sh` drives the check through `scripts/lib/gh-issue-testlib.sh` (extending its `gh issue view` stand-in to answer `--json state` if needed) and covers: no calls (pass), open issue (pass, no warning), closed issue (pass, with a warning naming the case id and the issue), lookup failure (fail), rate limit (fail), non-literal ref (fail), each grammar violation including a leading-zero number, an option-looking part such as `--repo` or `-x`, and a foreign owner (fail). The test runs offline.
 - [ ] The test is added to `scripts/ci/static-checks.list` so it runs in `ci-static.yml`'s static-checks step; the check itself is not in a list (it needs a token).
 
 CI wiring
 
-- [ ] `.github/workflows/ci-static.yml` gains `issues: read` in its permissions and a separate step running `bash scripts/check-disabled-cases.sh`, with `GH_TOKEN: ${{ github.token }}` set on that step alone. The step runs on pull requests and pushes to `main`, and the workflow still never uses `pull_request_target`.
+- [ ] `.github/workflows/ci-static.yml` gains `issues: read` in its permissions and a separate step running `bash scripts/check-disabled-cases.sh`, with `GH_TOKEN: ${{ github.token }}` set on that step alone. The step runs on pull requests and pushes to `main`, reports a closed issue as a warning and passes, and the workflow still never uses `pull_request_target`.
 - [ ] The `proof-ci-static` caller job in `.github/workflows/build-and-test.yml` gains `issues: read`, so the called workflow still gets every permission it declares.
 - [ ] `scripts/check-ci-layout.sh` adds `issues` to `MERGED_EXTRA_READ`, at `read` only (`issues: write` on a merged job still fails); `scripts/check-ci-layout_test.sh` gains cases for both, and `check-ci-layout.sh` passes against the updated workflows.
 
 Docs
 
-- [ ] `CLAUDE.md` and `AGENTS.md` describe the disabled-case marker: how to disable a case with `case_disabled`, the ref grammar and owner rule, that the marker is counted in every launcher summary, and that CI fails once the named issue closes, so re-enabling the case is the fix. They also tell reviewers to read changes to `case_disabled` calls as test-policy changes.
+- [ ] `CLAUDE.md` and `AGENTS.md` describe the disabled-case marker: how to disable a case with `case_disabled`, the ref grammar and owner rule, that the marker is counted in every launcher summary, and that CI warns, naming the case and the issue, once the named issue closes, so re-enabling the case is the fix. They also tell reviewers to read changes to `case_disabled` calls as test-policy changes.
 
 Downstream
 
@@ -236,13 +247,13 @@ Downstream
 
 **Dependencies**: Blocked by <<ISSUE:2>>, <<ISSUE:3>>
 
-### Issue 5: feat(evals): declare description cases and fail empty selections
+### Issue 5: feat(evals): declare description cases and report empty selections
 
 **Repo**: tsukumogami/shirabe
 
 **Group**: eval-coverage
 
-**Goal**: Mark every unrun eval case as a declared `"grader": "description"`, make a selection that ran no case exit 4, and name and ratchet the skills with no script case.
+**Goal**: Mark every unrun eval case as a declared `"grader": "description"`, make a selection that ran no case say so plainly while exiting 0, and warn by name about the skills with no script case.
 
 **Acceptance Criteria**:
 Descriptions:
@@ -256,29 +267,29 @@ The runner, `scripts/lib/script-cases.py`:
 
 - [ ] A description case prints `DESCRIBED <id> <name>` and is never counted as run, passed, failed or refused.
 - [ ] `REFUSED` is printed only for an unknown grader and for a containment refusal, never for a description.
-- [ ] A `<skill>` selection, or a `<skill> --scenario <a,b,...>` selection, that runs no script case exits 4. A selection that ran at least one case keeps today's 0 (all passed) or 1 (a failure); usage, read and prerequisite errors keep 2 and 3.
-- [ ] `--all` keeps its exit codes (0 or 1, plus the existing 2 and 3), prints `uncovered: <skill>` for each skill with no script case, and adds `"uncovered": true|false` to every per-skill entry of its `script-cases-summary/v1` JSON.
+- [ ] A `<skill>` selection, or a `<skill> --scenario <a,b,...>` selection, that runs no script case prints `no case ran: <skill>: <why>` (only descriptions, or no case matched the selection) in place of `0 of 0 passed`, and exits 0. A selection that ran at least one case keeps today's 0 (all passed) or 1 (a failure); usage, read and prerequisite errors keep 2 and 3. No new exit code is added.
+- [ ] `--all` keeps its exit codes (0 or 1, plus the existing 2 and 3), prints `warning: uncovered: <skill>` for each skill with no script case, and adds `"uncovered": true|false` to every per-skill entry of its `script-cases-summary/v1` JSON.
 - [ ] `--for <skill>` keeps exit 0 when nothing touches the skill and prints `script cases: no case touches <skill>`.
-- [ ] The module docstring's exit-code and output sections document `DESCRIBED`, exit 4 and `uncovered`.
-- [ ] `scripts/run-evals.sh <skill>` exits 4 for a skill with only description cases (it hands off to `script-cases.py` with `exec`, so this needs only a test, and its exit-code comment block gains the 4).
+- [ ] The module docstring's output section documents `DESCRIBED`, the `no case ran:` line and `uncovered`; its exit-code section is unchanged.
+- [ ] `scripts/run-evals.sh <skill>` prints the `no case ran:` line naming the skill and exits 0 for a skill with only description cases (it hands off to `script-cases.py` with `exec`, so this needs only a test).
 
 Consumers:
 
 - [ ] `scripts/lib/eval-pass-rates.py` accepts the `uncovered` key in a `script-cases-summary/v1` skill entry and refuses a non-boolean value; its graded `run-evals-summary/v1` branch is removed. `scripts/lib/eval-pass-rates_test.py` is updated to match.
 - [ ] `scripts/release-eval-check.sh` prints `uncovered skills: <names>` (comma-separated, name order) on the line after `model-graded cases: not run`, and prints `uncovered skills: none` when there are none. Its "gamma" fixture in `scripts/release-eval-check_test.sh` (one case, no script case) is updated to a description case and the test asserts gamma appears in the uncovered line.
-- [ ] `scripts/check-skill.sh` treats exit 4 from the case runner as a failure with a message naming the skill as having no script case, not as `ok`. The two `ok: script cases (0 of 0 passed)` expectations in `scripts/check-skill_test.sh` are replaced to match.
-- [ ] `scripts/eval-workflows_test.sh` pins that `.github/workflows/run-evals.yml` fails the job on a non-zero exit from `scripts/run-evals.sh`, so exit 4 fails a manual run with no workflow change.
+- [ ] `scripts/check-skill.sh` shows the case runner's `no case ran:` line naming the skill in place of `ok: script cases (0 of 0 passed)`, and doesn't fail on it. The two `ok: script cases (0 of 0 passed)` expectations in `scripts/check-skill_test.sh` are replaced to match.
+- [ ] `scripts/eval-workflows_test.sh` pins that `.github/workflows/run-evals.yml` passes the job for a skill with only description cases and its log shows the `no case ran:` line, with no workflow change.
 
-Coverage ratchet:
+Coverage:
 
-- [ ] `scripts/ci/uncovered-skills.txt` exists, one skill per line with `#` comments allowed, listing exactly the skills with no script case at merge time (at least brief, charter, comp, inflight, plan, prd, review-plan, strategy, vision, writing-style).
-- [ ] `scripts/check-evals-exist.sh` counts `"grader": "script"` cases per skill, not every entry. It fails (exit 1, naming the skill) when a skill has no script case and isn't on the list, and when a listed skill now has a script case or no longer exists, so the list only shrinks. It passes on today's tree with the committed list.
-- [ ] A test for `check-evals-exist.sh` covers an uncovered unlisted skill, a listed skill that gained a script case, and a clean pass.
+- [ ] `scripts/check-evals-exist.sh` counts `"grader": "script"` cases per skill, not every entry, and doesn't count a skill whose selection ran no case as covered. For each skill with no script case it prints `warning: uncovered: <skill>` and doesn't fail. On today's tree it passes with warnings for brief, charter, comp, inflight, plan, prd, review-plan, strategy, vision and writing-style.
+- [ ] No committed list of uncovered skills is added, and no rule fails when a skill is missing from such a list or listed while covered.
+- [ ] A test for `check-evals-exist.sh` covers an uncovered skill (warning naming it, exit 0), a skill that gained a script case (no warning), and a clean pass.
 
 Whole tree:
 
 - [ ] `scripts/check-skill.sh --changed <skill>` passes for each skill this change touches, and CI is green.
-- [ ] Must deliver: every case that `script-cases.py` doesn't run carries `"grader": "description"`, and `script-cases.py` alone owns the 0/1/4 exit codes for a selection, so the model-graded path in `run-evals.sh` is unreachable and can be removed (required by Issue 6).
+- [ ] Must deliver: every case that `script-cases.py` doesn't run carries `"grader": "description"`, and `script-cases.py` alone owns the 0/1 exit codes and the `no case ran:` line for a selection, so the model-graded path in `run-evals.sh` is unreachable and can be removed (required by Issue 6).
 
 **Dependencies**: None
 
@@ -293,9 +304,9 @@ Whole tree:
 **Acceptance Criteria**:
 Runner:
 
-- [ ] `scripts/run-evals.sh` keeps, unchanged in behaviour: the `--withhold` loop that `exec`s `scripts/ablation/ablation.py run "$@"`; the argument parse (`<skill>`, `--all`, no argument meaning `--all`, `--scenario`, `--summary-out`, and `--runs`, `--release-subset` and `--no-baseline` accepted and ignored); and the `exec` of `script-cases.py`, whose exit code (0, 1, 2, 4) is the runner's.
+- [ ] `scripts/run-evals.sh` keeps, unchanged in behaviour: the `--withhold` loop that `exec`s `scripts/ablation/ablation.py run "$@"`; the argument parse (`<skill>`, `--all`, no argument meaning `--all`, `--scenario`, `--summary-out`, and `--runs`, `--release-subset` and `--no-baseline` accepted and ignored); and the `exec` of `script-cases.py`, whose exit code (0, 1, 2) is the runner's.
 - [ ] `run-evals.sh --list` runs before any claude, koto or bash 4 check, exits 0 and lists every skill with `evals/evals.json` on a PATH that has no `claude` command; a test in `scripts/run-evals_test.sh` runs it on such a PATH.
-- [ ] `--help` prints a usage that names only the surviving options, and the file header describes only them, with exit codes 0, 1, 2, 3 (python3 or git missing) and 4.
+- [ ] `--help` prints a usage that names only the surviving options, and the file header describes only them, with exit codes 0, 1, 2 and 3 (python3 or git missing).
 - [ ] `--prep-only`, `--validate` and `--list-changed` are gone: each is rejected as an unknown option with exit 1, and a test pins that for all three.
 - [ ] `scripts/ablation/run-evals-handoff_test.sh` (the `run-evals-unchanged` entry) passes with the file unmodified.
 - [ ] Removed from `run-evals.sh`: `run_skill_evals`, `run_skill_evals_repeated`, `tally_run`, the `run-evals-summary/v1` writer, `CLASSIFY_SESSION`, the `claude -p` invocation and its permission-mode setup, the `command -v claude` check, `SHIRABE_PREFLIGHT_DISABLE`, and every function no surviving path calls. `grep -c '^[a-z_]*() {' scripts/run-evals.sh` reports only functions a surviving path calls.
@@ -322,8 +333,8 @@ Live references:
 
 Docs:
 
-- [ ] `CLAUDE.md`'s "Skill Evals" section and `AGENTS.md`'s "Eval Requirement", "Eval Structure" and "Running Evals" sections use "description" for a case marked `"grader": "description"`, "script-graded" for a `"grader": "script"` case, and "uncovered" for a skill with no script-graded case, and say descriptions never run and coverage counts script-graded cases only, checked against `scripts/ci/uncovered-skills.txt`.
-- [ ] `AGENTS.md`'s "Running Evals" lists exit 4 for a selection that ran no case and drops "0 of 0 included" and `--prep-only`.
+- [ ] `CLAUDE.md`'s "Skill Evals" section and `AGENTS.md`'s "Eval Requirement", "Eval Structure" and "Running Evals" sections use "description" for a case marked `"grader": "description"`, "script-graded" for a `"grader": "script"` case, and "uncovered" for a skill with no script-graded case, and say descriptions never run, coverage counts script-graded cases only, and an uncovered skill gets a warning naming it, not a failure.
+- [ ] `AGENTS.md`'s "Running Evals" describes the `no case ran:` line a selection that ran no case prints, exiting 0, and drops "0 of 0 included" and `--prep-only`.
 - [ ] `AGENTS.md`'s workspace tree loses `workspace/iteration-N/` and everything under it, and "The preflight check during evals" is removed or rewritten to match what the runner does.
 - [ ] The passage near the end of `AGENTS.md` that says "the model-graded scenarios cover the agent's side of that" refers to the descriptions instead.
 - [ ] `grep -n -e grading.json -e benchmark.json -e with_skill/ -e EVAL_MODEL CLAUDE.md AGENTS.md` prints nothing.
@@ -337,7 +348,7 @@ graph LR
     I1["Issue 1: pin handoff skip and teardown path"]
     I2["Issue 2: launchers report self-skipped"]
     I3["Issue 3: migrate skips to suite_skip"]
-    I4["Issue 4: count and gate disabled cases"]
+    I4["Issue 4: count disabled cases, warn on closed issues"]
     I5["Issue 5: description cases, empty selections"]
     I6["Issue 6: remove the model-graded path"]
 

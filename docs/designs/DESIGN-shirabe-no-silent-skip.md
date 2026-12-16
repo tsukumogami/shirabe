@@ -4,31 +4,34 @@ status: Planned
 problem: |
   Four suite launchers judge a suite by its exit code alone, or by a line
   pattern that can't tell a whole-suite skip from a per-case one, so a suite
-  that skipped itself reads as passed; the eval runner exits 0 on a
-  selection that ran no case and the evals-exist check counts cases that
-  never run; and a case disabled inside a suite leaves no machine-readable
-  trace. The fix has to add a skip result, a disabled-case count and a
-  no-case exit across shared shell tooling without changing any skill.
+  that skipped itself reads as passed; the eval runner reports a
+  selection that ran no case as `0 of 0 passed` and the evals-exist check
+  counts cases that never run; and a case disabled inside a suite leaves no
+  machine-readable trace. The fix has to add a skip result, a disabled-case
+  count and a no-case report across shared shell tooling without changing
+  any skill, and every failure it adds has to name a route past it.
 decision: |
   A suite skips itself by calling a shared `suite_skip` helper that prints
   a `SUITE-SKIPPED:` reason and exits 87; all four launchers judge on that
   code through one verdict function, report `self-skipped`, fail it under
   a non-empty `CI` unless `scripts/ci/declared-skips.tsv` declares the
-  suite with its expected reason, and count `DISABLED` lines printed by a
-  `case_disabled` helper. A static check keeps suites and lists on the
-  helpers, and a `ci-static.yml` step fails when an issue a disabled case
-  names is closed. The 719 unrun eval cases are marked
-  `"grader": "description"`, a selection that ran no case exits 4,
-  uncovered skills are named and ratcheted against a committed list, and
-  the unreachable model-graded path is removed.
+  suite with its expected reason (the failure names that route), and count
+  `DISABLED` lines printed by a `case_disabled` helper. A static check keeps
+  suites and lists on the helpers, and a `ci-static.yml` step warns when an
+  issue a disabled case names is closed. The 743 unrun eval cases are
+  marked `"grader": "description"`, a selection that ran no case says so
+  and exits 0, uncovered skills are named in warnings, and the unreachable
+  model-graded path is removed.
 rationale: |
   An exit code is the only signal that comes from the suite's own process,
   so fixture logs can't fake a skip, and 87 is free where the conventional
   77 already means "refused". One declaration table with a pinned reason
-  serves all four launchers' formats. The issue lookup needs a token, so it
+  serves all four launchers' formats, and is the route an agent takes past
+  a red skip on its own judgment. The issue lookup needs a token, so it
   lives in one CI step that reads source, keeping suites offline. Marking
-  descriptions in place keeps their text and the ten skills' only entries,
-  and a new exit code leaves the 0 to 3 codes consumers read untouched.
+  descriptions in place keeps their text and the ten skills' only entries.
+  An empty eval run, an uncovered skill and a closed issue are warnings by
+  maintainer decision: a red check must not be a wall.
 upstream: docs/prds/PRD-shirabe-no-silent-skip.md
 decision_provenance: inline-resolved
 ---
@@ -62,15 +65,15 @@ to report `self-skipped` (R3), apply the `CI` policy (R4) and read one form
 of declaration for skips CI expects (R5).
 
 The eval runner, `scripts/lib/script-cases.py` behind `scripts/run-evals.sh`,
-runs only `grader: "script"` cases, lists the 719 cases with no `grader` as
+runs only `grader: "script"` cases, lists the 743 cases with no `grader` as
 `REFUSED`, and exits 0 on `0 of 0`. `check-skill.sh`, the release eval check
 and `check-evals-exist.sh` all rely on that, the last counting every entry
-as coverage. R7 to R13 ask for declared descriptions, a no-case exit,
-named uncovered skills, a ratcheted coverage list and removal of the
-unreachable model-graded path.
+as coverage. R7 to R13 ask for declared descriptions, a clear no-case line,
+warnings naming uncovered skills, coverage that counts only script cases,
+and removal of the unreachable model-graded path.
 
 A disabled case has no form at all. R14 to R16 ask for one marker naming
-an issue, a count in every summary, and a CI check that fails once a named
+an issue, a count in every summary, and a CI check that warns once a named
 issue closes. R6 and R17 close two test gaps (shirabe#1822 and the third
 item of shirabe#1626). R18 and R19 confine the change to test tooling with
 no new developer tool, and R20 updates `CLAUDE.md` and `AGENTS.md`.
@@ -80,7 +83,7 @@ no new developer tool, and R20 updates `CLAUDE.md` and `AGENTS.md`.
 - **No false skip from nested output.** Runner tests print their fixtures'
   logs, so a signal a fixture can print by accident must not change a
   suite's result. A disabled-case count may be miscounted by such output,
-  because the count fails nothing and the closed-issue gate reads source,
+  because the count fails nothing and the closed-issue check reads source,
   not logs.
 - **Survives the wrappers.** List commands run under `bash -o pipefail -c`
   and behind `scripts/ci/pinned-koto.sh` and `floor-koto.sh`.
@@ -92,6 +95,10 @@ no new developer tool, and R20 updates `CLAUDE.md` and `AGENTS.md`.
   3 and the existing refusal codes elsewhere keep their meaning.
 - **Text-preserving data edits** to 1.1 MB of hand-laid `evals.json`.
 - **Small CI surface**: a step in an existing workflow, no scheduled job.
+- **No wall without a route.** By maintainer decision, an agent has to be
+  able to proceed past a reported problem on its own judgment, leaving a
+  trace, without the owner. Every failure the design adds names its route,
+  and gaps that need no decision are warnings.
 
 ## Considered Options
 
@@ -180,7 +187,11 @@ under `CI`. A row with an empty field, the wrong column count or a scope
 naming no existing list makes the launcher exit 2 with the row named. A
 declared suite that ran in its scope gets a `stale declaration:` line and
 no change of result, which is what lets one bash-floor row be live on the
-Docker leg and stale on macOS.
+Docker leg and stale on macOS. The failure an undeclared skip causes under
+`CI` names this file and the two fields a row needs (the expected reason and
+why), so an agent that judges the skip expected can add the row itself; the
+row is the trace it leaves, and `CLAUDE.md` and `AGENTS.md` describe it as
+the agent's own route past a red skip.
 
 #### Alternatives Considered
 
@@ -198,9 +209,9 @@ change.
 
 Resolved inline.
 
-A case disabled for a known bug must be counted and shown, and the run must
-fail once its issue closes. The suites run offline, so the lookup can't
-happen in a launcher.
+A case disabled for a known bug must be counted and shown, and CI must warn
+once its issue closes. The suites run offline, so the lookup can't happen in
+a launcher.
 
 Key assumptions:
 
@@ -217,10 +228,12 @@ Key assumptions:
 `#<n>` or `<owner>/<repo>#<n>` ends the suite with exit 1. Launchers count
 `^DISABLED ` lines whatever the suite's result, so markers printed before a
 skip still count. A fixture log could inflate the count; that's accepted,
-because the count never fails anything. The gate is
+because the count never fails anything. The check is
 `scripts/check-disabled-cases.sh`, which reads `case_disabled` calls from
 tracked files and looks up each issue with `gh issue view`. It runs as its
-own step in `.github/workflows/ci-static.yml`.
+own step in `.github/workflows/ci-static.yml`. A closed issue gets a
+warning naming the stale marker (its case id) and the issue, and the step
+passes; a malformed marker or a failed lookup still fails it.
 
 #### Alternatives Considered
 
@@ -234,11 +247,16 @@ for pull requests and pushes to `main`.
 **An expiry date on the marker.** Fails on a calendar, not when the reason
 for disabling goes away.
 
-### Decision 4: Descriptions, the no-case exit, uncovered skills and the graded path
+**Failing the step on a closed issue.** The first version of this design
+did, and a maintainer decision changed it: it turns someone else's issue
+closing into a wall on an unrelated pull request, with no route past it
+but editing the suite. A warning keeps the stale marker in view.
 
-Resolved inline.
+### Decision 4: Descriptions, the no-case report, uncovered skills and the graded path
 
-The 719 cases with no `grader` never run, yet `script-cases.py` lists them
+Resolved inline. Amended later by maintainer decision.
+
+The 743 cases with no `grader` never run, yet `script-cases.py` lists them
 as refusals and `check-evals-exist.sh` counts them as coverage. Consumers
 read exit codes 0 to 3 and treat anything else as a fault.
 
@@ -246,28 +264,31 @@ Key assumptions:
 
 - `eval-pass-rates.py` accepts an added summary key once its check is
   taught it, and nothing outside the repository reads the summary.
-- The ten skills uncovered today stay on the committed list until someone
-  writes script cases.
+- The ten skills uncovered today stay uncovered, and warned about, until
+  someone writes script cases.
 
-#### Chosen: `"grader": "description"`, exit 4, an additive `uncovered` field, and a shrunken `run-evals.sh`
+#### Chosen: `"grader": "description"`, an advisory no-case line, an additive `uncovered` field, and a shrunken `run-evals.sh`
 
 A one-off edit inserts `"grader": "description"` as the first member of
-each of the 719 case objects as text. `check-evals-shape.py` requires
+each of the 743 case objects as text. `check-evals-shape.py` requires
 `grader` to be `"script"` or `"description"`. `script-cases.py` prints
 `DESCRIBED <id> <name>` for a description and never counts it; `REFUSED`
 stays for an unknown grader and a containment refusal. A `<skill>` or
-`--scenario` selection that ran no case exits 4. `--all` keeps its exit,
-prints `uncovered: <skill>` per uncovered skill, and adds
+`--scenario` selection that ran no case prints
+`no case ran: <skill>: <why>` (only descriptions, or nothing matched the
+selection) and exits 0. `--all` keeps its exit, prints
+`warning: uncovered: <skill>` per uncovered skill, and adds
 `"uncovered": true|false` per skill to its `script-cases-summary/v1` JSON.
 `--for` keeps exit 0 and prints `script cases: no case touches <skill>`.
-`check-evals-exist.sh` counts script cases and checks
-`scripts/ci/uncovered-skills.txt`. `run-evals.sh` keeps its argument parse,
-the `--withhold` block unchanged, a `--list` that runs before any claude
-check, and its hand-off to `script-cases.py`.
+`check-evals-exist.sh` counts script cases, prints
+`warning: uncovered: <skill>` for a skill with none, and doesn't fail on
+it; it keeps no list of uncovered skills. `run-evals.sh` keeps its
+argument parse, the `--withhold` block unchanged, a `--list` that runs
+before any claude check, and its hand-off to `script-cases.py`.
 
 #### Alternatives Considered
 
-**Deleting the 719 cases.** Loses the only written account of the
+**Deleting the 743 cases.** Loses the only written account of the
 behaviour each describes and drops ten skills' only entries.
 
 **Moving descriptions to another key or file.** A cleaner end state, but
@@ -277,8 +298,20 @@ every reader of the `evals` list needs retargeting, a far larger diff.
 release check read 1 as "look for FAIL lines", so they'd fail with nothing
 to show or swallow it.
 
+**A dedicated non-zero exit for a selection that ran nothing.** The first
+version of this design gave it a code of its own (4), and a maintainer
+decision dropped it: an empty run is a gap to report, not a fault to stop
+on, and a code that fails the manual eval workflow and `check-skill.sh`
+gives an agent no route past it.
+
 **Failing `--all` on an uncovered skill.** Blocks every release until ten
-skills gain script cases; the committed list ratchets instead.
+skills gain script cases.
+
+**A committed list of known uncovered skills that only shrinks.** The first
+version ratcheted `check-evals-exist.sh` against such a list, failing on a
+skill missing from it or listed while covered. Dropped by the same
+maintainer decision: it's a gate with no route around it but editing a
+policy file, and the per-skill warning already keeps the gap in view.
 
 ### Decision 5: Chained CI list entries
 
@@ -308,25 +341,30 @@ splitting them doubles entries for nothing.
 
 ## Decision Outcome
 
-Every new state that changes a result is carried by an exit code nested
-output can't forge: 87 for a suite that skipped itself, 4 for an eval
-selection that ran nothing. Text is read only to explain a state already
-established (the reason after an 87) or to count something that fails
-nothing (the `DISABLED` lines). The one check that reaches GitHub reads
-source, not logs, and runs outside every launcher, so suites stay offline.
+The one new state that changes a result is carried by an exit code nested
+output can't forge: 87 for a suite that skipped itself. Text is read only to
+explain a state already established (the reason after an 87), to count
+something that fails nothing (the `DISABLED` lines), or to report a gap
+that fails nothing (an eval selection that ran no case, an uncovered
+skill). The one check that reaches GitHub reads source, not logs, and runs
+outside every launcher, so suites stay offline; a closed issue it finds is
+a warning.
 
 The four launchers share one verdict function, one declaration reader and
 one marker counter, so `self-skipped`, `self-skipped (declared)`, stale
 declarations and disabled counts read the same everywhere. Declarations
 pin the expected reason, so a declared suite can't skip for a new reason
-unnoticed. Nested runners pass 87 up for a single selected suite, so
-`check-skill.sh` sees coordinate's and work-on's skips too.
+unnoticed. The one failure an undeclared skip causes names the
+declaration as the route past it, so an agent can proceed on its own
+judgment and leave the row as its trace. Nested runners pass 87 up for a
+single selected suite, so `check-skill.sh` sees coordinate's and work-on's
+skips too.
 
 On the eval side, descriptions become a declared kind of case rather than
-a refusal, coverage counts only what runs, and the uncovered list turns ten
-silent gaps into a ratchet. Removing the graded path takes away the code
-those gaps hid behind, which lets shirabe#2561 and shirabe#258 close
-without repairing it.
+a refusal, coverage counts only what runs, and a warning per uncovered
+skill turns ten silent gaps into named ones. Removing the graded path takes
+away the code those gaps hid behind, which lets shirabe#2561 and
+shirabe#258 close without repairing it.
 
 ## Solution Architecture
 
@@ -337,10 +375,10 @@ disabled case by printing a `DISABLED` line through `case_disabled`. Each
 launcher turns a suite's exit code and log into one result through shared
 functions, applies the `CI` policy and the declarations, and shows
 disabled counts. A static check keeps suites and lists on the helpers, and
-a CI step checks the issues disabled cases name. `script-cases.py` tells
-descriptions from refusals, exits 4 on an empty selection, and marks
-uncovered skills; `check-evals-exist.sh` ratchets against a committed list;
-`run-evals.sh` loses its graded path.
+a CI step warns on closed issues that disabled cases name. `script-cases.py`
+tells descriptions from refusals, says plainly when a selection ran no case,
+and marks uncovered skills; `check-evals-exist.sh` warns on each uncovered
+skill; `run-evals.sh` loses its graded path.
 
 ### Components
 
@@ -350,9 +388,7 @@ New files:
   a constant for 87 that a Python twin in the ablation suite mirrors, with
   a test keeping the two equal.
 - `scripts/lib/case-disabled.sh`: `case_disabled`.
-- `scripts/ci/declared-skips.tsv` and `scripts/ci/uncovered-skills.txt`
-  (starting with brief, charter, comp, inflight, plan, prd, review-plan,
-  strategy, vision and writing-style).
+- `scripts/ci/declared-skips.tsv`.
 - `scripts/check-whole-suite-skip.sh` and its test, modelled on
   `check-koto-test-guard.sh` (skips comments, quotes and heredocs). It
   fails on: a `SKIP` or `skipped` print followed within three lines by
@@ -370,7 +406,9 @@ New files:
 Changed shared code in `scripts/lib/suite-run.sh`: `_sr_finish` calls
 `suite_skip_verdict` before its non-zero branch; `suite_run_declared` and
 `suite_run_skip_policy` apply declarations and the `CI` rule (`CI` set and
-non-empty fails an undeclared skip, unset or empty only reports);
+non-empty fails an undeclared skip, with a message naming
+`scripts/ci/declared-skips.tsv` and the expected-reason and why fields as
+the route past it; unset or empty only reports);
 `suite_run_disabled <log>` prints `<case-id>\t<issue-ref>` per marker; the
 summary table gains the two new words, a `disabled` column and a block of
 `stale declaration:` lines. Reasons and marker text are cleaned before
@@ -401,9 +439,9 @@ Changed eval tooling: `script-cases.py`, `check-evals-shape.py`,
 `check-evals-exist.sh`, `run-evals.sh`, and one inserted key per
 description case in the `skills/*/evals/evals.json` files.
 `scripts/lib/classify-eval-session.py` and `scripts/run-evals/fixtures/`
-are removed. `.github/workflows/run-evals.yml` already fails on any
-non-zero exit from `run-evals.sh`, so exit 4 fails the manual run with no
-workflow change; its test pins that.
+are removed. `.github/workflows/run-evals.yml` needs no change: a
+selection that ran no case exits 0, so the manual run passes and its log
+shows the no-case line; its test pins that.
 
 CI: `ci-static.yml` gains the closed-issue step and `issues: read`.
 `ci-static.yml` is also called by `build-and-test.yml`'s download-retry
@@ -418,15 +456,18 @@ removed files and the two workflow names that don't exist.
 ### Key Interfaces
 
 - Exit 87 from a suite or a single-suite runner: skipped itself; it must
-  come with a `SUITE-SKIPPED: <reason>` line or it reads as failed. Exit 4
-  from `script-cases.py` and `run-evals.sh`: the selection ran no case.
+  come with a `SUITE-SKIPPED: <reason>` line or it reads as failed.
+- `no case ran: <skill>: <why>` from `script-cases.py` and `run-evals.sh`,
+  with exit 0: the selection ran no case. `warning: uncovered: <skill>` from
+  `--all` and `check-evals-exist.sh`.
+- `warning: closed issue: <case-id> <issue-ref>` (with the suite) from
+  `check-disabled-cases.sh`, with the step passing.
 - Result words: `passed`, `failed`, `self-skipped`,
   `self-skipped (declared)`, and the engine's existing `skipped` and
   `not run`.
 - `DISABLED <case-id>: <issue-ref> <reason>`, printed only by
   `case_disabled`.
 - `declared-skips.tsv`: `<scope>\t<suite>\t<expected-reason>\t<why>`.
-- `uncovered-skills.txt`: one skill per line, `#` comments.
 - `script-cases-summary/v1` per-skill `"uncovered"`;
   `check-skill.sh --summary` `"self_skipped"`.
 - The closed-issue check's ref grammar: `#<n>` or `<owner>/<repo>#<n>`,
@@ -447,15 +488,16 @@ today.
 
 On every pull request and push to `main`, `check-disabled-cases.sh` reads
 `case_disabled` calls from the tree, fails any that isn't literal or
-doesn't match the grammar, asks GitHub for each issue's state, and fails
-the step on a closed issue, a transferred or deleted one, or any lookup
-that doesn't succeed, rate limits included. It passes with no calls.
+doesn't match the grammar, asks GitHub for each issue's state, warns on a
+closed issue naming the marker's case id and the issue, and fails the step
+on a transferred or deleted issue or any lookup that doesn't succeed, rate
+limits included. It passes with no calls, and with only warnings.
 
 For evals, `script-cases.py` classifies each case as script, description
-or refused, runs the script cases, and returns 0, 1 or 4 for a single
-selection and 0 or 1 for `--all`, with uncovered skills in its output and
-JSON. The release check prints them; the evals-exist check compares its
-own count of script cases per skill with the committed list.
+or refused, runs the script cases, and returns 0 or 1 (with the no-case
+line when nothing ran), with uncovered skills in its output and JSON. The
+release check prints them; the evals-exist check warns on each skill whose
+own count of script cases is zero.
 
 ## Implementation Approach
 
@@ -476,7 +518,8 @@ Deliverables:
 ### Phase 2: Shared verdict, declarations and launcher support
 
 Add `suite-skip.sh`, the `suite-run.sh` functions, the declaration table
-(header only), the text cleaning, and the launcher changes, with tests in
+(header only), the text cleaning, the skip-policy failure message naming
+the declaration route, and the launcher changes, with tests in
 `suite-run_test.sh`, `run-suites_test.sh`, `check-skill_test.sh`,
 `check-bash-floor_test.sh` and coordinate's runner test. No suite exits 87
 yet, so CI results don't change. Landing the launchers first means a suite
@@ -500,7 +543,9 @@ that already ran cases become per-case skips instead. The static rule and
 its list entry land here, and the chained entries it flags are reordered.
 The phase's own CI run enumerates the skips: every list runs with `CI`
 set, so each self-skip it reports is either declared, with its expected
-reason, in this phase or fixed before merge.
+reason, in this phase or fixed before merge. The phase also pins the
+skip-policy failure message naming the declaration route with a test, and
+its docs describe that route (see Phase 7).
 
 Deliverables:
 
@@ -527,14 +572,14 @@ Deliverables:
 - `.github/workflows/ci-static.yml`, `.github/workflows/build-and-test.yml`
 - `scripts/check-ci-layout.sh` and its test
 
-### Phase 5: Descriptions, the no-case exit and uncovered skills
+### Phase 5: Descriptions, the no-case line and uncovered skills
 
 Insert the description key, tighten the shape check, and change
 `script-cases.py`, `eval-pass-rates.py` (adding `uncovered` and removing
 its graded `run-evals-summary/v1` branch), `release-eval-check.sh` and
-`check-evals-exist.sh`, with the committed list. Update the pinned tests
-that expect `0 of 0` to pass (`check-skill_test.sh`, the release check's
-"gamma" fixture) and pin `run-evals.yml` failing on exit 4. Independent of
+`check-evals-exist.sh`. Update the pinned tests that expect `0 of 0`
+(`check-skill_test.sh`, the release check's "gamma" fixture) and pin
+`run-evals.yml` passing on a selection that ran no case. Independent of
 Phases 2 to 4.
 
 Deliverables:
@@ -543,7 +588,6 @@ Deliverables:
 - `scripts/lib/script-cases.py`, `scripts/lib/check-evals-shape.py`,
   `scripts/lib/eval-pass-rates.py`
 - `scripts/release-eval-check.sh`, `scripts/check-evals-exist.sh`
-- `scripts/ci/uncovered-skills.txt`
 - `scripts/eval-workflows_test.sh`
 
 ### Phase 6: Remove the graded path
@@ -563,7 +607,8 @@ Deliverables:
 
 Rewrite the eval and test-runner passages of `CLAUDE.md` and `AGENTS.md`
 to use "description", "script-graded" and "uncovered", describe
-`self-skipped`, declarations and the disabled marker, and drop
+`self-skipped`, declarations (as the agent's own route past a red skip)
+and the disabled marker, and drop
 `grading.json`, `benchmark.json`, `with_skill/` and `EVAL_MODEL`.
 
 Deliverables:
@@ -581,7 +626,7 @@ from tracked files, which any pull request can change, into `gh issue
 view` calls made with a token. It accepts only literal arguments matching
 the grammar in Key Interfaces, with the owner pinned to this repository's
 own, so a marker can't point at a third party's issue that an outsider
-could close to turn other pull requests red, or keep open forever. Each
+could close to put warnings on other pull requests, or keep open forever. Each
 part goes to `gh` as its own argument after `--repo`, with `--` before the
 number, never through `eval` or a shell string, so a crafted marker can't
 inject options or commands. A transferred or deleted issue, a rate limit
@@ -607,20 +652,22 @@ issue a workflow command or reshape the summary table.
 reporting its failures is `self-skipped`, which fails whenever `CI` is
 non-empty unless a row declares that suite, in that scope, with a reason it
 actually printed. An 87 without the reason line reads as failed, and text
-in a log can't produce the label at all.
+in a log can't produce the label at all. Adding that row is the sanctioned
+route past the failure, and it's a visible diff.
 
-**Residual risk: the policy files are trusted.** One row in
-`scripts/ci/declared-skips.tsv` switches off the skip guarantee for one
-suite in one scope; a contributor could also drop a skill from
-`scripts/ci/uncovered-skills.txt` alongside a trivial script case, or keep
-a case disabled against an issue that stays open. The repository has no
-CODEOWNERS, so nothing forces a particular reviewer onto those files. Each
-is a visible diff in a reviewed pull request, the same trust the repository
-already places in its CI lists and workflows, and every declared skip is
-printed as `self-skipped (declared)` on every run, so a silenced suite
-stays in view. This is accepted, not escalated; reviewers should read
-changes to those two files and to `case_disabled` calls as test-policy
-changes.
+**Residual risk: the policy file and the warnings are trusted.** One row
+in `scripts/ci/declared-skips.tsv` switches off the skip guarantee for one
+suite in one scope, and an agent is expected to add such rows on its own
+judgment. A contributor could also add an uncovered skill, or leave a case
+disabled against a closed issue, with only a warning to show for it. The
+repository has no CODEOWNERS, so nothing forces a particular reviewer onto
+that file. Each declaration is a visible diff in a reviewed pull request,
+the same trust the repository already places in its CI lists and
+workflows; every declared skip is printed as `self-skipped (declared)` on
+every run, and every uncovered skill and stale marker is warned about on
+every run, so nothing is silenced. This is accepted, not escalated;
+reviewers should read changes to that file and to `case_disabled` calls
+as test-policy changes.
 
 ## Consequences
 
@@ -630,8 +677,10 @@ changes.
   four launchers, and CI fails an undeclared skip.
 - The signal is the suite's own exit code, so nested fixture output can't
   fake a skip.
-- Disabled cases are visible in every summary, and a fixed bug forces its
-  case back on.
+- Disabled cases are visible in every summary, and a fixed bug raises a
+  warning naming the case until it's back on.
+- No check this design adds is a wall: the one new failure names the route
+  an agent can take past it, and the rest are warnings.
 - Eval coverage counts only cases that run, and a refusal means a refusal
   again.
 - About a thousand lines of unreachable eval code go, with their tests.
@@ -643,6 +692,8 @@ changes.
 - Exit 87 is a new reserved code that contributors have to learn.
 - The closed-issue check reaches GitHub on every pull request and can fail
   on an outage unrelated to the change.
+- A closed issue, an empty eval run and an uncovered skill don't stop a
+  merge, so they rely on someone reading the warning.
 - `check-skill.sh --summary` and `script-cases-summary/v1` gain keys their
   readers must accept.
 - A bash-floor declaration is stale on one leg by design, so stale lines
@@ -660,4 +711,6 @@ changes.
 - Both key additions are tested against every in-repo reader in the phase
   that adds them.
 - Stale lines never fail and name their scope.
-- A miscount changes no result, and the gate on markers reads source.
+- A miscount changes no result, and the check on markers reads source.
+- Each warning names what it found (the skill, or the case id and issue),
+  so acting on one takes no digging.

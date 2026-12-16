@@ -10,10 +10,11 @@ problem: |
 goals: |
   A green run means something ran. Every runner that judges suites reports a
   self-skipped suite as something other than passed and fails CI on it unless
-  the skip is declared; the eval runner says when a selection ran no case and
-  stops counting descriptions as coverage; and a disabled case is counted in
-  the summary with the issue it waits on, failing the run once that issue
-  closes.
+  the skip is declared, with the failure naming the declaration that gets an
+  agent past it; the eval runner says when a selection ran no case and stops
+  counting descriptions as coverage; an uncovered skill is warned about by
+  name; and a disabled case is counted in the summary with the issue it
+  waits on, with a warning once that issue closes.
 absorbed:
   - docs/briefs/BRIEF-shirabe-no-silent-skip.md
 ---
@@ -41,12 +42,16 @@ something ran: a skipped suite, an empty eval run and a skill with no runnable
 case never read as a pass, the model-graded cases stop posing as tests without
 the behaviour they describe being lost, and a disabled case shows in the
 summary with the issue it waits on and turns the run red once that issue
-closes. That is this document's Goals. Its four journeys (a contributor's pull
-request on a runner missing a tool, a maintainer checking a skill's evals
-before a release, a coordinate maintainer reading the coordinate suites'
+closes. That is this document's Goals, as amended by a later maintainer
+decision (Decisions and Trade-offs) that keeps an empty eval run, an
+uncovered skill and a closed issue reported but makes each a warning
+rather than a failure. Its four journeys (a contributor's pull request on
+a runner missing a tool, a maintainer checking a skill's evals before a
+release, a coordinate maintainer reading the coordinate suites'
 summary, and the contributor who closes the issue a disabled case waits on)
 are among the User Stories, which add the developer on their own host, the CI
-maintainer declaring a deliberate skip, and the contributor adding a skill.
+maintainer declaring a deliberate skip, the agent declaring a skip it judges
+expected, and the contributor adding a skill.
 
 Its boundary kept the feature to test runners, eval tooling, tests and CI:
 how launchers report a self-skipped suite in CI and on a developer's host,
@@ -85,7 +90,7 @@ can't tell the two apart. `check-handoff.sh` treats a SKIP line as not
 passing, but its test would still pass with that branch removed
 (shirabe#1822).
 
-Evals. Of the 745 cases in the skills' `evals.json` files, 719 are
+Evals. Of the 782 cases in the skills' `evals.json` files, 743 are
 model-graded cases that carry no `grader` key; the eval runner lists them as
 refused and never runs them, and ten skills have no script-graded case at
 all. `scripts/run-evals.sh brief` prints nineteen refused lines, then `script
@@ -108,15 +113,19 @@ Every one of these turns a broken check into a green one.
 
 ## Goals
 
-- A reviewer can take a green check at its word: a suite that didn't run, or
-  an eval selection that executed nothing, shows as something other than a
-  pass without anyone opening a log.
+- A reviewer can take a green check at its word: a suite that didn't run
+  shows as something other than a pass, and an eval selection that executed
+  nothing says so, without anyone opening a log.
+- A reported problem is never a wall. Every failure this feature adds names
+  the route an agent can take past it on its own judgment, leaving a trace
+  in the repository, and the gaps it surfaces that don't need a decision
+  are warnings.
 - A maintainer running the eval tooling learns how many cases ran, and a skill
   whose only cases are descriptions is reported as uncovered. The
   descriptions stay in the repository.
 - Someone who disables a case inside a suite has one sanctioned way to do it.
-  The summary counts it with the issue it waits on, and the run fails when
-  that issue closes.
+  The summary counts it with the issue it waits on, and CI warns, naming the
+  case and the issue, once that issue closes.
 
 ## User Stories
 
@@ -131,19 +140,23 @@ Every one of these turns a broken check into a green one.
 - As a CI maintainer whose bash-floor leg has no koto by design, I want to
   declare, with a reason, that the leg's engine suites skip there, so that the
   leg passes while its summary still shows those suites as declared skips.
+- As an agent whose CI run fails on an undeclared skip, I want the failure
+  message to name the declaration route, so that I can judge the skip
+  expected and declare it with a reason myself, leaving that row as the
+  trace, without waiting for the owner.
 - As a maintainer checking a skill's evals before a release, I want a run for
-  `brief` to say that no case ran and exit non-zero, and the release's
+  `brief` to say clearly that no case ran and why, and the release's
   all-skills check to name every uncovered skill, so that nobody reads
   "0 of 0 passed" as coverage.
 - As a contributor adding a new skill with only model-graded cases, I want
   the shape check to make me mark them as descriptions and the evals-exist
-  check to stop me until I add a script-graded case or list the skill as
-  uncovered, so that a new gap is a recorded choice and not an accident.
+  check to warn that the skill is uncovered, naming it, so that a new gap is
+  in view and not an accident.
 - As a coordinate maintainer reading the coordinate suites' summary, I want it
   to show one disabled case naming shirabe#2546, so that the gap is in view on
   every run.
 - As the contributor who fixes the reconcile-pass race and closes
-  shirabe#2546, I want the next CI run to fail naming the disabled case and
+  shirabe#2546, I want the next CI run to warn naming the disabled case and
   the closed issue, so that I or the reviewer of my next change re-enables
   the case or records why it stays off.
 
@@ -181,7 +194,9 @@ Every one of these turns a broken check into a green one.
   that isn't declared (R5) makes the launcher exit non-zero. When `CI` is
   unset or empty, the launcher reports the skip in its summary and its exit
   code doesn't change because of it. This replaces coordinate's current
-  exception, which applies only under `--suite`.
+  exception, which applies only under `--suite`. The failure message names
+  the route past it: add a row to `scripts/ci/declared-skips.tsv` with the
+  expected reason and why the skip is expected.
 - **R5. Deliberate CI skips are declared and shown.** A skip that a CI job
   expects by design (for example a bash-floor leg whose image has no koto, or
   a suite that runs only on one job) is declared in the repository, naming
@@ -191,7 +206,9 @@ Every one of these turns a broken check into a green one.
   reads it. A declared skip doesn't fail the job, and it shows in the summary
   as `self-skipped (declared)` with its reason. A declared suite that ran
   instead of skipping is reported in the summary as a stale declaration and
-  doesn't fail the job.
+  doesn't fail the job. `CLAUDE.md` and `AGENTS.md` describe adding a
+  declaration as the agent's own route past a red skip: an agent that judges
+  a skip expected declares it, and the row is the trace.
 - **R6. The hand-off check's skip handling is pinned.** `check-handoff.sh`'s
   test has a case that fails when the branch that reports a skipped route
   suite is removed, independently of the branch that reports a suite with no
@@ -199,7 +216,7 @@ Every one of these turns a broken check into a green one.
 
 **Eval runs that run nothing**
 
-- **R7. Descriptions are declared as descriptions.** Each of the 719
+- **R7. Descriptions are declared as descriptions.** Each of the 743
   model-graded cases declares that it is a description, not a runnable case.
   Their text stays in the repository unchanged. The shape check rejects a case
   that declares neither a runnable grader nor the description marker, so a new
@@ -210,19 +227,20 @@ Every one of these turns a broken check into a green one.
   runner refuses for any other reason (an unknown grader, a containment
   refusal) is still listed as `REFUSED` and still affects the exit code as it
   does today.
-- **R9. A selection that ran no case doesn't exit 0.** When `run-evals.sh`
-  runs one skill, or a `--scenario` selection, and no case runs, it prints a
-  line saying no case ran and exits with a non-zero code of its own, distinct
-  from the code for a failing case and from the codes for usage and
-  environment errors. The design assigns the number. The manual eval workflow
-  (`.github/workflows/run-evals.yml`) fails when dispatched for such a skill.
-  The scheduled eval runner is already retired and isn't changed.
-- **R10. An all-skills run names its uncovered skills.** A `--all` run prints
-  each skill that ran no case by name on a line of its own, and the summary
-  JSON the runner writes with `--summary-out` marks each such skill as
-  uncovered in a per-skill field. Its exit code is decided by its cases as
-  today: an uncovered skill alone doesn't make `--all` exit non-zero, and a
-  failing case still does. `scripts/release-eval-check.sh` prints the
+- **R9. A selection that ran no case says so.** When `run-evals.sh` runs one
+  skill, or a `--scenario` selection, and no case runs, it prints a clear
+  line saying no case ran, naming the skill and why (only descriptions, or
+  no case matched the selection), and exits 0. It's advisory, not a failure:
+  the manual eval workflow (`.github/workflows/run-evals.yml`) passes for
+  such a skill and shows the line. The evals-exist check still doesn't count
+  such a skill as covered (R12). The scheduled eval runner is already
+  retired and isn't changed.
+- **R10. An all-skills run warns about its uncovered skills.** A `--all` run
+  prints a warning naming each skill that ran no case, on a line of its
+  own, and the summary JSON the runner writes with `--summary-out` marks
+  each such skill as uncovered in a per-skill field. Its exit code is
+  decided by its cases as today: an uncovered skill alone doesn't make
+  `--all` exit non-zero, and a failing case still does. `scripts/release-eval-check.sh` prints the
   uncovered skills next to its existing "model-graded cases: not run" line
   and doesn't stop the release on them.
 - **R11. The per-skill gate's hand-off step keeps its exit.**
@@ -232,11 +250,10 @@ Every one of these turns a broken check into a green one.
 - **R12. The evals-exist check counts runnable cases only.** The check counts
   a skill's script-graded cases as its coverage and prints its descriptions
   as a separate number. A skill with no script-graded case is uncovered. The
-  check fails when a skill is uncovered and isn't on a committed list of known
-  uncovered skills, and fails when a skill on that list has a script-graded
-  case, so the list only shrinks. The list starts as the ten skills uncovered
-  today: brief, charter, comp, inflight, plan, prd, review-plan, strategy,
-  vision and writing-style.
+  check prints a warning naming each uncovered skill and doesn't fail on it.
+  There's no committed list of uncovered skills to keep in step. Ten skills
+  are uncovered today: brief, charter, comp, inflight, plan, prd,
+  review-plan, strategy, vision and writing-style.
 - **R13. The unreachable model-graded path is gone.** The eval runner keeps
   only what can run: the hand-off to the script-case runner, the `--withhold`
   hand-off to the ablation harness, and a `--list` that works without the
@@ -261,14 +278,15 @@ Every one of these turns a broken check into a green one.
   number of disabled cases with the case and issue each names. A disabled case
   doesn't fail the suite or the launcher. Markers a suite printed before it
   gave the skip signal are still counted.
-- **R16. A closed issue fails the run.** A check that runs in CI on every pull
+- **R16. A closed issue is reported.** A check that runs in CI on every pull
   request and on every push to `main` finds every disabled-case marker in the
   committed suites, reads each named issue's state from GitHub with the
-  workflow's own read token, and fails when any named issue is closed, naming
-  the suite, the case and the issue for every closed one. It fails, naming the
-  marker, when a marker names no issue or one it can't parse, and when any
-  lookup of an issue's state doesn't succeed. With no markers it passes. The
-  test suites themselves stay offline.
+  workflow's own read token, and prints a warning for every named issue
+  that's closed, naming the stale marker's suite and case and the issue; the
+  step still passes. It fails, naming the marker, when a marker names no
+  issue or one it can't parse, and when any lookup of an issue's state
+  doesn't succeed. With no markers it passes. The test suites themselves
+  stay offline.
 
 **Test gaps**
 
@@ -291,19 +309,22 @@ Every one of these turns a broken check into a green one.
 - **R20. The docs say what counts.** `CLAUDE.md`'s "Skill Evals" section and
   `AGENTS.md`'s eval sections describe descriptions, script-graded cases and
   coverage as they work after this change, and stop describing the removed
-  model-graded harness as live.
+  model-graded harness as live. Their test-runner passages describe a
+  declaration in `scripts/ci/declared-skips.tsv` as the agent's own route
+  past a red skip (R5).
 
 ## Acceptance Criteria
 
 Each criterion names the requirement it verifies. Criteria that mention the
-skip signal, the disabled-case marker, the declaration or the no-case exit
-code are checked against the form the design settles for each.
+skip signal, the disabled-case marker, the declaration or the no-case line
+are checked against the form the design settles for each.
 
 Suites:
 
 - [ ] With `jq` removed from PATH and `CI=true`, a suite that needs `jq` run
   through `run-suites.sh` shows `self-skipped` and its reason in the summary
-  table, and `run-suites.sh` exits non-zero (R1, R3, R4).
+  table, `run-suites.sh` exits non-zero, and the failure message names
+  `scripts/ci/declared-skips.tsv` as the route past it (R1, R3, R4).
 - [ ] The same run with `CI` unset, and again with `CI=""`, shows the suite as
   `self-skipped` with its reason, and `run-suites.sh` exits 0 when every other
   suite passed (R4).
@@ -333,32 +354,35 @@ Suites:
   without the declaration fails the job; a declaration with no reason is
   rejected with a message naming it; a declared suite that ran is shown as a
   stale declaration and the job's result is unchanged by it (R5).
+- [ ] `CLAUDE.md` and `AGENTS.md` describe adding a row to
+  `scripts/ci/declared-skips.tsv`, with the expected reason and why, as the
+  agent's route past a red skip (R5, R20).
 - [ ] With the skip branch of `check-handoff.sh` removed and the no-passing-case
   branch kept, `check-handoff_test.sh` fails (R6).
 
 Evals:
 
 - [ ] The shape check rejects an `evals.json` case that declares neither a
-  runnable grader nor the description marker, and accepts all 745 committed
+  runnable grader nor the description marker, and accepts all 782 committed
   cases (R7).
 - [ ] The text of every model-graded case except the added description marker
   is byte-identical before and after the change (R7).
 - [ ] `run-evals.sh brief` lists nineteen descriptions under a word other than
-  `REFUSED`, prints a line saying no case ran, and exits with the no-case
-  code, which is neither 0, the failing-case code, nor a usage or environment
-  code (R8, R9).
+  `REFUSED`, prints a line saying no case ran that names `brief` and says it
+  has only descriptions, and exits 0 (R8, R9).
 - [ ] `run-evals.sh deliver --scenario <a description's name>` prints that no
-  case ran and exits with the no-case code; `run-evals.sh <unknown skill>`
-  exits with the usage code, not the no-case code (R9).
+  case ran, naming the skill and the selection, and exits 0;
+  `run-evals.sh <unknown skill>` exits with the usage code (R9).
 - [ ] `run-evals.sh deliver` runs its script-graded cases, lists its
   descriptions without counting them in the total or the pass count, and
   exits 0 when those cases pass (R8).
 - [ ] A fixture skill with one case whose grader is unknown prints it as
   `REFUSED` and the run's exit code is the one it gets today for that refusal
   (R8).
-- [ ] Dispatching the manual eval workflow for `brief` fails the job (R9).
-- [ ] `run-evals.sh --all --summary-out <file>` prints each of the ten
-  uncovered skills by name, the file marks each as uncovered and no other
+- [ ] Dispatching the manual eval workflow for `brief` passes the job, and its
+  log shows the line saying no case ran (R9).
+- [ ] `run-evals.sh --all --summary-out <file>` prints a warning naming each
+  of the ten uncovered skills, the file marks each as uncovered and no other
   skill as uncovered, and the run exits 0 when every script-graded case
   passes; with one script-graded case made to fail, it exits non-zero (R10).
 - [ ] `scripts/release-eval-check.sh`, run on the current tree, prints the
@@ -367,14 +391,13 @@ Evals:
 - [ ] `check-skill.sh brief` passes its hand-off step and prints that no case
   touches the skill, not "0 of 0 passed" (R11).
 - [ ] `check-evals-exist.sh` on the current tree passes and prints, for each
-  skill, its script-graded count and its description count, with the ten
-  listed skills marked uncovered (R12).
-- [ ] Adding a skill whose `evals.json` holds only descriptions, without
-  adding it to the uncovered list, makes `check-evals-exist.sh` fail naming
-  the skill (R12).
-- [ ] Adding a script-graded case to a skill on the uncovered list, without
-  removing the skill from the list, makes `check-evals-exist.sh` fail naming
-  the skill; removing the skill from the list as well makes it pass (R12).
+  skill, its script-graded count and its description count, with a warning
+  naming each of the ten uncovered skills (R12).
+- [ ] Adding a skill whose `evals.json` holds only descriptions makes
+  `check-evals-exist.sh` print a warning naming the skill as uncovered, and
+  the check still passes (R12).
+- [ ] Adding a script-graded case to one of the ten uncovered skills removes
+  its warning, with no other file to edit (R12).
 - [ ] `run-evals.sh --list` exits 0 and lists the skills with evals on a PATH
   with no `claude` command (R13).
 - [ ] The ablation hand-off test (`run-evals-unchanged`) passes unchanged;
@@ -393,11 +416,12 @@ Disabled cases:
 - [ ] A fixture suite that prints per-case `SKIP:` lines and the whole-suite
   signal is shown with zero disabled cases (R14).
 - [ ] With a stand-in for GitHub that reports shirabe#2546 open, the
-  closed-issue check passes; with one that reports it closed, the check fails
-  naming the suite, case 15 and the issue (R16).
+  closed-issue check passes with no warning; with one that reports it
+  closed, the check prints a warning naming the suite, case 15 and the issue,
+  and passes (R16).
 - [ ] With two markers naming two closed issues, one in another repository,
-  the closed-issue check fails naming both; with no markers in the tree it
-  passes (R16).
+  the closed-issue check warns naming both and passes; with no markers in the
+  tree it passes (R16).
 - [ ] The closed-issue check fails naming the marker when a marker has no
   issue or an unparseable one, and fails when the stand-in for GitHub returns
   an error for a lookup (R16).
@@ -426,7 +450,7 @@ Test gaps, scope and docs:
   templates or the shirabe binary a skill calls.
 - Running model-graded evals again, on any path.
 - Writing new script-graded cases so that uncovered skills become covered.
-  The uncovered list makes the gap visible; filling it is separate work.
+  The uncovered warnings make the gap visible; filling it is separate work.
 - Counting or reporting per-case skip lines that carry no issue (for example
   "koto not on PATH -- the engine cases did not run").
 - The validator reporting clean for checks it didn't run, time bounds on
@@ -443,8 +467,9 @@ Test gaps, scope and docs:
   all skip but whose other cases pass reports passed; only whole-suite skips
   and issue-backed disabled cases are surfaced.
 - An issue can close without any change to the suite. The closed-issue check
-  then fails the next pull request or push to `main`, which may belong to
-  someone working on something unrelated.
+  then warns on the next pull request or push to `main`, which may belong to
+  someone working on something unrelated, and the warning stays until
+  someone re-enables the case or changes the marker.
 - The closed-issue check depends on GitHub answering. While GitHub can't
   answer, the check fails and blocks merges until it can. A marker that names
   an issue in a private repository the workflow's token can't read fails the
@@ -453,11 +478,12 @@ Test gaps, scope and docs:
   outside shirabe that parses their summary tables for `passed` sees a new
   word.
 - Ten skills stay uncovered after this change. The feature makes that visible
-  rather than fixing it.
+  rather than fixing it, and since an uncovered skill is a warning, a new one
+  can merge with only the warning to show for it.
 
 ## Decisions and Trade-offs
 
-- **Model-graded cases are kept as declared descriptions.** Deleting the 719
+- **Model-graded cases are kept as declared descriptions.** Deleting the 743
   cases would remove the only written account of what those skills promise
   and break the evals-exist check for ten skills; converting them all isn't
   feasible, since most grade agent prose with no deterministic equivalent.
@@ -476,12 +502,20 @@ Test gaps, scope and docs:
 - **An all-skills eval run doesn't fail on uncovered skills.** Ten skills are
   uncovered today and would block every release if `--all` failed on them.
   Naming them in the output and the summary record gives the signal without
-  that cost; a one-skill run, where the reader asked about that skill, does
-  exit non-zero.
-- **The evals-exist check uses a shrinking list.** Failing on every uncovered
-  skill would block every pull request touching `skills/` until ten skills
-  gain cases; reporting only would let new uncovered skills arrive unnoticed.
-  The committed list holds today's gap and lets it only shrink.
+  that cost.
+- **A red check is never a wall (maintainer decision).** Agents have to be
+  able to proceed past a reported problem on their own judgment, leaving a
+  trace, without needing the owner, and the tooling must not grow gates with
+  no route around them. A skip or a newly surfaced gap is still reported,
+  not hidden. So an undeclared self-skip still fails CI, but the failure
+  names the route past it (a declaration row with its reason, which is the
+  trace), and the docs describe that route as the agent's own. An eval run
+  that executed no case, an uncovered skill and a disabled case whose issue
+  has closed are warnings that name what they found, not failures. This
+  replaced an earlier version in which a one-skill run with no case exited
+  non-zero and the evals-exist check failed on any uncovered skill missing
+  from a committed, shrinking list (or listed while covered); that list is
+  dropped.
 - **The model-graded harness is removed, not repaired.** Nothing can reach it,
   so fixing the grader's model (shirabe#2561) or quota handling (shirabe#258)
   inside it would be work on dead code. Removing it resolves both and the
@@ -490,7 +524,8 @@ Test gaps, scope and docs:
 - **The closed-issue check runs outside the suites and fails closed.** The
   runners withhold tokens and stub `gh` so suites stay offline, so the check
   lives in its own CI step with its own token. When it can't read an issue it
-  fails, because a check that couldn't check isn't a pass.
+  fails, because a check that couldn't check isn't a pass. A closed issue it
+  did read is a warning, per the decision above.
 - **shirabe#202 and shirabe#327 close without text edits.** They reported
   model-graded expectations that couldn't pass and blocked the gate. With the
   cases declared as descriptions that no gate runs, nothing is blocked.
