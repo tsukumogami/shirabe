@@ -457,9 +457,11 @@ fi
 # the dispatcher it was carried to can't close it moot on a relayed ruling,
 # and the owner can still be shown it and answer it there. It runs before
 # case 14's fifty anchors: koto's `decisions show` reads across the store,
-# so on a slow runner a read late in the suite can outlast a call's cap.
+# so on a slow runner a read late in the suite can outlast a call's cap. Its
+# anchors sit under a root of their own, outside the tree case 14 reads.
+CT=$(on a koto session anchor open --harness-session carry-top --source startup)
 CM=$(on a koto session anchor open --harness-session carry-mid --source startup \
-    --dispatched-by anchor-top --dispatcher-prefix "$PREFIX")
+    --dispatched-by anchor-carry-top --dispatcher-prefix "$(printf '%s\n' "$CT" | sed -n 's/^prefix=//p')")
 on a koto session anchor open --harness-session carry-wk --source startup \
     --dispatched-by anchor-carry-mid --dispatcher-prefix "$(printf '%s\n' "$CM" | sed -n 's/^prefix=//p')" >/dev/null
 QO=$(raise a anchor-carry-wk --to person:owner | jq -r .identity)
