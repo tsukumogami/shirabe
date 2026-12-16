@@ -628,6 +628,23 @@ step, a quote that isn't one of the brief's sentences, and a line that doesn't
 name the step or doesn't say it isn't taken. `--rules` gives it with `step`
 and `quote`.
 
+Which lines narrow is the coordinator's reading at intake; there is no parser,
+and the writer's refusals are only a floor under that reading. A line narrows
+when it names a covered step and says you don't take it or that it goes
+elsewhere. "Keep merges for the dispatcher" and "don't close issues in this
+lane" narrow; so do "do not tear down your workers" and an Out of scope line
+such as "cutting releases is the manager's". "Merge carefully" and "review
+before merging" don't, nor does an inferred rule that only cautions, a
+one-time step ("merge the docs pull request once CI is green"), a citation, or
+a snapshot ("the merge queue is empty today"). Write each narrowing line with
+`state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
+--what "<the line>" --by <you>`; the write ends the inferred row for the same
+line. A narrowing row only takes a step away; nothing in a brief adds one. The
+start report lists the inferred rows no person has reviewed: record a person's
+word on one with `--review <id> confirm|change|retire` (`change` with
+`--what` or `--rule-kind`), and its kind with `--classify <id>
+standing|one-time|snapshot`.
+
 A `decision` row's class is read from the decision it cites, through
 `standing-provenance.sh`, which makes read calls only (`koto decisions show`,
 then `koto decisions content read` of an owner's answer's question) and opens

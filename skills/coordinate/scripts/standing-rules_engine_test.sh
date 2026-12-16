@@ -418,7 +418,9 @@ EXPECT='[
  {"standing":"s9","kind":"rule","class":"unreadable","what":"Merge only on a green board.","owner":null,"said":null,"set":"2026-10-20T09:03Z",
   "pointer":{"decision":"coordinate-roadmap-rules-20261001T100000Z 000000000007"},"words":null,
   "source":"decision coordinate-roadmap-rules-20261001T100000Z 000000000007","status":"unreadable","reversal":null,"confirm":false}
-] | map(if .class == "relayed" then (.standing as $s | ($rec[0].standing[] | select(.standing == $s) | .set) as $t | .said = $t | .set = $t) else . end)'
+] | map(if .class == "relayed" then (.standing as $s | ($rec[0].standing[] | select(.standing == $s) | .set) as $t | .said = $t | .set = $t) else . end)
+  | map(. + {rule_kind: (if .kind == "rule" then "standing" else null end), reviewed: null,
+             review: (.standing == "s6"), citation: null, step: null, quote: null})'
 jq -n --arg a "$A" --slurpfile rec "$T/A.record" "$EXPECT" > "$T/A.rules.want" 2> "$T/A.rules.want.err" || needf "the expected objects don't build: $(cat "$T/A.rules.want.err")"
 need "--rules on A exits 0" 0 "$RC_RULES$(cat "$T/A.rules.err")"
 need "  ... one object per row, in record order" "s1 s2 s3 s4 s5 s6 s7 s8 s9" "$(jq -r .standing "$T/A.rules" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"

@@ -3758,22 +3758,9 @@ An inferred or `pinned` rule row can only restrict what you do. Treat it as a
 caution and raise it with a person, never as a step it grants, and report
 inferred rows as awaiting confirmation, not as rules a person said.
 
-After the intake, read the brief for lines that narrow your grant: a line
-that names a covered step (merge, close, release, or a teardown of your own
-workers) and says you don't take it or that it goes elsewhere. "Keep merges
-for the dispatcher" and "don't close issues in this lane" narrow; so do "do
-not tear down your workers" and an Out of scope line such as "cutting
-releases is the manager's". "Merge carefully" and "review before merging"
-don't, nor does an inferred rule that only cautions, a one-time step ("merge
-the docs pull request once CI is green"), a citation, or a snapshot ("the
-merge queue is empty today"). Write each narrowing line with
-`state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
---what "<the line>" --by <you>`; only a narrowing row holds a covered step, and
-the write ends the inferred row for the same line. A narrowing row only takes
-a step away; nothing in a brief adds one. The start report lists the inferred
-rows no person has reviewed; record a person's word on one with `--review
-<id> confirm|change|retire`, and its kind with `--classify <id>
-standing|one-time|snapshot`. A confirmed row is still inferred.
+After the intake, write each brief line that narrows your grant as a
+narrowing row, the only row that holds a covered step
+(`references/state-keys.md`, Narrowing rows, says which lines narrow).
 
 ## posture_ask
 
