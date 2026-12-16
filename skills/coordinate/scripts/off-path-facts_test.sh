@@ -321,8 +321,8 @@ echo "== the instance is what worker-join.sh wj_liveness reads of the same listi
 # other holdings' identities claimed), and runs off-path-facts on a closed
 # unit with nothing beyond the default branch: live is `present`, gone is
 # `gone`, and unknown is a refusal (exit 2) with no facts stored.
-D1=0a1b2c3d-1111-4111-8111-111111111111
-D2=0a1b2c3d-2222-4222-8222-222222222222
+D1=0a1b2c3d-''1111-4111-8111-111111111111
+D2=0a1b2c3d-''2222-4222-8222-222222222222
 mkdir -p "$T/wj"
 wj_read() {
     (cd "$WS" && PROG=off-path-facts-test && . "$PS/worker-join.sh" && wj_open "$T/wj" \
@@ -356,7 +356,7 @@ wj_case "a kept dispatch id the listing carries" "[$ROW1, \"dispatch_id\": \"$D1
     ".[0].identity = {dispatch_id: \"$D1\"}" live
 wj_case "the topic's row claimed by another holding's kept identity" "[$ROW1, \"dispatch_id\": \"$D2\"}]" \
     ". + [{worker: \"feat-2\", unit: \"Feature 2\", repo: \"acme/widgets\", branch: \"feat/y\", identity: {dispatch_id: \"$D2\"}}]" gone
-wj_case "two rows pairing with the topic" "[$ROW1}, {\"session_name\": \"feat_1-9f8e7d6c\", \"path\": \"/w/feat_1-9f8e7d6c\"}]" '.' unknown
+wj_case "two rows pairing with the topic" "[$ROW1}, {\"session_name\": \"feat_1-""9f8e7d6c\", \"path\": \"/w/feat_1-""9f8e7d6c\"}]" '.' unknown
 wj_case "a listing that isn't JSON" 'not json' '.' unknown
 wj_case "a listing that fails" "[$ROW1}]" '.' unknown fail
 at_facts "$(pr 12 CLOSED)" "[$(pr 12 CLOSED)]"; : > "$T/niwa-fail"

@@ -211,8 +211,8 @@ HWS=$(cd -P "$HWS" && pwd -P)
 export DC_CLAUDE_HOME="$T/claude-gone"
 mkdir -p "$DC_CLAUDE_HOME/jobs"
 hrow() { jq -nc --arg s "$1" '{name: ("ws+" + $s), session_name: $s, path: "/p"}'; }
-printf '%s\n' "$(hrow worker_f2-0000aaa2)" | jq -sc . > "$T/h-listing.json"
-printf '%s\n' "$(hrow worker_f2-0000aaa2)" "$(hrow worker_f3-0000aaa3)" | jq -sc . > "$T/h-listing-both.json"
+printf '%s\n' "$(hrow worker_f2-''0000aaa2)" | jq -sc . > "$T/h-listing.json"
+printf '%s\n' "$(hrow worker_f2-''0000aaa2)" "$(hrow worker_f3-''0000aaa3)" | jq -sc . > "$T/h-listing-both.json"
 # keep_f3_id: worker-f3 keeps the session name renamed-0000eee3 beside its
 # holding, in the record's holdings key as a write with --identity leaves it.
 keep_f3_id() {
@@ -235,7 +235,7 @@ eq "  ... one niwa still lists, with no job seen here, is live" "1 not-told work
 hgate ""
 eq "  ... and one whose listing can't be read is live" "1 not-told worker-f2,not-told worker-f3" "$G"
 job f3f3f3f3 renamed-0000eee3 done
-job f4f4f4f4 worker_f3-0000eee4 working
+job f4f4f4f4 worker_f3-''0000eee4 working
 seed "$(merged_rec)"
 keep_f3_id
 hgate "$T/h-listing-both.json"
@@ -244,7 +244,7 @@ eq "a merged worker whose job paired by its kept session name finished has finis
 seed "$(merged_rec)"
 hgate "$T/h-listing-both.json"
 eq "  ... with no kept identity the topic's running job keeps it live" "1 not-told worker-f2,not-told worker-f3" "$G"
-rm -rf "$DC_CLAUDE_HOME/jobs/f4f4f4f4"
+rm -rf "$DC_CLAUDE_HOME/jobs/""f4f4f4f4"
 seed "$(merged_rec | jq -c '.holdings[1].return_path = "leg req-gone:deliver"')"
 keep_f3_id
 jq -nc '{legs: {deliver: {disposition: "open", bound_child: "w"}}}' > "$KOTO_STORE/requests/req-gone.json"

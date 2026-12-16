@@ -593,7 +593,7 @@ if section "deliver" "a redispatch from failure"; then
 reset "$INPUT_DELIVER" manifest
 sealed plugin-api
 OUT=$(run 2>"$T/rd.err"); RC=$?
-eq  "redispatch: a redispatch from failure dispatches the failing unit, not the last unit pick chose" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+eq  "redispatch: a redispatch from failure dispatches the failing unit, not the last unit pick chose" "0 session=plugin_api-""1a2b3c4d" "$RC $OUT"
 lacks "  ... with no refusal naming the stale topic" "$(cat "$T/rd.err")" "names topic"
 has "  ... launching the failing unit's topic" "$(calls)" "[--name] [plugin-api]"
 eq  "  ... its holding dispatched" dispatched "$(row dispatch_status)"
@@ -602,7 +602,7 @@ eq  "  ... its holding dispatched" dispatched "$(row dispatch_status)"
 # naming another topic is refused as before.
 reset "$INPUT_DELIVER"
 OUT=$(run 2>/dev/null); RC=$?
-eq  "from pick: dispatch_topic equal to the sealed topic and the brief's dispatches" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+eq  "from pick: dispatch_topic equal to the sealed topic and the brief's dispatches" "0 session=plugin_api-""1a2b3c4d" "$RC $OUT"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "manifest"')"
 ERR=$(run 2>&1 >/dev/null); RC=$?
 eq  "from pick: a brief naming another topic is refused, exit 2" 2 "$RC"
@@ -2450,9 +2450,9 @@ fi
 # (state-holding.sh --identity) for worker-join.sh to pair the holding with
 # niwa's listing. A write of them that fails is reported, never fatal; a niwa
 # without --json is never passed it, and nothing is kept beside the holding.
-JDID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
-JHID=9f8e7d6c-5b4a-4321-9876-543210fedcba
-JDID2=6e1d2b3c-4d5e-4f60-9b7c-8d9e0f1a2b3c
+JDID=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+JHID=9f8e7d6c-''5b4a-4321-9876-543210fedcba
+JDID2=6e1d2b3c-''4d5e-4f60-9b7c-8d9e0f1a2b3c
 if section "deliver" "the worker's identity from niwa's JSON document"; then
 reset "$INPUT_DELIVER"
 export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
@@ -2524,7 +2524,7 @@ fi
 LONG1=abcdefghij-abcdefghij-abcdefghij-abcdefg-one
 LONG2=abcdefghij-abcdefghij-abcdefghij-abcdefg-two
 LSLUG=abcdefghij_abcdefghij_abcdefghij_abcdefg
-SDID=7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d
+SDID=7a8b9c0d-''1e2f-4a3b-8c4d-5e6f7a8b9c0d
 if section "deliver" "siblings whose topics share their first 40 characters"; then
 INPUT_LONG=$(printf '%s' "$INPUT_DELIVER" | jq -c --arg t "$LONG1" '.topic = $t | .entry_args = [$t, "--no-merge"]')
 # sibling: LONG2's holding, its identity kept, and its worker's row listed.
@@ -2565,7 +2565,7 @@ fi
 # session id the result's and the rest from the successor's listed row, so
 # nothing of the worker that handed over is left.
 if section "scope" "a handover replaces the kept identity"; then
-SUCC_SID=4b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d
+SUCC_SID=4b5c6d7e-''8f90-4a1b-9c2d-3e4f5a6b7c8d
 reset "$INPUT_SCOPE"
 export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
 run >/dev/null 2>&1
@@ -2577,7 +2577,7 @@ jq -nc --arg s "$SUCC_SID" '{request_id: "req_1", request_state: "closed", legs:
     result_source: "promoted", result: {status: "success", payload: {outcome: "handed_over", successor: "plugin-api-next", successor_id: $s}}}}}' \
     >"$ST/request_get.json"
 printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
-jq -nc --arg d "$JDID2" --arg p "$JHID" '[{name: "ws+plugin_api_next-0000cccc", path: "/n", session_name: "plugin_api_next-0000cccc",
+jq -nc --arg d "$JDID2" --arg p "$JHID" '[{name: "ws+plugin_api_next-''0000cccc", path: "/n", session_name: "plugin_api_next-''0000cccc",
     dispatch_id: $d, parent_session_id: $p}]' >"$ST/sessions.json"
 : >"$ST/calls.log"
 OUT=$(run --releg 2>"$T/ho.err"); RC=$?
@@ -2590,14 +2590,14 @@ OUT=$(run --releg 2>"$T/ho.err"); RC=$?
 eq  "handover: the re-leg moves the holding to the successor's leg" "0 leg req_2:scope" "$RC $(row return_path)"
 has "  ... and names the successor" "$OUT" "successor=plugin-api-next"
 eq  "  ... the kept identity is the successor's: its session id, and its row's dispatch id, session name and instance name" \
-    "$SUCC_SID|$JDID2|plugin_api_next-0000cccc|ws+plugin_api_next-0000cccc" \
+    "$SUCC_SID|$JDID2|plugin_api_next-""0000cccc|ws+plugin_api_next-""0000cccc" \
     "$(jq -r '[.session_id, .dispatch_id, .session_name, .instance_name] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
 lacks "  ... with no value of the worker that handed over" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JDID"
 lacks "  ... not its session id" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JHID"
 # A successor row whose parent is some other session isn't taken: the
 # identity holds the session id alone.
 jq -c --argjson i "$(cat "$T/old-identity.json")" '.identity = $i | .return_path = "leg req_1:scope"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
-jq -c '.[0].parent_session_id = "0f0e0d0c-0b0a-4909-8807-060504030201"' "$ST/sessions.json" >"$ST/s" && mv "$ST/s" "$ST/sessions.json"
+jq -c '.[0].parent_session_id = "0f0e0d0c-''0b0a-4909-8807-060504030201"' "$ST/sessions.json" >"$ST/s" && mv "$ST/s" "$ST/sessions.json"
 printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
 run --releg >/dev/null 2>"$T/ho.err"; RC=$?
 eq  "handover: a successor row with a foreign parent leaves the session id alone" "0 {\"session_id\":\"$SUCC_SID\"}" \

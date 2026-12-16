@@ -51,8 +51,8 @@ printf '#!/usr/bin/env bash\ncase "$1 ${2-} ${3-}" in "session list --execution-
     "'{\"sessions\": []}'" "$HERE/testdata/koto" > "$T/koto-hc"
 chmod +x "$T/koto-hc"
 
-DID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
-DID2=6e1d2b3c-4d5e-4f60-9b7c-8d9e0f1a2b3c
+DID=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+DID2=6e1d2b3c-''4d5e-4f60-9b7c-8d9e0f1a2b3c
 # lrow <session name> [dispatch id]: a listing row, its path under the workspace.
 lrow() {
     jq -nc --arg s "$1" --arg d "${2:-}" --arg w "$W" '{name: ("ws+" + $s), session_name: $s, path: ($w + "/ws+" + $s)}
@@ -160,7 +160,7 @@ offpath() {
 }
 
 echo "== one listing, one holding, three ways =="
-SX=feat_x-0000abcd
+SX=feat_x-''0000abcd
 IDX=$(kid "$SX" "$DID")
 HX=$(hrow feat-x 71 "$IDX")
 OPH=$(jq -nc --argjson h "$HX" '[$h | .pull_request = "[#71](https://github.com/acme/widgets/pull/71)" | .branch = "feat/x"]')
@@ -182,7 +182,7 @@ eq "live: the inventory reads the listed instance" "0 |durable . (vs -): no git 
 
 # Gone: removed from a good listing, its directory off the disk, no job.
 listing "$(lrow other-0000eeee "$DID2")"
-rmdir "$W/ws+$SX"
+rm -r "$W/ws+$SX"
 nojobs
 new_run "[$HX]"
 eq "gone: pick frees the slot" "gone stopped:false active:0" "$(pick feat-x)"

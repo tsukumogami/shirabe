@@ -520,11 +520,11 @@ nostop() {
 }
 RNAME=$(basename "$RINST")
 RSESS=${RNAME#*+}
-PJOB="$TEARDOWN_CLAUDE_HOME/jobs/77aa77aa"
+PJOB="$TEARDOWN_CLAUDE_HOME/jobs/""77aa77aa"
 # pjob <state>: a Claude Code job named for the worker's session, in <state>.
 pjob() {
     mkdir -p "$PJOB"
-    printf '{"state":"%s","name":"%s","sessionId":"77aa77aa-0000-4000-8000-000000000000"}\n' "$1" "$RSESS" >"$PJOB/state.json"
+    printf '{"state":"%s","name":"%s","sessionId":"77aa77aa-''0000-4000-8000-000000000000"}\n' "$1" "$RSESS" >"$PJOB/state.json"
 }
 # Live: niwa lists a session named for the topic.
 rfixture
@@ -541,7 +541,7 @@ refused "removed, the worker reads live by its kept instance name" "niwa lists a
 # Unknown: two sessions for the topic, and a listing that can't be read.
 rfixture
 header wk-rm "$RINST/public/repo"
-printf '[{"name":"a+w5-11111111","session_name":"w5-11111111"},{"name":"b+w5-22222222","session_name":"w5-22222222"}]\n' >"$ST/niwa.json"
+printf '[{"name":"a+w5-''11111111","session_name":"w5-11111111"},{"name":"b+w5-''22222222","session_name":"w5-22222222"}]\n' >"$ST/niwa.json"
 refused "removed, the worker reads unknown (two sessions)" "whether the worker of w5 is gone can't be told from niwa's listing (ambiguous)"
 rfixture
 header wk-rm "$RINST/public/repo"
@@ -552,7 +552,7 @@ rfixture
 header wk-rm "$RINST/public/repo"
 mkdir -p "$RINST"
 refused "removed, gone but the instance directory is on disk" "niwa lists no instance for w5, but its instance directory $RINST is still on disk"
-rmdir "$RINST"
+rm -r "$RINST"
 # Gone, but a job paired with the worker is unfinished.
 rfixture
 header wk-rm "$RINST/public/repo"

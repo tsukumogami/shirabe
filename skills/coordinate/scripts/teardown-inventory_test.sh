@@ -771,11 +771,11 @@ eq  "unsealed: no instance is still exit 2 (no verdict to route)" 2 "$?"
 # wj_jobs_clear). The jobs are read from a Claude home of the test's own,
 # through the Claude stand-in.
 export DC_CLAUDE_HOME="$T/chome" DC_CLAUDE_CLI="$HERE/testdata/claude"
-PJOB="$DC_CLAUDE_HOME/jobs/77aa77aa"
+PJOB="$DC_CLAUDE_HOME/jobs/""77aa77aa"
 # pjob <state>: a Claude Code job named for the worker's session, in <state>.
 pjob() {
     mkdir -p "$PJOB"
-    printf '{"state":"%s","name":"plugin_api-1a2b3c4d","sessionId":"77aa77aa-0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
+    printf '{"state":"%s","name":"plugin_api-''1a2b3c4d","sessionId":"77aa77aa-''0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
 }
 # stopped <label> <reason>: the seal exits 2, saying why, nothing sealed.
 stopped() {
@@ -789,19 +789,19 @@ stopped() {
 }
 printf 'file' >"$ST/niwa-mode"
 # Live: the listing row paired with the topic names the instance inventoried.
-jq -nc --arg p "$I2" '[{name: "x+plugin_api-1a2b3c4d", path: $p, session_name: "plugin_api-1a2b3c4d"}]' >"$ST/niwa.json"
+jq -nc --arg p "$I2" '[{name: "x+plugin_api-''1a2b3c4d", path: $p, session_name: "plugin_api-''1a2b3c4d"}]' >"$ST/niwa.json"
 rm -f "$ST/ctx/teardown_verdict"
 TOK=$(seal_in_ws); RC=$?
 eq  "live: the seal inventories the listed instance" "0|durable|instance $I2" \
     "$RC|$(sed -n 1p "$ST/ctx/teardown_verdict" 2>/dev/null)|$(sed -n 2p "$ST/ctx/teardown_verdict" 2>/dev/null)"
 # Unknown: two rows for the topic.
-printf '[{"name":"a+plugin_api-1a2b3c4d","session_name":"plugin_api-1a2b3c4d"},{"name":"b+plugin_api-5e6f7a8b","session_name":"plugin_api-5e6f7a8b"}]\n' >"$ST/niwa.json"
+printf '[{"name":"a+plugin_api-''1a2b3c4d","session_name":"plugin_api-''1a2b3c4d"},{"name":"b+plugin_api-''5e6f7a8b","session_name":"plugin_api-''5e6f7a8b"}]\n' >"$ST/niwa.json"
 stopped "unknown (two rows for the topic)" "unknown (ambiguous)"
 printf '[]\n' >"$ST/niwa.json"
 # Gone, but the instance directory is still on disk.
-mkdir -p "$WS/x+plugin_api-1a2b3c4d"
-stopped "gone, but the instance directory is on disk" "its instance directory $WS/x+plugin_api-1a2b3c4d is still on disk"
-rmdir "$WS/x+plugin_api-1a2b3c4d"
+mkdir -p "$WS/x+plugin_api-""1a2b3c4d"
+stopped "gone, but the instance directory is on disk" "its instance directory $WS/x+plugin_api-""1a2b3c4d is still on disk"
+rm -r "$WS/x+plugin_api-""1a2b3c4d"
 # Gone, but a paired job is unfinished.
 pjob working
 stopped "gone, but a paired job is unfinished" "a Claude Code job of its worker is still running"

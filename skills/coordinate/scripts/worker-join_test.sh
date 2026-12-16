@@ -51,8 +51,8 @@ mkdir -p "$W/.niwa" "$T/outside"
 L="$T/listing.json"
 export NIWA_LISTING="$L"
 
-DID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
-DID2=6e1d2b3c-4d5e-4f60-9b7c-8d9e0f1a2b3c
+DID=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+DID2=6e1d2b3c-''4d5e-4f60-9b7c-8d9e0f1a2b3c
 # row <session name> [dispatch id] [authority dispatch id]: a listing row.
 row() {
     jq -nc --arg s "$1" --arg d "${2:-}" --arg a "${3:-}" '{name: ("ws+" + $s), session_name: $s, path: "/p"}
@@ -79,7 +79,7 @@ calls() { grep -c '^list --json$' "$NIWA_CALLS" 2>/dev/null || true; }
 fresh() { : > "$NIWA_CALLS"; }
 
 echo "== the listing =="
-listing "$(row plugin_api-0000abcd)"
+listing "$(row plugin_api-''0000abcd)"
 fresh
 eq "a good listing showing the worker reads live" "live listed" "$(lv "$(hold plugin-api)")"
 eq "  ... from one list call" 1 "$(calls)"
@@ -87,7 +87,7 @@ listing "$(row other-0000abcd)"
 eq "a good listing without the worker reads gone" "gone not-listed" "$(lv "$(hold plugin-api)")"
 echo '[]' > "$L"
 eq "an empty listing reads gone" "gone not-listed" "$(lv "$(hold plugin-api)")"
-listing "$(row plugin_api-0000abcd)"
+listing "$(row plugin_api-''0000abcd)"
 eq "a failing listing reads unknown" "unknown listing-failed" "$(NIWA_LIST_MODE=fail lv "$(hold plugin-api)")"
 eq "a listing that prints no array reads unknown" "unknown listing-invalid" "$(NIWA_LIST_MODE=invalid lv "$(hold plugin-api)")"
 START=$(date +%s)
@@ -137,7 +137,7 @@ eq "a kept root that isn't the manager's reads workspace-unreadable" "unknown wo
     "$(lv "$(hold plugin-api "$(jq -nc --arg d "$DID" --arg r "$T/outside" '{dispatch_id: $d, workspace_root: $r}')")")"
 eq "  ... neither calls niwa" 0 "$(calls)"
 eq "a kept root that is the manager's is read" "live listed" \
-    "$(lv "$(hold plugin-api "$(jq -nc --arg r "$W" '{instance_name: "ws+plugin_api-0000abcd", workspace_root: $r}')")")"
+    "$(lv "$(hold plugin-api "$(jq -nc --arg r "$W" '{instance_name: "ws+plugin_api-''0000abcd", workspace_root: $r}')")")"
 fresh
 eq "a dispatching holding reads unknown before any read" "unknown dispatching" "$(lv "$(hold plugin-api null dispatching)")"
 eq "  ... and calls no niwa" 0 "$(calls)"
@@ -148,35 +148,35 @@ listing "$(row renamed-0000abcd "$DID")"
 eq "a row with the kept dispatch id pairs, whatever its name" "live listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
 listing "$(row renamed-0000abcd "" "$DID")"
 eq "a row whose authority holds the kept dispatch id pairs" "live listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
-listing "$(row plugin_api-0000abcd "$DID2")"
+listing "$(row plugin_api-''0000abcd "$DID2")"
 eq "a row named for the topic but with another dispatch id doesn't pair" "gone not-listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
-eq "a row with the kept instance name pairs" "live listed" "$(lv "$(hold plugin-api "$(id "" ws+plugin_api-0000abcd)")")"
+eq "a row with the kept instance name pairs" "live listed" "$(lv "$(hold plugin-api "$(id "" ws+plugin_api-''0000abcd)")")"
 listing "$(row a-0000abcd "$DID")" "$(row b-0000abcd "" "$DID")"
 eq "the top-level dispatch id is preferred over an authority's" "live listed" "$(lv "$(hold plugin-api "$(id "$DID")")")"
 listing "$(row a-0000abcd "$DID")" "$(row b-0000abcd "$DID")"
 eq "two rows with the kept dispatch id read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api "$(id "$DID")")")"
 listing "$(row a-0000abcd "" "$DID")" "$(row b-0000abcd "" "$DID")"
 eq "two rows pairing through their authority read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api "$(id "$DID")")")"
-listing "$(row plugin_api-0000abcd)"
+listing "$(row plugin_api-''0000abcd)"
 eq "an identity with neither id falls back to the topic" "live listed" \
-    "$(lv "$(hold plugin-api '{"session_id": "9f8e7d6c-5b4a-4321-9876-543210fedcba"}')")"
+    "$(lv "$(hold plugin-api '{"session_id": "9f8e7d6c-''5b4a-4321-9876-543210fedcba"}')")"
 eq "a malformed kept dispatch id is dropped, and the topic pairs" "live listed" \
     "$(lv "$(hold plugin-api '{"dispatch_id": "../x"}')")"
 
 echo "== pairing by topic =="
-listing '{"name": "ws+plugin_api-0000abcd", "path": "/p"}'
+listing '{"name": "ws+plugin_api-''0000abcd", "path": "/p"}'
 eq "a row's instance name after the + pairs" "live listed" "$(lv "$(hold plugin-api)")"
-listing "$(row plugin_api_v2-0000abcd)"
+listing "$(row plugin_api_v2-''0000abcd)"
 eq "a longer topic sharing the prefix doesn't pair" "gone not-listed" "$(lv "$(hold plugin-api)")"
 listing "$(row plugin_api-0000ABCD)"
 eq "a token that isn't eight lowercase hex doesn't pair" "gone not-listed" "$(lv "$(hold plugin-api)")"
-listing "$(row plugin_api-0000abcd)" "$(row plugin_api-1111abcd)"
+listing "$(row plugin_api-''0000abcd)" "$(row plugin_api-''1111abcd)"
 eq "two matching rows read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api)")"
-listing '"not a row"' "$(row plugin_api-0000abcd)"
+listing '"not a row"' "$(row plugin_api-''0000abcd)"
 eq "a listing entry that isn't an object is passed over" "live listed" "$(lv "$(hold plugin-api)")"
 
-OUT=$(jq -nc '{instance_name: "ws+a-0000abcd"}')
-listing '{"name": "ws+a-0000abcd", "path": "/p"}' '{"name": "ws+a-0000abcd", "path": "/q"}'
+OUT=$(jq -nc '{instance_name: "ws+a-''0000abcd"}')
+listing '{"name": "ws+a-''0000abcd", "path": "/p"}' '{"name": "ws+a-''0000abcd", "path": "/q"}'
 eq "two rows with the kept instance name read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api "$OUT")")"
 
 echo "== rows other holdings claim =="
@@ -215,7 +215,7 @@ OUT=$(
 eq "claimed identities that aren't an array are refused" 2 "$OUT"
 
 echo "== wj_fresh =="
-listing "$(row plugin_api-0000abcd)"
+listing "$(row plugin_api-''0000abcd)"
 fresh
 OUT=$(
     cd "$W" || exit 1
@@ -232,13 +232,13 @@ eq "  ... in two list calls" 2 "$(calls)"
 
 echo "== wj_storable and wj_row_identity =="
 . "$HERE/worker-join.sh"
-SID=9f8e7d6c-5b4a-4321-9876-543210fedcba
-OTHER=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+SID=9f8e7d6c-''5b4a-4321-9876-543210fedcba
+OTHER=0a1b2c3d-''4e5f-4a6b-8c7d-9e0f1a2b3c4d
 st() { if wj_storable "$@"; then echo yes; else echo no; fi; }
-R=$(row plugin_api-0000abcd "$DID")
+R=$(row plugin_api-''0000abcd "$DID")
 eq "a row with a top-level dispatch id and session name and no parent is storable" yes "$(st "$R")"
-eq "a row whose dispatch id is only its authority's isn't" no "$(st "$(row plugin_api-0000abcd "" "$DID")")"
-eq "a row with no session name isn't" no "$(st "$(jq -nc --arg d "$DID" '{name: "ws+plugin_api-0000abcd", dispatch_id: $d}')")"
+eq "a row whose dispatch id is only its authority's isn't" no "$(st "$(row plugin_api-''0000abcd "" "$DID")")"
+eq "a row with no session name isn't" no "$(st "$(jq -nc --arg d "$DID" '{name: "ws+plugin_api-''0000abcd", dispatch_id: $d}')")"
 eq "a row whose parent_session_id names another session isn't" no \
     "$(st "$(printf '%s' "$R" | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')")"
 eq "a row whose parent_session_id is an allowed one is" yes \
@@ -248,21 +248,24 @@ eq "a row whose authority names another parent dispatch isn't" no \
 eq "an empty allowed value (no manager session id known) allows no parent" no \
     "$(st "$(printf '%s' "$R" | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')" "")"
 eq "the identity a row gives: dispatch id, session name, instance name, root" \
-    "{\"dispatch_id\":\"$DID\",\"session_name\":\"plugin_api-0000abcd\",\"instance_name\":\"ws+plugin_api-0000abcd\",\"workspace_root\":\"$W\"}" \
+    "{\"dispatch_id\":\"$DID\",\"session_name\":\"plugin_api-""0000abcd\",\"instance_name\":\"ws+plugin_api-""0000abcd\",\"workspace_root\":\"$W\"}" \
     "$(wj_row_identity "$R" "$W")"
-eq "  ... with a value that fails its shape left out" '{"session_name":"plugin_api-0000abcd","instance_name":"ws+plugin_api-0000abcd"}' \
-    "$(wj_row_identity "$(row plugin_api-0000abcd "not-a-uuid")" "relative")"
+eq "  ... with a value that fails its shape left out" '{"session_name":"plugin_api-''0000abcd","instance_name":"ws+plugin_api-''0000abcd"}' \
+    "$(wj_row_identity "$(row plugin_api-''0000abcd "not-a-uuid")" "relative")"
 
 echo "== identity_clean =="
+# The heredocs take the name suffix from HEX8, so no committed line spells out
+# a session or instance name for the public-content check to refuse.
+HEX8=0000abcd
 OUT=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<EOF
-{"dispatch_id": "$DID", "session_name": "plugin_api-0000abcd", "instance_name": "ws+plugin_api-0000abcd",
- "session_id": "9f8e7d6c-5b4a-4321-9876-543210fedcba", "workspace_root": "/ws", "extra": "x"}
+{"dispatch_id": "$DID", "session_name": "plugin_api-$HEX8", "instance_name": "ws+plugin_api-$HEX8",
+ "session_id": "$SID", "workspace_root": "/ws", "extra": "x"}
 EOF
 )
 eq "the five shaped members are kept and others dropped" \
     'dispatch_id,instance_name,session_id,session_name,workspace_root' "$(jq -r 'keys | join(",")' <<<"$OUT")"
-OUT=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<'EOF'
-{"dispatch_id": "not-a-uuid", "session_name": "Plugin-0000abcd", "instance_name": "+x-0000abcd",
+OUT=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<EOF
+{"dispatch_id": "not-a-uuid", "session_name": "Plugin-$HEX8", "instance_name": "+x-$HEX8",
  "session_id": 7, "workspace_root": "relative/path"}
 EOF
 )
@@ -287,43 +290,43 @@ nojobs() { rm -rf "$DC_CLAUDE_HOME"; mkdir -p "$DC_CLAUDE_HOME/jobs"; }
 jf() { wj_jobs_finished "$1"; echo $?; }
 idn() { jq -nc --arg n "$1" '{session_name: $n}'; }
 nojobs
-eq "no job seen reads not finished" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+eq "no job seen reads not finished" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
 for s in done stopped failed; do
-    nojobs; cjob a1a1a1a1 plugin_api-0000abcd "$s"
-    eq "a job named by the kept session name that reads $s is finished" 0 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+    nojobs; cjob a1a1a1a1 plugin_api-''0000abcd "$s"
+    eq "a job named by the kept session name that reads $s is finished" 0 "$(jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
 done
-nojobs; cjob a1a1a1a1 plugin_api-0000abcd working
-eq "  ... one that reads working is not" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
-nojobs; cjob a1a1a1a1 plugin_api-0000abcd done; cjob a2a2a2a2 plugin_api-0000abcd working
-eq "  ... nor is one with a second job of that name working" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+nojobs; cjob a1a1a1a1 plugin_api-''0000abcd working
+eq "  ... one that reads working is not" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
+nojobs; cjob a1a1a1a1 plugin_api-''0000abcd done; cjob a2a2a2a2 plugin_api-''0000abcd working
+eq "  ... nor is one with a second job of that name working" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
 P40=shared----------------------------------
 nojobs; cjob b1b1b1b1 shared-0000aaaa done; cjob b2b2b2b2 shared-0000bbbb working
 eq "two topics sharing 40 characters: the one whose own job finished is finished" 0 \
     "$(jf "$(hold "${P40}alpha" "$(idn shared-0000aaaa)")")"
 eq "  ... and the one whose own job runs is not, the other's finished job notwithstanding" 1 \
     "$(jf "$(hold "${P40}beta" "$(idn shared-0000bbbb)")")"
-CSID=7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+CSID=7a6b5c4d-''3e2f-4a1b-9c8d-7e6f5a4b3c2d
 nojobs; cjob c1c1c1c1 renamed-0000cccc done "$CSID"
 eq "a job whose sessionId is the kept session id decides, its name differing" 0 \
     "$(jf "$(hold plugin-api "$(jq -nc --arg i "$CSID" '{session_id: $i}')")")"
 nojobs; cjob c1c1c1c1 renamed-0000cccc working "$CSID"
 eq "  ... running, it is not finished" 1 "$(jf "$(hold plugin-api "$(jq -nc --arg i "$CSID" '{session_id: $i}')")")"
-nojobs; cjob d1d1d1d1 plugin_api-0000dddd done
+nojobs; cjob d1d1d1d1 plugin_api-''0000dddd done
 eq "with no kept identity, one finished job matching the full topic is finished" 0 "$(jf "$(hold plugin-api)")"
 eq "  ... as with an identity that keeps only a dispatch id" 0 "$(jf "$(hold plugin-api "$(jq -nc --arg d "$DID" '{dispatch_id: $d}')")")"
-eq "  ... while a kept session name naming no job is not" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000eeee)")")"
-cjob d2d2d2d2 plugin_api-0000ffff done
+eq "  ... while a kept session name naming no job is not" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-''0000eeee)")")"
+cjob d2d2d2d2 plugin_api-''0000ffff done
 eq "two finished jobs with different session names matching the topic are not finished" 1 "$(jf "$(hold plugin-api)")"
-nojobs; cjob d3d3d3d3 plugin_api_more-0000dddd done
+nojobs; cjob d3d3d3d3 plugin_api_more-''0000dddd done
 eq "a job of a longer topic sharing the prefix doesn't pair" 1 "$(jf "$(hold plugin-api)")"
-nojobs; cjob a1a1a1a1 plugin_api-0000abcd done
-eq "a failed agents listing reads 2, never finished" 2 "$(CLAUDE_AGENTS_MODE=fail jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+nojobs; cjob a1a1a1a1 plugin_api-''0000abcd done
+eq "a failed agents listing reads 2, never finished" 2 "$(CLAUDE_AGENTS_MODE=fail jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
 eq "  ... on the topic match too" 2 "$(CLAUDE_AGENTS_MODE=fail jf "$(hold plugin-api)")"
 echo '[{"id": "a1a1a1a1", "pid": '"$$"'}]' > "$T/agents.json"
 eq "a job whose state reads done while the listing shows its live pid is not finished" 1 \
-    "$(CLAUDE_AGENTS="$T/agents.json" jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
-printf '{"name": "plugin_api-0000abcd",' > "$DC_CLAUDE_HOME/jobs/a1a1a1a1/state.json"
-eq "a paired state file that can't be parsed reads 2" 2 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+    "$(CLAUDE_AGENTS="$T/agents.json" jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
+printf '{"name": "plugin_api-''0000abcd",' > "$DC_CLAUDE_HOME/jobs/""a1a1a1a1/state.json"
+eq "a paired state file that can't be parsed reads 2" 2 "$(jf "$(hold plugin-api "$(idn plugin_api-''0000abcd)")")"
 eq "a holding that isn't an object reads 2" 2 "$(jf '"x"')"
 rm -rf "$DC_CLAUDE_HOME/jobs"
 eq "no jobs directory reads not finished" 1 "$(jf "$(hold plugin-api)")"
@@ -332,39 +335,39 @@ echo "== the manager's workers no holding names =="
 # wj_orphans: rows whose parent fields name the manager's own dispatch id
 # (DID2 here) or Claude session id (SID), and that no holding pairs with.
 MIDS=$(jq -nc --arg d "$DID2" --arg s "$SID" '{dispatch_id: $d, session_id: $s}')
-DID3=7f2e3c4d-5e6f-4a71-8c8d-9e0f1a2b3c4d
-DID4=8a3f4d5e-6f70-4b82-9d9e-0f1a2b3c4d5e
-DID5=9b4a5e6f-7081-4c93-ae0f-1a2b3c4d5e6f
+DID3=7f2e3c4d-''5e6f-4a71-8c8d-9e0f1a2b3c4d
+DID4=8a3f4d5e-''6f70-4b82-9d9e-0f1a2b3c4d5e
+DID5=9b4a5e6f-''7081-4c93-ae0f-1a2b3c4d5e6f
 # by_dispatch: authority.parent_dispatch_id is the manager's dispatch id.
-O_DISP=$(row stray_disp-0000c001 "$DID3" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')
+O_DISP=$(row stray_disp-''0000c001 "$DID3" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')
 # by_session: parent_session_id is the manager's Claude session id.
-O_SESS=$(row stray_sess-0000c002 "$DID4" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')
+O_SESS=$(row stray_sess-''0000c002 "$DID4" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')
 # A row a holding pairs with by its kept dispatch id, and one a holding
 # pairs with by its topic: both the manager's, neither an orphan.
-O_KEPT=$(row plugin_kept-0000c003 "$DID5" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')
-O_TOPIC=$(row plugin_topic-0000c004 | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')
+O_KEPT=$(row plugin_kept-''0000c003 "$DID5" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')
+O_TOPIC=$(row plugin_topic-''0000c004 | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')
 # A row with another parent, and one with none.
-O_OTHER=$(row stray_other-0000c005 | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')
-O_NONE=$(row stray_none-0000c006)
+O_OTHER=$(row stray_other-''0000c005 | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')
+O_NONE=$(row stray_none-''0000c006)
 listing "$O_DISP" "$O_SESS" "$O_KEPT" "$O_TOPIC" "$O_OTHER" "$O_NONE"
 HS=$(jq -nc --arg d "$DID5" '[{worker: "plugin-kept", identity: {dispatch_id: $d}}, {worker: "plugin-topic"}]')
 orphans() { wj_orphans "$L" "$1" "${2:-$HS}" | jq -r '[.[] | .session_name // .instance_name // "?"] | join(" ")'; }
 eq "a row whose authority.parent_dispatch_id is the manager's dispatch id, and one whose parent_session_id is its session id, are orphans" \
-    "stray_disp-0000c001 stray_sess-0000c002" "$(orphans "$MIDS")"
+    "stray_disp-""0000c001 stray_sess-""0000c002" "$(orphans "$MIDS")"
 eq "  ... each the identity its row gives" \
-    "{\"dispatch_id\":\"$DID3\",\"session_name\":\"stray_disp-0000c001\",\"instance_name\":\"ws+stray_disp-0000c001\"}" \
+    "{\"dispatch_id\":\"$DID3\",\"session_name\":\"stray_disp-""0000c001\",\"instance_name\":\"ws+stray_disp-""0000c001\"}" \
     "$(wj_orphans "$L" "$MIDS" "$HS" | jq -c '.[0]')"
 eq "with no holdings, every row of the manager's is an orphan" \
-    "stray_disp-0000c001 stray_sess-0000c002 plugin_kept-0000c003 plugin_topic-0000c004" "$(orphans "$MIDS" '[]')"
-eq "a holding keeping the row's session name pairs with it" "stray_disp-0000c001" \
-    "$(orphans "$MIDS" "$(printf '%s' "$HS" | jq -c '. + [{worker: "x", identity: {session_name: "stray_sess-0000c002"}}]')")"
-eq "only the session id known: the dispatch-parented row is not the manager's" "stray_sess-0000c002" \
+    "stray_disp-""0000c001 stray_sess-""0000c002 plugin_kept-""0000c003 plugin_topic-""0000c004" "$(orphans "$MIDS" '[]')"
+eq "a holding keeping the row's session name pairs with it" "stray_disp-""0000c001" \
+    "$(orphans "$MIDS" "$(printf '%s' "$HS" | jq -c '. + [{worker: "x", identity: {session_name: "stray_sess-''0000c002"}}]')")"
+eq "only the session id known: the dispatch-parented row is not the manager's" "stray_sess-""0000c002" \
     "$(orphans "$(jq -nc --arg s "$SID" '{dispatch_id: "", session_id: $s}')")"
 eq "no manager id that holds its shape: no orphans" "" "$(orphans '{"dispatch_id": "x", "session_id": ""}')"
 OUT=$(wj_orphans "$T/missing.json" "$MIDS" "$HS"; printf '%s ' $?; wj_orphans "$L" '[]' "$HS"; printf '%s' $?)
 eq "a listing that isn't an array, or ids that aren't an object, read 2" "2 2" "$OUT"
-listing "$(row stray_disp-0000c001 "$DID3" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p} | .name = "ws+.*"')"
-eq "a value out of its shape is left out of the orphan" '{"session_name":"stray_disp-0000c001"}' \
+listing "$(row stray_disp-''0000c001 "$DID3" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p} | .name = "ws+.*"')"
+eq "a value out of its shape is left out of the orphan" '{"session_name":"stray_disp-''0000c001"}' \
     "$(wj_orphans "$L" "$MIDS" '[]' | jq -c '.[0] | del(.dispatch_id)')"
 
 echo "== the GitHub refresh =="

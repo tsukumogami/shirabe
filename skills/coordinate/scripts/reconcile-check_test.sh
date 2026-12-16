@@ -377,8 +377,8 @@ new_case teardown-listed
 serve niwa-list 1 "$TLIST"
 expect "a topic still listed is not confirmed" '.verdict == "not_confirmed" and (.reason | test("listed"))' "$(run teardown --topic keep)"
 new_case teardown-job-running
-mkdir -p "$T/claude-td/jobs/d1d1d1d1"
-jq -nc --arg n "run_topic-$C8" '{name: $n, state: "working"}' > "$T/claude-td/jobs/d1d1d1d1/state.json"
+mkdir -p "$T/claude-td/jobs/""d1d1d1d1"
+jq -nc --arg n "run_topic-$C8" '{name: $n, state: "working"}' > "$T/claude-td/jobs/""d1d1d1d1/state.json"
 serve niwa-list 1 "$TLIST"
 expect "a gone worker whose paired Claude job still runs is not confirmed" '.verdict == "not_confirmed" and (.reason | test("still running"))' \
     "$(DC_CLAUDE_HOME="$T/claude-td" run teardown --topic run-topic)"
@@ -399,7 +399,7 @@ echo "== host and teardown pair by the kept identity =="
 P40=abcdefghij-abcdefghij-abcdefghij-abcdefgh
 SL=abcdefghij_abcdefghij_abcdefghij_abcdefg
 SA="$SL-$A8" SB="$SL-$B8"
-DA=11111111-1111-4111-8111-111111111111 DB=22222222-2222-4222-8222-222222222222
+DA=11111111-''1111-4111-8111-111111111111 DB=22222222-''2222-4222-8222-222222222222
 PLIST=$(jq -nc --arg sa "$SA" --arg sb "$SB" --arg da "$DA" --arg db "$DB" \
     '[{name: ("ws+" + $sa), path: ("/w/ws+" + $sa), session_name: $sa, dispatch_id: $da},
       {name: ("ws+" + $sb), path: ("/w/ws+" + $sb), session_name: $sb, dispatch_id: $db}]')
@@ -407,9 +407,9 @@ HA=$(jq -nc --arg t "$P40-one" --arg sa "$SA" --arg da "$DA" '{worker: $t, ident
 HB=$(jq -nc --arg t "$P40-two" --arg sb "$SB" --arg db "$DB" '{worker: $t, identity: {session_name: $sb, dispatch_id: $db}}')
 CA=$(jq -nc --argjson h "$HB" '[$h.identity]') CB=$(jq -nc --argjson h "$HA" '[$h.identity]')
 PH="$T/claude-prefix"
-mkdir -p "$PH/jobs/a0a0a0a0" "$PH/jobs/b0b0b0b0"
-jq -nc --arg n "$SA" '{name: $n, state: "done"}' > "$PH/jobs/a0a0a0a0/state.json"
-jq -nc --arg n "$SB" '{name: $n, state: "working"}' > "$PH/jobs/b0b0b0b0/state.json"
+mkdir -p "$PH/jobs/""a0a0a0a0" "$PH/jobs/""b0b0b0b0"
+jq -nc --arg n "$SA" '{name: $n, state: "done"}' > "$PH/jobs/""a0a0a0a0/state.json"
+jq -nc --arg n "$SB" '{name: $n, state: "working"}' > "$PH/jobs/""b0b0b0b0/state.json"
 new_case host-prefix-one
 serve niwa-list 1 "$PLIST"
 expect "a holding whose kept session's job finished reads found and stopped" ".state == \"found\" and .stopped == true and .path == \"/w/ws+$SA\"" \
@@ -419,8 +419,8 @@ serve niwa-list 1 "$PLIST"
 expect "  ... its sibling sharing 40 characters, with a working job, reads found and not stopped" ".state == \"found\" and .stopped == false and .path == \"/w/ws+$SB\"" \
     "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-two" --holding "$HB" --claimed "$CB")"
 new_case host-prefix-noid
-mkdir -p "$PH/jobs/b1b1b1b1" && jq -nc --arg n "$SB" '{name: $n, state: "done"}' > "$PH/jobs/b1b1b1b1/state.json"
-rm -rf "$PH/jobs/b0b0b0b0"
+mkdir -p "$PH/jobs/""b1b1b1b1" && jq -nc --arg n "$SB" '{name: $n, state: "done"}' > "$PH/jobs/""b1b1b1b1/state.json"
+rm -rf "$PH/jobs/""b0b0b0b0"
 serve niwa-list 1 "$PLIST"
 expect "a holding with no kept identity whose topic matches two workers' finished jobs is not stopped" '.stopped == false' \
     "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-one")"

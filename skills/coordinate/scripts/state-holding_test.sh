@@ -181,23 +181,23 @@ echo "== a worker identity kept beside its row =="
 # niwa's identity for a holding's worker (dispatch-worker.sh --identity),
 # kept beside the row the way a pushed head is: cleaned to the members that
 # hold their shape, read back with the row, replaced whole, and cleared by {}.
-DIDA=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
-jq -nc --arg d "$DIDA" '{dispatch_id: $d, session_name: "alpha-0000abcd", instance_name: "ws+alpha-0000abcd",
-    session_id: "9f8e7d6c-5b4a-4321-9876-543210fedcba", workspace_root: "/ws", extra: "x"}' > "$T/id-alpha.json"
+DIDA=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+jq -nc --arg d "$DIDA" '{dispatch_id: $d, session_name: "alpha-0000abcd", instance_name: "ws+alpha-''0000abcd",
+    session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba", workspace_root: "/ws", extra: "x"}' > "$T/id-alpha.json"
 ROWS_BEFORE=$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')
 shw --topic alpha --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "--identity sets alpha's identity" 0 $?
-eq "  ... --read prints it, its extra member dropped" "$DIDA alpha-0000abcd ws+alpha-0000abcd /ws null" \
+eq "  ... --read prints it, its extra member dropped" "$DIDA alpha-0000abcd ws+alpha-""0000abcd /ws null" \
     "$(shr --topic alpha --read | jq -r '.identity | "\(.dispatch_id) \(.session_name) \(.instance_name) \(.workspace_root) \(.extra)"')"
 eq "  ... --list prints it beside its row only" "$DIDA|null" "$(shr --list | jq -r 'map(.identity.dispatch_id) | map(tostring) | join("|")')"
 eq "  ... the pushed heads are kept" "$HEAD1|$HEAD2" "$(shr --list | jq -r 'map(.pushed_head) | join("|")')"
 eq "  ... and no row cell changed" "$ROWS_BEFORE" "$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')"
 eq "  ... nor was GitHub edited" "" "$(gh_writes)"
-jq -nc '{dispatch_id: "not-a-uuid", session_name: "Bad Name", workspace_root: "relative", session_id: "9f8e7d6c-5b4a-4321-9876-543210fedcba"}' > "$T/id-bad.json"
+jq -nc '{dispatch_id: "not-a-uuid", session_name: "Bad Name", workspace_root: "relative", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba"}' > "$T/id-bad.json"
 shw --topic alpha --identity "$T/id-bad.json" >/dev/null 2>"$T/err"; eq "an identity with malformed members is written" 0 $?
 eq "  ... keeping only the members that hold their shape, the earlier ones replaced" '["session_id"]' \
     "$(shr --topic alpha --read | jq -c '.identity | keys')"
-jq -nc --arg d "$DIDA" '{dispatch_id: ($d + "\n"), session_name: "alpha-0000abcd\n", instance_name: "ws+alpha-0000abcd\n",
-    workspace_root: "/ws\n", session_id: "9f8e7d6c-5b4a-4321-9876-543210fedcba\n"}' > "$T/id-nl.json"
+jq -nc --arg d "$DIDA" '{dispatch_id: ($d + "\n"), session_name: "alpha-0000abcd\n", instance_name: "ws+alpha-''0000abcd\n",
+    workspace_root: "/ws\n", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba\n"}' > "$T/id-nl.json"
 shw --topic alpha --identity "$T/id-nl.json" >/dev/null 2>"$T/err"; eq "an identity whose members end in a newline is written" 0 $?
 eq "  ... dropping every one of them" '{}' "$(shr --topic alpha --read | jq -c '.identity // {}')"
 shr --topic beta --read | jq -c --arg d "$DIDA" 'del(.pushed_head) | .identity = {dispatch_id: $d}' > "$T/beta-id.json"

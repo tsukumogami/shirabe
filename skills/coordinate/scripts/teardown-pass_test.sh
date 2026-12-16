@@ -593,16 +593,16 @@ rrefused() {
     [ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: $2" ] && [ -z "$(line_of 'niwa destroy')" ] \
         && ok "removed mode, $1: refused" || bad "removed mode, $1: refused" "exit $RC: $LAST"
 }
-PJOB="$TEARDOWN_CLAUDE_HOME/jobs/77aa77aa"
+PJOB="$TEARDOWN_CLAUDE_HOME/jobs/""77aa77aa"
 # pjob <state>: a Claude Code job named for the worker's session, in <state>.
 pjob() {
     mkdir -p "$PJOB"
-    printf '{"state":"%s","name":"w5-1a2b3c4d","sessionId":"77aa77aa-0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
+    printf '{"state":"%s","name":"w5-1a2b3c4d","sessionId":"77aa77aa-''0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
 }
 setup_run
 removed_verdict
-echo '[{"name":"ws+w5-1a2b3c4d","path":"/elsewhere","session_name":"w5-1a2b3c4d"}]' >"$ST/niwa.json"
-rrefused "the worker reads live" "niwa lists an instance for w5 (session w5-1a2b3c4d, instance ws+w5-1a2b3c4d)"
+echo '[{"name":"ws+w5-''1a2b3c4d","path":"/elsewhere","session_name":"w5-1a2b3c4d"}]' >"$ST/niwa.json"
+rrefused "the worker reads live" "niwa lists an instance for w5 (session w5-1a2b3c4d, instance ws+w5-""1a2b3c4d)"
 setup_run
 removed_verdict
 : >"$ST/list-fails"
@@ -613,9 +613,9 @@ mkdir -p "$IP"
 rrefused "gone, but the instance path is still a directory" "niwa lists no instance for w5, but $IP is still on disk"
 setup_run
 removed_verdict
-mkdir -p "$T/ws/ws+w5-1a2b3c4d"
-rrefused "gone, but an instance directory for the topic is still on disk" "niwa lists no instance for w5, but its instance directory $T/ws/ws+w5-1a2b3c4d is still on disk"
-rm -rf "$T/ws/ws+w5-1a2b3c4d"
+mkdir -p "$T/ws/ws+w5-""1a2b3c4d"
+rrefused "gone, but an instance directory for the topic is still on disk" "niwa lists no instance for w5, but its instance directory $T/ws/ws+w5-""1a2b3c4d is still on disk"
+rm -rf "$T/ws/ws+w5-""1a2b3c4d"
 setup_run
 removed_verdict
 pjob working

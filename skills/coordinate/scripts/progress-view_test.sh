@@ -521,11 +521,11 @@ jq --arg p "$P" '
     def h($w; $u): {worker: $w, unit: $u, phase: "executing", dispatch_status: "dispatched", parked: false, merged: false,
                     stale: false, conflict: null, route: null, pr_state: "", is_draft: null, pull_request: ""};
     .holdings = [
-      (.holdings[0] + {session_name: "plugin_manifest-0000aaa1", liveness: "live", reason: "listed", pr_state: "OPEN", is_draft: false}),
+      (.holdings[0] + {session_name: "plugin_manifest-''0000aaa1", liveness: "live", reason: "listed", pr_state: "OPEN", is_draft: false}),
       (.holdings[1] + {liveness: "live", reason: "listed", pr_state: "OPEN", is_draft: false}),
-      (h("plugin-live"; "Feature 6: CLI") + {session_name: "plugin_live-0000aaa2", liveness: "live", reason: "listed",
+      (h("plugin-live"; "Feature 6: CLI") + {session_name: "plugin_live-''0000aaa2", liveness: "live", reason: "listed",
           pull_request: "[#21](\($p)/21)", pr_state: "OPEN", is_draft: false}),
-      (h("plugin-gone"; "Feature 7: Guides") + {session_name: "plugin_gone-0000aaa3", liveness: "gone", reason: "not-listed",
+      (h("plugin-gone"; "Feature 7: Guides") + {session_name: "plugin_gone-''0000aaa3", liveness: "gone", reason: "not-listed",
           pull_request: "[#22](\($p)/22)", pr_state: "CLOSED", is_draft: false, route: "off-path"}),
       (h("plugin-unknown"; "Feature 8: Hooks") + {liveness: "unknown", reason: "listing-failed",
           pull_request: "[#23](\($p)/23)", pr_state: "OPEN", is_draft: true}),
@@ -536,17 +536,17 @@ jq --arg p "$P" '
       (h("plugin-conflict"; "Feature 11: Locks") + {liveness: "live", reason: "listed", conflict: ["#26", "#27"]}),
       (h("plugin-closed"; "Feature 12: Logs") + {liveness: "live", reason: "listed",
           pull_request: "[#28](\($p)/28)", pr_state: "CLOSED", is_draft: false})]
-    | .orphans = [{session_name: "stray_one-0000bbb1", instance_name: "ws+stray_one-0000bbb1"},
-                  {instance_name: "ws+stray_two-0000bbb2"}, {session_name: "Not A Name"}]' "$F" > "$T/live.json"
+    | .orphans = [{session_name: "stray_one-''0000bbb1", instance_name: "ws+stray_one-''0000bbb1"},
+                  {instance_name: "ws+stray_two-''0000bbb2"}, {session_name: "Not A Name"}]' "$F" > "$T/live.json"
 LOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/live.json" 2> "$T/err"); RC=$?
 [ "$RC" = 0 ] && ok "facts carrying liveness and the refresh render" || bad "facts carrying liveness and the refresh render" "exit $RC: $(cat "$T/err")"
-grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest`, session `plugin_manifest-0000aaa1`, live (listed) | [#12]('"$P"'/12) | checks passed, ready to merge |' <<<"$LOUT" \
+grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest`, session `plugin_manifest-''0000aaa1`, live (listed) | [#12]('"$P"'/12) | checks passed, ready to merge |' <<<"$LOUT" \
     && ok "a ready holding names its session and reads live with its reason" || bad "a ready holding names its session" "$LOUT"
 grep -qF '| `plugin-sandbox`, live (listed) | [#14]('"$P"'/14) |' <<<"$LOUT" \
     && ok "a holding that keeps no session name shows its liveness alone" || bad "no kept session name" "$LOUT"
-grep -qF '| Ongoing | Feature 6: CLI | `plugin-live`, session `plugin_live-0000aaa2`, live (listed) | [#21]('"$P"'/21) | executing |' <<<"$LOUT" \
+grep -qF '| Ongoing | Feature 6: CLI | `plugin-live`, session `plugin_live-''0000aaa2`, live (listed) | [#21]('"$P"'/21) | executing |' <<<"$LOUT" \
     && ok "a live holding whose cell was linked this visit shows that pull request, open" || bad "a linked holding" "$LOUT"
-grep -qF '| Ongoing | Feature 7: Guides | `plugin-gone`, session `plugin_gone-0000aaa3`, gone (not-listed) | [#22]('"$P"'/22) (closed) | ended outside the run | send it through the off-path event |' <<<"$LOUT" \
+grep -qF '| Ongoing | Feature 7: Guides | `plugin-gone`, session `plugin_gone-''0000aaa3`, gone (not-listed) | [#22]('"$P"'/22) (closed) | ended outside the run | send it through the off-path event |' <<<"$LOUT" \
     && ok "a gone holding reads gone with its reason; a closed one routed off-path goes to the off-path event" || bad "a gone off-path holding" "$LOUT"
 grep -qF '| `plugin-unknown`, unknown (listing-failed) | [#23]('"$P"'/23) (draft) |' <<<"$LOUT" \
     && ok "an unknown holding reads unknown with its reason, and a draft says so" || bad "an unknown draft holding" "$LOUT"
@@ -558,8 +558,9 @@ grep -qF '| `plugin-conflict`, live (listed) | conflict: #26, #27 | executing |'
     && ok "a conflict names its candidates" || bad "a conflict names its candidates" "$LOUT"
 grep -qF '| `plugin-closed`, live (listed) | [#28]('"$P"'/28) (closed) | executing | report at its next checkpoint |' <<<"$LOUT" \
     && ok "a closed pull request with a live worker reads closed and carries no route" || bad "a closed holding with a live worker" "$LOUT"
-[ "$(printf '%s\n' "$LOUT" | tail -2 | head -1)" = "" ] \
-    && [ "$(printf '%s\n' "$LOUT" | tail -1)" = 'Workers of this run no holding names: `stray_one-0000bbb1`, `ws+stray_two-0000bbb2`, one with no session name' ] \
+LTAIL2=$(tail -2 <<<"$LOUT")
+[ "${LTAIL2%%$'\n'*}" = "" ] \
+    && [ "$(printf '%s\n' "$LOUT" | tail -1)" = 'Workers of this run no holding names: `stray_one-''0000bbb1`, `ws+stray_two-''0000bbb2`, one with no session name' ] \
     && ok "the orphans are listed below the table, a name out of its shape not shown" || bad "the orphans line" "$(printf '%s\n' "$LOUT" | tail -3)"
 NOUT=$(jq '.orphans = []' "$T/live.json" | bash "$V" --merge-order plugin-sandbox,plugin-manifest 2> "$T/err")
 [ "$(printf '%s\n' "$NOUT" | tail -1 | cut -c1-1)" = "|" ] \

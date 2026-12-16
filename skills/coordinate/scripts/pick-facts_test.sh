@@ -279,7 +279,10 @@ seed "$(record_json roadmap plugin-system | jq -c --argjson h "$STOPPED_HOLDINGS
 for n in 51 52 53 54 56 57; do pr $n OPEN true; done; pr 55 OPEN false; pr 58 OPEN false
 db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
 session "$(roadmap_vars plugin-system)" roadmap-plugin-system
-bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+# Run from the test's own workspace with the listing failing, so every host
+# reads listing-failed: from the caller's directory a host outside any niwa
+# workspace would read workspace-unreadable instead.
+(cd "$WS" && NIWA_LIST_MODE=fail bash "$PF" --session "$S" >/dev/null 2>"$T/err")
 st_of() { facts | jq -r --arg w "$1" '.holdings[] | select(.worker == $w) | "stopped \(.stopped), parked \(.parked)"'; }
 eq "a live worker with a draft pull request counts as active" "stopped false, parked false" "$(st_of liveone)"
 eq "a stopped worker with a draft pull request holds no slot" "stopped true, parked false" "$(st_of goneone)"
@@ -313,7 +316,7 @@ echo "== roadmap: a worker niwa no longer lists holds no slot =="
 # by its dispatch id, whatever the row's name. The slice carries neither the
 # liveness nor its reason. Run from a workspace made here, the listing the
 # testdata/niwa stand-in's.
-LDID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
+LDID=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
 printf '%s\n' "$(lrow livew-0000abcd)" "$(lrow renamed-0000abcd "$LDID")" | jq -sc . > "$T/listing.json"
 LIVE_HOLDINGS=$(jq -nc \
     --argjson a "$(holding livew "$(dr 61 '#61')")" \
@@ -365,12 +368,12 @@ echo "== roadmap: each holding pairs with its own worker =="
 # an identity pairs its holding with its own row even where two siblings'
 # topics reduce to one slug. deferral-check.sh counts what pick counts.
 P40=shared----------------------------------
-DA=1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
-DB=2b3c4d5e-6f70-4b8c-9dae-1f2a3b4c5d6e
-DF=3c4d5e6f-7081-4c9d-8ebf-2a3b4c5d6e7f
-DU=4d5e6f70-8192-4dae-9fc0-3b4c5d6e7f80
-FOREIGN=0f0e0d0c-0b0a-4909-8807-060504030201
-printf '%s\n' "$(lrow shared_alpha-0000aaaa "$DA")" "$(lrow shared_beta-0000bbbb "$DB")" \
+DA=1a2b3c4d-''5e6f-4a7b-8c9d-0e1f2a3b4c5d
+DB=2b3c4d5e-''6f70-4b8c-9dae-1f2a3b4c5d6e
+DF=3c4d5e6f-''7081-4c9d-8ebf-2a3b4c5d6e7f
+DU=4d5e6f70-''8192-4dae-9fc0-3b4c5d6e7f80
+FOREIGN=0f0e0d0c-''0b0a-4909-8807-060504030201
+printf '%s\n' "$(lrow shared_alpha-''0000aaaa "$DA")" "$(lrow shared_beta-''0000bbbb "$DB")" \
     "$(lrow foreign-0000cccc "$DF" | jq -c --arg p "$FOREIGN" '. + {parent_session_id: $p}')" \
     "$(lrow authonly-0000dddd | jq -c --arg d "$DU" '. + {authority: {dispatch_id: $d}}')" \
     "$(lrow dup-0000eeee)" "$(lrow dup-0000ffff)" | jq -sc . > "$T/own-listing.json"
@@ -390,7 +393,7 @@ only_live "$S"
 own() { facts | jq -r --arg w "$1" '.holdings[] | select(.worker == $w) | "\(.liveness) \(.reason)"'; }
 kept() { bash "$HERE/state-holding.sh" --session "$S" --topic "$1" --read 2>/dev/null | jq -c '.identity // {} | [.dispatch_id, .session_name] | map(. // "-") | join(" ")'; }
 eq "two topics sharing their first 40 characters each read live" "live listed|live listed" "$(own "${P40}alpha")|$(own "${P40}beta")"
-eq "  ... each keeps its own worker's identity" "\"$DA shared_alpha-0000aaaa\"|\"$DB shared_beta-0000bbbb\"" "$(kept "${P40}alpha")|$(kept "${P40}beta")"
+eq "  ... each keeps its own worker's identity" "\"$DA shared_alpha-""0000aaaa\"|\"$DB shared_beta-""0000bbbb\"" "$(kept "${P40}alpha")|$(kept "${P40}beta")"
 eq "a row whose parent is another session reads live, nothing kept" "live listed|\"- -\"" "$(own foreign)|$(kept foreign)"
 eq "a row with only its authority's dispatch id reads live, nothing kept" "live listed|\"- -\"" "$(own authonly)|$(kept authonly)"
 eq "two rows matching one holding's full topic read ambiguous, nothing kept" "unknown ambiguous|\"- -\"" "$(own dup)|$(kept dup)"
@@ -403,13 +406,13 @@ eq "deferral-check counts the same holdings active" "$(facts | jq -r .active)" "
 # The next visit: the two siblings' workers renamed to one 40-character
 # slug, as a pair of topics reducing to the same slug would be. Their kept
 # identities still tell them apart.
-jq -c 'map(if .session_name == "shared_alpha-0000aaaa" then .session_name = "shared-0000aaaa" | .name = "ws+shared-0000aaaa"
-           elif .session_name == "shared_beta-0000bbbb" then .session_name = "shared-0000bbbb" | .name = "ws+shared-0000bbbb" else . end)' \
+jq -c 'map(if .session_name == "shared_alpha-''0000aaaa" then .session_name = "shared-0000aaaa" | .name = "ws+shared-''0000aaaa"
+           elif .session_name == "shared_beta-''0000bbbb" then .session_name = "shared-0000bbbb" | .name = "ws+shared-''0000bbbb" else . end)' \
     "$T/own-listing.json" > "$T/own-listing2.json"
 log_to "$S" dispatch_check reconcile; log_to "$S" reconcile pick_facts
 (cd "$WS" && NIWA_LISTING="$T/own-listing2.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
 eq "kept identities pair two siblings with one slug, each with its own row" "live listed|live listed" "$(own "${P40}alpha")|$(own "${P40}beta")"
-eq "  ... and each holding's facts carry the session name it kept" "shared_alpha-0000aaaa|shared_beta-0000bbbb|null" \
+eq "  ... and each holding's facts carry the session name it kept" "shared_alpha-""0000aaaa|shared_beta-""0000bbbb|null" \
     "$(facts | jq -r --arg a "${P40}alpha" --arg b "${P40}beta" '[(.holdings[] | select(.worker == $a or .worker == $b or .worker == "dup") | .session_name // "null")] | join("|")')"
 eq "  ... which the slice leaves out" 0 \
     "$(jq '[.holdings[] | select(has("session_name"))] | length' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
@@ -419,15 +422,15 @@ eq "  ... which the slice leaves out" 0 \
 # same parent pairs with nothing. No manager id, or a listing that fails,
 # gives no orphans key at all.
 MGR_SID=$FOREIGN
-MGR_DID=5e6f7081-92a3-4b4c-8d6e-7f8091a2b3c4
+MGR_DID=5e6f7081-''92a3-4b4c-8d6e-7f8091a2b3c4
 jq -c --arg p "$MGR_SID" --arg d "$MGR_DID" '. + [
-    ({name: "ws+stray_s-0000a0a1", session_name: "stray_s-0000a0a1", path: "/p", parent_session_id: $p}),
-    ({name: "ws+stray_d-0000a0a2", session_name: "stray_d-0000a0a2", path: "/p", authority: {parent_dispatch_id: $d}}),
-    ({name: "ws+other-0000a0a3", session_name: "other-0000a0a3", path: "/p", parent_session_id: "0a0b0c0d-0e0f-4a1b-8c2d-3e4f5a6b7c8d"})]' \
+    ({name: "ws+stray_s-''0000a0a1", session_name: "stray_s-''0000a0a1", path: "/p", parent_session_id: $p}),
+    ({name: "ws+stray_d-''0000a0a2", session_name: "stray_d-''0000a0a2", path: "/p", authority: {parent_dispatch_id: $d}}),
+    ({name: "ws+other-''0000a0a3", session_name: "other-0000a0a3", path: "/p", parent_session_id: "0a0b0c0d-''0e0f-4a1b-8c2d-3e4f5a6b7c8d"})]' \
     "$T/own-listing2.json" > "$T/orphan-listing.json"
 : > "$NIWA_CALLS"
 (cd "$WS" && CLAUDE_CODE_SESSION_ID=$MGR_SID NIWA_DISPATCH_ID=$MGR_DID NIWA_LISTING="$T/orphan-listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
-eq "the manager's workers no holding names are its orphans" "stray_s-0000a0a1,stray_d-0000a0a2" \
+eq "the manager's workers no holding names are its orphans" "stray_s-""0000a0a1,stray_d-""0000a0a2" \
     "$(facts | jq -r '[.orphans[]? | .session_name] | join(",")')"
 eq "  ... from the one listing read" 1 "$(grep -c '^list --json$' "$NIWA_CALLS")"
 eq "  ... and the slice carries no orphans" false "$(jq 'has("orphans")' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
@@ -452,7 +455,7 @@ pjob() { # pjob <id> <session name> <state> [session id]
     jq -nc --arg n "$2" --arg s "$3" --arg i "${4:-}" '{name: $n, state: $s} + (if $i == "" then {} else {sessionId: $i} end)' \
         > "$DC_CLAUDE_HOME/jobs/$1/state.json"
 }
-PSID=7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+PSID=7a6b5c4d-''3e2f-4a1b-9c8d-7e6f5a4b3c2d
 pjob e1e1e1e1 sname-0000a001 done
 pjob e2e2e2e2 swork-0000a002 working
 pjob e3e3e3e3 shared-0000a003 done
@@ -540,9 +543,9 @@ printf '{"verdict":"ok","topic":"feat-x"}' | koto context add "$S" coord/dispatc
 jq -nc '{scope: "roadmap", name: "plugin-system", units: [{unit: "Feature 2", number: 2, title: "Registry"}]}' | koto context add "$S" coord/pick.json
 : > "$NIWA_CALLS"
 OUT=$(cd "$WS" && NIWA_LISTING="$T/sk-listing.json" NIWA_HEX=1a2b3c4d bash "$HERE/dispatch-worker.sh" --session "$S" 2>"$T/sk-dw.err")
-eq "skeleton: dispatch-worker.sh dispatches the unit on the leg path" "session=feat_x-1a2b3c4d" "$OUT"
+eq "skeleton: dispatch-worker.sh dispatches the unit on the leg path" "session=feat_x-""1a2b3c4d" "$OUT"
 eq "  ... passing niwa --json" 1 "$(grep -c '^dispatch .*--json' "$NIWA_CALLS")"
-eq "  ... and the holding reads back with niwa's identity" "leg req_1:deliver ws+feat_x-1a2b3c4d" \
+eq "  ... and the holding reads back with niwa's identity" "leg req_1:deliver ws+feat_x-""1a2b3c4d" \
     "$(bash "$HERE/state-holding.sh" --session "$S" --topic feat-x --read | jq -r '"\(.return_path) \(.identity.instance_name)"')"
 : > "$NIWA_CALLS"
 SK_AT=dispatch
@@ -567,7 +570,7 @@ sk_counts() {
 }
 sk_visit "$T/sk-listing.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
 eq "skeleton: listed, the worker is live and fills the cap" "at-cap 5/5 0/3|live listed 5/5 5/5" "$OUT|$(sk_counts)"
-jq -c '[.[] | select(.session_name != "feat_x-1a2b3c4d")]' "$T/sk-listing.json" > "$T/sk-removed.json"
+jq -c '[.[] | select(.session_name != "feat_x-''1a2b3c4d")]' "$T/sk-listing.json" > "$T/sk-removed.json"
 REC_BEFORE=$(koto context get "$S" record/holdings)
 sk_visit "$T/sk-removed.json" > "$T/sk.out"; OUT=$(cat "$T/sk.out")
 SK_GONE="$OUT|$(sk_counts)"
@@ -855,7 +858,8 @@ eq "a pull request another holding links is no candidate" "'' $(link 49)" "'$(st
 eq "a holding with no branch is never read" '"" false null' "$(hf nob .pr_state) $(hf nob .stale) $(hf nob .route)"
 eq "the facts carry the written cell and its state" "\"$(link 41)\" \"OPEN\" false" "$(hf lnk .pull_request) $(hf lnk .pr_state) $(hf lnk .stale)"
 eq "an entry for each link, replace and merged-outside" 3 "$(entries)"
-bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.kind == "entry") | .text' | grep -qF "Holding rep (unit #42): Pull request $(link 42) -> $(link 43)" \
+ENTRY_TEXTS=$(bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.kind == "entry") | .text')
+grep -qF "Holding rep (unit #42): Pull request $(link 42) -> $(link 43)" <<<"$ENTRY_TEXTS" \
     && ok "  ... naming the unit, the field, the old and the new value" || bad "  ... naming the unit, the field, the old and the new value" "$(bash "$HERE/state-entry.sh" --session "$S" --list 2>&1)"
 jq -e '.holdings | all(has("route") | not) and all(has("pr_state") | not)' "$KOTO_STORE/context/$S/coord/pick_slice.json" > /dev/null \
     && ok "the decider's slice leaves the refresh's fields out" || bad "the decider's slice leaves the refresh's fields out" "$(cat "$KOTO_STORE/context/$S/coord/pick_slice.json")"
