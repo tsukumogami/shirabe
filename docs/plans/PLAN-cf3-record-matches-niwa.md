@@ -213,7 +213,20 @@ Each script that newly reads liveness opens the step with `wj_open <dir>` in its
 
 ### Step 8: a redispatch from failure dispatches the failing unit, not the last unit pick chose
 
-dispatch-worker.sh takes its topic from the sealed coord/dispatch_check.json, checking dispatch_topic only on visits from pick, so a failure redispatch no longer refuses its brief as naming another topic (shirabe#2756).
+**Goal**: `dispatch-worker.sh` takes the topic it dispatches from the sealed `coord/dispatch_check.json` (the `topic` that `deferral-check.sh` wrote into its detail when `dispatch_check` passed), not from the `dispatch_topic` context key. `dispatch_topic` is written fresh only on the edge from `pick` into `dispatch_check`, so a redispatch reached from `failure` still carries the topic of the last unit pick chose; today `read_inputs` compares `brief_input.json`'s topic with that stale value and refuses the failing unit's brief as naming another topic (shirabe#2756). After this step the brief's topic is checked against the sealed topic, and `dispatch_topic` is no longer what the dispatch compares against. The script doesn't try to tell a visit from `pick` from one from `failure`: on a visit from `pick`, `dispatch_check` seals the topic pick just wrote, so the sealed topic is `dispatch_topic` there, and the one check covers both visits. No template edge or state changes. `--rebrief` and `--releg` keep reading `report_topic` as today. A sealed detail that is missing, unreadable, not a passing verdict, or names an invalid topic refuses with exit 2 before anything is dispatched, as a missing `dispatch_topic` does now. Step 7's `--releg` changes stay as they are.
+
+**Acceptance Criteria**:
+
+- [ ] A redispatch from `failure` whose `brief_input.json` names the failing unit, with `dispatch_topic` still naming the unit pick last chose, dispatches the failing unit's topic and exits 0.
+- [ ] A dispatch from `pick` behaves as before: `dispatch_topic` equal to the sealed topic and to the brief's topic dispatches; a brief naming another topic still refuses with exit 2.
+- [ ] A missing or unreadable `coord/dispatch_check.json`, one whose verdict did not pass, and one naming an invalid topic each refuse with exit 2 and dispatch nothing.
+- [ ] `--rebrief` and `--releg` still take their topic from `report_topic`, and every `--releg` case step 7 added still passes.
+
+**Check**: Run `bash skills/coordinate/scripts/dispatch-worker_test.sh`, `deferral-check_test.sh` and `reader-agreement_test.sh` from the repository root with only the `testdata` stand-ins, no network; all exit 0. The six failures in `dispatch-worker_test.sh`'s section "a handover replaces the kept identity", which fail on the commit before step 7 too, are fixed in this step (in the script or the test, whichever is wrong against step 2's entry), so the suite exits 0. `bash scripts/check-tool-diagnostic-discards.sh` and `bash scripts/check-cost-rows.sh` exit 0. If a gate script changes, re-record the coordinate template's `gate_scripts` digest with `scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print` at the current compat number when exit meanings are unchanged.
+
+**Dependencies**: Step 7
+
+**Files**: `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/testdata/`, `skills/coordinate/koto-templates/coordinate.compat.json`
 
 ## Implementation Sequence
 
