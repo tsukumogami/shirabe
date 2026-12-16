@@ -58,7 +58,9 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-TPL="$HERE/../koto-templates/coordinate.md"
+# COORD_STRUCTURE_TPL points the checks at another copy of the template, to
+# show a new check failing on an older revision.
+TPL="${COORD_STRUCTURE_TPL:-$HERE/../koto-templates/coordinate.md}"
 for b in koto jq; do command -v "$b" >/dev/null 2>&1 || { echo "SKIP: $b not on PATH"; exit 0; }; done
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
@@ -67,7 +69,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -224,6 +226,23 @@ jq -e '(.states.destroy.directive | test("state-holding\\.sh\" --session\\s+\"\\
        and (.states.destroy.details | test("For any pass, removed\\s+or not, on `done` remove the holding row with `state-holding\\.sh --retire`"))' "$J" >/dev/null \
     && pass "destroy names state-holding.sh --retire for every done pass, removed or not" \
     || fail "destroy names state-holding.sh --retire for every done pass, removed or not"
+# The worker stop under a bound grant: the teardown state reads the posture
+# with --detail, and the grant's "also go on" holds only when no deny/ask rule
+# (the detail's steps.teardown.why prefix) and no in-force teardown narrowing
+# row (state-stored-set.sh --rules) holds the step; the grant never lifts
+# either.
+TD=$(jq -r '.states.teardown.directive + "\n" + (.states.teardown.details // "")' "$J")
+td_says() {
+    grep -Eq "$2" <<<"$(tr '\n' ' ' <<<"$TD" | tr -s ' ')" && pass "teardown's directive $1" || fail "teardown's directive $1"
+}
+td_says "passes --detail to posture-read.sh" \
+    'posture-read\.sh" --session "\{\{SESSION_NAME\}\}" --no-seal --detail <file>'
+td_says "excludes a teardown why starting with deny or ask" \
+    "\`steps\.teardown\.why\` doesn't start with \`deny \` or \`ask \`"
+td_says "checks state-stored-set.sh --rules for an in-force teardown narrowing row" \
+    'state-stored-set\.sh" --session "\{\{SESSION_NAME\}\}" --rules` lists no in-force `narrowing` row with step `teardown`'
+td_says "says the grant never lifts a rule or narrowing row" \
+    'A rule or a narrowing row always holds it; the grant never lifts either'
 
 # The design's decision states and changed edges, as from>to pairs.
 EDGES='decision_next>decision_carry decision_next>decision_open decision_next>decision_answer

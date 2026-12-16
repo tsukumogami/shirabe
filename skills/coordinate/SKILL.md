@@ -84,8 +84,8 @@ host; add `--trust-template` only when the operator says so.
 
 - Call `koto next <session> --no-cleanup`, do what the directive says, submit
   its evidence, and repeat. Every `koto next` carries `--no-cleanup`.
-- Between pieces of work the run waits at `wait`: tick it on each
-  message or notification, naming the event, and never poll.
+- Between pieces of work the run waits at `wait`: tick each message or
+  `wait-watch.sh` wake as its event; never poll.
 - `koto status <session>` re-reads a lost directive without ticking.
 - Write the record only through the scripts a state names, and an entry only
   with `state-entry.sh`; keep no state in a local file.

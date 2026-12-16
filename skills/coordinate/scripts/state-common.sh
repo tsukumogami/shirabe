@@ -710,8 +710,8 @@ lib_heading_tag() {
 #      free-prose roadmap mentions one in passing) names nothing.
 #   8. `issue` is the `**Issue:**` value when it is a recorded pointer,
 #      `<owner>/<repo>#<n>` (skills/roadmap/scripts/roadmap-issues.sh writes
-#      it), and null otherwise: no line, or a line naming only the
-#      repository the issue will land in.
+#      it), and null otherwise: no line, or any other value, such as an
+#      older bare `<owner>/<repo>`, which pairs nothing.
 # `dependencies` is those positions, ascending, each once. A paragraph over
 # 4096 bytes fails the read: non-zero, the item's tag on stderr, prefixed by
 # the caller's PROG. So does a status table lib_status_load refuses.
@@ -848,22 +848,25 @@ lib_report_pr() {
 }
 
 # LIB_ARRIVAL_EVENTS: the wait events that tell a unit it has new state to
-# verify: a worker's report, a leg's arrival, and a director's hold or lift
-# message (docs/designs/DESIGN-director-alignment-review.md). Named once, as a
-# coord-log.sh --where alternation; every other event that carries a unit
-# (progress, merged, a quiet tick, a retire) keeps the meaning it has.
-LIB_ARRIVAL_EVENTS='report|leg|director-hold'
+# verify: a worker's report, a leg's arrival, a director's hold or lift
+# message (docs/designs/DESIGN-director-alignment-review.md), and a checks
+# finish the wait's watcher saw (docs/designs/DESIGN-cf1-manager-wait.md).
+# Named once, as a coord-log.sh --where alternation; every other event that
+# carries a unit (progress, merged, a quiet tick, a retire) keeps the meaning
+# it has.
+LIB_ARRIVAL_EVENTS='report|leg|director-hold|checks'
 
 # lib_unreported_arrival: did the run's latest arrival (wait evidence whose
 # event is in LIB_ARRIVAL_EVENTS) come after its latest entry into
 # report_facts? A report and a leg pass report_facts on their way to verify;
 # an arrival that carried no report doesn't, so the report_facts capture is an
 # older report's. Returns 0 with ARRIVAL_UNIT set to its `unit` evidence
-# (empty when it named none); 1 when the latest arrival went through
-# report_facts, or there is none. Exits 2 on a failed read.
+# (empty when it named none) and ARRIVAL_EVENT to its event; 1 when the
+# latest arrival went through report_facts, or there is none. Exits 2 on a
+# failed read.
 lib_unreported_arrival() {
     local ev ent rc seq
-    ARRIVAL_UNIT=
+    ARRIVAL_UNIT= ARRIVAL_EVENT=
     ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where "event=$LIB_ARRIVAL_EVENTS" 2> /dev/null)
     rc=$?
     case $rc in 0) ;; 1) return 1 ;; *) lib_die2 "cannot read the session log" ;; esac
@@ -874,6 +877,7 @@ lib_unreported_arrival() {
     [[ $seq =~ ^[0-9]+$ ]] || lib_die2 "the wait evidence has no sequence"
     [ "$seq" -gt "${ent%% *}" ] || return 1
     ARRIVAL_UNIT=$(printf '%s' "$ev" | jq -r '.fields.unit // "" | tostring') || lib_die2 "the wait evidence is not JSON"
+    ARRIVAL_EVENT=$(printf '%s' "$ev" | jq -r '.fields.event // "" | tostring') || lib_die2 "the wait evidence is not JSON"
     return 0
 }
 

@@ -877,9 +877,11 @@ handle_roadmap() {
 RI_LIB_DIR="$SCRIPT_DIR/../../roadmap/scripts"
 
 # roadmap_pointer_urls <roadmap>: one line per milestone `**Issue:**` value
-# that names an issue. A recorded pointer prints as its issue URL; a value
-# that is neither a pointer nor a landing repository (`owner/repo`, no issue
-# yet) prints as `bad <value>`. Returns 2 when the milestones can't be read.
+# that names an issue. A recorded pointer prints as its issue URL. A bare
+# `owner/repo` names no issue (the milestone is unpaired, and the next
+# roadmap-issues.sh ensure replaces the value), so it prints nothing; any
+# other value prints as `bad <value>`. Returns 2 when the milestones can't
+# be read.
 roadmap_pointer_urls() {
     (
         RI_DIR="$RI_LIB_DIR"

@@ -40,7 +40,7 @@ use super::content::holds_secret;
 use super::koto::{self, History};
 use super::{
     check_identity, check_name, check_recipient_resolves, default_recipient, name_ok,
-    parse_recipient, recipient_string, run_mode, Failure, OWNER,
+    parse_recipient, recipient_string, run_mode, Failure, Instead, OWNER,
 };
 
 /// The ground a coordinator may give when a question is merely outside the
@@ -239,12 +239,17 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
         ));
     }
     // The session's own recorded dispatcher, or person:owner for a session
-    // nothing dispatched.
-    let (above, _) = default_recipient(i.session)?;
+    // nothing dispatched. A chain whose dispatcher can't answer, with no live
+    // one above it, is refused unless --to names the owner.
     let target = match i.to {
-        None => above.clone(),
+        None => default_recipient(i.session, Instead::PassUp)?.0,
         Some(t) => {
             let r = parse_recipient(t)?;
+            let above = if r == owner() {
+                r.clone()
+            } else {
+                default_recipient(i.session, Instead::PassUp)?.0
+            };
             if r != owner() && r != above {
                 return Err(Failure::refused(
                     "to",
@@ -767,8 +772,23 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     let h = History::read(identity)?;
     let addressee = addressee_of(&h);
     let raiser = h.raiser();
+    // A question carried while it waited on the owner is still the owner's,
+    // though koto now lists it waiting on the session that holds it: that
+    // session presents it to the owner, or the tree's root closes it on the
+    // owner's intent; it never settles it as its own, and never closes it
+    // moot on a relayed ruling either, as it couldn't before the carry.
+    let owner = format!("person:{}", super::OWNER);
+    let carried_owner = addressee != owner && h.carried_from_person(&owner);
     if i.moot {
-        moot_checks(identity, i.session, &addressee, &raiser, i.owner_note)?;
+        let waits_on = if carried_owner { &owner } else { &addressee };
+        moot_checks(identity, i.session, waits_on, &raiser, i.owner_note)?;
+    }
+    if !i.moot && carried_owner {
+        return Err(Failure::refused(
+            "identity",
+            format!("{identity} was carried to {addressee} while it waited on {owner}, and a carry moves only where a question is listed: it is still the owner's to answer, so {} does not settle it. Present it to the owner (shirabe question render --person owner), or, at the root of its tree, close it on the owner's stated intent with settle --on-intent", i.session),
+        )
+        .with("carried_from", json!(owner)));
     }
     if i.owner_note.is_some() && addressee.starts_with("person:") {
         return Err(Failure::refused(

@@ -52,7 +52,7 @@ fn meets(have: ([u64; 3], bool), need: [u64; 3]) -> bool {
 
 /// Run `koto version` and refuse a missing koto or one below the minimum.
 pub fn check_version() -> Result<(), Failure> {
-    let out = match exec(&["version"]) {
+    let out = match exec(&["version"], None) {
         Ok(o) => o,
         Err(ExecError::NotFound) => {
             return Err(Failure::koto_missing(format!(
@@ -126,6 +126,59 @@ pub fn check_fleet_read(command: &str) -> Result<Duration, Failure> {
     }
 }
 
+/// The last koto release whose `decisions answer` has no `--typed`: no
+/// release up to it records a person's typed reply, so a release at or below
+/// it is refused without being asked. A pre-release build is asked, since one
+/// built from koto's main branch reports the last release's number.
+pub const TYPED_UNOFFERED_THROUGH: &str = "0.51.0";
+
+/// Refuse a koto that can't record a person's typed reply
+/// (`decisions answer --typed`): one at or below [`TYPED_UNOFFERED_THROUGH`],
+/// or a newer one (or a pre-release) whose `decisions answer --help` doesn't
+/// list the flag.
+/// Runs after [`check_version`], whose reading it uses.
+pub fn check_typed_answer() -> Result<(), Failure> {
+    let through = parse_version(TYPED_UNOFFERED_THROUGH)
+        .expect("TYPED_UNOFFERED_THROUGH is MAJOR.MINOR.PATCH")
+        .0;
+    let need = || {
+        "shirabe question answer --typed needs a koto whose `decisions answer` supports --typed (koto#980); nothing was recorded".to_string()
+    };
+    let Some(&(have, pre)) = INSTALLED.get() else {
+        return Err(Failure::koto_missing(format!(
+            "koto's version was not read; {}",
+            need()
+        )));
+    };
+    let shown = format!(
+        "{}.{}.{}{}",
+        have[0],
+        have[1],
+        have[2],
+        if pre { " (a pre-release)" } else { "" }
+    );
+    if have < through || (have == through && !pre) {
+        return Err(Failure::koto_missing(format!(
+            "koto {shown} is installed; {}",
+            need()
+        )));
+    }
+    let offered = match exec(&["decisions", "answer", "--help"], None) {
+        Ok(o) => {
+            let flag = |b: &[u8]| String::from_utf8_lossy(b).contains("--typed");
+            flag(&o.stdout) || flag(&o.stderr)
+        }
+        Err(_) => false,
+    };
+    if !offered {
+        return Err(Failure::koto_missing(format!(
+            "koto {shown} is installed and its `decisions answer` doesn't list --typed; {}",
+            need()
+        )));
+    }
+    Ok(())
+}
+
 /// How long the combined read may run by default. koto bounds the read
 /// itself at 20 seconds and names whatever it didn't reach in `unread`,
 /// exiting 0, so shirabe waits past koto's own bound rather than cutting it
@@ -150,7 +203,7 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
         "--format=v1",
     ];
     let started = Instant::now();
-    let out = exec_for(&args, cap).map_err(|e| match e {
+    let out = exec_for(&args, cap, None).map_err(|e| match e {
         ExecError::TimedOut(_) => fleet_timed_out(&args, started.elapsed(), cap),
         e => not_run(&args, e),
     })?;
@@ -280,7 +333,7 @@ fn deadline_offered() -> bool {
         let Some(bound) = bound_now() else {
             return false;
         };
-        match exec_for(&["decisions", "show", "--help"], bound) {
+        match exec_for(&["decisions", "show", "--help"], bound, None) {
             Ok(o) => {
                 let flag = |b: &[u8]| String::from_utf8_lossy(b).contains(DEADLINE_FLAG);
                 flag(&o.stdout) || flag(&o.stderr)
@@ -447,19 +500,19 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
 /// [`DEADLINE_BACKSTOP`] longer, and koto's stop at its deadline (a failed
 /// call whose stdout carries [`DEADLINE_CODE`], whatever the exit) reads as
 /// a timeout. shirabe's own stop is a kill at the bound, never an exit.
-fn exec(args: &[&str]) -> Result<Output, ExecError> {
+fn exec(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError> {
     bound_now().ok_or(ExecError::NoTime)?;
     let words = takes_deadline(args).filter(|_| deadline_offered());
     // Taken after the ask, which may have spent some of the budget.
     let bound = bound_now().ok_or(ExecError::NoTime)?;
     let Some(words) = words else {
-        return exec_for(args, bound);
+        return exec_for(args, bound, input);
     };
     let secs = bound.as_secs().max(1).to_string();
     let mut with: Vec<&str> = args[..words].to_vec();
     with.extend([DEADLINE_FLAG, secs.as_str()]);
     with.extend_from_slice(&args[words..]);
-    let out = exec_for(&with, bound + DEADLINE_BACKSTOP).map_err(|e| match e {
+    let out = exec_for(&with, bound + DEADLINE_BACKSTOP, input).map_err(|e| match e {
         ExecError::TimedOut(_) => ExecError::TimedOut(bound),
         e => e,
     })?;
@@ -473,10 +526,14 @@ fn exec(args: &[&str]) -> Result<Output, ExecError> {
 /// on threads, so a koto that fills a pipe never stalls the wait, and the
 /// threads are never joined: a child koto left holding a pipe cannot keep the
 /// call past its deadline.
-fn exec_for(args: &[&str], bound: Duration) -> Result<Output, ExecError> {
+fn exec_for(args: &[&str], bound: Duration, input: Option<&[u8]>) -> Result<Output, ExecError> {
     let mut child = Command::new("koto")
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -484,6 +541,15 @@ fn exec_for(args: &[&str], bound: Duration) -> Result<Output, ExecError> {
             ErrorKind::NotFound => ExecError::NotFound,
             _ => ExecError::Spawn(e),
         })?;
+    if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
+        // Written on a thread and closed, so a koto that reads late never
+        // stalls the wait.
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(&bytes);
+        });
+    }
     let out = drain(child.stdout.take().expect("stdout is piped"));
     let err = drain(child.stderr.take().expect("stderr is piped"));
     let deadline = Instant::now() + bound;
@@ -657,7 +723,13 @@ fn refusal(args: &[&str], out: &Output) -> Refused {
 
 /// Run koto with `args` and parse its stdout as JSON.
 pub fn run(args: &[&str]) -> Result<Value, Refused> {
-    let out = exec(args).map_err(|e| not_run(args, e))?;
+    run_input(args, None)
+}
+
+/// [`run`], with `input` written to koto's standard input, for a value that
+/// must stay out of the process list.
+pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> {
+    let out = exec(args, input).map_err(|e| not_run(args, e))?;
     if !out.ok {
         return Err(refusal(args, &out));
     }
@@ -671,12 +743,170 @@ pub fn run(args: &[&str]) -> Result<Value, Refused> {
 
 /// Run koto and return its stdout unchanged (for `content read`).
 pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
-    let out = exec(args).map_err(|e| not_run(args, e))?;
+    let out = exec(args, None).map_err(|e| not_run(args, e))?;
     if out.ok {
         Ok(out.stdout)
     } else {
         Err(refusal(args, &out))
     }
+}
+
+/// The runs before and after `session` in its succession chain (`koto
+/// session chain --json`), nearest last in the first list and nearest first
+/// in the second. `Ok(None)` only when this koto has no `session chain`
+/// command: the caller lists as if the session had no predecessor or
+/// successor. Every other failure (a timeout, a koto error, a chain that
+/// doesn't name the session) is `Err` with the reason, so the caller can say
+/// the chain went unread rather than drop what was carried in. The read is
+/// local and touches only the chain's members.
+pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, String> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(None),
+        Err(r) => return Err(r.error),
+    };
+    let names: Vec<String> = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("members").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let at = names
+        .iter()
+        .position(|n| n == session)
+        .ok_or_else(|| format!("koto session chain printed no chain naming {session}"))?;
+    Ok(Some((names[..at].to_vec(), names[at + 1..].to_vec())))
+}
+
+/// Where `session` stands in its succession chain (`koto session chain
+/// --json`): the run it superseded, the runs that superseded it in turn
+/// (nearest first, so the last is the newest), and every member of its
+/// stretch. koto lists a member only once it has verified the hop to it (a
+/// hop it can't verify ends the stretch), so a `supersede` join between two
+/// listed members is a confirmed supersede. A `continues` join without the
+/// fence is no supersede. A koto with no `session chain` command, or a chain
+/// that doesn't name the session, gives an empty value.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Succession {
+    pub superseded: Option<String>,
+    pub successors: Vec<String>,
+    pub members: Vec<String>,
+}
+
+pub fn supersedes(session: &str) -> Result<Succession, Refused> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(Succession::default()),
+        Err(r) => return Err(r),
+    };
+    Ok(succession_of(&v, session))
+}
+
+fn succession_of(v: &Value, session: &str) -> Succession {
+    let stretches = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for s in stretches {
+        let members = s
+            .get("members")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let name = |m: &Value| m.get("name").and_then(Value::as_str).map(str::to_string);
+        let by_supersede =
+            |m: &Value| m.get("joined_by").and_then(Value::as_str) == Some("supersede");
+        let Some(at) = members
+            .iter()
+            .position(|m| name(m).as_deref() == Some(session))
+        else {
+            continue;
+        };
+        let superseded = if at > 0 && by_supersede(&members[at]) {
+            name(&members[at - 1])
+        } else {
+            None
+        };
+        let successors = members[at + 1..]
+            .iter()
+            .take_while(|m| by_supersede(m))
+            .filter_map(name)
+            .collect();
+        return Succession {
+            superseded,
+            successors,
+            members: members.iter().filter_map(name).collect(),
+        };
+    }
+    Succession::default()
+}
+
+/// Whether koto records `session` as cancelled: its own member in `koto
+/// session hierarchy --json` carries `close_kind` `cancelled`. `koto status`
+/// doesn't say; a cancelled run reads as not terminal there.
+pub fn cancelled(session: &str) -> Result<bool, Refused> {
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    Ok(h.get("members")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .any(|m| {
+            m.get("name").and_then(Value::as_str) == Some(session)
+                && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
+        }))
+}
+
+/// The context key a `/coordinate` carry writes in the run it carried, naming
+/// the new run that now holds its record. The carry joins the new run to the
+/// old one only from the new run's side (`chain/parent`), and isn't a koto
+/// supersede, so `koto session chain` never reports it; this key is the one
+/// forward pointer.
+pub const CARRIED_BY: &str = "coord/carried-by";
+
+/// The run that carried `session`, from its [`CARRIED_BY`] key. `None` when
+/// the key is absent, empty, or the read fails: the caller then takes
+/// `session` as carried by nothing.
+pub fn carried_by(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, CARRIED_BY]).ok()?;
+    let name = String::from_utf8(raw).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The run `session`'s `coord/predecessor` key names. `None` when the key
+/// is absent, empty, names `session` itself, or the read fails.
+fn predecessor(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
+    let pred = String::from_utf8(raw).ok()?;
+    let pred = pred.trim();
+    (!pred.is_empty() && pred != session).then(|| pred.to_string())
+}
+
+/// The run `session` was carried into: the run its [`CARRIED_BY`] key
+/// names, counted only when that run's `coord/predecessor` names `session`
+/// back. A key left behind by a carry that didn't hold (or written by hand)
+/// then names no successor, and the raise and the pending listing, which
+/// reads the same pair from the other end ([`carried_from`]), agree on
+/// every carry. `None` when either key is absent or a read fails.
+pub fn carried_to(session: &str) -> Option<String> {
+    let to = carried_by(session)?;
+    (predecessor(&to).as_deref() == Some(session)).then_some(to)
+}
+
+/// The run `session` was carried from: the run its `coord/predecessor` key
+/// names, counted only when that run's [`CARRIED_BY`] names `session` back.
+/// `coord/predecessor` also names a run a takeover fenced or a brief started
+/// from, which never point forward, so the pair is what marks a carry. `None`
+/// when either key is absent or a read fails.
+pub fn carried_from(session: &str) -> Option<String> {
+    let pred = predecessor(session)?;
+    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
 }
 
 pub struct History {
@@ -721,6 +951,48 @@ impl History {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Whether any counted carry moved the question while it waited on
+    /// `person`: the addressee in effect just before that carry, the raise's
+    /// recipient as every counted pass-up and carry before it readdressed
+    /// it, was that person. koto's carry readdresses the question to the
+    /// session that holds it now, but a carry only moves where the question
+    /// is listed: a question the owner was to answer stays the owner's.
+    pub fn carried_from_person(&self, person: &str) -> bool {
+        let counts = |e: &Value| e.get("counted").and_then(Value::as_bool) != Some(false);
+        // Every counted carry is read, not only the first: a question passed
+        // up to the person after one carry and carried again stays theirs.
+        // koto names the addressee a carry moved the question away from as
+        // `from`; where it doesn't, the addressee is followed through each
+        // pass-up (`recipient`) and carry (`to`).
+        let mut to = super::recipient_string(self.q("recipient").unwrap_or(&Value::Null));
+        for e in self.entries() {
+            if !counts(e) {
+                continue;
+            }
+            match e.get("entry").and_then(Value::as_str) {
+                Some("pass-up") => {
+                    if let Some(t) = e.get("recipient").or_else(|| e.get("to")) {
+                        to = super::recipient_string(t);
+                    }
+                }
+                Some("carried") => {
+                    let from = e
+                        .get("from")
+                        .map(super::recipient_string)
+                        .unwrap_or_else(|| to.clone());
+                    if from.as_str() == Some(person) {
+                        return true;
+                    }
+                    if let Some(t) = e.get("to") {
+                        to = super::recipient_string(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 }
 

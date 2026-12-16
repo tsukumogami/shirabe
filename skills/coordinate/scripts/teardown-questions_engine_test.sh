@@ -17,8 +17,13 @@
 #     coord with the retirement as its reason, and its addressee is coord;
 #     shirabe question pending --in coord lists each once, waiting on
 #     session:coord, w1's still raised by w1; koto still keeps w1 (cleanup
-#     refuses holds_question), since the questions live in it; coord settles
-#     the carried owner question there
+#     refuses holds_question), since the questions live in it; the carried
+#     owner question stays the owner's: pending at coord lists it in the
+#     owner group, render --person owner offers it, and coord's own settle
+#     is refused, leaving it open
+#   a unit of anchors: anchor-sub2, below anchor-wk2, raises a question that
+#     waits on anchor:anchor-wk2; retiring anchor-wk2 to anchor-mgr2 carries
+#     it to anchor:anchor-mgr2 (exit 0)
 #   a cancelled and a fenced raiser: w2 is cancelled (koto cancel) and w3 is
 #     replaced (koto init --replaces w3, or --continues w3 --supersede where
 #     this koto has no --replaces) before teardown; each one's question is
@@ -190,13 +195,28 @@ koto session cleanup w1 >"$T/cleanup.out" 2>&1
 [ "$(jq -r '.error.code // empty' "$T/cleanup.out" 2>/dev/null)" = holds_question ] \
     && pass "koto still keeps w1 after the carry (holds_question), since the carried questions live in it" \
     || fail "cleanup of w1 after the carry: $(cat "$T/cleanup.out")"
+# Q2 waited on the owner when it was carried: it stays the owner's. pending
+# at coord lists it in the owner group, render --person owner offers it, and
+# coord's own settle is refused, leaving it open.
+jq -e --arg q "$Q2" '[.groups[] | select(.name == "owner") | .items[]] | index($q) != null' "$T/pending.json" >/dev/null \
+    && jq -e --arg q "$Q2" '.questions[] | select(.identity == $q) | .for_owner == true' "$T/pending.json" >/dev/null \
+    && pass "pending at coord lists the carried owner question $Q2 in the owner group" \
+    || fail "the carried owner question $Q2 dropped out of the owner view at coord: $(jq -c '[.groups[] | {name, items}]' "$T/pending.json")"
+"$SHIRABE" question render --person owner --in coord >"$T/render.out" 2>"$T/render.err"
+RC=$?
+[ "$RC" -eq 0 ] && jq -e --arg q "$Q2" '[.listed[].identity] | index($q) != null' "$T/render.out" >/dev/null \
+    && jq -e '.prompts | length >= 1' "$T/render.out" >/dev/null \
+    && pass "render --person owner at coord offers the carried owner question $Q2" \
+    || fail "render --person owner --in coord exited $RC: $(head -c 600 "$T/render.out") $(cat "$T/render.err")"
+koto decisions history "$Q2" >"$T/before.json" 2>"$T/history.err"
 "$SHIRABE" question settle "$Q2" --in coord --chosen cron \
     --reason "w1 was retired; coord keeps the jobs on cron, which every host already has" >"$T/settle.out" 2>"$T/settle.err"
 RC=$?
-koto decisions history "$Q2" >"$T/history.json" 2>"$T/history.err"
-[ "$RC" -eq 0 ] && jq -e '.open == false' "$T/history.json" >/dev/null \
-    && pass "coord settles the carried question $Q2 there" \
-    || fail "settle of $Q2 in coord exited $RC: $(cat "$T/settle.out" "$T/settle.err") $(jq -c '{open, answer}' "$T/history.json" 2>&1)"
+koto decisions history "$Q2" >"$T/after.json" 2>"$T/history.err"
+[ "$RC" -ne 0 ] && jq -e '.error.carried_from == "person:owner"' "$T/settle.out" >/dev/null \
+    && jq -e '.open == true' "$T/after.json" >/dev/null && cmp -s "$T/before.json" "$T/after.json" \
+    && pass "coord's own settle of the carried owner question $Q2 is refused, and it stays open" \
+    || fail "settle of $Q2 in coord exited $RC: $(cat "$T/settle.out" "$T/settle.err") $(jq -c '{open, answer}' "$T/after.json" 2>&1)"
 
 # --- a cancelled and a fenced raiser -----------------------------------------
 
@@ -245,6 +265,36 @@ else
 fi
 cmp -s "$T/before.json" "$T/after.json" && pass "  ... and $Q6's koto history is unchanged" \
     || fail "$Q6's history changed: $(diff "$T/before.json" "$T/after.json")"
+
+# --- a unit of anchors -------------------------------------------------------
+
+# anchor-mgr2 over anchor-wk2 over anchor-sub2. anchor-sub2's question goes
+# to its dispatcher, so it waits on anchor:anchor-wk2, an anchor of the
+# unit. Retiring anchor-wk2 carries it to anchor-mgr2. Before, only an
+# addressee of kind session counted as in the unit, so the script left it
+# "outside the unit", exited 1 and carried nothing.
+MGR=$(cd "$T/coord" && koto session anchor open --harness-session mgr2 --source startup 2>"$T/anchor.err") \
+    || fail "anchor open mgr2: $(cat "$T/anchor.err")"
+APFX=$(printf '%s\n' "$MGR" | sed -n 's/^prefix=//p')
+(cd "$T/w1" && koto session anchor open --harness-session wk2 --source startup \
+    --dispatched-by anchor-mgr2 ${APFX:+--dispatcher-prefix "$APFX"}) >"$T/wk2.out" 2>"$T/anchor.err" \
+    || fail "anchor open wk2: $(cat "$T/anchor.err")"
+WPFX=$(sed -n 's/^prefix=//p' "$T/wk2.out")
+(cd "$T/w1" && koto session anchor open --harness-session sub2 --source startup \
+    --dispatched-by anchor-wk2 ${WPFX:+--dispatcher-prefix "$WPFX"}) >/dev/null 2>"$T/anchor.err" \
+    || fail "anchor open sub2: $(cat "$T/anchor.err")"
+raise anchor-sub2 sub2 "Which queue should the nightly jobs use?" || finish
+Q9=$QID
+[ "$(koto decisions history "$Q9" | jq -r '"\(.addressee.kind):\(.addressee.name // .addressee.handle)"')" = anchor:anchor-wk2 ] \
+    || fail "anchor-sub2's question doesn't wait on anchor:anchor-wk2: $(koto decisions history "$Q9" | jq -c .addressee)"
+KOTO=koto bash "$TQ" --to anchor-mgr2 --reason "$REASON" anchor-wk2 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+if [ "$RC" -eq 0 ] && grep -qxF "carried $Q9 to anchor:anchor-mgr2" "$T/tq.out" \
+    && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 1 carried" ]; then
+    pass "retiring anchor-wk2 carries the question waiting on anchor:anchor-wk2 to anchor:anchor-mgr2"
+else
+    fail "teardown-questions on anchor-wk2 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+fi
 
 # --- a carry that fails partway -----------------------------------------------
 

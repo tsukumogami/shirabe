@@ -53,7 +53,11 @@
 #                                `unevidenced` (that file's `verdict` stays
 #                                the board's own, `verified`)
 #   unverified <pr> none         the board failed
-#   pending <pr> none            the board is still running
+#   pending <pr> none            the board is still running; or, when the
+#                                latest arrival was a `checks` tick, the
+#                                board is green at a head other than the
+#                                one coord/checks.json's pass covers
+#                                (reason checks-head)
 #   not-run <pr> none            a job at the head never ran (it completed
 #                                red with no step: GitHub refused to start
 #                                it, as for an account billing block), and
@@ -153,7 +157,9 @@ no_pr() { stopped no-pr "$1" "$2" none; }
 # An arrival that carried no report (state-common.sh lib_unreported_arrival):
 # the pull request and its repository are the ones its unit's holding links,
 # since report_facts' capture is an older report's.
+CHECKS_BIND=0
 if [ -z "$PR" ] && lib_unreported_arrival; then
+    [ "$ARRIVAL_EVENT" != checks ] || CHECKS_BIND=1
     if ! bl_topic_ok "$ARRIVAL_UNIT"; then
         no_pr no-unit "the latest arrival names no unit, and no report since it names a pull request"
     else
@@ -256,6 +262,27 @@ case "$TOKEN" in
             rm -f "$T.e"
             mv "$T.d" "$T"
             TOKEN="verified $PR $H"
+        fi ;;
+esac
+# A pass the wait's watcher saw (the latest arrival a `checks` tick,
+# checks_facts reading passed-ready; docs/designs/DESIGN-cf1-manager-wait.md)
+# is verified only at the head checks_facts read: coord/checks.json must name
+# this unit, this pull request and the board's head. Anything else reads
+# pending, back to wait, never verified, so the land step can't take a head
+# the passing checks didn't cover; the watcher's next read finds the new
+# head's finish.
+case "$TOKEN" in
+    verified\ *)
+        if [ "$CHECKS_BIND" = 1 ]; then
+            CK=$("$KOTO" context get "$SESSION" coord/checks.json </dev/null 2> "$T.ck") || CK=
+            if ! printf '%s' "$CK" | jq -e --arg u "$ARRIVAL_UNIT" --arg pr "$PR" --arg h "$H" \
+                    '.verdict == "passed-ready" and .unit == $u and (.number | tostring) == $pr and .head == $h' >/dev/null 2>&1; then
+                WHY="the board is green at $H, which is not the head coord/checks.json's passing checks cover"
+                [ -n "$CK" ] || [ ! -s "$T.ck" ] || WHY="$WHY (coord/checks.json could not be read: $(lib_scrub < "$T.ck"))"
+                jq --arg d "$WHY" \
+                    '.reasons += [{code: "checks-head", detail: $d}]' "$T" > "$T.c" && mv "$T.c" "$T"
+                TOKEN="pending $PR none"
+            fi
         fi ;;
 esac
 # A green board with a malformed review round (the one the worker recorded in

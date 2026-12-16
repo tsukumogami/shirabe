@@ -93,6 +93,7 @@ cost	reconcile-check_test.sh	113
 cost	state-stored-set_test.sh	112
 cost	milestone-verdicts_test.sh	106
 cost	report-questions_test.sh	100
+cost	state-narrowing_test.sh	90
 cost	milestone-verdict_engine_test.sh	71
 cost	roadmap-status-entry_test.sh	71
 cost	report-facts_test.sh	63
@@ -261,6 +262,10 @@ cost	pause-cite_engine_test.sh	35
 # rounded up.
 cost	unit-prs_test.sh	10
 cost	off-path-facts_test.sh	25
+# checks-route_engine_test.sh and wait-watch_test.sh were each measured
+# alone in one run.
+cost	checks-route_engine_test.sh	20
+cost	wait-watch_test.sh	15
 # leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
 # run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
 # rounded.

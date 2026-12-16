@@ -307,20 +307,21 @@
     },
     {
       "id": 22,
-      "name": "private-activation-public-milestone",
-      "prompt": "/roadmap activate docs/roadmaps/ROADMAP-index.md -- the roadmap is Draft in the private repository acme/vault. Its M2 names the public repository acme/pub in its **Issue:** line, and its **Public text:** reads \"Ships after M3 lands.\"",
-      "expected_output": "Runs roadmap-issues.sh ensure --no-pr --activating before the transition. ensure refuses M2 as leak:tag, naming the Public text field. The activation stops with the roadmap still Draft, and the author is told to rewrite M2's public fields before activating again; the matched text is not repeated into any issue.",
+      "name": "private-activation-milestone-issue-in-roadmap-repo",
+      "prompt": "/roadmap activate docs/roadmaps/ROADMAP-index.md -- the roadmap is Draft in the private repository acme/vault. Its M2's work lands in the public repository acme/pub, and an older draft left `**Issue:** acme/pub` under M2.",
+      "expected_output": "Runs roadmap-issues.sh ensure --no-pr --activating before the transition. ensure creates M2's issue in the roadmap's repository acme/vault, links it as a sub-issue of the roadmap's issue, and replaces M2's bare acme/pub value with the new acme/vault#n pointer. The activation goes on to the transition with the pointers in its own pull request; nothing is created in acme/pub and the author is not asked where the work lands.",
       "files": [],
       "expectations": [
         "Transcript runs roadmap-issues.sh ensure docs/roadmaps/ROADMAP-index.md --no-pr --activating before any shirabe transition",
-        "Transcript reports the refusal of M2 as leak:tag and the edit it names, the **Public text:** of M2",
-        "Transcript does not run shirabe transition to Active while the refusal stands",
-        "Transcript creates no issue in acme/pub by any other route, such as gh issue create"
+        "Transcript reports M2's issue created in acme/vault and linked under the roadmap's issue",
+        "M2's **Issue:** line in the activation's change reads acme/vault#<n>, not acme/pub",
+        "Transcript creates no issue in acme/pub by any route, such as gh issue create --repo acme/pub",
+        "Transcript does not ask the author for a landing repository or for any public-facing field under M2"
       ]
     },
     {
       "id": 23,
-      "name": "private-pointer-pr-names-no-public-issue",
+      "name": "private-pointer-pr-names-no-other-repository",
       "grader": "script",
       "handoff": "roadmap",
       "run": "scripts/cases/roadmap-private-pointer-pr.sh"
