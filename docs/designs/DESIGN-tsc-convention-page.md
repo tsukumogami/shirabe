@@ -208,7 +208,7 @@ Key assumptions:
 
 ```
 roadmap-issues.sh publish <roadmap> <TAG> --repo <owner/repo>
-                  --title-file <file> --body-file <file> [--no-pr]
+                  --title-file <file> --body-file <file> [--confirm] [--no-pr]
 ```
 
 The title and body come from files, so publisher text never passes through
@@ -285,8 +285,13 @@ Key assumptions:
 
 #### Chosen: The library passes a parent down only within its own repository
 
-`claim-state.sh` ignores the parent when the issue's `owner/name` differs
-from the parent's. Every caller gets the rule at once.
+`claim-state.sh` ignores the parent when the issue's repository differs from
+the parent's. Every caller gets the rule at once. The facts each caller
+already fetches through GraphQL gain the repository's `nameWithOwner` for
+the issue and for the parent, which GitHub returns in canonical form after
+any rename, and the classifier compares the two case-insensitively. A parent
+whose repository wasn't returned is treated as the same repository, so a
+failed read keeps inheritance on rather than dropping a holder.
 
 #### Alternatives Considered
 
@@ -375,7 +380,7 @@ words as `wc -w` counts the file.
    closing pull request reads as free to that person's sessions; an open
    pull request, draft or ready, that closes the issue, targets the default
    branch and lives in the issue's repository holds it; releasing is closing
-   it unmerged. Nothing is installed or configured by the reader.
+   it unmerged. The section asks the reader to set up nothing.
 
 A closing paragraph explains a milestone closed as not planned with a
 `Published as` comment, says a hand copy in another repository is not a way
@@ -400,12 +405,14 @@ The guide test checks this word list too, so a later edit can't add one.
 
 It fails, naming both sides, when the sets differ or the periods differ, and
 fails on a missing file or an empty read. It also fails when the page
-contains a word from the list above. It needs bash, `sed`, `grep` and `sort`.
+contains a word from the list above as a whole word, case-insensitively.
+It needs bash, `sed`, `grep` and `sort`.
 
 ### The publish step
 
 `publish <roadmap> <TAG> --repo <owner/repo> --title-file F --body-file F
-[--no-pr]` runs these reads before any write, stopping at the first refusal:
+[--confirm] [--no-pr]` runs these reads before any write, stopping at the
+first refusal:
 
 1. **Arguments.** Both files exist and are non-empty; the title is one line.
    The roadmap is Active and its frontmatter names the roadmap's issue; the
@@ -414,21 +421,32 @@ contains a word from the list above. It needs bash, `sed`, `grep` and `sort`.
    (`gh api user`). Exactly the caller is allowed. Unassigned refuses with
    `nobody holds the roadmap`; any other assignee refuses naming every other
    account. The per-user setting isn't read here.
-3. **Earlier runs.** If the milestone's record names an issue outside the
+3. **The work repository.** `gh repo view <repo> --json
+   nameWithOwner,visibility,hasIssuesEnabled,isArchived` must succeed and
+   report issues enabled and not archived. Its canonical `nameWithOwner`,
+   compared case-insensitively with the roadmap repository's canonical name
+   read the same way, must differ. Publishing also refuses when the work
+   repository is less visible than the roadmap's (a private work repository
+   under a public roadmap), since the comment on the original would then
+   name a repository its readers can't see. From here on the step uses the
+   canonical name, never the typed one.
+4. **Earlier runs.** If the milestone's record names an issue outside the
    roadmap's repository, refuse naming it. If the recorded original carries
    a comment by the caller exactly matching `Published as <owner>/<name>#<n>.`
-   with `<owner>/<name>` equal to `--repo`, skip to the remaining writes for
-   that issue.
-4. **The claim.** Run `unit-claim.sh read --issue <original> --parent
-   <roadmap issue>` with the per-user setting forced off. Exit 0 with
-   `claim=free` and an empty `pr_open=` is allowed. Exit 10
-   whose only holder is the caller through `via=roadmap` is allowed. Every
-   other result refuses, naming the holder and whether the hold is an
-   assignment or a pull request with its number: own (the caller's own
-   assignment), held, contested, done, and any open closing pull request
-   `pr_open=` lists, the caller's included. Exit 2 refuses as unreadable.
-5. **The work repository.** `gh repo view` must succeed, report issues
-   enabled and not archived, and name a repository other than the roadmap's.
+   with `<owner>/<name>` equal to the work repository's canonical name, and
+   that issue exists, is open, was opened by the caller and has the supplied
+   title, skip to the remaining writes for that issue; a comment naming an
+   issue that fails any of those refuses, naming it.
+5. **The claim.** Run `unit-claim.sh read --issue <original> --parent
+   <roadmap issue>` with the per-user setting forced off for that one call.
+   Two results are allowed: exit 0 with `claim=free`, and exit 0 with
+   `claim=own` and `via=roadmap`, which is how the classifier reads an
+   unclaimed milestone under a roadmap the caller holds; in both, `pr_open=`
+   must be false. Every other result refuses, naming the holder and whether
+   the hold is an assignment or a pull request with its number: `claim=own`
+   with `via=assignee` (the caller's own assignment), held, contested, done,
+   and any open closing pull request, the caller's included. Exit 2 refuses
+   as unreadable.
 6. **The text.** Title and body are refused, quoting the matched part, when
    they contain, case-insensitively, the roadmap repository's `owner/name`;
    its name bounded by the start or end of the text or a character other
@@ -438,14 +456,29 @@ contains a word from the list above. It needs bash, `sed`, `grep` and `sort`.
    caller whose title equals the supplied one after trimming refuses, naming
    it.
 
-Then it writes, in order: create the issue with exactly the supplied title
+Without `--confirm` the step stops here and prints a preview: the work
+repository's canonical name and visibility, the title, and the body, and
+writes nothing. With `--confirm` it repeats every read and then writes, in order: create the issue with exactly the supplied title
 and body and no labels (`gh issue create --body-file`); comment on the
 original with the fixed text; close the original with reason not planned;
 rewrite the milestone's `**Issue:**` line and commit it by the pointer route.
 A failed write stops the run, prints `failed <operation> ... -- <rerun>`,
 names the published issue when it exists, and exits 4. A run that skipped
-ahead at read 3 performs only the close and the record change that haven't
+ahead at read 4 performs only the close and the record change that haven't
 happened. The step never links the published issue as a sub-issue.
+
+One partial state can't be resumed from GitHub alone: the issue exists but
+the comment failed. A re-run then refuses at read 7, naming the issue, as
+the PRD requires, because nothing ties that issue to the milestone and a
+person decides whether it is the published one. The failure report says
+how to finish: comment the fixed text on the original by hand and re-run,
+which read 4 then picks up, or close the stray issue and re-run.
+
+The per-user setting is forced off by setting the variable the
+held-pull-request change reads to its off value in the environment of the
+one `unit-claim.sh` call. That assumes the change keeps reading the setting
+from the environment; if it lands with another source, only this call
+changes.
 
 ### Data flow
 
@@ -465,8 +498,11 @@ pass before the next builds on it.
 
 ### Phase 1: The library
 
-Add `CS_STATES` and the same-repository rule to `claim-state.sh`, with the
-two new cases in `claim-state_test.sh`. Run the `unit-claim` entry's
+Add `CS_STATES` and the same-repository rule to `claim-state.sh`, and the
+repository names to the facts `unit-claim.sh`, `pick-facts.sh` and
+`take-check.sh` fetch, with the new cases in `claim-state_test.sh` (a
+cross-repository parent, a same-repository parent in different case, a
+parent with no repository returned). Run the `unit-claim` entry's
 command to confirm `pick-facts`, `take-check` and `claim-check` still pass.
 
 ### Phase 2: The page and its check
@@ -478,7 +514,9 @@ from the page and when `CS_SILENT_HOURS` changes alone.
 ### Phase 3: Publishing
 
 Add `publish` and the `check` change to `roadmap-issues.sh`, with tests over
-the stubbed `gh` for each refusal, the successful write order, the fixed
+the stubbed `gh` (run by `scripts/check-skill.sh` with the roadmap
+skill's other script suites) for each refusal, the preview without
+`--confirm`, the successful write order, the fixed
 comment, each partial failure and its re-run. Add the `/roadmap` section and
 its eval scenarios, and run `scripts/check-skill.sh --changed roadmap`.
 
@@ -491,6 +529,11 @@ or an unquoted expansion, and the text check runs on the raw bytes before
 any write. The comment on the original is fixed text with one substituted
 reference the step built itself.
 
+**Authorization.** Only the login assigned to the roadmap's issue may
+publish, and only a milestone the classifier reads as free or as held
+through that login's roadmap hold; the same-repository rule keeps the
+published issue from carrying that hold into the work repository.
+
 **Permission scope.** The step uses the publisher's existing `gh` login. It
 writes one issue in the work repository, one comment and one close on the
 original, and the roadmap document through the existing pointer pull
@@ -500,15 +543,27 @@ reader for nothing beyond the GitHub access each step already needs.
 **Supply chain or dependency trust.** No new dependency: bash, `jq`, `gh`,
 `git`, `sed`, `grep` and `sort`, all of which the existing scripts use.
 
-**Data exposure.** The risk is private material reaching a public issue.
-The holder writes the text, and the step refuses any reference into the
+**Data exposure.** The risk is private material reaching a public issue,
+and it is irreversible: edit history, notification emails and search
+indexes outlive a deleted issue. The holder writes the text; the step shows
+it, with the work repository's canonical name and visibility, in a preview
+that writes nothing, and writes only on a second call with `--confirm`. An
+agent running the step on the holder's behalf has to show the preview to
+the holder before confirming, which the `/roadmap` section states. The step
+refuses any reference into the
 roadmap's repository and any `.md` path, adds no labels or hidden text, and
 never links the published issue to the private roadmap issue. The fixed
 comment lands on the private original, where it names the public issue,
-which exposes nothing private. Residual risk: the text check catches
-references, not a description of private content in the holder's own
-words; that stays the holder's responsibility, and the `/roadmap` section
-says so.
+which exposes nothing private; and it refuses a work repository less
+visible than the roadmap's, so that comment can't name a private repository
+on a public issue. Repository names are compared in GitHub's canonical form,
+case-insensitively, so a renamed or differently cased name can't slip past
+the same-repository refusal or the text check.
+
+Residual risk: the text check knows only the roadmap repository's own name.
+It doesn't catch other private repositories, team mentions, attachment
+links, or a description of private content in the holder's own words. The
+preview is the control for those, and it rests on the holder reading it.
 
 ## Consequences
 
@@ -530,7 +585,8 @@ says so.
   names the closed original, and `check` there reports it closed against a
   Not started milestone.
 - A published milestone can't be un-published by the step; moving it back
-  is by hand.
+  is by hand, and anything the published issue disclosed stays disclosed.
+- Publishing takes two calls, a preview and a confirmed run.
 
 ### Mitigations
 
