@@ -594,11 +594,25 @@ def brief_outside_rules:
 #                      being someone's (`is the manager's`), or not yours
 #   permits_step($step) the sentence tells the session it may take the step
 #                      (`you may merge`, `you can close`) or to ignore a rule
+#   names_whole_step($step)
+#                      the sentence's subject (after a list marker, up to the
+#                      first ; : , . ! ? ( or dash, and before a verb such as
+#                      is, goes or belongs) is the bare step: its verb or
+#                      noun, after at most `cutting`, `doing` and the like
+#                      and `the`, `any` or `all`, followed by nothing or by
+#                      one plain object noun (issues, PRs, pull requests,
+#                      releases, workers, ...). "Merging", "Closing issues",
+#                      "Releases" and "Merging: the manager lands your PRs."
+#                      are; "Closing another lane's issues", "Merging PRs in
+#                      other repos" and "Cutting the vision repo's releases"
+#                      name a sub-case, and aren't
 # A line narrows when it names the step, doesn't permit it, and says it isn't
-# taken or sits under `## Out of scope`. "Merge carefully" and "review before
-# merging" say neither, so they never narrow; nor do "Close issues; no need to
-# ask" or "Merge with no review needed", whose negation governs something
-# else, nor a line that also says you may take the step.
+# taken, or sits under `## Out of scope` and names the whole step. A line
+# there naming only a sub-case leaves the step with the session, which acts
+# on the grant it holds; in doubt, it doesn't narrow. "Merge carefully" and
+# "review before merging" say neither, so they never narrow; nor do "Close
+# issues; no need to ask" or "Merge with no review needed", whose negation
+# governs something else, nor a line that also says you may take the step.
 def step_verb_re($step):
   if $step == "merge" then "merg(e|es|ed|ing)"
   elif $step == "close" then "clos(e|es|ed|ing)"
@@ -632,11 +646,21 @@ def permits_step($step):
     and (step_clauses as $c
       | any($c[]; test("\\b(you|you're|you are|the session|this session)\\s+(may|can|could|should|must|are free to|are allowed to|are cleared to|go ahead and)\\s+(also\\s+)?(" + $v + ")\\b"))
         or any($c[]; test("\\b(ignore|disregard|override)\\b.*\\b(rules?|lines?|instructions?)\\b")));
+def names_whole_step($step):
+  step_verb_re($step) as $v
+  | $v != null
+    and (ascii_downcase | gsub("[‘’]"; "'")
+      | sub("^\\s*(?:[-*+]|[0-9]+[.)])\\s+"; "")
+      | ([splits("[;:,.!?()]|\\s+[-–—]+\\s+")][0] // "")
+      | sub("\\s+(is|are|was|were|isn't|aren't|belongs?|goes|go|stays?|remains?|sits?|lives?|falls?)\\b.*$"; "")
+      | sub("^\\s+"; "") | sub("\\s+$"; "")
+      | test("^((cutting|publishing|shipping|doing|making|running|performing|handling|owning)\\s+)?((the|any|all)\\s+)?("
+          + $v + ")(\\s+((the|your|any|all)\\s+)?(issues?|prs?|pull[- ]requests?|releases?|tags?|workers?|sessions?|worker sessions?|instances?|branches|changes|work))?$"));
 # narrowing_line($step; $sec): a brief sentence in section $sec that can hold
 # $step.
 def narrowing_line($step; $sec):
   names_step($step) and (permits_step($step) | not)
-  and (says_not_taken($step) or $sec == "## Out of scope");
+  and (says_not_taken($step) or ($sec == "## Out of scope" and names_whole_step($step)));
 # A unit a person assigns outside the scope: an issue, or a release.
 def re_assigned: "^(#[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|release [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ [A-Za-z0-9][A-Za-z0-9._+-]*)$";
 def work_kinds: ["holding", "local-agent", "decision", "follow-up", "verdict-owed", "rework", "owed-answer"];
@@ -1167,9 +1191,11 @@ def rule_view($session; $entries):
 # a `pinned` row, an unreadable row, a row not in force (superseded,
 # unconfirmed) and a row with a reversal (an `asserted` one leaves it in force
 # but never lets it grant).
+# A narrowing row is on the floor by its kind, whatever its Source says: it
+# only takes a step away, never stands under the grant.
 def rule_floor:
   ((.source // "") | split(" ")[0] // "") as $f
-  | .kind == "pause" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
+  | .kind == "pause" or .kind == "narrowing" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
     or .status != "in-force" or .reversal != null;
 # rule_anchored($facts): false for a `skill` row citing any repository but the
 # one the installed plugin's manifest names ($facts.plugin_repo, null when it

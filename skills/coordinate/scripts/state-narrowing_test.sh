@@ -219,6 +219,62 @@ printf '%s' "$STATE" | koto context add "$SR" record/standing
 bash "$RS" "${RM[@]}" --list >/dev/null 2>"$T/err"
 eq "the schema refuses a stored narrowing row with another On" "65" "$?"
 grep -q "a narrowing row's On is one covered step" "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+# The writer and the schema only take a `pinned` Source for a narrowing row,
+# so a row with another one can't be stored; rule_floor is read over the view
+# directly, so a narrowing row restricts by its kind alone, whatever its Source.
+for src in "skill acme/widgets SKILL.md 0123456" "doc acme/widgets docs/x.md 0123456" ""; do
+    eq "rule_floor holds a narrowing row on the floor with Source [$src]" true \
+        "$(jq -nc -L "$HERE" --arg s "$src" 'include "state-schema";
+            {kind: "narrowing", class: "skill-says", status: "in-force", reversal: null,
+             source: (if $s == "" then null else $s end)} | rule_floor')"
+done
+eq "  ... while a rule row with the same view is not" false \
+    "$(jq -nc -L "$HERE" 'include "state-schema";
+        {kind: "rule", class: "skill-says", status: "in-force", reversal: null, source: "skill acme/widgets SKILL.md 0123456"} | rule_floor')"
+
+echo "== an Out of scope line narrows the whole step only =="
+# Under ## Out of scope a line narrows a step only when it names the step
+# itself ("Closing issues", "Merging: the manager lands your PRs."), not a
+# sub-case of it: "Closing another lane's issues" leaves every other close with
+# the session, which acts on the grant it holds.
+printf '%s\n' '## Out of scope' '' \
+    "- Closing another lane's issues." \
+    '- Merging PRs in other repos.' \
+    "- Cutting the vision repo's releases." \
+    '- Tearing down workers you did not dispatch.' \
+    '- Merging: the manager lands your PRs.' \
+    '- Closing issues.' \
+    '- Releases.' \
+    '- Tearing down workers.' > "$T/b/scope.md"
+seed "$EMPTY"
+brief scope "$T/b/scope.md" >/dev/null
+bash "$RS" "${W[@]}" --intake scope --by coord >/dev/null 2>"$T/err" || bad "the scope brief is taken in" "$(cat "$T/err")"
+for l in "Closing another lane's issues.|close" "Merging PRs in other repos.|merge" \
+         "Cutting the vision repo's releases.|release" "Tearing down workers you did not dispatch.|teardown"; do
+    refused "an Out of scope line naming only a sub-case doesn't narrow: ${l%|*}" "doesn't say the session doesn't take it" \
+        --narrowing scope --on "${l#*|}" --what "${l%|*}" --by coord
+done
+for l in "Merging: the manager lands your PRs.|merge" "Closing issues.|close" "Releases.|release" \
+         "Tearing down workers.|teardown"; do
+    bash "$RS" "${W[@]}" --narrowing scope --on "${l#*|}" --what "${l%|*}" --by coord >/dev/null 2>"$T/err"
+    eq "an Out of scope line naming the whole step narrows: ${l%|*}" "0 ${l#*|}" "$? $(live | jq -r '.standing[-1].on')"
+done
+
+echo "== a restart takes the same brief in again =="
+# A restart runs the intake again for the brief it already pinned: no
+# Standing row is written twice, the narrowing row and the inferred rows alike.
+seed "$EMPTY"
+DG=$(brief worker "$T/b/worker.md")
+bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err" || bad "the brief is taken in" "$(cat "$T/err")"
+bash "$RS" "${W[@]}" --narrowing worker --on merge --what "Keep merges for the dispatcher." --by coord >/dev/null 2>"$T/err" \
+    || bad "the merge line is written as a narrowing row" "$(cat "$T/err")"
+BEFORE=$(live | jq -c '[.standing[] | {kind, on, what, source}]')
+bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err"
+eq "the intake again for the same pinned brief exits 0" 0 "$?"
+eq "  ... writing no Standing row twice" "$BEFORE" "$(live | jq -c '[.standing[] | {kind, on, what, source}]')"
+eq "  ... no sentence held by two rows" 0 "$(live | jq '[.standing[].what] | length - (unique | length)')"
+eq "  ... and the merge line held once, by its narrowing row" "narrowing" \
+    "$(live | jq -r '[.standing[] | select(.what | startswith("- Keep merges")) | .kind] | join(" ")')"
 
 echo "== reviewing inferred rows =="
 seed "$EMPTY"

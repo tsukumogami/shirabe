@@ -21,8 +21,9 @@
 # work (every
 # Work row, local agents included), standing (every Standing row but a `rule`
 # or `narrowing` row, so a record holding rules hands over the same events it
-# did before it held any; both are read through state-stored-set.sh --rules,
-# and a successor takes the narrowing rows from the briefs it pins), holds
+# did before it held any; both are read through state-stored-set.sh --rules.
+# Nothing copies the predecessor's narrowing rows: a successor's own intake
+# writes narrowing rows from the briefs it pins, and it holds only those), holds
 # (the Holds section as it stands) and gaps. It also prints the crash set (PRD
 # R17): each worker's pushed_head when kept, reports_to (the row, or null),
 # rules and briefs (their rows' values), friction, and host (record/host).

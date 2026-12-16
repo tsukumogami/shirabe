@@ -615,7 +615,8 @@ start report lists every inferred row with a blank Reviewed until then. A
 confirmed row still reads `inferred`; the review records that a person saw it
 and grants nothing. A brief sentence's trailing parenthesised citation stays
 with the sentence, in its row's What, and `--rules` gives it as the row's
-`citation`.
+`citation`. The citation lives in that `--rules` field only, never in the
+row's Source: the Source still names the brief the sentence came from.
 
 **Narrowing rows.** A Standing row of kind `narrowing` is a brief line that
 narrows the session's grant: On is exactly one covered step, `merge`, `close`,
@@ -637,10 +638,14 @@ and the writer's refusals are only a floor under that reading. A line narrows
 when it names a covered step and says you don't take it or that it goes
 elsewhere. "Keep merges for the dispatcher" and "don't close issues in this
 lane" narrow; so do "do not tear down your workers" and an Out of scope line
-such as "cutting releases is the manager's". "Merge carefully" and "review
-before merging" don't, nor does an inferred rule that only cautions, a
-one-time step ("merge the docs pull request once CI is green"), a citation, or
-a snapshot ("the merge queue is empty today"). Write each narrowing line with
+such as "cutting releases is the manager's". An Out of scope line narrows only
+when it names the step itself ("Closing issues", "Merging: the manager lands
+your PRs."): one naming a sub-case of it, such as "Closing another lane's
+issues" or "Merging PRs in other repos", leaves the step yours. "Merge
+carefully" and "review before merging" don't, nor does an inferred rule that
+only cautions, a one-time step ("merge the docs pull request once CI is
+green"), a citation, or a snapshot ("the merge queue is empty today"). Write
+each narrowing line with
 `state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
 --what "<the line>" --by <you>`; the write ends the inferred row for the same
 line. A narrowing row only takes a step away; nothing in a brief adds one. The
