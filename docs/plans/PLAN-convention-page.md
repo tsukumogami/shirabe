@@ -4,7 +4,7 @@ status: Active
 execution_mode: single-pr
 split_mode_source: none
 tracking_level: none
-upstream: docs/designs/DESIGN-tsc-convention-page.md
+upstream: docs/designs/DESIGN-convention-page.md
 milestone: "Convention page"
 step_count: 7
 ---

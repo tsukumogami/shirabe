@@ -28,7 +28,7 @@ rationale: |
   issue state, one fixed comment and the document record carry every signal,
   with no label or marker, and each write is visible on GitHub or in the
   document so a re-run can tell how far an earlier one got.
-upstream: docs/prds/PRD-tsc-convention-page.md
+upstream: docs/prds/PRD-convention-page.md
 decision_provenance: inline-resolved
 ---
 

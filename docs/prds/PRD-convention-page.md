@@ -15,7 +15,7 @@ goals: |
   milestone to a work repository, where anyone who can see that repository can
   take it, and the original issue stops reading as free.
 absorbed:
-  - docs/briefs/BRIEF-tsc-convention-page.md
+  - docs/briefs/BRIEF-convention-page.md
 ---
 
 # PRD: Convention Page
@@ -24,7 +24,7 @@ absorbed:
 
 In Progress
 
-Absorbed [BRIEF-tsc-convention-page](docs/briefs/BRIEF-tsc-convention-page.md); carried in Absorbed Brief.
+Absorbed [BRIEF-convention-page](docs/briefs/BRIEF-convention-page.md); carried in Absorbed Brief.
 
 ## Absorbed Brief
 
