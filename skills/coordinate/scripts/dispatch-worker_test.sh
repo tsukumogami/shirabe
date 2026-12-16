@@ -3469,16 +3469,33 @@ printf '{"dispatch_status":"stranded"}' >"$ST/rows/plugin-api.json"
 eq  "gate: stranded is 3" 3 "$(gate)"
 printf '{"dispatch_status":"dispatched"}' >"$ST/rows/plugin-api.json"
 eq  "gate: dispatched is 0" 0 "$(gate)"
-printf 'other' >"$ST/ctx/dispatch_topic"
-eq  "gate: reads dispatch_topic, not an earlier topic's row" 1 "$(gate)"
+sealed other
+eq  "gate: reads the topic dispatch_check passed, not an earlier topic's row" 1 "$(gate)"
+sealed plugin-api
+# A redispatch from failure (shirabe#2756): dispatch_topic still names the
+# unit pick last chose, whose row is dispatched; the gate reads the failing
+# unit's row, the topic dispatch_check sealed.
+printf '{"dispatch_status":"dispatched"}' >"$ST/rows/manifest.json"
+printf '{"dispatch_status":"dispatching"}' >"$ST/rows/plugin-api.json"
+printf 'manifest' >"$ST/ctx/dispatch_topic"
+eq  "gate: a redispatch from failure reads the failing unit's row, not dispatch_topic's" 4 "$(gate)"
+printf '{"dispatch_status":"dispatched"}' >"$ST/rows/plugin-api.json"
+eq  "gate: ... and passes once that row is dispatched" 0 "$(gate)"
+rm -f "$ST/rows/manifest.json"
 printf 'plugin-api' >"$ST/ctx/dispatch_topic"
 export RECORD_READ_MODE=refuse
 eq  "gate: a refused read is 2" 2 "$(gate)"
 export RECORD_READ_MODE=fail
 eq  "gate: a failed read is 2" 2 "$(gate)"
 unset RECORD_READ_MODE
-rm -f "$ST/ctx/dispatch_topic"
-eq  "gate: no dispatch_topic is 2" 2 "$(gate)"
+sealed plugin-api at-cap
+eq  "gate: a detail whose verdict did not pass is 2" 2 "$(gate)"
+sealed "Plugin API"
+eq  "gate: an invalid sealed topic is 2" 2 "$(gate)"
+printf 'ok plugin-api' >"$ST/ctx/coord/dispatch_check.json"
+eq  "gate: an unreadable detail is 2" 2 "$(gate)"
+rm -f "$ST/ctx/coord/dispatch_check.json"
+eq  "gate: no coord/dispatch_check.json is 2" 2 "$(gate)"
 fi
 
 # --- --successor: the run's own successor ------------------------------------------------------------------

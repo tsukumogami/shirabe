@@ -337,6 +337,7 @@ requests() { (cd "$W" && koto request list --coordinator-of-record "coordinate-$
 if section "" "dispatch"; then
 start
 put dispatch_topic w1
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w1"}'
 rows '[]'
 tick --with-data '{"go":"dispatch"}'
 tick --with-data '{"dispatched":"sent","topic":"w1"}'
@@ -353,6 +354,7 @@ eq  "dispatch: the holding dispatched lets sent leave" record "$(at)"
 
 start
 put dispatch_topic w1
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w1"}'
 tick --with-data '{"go":"dispatch"}'
 tick --with-data '{"dispatched":"failed","topic":"w1"}'
 eq  "dispatch: failed goes to failure" failure "$(at)"
