@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The claim rules shirabe applies to roadmap and milestone issues exist only
   as code in scripts/lib/claim-state.sh and the scripts that call it, so a
@@ -9,14 +9,34 @@ problem: |
   roadmap's own repository, and nothing moves one into a repository an
   outside contributor can see without either leaking private references or
   leaving the original reading as free.
+decision: |
+  A guide at docs/guides/taking-work-by-hand.md describes the five claim
+  readings, taking, releasing and the per-user setting for a reader on the
+  GitHub website, and a test fails when its readings or silence period differ
+  from a reading list and period declared once in scripts/lib/claim-state.sh.
+  A publish subcommand on roadmap-issues.sh moves one milestone: it checks the
+  roadmap holder, the claim through unit-claim.sh, the work repository and
+  the text, previews without --confirm, then creates the issue, comments on
+  and closes the original as not planned, and repoints the record through the
+  pointer pull request. The library passes a parent's holder only within its
+  own repository, so a published issue inherits nothing.
+rationale: |
+  Declaring the readings once lets the page be checked against the code
+  rather than becoming a second definition. Publishing joins the one script
+  that already writes milestone records, so nothing races it, and it reuses
+  the classifier so it refuses exactly what the skills treat as taken. Plain
+  issue state, one fixed comment and the document record carry every signal,
+  with no label or marker, and each write is visible on GitHub or in the
+  document so a re-run can tell how far an earlier one got.
 upstream: docs/prds/PRD-tsc-convention-page.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Convention Page
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
