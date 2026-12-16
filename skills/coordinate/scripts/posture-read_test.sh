@@ -407,6 +407,22 @@ eq "with niwa off PATH, NIWA_BIN names it" "readable merge:permit close:permit t
 answer '{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
 eq "record-unusable denies merge and release and reads the rest as today" \
     "readable merge:deny close:confirm teardown:permit release:deny" "$(read_grant)"
+# record-unusable is niwa's answer for a session it can't read a grant for:
+# shirabe takes no step away on it, and the settings decide merge and release
+# as they do for every other non-bound answer (#2811).
+RU='{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
+step_of() { local t=" $1 "; t=${t#* $2:}; printf '%s:%s' "$2" "${t%% *}"; }
+fresh; in_settings "$(perm allow 'Bash(gh pr merge:*)')"; answer "$RU"
+eq "record-unusable with settings that allow the merge reads permit" "merge:permit" "$(step_of "$(read_grant)" merge)"
+fresh; in_settings "$(perm ask 'Bash(gh pr merge:*)' bypassPermissions)"; answer "$RU"
+eq "record-unusable with settings that ask for the merge reads confirm" "merge:confirm" "$(step_of "$(read_grant)" merge)"
+fresh; in_settings "$(perm allow 'Bash(gh release create:*)')"; answer "$RU"
+eq "record-unusable with settings that allow the release reads permit" "release:permit" "$(step_of "$(read_grant)" release)"
+fresh; in_settings "$(perm ask 'Bash(gh release create:*)' bypassPermissions)"; answer "$RU"
+eq "record-unusable with settings that ask for the release reads confirm" "release:confirm" "$(step_of "$(read_grant)" release)"
+fresh; in_settings "$(perm deny 'Bash(gh pr merge:*)' bypassPermissions)"; answer "$RU"
+eq "record-unusable with settings that deny the merge still reads deny" "merge:deny" "$(step_of "$(read_grant)" merge)"
+gate_fixture
 
 # Every answer that isn't bound or record-unusable, and every failed lookup,
 # reads exactly as with no niwa: today's token plus the release step.
