@@ -101,7 +101,25 @@ Step 1 already gave `wj_liveness` the full-topic match and the *ambiguous* answe
 
 ### Step 3: a holding whose paired Claude job finished reads stopped and leaves the cap count
 
-Finished-job pairing goes by the kept session name or session id (the full-topic match without an identity), and a gone worker counts as finished at handover.
+**Goal**: A holding is stopped when the Claude jobs on this host that pair with it are all finished and at least one was seen, and pairing goes by the holding's worker, not by a topic-prefix grep. worker-join.sh gains `wj_jobs_finished <holding-json>`: 0 finished, 1 not, 2 a failed read. A job pairs when its state file's `.name` equals the kept `session_name` or its `.sessionId` equals the kept `session_id`; a holding with no kept identity (or one holding neither value) falls back to the full-topic match (`<reduced topic>-<8 hex>`, niwa's 40-character slug cut included), and more than one distinct session name among those matches counts as not finished. `lib_parked` asks `wj_jobs_finished` for the `stopped` mark in place of `dc_topic_stopped`, and active means not parked, not merged, not stopped and not gone. `lib_worker_finished` (the merged-and-finished set at handover) counts a gone worker as finished and pairs message-path jobs the same way; a leg-bound row keeps its leg-disposition read.
+
+Step 2 left every return path keeping `session_name` and `session_id` beside the holding (the `--json` document, the text fallback, the message path and a handover's replacement), and `lib_parked` already opens the step and reads each holding's liveness with the other holdings' identities passed as claimed. This step reuses that open step and adds no second listing read. A sibling identity that holds only a session name claims no listing row (claims need a dispatch id or instance name); job pairing by kept session name does not depend on that.
+
+**Acceptance Criteria**:
+
+- [ ] A holding whose kept `session_name` names a job whose state reads `done`, `stopped` or `failed`, and no unfinished job pairs with it, shows `stopped: true` in `coord/pick.json` and leaves the active count; the same holding with a `working` job is not stopped and counts active.
+- [ ] Pairing by the kept identity ignores a finished job whose name only shares the topic's slug prefix: two holdings whose topics share their first 40 characters, each with its own kept `session_name`, are stopped or not by their own job alone.
+- [ ] A job paired by its `.sessionId` equal to the kept `session_id` (its `.name` differing) decides the holding's stopped mark.
+- [ ] A holding with no kept identity pairs jobs by the full-topic match; when two finished jobs with different session names match, it is not stopped and still counts active.
+- [ ] A failed read of Claude's agent listing (`claude agents --json --all` through the testdata stand-in) leaves the holding not stopped, never stopped.
+- [ ] At handover, `lib_worker_finished` counts a message-path holding whose worker reads gone in niwa's listing as finished, and one whose paired job is finished as finished; a leg-bound row still reads its leg's disposition.
+- [ ] `pick-facts.sh` and `deferral-check.sh` give the same active count for the stopped, shared-prefix and ambiguous cases above.
+
+**Check**: Run `bash skills/coordinate/scripts/worker-join_test.sh`, `bash skills/coordinate/scripts/pick-facts_test.sh`, `bash skills/coordinate/scripts/deferral-check_test.sh` and `bash skills/coordinate/scripts/state-handover_test.sh` from the repository root, using only the `testdata` stand-ins for niwa, gh and claude: no network and nothing downloaded and run. All exit 0. If a gate script changes, re-record the coordinate template's `gate_scripts` digest with `scripts/check-template-compat.sh --print` at the same compat number when the exit meanings are unchanged.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/deferral-check.sh`, `skills/coordinate/scripts/deferral-check_test.sh`, `skills/coordinate/scripts/state-handover.sh`, `skills/coordinate/scripts/state-handover_test.sh`, `skills/coordinate/scripts/testdata/`, `skills/coordinate/koto-templates/coordinate.compat.json`
 
 ### Step 4: reconcile, handover, teardown, retire, rebrief and the off-path check give the same liveness as the cap count
 
