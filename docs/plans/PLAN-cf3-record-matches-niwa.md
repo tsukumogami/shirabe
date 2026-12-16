@@ -123,7 +123,33 @@ Step 2 left every return path keeping `session_name` and `session_id` beside the
 
 ### Step 4: reconcile, handover, teardown, retire, rebrief and the off-path check give the same liveness as the cap count
 
-Every other reader asks worker-join.sh, off-path-facts.sh included (live is present, gone is gone, unknown is its can't-read refusal), teardown proceeds only on gone with the instance directory absent and no unfinished job, and one listing with one holding gives one answer everywhere.
+**Goal**: Every reader that decides whether a worker is still there asks worker-join.sh, the library the cap count already uses, instead of its own topic match. Today `reconcile-check.sh` decides its host and teardown kinds with `rd_slug` regexes and `dc_topic_stopped`, and `handover-classify.sh`, `teardown-inventory.sh`, `rebrief-record.sh` and `off-path-facts.sh` each call `dc_find_session` on the topic. After this step:
+
+- `reconcile-check.sh` host and teardown kinds call `wj_liveness` and `wj_jobs_finished` on the unit's holding, and read niwa through `NIWA` like the other scripts.
+- `handover-classify.sh` maps live to live, unknown to pending (keeping its existing re-read after `NIWA_REREAD_SECONDS`), and gone to missing.
+- `teardown-handoff.sh`, `teardown-pass.sh` and `teardown-inventory.sh` refuse removed mode while the worker reads live or unknown, and proceed only on gone with the kept instance's directory absent on disk and no unfinished Claude job paired with the holding (`wj_jobs_finished` 2 refuses). The instance-path regex is replaced by the kept `instance_name`, or the full-topic fallback when there is none. The teardown pass's own sequence is unchanged; only its liveness read moves.
+- `state-holding.sh`'s dispatch-failed retire and `rebrief-record.sh`'s worker-gone check use `wj_liveness`; a listing that can't be read refuses rather than reading gone.
+- `off-path-facts.sh` reads the instance through `wj_liveness`: live is present, gone is gone, unknown is its existing can't-read refusal.
+- `rd_slug`, `dc_topic_stopped` and the teardown instance regex are removed once nothing calls them, with their doc lines.
+
+Each script that newly reads liveness opens the step with `wj_open <dir>` in its main shell. Step 3 left `wj_jobs_finished <holding-json>` (0 finished, 1 not, 2 failed read), `lib_worker_finished` and `lib_parked` on the library; this step adds no new pairing rule.
+
+**Acceptance Criteria**:
+
+- [ ] An agreement test (in `worker-join_test.sh` or its own `_test.sh`) runs one stand-in listing and one holding through `pick-facts.sh`, `reconcile-check.sh`, `handover-classify.sh`, `off-path-facts.sh` and the teardown inventory, for a live, a gone and an unreadable listing, and each reader's answer maps to the same liveness.
+- [ ] For a holding whose kept `session_name` names a finished job while another holding sharing its first 40 topic characters has a working job, `reconcile-check.sh`, `pick-facts.sh` and the handover all read the first stopped and the second live.
+- [ ] A holding with no kept identity whose topic matches two workers' finished jobs reads not stopped in `reconcile-check.sh`, as in `pick-facts.sh`.
+- [ ] `handover-classify.sh` prints live, pending or missing for a live, unknown or gone worker, and an unknown read is re-read once before it answers pending.
+- [ ] `teardown-pass.sh`, `teardown-handoff.sh` and `teardown-inventory.sh` refuse when the worker reads live or unknown, when the kept instance's directory still exists, or when a paired job is unfinished or the agents read fails; they proceed when the worker is gone, the directory is absent and every paired job is finished.
+- [ ] `state-holding.sh`'s dispatch-failed retire and `rebrief-record.sh` treat a gone worker as gone and refuse on a failed listing read.
+- [ ] `off-path-facts.sh` reports present, gone or its can't-read refusal exactly as `wj_liveness` reads the same listing.
+- [ ] `git grep -n 'rd_slug\|dc_topic_stopped' skills/coordinate/scripts` finds no definition or caller.
+
+**Check**: Run `bash skills/coordinate/scripts/worker-join_test.sh`, `reconcile-check_test.sh`, `handover-classify_test.sh`, `off-path-facts_test.sh`, `teardown-pass_test.sh`, `teardown-handoff_test.sh`, `teardown-inventory_test.sh`, `state-holding_test.sh`, `rebrief-record_test.sh`, `pick-facts_test.sh` and `state-handover_test.sh` from the repository root (each that exists), using only the `testdata` stand-ins for niwa, gh and claude: no network and nothing downloaded and run. All exit 0. If a gate script changes, re-record the coordinate template's `gate_scripts` digest with `scripts/check-template-compat.sh --print` at the same compat number when the exit meanings are unchanged.
+
+**Dependencies**: Step 3
+
+**Files**: `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/reconcile-deps.sh`, `skills/coordinate/scripts/handover-classify.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-inventory.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/rebrief-record.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/worker-join.sh`, their `_test.sh` files, `skills/coordinate/scripts/testdata/`, `skills/coordinate/koto-templates/coordinate.compat.json`
 
 ### Step 5: pick_facts shows each holding's live branch and pull request, records drift, and routes ended units to the off-path exit
 
