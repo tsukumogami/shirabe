@@ -120,6 +120,8 @@ case "$WORD" in
     # off_path_facts (with unreadable 172)
     landed) exit 240 ;; open-pr) exit 241 ;; ended) exit 242 ;; handled) exit 243 ;; bad-decision) exit 244 ;;
     unmerged-work) exit 245 ;;
+    # checks_facts (with closed 135, unreadable 172)
+    failed) exit 250 ;; passed-early) exit 251 ;; passed-ready) exit 252 ;; stale) exit 253 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;
