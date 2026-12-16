@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# report-item_test.sh -- report-item.sh over prepared sessions: an item added
+# in its documented shape, for the seat lib_escalation_target names; the same
+# item added twice kept once; list and clear; and every malformed call
+# refused before anything is written.
+#
+# Usage: bash skills/coordinate/scripts/report-item_test.sh
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+HERE=$(cd "$(dirname "$0")" && pwd)
+command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+. "$HERE/testdata/test-lib.sh"
+RI="$HERE/report-item.sh"
+N=0
+# fresh_run [<reports-to row value> [<REPORTS_TO variable>]]: a new session,
+# its record's Run section holding the row when one is given.
+fresh_run() {
+    N=$((N + 1))
+    S="coordinate-roadmap-feat-r$N-20260926T080000Z"
+    found_session "$S" "$(roadmap_vars feat | jq -c --arg r "${2-}" 'if $r == "" then . else .REPORTS_TO = $r end')"
+    if [ -n "${1-}" ]; then
+        seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$1" '.run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
+    else
+        seed_session "$S" "$(record_json roadmap feat)"
+    fi
+}
+add() { bash "$RI" add --session "$S" "$@" 2>"$T/err"; }
+list() { bash "$RI" list --session "$S" 2>"$T/err"; }
+
+fresh_run
+eq "a session with no items lists an empty array" "[]" "$(list)"
+eq "add prints added" "added" "$(add --kind need --step merge --target acme/widgets#12 --message "merge acme/widgets#12, for dispatcher ws+lead")"
+eq "the item has the documented keys, in order" '["kind","step","target","message","for","at"]' "$(list | jq -c '.[0] | keys_unsorted')"
+eq "  ... and the values given, for a person when nothing names a seat" \
+    '{"kind":"need","step":"merge","target":"acme/widgets#12","message":"merge acme/widgets#12, for dispatcher ws+lead","for":"a person"}' \
+    "$(list | jq -c '.[0] | del(.at)')"
+list | jq -e '.[0].at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' > /dev/null \
+    && ok "  ... at is a UTC time" || bad "  ... at is a UTC time" "$(list)"
+eq "the same item again is kept once" "exists 1" "$(add --kind need --step merge --target acme/widgets#12 --message "other words") $(list | jq length)"
+eq "another target is another item" "added 2" "$(add --kind need --step teardown --target "#40" --message "teardown #40, for dispatcher ws+lead") $(list | jq length)"
+eq "  ... kept in the order added" "merge,teardown" "$(list | jq -r 'map(.step) | join(",")')"
+eq "the items are stored under coord/report-items.json" "2" "$(koto context get "$S" coord/report-items.json | jq length)"
+eq "clear empties them" "cleared []" "$(bash "$RI" clear --session "$S" 2>/dev/null) $(list)"
+eq "after a clear an item is added again" "added" "$(add --kind need --step merge --target acme/widgets#12 --message "merge acme/widgets#12")"
+
+fresh_run "director at director-a"
+add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
+eq "a reports-to row names the seat the item is for" "coordinator director" "$(list | jq -r '.[0].for')"
+fresh_run "" "lead-coord"
+add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
+eq "the REPORTS_TO variable names it when no row does" "coordinator lead-coord" "$(list | jq -r '.[0].for')"
+
+fresh_run
+usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
+    local what=$1; shift
+    bash "$RI" "$@" > /dev/null 2>&1
+    eq "usage: $what" "64 []" "$? $(list)"
+}
+usage_is "no mode" --session "$S"
+usage_is "an unknown mode" drop --session "$S"
+usage_is "no session" add --kind need --step merge --target x --message y
+usage_is "a session that isn't a name" list --session '../x'
+usage_is "no kind" add --session "$S" --step merge --target x --message y
+usage_is "a kind that isn't a word" add --session "$S" --kind 'Need!' --step merge --target x --message y
+usage_is "a step that isn't a word" add --session "$S" --kind need --step 'merge now' --target x --message y
+usage_is "no target" add --session "$S" --kind need --step merge --message y
+usage_is "a message over two lines" add --session "$S" --kind need --step merge --target x --message "$(printf 'a\nb')"
+usage_is "a message over 500 characters" add --session "$S" --kind need --step merge --target x --message "$(printf '%0501d' 0)"
+usage_is "list takes no item" list --session "$S" --kind need
+printf 'not json' | koto context add "$S" coord/report-items.json
+bash "$RI" list --session "$S" > /dev/null 2>&1
+eq "a stored key that isn't an array is a read failure" "2" "$?"
+add --kind need --step merge --target x --message y > /dev/null
+eq "  ... and add refuses to write over it" "2 not json" "$? $(koto context get "$S" coord/report-items.json)"
+
+done_tests report-item
