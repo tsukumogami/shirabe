@@ -116,6 +116,18 @@
 # request id is checked by koto-open.sh against koto's pattern. The flag changes
 # nothing but where the result goes.
 #
+# `--fleet=<id>` is taken out of the tokens before anything else reads them
+# (scripts/fleet-id.sh take) and recorded as the session's `fleet_id` once it
+# is open. Without it the session keeps a replaced run's fleet_id, or mints
+# one: it is its fleet's root. A malformed or repeated one exits 2 with a
+# next= line before any session opens.
+#
+# The held-pull-request setting is read once at entry, through
+# scripts/held-setting.sh --entry. When it reads off because its variable is
+# unset, the reader prints one line on stderr saying held pull requests are
+# off, and the open goes on. A value other than on or off exits 2 with the
+# reader's next= line on stdout and nothing opened.
+#
 # A coordinated PLAN, before `koto init`:
 #
 #   the lock      `<carry root>/<session>.lock`, a file holding the
@@ -240,7 +252,9 @@
 # replace_held_live, 127 no koto or jq, koto's
 # own code otherwise), 64 for this script's own refusals (usage, multi-pr,
 # flag-needs-setup, session-busy, not-stalled), or 70 for a run record it
-# could not snapshot or carry, or a stalled batch it could not retire.
+# could not snapshot or carry, or a stalled batch it could not retire. 2 also
+# for a held-pull-request setting other than on or off, or a malformed or
+# repeated --fleet=, each with a next= line and no session opened.
 #
 # Requires: bash 3.2+, jq, koto.
 set -uo pipefail
@@ -272,6 +286,37 @@ own_refusal() {
 command -v jq >/dev/null || { printf 'failed=jq_missing\n'; echo "$PROG: jq is not on PATH" >&2; exit 127; }
 jq -e 'type == "array" and all(.[]; type == "string")' "$TOKENS_FILE" >/dev/null \
     || own_refusal "the tokens file is not a JSON array of strings"
+
+# The held-pull-request setting is read once, here, by its one reader. With
+# --entry the reader itself prints the one line saying the setting is off
+# because the session was started without it (on stderr, passed through) and
+# the open carries on; a value other than on or off stops the open with exit 2
+# and the reader's next= line, unchanged.
+HELD_OUT=$(bash "$PLUGIN_DIR/scripts/held-setting.sh" --entry)
+case "$?" in
+    0) ;;
+    *)
+        rm -f -- "$TOKENS_FILE"
+        printf '%s\n' "$HELD_OUT" | grep '^next='
+        exit 2
+        ;;
+esac
+
+# --fleet=<id>, the fleet a dispatching coordinator runs this session in,
+# taken out of the tokens before anything reads them. A malformed or repeated
+# one stops the open with exit 2 before any session opens. Without it the
+# session keeps an earlier run's fleet id or mints its own once it is open.
+FLEET_ID_SH="$PLUGIN_DIR/scripts/fleet-id.sh"
+FLEET_OUT=$(bash "$FLEET_ID_SH" take "$TOKENS_FILE" 2>/dev/null)
+case "$?" in
+    0) FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet=//p') ;;
+    *)
+        rm -f -- "$TOKENS_FILE"
+        printf '%s\n' "$FLEET_OUT" | grep '^next='
+        echo "$PROG: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>" >&2
+        exit 2
+        ;;
+esac
 
 TOKENS=$(cat -- "$TOKENS_FILE")
 DIR=$(dirname -- "$TOKENS_FILE")
@@ -691,6 +736,10 @@ if [ "$NAMED" -eq 1 ] && koto context exists "$SESSION" run_id >/dev/null; then
     PRIOR_RUN_ID=$(koto context get "$SESSION" run_id) || PRIOR_RUN_ID=""
     [[ $PRIOR_RUN_ID =~ ^[0-9a-f]{32}$ ]] || PRIOR_RUN_ID=""
 fi
+# The finished run's fleet id, read the same loose way and carried the same
+# way: a run that replaces it stays in its fleet.
+PRIOR_FLEET=""
+[ "$NAMED" -eq 1 ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
 
 # The finished run's review round, read here beside its identity and written
 # into the replacement after the open (see the header). ROUND_DIR is the
@@ -941,6 +990,14 @@ case "$OUT" in
                 fi
             fi
         fi
+        # The fleet id: the dispatcher's from --fleet=, else (after a replace)
+        # the finished run's, else the session's own, else a new one: this
+        # session is its fleet's root. A failed write is a warning; the open
+        # stands.
+        [ "${OUT%%$'\n'*}" = opened=replaced ] || PRIOR_FLEET=""
+        FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
+        bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
+            || echo "$PROG: could not record a fleet id in $SESSION; run fleet-id.sh ensure $SESSION to record one" >&2
         printf 'session=%s\n' "$SESSION"
         ;;
     refused=*) bash "$PRINT_EXIT" --refused ;;

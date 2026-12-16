@@ -122,9 +122,21 @@
 #                       on: given twice, a leg other than `deliver`, or a
 #                       request id outside ^[a-z0-9_][a-z0-9_-]{0,63}$ is this
 #                       script's own refusal, exit 64, and no koto call is made.
+#   --fleet=<id>        not a variable: taken out of the tokens before they
+#                       are mapped (scripts/fleet-id.sh take) and recorded as
+#                       the session's fleet_id once it is open. Without it the
+#                       session keeps the earlier run's fleet_id, or mints one:
+#                       it is the fleet's root. A malformed or repeated one
+#                       exits 2 with a next= line before any session opens.
 #   anything else       the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails the
 #                       topic pattern at koto
+#
+# The held-pull-request setting is read once at entry, through
+# scripts/held-setting.sh --entry. When it reads off because its variable is
+# unset, the reader prints one line on stderr saying held pull requests are
+# off, and the open goes on. A value other than on or off exits 2 with the
+# reader's next= line on stdout and nothing opened.
 #
 # Output. stdout carries koto-open.sh's machine-readable lines (the probe's
 # only when it stopped the run), then:
@@ -149,6 +161,8 @@
 # replace_held_live, 64 usage, 127 koto or jq missing, koto's own code
 # otherwise); 1 when the cleanup of this worktree's
 # earlier session failed; 64 for this script's own usage refusals.
+# 2 also for a held-pull-request setting other than on or off, or a malformed
+# or repeated --fleet=, each with a next= line and no session opened.
 #
 # Requires: bash 3.2+, jq, koto. No eval anywhere, and no token is ever
 # expanded by a shell: the tokens reach koto only through the vars file.
@@ -261,6 +275,39 @@ if [ "$PLUGIN_ROOT_SEEN" -eq 0 ]; then
 fi
 command -v jq >/dev/null || stop "failed=jq_missing" "jq is not on PATH" 127
 [ -f "$ARGS_FILE" ] && [ -r "$ARGS_FILE" ] || stop "error=usage" "the args file cannot be read: $ARGS_FILE" 64
+
+# --- the held-pull-request setting and the fleet id ---------------------------
+
+# The setting is read once, here, by its one reader. With --entry the reader
+# itself prints the one line saying the setting is off because the session
+# was started without it (on stderr, passed through) and the open carries on;
+# a value other than on or off stops the open with exit 2 and the reader's
+# next= line, unchanged.
+HELD_OUT=$(bash "$HERE/../../../scripts/held-setting.sh" --entry)
+case "$?" in
+    0) ;;
+    *)
+        printf '%s\n' "$HELD_OUT" | grep '^next='
+        exit 2
+        ;;
+esac
+
+# --fleet=<id>, the fleet a dispatching coordinator runs this session in,
+# taken out of the tokens before they are mapped. A malformed or repeated one
+# stops the open with exit 2 before any session opens. Without it the session
+# is the fleet's root and mints its own id once it is open.
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+FLEET_OUT=$(bash "$FLEET_ID_SH" take "$ARGS_FILE" 2>/dev/null)
+case "$?" in
+    0) FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet=//p') ;;
+    # Not a token array: the mapping below refuses it in its own words.
+    64) FLEET="" ;;
+    *)
+        printf '%s\n' "$FLEET_OUT" | grep '^next='
+        printf '/deliver: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>\n' >&2
+        exit 2
+        ;;
+esac
 
 # The repository's `## Execution Mode:` header, used only when neither mode
 # flag was given. Anything but auto or interactive is ignored.
@@ -485,6 +532,10 @@ write_prior_round() {
 # fresh session takes.
 ACCEPTED=""
 [ "$LISTED" = yes ] && read_prior_round "$SESSION"
+# The earlier run's fleet id, read the same way and kept the same way: a run
+# that replaces it stays in its fleet.
+PRIOR_FLEET=""
+[ "$LISTED" = yes ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
 if [ "$LISTED" != no ]; then
     PROBE_VARS=$(write_vars '[["TOPIC", .topic], ["PLUGIN_ROOT", $root]]') \
         || stop "error=usage" "could not write the probe's vars file" 64
@@ -530,7 +581,14 @@ if [ "$RC" -eq 0 ]; then
         || printf 'deliver-open: could not record a run identity in %s; its PR lookups will fail until it has one\n' "$SESSION" >&2
     case "$ACCEPTED" in
         opened=replaced|opened=attached) write_prior_round "$SESSION" ;;
+        *) PRIOR_FLEET="" ;;
     esac
+    # The fleet id: the dispatcher's from --fleet=, else the earlier run's,
+    # else the session's own, else a new one (this is the fleet's root). A
+    # failed write is a warning; the open stands.
+    FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
+    bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
+        || printf 'deliver-open: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$SESSION" "$SESSION" >&2
     [ -n "$MOVED" ] && printf '%s\n' "$MOVED"
     [ -n "$REMOVED" ] && printf '%s\n' "$REMOVED"
     printf 'session=%s\n' "$SESSION"

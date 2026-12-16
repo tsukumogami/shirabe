@@ -15,7 +15,7 @@ description: >-
   PLAN that already exists (`/execute`), to fix one known issue
   (`/work-on`), or to justify a project or sequence a multi-feature
   initiative (`/charter`).
-argument-hint: '<topic-slug or freeform topic> [--upstream <path>] [--intent=continue|stop] [--coordinated|--no-coordinated] [--auto|--interactive] [--max-rounds=N] [--koto-leg=<request-id>:<leg>]'
+argument-hint: '<topic-slug or freeform topic> [--upstream <path>] [--intent=continue|stop] [--coordinated|--no-coordinated] [--auto|--interactive] [--max-rounds=N] [--koto-leg=<request-id>:<leg>] [--fleet=<id>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -212,6 +212,22 @@ request-id grammar and the closed leg-name set (`scope`) before
 the run, its prompts and its printed output are those of a direct
 run. A refusal at `koto init` is recorded on the leg by koto, so a
 coordinator reads the refusal instead of waiting on the leg.
+
+## Fleet Flag
+
+`--fleet=<id>` names the fleet this run belongs to: the 32-character
+lowercase hexadecimal id a dispatching coordinator puts on the invocation
+(`dispatch-worker.sh`). `scope-open.sh` takes the token out before it maps
+the others and records the id as the session's `fleet_id`. Without it the
+session keeps a replaced run's `fleet_id`, or mints one, as its fleet's root.
+A malformed or repeated value exits 2 with a `next=` line and opens nothing.
+The id stays local: no pull request, issue or branch name carries it.
+
+At entry `scope-open.sh` also reads the held-pull-request setting once
+(`scripts/held-setting.sh`). When the setting reads off because the session
+started without it, one line on stderr says held pull requests are off, and
+the run goes on; any value other than `on` or `off` exits 2 with a `next=`
+line. `docs/guides/held-pull-request.md` says how to turn it on.
 
 ## Coordination Intent
 

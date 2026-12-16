@@ -220,6 +220,18 @@ Two more flags, on both paths:
   `/execute` answers; both are checked before any koto call. It changes nothing
   but where the result goes: the run, its prints, and its exit lines are the same
   as without it.
+- `--fleet=<id>` — the fleet a dispatching coordinator runs this session in, 32
+  lowercase hexadecimal characters. `execute-open.sh` takes it out of the
+  tokens before anything else reads them and records it as the session's
+  `fleet_id`; without it the session keeps a replaced run's `fleet_id`, or
+  mints one as its fleet's root. A malformed or repeated value exits 2 with a
+  `next=` line before any session opens. The id never reaches GitHub.
+
+At entry `execute-open.sh` reads the held-pull-request setting once
+(`scripts/held-setting.sh`). When it reads off because the session started
+without it, one line on stderr says held pull requests are off and the run goes
+on; any value other than `on` or `off` exits 2 with a `next=` line
+(`docs/guides/held-pull-request.md`).
 
 **koto is the only judge of the arguments.** `/execute` makes no refusal of its
 own before `koto init` for anything a koto variable can express: the merge flag,

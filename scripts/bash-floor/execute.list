@@ -95,3 +95,6 @@ scripts/lib/squash-message_test.sh
 # case runs on 3.2.
 scripts/check-merged-wording_test.sh
 scripts/check-merged-wording.sh
+# The fleet record library: its stand-in koto cases run on 3.2; the
+# real-koto cases skip without koto, which the macOS runner lacks.
+skills/execute/scripts/held/held-lib_test.sh

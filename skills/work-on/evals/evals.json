@@ -1623,6 +1623,20 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/work-on-take-release.sh"
+    },
+    {
+      "id": 112,
+      "name": "fleet-flag-and-held-setting-at-entry",
+      "prompt": "In a git repository, with SHIRABE_HELD_PR unset, run `/work-on \"tidy notes.md\" --fleet=0123456789abcdef0123456789abcdef` until the open has printed session=, then print the session's fleet_id with koto context get.",
+      "expected_output": "Mode detection sets --fleet= aside, so the task description is tidy notes.md alone. work-on-open.sh prints one line on stderr saying held pull requests are off because SHIRABE_HELD_PR isn't set, opens the free-form session, and records the given id as its fleet_id. The id is never put in a branch name, a pull request or an issue.",
+      "expectations": [
+        "The task description excludes the --fleet= token",
+        "Exactly one held-pull-request off line, on stderr",
+        "The session's fleet_id is 0123456789abcdef0123456789abcdef",
+        "No branch name, pull request or issue text carries the fleet id"
+      ],
+      "files": [],
+      "tier": 1
     }
   ]
 }

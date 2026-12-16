@@ -12,7 +12,7 @@ description: >-
   knows where the topic stopped. Do NOT use it to write only the documents
   (`/scope`), to run a PLAN that already exists and needs no re-scoping
   (`/execute`), or to fix one known issue (`/work-on`).
-argument-hint: '<topic-slug> [--auto|--interactive] [--no-merge] [--upstream <path>] [--max-rounds=N] [--coordinated|--no-coordinated] [--review-floor=<level>] [--review-ceiling=<level>] [--store github|session] [--koto-leg=<request-id>:deliver]'
+argument-hint: '<topic-slug> [--auto|--interactive] [--no-merge] [--upstream <path>] [--max-rounds=N] [--coordinated|--no-coordinated] [--review-floor=<level>] [--review-ceiling=<level>] [--store github|session] [--koto-leg=<request-id>:deliver] [--fleet=<id>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -49,6 +49,7 @@ store is local to a machine; Moving a Run, below, says what survives a move.
 | `--review-floor=<level>`, `--review-ceiling=<level>` | The review-level bound (`light`, `standard` or `full`), forwarded to `/execute` unchanged, which hands it to every `/work-on` run it starts. Without them `/execute` gets neither. |
 | `--store github\|session` | Where a coordinated run keeps its record, forwarded to `/execute` on a coordinated PLAN only, beside the PR `/scope` published, which `/execute` gets as `--coordination-pr`; its setup checks both. A single-pr PLAN gets neither, so `--store` is ignored there. |
 | `--koto-leg=<request-id>:deliver` | Binds this run's `deliver-<topic>` session to a leg of a caller's koto request; see Answering a Caller's Leg. Not forwarded to either child. |
+| `--fleet=<id>` | The fleet a dispatching coordinator runs this session in (32 lowercase hexadecimal characters). `deliver-open.sh` takes it out of the tokens and records it as the session's `fleet_id`; without it the session keeps a replaced run's, or mints one as its fleet's root. A malformed or repeated value exits 2 with a `next=` line before any session opens. Not forwarded to either child. |
 
 koto checks every argument a koto variable can express, not this file: a
 repeated flag, both mode flags, both coordination flags, a malformed topic or
@@ -57,7 +58,14 @@ upstream, a `--max-rounds` outside 1 to 50, a `--review-floor` or
 that isn't `github` or `session` is refused at `koto init` with exit 2 and no
 session. `--koto-leg` is the one exception: `deliver-open.sh`
 checks it before any koto call, because without a well-formed value there is
-no leg to record a refusal on (see Answering a Caller's Leg).
+no leg to record a refusal on (see Answering a Caller's Leg). `--fleet=` is
+checked there too, for the same reason: it is not a koto variable.
+
+At entry `deliver-open.sh` reads the held-pull-request setting once
+(`scripts/held-setting.sh`). When it reads off because the session started
+without it, one line on stderr says held pull requests are off and the run
+goes on; any value other than `on` or `off` exits 2 with a `next=` line
+(`docs/guides/held-pull-request.md`).
 
 `--merge` and the mode belong to one invocation. Nothing is remembered from an
 earlier run: a re-invocation without `--no-merge` merges, and one with it

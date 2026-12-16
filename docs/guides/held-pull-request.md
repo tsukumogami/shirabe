@@ -1,0 +1,75 @@
+# Held Pull Requests
+
+`SHIRABE_HELD_PR` is a personal, per-workspace setting. With it on, a fleet of
+sessions (a root session and every session it dispatches) holds a unit of work
+by an open pull request that closes the unit's issue, and recognizes its own
+pull requests from a local record rather than from anything written on GitHub.
+It's off unless you turn it on, and nothing in this release changes behaviour
+yet: what lands first is the setting's reader, the fleet id every session
+carries, and the record later releases read and write.
+
+## Turning it on
+
+Set the variable in the environment your agent session starts with. Either of
+these works; pick the one that fits how you start sessions.
+
+Export it in the shell that starts the session:
+
+```bash
+export SHIRABE_HELD_PR=on
+```
+
+Or add it to the `env` block of the clone's untracked
+`.claude/settings.local.json`, so every session started in that clone gets it:
+
+```json
+{
+  "env": {
+    "SHIRABE_HELD_PR": "on"
+  }
+}
+```
+
+No workspace-configuration change is needed. A later release may let a
+workspace manager carry a personal value into every clone, but the setting
+doesn't depend on it.
+
+## Turning it off
+
+Leave the variable unset, or set it to `off`. Both change nothing: the skills
+behave exactly as they did before the setting existed. When it's unset, each
+of `/scope`, `/deliver`, `/execute` and `/work-on` says so in one line as it
+opens its session:
+
+```text
+Held pull requests are off: SHIRABE_HELD_PR isn't set in this session.
+```
+
+That line is a reminder, not a warning. If you meant to turn the setting on,
+the variable didn't reach the session: check that you exported it before
+starting the session, or that the clone's `.claude/settings.local.json` holds
+it.
+
+## Values
+
+`scripts/held-setting.sh` is the only thing that reads the variable.
+
+| Value | Reads as |
+|-------|----------|
+| `on` | on (`held=on`) |
+| `off` | off (`held=off reason=off`) |
+| unset or empty | off (`held=off reason=unset`) |
+| anything else | refused |
+
+A value other than `on` or `off` stops each skill's entry with exit 2 and the
+line `next=set SHIRABE_HELD_PR to on or off in the environment the session
+starts with (docs/guides/held-pull-request.md)`. The value isn't echoed.
+
+## The fleet id
+
+Every session that opens through `/scope`, `/deliver`, `/execute` or
+`/work-on` carries a fleet id in its koto context (`fleet_id`). A session
+working on its own mints one; a coordinator passes its own to every session it
+dispatches as `--fleet=<id>` on the invocation line. The id is local state: it
+names the koto session that holds the fleet's record (`fleet-<id>`), and it
+never appears in a pull request, issue, comment or branch name.

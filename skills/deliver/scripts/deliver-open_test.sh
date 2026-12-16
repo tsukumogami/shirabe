@@ -72,6 +72,13 @@ if ! "$REAL_KOTO" init --help 2>/dev/null | grep -q -- '--vars-file'; then
     exit 0
 fi
 
+# The held-pull-request setting reads off for every case but the ones that set
+# it, so the line an unset setting prints doesn't reach the other cases'
+# stderr. The variable is named through HV: scripts/held-setting.sh is the
+# only script that may spell it out.
+HV="SHIRABE_HELD""_PR"
+export "$HV=off"
+
 T="$(mktemp -d "${TMPDIR:-/tmp}/deliver-open-test.XXXXXX")" || exit 1
 T="$(cd -P "$T" && pwd -P)" || exit 1
 ktg_on_exit 'case "$T" in */deliver-open-test.*) rm -rf "$T" ;; esac'
@@ -676,6 +683,64 @@ open_deliver "[\"t-mis\",\"--koto-leg=$REQ:deliver\"]"
 refused "a leg pinning another TOPIC"
 eq "the input mismatch is recorded on the leg" '"refused"' "$(leg "$REQ" .result_source)"
 eq "no session was left behind" none "$(state_of t-mis)"
+
+echo "== the held-pull-request setting and the fleet id =="
+OFF_LINE="Held pull requests are off: $HV isn't set in this session."
+BAD_NEXT="next=set $HV to on or off in the environment the session starts with (docs/guides/held-pull-request.md)"
+fleet_of() { ctx_get "$1" fleet_id; }
+off_lines() { printf '%s\n' "$STDERR" | grep -cxF "$OFF_LINE"; }
+# gh and git stand-ins that log every argument and their stdin; git then runs
+# the real one. The logs are searched for every fleet id at the end.
+LOGBIN="$T/logbin"; mkdir -p "$LOGBIN"; : >"$T/ghgit.log"
+REAL_GIT=$(command -v git)
+printf '#!/usr/bin/env bash\nprintf "gh %%s\\n" "$*" >>"%s"\n[ -t 0 ] || cat >>"%s"\nexit 0\n' "$T/ghgit.log" "$T/ghgit.log" >"$LOGBIN/gh"
+printf '#!/usr/bin/env bash\nprintf "git %%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$T/ghgit.log" "$REAL_GIT" >"$LOGBIN/git"
+chmod +x "$LOGBIN/gh" "$LOGBIN/git"
+held_open() { # held_open <value|-unset-> <tokens>
+    local saved="$PATH"
+    if [ "$1" = -unset- ]; then unset "$HV"; else export "$HV=$1"; fi
+    PATH="$LOGBIN:$PATH"
+    open_deliver "$2"
+    PATH="$saved"
+    export "$HV=off"
+}
+held_open on '["t-hon"]'
+eq "setting on: exit 0" 0 "$RC"
+eq "setting on: no off line" 0 "$(off_lines)"
+F_ON=$(fleet_of t-hon)
+if [[ $F_ON =~ ^[0-9a-f]{32}$ ]]; then ok "setting on, no --fleet: a minted fleet_id"; else bad "setting on: a minted fleet_id" "[$F_ON]"; fi
+held_open off '["t-hoff"]'
+eq "setting off: exit 0" 0 "$RC"
+eq "setting off: no off line" 0 "$(off_lines)"
+held_open -unset- '["t-hun"]'
+eq "setting unset: exit 0" 0 "$RC"
+eq "setting unset: exactly one off line" 1 "$(off_lines)"
+held_open maybe '["t-hbad"]'
+eq "setting maybe: exit 2" 2 "$RC"
+eq "setting maybe: stdout is the reader's next= line" "$BAD_NEXT" "$STDOUT"
+eq "setting maybe: no session" none "$(state_of t-hbad)"
+args_gone "setting maybe"
+FID=0123456789abcdef0123456789abcdef
+held_open on "[\"t-hfl\",\"--fleet=$FID\"]"
+eq "--fleet given: exit 0" 0 "$RC"
+eq "--fleet given: the session's fleet_id" "$FID" "$(fleet_of t-hfl)"
+eq "--fleet given: TOPIC is the topic alone" '["t-hfl"]' "$(var TOPIC)"
+for badf in '--fleet=xyz' '--fleet='; do
+    held_open on "[\"t-hfb\",\"$badf\"]"
+    eq "$badf: exit 2" 2 "$RC"
+    has "$badf: a next= line" "next=" "$STDOUT"
+    eq "$badf: no session" none "$(state_of t-hfb)"
+done
+# A finished run replaced keeps its fleet.
+to_terminal t-hfl
+held_open on '["t-hfl"]'
+has "a replaced run: the earlier run was removed" "removed=deliver-t-hfl" "$STDOUT"
+eq "a replaced run: the fleet_id carried across" "$FID" "$(fleet_of t-hfl)"
+LEAK=""
+for id in "$F_ON" "$FID" "$(fleet_of t-hun)" "$(fleet_of t-hoff)"; do
+    [ -n "$id" ] && grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"
+done
+if [ -z "$LEAK" ]; then ok "no gh or git call carried a fleet id"; else bad "no gh or git call carried a fleet id" "$LEAK"; fi
 
 echo "== usage =="
 (cd "$R" && bash "$OPEN" >/dev/null 2>&1)

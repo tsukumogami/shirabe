@@ -12,7 +12,7 @@ description: >-
   this skill per issue. Do NOT use it for a feature whose requirements are not
   written down anywhere — starting to code is how that feature gets decided
   by accident, and `/scope` is what settles it first.
-argument-hint: '<issue_number | #issue | issue-url | M<milestone> | milestone-url | "Milestone Name" | docs/plans/PLAN-*.md | "task description"> [--review-floor=<level>] [--review-ceiling=<level>] [--verification=auto|local|hosted-ci [--verification-reason=<why>]] [--delivery=partial --delivery-reason=<why>] [--ci-wait=all] [--koto-leg=<request-id>:work-on]'
+argument-hint: '<issue_number | #issue | issue-url | M<milestone> | milestone-url | "Milestone Name" | docs/plans/PLAN-*.md | "task description"> [--review-floor=<level>] [--review-ceiling=<level>] [--verification=auto|local|hosted-ci [--verification-reason=<why>]] [--delivery=partial --delivery-reason=<why>] [--ci-wait=all] [--koto-leg=<request-id>:work-on] [--fleet=<id>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -511,9 +511,18 @@ and `--review-ceiling=<level>` (see **Review Level**), and the verification defe
 `--verification=<value>` and `--verification-reason=<why>` (see **Deferring
 Verification to Hosted CI**), and the partial delivery, `--delivery=<value>` and
 `--delivery-reason=<why>` (see **Initialize**), and the CI wait, `--ci-wait=<value>`
-(see **Waiting Only on Relevant Checks**). Set aside only for
+(see **Waiting Only on Relevant Checks**), and the fleet, `--fleet=<id>` (the
+32-character id a dispatching coordinator puts on the invocation). Set aside only for
 detection: the tokens file `work-on-open.sh` reads is the original `$ARGUMENTS`,
-`--koto-leg`, the bound, the deferral, the delivery and the CI wait included.
+`--koto-leg`, the bound, the deferral, the delivery, the CI wait and the fleet included.
+`work-on-open.sh` takes `--fleet=` out and records it as the session's
+`fleet_id` (without it the session keeps its own, or mints one as its fleet's
+root); a malformed or repeated value exits 2 with a `next=` line and no
+session. It also reads the held-pull-request setting once
+(`scripts/held-setting.sh`): when the session started without it, one line on
+stderr says held pull requests are off and the open goes on; any value other
+than `on` or `off` exits 2 with a `next=` line
+(`docs/guides/held-pull-request.md`).
 
 - If `$ARGUMENTS` begins with `-- plan-backed` — **plan-backed child mode** (highest priority; the plan-level coordinator /execute is spawning this as a per-issue child workflow)
 - If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan router mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)

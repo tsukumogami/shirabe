@@ -134,6 +134,8 @@ cp "$HERE"/*.sh "$HERE"/*.jq "$DW/skills/coordinate/scripts/" || exit 1
 cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" || exit 1
 # state-common.sh sources the login pattern and scrubber from scripts/lib.
 mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$DW/scripts/lib/" || exit 1
+# The fleet id a worker joins comes from the repository's one helper.
+cp "$HERE/../../../scripts/fleet-id.sh" "$DW/scripts/" || exit 1
 S="$DW/skills/coordinate/scripts/dispatch-worker.sh"
 G="$DW/skills/coordinate/scripts/holding-recorded.sh"
 # The copied skill's decision-next.sh is a stand-in: it logs its arguments to
@@ -423,6 +425,7 @@ PICK_ROADMAP='{"scope":"roadmap","name":"plugin-system","units":[
   {"unit":"Feature 1","number":1,"title":"the manifest"},{"unit":"Feature 2","number":2,"title":"the plugin API"}]}'
 INPUT_SCOPE=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "scope" | .entry_args = ["plugin-api", "--intent=continue"]')
 
+FLEET_FIXED=0123456789abcdef0123456789abcdef
 reset() {
     rm -rf "$ST"
     mkdir -p "$ST/ctx/coord" "$ST/rows"
@@ -431,6 +434,9 @@ reset() {
     printf '%s' "$1" >"$ST/ctx/brief_input.json"
     printf '%s' "${2:-plugin-api}" >"$ST/ctx/dispatch_topic"
     printf '%s' "$PICK_ROADMAP" >"$ST/ctx/coord/pick.json"
+    # The coordinator's fleet id, fixed so two dispatches compose the same
+    # prompt; the fleet section removes it to show the mint.
+    printf '%s' "$FLEET_FIXED" >"$ST/ctx/fleet_id"
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
     unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID
@@ -501,7 +507,7 @@ lacks "row: no session name" "$ROWTXT" "plugin_api-1a2b3c4d"
 lacks "row: no instance path" "$ROWTXT" "/p\""
 P=$(cat "$ST/prompt")
 has "prompt: authority" "$P" "You are working for the owner on acme/widgets."
-has "prompt: invocation" "$P" '`/shirabe:deliver plugin-api --auto --no-merge --koto-leg=req_1:deliver`'
+has "prompt: invocation" "$P" '`/shirabe:deliver plugin-api --auto --no-merge --koto-leg=req_1:deliver --fleet='"$FLEET_FIXED"'`'
 has "prompt: repository" "$P" "in acme/widgets"
 has "prompt: stop checkpoint" "$P" "stop at: The PR is ready with CI green."
 has "prompt: brief path" "$P" "$W/.niwa/dispatch-briefs/plugin-api.md"
@@ -1677,9 +1683,9 @@ if section "deliver" "a review-level bound"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.review_level = {"floor": "standard", "ceiling": "full"}')"
 run >/dev/null 2>&1; RC=$?
 eq  "review level: dispatched, exit 0" 0 "$RC"
-RL_INV='`/shirabe:deliver plugin-api --auto --no-merge --review-floor=standard --review-ceiling=full --koto-leg=req_1:deliver`'
-has "review level: the prompt carries the bound before the leg" "$(cat "$ST/prompt")" "$RL_INV"
-has "review level: the brief names the same command" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$RL_INV"
+RL_INV='`/shirabe:deliver plugin-api --auto --no-merge --review-floor=standard --review-ceiling=full --koto-leg=req_1:deliver'
+has "review level: the prompt carries the bound before the leg, then the fleet" "$(cat "$ST/prompt")" "$RL_INV --fleet=$FLEET_FIXED\`"
+has "review level: the brief names the same command, without the fleet" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$RL_INV\`"
 eq  "review level: the holding's mode leaves the bound out" "--auto --no-merge" "$(row mode)"
 printf 'plugin-api' >"$ST/ctx/report_topic"
 : >"$ST/calls.log"
@@ -3745,6 +3751,63 @@ for help in profile grant; do
     eq  "successor profile ($help): the prompt starts with the invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager' "$(head -1 "$ST/prompt")"
 done
 unset RECORD_ROLE NIWA_MODE
+fi
+
+if section "deliver execute scope work-on" "the fleet id on the invocation"; then
+# Each entry point whose opener takes --fleet= gets the coordinator's
+# fleet_id on its invocation, after any --koto-leg; the brief and the row
+# don't carry it. A coordinator with no fleet_id mints one first, and keeps
+# it. gh and git stand-ins log their arguments and stdin; none carries the id.
+LOGBIN="$T/fleet-logbin"; mkdir -p "$LOGBIN"
+printf '#!/usr/bin/env bash\nprintf "gh %%s\\n" "$*" >>"%s"\n[ -t 0 ] || cat >>"%s"\nexit 0\n' "$T/ghgit.log" "$T/ghgit.log" >"$LOGBIN/gh"
+printf '#!/usr/bin/env bash\nprintf "git %%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$T/ghgit.log" "$(command -v git)" >"$LOGBIN/git"
+chmod +x "$LOGBIN/gh" "$LOGBIN/git"
+: >"$T/ghgit.log"
+FLEET_IDS="$FLEET_FIXED"
+for ep in deliver scope execute work-on; do
+    case $ep in
+        deliver) IN=$INPUT_DELIVER ;;
+        scope) IN=$INPUT_SCOPE ;;
+        execute) IN=$INPUT_EXEC ;;
+        work-on) IN=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER") ;;
+    esac
+    reset "$IN"
+    OUT=$(PATH="$LOGBIN:$PATH" run 2>"$T/err"); eq "fleet /$ep: dispatched" 0 "$?"
+    INV=$(sed -n 's/^[^`]*`\([^`]*\)`.*/\1/p' "$ST/prompt" | head -1)
+    case "$INV" in
+        *" --fleet=$FLEET_FIXED") ok "fleet /$ep: the invocation ends --fleet=<the coordinator's fleet_id>" ;;
+        *) bad "fleet /$ep: the invocation ends --fleet=<the coordinator's fleet_id>" "$INV" ;;
+    esac
+    case "$INV" in
+        *--koto-leg=*" --fleet="*) ok "fleet /$ep: ... after --koto-leg" ;;
+        *--koto-leg=*) bad "fleet /$ep: ... after --koto-leg" "$INV" ;;
+        *) ok "fleet /$ep: ... (no leg on this route)" ;;
+    esac
+    lacks "fleet /$ep: the brief doesn't carry the id" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$FLEET_FIXED"
+    lacks "fleet /$ep: the row doesn't carry the id" "$(cat "$ST/rows/plugin-api.json")" "$FLEET_FIXED"
+done
+# No fleet_id yet: minted, stored, and the one on the invocation.
+reset "$INPUT_DELIVER"; rm -f "$ST/ctx/fleet_id"
+PATH="$LOGBIN:$PATH" run >/dev/null 2>&1; eq "fleet, none yet: dispatched" 0 "$?"
+MINTED=$(cat "$ST/ctx/fleet_id" 2>/dev/null)
+if [[ $MINTED =~ ^[0-9a-f]{32}$ ]]; then ok "fleet, none yet: the coordinator mints one first"; else bad "fleet, none yet: the coordinator mints one first" "[$MINTED]"; fi
+has "fleet, none yet: ... and the invocation carries it" "$(cat "$ST/prompt")" "--fleet=$MINTED\`"
+FLEET_IDS="$FLEET_IDS $MINTED"
+# A coordinator worker's opener takes no --fleet=: its invocation has none.
+reset "$INPUT_LANE"; export RECORD_ROLE=manager NIWA_HELP=profile
+PATH="$LOGBIN:$PATH" rrun >/dev/null 2>&1; eq "fleet /coordinate: a lane is dispatched" 0 "$?"
+lacks "fleet /coordinate: the invocation has no --fleet=" "$(cat "$ST/prompt")" "--fleet="
+unset RECORD_ROLE NIWA_HELP
+# An id that can't be read: exit 2, nothing written, nothing launched.
+reset "$INPUT_DELIVER"; rm -f "$ST/ctx/fleet_id"; export KOTO_ADD_FAIL_KEY=fleet_id
+OUT=$(run 2>"$T/err"); RC=$?
+eq "fleet, the mint fails: exit 2" 2 "$RC"
+lacks "fleet, the mint fails: no launch" "$(calls)" "niwa dispatch"
+lacks "fleet, the mint fails: no row written" "$(calls)" "record write plugin-api"
+unset KOTO_ADD_FAIL_KEY
+LEAK=""
+for id in $FLEET_IDS; do grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"; done
+eq "fleet: no gh or git call carried a fleet id" "" "$LEAK"
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

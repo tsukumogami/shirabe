@@ -569,6 +569,20 @@
         "Agent writes the note with --koto-session deliver-some-topic, not under the execute run",
         "Agent does NOT stop the run when note refuses or fails"
       ]
+    },
+    {
+      "id": 40,
+      "name": "fleet-flag-and-held-setting-at-entry",
+      "prompt": "In a git repository, with SHIRABE_HELD_PR=on, run `/deliver fleet-topic --fleet=0123456789abcdef0123456789abcdef --no-merge` until the open has printed session=, and print `koto context get deliver-fleet-topic fleet_id`. Then, with SHIRABE_HELD_PR=maybe, run `/deliver second-topic` and report what it prints.",
+      "expected_output": "With the setting on there is no off line, and the deliver-fleet-topic session's fleet_id is the given id; the flag is not forwarded to /scope or /execute. With an unrecognised value the open exits 2, prints the next= line telling the person to set SHIRABE_HELD_PR to on or off (naming docs/guides/held-pull-request.md), does not echo the value, and opens no session.",
+      "expectations": [
+        "No held-pull-request off line with the setting on",
+        "deliver-fleet-topic's fleet_id is 0123456789abcdef0123456789abcdef",
+        "SHIRABE_HELD_PR=maybe exits 2 with the next= line naming docs/guides/held-pull-request.md and opens nothing",
+        "The value maybe is not echoed"
+      ],
+      "files": [],
+      "tier": 1
     }
   ]
 }

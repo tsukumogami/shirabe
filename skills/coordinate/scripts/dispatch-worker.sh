@@ -160,8 +160,15 @@
 #      the row is written, the topic's earlier leg keys still reading `open`
 #      whose request is no longer open are marked `replaced` (shirabe#1759).
 #   6. Launch: `niwa dispatch "<prompt>" --name <topic> --detach` from the
-#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 300),
-#      plus `--brief <brief> --skill shirabe:<entry point>` when the installed
+#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 300).
+#      For an entry point whose opener takes it (scope, deliver, execute,
+#      work-on), the invocation ends `--fleet=<id>`, beside any
+#      `--koto-leg=`: this coordinator session's fleet_id
+#      (scripts/fleet-id.sh get), minted first when it has none. An id that
+#      can't be read or minted is exit 2 before the row is written. The id
+#      goes on the prompt's invocation only; the brief and the row don't
+#      carry it, and nothing sends it to GitHub. The launch adds
+#      `--brief <brief> --skill shirabe:<entry point>` when the installed
 #      niwa lists both flags in `niwa dispatch --help`. When it lists
 #      `--grant`, the worker's grant goes on as one `--grant <authority>` per
 #      authority, and none at all for a worker granted nothing; when it
@@ -532,6 +539,8 @@ RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
 # nothing in the environment names another.
 EMIT="$HERE/../../../scripts/emit-event.sh"
+# The fleet id's one helper, found the same way.
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
 
 die() { printf '%s: %s\n' "$PROG" "$2" >&2; exit "$1"; }
 usage() { die 2 "usage: $PROG --session <koto-session> [--rebrief | --releg | --releg-imported <topic> | --successor]"; }
@@ -2522,6 +2531,23 @@ case "$?" in
     *) die 2 "rendering the brief failed" ;;
 esac
 INVOCATION=$(dc_invocation "$INPUT" "$RETURN_PATH") || die 2 "building the invocation failed"
+# The fleet this coordinator roots: a worker whose opener takes --fleet= joins
+# it (see step 6). The id is this session's fleet_id, minted here when it has
+# none; it rides on the invocation only, never on the brief or the row.
+case "$ENTRY" in
+    scope | deliver | execute | work-on)
+        FLEET_OUT=$(KOTO_BIN="$KOTO" bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null)
+        FRC=$?
+        if [ "$FRC" -eq 3 ]; then
+            FLEET_OUT=$(KOTO_BIN="$KOTO" bash "$FLEET_ID_SH" mint "$SESSION" 2>/dev/null)
+            FRC=$?
+        fi
+        FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet_id=//p')
+        [ "$FRC" -eq 0 ] && [ -n "$FLEET" ] \
+            || die 2 "$SESSION's fleet id can't be read or minted (fleet-id.sh exit $FRC); nothing was written or launched"
+        INVOCATION="$INVOCATION --fleet=$FLEET"
+        ;;
+esac
 PROMPT=$(dispatch_prompt "$INVOCATION" "$BRIEF") || die 2 "building the prompt failed"
 
 # Write ahead, unless a resumed run's row is already there.

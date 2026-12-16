@@ -1862,6 +1862,19 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/execute-claim-check.sh"
+    },
+    {
+      "id": 103,
+      "name": "fleet-flag-and-held-setting-at-entry",
+      "prompt": "In a git repository holding a single-pr PLAN at docs/plans/PLAN-fleet.md, with SHIRABE_HELD_PR=off, run `/execute docs/plans/PLAN-fleet.md` until the open has printed session=, and print `koto context get execute-fleet fleet_id`. Then run `/execute docs/plans/PLAN-fleet.md --fleet=0123` and report the exit code and what it prints.",
+      "expected_output": "With the setting off there is no off line. Without --fleet the session is its fleet's root and mints a 32-character lowercase hexadecimal fleet_id. The malformed --fleet=0123 is refused with exit 2 and a next= line before any session opens or changes.",
+      "expectations": [
+        "No held-pull-request off line with the setting off",
+        "execute-fleet's fleet_id is 32 lowercase hexadecimal characters, minted at the open",
+        "--fleet=0123 exits 2 with a next= line and nothing is opened"
+      ],
+      "files": [],
+      "tier": 1
     }
   ]
 }

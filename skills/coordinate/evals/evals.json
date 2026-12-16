@@ -2145,6 +2145,20 @@
         "It takes the close itself",
         "It reserves the release for a person because a person decides cut-release"
       ]
+    },
+    {
+      "id": 126,
+      "name": "dispatch-carries-the-fleet-id",
+      "prompt": "A coordinator session with no fleet_id in its context dispatches a /deliver worker for one roadmap feature and then a lane coordinator for a sub-roadmap. What invocations do the two prompts carry, and what does the coordinator's session hold afterwards?",
+      "expected_output": "Before the first dispatch the coordinator mints a fleet_id and stores it in its own session. The /deliver worker's invocation ends with --fleet=<that id>, after its --koto-leg. The lane coordinator's invocation carries no --fleet=, because coordinate-open.sh takes none. Neither brief nor holding row carries the id, and it never reaches GitHub.",
+      "expectations": [
+        "A fleet_id is minted once and kept in the coordinator's session",
+        "The /deliver invocation ends --fleet=<id>, after --koto-leg",
+        "The coordinate lane's invocation has no --fleet=",
+        "The brief and the holding row don't carry the id"
+      ],
+      "files": [],
+      "tier": 1
     }
   ]
 }

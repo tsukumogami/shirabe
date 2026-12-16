@@ -58,7 +58,14 @@
 #                       not a variable: passed to koto-open.sh as --koto-leg.
 #                       The request id must match koto's grammar and the leg
 #                       must be `scope`.
-#   anything else       the positional residue; joined with single spaces it
+#   --fleet=<id>        not a variable: taken out of the tokens before they
+#                       are mapped (scripts/fleet-id.sh take) and recorded as
+#                       the session's fleet_id once it is open. Without it the
+#                       session keeps the fleet_id it has, or the replaced
+#                       run's, or mints one: it is the fleet's root. A
+#                       malformed or repeated one exits 2 with a next= line
+#                       before any session opens.
+#   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
 #
@@ -107,6 +114,12 @@
 # per-run record a coordinator reads from this session; nothing else of the
 # finished session is carried beyond the keys named here.
 #
+# The held-pull-request setting is read once at entry, through
+# scripts/held-setting.sh --entry. When it reads off because its variable is
+# unset, the reader prints one line on stderr saying held pull requests are
+# off, and the open goes on. A value other than on or off exits 2 with the
+# reader's next= line on stdout and nothing opened.
+#
 # Output. stdout carries koto-open.sh's machine-readable lines, then:
 #
 #   session=scope-<topic>            on success
@@ -127,7 +140,9 @@
 # Exit codes: koto-open.sh's, passed through (0 opened, 2 refused, 74
 # replace_failed, 75 replace_held_live, 64 usage, 127 koto or jq missing,
 # other koto failures); 64 for this script's own refusals; 3 a waiting run
-# whose question is open; 70 a waiting run that could not be read or rewound.
+# whose question is open; 70 a waiting run that could not be read or rewound;
+# 2 also for a held-pull-request setting other than on or off, or a malformed
+# or repeated --fleet=, each with a next= line and no session opened.
 #
 # Requires: bash 3.2+, jq. No eval anywhere, and no token is ever expanded by
 # a shell: the tokens reach koto only through the vars file.
@@ -242,6 +257,39 @@ if ! command -v jq >/dev/null 2>&1; then
     own_refusal "failed=jq_missing" "jq is not on PATH" 127
 fi
 [ -f "$ARGS_FILE" ] && [ -r "$ARGS_FILE" ] || own_refusal "error=usage" "the args file cannot be read: $ARGS_FILE" 64
+
+# --- the held-pull-request setting and the fleet id ---------------------------
+
+# The setting is read once, here, by its one reader. With --entry the reader
+# itself prints the one line saying the setting is off because the session
+# was started without it (on stderr, passed through) and the open carries on;
+# a value other than on or off stops the open with exit 2 and the reader's
+# next= line, unchanged.
+HELD_OUT=$(bash "$HERE/../../../scripts/held-setting.sh" --entry)
+case "$?" in
+    0) ;;
+    *)
+        printf '%s\n' "$HELD_OUT" | grep '^next='
+        exit 2
+        ;;
+esac
+
+# --fleet=<id>, the fleet a dispatching coordinator runs this session in,
+# taken out of the tokens before they are mapped. A malformed or repeated one
+# stops the open with exit 2 before any session opens. Without it the session
+# is the fleet's root and mints its own id once it is open.
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+FLEET_OUT=$(bash "$FLEET_ID_SH" take "$ARGS_FILE" 2>/dev/null)
+case "$?" in
+    0) FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet=//p') ;;
+    # Not a token array: the mapping below refuses it in its own words.
+    64) FLEET="" ;;
+    *)
+        printf '%s\n' "$FLEET_OUT" | grep '^next='
+        printf '/scope: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>\n' >&2
+        exit 2
+        ;;
+esac
 
 # --- tokens to pairs, in jq ----------------------------------------------------
 
@@ -562,6 +610,10 @@ continue_waiting() {
 # without --replace-terminal, so it is never replaced.
 continue_waiting
 read_prior_round "$SESSION"
+# The finished run's fleet id, kept the same way: read before the open (a read
+# only), written into the new session after opened=replaced, so a replaced
+# run stays in its fleet. No session or no key reads as none.
+PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
 set -- "$SESSION" "$PLUGIN_ROOT/skills/scope/koto-templates/scope.md" "$VARS_FILE" --attach-live
 [ "$CONTINUED" -eq 1 ] || set -- "$@" --replace-terminal
 set -- "$@" --wording "$WORDING"
@@ -584,6 +636,13 @@ if [ "$RC" -eq 0 ]; then
     # where the session is born, and only read afterwards (run-id.sh get).
     bash "$HERE/../../execute/scripts/run-id.sh" mint "$SESSION" </dev/null >/dev/null \
         || printf '%s: could not record a run identity in %s; its PR lookups will fail until it has one\n' "$PROG" "$SESSION" >&2
+    # The fleet id: the dispatcher's from --fleet=, else the replaced run's,
+    # else the attached session's own, else a new one (this is the fleet's
+    # root). A failed write is a warning; the open stands.
+    case "$OUT" in *opened=replaced*) ;; *) PRIOR_FLEET="" ;; esac
+    FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
+    bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
+        || printf '%s: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$PROG" "$SESSION" "$SESSION" >&2
     printf 'session=%s\n' "$SESSION"
 else
     printf 'outcome=error\n'

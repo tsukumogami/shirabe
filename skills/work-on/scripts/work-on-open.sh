@@ -306,7 +306,20 @@
 # Exit codes: koto-open.sh's (0 opened, 2 refused, 127 no koto or jq, koto's
 # own code otherwise), 64 for this script's own usage refusals, 66 for a
 # failed review-level or unit-kind read under --koto-leg, with no koto init,
-# and 3 for a run waiting on an open question, with no koto init.
+# and 3 for a run waiting on an open question, with no koto init. 2 also for a
+# held-pull-request setting other than on or off, or a malformed or repeated
+# --fleet=, each with a next= line and no session opened.
+#
+# The held-pull-request setting is read once at entry, through
+# scripts/held-setting.sh --entry. When it reads off because its variable is
+# unset, the reader prints one line on stderr saying held pull requests are
+# off, and the open goes on.
+#
+# `--fleet=<id>` in the tokens is taken out before anything else reads them
+# (scripts/fleet-id.sh take) and recorded as the session's `fleet_id` once it
+# is opened, attached or continued. Without it the session keeps its own
+# fleet_id (a successor takes the waiting run's), or mints one: it is its
+# fleet's root.
 #
 # A bare `--koto-leg` followed by another flag takes that flag as its value, so
 # the value fails the leg pattern and exits 64. deliver-open.sh records an empty
@@ -401,6 +414,50 @@ fi
 command -v jq >/dev/null || { remove_tokens; printf 'failed=jq_missing\n'; echo "$PROG: jq is not on PATH" >&2; exit 127; }
 jq -e 'type == "array" and all(.[]; type == "string")' "$TOKENS_FILE" >/dev/null \
     || own_refusal "the tokens file is not a JSON array of strings"
+
+# The held-pull-request setting is read once, here, by its one reader. With
+# --entry the reader itself prints the one line saying the setting is off
+# because the session was started without it (on stderr, passed through) and
+# the open carries on; a value other than on or off stops the open with exit 2
+# and the reader's next= line, unchanged.
+HELD_OUT=$(bash "$PLUGIN_DIR/scripts/held-setting.sh" --entry)
+case "$?" in
+    0) ;;
+    *)
+        remove_tokens
+        printf '%s\n' "$HELD_OUT" | grep '^next='
+        exit 2
+        ;;
+esac
+
+# --fleet=<id>, the fleet a dispatching coordinator runs this session in,
+# taken out of the tokens before anything reads them. A malformed or repeated
+# one stops the open with exit 2 before any session opens. Without it the
+# session keeps its own fleet id or mints one once it is open.
+FLEET_ID_SH="$PLUGIN_DIR/scripts/fleet-id.sh"
+FLEET_OUT=$(bash "$FLEET_ID_SH" take "$TOKENS_FILE" 2>/dev/null)
+case "$?" in
+    0) FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet=//p') ;;
+    *)
+        remove_tokens
+        printf '%s\n' "$FLEET_OUT" | grep '^next='
+        echo "$PROG: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>" >&2
+        exit 2
+        ;;
+esac
+
+# fleet_ensure <session> [<from>] -- record the session's fleet id once it is
+# open: the dispatcher's from --fleet=, else <from>'s (the waiting run a
+# successor continues), else the session's own, else a new one. A failed
+# write is a warning; the open stands.
+fleet_ensure() {
+    local for_id="$FLEET"
+    if [ -z "$for_id" ] && [ -n "${2-}" ]; then
+        for_id=$(bash "$FLEET_ID_SH" get "$2" 2>/dev/null | sed -n 's/^fleet_id=//p')
+    fi
+    bash "$FLEET_ID_SH" ensure "$1" ${for_id:+"$for_id"} </dev/null >/dev/null 2>&1 \
+        || echo "$PROG: could not record a fleet id in $1; run fleet-id.sh ensure $1 to record one" >&2
+}
 
 TOKENS=$(cat -- "$TOKENS_FILE") || own_refusal "could not read the tokens file"
 DIR=$(dirname -- "$TOKENS_FILE")
@@ -715,6 +772,7 @@ if [ "$CONTINUE" -eq 1 ]; then
         [ -n "$OUT" ] && printf '%s\n' "$OUT"
         case "$OUT" in
             opened=attached*)
+                fleet_ensure "$HEAD"
                 printf 'session=%s\n' "$HEAD"
                 if [ "$HAVE_DISPATCHER" -eq 1 ] && [ "$RC" -eq 0 ]; then
                     dl_link "$KOTO" "$HEAD" "$DISPATCHER" || true
@@ -755,6 +813,7 @@ if [ "$CONTINUE" -eq 1 ]; then
         echo "$PROG: koto refused to continue $HEAD as $SUCC: $INIT" >&2
         finish_continue "$INIT_RC"
     fi
+    fleet_ensure "$SUCC" "$HEAD"
     printf 'opened=continued\ncontinues=%s\nsession=%s\n' "$HEAD" "$SUCC"
     if [ "$HAVE_DISPATCHER" -eq 1 ]; then
         dl_link "$KOTO" "$SUCC" "$DISPATCHER" || true
@@ -769,6 +828,7 @@ RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 case "$OUT" in
     opened=*)
+        fleet_ensure "$WORKFLOW"
         printf 'session=%s\n' "$WORKFLOW"
         # A failed link has printed its warning and recorded it; the open stands.
         # koto-open.sh prints opened= only on exit 0; the check keeps it so if

@@ -124,6 +124,16 @@ WORK=$(cd -P "$WORK" && pwd -P) || exit 1
 ktg_on_exit 'case "$WORK" in */work-on-open-test.*) rm -rf "$WORK" ;; esac'
 export HOME="$WORK/home"
 mkdir -p "$HOME"
+# The held-pull-request setting reads off for every case but the ones that set
+# it, so the line an unset setting prints doesn't reach the other cases'
+# stderr. The variable is named through HV: scripts/held-setting.sh is the
+# only script that may spell it out.
+HV="SHIRABE_HELD""_PR"
+export "$HV=off"
+# not_fleet -- drop the fleet_id reads and writes an open makes once it is
+# open (fleet-id.sh ensure), from a koto call log; the cases below count the
+# other calls, and the fleet cases at the end assert on these.
+not_fleet() { grep -v ' fleet_id$'; }
 # task_validation's exit goes to decide_first, which lets the run stop only
 # with an attempt recorded for the arrival; decided_stop records one.
 . "$SCRIPT_DIR/fixtures/decide-first/testlib.sh"
@@ -456,7 +466,7 @@ plain_open() { # plain_open <json tokens> [opener args]...
         bash "$OPEN" "$@" "$TOKENS" 2>"$WORK/stderr")
     RC=$?
     ERR=$(cat "$WORK/stderr")
-    CALLS=$(cat "$WORK/stub.log")
+    CALLS=$(not_fleet < "$WORK/stub.log")
 }
 
 plain_open '["7"]' --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7
@@ -518,6 +528,8 @@ cp "$OPEN" "$MODE_TREE/skills/work-on/scripts/work-on-open.sh"
 cp "$REPO_ROOT/scripts/lib/verification-deferral.sh" "$REPO_ROOT/scripts/lib/dispatch-link.sh" "$MODE_TREE/scripts/lib/"
 # The claim read an issue-backed open makes first, answered free by the stand-in.
 cp "$REPO_ROOT/scripts/unit-claim.sh" "$MODE_TREE/scripts/" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$MODE_TREE/scripts/lib/"
+# The held-pull-request setting and the fleet id, read and recorded at entry.
+cp "$REPO_ROOT/scripts/held-setting.sh" "$REPO_ROOT/scripts/fleet-id.sh" "$MODE_TREE/scripts/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/review-level.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/fix-kind.sh"
 cat > "$MODE_TREE/scripts/koto-open.sh" <<'STUB'
@@ -626,7 +638,7 @@ for mode in bound-elsewhere unreadable; do
     # attaches, so the one koto call is its init.
     level_fail_open "$mode" '["7"]'
     if [ "$RC" -eq 0 ] && [ "$OUT" = "opened=new
-session=issue_7" ] && [ -z "$(grep -v '^init ' "$WORK/stub.log")" ] && [ -n "$INITS" ] \
+session=issue_7" ] && [ -z "$(grep -v '^init ' "$WORK/stub.log" | not_fleet)" ] && [ -n "$INITS" ] \
         && [ ! -e "$(dirname "$TOKENS")" ]; then
         pass "a failing level read ($mode) without --koto-leg: never run; the plain open goes ahead"
     else
@@ -648,7 +660,7 @@ eq "a fix ledger under --koto-leg: no REVIEW_LEVEL with no level ledger" "<none>
     "$(jq -r '(map(select(.[0] == "REVIEW_LEVEL") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
 level_fail_open kind-fix '["7"]'
 eq "a fix ledger without --koto-leg: exit 0" 0 "$RC"
-eq "a fix ledger without --koto-leg: the kind is never read" "" "$(grep -v '^init ' "$WORK/stub.log")"
+eq "a fix ledger without --koto-leg: the kind is never read" "" "$(grep -v '^init ' "$WORK/stub.log" | not_fleet)"
 eq "a fix ledger without --koto-leg: no UNIT_KIND" "<none>" \
     "$(jq -r '(map(select(.[0] == "UNIT_KIND") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
 level_fail_open unset '["7","--koto-leg=r1:work-on"]'
@@ -686,7 +698,8 @@ case "${1:-} ${2:-}" in
         printf '%s\n' "$n" > "$LINK_KEYS/count"
         [ "$n" -gt "${LINK_FAILS:-0}" ] || { printf '{"error":"stub"}\n'; exit 1; }
         printf '{"written":true}\n'; exit 0 ;;
-    "context add") cat > "$LINK_KEYS/added"; exit 0 ;;
+    # The fleet id an open records is not the link warning.
+    "context add") if [ "${4:-}" = fleet_id ]; then cat > /dev/null; else cat > "$LINK_KEYS/added"; fi; exit 0 ;;
     "context remove") exit 0 ;;
 esac
 exit 1
@@ -729,7 +742,7 @@ session=issue_7
 warning=link-failed dispatched_by=execute-plan-x" "$OUT"
 eq "--dispatched-by, a link that fails twice: tried twice and no more" 2 "$(printf '%s\n' "$LINKS" | grep -c .)"
 eq "--dispatched-by, a link that fails twice: recorded in the run's own session" \
-    "context add issue_7 session/link-warning" "$(grep '^context add ' "$WORK/stub.log")"
+    "context add issue_7 session/link-warning" "$(grep '^context add ' "$WORK/stub.log" | not_fleet)"
 eq "--dispatched-by, a link that fails twice: the record's value" "warning=link-failed
 dispatched_by=execute-plan-x" "$(cat "$LINK_KEYS/added")"
 
@@ -738,7 +751,7 @@ eq "no --dispatched-by: the open exits 0" 0 "$RC"
 eq "no --dispatched-by: the same lines as before" "opened=new
 session=issue_7" "$OUT"
 eq "no --dispatched-by: no link call" "" "$LINKS"
-eq "no --dispatched-by: no key written or removed" "" "$(grep -E '^context (add|remove) ' "$WORK/stub.log")"
+eq "no --dispatched-by: no key written or removed" "" "$(grep -E '^context (add|remove) ' "$WORK/stub.log" | not_fleet)"
 
 # A refused open links nothing.
 cat > "$WORK/refuse-bin-koto" <<'STUB'
@@ -975,6 +988,66 @@ run_open issue_10 "[\"10\",\"--koto-leg=$REQ:work-on\"]" --var ISSUE_NUMBER=10 -
 eq "a resume after a plugin move: exit 0" 0 "$RC"
 case "$OUT" in *opened=attached*PLUGIN_ROOT*) pass "attached, with PLUGIN_ROOT rebound" ;; *) fail "plugin-move output: [$OUT] [$ERR]" ;; esac
 eq "the moved session is bound to the leg" '"issue_10"' "$(leg "$REQ" .bound_child)"
+
+# The held-pull-request setting and the fleet id, against the real engine.
+# gh and git stand-ins log every argument and their stdin (git then runs the
+# real one); the logs are searched for every fleet id at the end.
+OFF_LINE="Held pull requests are off: $HV isn't set in this session."
+BAD_NEXT="next=set $HV to on or off in the environment the session starts with (docs/guides/held-pull-request.md)"
+LOGBIN="$WORK/logbin"; mkdir -p "$LOGBIN"; : > "$WORK/ghgit.log"
+REAL_GIT=$(command -v git)
+printf '#!/usr/bin/env bash\nprintf "gh %%s\\n" "$*" >> "%s"\n[ -t 0 ] || cat >> "%s"\nexit 0\n' "$WORK/ghgit.log" "$WORK/ghgit.log" > "$LOGBIN/gh"
+printf '#!/usr/bin/env bash\nprintf "git %%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$WORK/ghgit.log" "$REAL_GIT" > "$LOGBIN/git"
+chmod +x "$LOGBIN/gh" "$LOGBIN/git"
+fleet_of() { k context get "$1" fleet_id 2>/dev/null; }
+off_lines() { printf '%s\n' "$ERR" | grep -cxF "$OFF_LINE"; }
+held_open() { # held_open <value|-unset-> <workflow> <json tokens>
+    local v="$1" wf="$2" t="$3"
+    tokens "$t"
+    if [ "$v" = -unset- ]; then
+        OUT=$(cd "$FIXREPO" && env -u "$HV" PATH="$LOGBIN:$PATH" bash "$OPEN" --workflow "$wf" --var "ARTIFACT_PREFIX=$wf" "$TOKENS" 2>"$WORK/stderr")
+    else
+        OUT=$(cd "$FIXREPO" && env "$HV=$v" PATH="$LOGBIN:$PATH" bash "$OPEN" --workflow "$wf" --var "ARTIFACT_PREFIX=$wf" "$TOKENS" 2>"$WORK/stderr")
+    fi
+    RC=$?
+    ERR=$(cat "$WORK/stderr")
+}
+held_open on task_hon '["tidy notes.md"]'
+if [ "$RC" -eq 0 ] && [ "$(off_lines)" = 0 ] && [[ $(fleet_of task_hon) =~ ^[0-9a-f]{32}$ ]]; then
+    pass "setting on, no --fleet: opened, no off line, a minted fleet_id"
+else
+    fail "setting on: exit $RC, fleet [$(fleet_of task_hon)]; $ERR"
+fi
+held_open off task_hoff '["tidy notes.md"]'
+if [ "$RC" -eq 0 ] && [ "$(off_lines)" = 0 ]; then pass "setting off: opened, no off line"; else fail "setting off: exit $RC; $ERR"; fi
+held_open -unset- task_hun '["tidy notes.md"]'
+if [ "$RC" -eq 0 ] && [ "$(off_lines)" = 1 ]; then pass "setting unset: opened, exactly one off line"; else fail "setting unset: exit $RC; $ERR"; fi
+held_open nope task_hbad '["tidy notes.md"]'
+if [ "$RC" -eq 2 ] && [ "$OUT" = "$BAD_NEXT" ] && [ "$(state_of task_hbad)" = none ] && [ ! -e "$(dirname "$TOKENS")" ]; then
+    pass "setting nope: exit 2, the reader's next= line, no session, tokens directory removed"
+else
+    fail "setting nope: exit $RC, out [$OUT]; $ERR"
+fi
+HFID=0123456789abcdef0123456789abcdef
+held_open on task_hfl '["tidy notes.md","--fleet='"$HFID"'"]'
+if [ "$RC" -eq 0 ] && [ "$(fleet_of task_hfl)" = "$HFID" ]; then
+    pass "--fleet given: the session's fleet_id is that id"
+else
+    fail "--fleet given: exit $RC, fleet [$(fleet_of task_hfl)]; $ERR"
+fi
+for badf in '--fleet=0123' '--fleet'; do
+    held_open on task_hfb '["tidy notes.md","'"$badf"'"]'
+    if [ "$RC" -eq 2 ] && grep -q '^next=' <<<"$OUT" && [ "$(state_of task_hfb)" = none ]; then
+        pass "$badf: exit 2 with a next= line, no session"
+    else
+        fail "$badf: exit $RC, out [$OUT]; $ERR"
+    fi
+done
+LEAK=""
+for id in "$(fleet_of task_hon)" "$HFID" "$(fleet_of task_hun)" "$(fleet_of task_hoff)"; do
+    [ -n "$id" ] && grep -qF -- "$id" "$WORK/ghgit.log" && LEAK="$LEAK $id"
+done
+if [ -z "$LEAK" ]; then pass "no gh or git call carried a fleet id"; else fail "a fleet id reached gh or git:$LEAK"; fi
 
 # --dispatched-by against the real koto: the link lands in the run's own
 # session, and the leg is bound as before.

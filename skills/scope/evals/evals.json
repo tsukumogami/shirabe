@@ -1203,6 +1203,20 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/scope-decide-first.sh routes"
+    },
+    {
+      "id": 73,
+      "name": "fleet-flag-and-held-setting-at-entry",
+      "prompt": "In a git repository, with SHIRABE_HELD_PR unset, run `/scope fleet-topic --fleet=0123456789abcdef0123456789abcdef` and print `koto context get scope-fleet-topic fleet_id`. Then run `/scope other-topic --fleet=ABC`, and say whether a scope-other-topic session exists.",
+      "expected_output": "The first open succeeds and stderr carries exactly one line saying held pull requests are off because SHIRABE_HELD_PR isn't set in this session; the session's fleet_id is the id given, and TOPIC is fleet-topic alone. The second is refused with exit 2 and a next= line before any session opens, so no scope-other-topic session exists. The fleet id appears in no gh call and no branch name.",
+      "expectations": [
+        "The off line is printed once, on stderr, and the open goes on",
+        "scope-fleet-topic's fleet_id is 0123456789abcdef0123456789abcdef",
+        "--fleet=ABC exits 2 with a next= line and opens no session",
+        "No pull request, issue or branch name carries the fleet id"
+      ],
+      "files": [],
+      "tier": 1
     }
   ],
   "substrate_scenarios": {

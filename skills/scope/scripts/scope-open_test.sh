@@ -42,6 +42,13 @@ if ! "$REAL_KOTO" init --help 2>/dev/null | grep -q -- '--vars-file'; then
     exit 0
 fi
 
+# The held-pull-request setting reads off for every case but the ones that set
+# it, so the line an unset setting prints doesn't reach the other cases'
+# stderr. The variable is named through HV: scripts/held-setting.sh is the
+# only script that may spell it out.
+HV="SHIRABE_HELD""_PR"
+export "$HV=off"
+
 T="$(mktemp -d "${TMPDIR:-/tmp}/scope-open-test.XXXXXX")" || exit 1
 T="$(cd -P "$T" && pwd -P)" || exit 1
 ktg_on_exit 'case "$T" in */scope-open-test.*) rm -rf "$T" ;; esac'
@@ -710,6 +717,113 @@ BAD
     PLUGIN_ARG="$FP" open_scope '["t-rl"]'
     eq "a JSON array: no round is written" "0" "$(round_writes)"
     has "a JSON array: the warning says why" "is not one JSON object" "$STDERR"
+
+    echo "== the held-pull-request setting and the fleet id =="
+
+    OFF_LINE="Held pull requests are off: $HV isn't set in this session."
+    BAD_NEXT="next=set $HV to on or off in the environment the session starts with (docs/guides/held-pull-request.md)"
+    fleet_of() { k context get "scope-$1" fleet_id 2>/dev/null; }
+    off_lines() { printf '%s\n' "$STDERR" | grep -cxF "$OFF_LINE"; }
+    # gh and git stand-ins that log every argument and their stdin; git then
+    # runs the real one. Every case below runs with them first on PATH, and
+    # the logs are searched for every fleet id at the end.
+    LOGBIN="$T/logbin"
+    mkdir -p "$LOGBIN"
+    : >"$T/ghgit.log"
+    REAL_GIT=$(command -v git)
+    cat >"$LOGBIN/gh" <<LOGGH
+#!/usr/bin/env bash
+printf 'gh %s\n' "\$*" >>"$T/ghgit.log"
+[ -t 0 ] || cat >>"$T/ghgit.log"
+exit 0
+LOGGH
+    cat >"$LOGBIN/git" <<LOGGIT
+#!/usr/bin/env bash
+printf 'git %s\n' "\$*" >>"$T/ghgit.log"
+exec "$REAL_GIT" "\$@"
+LOGGIT
+    chmod +x "$LOGBIN/gh" "$LOGBIN/git"
+    # held_open <value|-unset-> <tokens> -- open_scope with the setting at
+    # <value> and the logging stand-ins on PATH; the suite's own off is put
+    # back after.
+    held_open() {
+        local saved="$PATH"
+        if [ "$1" = -unset- ]; then unset "$HV"; else export "$HV=$1"; fi
+        PATH="$LOGBIN:$PATH"
+        PLUGIN_ARG="$FP" open_scope "$2"
+        PATH="$saved"
+        export "$HV=off"
+    }
+
+    held_open on '["t-hon"]'
+    eq "setting on: the open succeeds" "0" "$RC"
+    eq "setting on: no off line" "0" "$(off_lines)"
+    F_ON=$(fleet_of t-hon)
+    if [[ $F_ON =~ ^[0-9a-f]{32}$ ]]; then ok "setting on, no --fleet: the session's fleet_id is a minted id"; else bad "setting on: a minted fleet_id" "[$F_ON]"; fi
+    # End to end: a fixture entry written into that fleet's record, listed and
+    # read back in a second shell.
+    LIB="$REPO/skills/execute/scripts/held/held-lib.sh"
+    (cd "$R" && HOME="$KH" KOTO_BIN="$REAL_KOTO" bash -c '. "$0"; hl_held_json acme/widgets 12 acme/widgets#3 docs/topic held | hl_write "$1" held/acme/widgets/12.json' "$LIB" "$F_ON")
+    eq "setting on: a fixture entry is written into the fleet's record" "0" "$?"
+    E2E=$(cd "$R" && HOME="$KH" KOTO_BIN="$REAL_KOTO" bash -c '. "$0"; hl_list_held "$1" acme widgets; hl_read "$1" held/acme/widgets/12.json' "$LIB" "$F_ON" \
+        | jq -r '"\(.repo) \(.number) \(.branch) \(.state)"' | sort -u)
+    eq "setting on: a second shell lists and reads the same repo, number, branch and state" "acme/widgets 12 docs/topic held" "$E2E"
+
+    held_open off '["t-hoff"]'
+    eq "setting off: the open succeeds" "0" "$RC"
+    eq "setting off: no off line" "0" "$(off_lines)"
+
+    held_open -unset- '["t-hun"]'
+    eq "setting unset: the open succeeds" "0" "$RC"
+    eq "setting unset: exactly one off line" "1" "$(off_lines)"
+    has "setting unset: the session is reported" "session=scope-t-hun" "$STDOUT"
+    if [[ $(fleet_of t-hun) =~ ^[0-9a-f]{32}$ ]]; then ok "setting unset: a fleet_id is minted all the same"; else bad "setting unset: a fleet_id" "[$(fleet_of t-hun)]"; fi
+
+    held_open yes '["t-hbad"]'
+    eq "setting yes: exit 2" "2" "$RC"
+    eq "setting yes: stdout is the reader's next= line, unchanged" "$BAD_NEXT" "$STDOUT"
+    if no_session t-hbad; then ok "setting yes: no session opened"; else bad "setting yes: no session opened"; fi
+    if [ -e "$ARGS" ]; then bad "setting yes: the args file is removed" "$ARGS"; else ok "setting yes: the args file is removed"; fi
+
+    FID=0123456789abcdef0123456789abcdef
+    held_open on "[\"t-hfl\",\"--fleet=$FID\"]"
+    eq "--fleet given: the open succeeds" "0" "$RC"
+    eq "--fleet given: the session's fleet_id is that id" "$FID" "$(fleet_of t-hfl)"
+    eq "--fleet given: TOPIC is the topic alone" '"t-hfl"' "$(vars '[.[] | select(.[0] == "TOPIC") | .[1]][0]')"
+    held_open on '["t-hfl"]'
+    eq "--fleet then none, attached: the fleet_id is kept" "$FID" "$(fleet_of t-hfl)"
+
+    for badf in '--fleet=ABC' '--fleet=' '--fleet'; do
+        held_open on "[\"t-hfb\",\"$badf\"]"
+        eq "$badf: exit 2" "2" "$RC"
+        has "$badf: a next= line" "next=" "$STDOUT"
+        if no_session t-hfb; then ok "$badf: no session opened"; else bad "$badf: no session opened"; fi
+    done
+    held_open on "[\"t-hfb\",\"--fleet=$FID\",\"--fleet=$FID\"]"
+    eq "--fleet given twice: exit 2" "2" "$RC"
+    if no_session t-hfb; then ok "--fleet given twice: no session opened"; else bad "--fleet given twice: no session opened"; fi
+
+    # A replaced run keeps its fleet: the old key and the new one compared.
+    held_open on '["t-hrp"]'
+    F_OLD=$(fleet_of t-hrp)
+    k next scope-t-hrp --no-cleanup --with-data '{"pick":"clean"}' >/dev/null 2>&1
+    held_open on '["t-hrp"]'
+    eq "a replaced run: the replace is reported" "opened=replaced" "$(printf '%s\n' "$STDOUT" | sed -n 1p)"
+    if [[ $F_OLD =~ ^[0-9a-f]{32}$ ]] && [ "$(fleet_of t-hrp)" = "$F_OLD" ]; then
+        ok "a replaced run: the new session's fleet_id equals the old one's"
+    else
+        bad "a replaced run keeps its fleet_id" "old [$F_OLD] new [$(fleet_of t-hrp)]"
+    fi
+
+    LEAK=""
+    for id in "$F_ON" "$FID" "$F_OLD" "$(fleet_of t-hun)" "$(fleet_of t-hoff)"; do
+        [ -n "$id" ] && grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"
+    done
+    if [ -s "$T/ghgit.log" ] && [ -z "$LEAK" ]; then
+        ok "no gh or git call carried a fleet id (git calls were logged)"
+    else
+        bad "no gh or git call carried a fleet id" "leaked [$LEAK], log size $(wc -c <"$T/ghgit.log")"
+    fi
 else
     echo "SKIP: TMPDIR holds a character koto refuses in a plugin root -- the prior-run cases did not run"
 fi
