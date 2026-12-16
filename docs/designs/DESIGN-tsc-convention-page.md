@@ -107,24 +107,437 @@ request is opened and handed back.
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where the page lives
+
+Resolved inline.
+
+The page has to render on the GitHub website, be versioned beside the code
+it describes so a check can hold it, and sit somewhere a teammate without the
+toolkit finds it from the repository's front page. shirabe keeps its
+reader-facing guides under `docs/guides/` as plain Markdown with no
+frontmatter, and the README already links guides.
+
+Key assumptions:
+
+- The shirabe repository stays public, so anyone with a GitHub account can
+  read the page.
+
+#### Chosen: A guide at `docs/guides/taking-work-by-hand.md`, linked from the README
+
+One new file under `docs/guides/`, and one line in `README.md` pointing at
+it, beside the README's other guide links. The file name says what the reader
+does, carries no topic prefix, and names no component.
+
+#### Alternatives Considered
+
+**A section in the README.** Rejected: the README opens with how to install
+and run the toolkit, and the page must not sit among instructions the reader
+doesn't need. It would also grow the README past what a newcomer reads.
+
+**An organization community-health file.** Rejected: copies of the page
+outside this repository are out of scope, and a file in another repository
+can't be held by a check that runs here.
+
+**A GitHub wiki page.** Rejected: a wiki isn't versioned with the pull
+request that changes the classifier, so no check can fail that pull request.
+
+### Decision 2: What keeps the page in step
+
+Resolved inline.
+
+The check has to fail when the set of readings or the silence period on the
+page differs from the classifier's, and fail when it reads nothing from
+either side. `scripts/local-ci-guide_test.sh` already holds a guide to code
+this way: it pulls a set from each side, compares them, and refuses an empty
+read. Today `claim-state.sh` produces its readings from string literals
+spread across a jq program, so the readings have no single place to read.
+
+Key assumptions:
+
+- The `unit-claim` entry in `scripts/ci/static-checks.list` keeps running on
+  every pull request that touches its paths.
+
+#### Chosen: A declared reading list in the library and a guide test beside it
+
+`scripts/lib/claim-state.sh` gains one declaration, `CS_STATES="done
+contested own held free"`, next to the existing `CS_SILENT_HOURS=168`. Its
+own test (`scripts/lib/claim-state_test.sh`) gains a case asserting that
+every reading the classifier emits across its fixtures is in `CS_STATES` and
+every entry of `CS_STATES` is emitted by at least one fixture, so the list
+can't drift from the jq program either.
+
+A new `scripts/taking-work-guide_test.sh` sources nothing; it reads both
+values with `sed` from the library file and reads the page's readings from
+the bold terms in the list under the page's `## Reading an issue` heading,
+and the silence period from the one sentence on the page matching
+`<N> days`. It fails when the two sets differ, when `CS_SILENT_HOURS / 24`
+differs from `N` or isn't a whole number of days, when either file is
+missing, and when any of the four reads comes back empty. The test is added
+to the `unit-claim` entry's command, and the page and the test join that
+entry's path list, so a pull request touching the page, the library or the
+test runs it.
+
+#### Alternatives Considered
+
+**Generate the page's list from the code.** Rejected: a generated block
+still needs a check that someone regenerated it, and generated text inside
+prose for a newcomer reads badly.
+
+**A review checklist item.** Rejected: nothing fails when a reviewer
+forgets, which is the drift the PRD asks to prevent.
+
+**Parse the readings out of the jq program.** Rejected: the readings appear
+as literals among other strings, so the parse would be fragile and could
+pass on a partial read.
+
+### Decision 3: Where publishing lives
+
+Resolved inline.
+
+Publishing reads a milestone's record, creates an issue, and writes the
+record again. `skills/roadmap/scripts/roadmap-issues.sh` already resolves a
+milestone by tag (`resolve`), owns every write of the `**Issue:**` line, and
+commits those writes through its pointer pull request.
+
+Key assumptions:
+
+- The roadmap is Active and its frontmatter records the roadmap's issue, as
+  `ensure` leaves it.
+
+#### Chosen: A `publish` subcommand on `roadmap-issues.sh`
+
+```
+roadmap-issues.sh publish <roadmap> <TAG> --repo <owner/repo>
+                  --title-file <file> --body-file <file> [--no-pr]
+```
+
+The title and body come from files, so publisher text never passes through
+argument parsing or a shell. The `/roadmap` skill's SKILL.md gains a short
+section saying when a holder runs it and that the text they write is
+checked. Output lines follow the script's existing shape: `published <TAG>
+<owner/repo#n>`, `commented <owner/repo#n>`, `closed <owner/repo#n>
+not-planned`, `recorded <path>`, `pr <url>` or `pending <url>`, and
+`refused <TAG> <reason>`.
+
+#### Alternatives Considered
+
+**A standalone publish script.** Rejected: it would be a second writer of
+the `**Issue:**` line racing `ensure`, and would duplicate tag resolution
+and the pointer pull request.
+
+**Steps in a skill's prose only.** Rejected: the refusals the PRD lists need
+tests that pin them, and prose can't be tested.
+
+### Decision 4: How the record changes
+
+Resolved inline.
+
+After publishing, `check` and `sync` must follow the published issue and
+stop holding the closed original open: `sync`'s table keeps a Not started
+milestone's issue open, so it would reopen an original it still tracked.
+
+Key assumptions:
+
+- `sync` keeps syncing a recorded issue that lives in another repository,
+  as it already does for older cross-repository pointers.
+
+#### Chosen: Comment, close, then repoint through the existing pointer route
+
+Publishing comments `Published as <owner>/<name>#<number>.` on the original,
+closes it as not planned, and then rewrites the milestone's `**Issue:**`
+line to the published issue. The rewrite uses the same route `ensure` does:
+by default it commits the roadmap onto the `roadmap-issues/<slug>` branch
+and opens or reuses that pull request; with `--no-pr` it edits the working
+tree only, for a caller whose own pull request carries it. Until that pull
+request merges the default branch's record still names the original, which
+the re-run rules below handle.
+
+`check`'s awaiting-verdict rule today accepts a merged closer in the
+roadmap's repository only. It changes to accept a merged closer in the
+recorded issue's own repository, so a published issue closed by a merged
+pull request in the work repository reads awaiting-verdict rather than
+disagreement.
+
+#### Alternatives Considered
+
+**Commit straight to the default branch.** Rejected: it bypasses review and
+branch protection, which the pointer pull request exists to respect.
+
+**Keep the original in the record and add a second pointer.** Rejected:
+`resolve`, `check` and `sync` all assume one issue per milestone.
+
+### Decision 5: Where inheritance stops
+
+Resolved inline.
+
+The published issue must read free until someone takes it in the work
+repository. `pick-facts.sh`, `take-check.sh` and `unit-claim.sh read` pass
+the roadmap's issue as every milestone's parent, and `claim-state.sh` passes
+the parent's assignee down to an unclaimed milestone.
+
+Key assumptions:
+
+- No caller relies on inheritance across repositories today, since
+  `ensure` creates every milestone issue in the roadmap's repository.
+- The held-pull-request change finds a milestone's parent through GitHub's
+  sub-issue link and through the roadmap issue's open closing pull request;
+  publishing never links the published issue as a sub-issue.
+
+#### Chosen: The library passes a parent down only within its own repository
+
+`claim-state.sh` ignores the parent when the issue's `owner/name` differs
+from the parent's. Every caller gets the rule at once.
+
+#### Alternatives Considered
+
+**Drop `--parent` at each caller for a cross-repository issue.** Rejected:
+three call sites to keep in step, and a fourth caller added later would
+miss it.
+
+**Mark the published issue so readers skip inheritance.** Rejected: a label
+or marker as a signal is ruled out.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The page and its check rest on one change to the library: the readings get a
+single declared list beside the silence period, and both the library's own
+test and the new guide test read it. That keeps the page a description of
+the classifier rather than a second definition, and makes drift a failing
+test in the same continuous-integration entry that already guards the claim
+code.
+
+Publishing joins the script that already owns milestone issues and their
+records, so there is one writer of the `**Issue:**` line and one route by
+which records reach the default branch. It asks the classifier, through
+`unit-claim.sh read`, whether the milestone is taken, so it refuses exactly
+what the skills would treat as taken. The original is marked with plain
+issue state (closed as not planned) and one fixed comment; the repointed
+record is what stops `sync` reopening it; and the library's same-repository
+rule is what keeps the published issue from inheriting the roadmap's holder.
+Each later state is visible on GitHub or in the document, which is what lets
+a re-run tell how far an earlier run got without any marker.
+
+The design assumes the held-pull-request change lands with the rules the PRD
+states: the per-user setting changes only how that login's own sessions read
+an assignment, and an open in-repository closing pull request holds. It
+assumes the roadmap-held change keeps the roadmap issue's assignee as the
+person accountable for the roadmap, whatever the follow-up does to how that
+change opens and hands back its pull request. If either lands differently,
+the page's per-user section and the publish holder check are the two places
+to revisit; the guide test catches only the readings and the silence period.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+Four files change and three are added. The library gains a reading list and
+a same-repository rule for inheritance. A guide and its test are added and
+wired into the existing claim entry in continuous integration.
+`roadmap-issues.sh` gains a `publish` subcommand and a one-line change to
+`check`. The `/roadmap` skill gains a short section on publishing.
+
+### Components
+
+| Component | Change |
+|-----------|--------|
+| `scripts/lib/claim-state.sh` | Declare `CS_STATES`; ignore a parent in another repository |
+| `scripts/lib/claim-state_test.sh` | Cases for the reading list and the cross-repository parent |
+| `docs/guides/taking-work-by-hand.md` | New page |
+| `scripts/taking-work-guide_test.sh` | New check comparing the page with the library |
+| `scripts/ci/static-checks.list` | Add the page and the check to the `unit-claim` entry |
+| `README.md` | Link the page |
+| `skills/roadmap/scripts/roadmap-issues.sh` | `publish` subcommand; `check` accepts a merged closer in the issue's own repository |
+| `skills/roadmap/scripts/roadmap-issues_test.sh` | Publish cases over the existing stubbed `gh` |
+| `skills/roadmap/SKILL.md`, `skills/roadmap/evals/evals.json` | A section on publishing and its scenarios |
+
+### The page
+
+The page has four sections in the order the PRD gives, and stays under 900
+words as `wc -w` counts the file.
+
+1. **Reading an issue.** A bulleted list of the five readings, each a bold
+   term followed by its condition and what the reader may do: **done**,
+   **own**, **held**, **contested**, **free**. A collaborator is defined as
+   an account GitHub shows as the repository's owner, a member of its
+   organization, or a collaborator on it. Then the inherited rule, with the
+   note that a milestone's page shows its roadmap's issue as its parent
+   issue, and the sentence that a held unit with no activity on its issue
+   for 7 days is reported to a person as silent and never taken.
+2. **Taking a unit.** Assign yourself, reload, check you are the only
+   assignee, and remove yourself if another account is there too. Reading
+   needs read access; taking and releasing need the access GitHub requires
+   to change assignees or to open and close a pull request.
+3. **Releasing a unit.** Remove only your own login and close, unmerged, any
+   pull request you opened that closes the issue. A unit assigned to another
+   account is never taken from them; ask them to unassign.
+4. **Several sessions on one login.** The per-user setting, chosen by the
+   person who runs the sessions: with it on, an assignment with no open
+   closing pull request reads as free to that person's sessions; an open
+   pull request, draft or ready, that closes the issue, targets the default
+   branch and lives in the issue's repository holds it; releasing is closing
+   it unmerged. Nothing is installed or configured by the reader.
+
+A closing paragraph explains a milestone closed as not planned with a
+`Published as` comment, says a hand copy in another repository is not a way
+to share a milestone, and says to ask the roadmap's holder to publish it.
+
+The page contains none of the words install, configure, terminal, command
+line, environment variable, shirabe, koto, niwa, plugin or skill, and no code
+block. The setting is described by what it does, not by its variable name.
+The guide test checks this word list too, so a later edit can't add one.
+
+### The guide test
+
+`scripts/taking-work-guide_test.sh` reads:
+
+- the library's readings: the words of the `CS_STATES=` line in
+  `scripts/lib/claim-state.sh`;
+- the library's period: the `CS_SILENT_HOURS=` value, which must divide by
+  24;
+- the page's readings: the bold terms that open each bullet under
+  `## Reading an issue`, up to the next heading;
+- the page's period: the `N` in the one `<N> days` phrase in that section.
+
+It fails, naming both sides, when the sets differ or the periods differ, and
+fails on a missing file or an empty read. It also fails when the page
+contains a word from the list above. It needs bash, `sed`, `grep` and `sort`.
+
+### The publish step
+
+`publish <roadmap> <TAG> --repo <owner/repo> --title-file F --body-file F
+[--no-pr]` runs these reads before any write, stopping at the first refusal:
+
+1. **Arguments.** Both files exist and are non-empty; the title is one line.
+   The roadmap is Active and its frontmatter names the roadmap's issue; the
+   tag resolves to one milestone. Any failure exits 64 or refuses.
+2. **The holder.** Read the roadmap issue's assignees and the caller's login
+   (`gh api user`). Exactly the caller is allowed. Unassigned refuses with
+   `nobody holds the roadmap`; any other assignee refuses naming every other
+   account. The per-user setting isn't read here.
+3. **Earlier runs.** If the milestone's record names an issue outside the
+   roadmap's repository, refuse naming it. If the recorded original carries
+   a comment by the caller exactly matching `Published as <owner>/<name>#<n>.`
+   with `<owner>/<name>` equal to `--repo`, skip to the remaining writes for
+   that issue.
+4. **The claim.** Run `unit-claim.sh read --issue <original> --parent
+   <roadmap issue>` with the per-user setting forced off. Exit 0 with
+   `claim=free` and an empty `pr_open=` is allowed. Exit 10
+   whose only holder is the caller through `via=roadmap` is allowed. Every
+   other result refuses, naming the holder and whether the hold is an
+   assignment or a pull request with its number: own (the caller's own
+   assignment), held, contested, done, and any open closing pull request
+   `pr_open=` lists, the caller's included. Exit 2 refuses as unreadable.
+5. **The work repository.** `gh repo view` must succeed, report issues
+   enabled and not archived, and name a repository other than the roadmap's.
+6. **The text.** Title and body are refused, quoting the matched part, when
+   they contain, case-insensitively, the roadmap repository's `owner/name`;
+   its name bounded by the start or end of the text or a character other
+   than a letter, digit, `-`, `_` or `.`; a URL whose path starts with that
+   `owner/name`; an `owner/name#n` naming it; or a word ending in `.md`.
+7. **A duplicate.** An open issue in the work repository opened by the
+   caller whose title equals the supplied one after trimming refuses, naming
+   it.
+
+Then it writes, in order: create the issue with exactly the supplied title
+and body and no labels (`gh issue create --body-file`); comment on the
+original with the fixed text; close the original with reason not planned;
+rewrite the milestone's `**Issue:**` line and commit it by the pointer route.
+A failed write stops the run, prints `failed <operation> ... -- <rerun>`,
+names the published issue when it exists, and exits 4. A run that skipped
+ahead at read 3 performs only the close and the record change that haven't
+happened. The step never links the published issue as a sub-issue.
+
+### Data flow
+
+```
+publisher text files --> text check --+
+roadmap doc --> tag --> original ---+--> unit-claim.sh read --> allow/refuse
+roadmap issue assignees ------------+
+        allow --> gh issue create (work repo)
+              --> comment + close (roadmap repo)
+              --> **Issue:** rewrite --> roadmap-issues/<slug> pull request
+```
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+All of it lands in one pull request, in this order, so each step's tests
+pass before the next builds on it.
+
+### Phase 1: The library
+
+Add `CS_STATES` and the same-repository rule to `claim-state.sh`, with the
+two new cases in `claim-state_test.sh`. Run the `unit-claim` entry's
+command to confirm `pick-facts`, `take-check` and `claim-check` still pass.
+
+### Phase 2: The page and its check
+
+Write the page, the guide test and the README link; extend the `unit-claim`
+entry's paths and command. Confirm the test fails when a reading is removed
+from the page and when `CS_SILENT_HOURS` changes alone.
+
+### Phase 3: Publishing
+
+Add `publish` and the `check` change to `roadmap-issues.sh`, with tests over
+the stubbed `gh` for each refusal, the successful write order, the fixed
+comment, each partial failure and its re-run. Add the `/roadmap` section and
+its eval scenarios, and run `scripts/check-skill.sh --changed roadmap`.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**External artifact handling.** Publishing takes free text from the
+publisher and sends it to GitHub. The text is read from files and passed to
+`gh` with `--title` from a variable and `--body-file`, never through `eval`
+or an unquoted expansion, and the text check runs on the raw bytes before
+any write. The comment on the original is fixed text with one substituted
+reference the step built itself.
+
+**Permission scope.** The step uses the publisher's existing `gh` login. It
+writes one issue in the work repository, one comment and one close on the
+original, and the roadmap document through the existing pointer pull
+request. It requests no new scopes and installs nothing. The page asks the
+reader for nothing beyond the GitHub access each step already needs.
+
+**Supply chain or dependency trust.** No new dependency: bash, `jq`, `gh`,
+`git`, `sed`, `grep` and `sort`, all of which the existing scripts use.
+
+**Data exposure.** The risk is private material reaching a public issue.
+The holder writes the text, and the step refuses any reference into the
+roadmap's repository and any `.md` path, adds no labels or hidden text, and
+never links the published issue to the private roadmap issue. The fixed
+comment lands on the private original, where it names the public issue,
+which exposes nothing private. Residual risk: the text check catches
+references, not a description of private content in the holder's own
+words; that stays the holder's responsibility, and the `/roadmap` section
+says so.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A teammate with only a GitHub account can read and follow the same rules
+  the skills apply, and a pull request that changes the readings or the
+  silence period without the page fails.
+- A private roadmap can hand one milestone to an outside contributor
+  without leaking a path or link, and the original stops reading as free.
+- Inheritance gets one explicit boundary, the repository, in one place.
+
+### Negative
+
+- The guide test holds only the readings, the silence period and the word
+  list; the take and release steps and the per-user section can still drift
+  when the open claim changes land differently.
+- Until the pointer pull request merges, the default branch's record still
+  names the closed original, and `check` there reports it closed against a
+  Not started milestone.
+- A published milestone can't be un-published by the step; moving it back
+  is by hand.
+
+### Mitigations
+
+- The Decision Outcome names the two places to revisit when the open claim
+  changes land, and the plan's issue for the page lists them.
+- A re-run of `publish` prints `pending <url>` for the pointer pull request,
+  so the holder sees what is outstanding; merging it clears the
+  disagreement.
+- The page says a closed original with a `Published as` comment was
+  published, so a reader isn't misled by the closed state.
