@@ -1057,9 +1057,11 @@ fn standing(d: &str, deadline: Instant) -> Standing {
 /// - one koto records as cancelled (`koto session hierarchy`, read only when
 ///   no fence was found), with no run superseding it, is replaced by the run
 ///   that carried it when it names one ([`koto::CARRIED_BY`], read only for
-///   a cancelled dispatcher), and otherwise stepped past to its own origin.
-///   A carry pointer naming the raising run, or a run the walk already
-///   passed, is taken as no pointer.
+///   a cancelled dispatcher, and counted only when the run it names holds
+///   `coord/predecessor` naming the dispatcher back, as the pending listing
+///   counts a carry), and otherwise stepped past to its own origin. A carry
+///   pointer naming the raising run, or a run the walk already passed, is
+///   taken as no pointer.
 ///
 /// A successor or carrier that is dead too is judged the same way. A session
 /// with no origin of its own that superseded another run, a takeover through
@@ -1132,7 +1134,7 @@ fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), 
                             // One already passed, or the raiser itself, is
                             // no successor: step past to the cancelled run's
                             // own origin, as with no pointer.
-                            let carrier = koto::by(deadline, || koto::carried_by(&d));
+                            let carrier = koto::by(deadline, || koto::carried_to(&d));
                             match carrier {
                                 Some(c)
                                     if name_ok(&c)
@@ -2074,21 +2076,14 @@ fn with_succession(
         }
     }
     // Earlier runs past the nearest few aren't read, so a question carried
-    // in from one of them would be missed: say so rather than list as if
-    // the chain had been read whole.
-    if older.len() > PREDECESSOR_READS {
+    // in from one of them would be missed: say so, naming the nearest run
+    // left out, rather than list as if the history had been read whole.
+    if let Some(skipped) = earlier.get(PREDECESSOR_READS) {
         unread.push(json!({
             "machine": "this machine",
             "part": format!(
-                "{} earlier runs of {own} before the nearest {PREDECESSOR_READS}",
-                older.len() - PREDECESSOR_READS
+                "earlier runs of {own} from {skipped} back, past the nearest {PREDECESSOR_READS}"
             ),
-            "reason": "a listing reads only the nearest earlier runs for questions carried in",
-        }));
-    } else if earlier.len() > PREDECESSOR_READS {
-        unread.push(json!({
-            "machine": "this machine",
-            "part": format!("earlier runs of {own} before the nearest {PREDECESSOR_READS}"),
             "reason": "a listing reads only the nearest earlier runs for questions carried in",
         }));
     }

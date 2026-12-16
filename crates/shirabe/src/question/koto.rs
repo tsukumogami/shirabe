@@ -879,19 +879,34 @@ pub fn carried_by(session: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// The run `session`'s `coord/predecessor` key names. `None` when the key
+/// is absent, empty, names `session` itself, or the read fails.
+fn predecessor(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
+    let pred = String::from_utf8(raw).ok()?;
+    let pred = pred.trim();
+    (!pred.is_empty() && pred != session).then(|| pred.to_string())
+}
+
+/// The run `session` was carried into: the run its [`CARRIED_BY`] key
+/// names, counted only when that run's `coord/predecessor` names `session`
+/// back. A key left behind by a carry that didn't hold (or written by hand)
+/// then names no successor, and the raise and the pending listing, which
+/// reads the same pair from the other end ([`carried_from`]), agree on
+/// every carry. `None` when either key is absent or a read fails.
+pub fn carried_to(session: &str) -> Option<String> {
+    let to = carried_by(session)?;
+    (predecessor(&to).as_deref() == Some(session)).then_some(to)
+}
+
 /// The run `session` was carried from: the run its `coord/predecessor` key
 /// names, counted only when that run's [`CARRIED_BY`] names `session` back.
 /// `coord/predecessor` also names a run a takeover fenced or a brief started
 /// from, which never point forward, so the pair is what marks a carry. `None`
 /// when either key is absent or a read fails.
 pub fn carried_from(session: &str) -> Option<String> {
-    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
-    let pred = String::from_utf8(raw).ok()?;
-    let pred = pred.trim();
-    if pred.is_empty() || pred == session {
-        return None;
-    }
-    (carried_by(pred).as_deref() == Some(session)).then(|| pred.to_string())
+    let pred = predecessor(session)?;
+    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
 }
 
 pub struct History {

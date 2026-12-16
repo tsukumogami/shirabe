@@ -390,8 +390,32 @@ fn the_refusal_names_only_dead_dispatchers() {
 
 /// `carrier` carried `run`: the forward pointer a `/coordinate` carry writes
 /// in the run it carried (shirabe#2803).
+/// The opener's two keys for a carry of `run` into `carrier`: the forward
+/// pointer in `run` and the predecessor link in `carrier`.
 fn carried(s: &Standin, run: &str, carrier: &str) {
     s.write(&format!("context/{run}/coord/carried-by"), carrier);
+    s.write(&format!("context/{carrier}/coord/predecessor"), run);
+}
+
+#[test]
+fn a_carry_pointer_the_run_it_names_does_not_answer_is_stepped_past() {
+    // manager names manager2 as its carrier, but manager2's predecessor is
+    // another run (or it has none): the pointer is stale, and the walk goes
+    // on to manager's dispatcher, as pending would not read manager's tree
+    // at manager2 either.
+    for pred in [Some("manager7"), None] {
+        let s = Standin::new();
+        origin(&s, "worker", "manager");
+        origin(&s, "manager", "director");
+        origin(&s, "manager2", "director");
+        cancelled(&s, "manager");
+        s.write("context/manager/coord/carried-by", "manager2");
+        if let Some(p) = pred {
+            s.write("context/manager2/coord/predecessor", p);
+        }
+        let out = raise_in(&s, "worker");
+        assert_eq!(recipient(&s, &out), json!("session:director"), "{pred:?}");
+    }
 }
 
 #[test]

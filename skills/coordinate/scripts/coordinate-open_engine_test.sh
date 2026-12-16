@@ -43,7 +43,8 @@
 # carry whose source is written while it runs is failed=carry, the source
 # live and the new run cancelled with the record/meta it got withdrawn; a
 # carry whose cancel of the source fails is failed=cancel, the source live
-# and holding no coord/carried-by; a carry that lands cancels the source
+# and holding no coord/carried-by, while one whose source was cancelled before
+# a later run's cancel failed keeps the key; a carry that lands cancels the source
 # after it, the new run holding the source's written time and the source
 # naming it in coord/carried-by; and after that run is cancelled and can't
 # be read,
@@ -524,6 +525,32 @@ koto context exists "$NC" coord/carried-by; eq "  ... holding no coord/carried-b
 # then removed, with nothing said about either.
 eq "  ... the pointer written once, then taken back" "1 0" \
     "$(koto context history "$NC" coord/carried-by 2> /dev/null | jq length) $(grep -c "coord/carried-by" "$T/err")"
+
+# Once the source's own cancel has landed, a later cancel that fails leaves
+# the pointer standing: the new run holds the record, and the next start
+# resumes it rather than carry again. A second live run of the scope, newer
+# than the source so it is cancelled after it, refuses its cancel.
+RMA='["docs/roadmaps/ROADMAP-cancelafter.md"]'
+sleep 1
+OUT=$(open_ "$RMA"); NA=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
+session_seed "$NA" "$(jq -nc '{scope: {kind: "roadmap", name: "cancelafter"}, holdings: [], deferrals: [], side_effects: [], reversals: []}')"
+printf '{"source":"session"}' | koto context add "$NA" coord/source.json
+printf -- '---\nname: stray\nversion: "1.0"\ninitial_state: work\nstates:\n  work:\n    transitions:\n      - target: end\n  end:\n    terminal: true\n---\n## work\nw\n## end\ne\n' > "$T/stray.md"
+STRAY=coordinate-roadmap-cancelafter-29991231T235959Z
+koto init "$STRAY" --template "$T/stray.md" > /dev/null
+sleep 1
+with_role "$RMA" > "$T/args.json"
+BE_SRC=$STRAY BE_ARM=cancel BE_KIND=bound PATH="$T/beshim:$PATH" bash "$T/plugin3/skills/coordinate/scripts/coordinate-open.sh" \
+    --plugin-root "$T/plugin3" "$T/args.json" > "$T/out" 2> "$T/err"; rc=$?
+# A failed open prints no session= line: the new run is the scope's live run
+# that isn't the stray.
+NA2=$(bash "$T/plugin/skills/coordinate/scripts/coord-log.sh" live-session --scope-slug roadmap-cancelafter --all 2> /dev/null | grep -vx "$STRAY")
+eq "a carry whose source is cancelled and a later run's cancel fails is failed=cancel, exit 1" \
+    "1 carried=$NA cancelled=$NA failed=cancel" \
+    "$rc $(grep '^carried=' "$T/out") $(grep '^cancelled=' "$T/out") $(grep '^failed=' "$T/out")"
+eq "  ... the source keeping coord/carried-by, naming the new run" "$NA2" \
+    "$(koto context get "$NA" coord/carried-by 2> /dev/null)"
+[ -n "$NA2" ] && pass "  ... the new run live" || fail "  ... the new run live" "no live run besides $STRAY"
 
 # --- the run's role -------------------------------------------------------------
 # docs/designs/DESIGN-coordinator-named-roles.md, Decision 1; PRD R2, R5, R9.

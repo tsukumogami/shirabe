@@ -165,8 +165,68 @@ fn a_long_chain_of_carries_names_the_runs_it_did_not_read() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|u| u["part"] == json!("earlier runs of m5 before the nearest 3")),
+            .any(|u| u["part"] == json!("earlier runs of m5 from m1 back, past the nearest 3")),
         "{p}"
     );
     assert!(!read_tree_of(&s, "m1"), "{:?}", s.log());
+}
+
+/// `new` superseded `old` through koto's fence, as `koto session chain`
+/// prints it from either member.
+fn superseded(s: &Standin, old: &str, new: &str) {
+    let chain = json!({"v": 1, "store": "local", "stretches": [{"complete": true, "stop": null, "members": [
+        {"name": old, "joined_by": null, "newest": false},
+        {"name": new, "joined_by": "supersede", "newest": true}
+    ]}]})
+    .to_string();
+    s.write(&format!("chain/{old}"), &chain);
+    s.write(&format!("chain/{new}"), &chain);
+}
+
+#[test]
+fn a_takeover_of_a_carried_run_reads_the_nearest_three_and_names_the_rest() {
+    // boss2 took over boss through koto's fence; boss was carried from c1,
+    // c1 from c0, c0 from cz. The nearest three earlier runs are boss, c1
+    // and c0, nearest first; cz is left out and named. A worker's question
+    // sits in each tree: the three read are listed, cz's is not.
+    let s = Standin::new();
+    s.fleet_koto();
+    s.fleet(None, &[], &[]);
+    let mut q = Vec::new();
+    for (i, run) in ["boss", "c1", "c0", "cz"].iter().enumerate() {
+        let w = format!("worker{i}");
+        let id = s.serve(&w, "000000000001", &stored_of(&good()), "");
+        s.fleet(Some(run), &[element(&id, &w, "session:boss2")], &[]);
+        q.push(id);
+    }
+    superseded(&s, "boss", "boss2");
+    carried(&s, "c1", "boss");
+    carried(&s, "c0", "c1");
+    carried(&s, "cz", "c0");
+    let p = pending(&s, "boss2");
+    for id in &q[..3] {
+        assert_eq!(listed(&p, id), 1, "{p}");
+    }
+    assert_eq!(listed(&p, &q[3]), 0, "{p}");
+    let reads: Vec<String> = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open"))
+        .filter_map(|l| {
+            l.split(" --at ")
+                .nth(1)?
+                .split(' ')
+                .next()
+                .map(str::to_string)
+        })
+        .collect();
+    assert_eq!(reads, ["boss2", "boss", "c1", "c0"], "{:?}", s.log());
+    assert!(
+        p["tree_unread"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["part"] == json!("earlier runs of boss2 from cz back, past the nearest 3")),
+        "{p}"
+    );
 }

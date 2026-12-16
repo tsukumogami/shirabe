@@ -489,9 +489,11 @@ join_pred() {
 # question raise` from that worker finds a cancelled dispatcher with no
 # successor and steps past it to its dispatcher. The raise reads the key only
 # for a cancelled dispatcher. Written after the copy is checked and before
-# cancel_others, so the pointer is in place when the run is cancelled; a
-# cancel_others that fails takes it back (carry_unpoint), and a failed carry
-# leaves the source as it was. A key already there from an earlier carry of
+# cancel_others, so the pointer is in place when the run is cancelled. A
+# cancel_others that fails before the source's own cancel landed takes it
+# back (carry_unpoint), so a failed carry leaves the source as it was; once
+# the source is cancelled the pointer stays, since the new run then holds
+# its record (carry_keep). A key already there from an earlier carry of
 # the same run is replaced. A write that fails is said on stderr and the
 # carry stands: those workers' questions go to the carried run's dispatcher.
 CARRY_POINTED=
@@ -501,9 +503,14 @@ carry_point() {
         || { echo "coordinate-open: $CARRY_FROM's coord/carried-by naming $SESSION wasn't written (two attempts); a question from a worker $CARRY_FROM dispatched goes to $CARRY_FROM's dispatcher, not to $SESSION" >&2; return 0; }
     CARRY_POINTED=1
 }
-# carry_unpoint: take back carry_point's key once the carry fails after it.
-# A removal that fails is said, naming the command; the key is read only
-# once its run is cancelled.
+# carry_keep: the carried run is cancelled (or was never live here), so the
+# new run is the one holding its record and the pointer stays, whatever
+# cancel_others meets after it. carry_unpoint: take back carry_point's key
+# when cancel_others fails before the carried run's own cancel landed (the
+# list failed, or a cancel failed first or was its own). A removal that
+# fails is said, naming the command; the key is read only once its run is
+# cancelled.
+carry_keep() { CARRY_POINTED=; }
 carry_unpoint() {
     [ -n "$CARRY_POINTED" ] || return 0
     "$KOTO" context remove "$CARRY_FROM" coord/carried-by < /dev/null > /dev/null 2>&1 \
@@ -2257,13 +2264,21 @@ cancel_others() {
     local live id out
     live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all 2>/dev/null)
     case $? in 0|1) ;; *) carry_unpoint; echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    # A carried run that isn't live has nothing left to cancel: its pointer
+    # stands whatever happens to the other runs (carry_keep).
+    case "
+$live
+" in *"
+$CARRY_FROM
+"*) ;; *) carry_keep ;; esac
     for id in $live; do
         [ "$id" = "$SESSION" ] && continue
         out=$("$KOTO" cancel "$id" </dev/null) || {
-            case "$out" in *session_migrated*) continue ;; esac
+            case "$out" in *session_migrated*) [ "$id" = "$CARRY_FROM" ] && carry_keep; continue ;; esac
             carry_unpoint
             echo "failed=cancel"; echo "coordinate-open: could not cancel the live run $id" >&2; exit 1
         }
+        [ "$id" = "$CARRY_FROM" ] && carry_keep
         echo "cancelled=$id"
     done
 }
