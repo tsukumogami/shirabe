@@ -767,16 +767,17 @@ eq_s "the report carries each unreviewed inferred row, a malformed one dropped" 
     '[{"standing":"s2","what":"Keep one lane per feature.","rule_kind":"standing"},{"standing":"s5","what":"Rebase onto main before 2026-12-20.","rule_kind":"snapshot"}]' \
     "$(printf '%s' "$got" | jq -c '.inferred_review')"
 md=$(printf '%s' "$got" | render)
-printf '%s\n' "$md" | grep -qx '## Inferred rules awaiting review' \
-  && printf '%s\n' "$md" | grep -qxF -- '- `s2` (standing): Keep one lane per feature.' \
-  && printf '%s\n' "$md" | grep -qxF -- '- `s5` (snapshot): Rebase onto main before 2026-12-20.' \
-  && printf '%s\n' "$md" | grep -qF 'state-stored-set.sh --review <id> confirm|change|retire' \
+grep -qx '## Inferred rules awaiting review' <<<"$md" \
+  && grep -qxF -- '- `s2` (standing): Keep one lane per feature.' <<<"$md" \
+  && grep -qxF -- '- `s5` (snapshot): Rebase onto main before 2026-12-20.' <<<"$md" \
+  && grep -qF 'state-stored-set.sh --review <id> confirm|change|retire' <<<"$md" \
   && ok "  ... and the text lists them under their heading with the review command" \
   || bad "  ... and the text lists them under their heading with the review command" "$md"
 got=$(facts '[]' | report)
 eq_s "facts with no inferred_review give no key" "absent" "$(printf '%s' "$got" | jq -r 'if has("inferred_review") then "present" else "absent" end')"
-printf '%s' "$got" | render | grep -q 'Inferred rules awaiting review' \
-  && bad "  ... and no heading" "$(printf '%s' "$got" | render)" || ok "  ... and no heading"
+md=$(printf '%s' "$got" | render)
+grep -q 'Inferred rules awaiting review' <<<"$md" \
+  && bad "  ... and no heading" "$md" || ok "  ... and no heading"
 
 echo "== purity =="
 EMPTYBIN=$(mktemp -d) || exit 1
