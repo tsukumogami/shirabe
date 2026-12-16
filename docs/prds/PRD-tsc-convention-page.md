@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   shirabe decides who holds a roadmap or milestone from GitHub assignment and,
   with a per-user setting on, from an open pull request that closes the unit's
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-tsc-convention-page.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
