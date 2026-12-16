@@ -354,7 +354,8 @@ wj_open() {
     d=$(mktemp -d "$1/worker-join.XXXXXX") || return 2
     WJ_DIR=$d
     # The step's clock is bash's own SECONDS, not date(1): only differences
-    # of it are read, and reading it costs no process.
+    # of it are read, and reading it costs no process. A caller that sources
+    # this file must not reset SECONDS between wj_open and its reads.
     WJ_START=$SECONDS
     WJ_OWN_ROOT=$(dc_workspace_root 2> /dev/null) || WJ_OWN_ROOT=""
     # The idle pipe rd_deadline waits on: any open one serves, so a caller's
@@ -364,8 +365,8 @@ wj_open() {
 
 wj_fresh() {
     wj_is_open || return 0
-    if [ -e "$WJ_DIR/own.outcome" ] || [ -e "$WJ_DIR/own.json" ] || [ -e "$WJ_DIR/own.raw" ]; then
-        rm -f "$WJ_DIR/own.outcome" "$WJ_DIR/own.json" "$WJ_DIR/own.raw"
+    if [ -e "$WJ_DIR/own.outcome" ] || [ -e "$WJ_DIR/own.json" ]; then
+        rm -f "$WJ_DIR/own.outcome" "$WJ_DIR/own.json"
     fi
     WJ_START=$SECONDS
 }
