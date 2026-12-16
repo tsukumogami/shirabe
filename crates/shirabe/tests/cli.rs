@@ -667,3 +667,229 @@ fn pr_body_without_writing_style_ignores_banned_words() {
         .stdout(contains("pr-body: clean"))
         .stderr("");
 }
+
+// --- Unreadable inputs (exit 3) ---
+
+/// A fresh scratch directory under the temp dir, named from `tag` so
+/// parallel tests stay apart.
+fn scratch_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("shirabe-cli-unreadable-{tag}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Runs `shirabe validate --format json` on `args` and returns the exit code
+/// and the parsed envelope.
+fn validate_json(args: &[&std::ffi::OsStr]) -> (i32, serde_json::Value) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .arg("validate")
+        .arg("--format")
+        .arg("json")
+        .args(args)
+        .output()
+        .expect("shirabe runs");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is a JSON envelope");
+    (output.status.code().expect("exit code"), envelope)
+}
+
+/// The `IO` findings of an envelope, as (file, message) pairs.
+fn io_findings(envelope: &serde_json::Value) -> Vec<(String, String)> {
+    envelope["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|f| f["code"] == "IO")
+        .map(|f| {
+            assert_eq!(f["severity"], "error", "an IO finding is error level: {f}");
+            (
+                f["file"].as_str().unwrap().to_string(),
+                f["message"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn missing_markdown_path_exits_three_with_an_io_finding() {
+    shirabe()
+        .arg("validate")
+        .arg("docs/does-not-exist.md")
+        .assert()
+        .code(3)
+        .stdout(
+            "::error file=docs/does-not-exist.md,line=1::docs/does-not-exist.md: no such file or directory\n",
+        );
+    let (code, envelope) = validate_json(&["docs/does-not-exist.md".as_ref()]);
+    assert_eq!(code, 3);
+    assert_eq!(envelope["summary"]["outcome"], "io");
+    assert_eq!(
+        io_findings(&envelope),
+        vec![(
+            "docs/does-not-exist.md".to_string(),
+            "docs/does-not-exist.md: no such file or directory".to_string()
+        )]
+    );
+}
+
+#[test]
+fn missing_non_markdown_path_exits_three_instead_of_being_skipped() {
+    // This used to exit 0: the path had no artifact prefix and no `.md`
+    // extension, so the run skipped it without looking.
+    let (code, envelope) = validate_json(&["notes/does-not-exist.txt".as_ref()]);
+    assert_eq!(code, 3);
+    let io = io_findings(&envelope);
+    assert_eq!(io.len(), 1);
+    assert_eq!(io[0].0, "notes/does-not-exist.txt");
+    assert!(io[0].1.contains("no such file or directory"), "{io:?}");
+}
+
+#[test]
+fn directory_argument_exits_three_and_reads_nothing_inside() {
+    let dir = scratch_dir("directory");
+    // A document inside the directory that would report findings if read.
+    std::fs::write(
+        dir.join("DESIGN-inside.md"),
+        "---\nstatus: Proposed\n---\n# x\n",
+    )
+    .unwrap();
+    let (code, envelope) = validate_json(&[dir.as_os_str()]);
+    assert_eq!(code, 3);
+    let findings = envelope["findings"].as_array().unwrap();
+    assert_eq!(
+        findings.len(),
+        1,
+        "only the directory's own finding: {findings:?}"
+    );
+    let io = io_findings(&envelope);
+    assert_eq!(io[0].0, dir.to_str().unwrap());
+    assert!(io[0].1.contains("is a directory"), "{io:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_argument_exits_three_without_blocking() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = scratch_dir("fifo");
+    let fifo = dir.join("DESIGN-fifo.md");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: c_path is a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o644) }, 0, "mkfifo");
+
+    // Nothing ever writes to the FIFO, so a run that opened it for reading
+    // would block forever. Bound the wait instead of hanging the suite.
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .arg("validate")
+        .arg("--format")
+        .arg("json")
+        .arg(&fifo)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("shirabe runs");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("shirabe validate blocked on a FIFO");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(status.code(), Some(3));
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let io = io_findings(&envelope);
+    assert_eq!(io.len(), 1);
+    assert!(io[0].1.contains("not a regular file"), "{io:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_regular_file_exits_three_with_the_os_error() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a file whatever its mode");
+        return;
+    }
+    let dir = scratch_dir("no-read");
+    let doc = dir.join("DESIGN-locked.md");
+    std::fs::write(&doc, "---\nschema: design/v1\nstatus: Proposed\n---\n# x\n").unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, envelope) = validate_json(&[doc.as_os_str()]);
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(code, 3);
+    let io = io_findings(&envelope);
+    assert_eq!(io.len(), 1);
+    assert!(io[0].1.contains("Permission denied"), "{io:?}");
+}
+
+#[test]
+fn missing_path_beside_a_violating_document_exits_three_and_keeps_its_findings() {
+    let doc = make_brief("missing-beside-violation", BRIEF_NAMING_A_DESIGN);
+    let (code, envelope) = validate_json(&["docs/does-not-exist.md".as_ref(), doc.as_os_str()]);
+    assert_eq!(code, 3, "unreadable outranks violations");
+    let codes: Vec<&str> = envelope["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"IO"), "{codes:?}");
+    assert!(
+        codes.contains(&"R10"),
+        "the other document's findings still print: {codes:?}"
+    );
+}
+
+#[test]
+fn io_finding_survives_a_check_selection() {
+    shirabe()
+        .arg("validate")
+        .arg("--check")
+        .arg("FC01")
+        .arg("docs/does-not-exist.md")
+        .assert()
+        .code(3)
+        .stdout(contains(
+            "docs/does-not-exist.md: no such file or directory",
+        ));
+}
+
+#[test]
+fn unreadable_path_with_a_newline_prints_one_annotation_line() {
+    let output = shirabe()
+        .arg("validate")
+        .arg("docs/evil\n::warning::forged.md")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "one workflow command only: {stdout:?}");
+    assert!(lines[0].starts_with("::error "), "{stdout:?}");
+}
+
+#[test]
+fn valid_document_output_is_unchanged() {
+    // The golden baseline the parity suite holds, for a clean document: no
+    // output and exit 0.
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden");
+    let expected =
+        std::fs::read(golden.join("expected/synthetic/STRATEGY-clean.md.stdout")).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .current_dir(golden.join("corpus"))
+        .env_remove("SHIRABE_PR_NUMBER")
+        .env_remove("GITHUB_REF")
+        .env_remove("GITHUB_REPOSITORY")
+        .env_remove("GITHUB_TOKEN")
+        .arg("validate")
+        .arg("synthetic/STRATEGY-clean.md")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, expected);
+}

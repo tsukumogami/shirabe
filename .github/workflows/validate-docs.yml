@@ -92,24 +92,16 @@ jobs:
 
       - name: Validate changed docs
         # Per-consumer contract (see docs/guides/multi-consumer-cli-contract.md):
-        # CI uses the default annotation output mode (no --format), reads the
-        # exit code as a zero/non-zero pass-fail gate, and owns path selection
-        # -- this workflow computes the changed-file set with git diff and
-        # passes the paths positionally. The CLI never discovers files itself.
+        # CI uses the default annotation output mode (no --format) and owns
+        # path selection. scripts/validate-docs-run.sh, from the shirabe
+        # checkout, computes the changed-file set with git diff, passes the
+        # paths after `--`, and turns the validator's exit code into an error
+        # annotation with a fixed title (violations, unreadable input, not
+        # checked, or could not run). The CLI never discovers files itself.
         env:
           CUSTOM_STATUSES: ${{ inputs.custom-statuses }}
-        run: |
-          FILES=$(git diff --name-only --diff-filter=ACMR \
-            ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }} \
-            | grep -vE '(^|/)(evals|tests)/fixtures/' || true)
-
-          if [ -z "$FILES" ]; then
-            echo "::notice::No doc files changed in this PR"
-            exit 0
-          fi
-
-          shirabe validate \
-            --visibility=${{ github.repository_visibility }} \
-            ${CUSTOM_STATUSES:+--custom-statuses="$CUSTOM_STATUSES"} \
-            $FILES
+          SHIRABE_VISIBILITY: ${{ github.repository_visibility }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .shirabe-src/scripts/validate-docs-run.sh "$BASE_SHA" "$HEAD_SHA"
 
