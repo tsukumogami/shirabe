@@ -1,11 +1,14 @@
 //! `shirabe question raise` with no `--to` from a run carried from an
 //! earlier run, against the koto stand-in. The default recipient is the
-//! session that dispatched the run's chain: a dispatcher that is cancelled
-//! or fenced by a confirmed supersede is stepped past to its own origin, and
-//! a takeover with no origin of its own takes the origin of the run it
-//! superseded. A walk that finds no live dispatcher is refused with nothing
-//! recorded. The same cases against the real koto run in
-//! skills/coordinate/scripts/question-carried-recipient_engine_test.sh.
+//! session that dispatched the run's chain: a dispatcher fenced by a
+//! confirmed supersede is replaced by the run that took its place, unless
+//! that run is in the raiser's own chain, when the walk steps to the fenced
+//! run's origin; a cancelled dispatcher is stepped past to its origin; and a
+//! takeover with no origin of its own takes the origin of the run it
+//! superseded. A walk that stepped past a dead dispatcher and finds no live
+//! one is refused with nothing recorded; a takeover chain that never had a
+//! dispatcher goes to the owner. The same cases against the real koto run
+//! in skills/coordinate/scripts/question-ladder_engine_test.sh.
 
 mod question_support;
 
@@ -201,4 +204,186 @@ fn a_cancelled_successor_is_judged_the_same_way() {
     cancelled(&s, "manager2");
     let out = raise_in(&s, "worker");
     assert_eq!(recipient(&s, &out), json!("session:director"));
+}
+
+/// `koto session chain` for a stretch of `members`, oldest first, each
+/// after the first joined by `join`, as it prints it from any member.
+fn chain(s: &Standin, members: &[&str], join: &str) {
+    let ms: Vec<Value> = members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            json!({"name": m, "joined_by": if i == 0 { Value::Null } else { json!(join) },
+                   "newest": i + 1 == members.len()})
+        })
+        .collect();
+    let c = json!({"v": 1, "store": "local", "stretches": [{"complete": true, "stop": null, "members": ms}]})
+        .to_string();
+    for m in members {
+        s.write(&format!("chain/{m}"), &c);
+    }
+}
+
+fn refusal(s: &Standin, out: &std::process::Output) -> String {
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("to"), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    j["error"]["message"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_top_level_run_taken_over_once_still_raises_to_the_owner() {
+    // coordinate-open's takeover of a coordinator nothing dispatched: no
+    // dispatcher anywhere in the chain, so the owner, as before.
+    let s = Standin::new();
+    superseded(&s, OLD, NEW);
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("person:owner"));
+}
+
+#[test]
+fn a_top_level_run_taken_over_twice_still_raises_to_the_owner() {
+    let s = Standin::new();
+    let first = "coordinate-x-20261207T090000Z";
+    chain(&s, &[first, OLD, NEW], "supersede");
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("person:owner"));
+}
+
+#[test]
+fn a_takeover_whose_predecessor_has_an_unrecorded_origin_goes_to_the_owner() {
+    let s = Standin::new();
+    s.write(
+        &format!("origin/{OLD}"),
+        format!(r#"{{"session":"{OLD}","via":null,"origin":{{"state":"unrecorded","named":"x","reason":"unreadable"}}}}"#),
+    );
+    superseded(&s, OLD, NEW);
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("person:owner"));
+}
+
+#[test]
+fn a_liveness_read_that_fails_leaves_the_dispatcher_taken_as_live() {
+    // A failing chain read, and a failing hierarchy read (as koto gives for
+    // a malformed retention setting), say nothing about the dispatcher.
+    for prefix in ["session chain", "session hierarchy"] {
+        let s = Standin::new();
+        origin(&s, NEW, "manager");
+        s.write(
+            "fail",
+            format!("{prefix}|config_error|retention.keep is malformed\n"),
+        );
+        let out = raise(&s, &[]);
+        assert_eq!(recipient(&s, &out), json!("session:manager"), "{prefix}");
+    }
+}
+
+#[test]
+fn a_live_dispatcher_with_no_fence_is_read_once_for_a_cancel() {
+    // The common case costs one origin, one chain and one hierarchy read;
+    // a fenced dispatcher is never read for a cancel.
+    let s = Standin::new();
+    origin(&s, NEW, "manager");
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("session:manager"));
+    let reads: Vec<String> = s
+        .log()
+        .into_iter()
+        .filter(|l| l.starts_with("session "))
+        .take(3)
+        .collect();
+    assert_eq!(
+        reads,
+        vec![
+            format!("session origin {NEW}"),
+            "session chain manager --json".to_string(),
+            "session hierarchy manager --json".to_string(),
+        ]
+    );
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    superseded(&s, "manager", "manager2");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:manager2"));
+    assert!(
+        !s.log()
+            .iter()
+            .any(|l| l == "session hierarchy manager --json"),
+        "{:?}",
+        s.log()
+    );
+}
+
+#[test]
+fn a_dispatcher_that_finished_normally_is_still_the_recipient() {
+    let s = Standin::new();
+    origin(&s, NEW, "manager");
+    s.write(
+        "hierarchy/manager",
+        json!({"v": 1, "members": [
+            {"name": "manager", "kind": "koto_session", "alive": false, "close_kind": "terminal"}
+        ]})
+        .to_string(),
+    );
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("session:manager"));
+}
+
+#[test]
+fn a_continues_join_without_the_fence_is_not_followed() {
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    chain(&s, &["manager", "manager2"], "continues");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:manager"));
+}
+
+#[test]
+fn a_cycle_of_dead_dispatchers_is_refused() {
+    let s = Standin::new();
+    origin(&s, NEW, "a");
+    origin(&s, "a", "b");
+    origin(&s, "b", "a");
+    cancelled(&s, "a");
+    cancelled(&s, "b");
+    let msg = refusal(&s, &raise(&s, &[]));
+    assert!(msg.contains("a, b"), "{msg}");
+}
+
+#[test]
+fn a_chain_past_the_hop_bound_is_refused() {
+    let s = Standin::new();
+    origin(&s, NEW, "d0");
+    for i in 0..40 {
+        origin(&s, &format!("d{i}"), &format!("d{}", i + 1));
+        cancelled(&s, &format!("d{i}"));
+    }
+    let msg = refusal(&s, &raise(&s, &[]));
+    assert!(msg.contains("d0"), "{msg}");
+    assert!(!msg.contains("d39"), "{msg}");
+    assert!(
+        !s.log().iter().any(|l| l.starts_with("session origin d39")),
+        "the walk went past its bound"
+    );
+}
+
+#[test]
+fn the_refusal_names_only_dead_dispatchers() {
+    // NEW took over OLD; OLD's dispatcher is cancelled with nothing above
+    // it. OLD is the raiser's predecessor, not a dispatcher, so the
+    // refusal names only the cancelled manager.
+    let s = Standin::new();
+    superseded(&s, OLD, NEW);
+    origin(&s, OLD, "manager");
+    cancelled(&s, "manager");
+    let msg = refusal(&s, &raise(&s, &[]));
+    assert!(msg.contains("manager"), "{msg}");
+    assert!(!msg.contains(OLD), "{msg}");
+    assert!(!msg.contains("()") && !msg.contains("past )"), "{msg}");
 }

@@ -246,14 +246,19 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   coordinator was taken over.
   A session with no origin of its own that superseded another run through
   koto's fence (a takeover whose route link was never written) takes that
-  run's origin the same way, rather than going to `person:owner`. A walk that
-  stepped past a dead dispatcher and finds no live one is refused with exit 1,
-  field `to`, nothing recorded, and a message naming the sessions it stepped
-  past: give `--to`. It never falls back to `person:owner`, since the chain
-  had a dispatcher. An anchor dispatcher, and a live session that no
-  supersede fenced, are taken as the origin names them. `pass-up` resolves
-  the dispatcher it passes up to the same way; its `--to person:owner` still
-  works when the walk is refused.
+  run's origin the same way. A takeover chain that never had a dispatcher
+  still goes to `person:owner`, as a run nothing dispatched does. A walk
+  that stepped past a dead dispatcher and finds no live one is refused with
+  exit 1, field `to`, nothing recorded, and a message naming the dead
+  dispatchers it stepped past: give `--to`. It never falls back to
+  `person:owner` then, since the chain had a dispatcher. The liveness reads
+  share a 10-second budget, and `koto session hierarchy` is read only for a
+  dispatcher no supersede fenced. A read that fails or runs out of time
+  leaves that dispatcher taken as live, as its origin names it, so a koto
+  that can't answer one (a malformed retention setting, say) doesn't stop the
+  raise. An anchor dispatcher is taken as the origin names it. `pass-up`
+  resolves the dispatcher it passes up to the same way; when that walk is
+  refused, its refusal names `--to person:owner`, which still works.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't

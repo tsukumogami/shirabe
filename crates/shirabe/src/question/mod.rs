@@ -982,9 +982,47 @@ fn state_ok(s: &str) -> bool {
 }
 
 /// The most sessions [`default_recipient`] steps through looking for a live
-/// dispatcher. It bounds a cycle in a damaged record; a walk that reaches
-/// it is refused, not guessed.
+/// dispatcher. It bounds a cycle in a damaged record.
 const MAX_ORIGIN_HOPS: usize = 32;
+
+/// How long [`default_recipient`]'s liveness reads (`koto session chain`,
+/// `koto session hierarchy`) may take in all. A read that fails or runs out
+/// of it leaves the dispatcher taken as live, as koto's origin names it.
+const WALK_BUDGET: Duration = koto::CALL_TIMEOUT;
+
+/// What a refused default recipient tells the caller to give instead.
+#[derive(Clone, Copy)]
+enum Instead {
+    /// `raise`: any session that can answer, or the owner.
+    Raise,
+    /// `pass-up`: only the owner, since a pass-up goes to the session's own
+    /// dispatcher or to the owner.
+    PassUp,
+}
+
+/// How a fenced or cancelled dispatcher stands, read under the walk's
+/// budget. Any read that fails says nothing about it.
+enum Standing {
+    Live,
+    /// Fenced by a confirmed supersede; the newest run that superseded it.
+    Fenced(String),
+    Cancelled,
+}
+
+fn standing(d: &str, deadline: Instant) -> Standing {
+    koto::by(deadline, || {
+        let Ok(chain) = koto::supersedes(d) else {
+            return Standing::Live;
+        };
+        if let Some(newest) = chain.successors.last() {
+            return Standing::Fenced(newest.clone());
+        }
+        match koto::cancelled(d) {
+            Ok(true) => Standing::Cancelled,
+            _ => Standing::Live,
+        }
+    })
+}
 
 /// The default recipient: the session's dispatcher, or person:owner when
 /// nothing dispatched it. `true` when the origin reads unrecorded.
@@ -997,30 +1035,44 @@ const MAX_ORIGIN_HOPS: usize = 32;
 ///   successor is the raising run itself or another member of the raising
 ///   run's own chain, the fenced run was the raising run's predecessor, not
 ///   its dispatcher, so the walk goes on from the fenced run's own origin;
-/// - one koto records as cancelled, with no run superseding it, is stepped
-///   past to its own origin.
+/// - one koto records as cancelled (`koto session hierarchy`, read only when
+///   no fence was found), with no run superseding it, is stepped past to its
+///   own origin.
 ///
 /// A successor that is dead too is judged the same way. A session with no
 /// origin of its own that superseded another run, a takeover through koto's
-/// fence, takes that run's place, and the walk goes on from its origin.
-/// This is how a carried run finds the session that dispatched its chain
-/// when its own link names the run it carried (a carry written before the
-/// coordinate opener kept routes apart) or when it holds no link at all.
+/// fence, takes that run's place, and the walk goes on from its origin; a
+/// takeover chain that ends with no dispatcher anywhere goes to the owner, as
+/// a run nothing dispatched does. This is how a carried run finds the session
+/// that dispatched its chain when its own link names the run it carried (a
+/// carry written before the coordinate opener kept routes apart) or when it
+/// holds no link at all.
 ///
-/// A walk that stepped past a dead dispatcher and finds no live one (the
-/// chain ends with no origin, an unrecorded one, or after
-/// [`MAX_ORIGIN_HOPS`]) is refused, so nothing is recorded and the raiser
-/// names `--to`. It never falls back to person:owner: the chain had a
-/// dispatcher, and the owner isn't it. An anchor dispatcher is taken as
-/// koto names it.
-fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
+/// Liveness reads share [`WALK_BUDGET`]; one that fails or times out leaves
+/// that dispatcher taken as live. Only a walk that stepped past a dead
+/// dispatcher and then finds no live one (the chain ends with no origin, an
+/// unrecorded one, comes back on itself, or runs past [`MAX_ORIGIN_HOPS`])
+/// is refused, so nothing is recorded and the caller names `--to`. It never
+/// falls back to person:owner then: the chain had a dispatcher, and the owner
+/// isn't it. An anchor dispatcher is taken as koto names it.
+fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), Failure> {
+    let deadline = Instant::now() + WALK_BUDGET;
     let mut at = session.to_string();
-    // The dead dispatchers stepped past, for the refusal.
-    let mut dead: Vec<String> = Vec::new();
+    // Every session whose origin the walk has read, so a cycle ends it.
+    let mut seen: Vec<String> = Vec::new();
+    // The dead dispatchers stepped past; a refusal needs at least one.
+    let mut passed: Vec<String> = Vec::new();
     // The raising run's own chain, read once a fenced dispatcher needs it.
     let mut own: Option<Vec<String>> = None;
     let mut hops = 0;
+    // How the walk ended without a recipient: `true` when the last origin
+    // read unrecorded.
+    let mut unrecorded = false;
     'walk: while hops < MAX_ORIGIN_HOPS {
+        if seen.contains(&at) {
+            break;
+        }
+        seen.push(at.clone());
         hops += 1;
         let o = koto::run(&["session", "origin", "--", &at])?;
         let origin = o.get("origin").cloned().unwrap_or(Value::Null);
@@ -1044,63 +1096,78 @@ fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
                 }
                 let mut d = d.to_string();
                 loop {
-                    if d == session || dead.contains(&d) {
+                    if seen.contains(&d) {
                         break 'walk;
                     }
-                    let chain = koto::supersedes(&d)?;
-                    if let Some(newest) = chain.successors.last().cloned() {
-                        dead.push(d.clone());
-                        if own.is_none() {
-                            own = Some(koto::supersedes(session)?.members);
-                        }
-                        let ours =
-                            newest == session || own.as_ref().is_some_and(|m| m.contains(&newest));
-                        if ours || !name_ok(&newest) {
+                    match standing(&d, deadline) {
+                        Standing::Live => return Ok((format!("session:{d}"), false)),
+                        Standing::Cancelled => {
+                            if !passed.contains(&d) {
+                                passed.push(d.clone());
+                            }
                             at = d;
                             continue 'walk;
                         }
-                        hops += 1;
-                        if hops >= MAX_ORIGIN_HOPS {
-                            break 'walk;
+                        Standing::Fenced(newest) => {
+                            if !passed.contains(&d) {
+                                passed.push(d.clone());
+                            }
+                            if own.is_none() {
+                                // Unread, the raiser's chain is taken as
+                                // holding only the raiser.
+                                own = Some(
+                                    koto::by(deadline, || koto::supersedes(session))
+                                        .map(|c| c.members)
+                                        .unwrap_or_default(),
+                                );
+                            }
+                            let ours = newest == session
+                                || own.as_ref().is_some_and(|m| m.contains(&newest));
+                            if ours || !name_ok(&newest) {
+                                at = d;
+                                continue 'walk;
+                            }
+                            hops += 1;
+                            if hops >= MAX_ORIGIN_HOPS {
+                                break 'walk;
+                            }
+                            d = newest;
                         }
-                        d = newest;
-                        continue;
                     }
-                    if koto::cancelled(&d)? {
-                        dead.push(d.clone());
-                        at = d;
-                        continue 'walk;
-                    }
-                    return Ok((format!("session:{d}"), false));
                 }
             }
             "none" => {
                 // A takeover through koto's fence holds no link of its own;
-                // the run it superseded stands in its place.
-                if let Some(p) = koto::supersedes(&at)?.superseded {
-                    if p != session && name_ok(&p) {
-                        if !dead.contains(&p) {
-                            dead.push(p.clone());
-                        }
-                        at = p;
-                        continue;
-                    }
-                    break;
+                // the run it superseded stands in its place. A read that
+                // fails finds none.
+                let p = koto::by(deadline, || koto::supersedes(&at))
+                    .ok()
+                    .and_then(|c| c.superseded);
+                match p {
+                    Some(p) if name_ok(&p) => at = p,
+                    _ => break,
                 }
-                if at == session {
-                    return Ok((format!("person:{OWNER}"), false));
-                }
+            }
+            _ => {
+                unrecorded = true;
                 break;
             }
-            _ if at == session => return Ok((format!("person:{OWNER}"), true)),
-            _ => break,
         }
     }
+    if passed.is_empty() {
+        return Ok((format!("person:{OWNER}"), unrecorded));
+    }
+    let give = match instead {
+        Instead::Raise => format!(
+            "give --to session:<name> naming a live session that can answer it, or --to person:{OWNER}"
+        ),
+        Instead::PassUp => format!("give --to person:{OWNER}"),
+    };
     Err(Failure::refused(
         "to",
         format!(
-            "{session}'s dispatcher can't answer and no live dispatcher was found above it (stepped past {}); nothing was recorded. Give --to session:<name> naming the session that dispatched this run, or --to person:{OWNER}",
-            dead.join(", ")
+            "{session}'s dispatcher can't answer and no live dispatcher was found above it ({} stepped past as cancelled or taken over); nothing was recorded: {give}",
+            passed.join(", ")
         ),
     ))
 }
@@ -1440,7 +1507,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
             (r, false)
         }
         None if is_need => (owner.clone(), false),
-        None => default_recipient(in_)?,
+        None => default_recipient(in_, Instead::Raise)?,
     };
     check_recipient_resolves(&recipient)?;
     let basis = if is_need {
