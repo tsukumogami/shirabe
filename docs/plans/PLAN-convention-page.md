@@ -51,7 +51,8 @@ section is compared with a `CS_STATES` list and `CS_SILENT_HOURS` in
 - [ ] The stubbed `gh` answers the reads publishing makes (assignees,
   closing pull requests, the fields `unit-claim.sh read` asks for,
   `repo view --json` with visibility, issues enabled and archived, and
-  `issue view` with comments) and appends each `issue create`, `issue
+  `issue view` with comments), telling the roadmap-issues query shape
+  apart from the one `unit-claim.sh read` sends, and appends each `issue create`, `issue
   comment` and `issue close` to a call log; the existing
   `roadmap-issues_test.sh` cases still pass over the extended stub.
 - [ ] Over the stubbed `gh`, `publish <roadmap> <TAG> --repo <work repo>
@@ -124,7 +125,7 @@ write log, plus the preview case.
 
 ### Step 3: a published issue reads free to every login while same-repository milestones keep inheriting
 
-The classifier passes a parent's holder down only to an issue in the parent's own repository, compared case-insensitively.
+The classifier passes a parent's holder down only to an issue in the parent's own repository, compared case-insensitively, with the shared claim fixture's default parent moved into the issue's repository so existing roadmap cases still inherit.
 
 ### Step 4: a re-run after a failed write finishes without creating a second issue
 

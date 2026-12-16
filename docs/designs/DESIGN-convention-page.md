@@ -298,8 +298,11 @@ the parent's assignee down to an unclaimed milestone.
 
 Key assumptions:
 
-- No caller relies on inheritance across repositories today, since
-  `ensure` creates every milestone issue in the roadmap's repository.
+- `ensure` creates every milestone issue in the roadmap's repository, so
+  new milestones keep inheriting. A milestone whose record points at an
+  issue in another repository, written before `ensure` behaved this way,
+  stops inheriting and reads by its own assignee and pull requests; see
+  Consequences.
 - The held-pull-request change finds a milestone's parent through GitHub's
   sub-issue link and through the roadmap issue's open closing pull request;
   publishing never links the published issue as a sub-issue.
@@ -368,6 +371,8 @@ wired into the existing claim entry in continuous integration.
 |-----------|--------|
 | `scripts/lib/claim-state.sh` | Declare `CS_STATES`; ignore a parent in another repository |
 | `scripts/lib/claim-state_test.sh` | Cases for the reading list and the cross-repository parent |
+| `scripts/lib/gh-issue-testlib.sh` | Default parent repository becomes the issue's own (`acme/widgets`), so existing roadmap cases stay same-repository |
+| `scripts/unit-claim_test.sh`, `skills/coordinate/scripts/pick-facts_test.sh` (which also runs `take-check.sh`) | Existing `via=roadmap` cases kept same-repository; a new case each for a cross-repository parent reading free |
 | `docs/guides/taking-work-by-hand.md` | New page |
 | `scripts/taking-work-guide_test.sh` | New check comparing the page with the library |
 | `scripts/ci/static-checks.list` | Add the page and the check to the `unit-claim` entry |
@@ -525,8 +530,15 @@ Add `CS_STATES` and the same-repository rule to `claim-state.sh`, and the
 repository names to the facts `unit-claim.sh`, `pick-facts.sh` and
 `take-check.sh` fetch, with the new cases in `claim-state_test.sh` (a
 cross-repository parent, a same-repository parent in different case, a
-parent with no repository returned). Run the `unit-claim` entry's
-command to confirm `pick-facts`, `take-check` and `claim-check` still pass.
+parent with no repository returned). The shared fixture in
+`scripts/lib/gh-issue-testlib.sh` defaults the parent to `acme/roadmaps`
+while the issue is `acme/widgets`, so the existing `via=roadmap` cases in
+`unit-claim_test.sh` and `pick-facts_test.sh` (which also covers
+`take-check.sh`) would read
+free under the new rule: change the fixture's default parent repository to
+the issue's own, and add one cross-repository case to each suite asserting
+it reads free. Then run the `unit-claim` entry's command to confirm
+`pick-facts`, `take-check` and `claim-check` pass.
 
 ### Phase 2: The page and its check
 
@@ -605,6 +617,10 @@ preview is the control for those, and it rests on the holder reading it.
 
 ### Negative
 
+- A milestone recorded against an issue in another repository before
+  `ensure` created milestones in the roadmap's own repository loses
+  inheritance: it reads free unless its own assignee or pull request
+  holds it. Holders of such roadmaps assign the milestone issue directly.
 - The guide test holds only the readings, the silence period and the word
   list; the take and release steps and the per-user section can still drift
   when the open claim changes land differently.
