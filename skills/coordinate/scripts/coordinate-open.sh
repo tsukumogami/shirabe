@@ -78,10 +78,11 @@
 # 0.31.0 and later, which follows supersede events when it rings a request's
 # principals, so a leg an earlier member opened wakes the new run's watch;
 # `unsupported` on an older koto, which still takes the run over. The skill
-# arms `koto request watch --session <new>` from the printed `session=`
-# before the first tick; no script can start a watch whose wake reaches the
-# agent. Once the new run holds its route, each open question waiting on
-# the old run (a worker's question passed up to it) is carried to the new
+# arms `wait-watch.sh --session <new>`, whose slices are koto request
+# watches, from the printed `session=` before the first tick; no script can
+# start a watch whose wake reaches the agent. Once the new run holds its
+# route, each open question waiting on the old run (a worker's question
+# passed up to it) is carried to the new
 # run with one koto `carried` event (carry_questions, below), so
 # /shirabe:pending lists it once, waiting on the new run, with its original
 # raiser and age, and nothing raises it again; a question the old run raised
@@ -303,7 +304,10 @@
 # join, and coord/predecessor names it for this skill's readers. A carry
 # writes both as soon as it lands; a write that fails twice is said on stderr
 # and the run goes on. Runs opened before the join held the earlier run as a
-# dispatched-by link, and the readers still accept that link.
+# dispatched-by link, and the readers still accept that link. A carry also
+# writes one key in the run it carried, coord/carried-by naming the new run
+# (carry_point), so a question from a worker the carried run dispatched goes
+# to the new run; a carry that fails after writing it takes it back.
 #
 # --brief <path> names the brief file a dispatched start was given
 # (render-brief.sh puts it on the brief's opener line). It is checked before
@@ -478,6 +482,41 @@ join_pred() {
             || echo "coordinate-open: $1's $k naming $2 wasn't written (two attempts); $1 is open but outside $2's hierarchy, so koto may reclaim it on its own schedule" >&2
     done
 }
+# carry_point: a carry's forward pointer. coord/carried-by in the run carried
+# ($CARRY_FROM) names the new run ($SESSION), written whole with no newline.
+# A worker the carried run dispatched still names it as its dispatcher, and
+# chain/parent is written only in the new run, so without this key `shirabe
+# question raise` from that worker finds a cancelled dispatcher with no
+# successor and steps past it to its dispatcher. The raise reads the key only
+# for a cancelled dispatcher. Written after the copy is checked and before
+# cancel_others, so the pointer is in place when the run is cancelled. A
+# cancel_others that fails before the source's own cancel landed takes it
+# back (carry_unpoint), so a failed carry leaves the source as it was; once
+# the source is cancelled the pointer stays, since the new run then holds
+# its record (carry_keep). A key already there from an earlier carry of
+# the same run is replaced. A write that fails is said on stderr and the
+# carry stands: those workers' questions go to the carried run's dispatcher.
+CARRY_POINTED=
+carry_point() {
+    printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || { echo "coordinate-open: $CARRY_FROM's coord/carried-by naming $SESSION wasn't written (two attempts); a question from a worker $CARRY_FROM dispatched goes to $CARRY_FROM's dispatcher, not to $SESSION" >&2; return 0; }
+    CARRY_POINTED=1
+}
+# carry_keep: the carried run is cancelled (or was never live here), so the
+# new run is the one holding its record and the pointer stays, whatever
+# cancel_others meets after it. carry_unpoint: take back carry_point's key
+# when cancel_others fails before the carried run's own cancel landed (the
+# list failed, or a cancel failed first or was its own). A removal that
+# fails is said, naming the command; the key is read only once its run is
+# cancelled.
+carry_keep() { CARRY_POINTED=; }
+carry_unpoint() {
+    [ -n "$CARRY_POINTED" ] || return 0
+    "$KOTO" context remove "$CARRY_FROM" coord/carried-by < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $CARRY_FROM's coord/carried-by still names $SESSION, though the carry failed; remove it with koto context remove $CARRY_FROM coord/carried-by" >&2
+    CARRY_POINTED=
+}
 # link_route <run> [<predecessor>]: write the run's route. A --dispatched-by
 # naming a session outside this scope is the route; one naming a run of
 # this scope (a successor's brief names the run it continues) isn't, and
@@ -599,8 +638,12 @@ MAP='
 if (type != "array") or (map(type == "string") | all | not) then error("not a JSON array of strings") else . end
 | (index("--") // length) as $cut
 | .[:$cut] as $s
-| reduce range(0; $s | length) as $i ({pairs: [], skip: false, positional: [], bad: null, import: {}, continues: [], role: {}};
+| reduce range(0; $s | length) as $i ({pairs: [], skip: false, positional: [], bad: null, import: {}, continues: [], role: {}, leg: []};
     if .skip then .skip = false
+    elif $s[$i] == "--koto-leg" then
+      if $i + 1 >= ($s | length) then .bad = "--koto-leg needs a value"
+      else .skip = true | .leg += [$s[$i + 1]] end
+    elif ($s[$i] | startswith("--koto-leg=")) then .leg += [$s[$i] | ltrimstr("--koto-leg=")]
     elif $s[$i] == "--continues" then
       if $i + 1 >= ($s | length) then .bad = "--continues needs a value"
       else .skip = true | .continues += [$s[$i + 1]] end
@@ -624,6 +667,22 @@ MAPPED=$(jq -c "$MAP" < "$ARGS_FILE") || usage "the args file is not a JSON arra
 rm -f -- "$ARGS_FILE"
 BAD=$(printf '%s' "$MAPPED" | jq -r '.bad // empty')
 [ -z "$BAD" ] || usage "$BAD"
+
+# The caller's leg (shirabe#2681): --koto-leg=<request>:coordinate, at most
+# once. /coordinate answers only the `coordinate` leg, which
+# entry-points.tsv declares for it; any other name is refused here, before
+# any koto call, so nothing is bound. The leg binds with koto's
+# --attach-live --koto-leg: at the fresh open, once a takeover has landed
+# (koto refuses --koto-leg beside --supersede), and on a resume.
+RE_COORD_LEG='^[a-z0-9_][a-z0-9_-]{0,63}:coordinate$'
+LEG=""
+case "$(printf '%s' "$MAPPED" | jq -r '.leg | length')" in
+    0) ;;
+    1) LEG=$(printf '%s' "$MAPPED" | jq -r '.leg[0]')
+       [[ $LEG =~ $RE_COORD_LEG ]] ||
+           usage "--koto-leg must be <request>:coordinate, the one leg /coordinate answers; got '$LEG'" ;;
+    *) usage "--koto-leg given more than once" ;;
+esac
 
 # wording <code> <fields>: the wording row <code> with each {field} filled from
 # the JSON object <fields> in one pass, so a value is never read as a field.
@@ -902,6 +961,30 @@ rebind_root() {
         return 1
     }
     printf '%s\n' "$out" | grep '^rebound=' || true
+}
+
+# bind_leg <run>: bind <run> to the caller's leg ($LEG) with an attach, for a
+# run this start didn't create with the leg: a takeover's new session (koto
+# refuses --koto-leg beside --supersede) and a resumed run. Prints
+# koto-open.sh's leg= line on success. A refused bind leaves the run as it
+# is, unbound, and prints leg_refused=<koto's code> with koto's words on
+# stderr: the takeover or resume itself stands. No leg, nothing to do.
+bind_leg() {
+    local d out rc code
+    [ -n "$LEG" ] || return 0
+    d=$(bash "$KOTO_OPEN" --alloc-dir) || { echo "leg_refused=alloc"; echo "coordinate-open: $1 wasn't bound to $LEG: no vars directory" >&2; return 0; }
+    jq -nc --arg r "$PLUGIN_ROOT" '[["PLUGIN_ROOT", $r]]' > "$d/leg-vars.json" || { rm -rf "$d"; echo "leg_refused=alloc"; return 0; }
+    out=$(bash "$KOTO_OPEN" "$1" "$TEMPLATE" "$d/leg-vars.json" --attach-live --koto-leg "$LEG" --wording "$WORDING")
+    rc=$?
+    rm -rf "$d"
+    if [ $rc -eq 0 ]; then
+        printf '%s\n' "$out" | grep '^leg=' || true
+        return 0
+    fi
+    code=$(sed -n -e '/^refused=/{s///p;q;}' -e '/^failed=/{s///p;q;}' <<<"$out")
+    echo "leg_refused=${code:-$rc}"
+    echo "coordinate-open: $1 wasn't bound to $LEG ($(printf '%s' "$out" | tr '\n' ' '))" >&2
+    return 0
 }
 
 # compat_line <run>: "<run's compat> <shipped compat> <template hash>" from the
@@ -1373,6 +1456,7 @@ finish_takeover() {
     [ -n "${WATCH_READ:-}" ] || read_watch "$pred"
     printf 'outcome=continued\npredecessor=%s\nsession=%s\npredecessor_stopped=%s\nwatcher=%s\nleg_wake=%s\n' \
         "$pred" "$succ" "$stopped" "$(watcher_result "$pred")" "$(leg_wake)"
+    bind_leg "$succ"
     guide takeover "$succ"
     role_lines
     join_pred "$succ" "$pred"
@@ -2141,6 +2225,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             chain_set "$OLD" '{}' resume \
                 || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
+            bind_leg "$OLD"
             compat_guide "$OLD"
             role_lines
             link_route "$OLD"
@@ -2156,7 +2241,11 @@ not_self "$SESSION"
 DIR=$(bash "$KOTO_OPEN" --alloc-dir) || usage "could not allocate a vars directory"
 printf '%s' "$MAPPED" | jq -c --arg scope "$SCOPE" --arg root "$PLUGIN_ROOT" --argjson extra "$EXTRA" \
     '[["SCOPE", $scope]] + .pairs + $extra + [["PLUGIN_ROOT", $root]]' > "$DIR/coordinate-vars.json"
-OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --wording "$WORDING")
+if [ -n "$LEG" ]; then
+    OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --attach-live --koto-leg "$LEG" --wording "$WORDING")
+else
+    OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --wording "$WORDING")
+fi
 RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 [ $RC -eq 0 ] || exit $RC
@@ -2174,13 +2263,22 @@ RC=$?
 cancel_others() {
     local live id out
     live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all 2>/dev/null)
-    case $? in 0|1) ;; *) echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    case $? in 0|1) ;; *) carry_unpoint; echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    # A carried run that isn't live has nothing left to cancel: its pointer
+    # stands whatever happens to the other runs (carry_keep).
+    case "
+$live
+" in *"
+$CARRY_FROM
+"*) ;; *) carry_keep ;; esac
     for id in $live; do
         [ "$id" = "$SESSION" ] && continue
         out=$("$KOTO" cancel "$id" </dev/null) || {
-            case "$out" in *session_migrated*) continue ;; esac
+            case "$out" in *session_migrated*) [ "$id" = "$CARRY_FROM" ] && carry_keep; continue ;; esac
+            carry_unpoint
             echo "failed=cancel"; echo "coordinate-open: could not cancel the live run $id" >&2; exit 1
         }
+        [ "$id" = "$CARRY_FROM" ] && carry_keep
         echo "cancelled=$id"
     done
 }
@@ -2278,6 +2376,7 @@ if [ -n "$CARRY_FROM" ]; then
     # route is written after session=. A failed join is said on stderr; the
     # carry stands.
     join_pred "$SESSION" "$CARRY_FROM"
+    carry_point
     cancel_others
     # The run chain, once the source is cancelled so chain-start follows the
     # link to it. The carry's record/meta already holds it, so this writes

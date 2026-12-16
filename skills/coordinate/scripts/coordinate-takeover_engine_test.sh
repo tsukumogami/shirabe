@@ -11,7 +11,7 @@
 #      outcome=continued, predecessor=A, session=B and, A's last koto event
 #      being seconds old and no Claude job for A seen, predecessor_stopped=yes;
 #      its stderr carries the takeover's guidance block once, its line telling
-#      the agent to start `koto request watch --session B --timeout-secs 7200`
+#      the agent to start `wait-watch.sh --session B`
 #      before the first tick with B's name filled in, every guide line before
 #      the last `coordinate-open:` line, and its stdout only key=value lines;
 #   2. no session is cancelled, `koto session hierarchy B` shows B continuing
@@ -243,7 +243,7 @@ eq "1: the role A records, named by the start, is printed" manager "$(line role)
 # The one pre-tick step no template state repeats: the watch on the new run,
 # named from session= and started before the first tick.
 guided "1: stderr carries the takeover's block once, its watch line naming B" \
-    "start one background \`koto request watch --session $B --timeout-secs 7200\`"
+    "start one background \`wait-watch.sh --session $B\`"
 
 # ---- 2. nothing cancelled, the relation, the carried keys -------------------------
 ALOG="$(koto session dir "$A")/koto-$A.state.jsonl"
@@ -342,7 +342,7 @@ case "\$1 \${2-}" in
     dispatch*) shift; t=; while [ \$# -gt 0 ]; do [ "\$1" = --name ] && t=\$2; shift; done
         n="\$(printf '%s' "\$t" | tr '-' '_')-1a2b3c4d"
         jq -c --arg n "\$n" '. + [{name: "w", path: "/w", session_name: \$n}]' "$T/niwa-sessions.json" > "$T/niwa-s.tmp" && mv "$T/niwa-s.tmp" "$T/niwa-sessions.json"
-        printf 'Dispatched\n  session name: %s\n' "\$n" ;;
+        printf 'Dispatched\n  session name: %s\nDispatched session %s\n' "\$n" "\$CLAUDE_CODE_SESSION_ID" ;;
     *) exit 64 ;;
 esac
 EOF
@@ -756,8 +756,8 @@ if OPEN_ROLE=director open_run tk-d && [ "$(at)" = reconcile ]; then
         if [ "$RD2" = dispatch ]; then
             dispatch_as_agent "$(cinput lane-l2 "Feature 2" tk-l)"
             NBF="$T/work/.niwa/dispatch-briefs/lane-l2.md"
-            eq "11: the lane dispatched again renders --role manager" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager\` in acme/widgets." \
-                "$DW_RC $(grep -F -- '--role' "$NBF")"
+            eq "11: the lane dispatched again renders --role manager, on its coordinate leg" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager --koto-leg=<req>:coordinate\` in acme/widgets." \
+                "$DW_RC $(grep -F -- '--role' "$NBF" | sed -E 's/--koto-leg=[A-Za-z0-9_-]+:coordinate/--koto-leg=<req>:coordinate/')"
             LSNAP=$(tsnap "$L")
             bopen "$NBF" "$T/work2" "$B_ID"
             eq "11:   ... and its start is refused role-mismatch" "2 refused role-mismatch" "$ORC $(line outcome) $(line reason)"
@@ -941,7 +941,7 @@ elif to_reconciled carryq "$(two_holdings carryq)"; then
         eq "14: B takes QA over" "0 continued $QA_RUN" "$ORC $(line outcome) $(line predecessor)"
         eq "14: questions_carried=1, no questions_left" "1 " "$(line questions_carried) $(line questions_left)"
         guided "14: the guidance block still comes before the opener's last own line" \
-            "start one background \`koto request watch --session $QB_RUN --timeout-secs 7200\`"
+            "start one background \`wait-watch.sh --session $QB_RUN\`"
         (cd "$T/work2" && koto decisions history "$QW_Q") > "$T/qw-after.json" 2>/dev/null
         eq "14: qw's question now waits on the new run, open, raised once by qw, with one carried entry" \
             "true session:$QB_RUN qw 1 1 the run $QA_RUN was replaced by $QB_RUN" \

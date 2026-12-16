@@ -245,9 +245,27 @@ fn answer_help_holds_no_option_for_text() {
         .iter()
         .map(|l| l.split_whitespace().next().unwrap().trim_end_matches(','))
         .collect();
+    // --option takes one of the question's labels and --words takes no
+    // value: the owner's words are read from the turn they typed, never
+    // given on the command line.
     assert_eq!(
         names,
-        vec!["--in", "--call", "--position", "--relayed", "-h"],
+        vec![
+            "--in",
+            "--call",
+            "--position",
+            "--relayed",
+            "--typed",
+            "--option",
+            "--words",
+            "-h"
+        ],
+        "{help}"
+    );
+    assert!(help.contains("--option <LABEL>"), "{help}");
+    assert!(
+        help.lines()
+            .any(|l| l.trim_start() == "--words" || l.trim_start().starts_with("--words ")),
         "{help}"
     );
 }
@@ -476,7 +494,7 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 
 #[test]
 fn answer_checks_the_koto_minimum_before_the_run_mode() {
-    for v in ["0.47.9", "0.48.0-rc1"] {
+    for v in ["0.48.9", "0.49.0-rc1"] {
         let s = Standin::new();
         s.write("version", v);
         s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
@@ -488,7 +506,7 @@ fn answer_checks_the_koto_minimum_before_the_run_mode() {
     // A pre-release past the minimum meets it, and with nobody attending the
     // answer is then refused.
     let s = Standin::new();
-    s.write("version", "0.48.1-rc1");
+    s.write("version", "0.49.1-rc1");
     s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
         .env("KOTO_RUN_MODE", "unattended")
         .assert()
@@ -801,5 +819,36 @@ fn a_content_write_that_hangs_withdraws_the_escalate() {
             .iter()
             .any(|l| l.starts_with("decisions answer") && l.contains("--outcome withdrawn")),
         "{writes:?}"
+    );
+}
+
+#[test]
+fn pending_names_a_failed_succession_chain_read_in_tree_unread() {
+    // koto's chain read failing for any reason but a koto too old to have
+    // the command is named, not taken as a run nothing replaced: a question
+    // carried in from an earlier run would otherwise drop out unsaid.
+    let s = fleet_with(&[element("sid-x/000000000001", "x", "session:x")]);
+    s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
+    s.write("fail", "session chain|koto_failed|the chain read failed\n");
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    let parts: Vec<&Value> = p["tree_unread"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| u["part"] == json!("the succession chain of x"))
+        .collect();
+    assert_eq!(parts.len(), 1, "{p}");
+    assert!(
+        parts[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("the chain read failed"),
+        "{p}"
     );
 }

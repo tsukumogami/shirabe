@@ -244,9 +244,11 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.48.0 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.49.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.48.0
+  `tsuku install` never downgrades a newer koto you already have. 0.49.0
+  stamps a request leg with who bound it and who wrote its result, which
+  `/coordinate` checks before a leg result lands. 0.48.0
   reads a position's whole tree of sessions in one call (`koto decisions open
   --person owner --at <position> --format v1`), which `shirabe question
   pending`, `question render --person owner` and `/coordinate` read through.

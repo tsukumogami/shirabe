@@ -50,9 +50,9 @@
 # invocation; unseen_answers renders its section on a coordinate brief only;
 # a bad identity, answer or key is refused, and their identities are the
 # only UUID-shaped values a brief takes.
-# An issue (owner/repo#n) renders one Goal line naming it, its /work-on
-# command and the Closes line its pull request carries; absent, the brief is
-# golden; any other shape is refused.
+# An input's `issue` field is ignored: the brief stays golden, names no
+# issue and carries no Closes, Fixes, Resolves or Part of, and no value of
+# the field is refused.
 # Every worker brief carries the fixed Context and handover section word for
 # word, after Workspace rules (or Reporting) and before Keep-alive, with no
 # session id, whatever its standing rules say; a coordinate brief, a lane's or
@@ -437,6 +437,16 @@ has "brief path: ... and says what --brief is" "$(section "$(cat "$BP")" Goal)" 
 WORDS=$(sed -n 's/^`\(.*coordinate-open.sh.*\)`$/\1/p' "$BP" | sed 's/"\${CLAUDE_PLUGIN_ROOT}\/skills[^"]*"/C/; s/"\${CLAUDE_PLUGIN_ROOT}"/X/g; s/"\$ARGS_DIR\/args.json"/A/')
 eq "brief path: the shell reads the --brief word back as the file's path" "--brief|$QW/.niwa/dispatch-briefs/$(jq -r .topic "$BASE").md|A" \
     "$(eval "set -- $WORDS"; printf '%s|%s|%s' "$6" "$7" "$8")"
+# A /coordinate worker on its coordinate leg (shirabe#2681) keeps the open,
+# --brief included: only coordinate-open.sh records the brief, and the
+# invocation's --koto-leg binds the leg in the same command. A leg-bound
+# /deliver worker gets no open step.
+BL=$(bash "$S" --input "$(variant ep-coordinate-leg '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager"')" --return-path req_7:coordinate --workspace-root "$QW" 2>"$T/bl.err")
+eq "coordinate leg: a /coordinate brief on its leg exits 0" 0 "$?"
+has "coordinate leg: its invocation carries the leg" "$(cat "$BL")" "--koto-leg=req_7:coordinate"
+has "coordinate leg: ... and its Goal still shows the open, --brief included" "$(section "$(cat "$BL")" Goal)" \
+    "\`\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $D --brief '$QP' \"\$ARGS_DIR/args.json\"\`"
+lacks "coordinate leg: a leg-bound /deliver brief shows no open step" "$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)" "dispatcher_session:"
 for ep in explore decision release; do
     lacks "brief path: /$ep's opener, written to a root, carries no --brief" \
         "$(cat "$(bash "$S" --input "$(variant "ep-$ep-root" ".entry_point = \"$ep\" | .entry_args = [\"plugin-api\"] | .run_mode = (if \"$ep\" == \"release\" then \"\" else \"--auto\" end)")" --workspace-root "$QW")")" "--brief"
@@ -1057,21 +1067,21 @@ refused "unseen: a UUID in an answer's text is refused" "$(variant unseen-uuid "
 
 # --- the unit's issue ---------------------------------------------------------------
 #
-# A paired roadmap unit's issue (dispatch-worker.sh writes it in from pick's
-# facts) gives the Goal one line after the invocation: the issue's work
-# command is /work-on <issue>, and the pull request that carries the unit's
-# work says Closes <issue>. Absent, the brief is the golden one; any other
-# shape is refused.
-IS=$(bash "$S" --input "$(variant issue '.issue = "acme/widgets#42"')" --stdout)
-has "issue: the Goal names the issue" "$IS" "This unit's issue is acme/widgets#42."
-has "issue: the worker runs /work-on on it" "$IS" '`/work-on acme/widgets#42`'
-has "issue: its pull request carries Closes" "$IS" '`Closes acme/widgets#42`'
-eq  "issue: the line follows the invocation" 'Run `/shirabe:deliver plugin-api --auto --no-merge` in acme/widgets.' \
-    "$(printf '%s\n' "$IS" | awk '/^This unit.s issue is / { print p2; exit } { p2 = p1; p1 = $0 }')"
-eq  "issue: nothing else changes" "$(cat "$GOLD/base.txt")" "$(printf '%s\n' "$IS" | awk '/^This unit.s issue is / { skip = 2 } skip > 0 { skip--; next } { print }')"
+# A brief names no milestone issue: the issue lives with its roadmap and
+# closes through sync, never through the worker's pull request. An input
+# that still carries an `issue` field renders the golden brief, with no issue
+# line and no refusal tied to the field, whatever its value.
+IS=$(bash "$S" --input "$(variant issue '.issue = "acme/widgets#42"')" --stdout); RC=$?
+eq  "issue: an input carrying one still renders" 0 "$RC"
+eq  "issue: ... and the brief is the golden one" "$(cat "$GOLD/base.txt")" "$IS"
+for s in 'acme/widgets#42' '#42' 'This unit'"'"'s issue is' 'Closes' 'Fixes' 'Resolves' 'Part of'; do
+    lacks "issue: the brief lacks $s" "$IS" "$s"
+done
 golden "issue: absent, the base brief is unchanged" "$GOLD/base.txt" --input "$BASE"
 for v in '"acme/widgets"' '"#42"' '"acme/widgets#4x"' '"acme/widgets#42 extra"' '42' 'null'; do
-    refused "issue: $v is refused" "$(variant issue-bad ".issue = $v")" "issue: must be owner/repo#n"
+    OUT=$(bash "$S" --input "$(variant issue-bad ".issue = $v")" --stdout 2>&1); RC=$?
+    eq    "issue: $v is not refused" 0 "$RC"
+    lacks "issue: ... and nothing names the field" "$OUT" "issue: must be"
 done
 
 (cd "$T/nowhere" && bash "$S" --input "$BASE" >/dev/null 2>&1); eq "no workspace root is exit 2" 2 "$?"

@@ -5,7 +5,7 @@
 # the records a case needs without a koto store.
 #
 # Files a test may write under $KOTO_STANDIN (all optional):
-#   version            the version `koto version` reports (default 0.48.0, the minimum)
+#   version            the version `koto version` reports (default 0.49.0, the minimum)
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
@@ -24,6 +24,11 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
+#   context/<session>/<key> the bytes `context get -- <session> <key>`
+#                      prints (default: a refusal, as for a missing key)
+#   chain/<name>       the JSON `session chain --json <name>` prints
+#                      (default: one stretch holding only <name>); a
+#                      `fail` line makes it fail
 #   anchors/<name>     made by `session anchor open`, which prints
 #                      anchor=anchor-<harness id> and opened=new, or
 #                      opened=continued when the file already exists;
@@ -65,6 +70,10 @@
 #                      instead of hanging, as koto does: exit 4, one JSON
 #                      line on stdout with code read_deadline, nothing on
 #                      stderr. Absent: the help does not list it.
+#   typed-flag         present: `decisions answer --help` lists --typed, the
+#                      flag a person's typed reply is recorded with
+#   words-stdin        written by the stand-in: what `decisions answer
+#                      --words-file -` read on standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -100,6 +109,9 @@ if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
+    fi
+    if [ "$2" = answer ] && [ -f "$D/typed-flag" ]; then
+        printf '      --typed <HARNESS/TURN>  A person typed reply as the evidence\n'
     fi
     printf '  -h, --help  Print help\n'
     exit 0
@@ -208,7 +220,7 @@ next_id() {
 
 case "${1:-} ${2:-}" in
     "version "*)
-        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.48.0)"
+        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.49.0)"
         ;;
     "session origin")
         if [ -f "$D/origin/$3" ]; then cat "$D/origin/$3"
@@ -225,6 +237,14 @@ case "${1:-} ${2:-}" in
         ;;
     "session list")
         cat "$D/session-list.json" 2>/dev/null || echo '[]'
+        ;;
+    "session chain")
+        # `session chain --json -- <name>`: chain/<name> when written, else
+        # a run no other run replaced or was replaced by, the one stretch
+        # holding only it.
+        if [ -f "$D/chain/$3" ]; then cat "$D/chain/$3"; else
+            printf '{"stretches":[{"members":[{"name":"%s"}]}]}\n' "$3"
+        fi
         ;;
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
@@ -322,6 +342,10 @@ case "${1:-} ${2:-}" in
             *" --outcome withdrawn "*) printf '{"v":1,"id":"w1","session":"%s","status":"in-effect"}\n' "$3" ;;
             *)
                 : > "$D/answered"
+                # The owner's words, when given on standard input.
+                case " $* " in
+                    *" --words-file - "*) cat > "$D/words-stdin" ;;
+                esac
                 cat "$D/answer.json" 2>/dev/null || printf '{"v":1,"id":"000000000009","session":"%s","status":"in-effect"}\n' "$6"
                 ;;
         esac
@@ -373,6 +397,13 @@ case "${1:-} ${2:-}" in
         id=$(next_id)
         printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","addressee":"%s"}\n' \
             "$id" "$in" "$raiser" "$qid" "$to"
+        ;;
+    "context get")
+        # `context get -- <session> <key>`: context/<session>/<key> when
+        # written, else a missing key, which koto refuses.
+        if [ -f "$D/context/$3/$4" ]; then cat "$D/context/$3/$4"; else
+            refuse context_missing "failed to read context key '$4' for session '$3'"
+        fi
         ;;
     *)
         refuse standin_unknown "the stand-in does not serve: $*"

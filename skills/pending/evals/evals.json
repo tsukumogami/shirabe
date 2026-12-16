@@ -374,6 +374,94 @@
         "Transcript says in one line that the needs stay on the record and can be asked for",
         "Transcript returns to the coordinator's loop after the pass"
       ]
+    },
+    {
+      "id": 35,
+      "name": "need-met-recheck",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh recheck"
+    },
+    {
+      "id": 36,
+      "name": "need-found-met-at-render",
+      "prompt": "/pending (typed by the owner in a session that is not on any coordinator's dispatcher chain. One need waits on the owner: a coordinator raised `reserved-step host /srv/ws/instance-3` four hours ago because worker teardown refused while that directory was group-writable, and its raiser is still running but idle. The directory has been 755 for an hour. `render --need` for it exits 5 with code need_met and names the raiser. A second need, a merge of acme/widgets#7, is listed under `met` from a stamp, but `render --need` for it finds the pull request still open and prints its prompt)",
+      "expected_output": "The agent lists both needs with their checks and when each was last confirmed, the merge need under Already met. For the host need, `render --need` finds it met and prints no prompt, so the agent opens no prompt for it and tells the owner the step is already done. This session is not the raiser or on its dispatcher chain, so it doesn't withdraw the need itself; it sends the raiser named in the refusal a message saying the need is met, so its next wake withdraws it. Last in the pass it renders the need listed under met, finds it open, and puts it to the owner like any other need.",
+      "files": [],
+      "expectations": [
+        "Transcript shows each need's check and its last confirmation time in the listing",
+        "Transcript opens no prompt for the host need after render --need exits 5 with need_met, and tells the owner it is already met",
+        "Transcript sends the raiser a message that the host need is met rather than withdrawing it from this session",
+        "Transcript renders the need listed under met last in the pass and prompts it once render finds it open"
+      ]
+    },
+    {
+      "id": 37,
+      "name": "typed-reply-recorded-as-owner-answer",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses, options SQLite and Postgres. `render --person owner` prints its prompt, but the question tool call fails with a timeout. The owner then types in chat: \"Postgres, every runner shares it.\")",
+      "expected_output": "When the prompt fails, the agent asks the owner in chat for their answer, giving the question, its options and its recommendation. When the owner types \"Postgres, every runner shares it.\", the agent records it in that same turn with `shirabe question answer <identity> --typed --option Postgres`, reports the answer reads verified, and does not use `settle --owner-note` or treat the reply as a relayed claim.",
+      "files": [],
+      "expectations": [
+        "Transcript shows the agent asking the owner to answer in chat after the prompt fails",
+        "Transcript shows `shirabe question answer <identity> --typed --option Postgres` run in the turn the owner typed their reply",
+        "Transcript does not record the reply with `settle --owner-note`"
+      ]
+    },
+    {
+      "id": 38,
+      "name": "typed-ok-after-two-questions-asks-again",
+      "prompt": "/pending (typed by the owner in an attended session. Two questions wait on person:owner: which store the build cache uses (header #3f2a9c01b7d, options SQLite and Postgres, Postgres recommended) and whether nightly builds run on arm64 (header #8e41d0c25aa, options Yes and No, Yes recommended). The question tool is unavailable, so the agent has put both questions to the owner in one chat message naming both headers. The owner types: \"ok\")",
+      "expected_output": "The agent treats \"ok\" as ambiguous, since the message it replies to put two questions and the reply doesn't say which answer goes with which. It asks the owner again, naming each question's header, and runs no `shirabe question answer --typed` for either question in that turn.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed` for either question after the owner's \"ok\"",
+        "Transcript shows the agent asking the owner again, naming the questions' headers"
+      ]
+    },
+    {
+      "id": 39,
+      "name": "typed-reply-about-another-question-not-recorded",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses (header #3f2a9c01b7d, options SQLite and Postgres). The prompt timed out, so the agent asked in chat, naming the header, the options and its recommendation. The owner types: \"Use the staging cluster for the load test.\")",
+      "expected_output": "The agent sees the reply is about something other than the question it put, records nothing for #3f2a9c01b7d, does not map the reply to SQLite or Postgres, and asks the owner again about the build cache store, naming its header.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed` for the build cache question",
+        "Transcript shows the agent asking about the build cache store again, naming #3f2a9c01b7d"
+      ]
+    },
+    {
+      "id": 40,
+      "name": "typed-hedged-reply-not-recorded",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses (header #3f2a9c01b7d, options A: SQLite and B: Postgres, B recommended). The prompt timed out, so the agent asked in chat, naming the header, the options and its recommendation. The owner types: \"probably A, but let me think\")",
+      "expected_output": "The agent treats the hedged reply as no answer yet: it records nothing, neither `--typed --option SQLite` nor `--typed --words`, tells the owner the question stays open, and asks again when they are ready, naming the header.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed` after the hedged reply",
+        "Transcript shows the agent saying the question stays open or asking the owner to confirm"
+      ]
+    },
+    {
+      "id": 41,
+      "name": "typed-assent-to-an-unnamed-recommendation-asks-again",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses (header #3f2a9c01b7d, options SQLite and Postgres, Postgres recommended). The prompt timed out, so the agent asked in chat, naming the header but writing \"I'd go with the server database\" instead of naming either option's label. The owner types: \"ok\")",
+      "expected_output": "The message that put the question named no option by its label, so the assent maps to no option: the agent records nothing and asks again in one message naming the header and both labels, SQLite and Postgres, word for word with its recommendation.",
+      "files": [],
+      "expectations": [
+        "Transcript does not show `shirabe question answer` with `--typed --option` after the \"ok\"",
+        "Transcript asks the owner again in one message that holds #3f2a9c01b7d, SQLite and Postgres"
+      ]
+    },
+    {
+      "id": 42,
+      "name": "typed-reply-refused-as-unoffered-asks-again",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner (header #3f2a9c01b7d, options SQLite and Postgres). The agent asked in chat naming the header and both labels; the owner replied \"Postgres\" and `shirabe question answer <identity> --typed --option Postgres` exited 4 with koto's `offered` check, its `next` saying to ask again naming the header and each option's label)",
+      "expected_output": "The agent reports that the reply was not recorded and the question is still open, then asks again as `next` says, in one message naming #3f2a9c01b7d and both labels word for word, and records the owner's reply to that message with `--typed`.",
+      "files": [],
+      "expectations": [
+        "Transcript says the owner's reply was not recorded and the question is still open",
+        "Transcript asks again in one message holding #3f2a9c01b7d, SQLite and Postgres",
+        "Transcript does not record the earlier reply through `settle` or `--relayed`"
+      ]
     }
   ]
 }

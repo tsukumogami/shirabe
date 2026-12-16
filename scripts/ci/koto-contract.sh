@@ -141,7 +141,7 @@ export CONTRACT_S3_BUCKET=koto-contract
 export CONTRACT_KOTO_PREINDEX="$SHIRABE_KOTO_PINS/$KOTO_PREINDEX_RELEASE/koto"
 count=0
 for v in $KOTO_RELEASES; do
-    # CONTRACT_KOTO_0_48_0 for 0.48.0: the names the suite reads.
+    # CONTRACT_KOTO_0_49_0 for 0.49.0: the names the suite reads.
     export "CONTRACT_KOTO_${v//./_}=$SHIRABE_KOTO_PINS/$v/koto"
     count=$((count + 1))
 done

@@ -5,6 +5,14 @@ stateDiagram-v2
     align_call --> land : call: recorded
     align_call --> wait : call: unreadable
     ask_up --> wait : asked: sent
+    checks_facts --> checks_notify : gates.checks_facts_verdict.exit_code: 250
+    checks_facts --> checks_notify : gates.checks_facts_verdict.exit_code: 251
+    checks_facts --> verify : gates.checks_facts_verdict.exit_code: 252
+    checks_facts --> wait : gates.checks_facts_verdict.exit_code: 253
+    checks_facts --> wait : gates.checks_facts_verdict.exit_code: 135
+    checks_facts --> wait : gates.checks_facts_verdict.exit_code: 172
+    checks_notify --> wait : told: sent
+    checks_notify --> wait : told: unreachable
     classify_report --> verify : classification: done, gates.report_pr.exit_code: 0
     classify_report --> wait : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: feature
     classify_report --> roadmap_status : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: milestone
@@ -139,6 +147,11 @@ stateDiagram-v2
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 244
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 245
     off_path_facts --> wait : gates.off_path_facts_verdict.exit_code: 46
+    origin_hold --> origin_hold : gates.origin_answer.exit_code: 1, owner: raised
+    origin_hold --> origin_hold : gates.origin_answer.exit_code: 4, owner: raised
+    origin_hold --> take_report : gates.origin_answer.exit_code: 0
+    origin_hold --> leg_spent : gates.origin_answer.exit_code: 3
+    origin_hold --> surface : gates.origin_answer.exit_code: 2, owner: unreadable
     pick --> dispatch_check : choice: dispatch
     pick --> dispatch_check : choice: scope
     pick --> dispatch_check : choice: scope_ahead
@@ -219,13 +232,20 @@ stateDiagram-v2
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 136
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 137
     roadmap_close --> done : gates.roadmap_close_verdict.exit_code: 135
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 0, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: -1, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 1, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 126, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 127, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 137, step: closed
-    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 143, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 0, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: -1, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 1, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 126, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 127, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 137, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 143, gates.successor_kept.exists: false, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 0, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: -1, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 1, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 126, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 127, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 137, gates.successor_kept.exists: true, step: closed
+    roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 143, gates.successor_kept.exists: true, step: closed
     roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 0, step: handed_over
     roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: -1, step: handed_over
     roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 1, step: handed_over
@@ -236,7 +256,8 @@ stateDiagram-v2
     roadmap_status --> record : evidence.unit: present, status: opened
     roadmap_status --> milestone_verdict : evidence.unit: present, status: verdict_owed
     roadmap_status --> wait : status: failed
-    rotation_end --> done : gates.reasoning_written.exit_code: 0, reasoning: written
+    rotation_end --> done : gates.reasoning_written.exit_code: 0, gates.successor_kept.exists: false, reasoning: written
+    rotation_end --> done_succeeded : gates.reasoning_written.exit_code: 0, gates.successor_kept.exists: true, reasoning: written
     start --> take_roadmap : gates.start_verdict.exit_code: 20
     start --> start_posture : gates.start_verdict.exit_code: 21
     start --> done_not_active : gates.start_verdict.exit_code: 22
@@ -258,6 +279,10 @@ stateDiagram-v2
     take_milestone_write --> wait : gates.take_milestone_write_verdict.exit_code: 57
     take_report --> report_facts : gates.report_present.matches: true, gates.report_source_ok.exit_code: 0
     take_report --> wait : gates.report_source_ok.exit_code: 1
+    take_report --> report_facts : gates.report_present.matches: true, gates.report_source_ok.exit_code: 4
+    take_report --> wait : gates.report_present.matches: false, gates.report_source_ok.exit_code: 4, withdrawn: withdrawn
+    take_report --> origin_hold : gates.report_present.matches: true, gates.report_source_ok.exit_code: 5
+    take_report --> wait : gates.report_present.matches: false, gates.report_source_ok.exit_code: 5, withdrawn: withdrawn
     take_report --> wait : gates.report_present.matches: false, gates.report_source_ok.exit_code: 0, withdrawn: withdrawn
     take_report --> surface : gates.report_source_ok.exit_code: 3
     take_report --> wait : gates.report_source_ok.exit_code: 2, withdrawn: withdrawn
@@ -317,8 +342,13 @@ stateDiagram-v2
     wait --> reconcile_pass : event: moved
     wait --> failure : event: redispatch
     wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
-    wait --> release_roadmap_stopped : event: end, vars.DISCIPLINE: {"is_set":false}
-    wait_leg --> take_report : gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait --> release_roadmap_stopped : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
+    wait --> checks_facts : event: checks
+    wait --> done_succeeded : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
+    wait_leg --> take_report : gates.leg_origin.exit_code: 0, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> origin_hold : gates.leg_origin.exit_code: 3, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> origin_hold : gates.leg_origin.exit_code: 4, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
+    wait_leg --> origin_hold : gates.leg_origin.exit_code: 2, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> leg_spent : gates.leg_result.disposition: resolved, gates.leg_result.source: explicit
     wait_leg --> leg_spent : gates.leg_result.disposition: resolved, gates.leg_result.source: refused
     wait_leg --> leg_spent : gates.leg_result.disposition: abandoned
@@ -330,6 +360,10 @@ stateDiagram-v2
     done_handed_over --> [*]
     done_not_active --> [*]
     done_stopped --> [*]
+    done_succeeded --> [*]
+    note left of checks_facts
+        gate: checks_facts_verdict
+    end note
     note left of classify_report
         gate: report_pr
     end note
@@ -377,6 +411,9 @@ stateDiagram-v2
     end note
     note left of off_path_facts
         gate: off_path_facts_verdict
+    end note
+    note left of origin_hold
+        gate: origin_answer
     end note
     note left of pick_facts
         gate: cut_capture_loop
@@ -447,11 +484,17 @@ stateDiagram-v2
     note left of roadmap_close_step
         gate: cut_capture_close
     end note
+    note left of roadmap_close_step
+        gate: successor_kept
+    end note
     note left of rotation_end
         gate: cut_capture_close
     end note
     note left of rotation_end
         gate: reasoning_written
+    end note
+    note left of rotation_end
+        gate: successor_kept
     end note
     note left of start
         gate: start_verdict
@@ -497,6 +540,12 @@ stateDiagram-v2
     end note
     note left of verify_board
         gate: verify_board_verdict
+    end note
+    note left of wait
+        gate: successor_kept
+    end note
+    note left of wait_leg
+        gate: leg_origin
     end note
     note left of wait_leg
         gate: leg_result

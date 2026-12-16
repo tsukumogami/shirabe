@@ -577,6 +577,79 @@ its issue, a roadmap can close with it, and the closing lines count it in
 `findings_open=`. A stopgap's rule row ends only once a release holds the
 fix (`references/state-keys.md`, Rule rows).
 
+## The Wait
+
+The `wait` state's Waking paragraph keeps to the steps; this is the detail
+behind them (`docs/designs/DESIGN-cf1-manager-wait.md`).
+
+One watcher, `scripts/wait-watch.sh --session <run>`, waits for the whole
+run while any holding is in flight, leg-bound or message-path alike. It
+blocks in short koto slices on the run's wake file and, between slices,
+reads GitHub once a minute for every pull request a holding in flight
+links. It prints one line and exits on the first of a ring (a leg result, a
+question raised to the run, a takeover), a checks finish not yet in
+`wait/checks_seen`, the bound, or a takeover koto refused. The harness's
+notice that a background command exited is your turn: nothing else gives
+you one while no person types.
+
+`wait-watch.sh --check --session <run>` runs on every visit and reads only
+this host's processes. `armed=yes` needs nothing. `armed=no` prints the
+arming command on its `arm:` line; run it in the background. `armed=extra`
+means more than one is running: run its `stop:` line,
+`wait-watch.sh --stop-extra --session <run>`, which keeps the newest and
+re-reads each pid's owner and command line before signalling it, so a
+reused pid is never signalled. `armed=not-needed` means no holding is in
+flight, and nothing is armed.
+
+**The cursor.** Every line ends with `cursor=<c>`, koto's wake cursor as of
+the watcher's last slice. Arm the next watcher with `--since <c>`, so a ring
+that arrived while you were mid-turn wakes it at once instead of waiting for
+the bound, and appends it already covered don't wake it again. Hold the
+cursor in your turn, never in the record or a file. With no cursor in hand
+(a fresh start, or after a compaction lost it), arm without `--since`: the
+first slice reads from now, and the check on the next visit is the backstop
+for anything that arrived in between.
+
+**The ticks.** Each cause's tick carries `wake` with the cause, since the
+run's log is the wake record (`coord-log.sh wake-record`). `cause=ring`
+ticks `leg` with `wake: ring`, then `leg` again until `leg_pick` offers
+none; those follow-up ticks carry no `wake`, so they stay in that ring's
+record, and the same ticks take in questions addressed to the run.
+`cause=checks` ticks `checks` with the line's `unit`, the whole line as
+printed as `report`, and `wake: checks`. `checks_facts` reads the line from
+that `report` (one that isn't the watcher's six-field checks line finishes
+`unreadable`, and the finish is never recorded as seen, so the next watcher
+wakes on it again), then re-reads the pull request, because the line may
+already be stale. `cause=superseded` stops the run as the Taken over paragraph says:
+tick nothing and arm nothing. A worker's message arrives as its own turn and
+ticks its event with `wake: message`.
+
+**The bound and the silence check.** A watcher that hears nothing for two
+hours prints `cause=bound`; tick `quiet` with `wake: bound`. That tick runs
+the quiet check, which flags any worker silent for 30 minutes, so a quiet
+lane spends one turn every two hours and a worker that went idle without a
+word is found within that. A quiet tick without `wake` isn't counted as a
+wake. A GitHub read that fails never ends the wait: the watcher backs its
+reads off to fifteen minutes, and a failure that lasts to the bound ends
+with `cause=bound`.
+
+**The crash rule.** A watcher that exits non-zero (koto failed, or a field
+of its line failed its pattern) prints no cause: arm again, with the cursor
+you hold. Its exit is still a turn, so a dead watcher wakes you rather than
+leaving you idle. A watcher that died without a notice (a restarted
+session) shows as `armed=no` on your next visit to `wait`, and you arm it
+there.
+
+**After a takeover.** The opener printed `outcome=continued` and
+`session=<new run>`: arm the first watcher on that session, in the same
+turn and before the first tick. On `leg_wake=supported` it also hears the
+legs earlier members opened.
+
+**A `time` pause.** While one stands, its minute brings the `resume` tick:
+one silent wait until that minute, which prints one line only then, is the
+one wait besides the watcher. Arm nothing else: no timer, scheduled wake,
+check-in or polling loop.
+
 ## The Off-Path Exit
 
 A unit can end some way the workflow doesn't list: a person merges its pull
@@ -664,10 +737,11 @@ request of its unit is open.
 
 Each wake counts for the record: a holding's Work row carries its Wakes,
 which `state-stored-set.sh --work` brings up to date from this run's log at
-each write (the events report, progress, leg, quiet, merged and resume, each
-counted for the worker it names, the leg it read or the topics a quiet sweep
-named), and the final count goes into an entry when the holding's row leaves
-Work.
+each write (the events report, progress, leg, quiet, merged, resume and
+checks, each counted for the worker it names, the leg it read or the topics
+a quiet sweep named), and the final count goes into an entry when the
+holding's row leaves Work. `coord-log.sh wake-record --session <run>`
+prints each wake with its time, cause, unit and whether its tick acted.
 
 A run another session has taken over (`session_superseded`) loses nothing
 when it stops: the newest session holds the record and the legs.
@@ -712,6 +786,37 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 `niwa dispatch --profile coordinator` with the invocation on the prompt's
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
+
+A coordinator dispatched as a parent's worker carries
+`--koto-leg=<request-id>:coordinate` on its brief's invocation line. The
+opener binds the run to that leg at a fresh open, after a takeover, or on a
+resume, and refuses any other leg name before koto runs, binding nothing. A
+takeover or resume whose bind koto refuses still opens the run, printing
+`leg_refused=<code>` with koto's words on stderr: report it up, since the run
+then answers no leg. Every terminal answers the leg with `outcome`, `scope`,
+`host` and `record`.
+
+A coordinator on its parent's `coordinate` leg hands its leg over too. The
+`--successor` dispatch keeps the successor's topic and harness id in the
+run's context (`coord/successor`, `coord/successor_id`), and the run's close,
+from `wait`'s `end`, `rotation_end` or `roadmap_close_step`, ends at
+`done_succeeded`: its leg result is `outcome: handed_over` with `successor`
+and `successor_id`. The id stays out of every report, message and record
+entry. koto refuses the successor its predecessor's leg, so the parent opens
+a new one: its `wait_leg` passes on the promoted result, and
+`dispatch-worker.sh --session <run> --releg` on that holding opens a new
+`coordinate` leg whose key holds the successor's harness id, prints
+`successor=<topic>`, `brief=` and `leg=`, and the parent messages the
+successor its brief. A dispatch the launch can't confirm from niwa's output
+keeps no id, and the run closes as before.
+
+A parent whose nested coordinator was superseded by a session nobody
+dispatched sees the leg `superseded` (koto's `bound_superseded`, from koto
+0.49.0): `--releg` closes the request with the rationale `superseded` and
+opens a new leg whose key holds no identity. A new dispatch that `continues`
+a stranded holding closes that holding's open leg the same way before its
+own leg opens, so a result the stranded worker promotes later never passes
+the wait.
 
 Message each worker you hold whose brief carries a context-size line that
 size lines in their briefs no longer apply: it compacts in place and hands

@@ -9,7 +9,7 @@ beside it. shirabe checks what a question contains and how it's shown. The
 procedure a session follows around these commands is in
 `references/question-procedure.md`.
 
-The commands need koto 0.48.0 or later on `PATH`. Every subcommand prints one
+The commands need koto 0.49.0 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
 standard error.
 
@@ -146,6 +146,28 @@ what koto's own `question-text` and `options` checks compare, and reads
 `show` only when calls with the same words carry different headers. With
 `--call` and `--position` it reads no header at all.
 
+**A reply the owner typed.** `answer <identity> --typed --option <label>`
+(or `--typed --words`) records a reply the owner typed in the session as
+their answer, with no prompt behind it. It runs only where the latest turn
+of the harness record is one the owner typed after the session's opening
+turn, the test `adopt` uses; any other turn exits 9 before koto is called.
+The record is the one koto reads: this harness session's single record under
+the account's home, found from the user database. With `CLAUDE_CONFIG_DIR`
+set, with no record there or with more than one, and in a run that reads
+unattended, it exits 9 too. A turn counts as typed when its entry is labelled
+as koto and the question guard read it: typed, queued while a turn ran, an
+accepted suggestion, or no prompt source. shirabe reads the turn's id and
+text from that record and hands koto the turn's pointer, the SHA-256 of its
+text and either the option label or the whole text (`--words`), the text on
+koto's standard input (`--words-file -`) so it never shows in the process
+list. koto checks the turn against the record it reads, including that the
+session's message right before the turn names the question by its header,
+stores the typed text with the answer, which then reads and counts as the
+owner's like a prompt answer, and refuses a question that is closed or no
+longer waiting on the owner. koto 0.51.0 and older can't record it: exit 3,
+and a later koto is asked whether its `decisions answer` lists `--typed`. A
+typed reply koto refuses is never kept, since the owner can type it again.
+
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
 then letters, digits, `.`, `_` and `-`. Anything else exits 1 before any koto
@@ -232,6 +254,39 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   one dispatched-by link, to its reviewer (or none), and is joined to the
   earlier run through `chain/parent`, so the origin names the reviewer, never
   the finished predecessor.
+
+  A dispatcher that can't answer isn't the recipient. One fenced by a
+  confirmed supersede (`koto session chain`) is replaced by the newest run
+  that superseded it, the run that took its place. The exception is when that
+  run is the raiser or another member of the raiser's own chain: then the
+  fenced run was the raiser's predecessor, and the recipient is read from the
+  fenced run's own origin. One koto records as cancelled
+  (`koto session hierarchy`) with no run superseding it is replaced by the
+  run that carried it, when its `coord/carried-by` key names one (a
+  `/coordinate` carry writes that key in the run it carried) and that run's
+  `coord/predecessor` names the dispatcher back, and otherwise stepped past
+  to its own origin. The pair is the one `pending` reads, so a key left
+  behind names no successor to either. The keys are read only for a
+  cancelled dispatcher, so a raise to a live one costs no extra read. A successor or
+  carrier that is dead too is judged the same way, at most 32 sessions in
+  all. This covers a run carried before shirabe 0.67.0, whose dispatched-by
+  link names the run it carried, a worker whose coordinator was taken over,
+  and a worker whose coordinator was carried into a new run.
+  A session with no origin of its own that superseded another run through
+  koto's fence (a takeover whose route link was never written) takes that
+  run's origin the same way. A takeover chain that never had a dispatcher
+  still goes to `person:owner`, as a run nothing dispatched does. A walk
+  that stepped past a dead dispatcher and finds no live one is refused with
+  exit 1, field `to`, nothing recorded, and a message naming the dead
+  dispatchers it stepped past: give `--to`. It never falls back to
+  `person:owner` then, since the chain had a dispatcher. The liveness reads
+  share a 10-second budget, and `koto session hierarchy` is read only for a
+  dispatcher no supersede fenced. A read that fails or runs out of time
+  leaves that dispatcher taken as live, as its origin names it, so a koto
+  that can't answer one (a malformed retention setting, say) doesn't stop the
+  raise. An anchor dispatcher is taken as the origin names it. `pass-up`
+  resolves the dispatcher it passes up to the same way; when that walk is
+  refused, its refusal names `--to person:owner`, which still works.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't
@@ -289,6 +344,17 @@ isn't listed, wherever it waits. With no position at all, `pending` fails
 (exit 1) naming `--in`; it never lists the whole store. `--person` takes only
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
+
+A session that took an earlier run's place also lists what waits on it in
+that run's tree, since a worker the earlier run dispatched sits there: the
+runs it superseded through koto's fence (`koto session chain`), and the runs
+a `/coordinate` carry carried into it, each found through its
+`coord/predecessor` key and counted only when that run's `coord/carried-by`
+names it back. Every listing reads its own `coord/predecessor` for this, one
+`koto context get`. At most the nearest three earlier runs are read, each
+with a combined read under the same cap, and `tree_unread` names the
+nearest run left out. A key read that fails leaves out only the run it would have
+found.
 
 The combined read shipped in koto 0.48.0. With an older koto, `pending`
 exits 3 naming the version it needs, and calls nothing past the version read.

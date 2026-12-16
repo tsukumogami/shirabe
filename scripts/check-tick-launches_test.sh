@@ -5,18 +5,25 @@
 #
 # Cases:
 #   the shipped tree passes: no template command, and no script one runs,
-#     launches `niwa dispatch` or `claude` without unsetting KOTO_SESSION_*
+#     launches `niwa dispatch` or `claude` after stripping KOTO_SESSION_*
+#     without giving it its own KOTO_HOME
 #   a copy of a shipped template with one offending gate added fails, naming
 #     the template line (the fixture that shows the check bites)
-#   in a fixture plugin root, each of these fails, named by template line or
-#     by script and line: a gate's `niwa dispatch`, a default action's
+#   in a fixture plugin root, each of these fails when it follows a strip of
+#     KOTO_SESSION_* or AWS_* with no KOTO_HOME, named by template line or by
+#     script and line: a gate's `niwa dispatch`, a default action's
 #     `claude -p`, a block-scalar command, a script a command runs, a script
 #     that script runs, a `"$NIWA" dispatch` and a `"$CLAUDE_BIN" -p`, and a
 #     Python argument list
-#   and each of these passes: the same launches after `unset KOTO_SESSION_*`
-#     or with `env -u KOTO_SESSION_...` on the line, a message that mentions
-#     claude or niwa dispatch, `claude agents`/`claude rm`, `niwa dispatch
-#     --help`, a comment, and a script nothing runs
+#   and each of these passes: the same launches keeping the settings, or
+#     stripping them with a KOTO_HOME given (an export, an `env` argument, a
+#     Python environment item), a message that mentions claude or niwa
+#     dispatch, `claude agents`/`claude rm`, `niwa dispatch --help`, a
+#     comment, and a script nothing runs
+#   a launch the check passes, run with the cloud backend and an AWS pair
+#     set, hands the worker the parent's KOTO_SESSION_* and AWS pair
+#     unchanged or a koto home that isn't the parent's; the one it fails hands
+#     it neither
 #   an allow record exempts the one call it names, a script run from
 #     elsewhere is still followed, a stale record fails, and a record with no
 #     reason is refused
@@ -82,7 +89,7 @@ if [ -f "$TPL" ]; then
             print
             print "      fixture_launch:"
             print "        type: command"
-            print "        command: '"'"'niwa dispatch \"take the next step\" --name fixture --detach'"'"'"
+            print "        command: '"'"'env -u KOTO_SESSION_BACKEND niwa dispatch \"take the next step\" --name fixture --detach'"'"'"
             done = 1
             next
         }
@@ -126,26 +133,26 @@ template "$F/koto-templates/a.md" <<'EOF'
     gates:
       go:
         type: command
-        command: 'niwa dispatch "do it" --name x --detach'
+        command: 'env -u KOTO_SESSION_BACKEND niwa dispatch "do it" --name x --detach'
 EOF
 run --root "$F"
-expect_fail "a gate command that runs niwa dispatch fails" "koto-templates/a.md:10: the command, its line 1: launches niwa dispatch"
+expect_fail "a gate command that strips KOTO_SESSION_* and runs niwa dispatch fails" "koto-templates/a.md:10: the command, its line 1: launches niwa dispatch"
 
 # A default action's claude -p, double-quoted YAML.
 fresh
 template "$F/skills/demo/koto-templates/b.md" <<'EOF'
     default_action:
-      command: "claude -p \"summarize\" > out.txt"
+      command: "env -u AWS_SECRET_ACCESS_KEY claude -p \"summarize\" > out.txt"
 EOF
 run --root "$F"
-expect_fail "a default action that runs claude -p fails" "skills/demo/koto-templates/b.md:8: the command, its line 1: launches claude"
+expect_fail "a default action that strips an AWS_* credential and runs claude -p fails" "skills/demo/koto-templates/b.md:8: the command, its line 1: launches claude"
 
 # A block-scalar command.
 fresh
 template "$F/koto-templates/c.md" <<'EOF'
     default_action:
       command: >-
-        cd "{{SESSION_DIR}}" &&
+        cd "{{SESSION_DIR}}" && unset KOTO_SESSION_BACKEND &&
         claude --print "go"
       fallback: none
 EOF
@@ -169,41 +176,59 @@ say() { printf '%s\n' "$*" >&2; }
 EOF
 script "$F/skills/demo/scripts/inner.sh" <<'EOF'
 #!/usr/bin/env bash
+unset KOTO_SESSION_BACKEND KOTO_SESSION_CLOUD_BUCKET
 NIWA="${NIWA:-niwa}"
 say "starting niwa dispatch for the worker"
 "$NIWA" dispatch "$PROMPT" --name "$1" --detach
 EOF
 run --root "$F"
-expect_fail "a script two calls down that runs \"\$NIWA\" dispatch fails" "koto-templates/d.md:8 runs skills/demo/scripts/inner.sh:4: launches niwa dispatch"
+expect_fail "a script two calls down that runs \"\$NIWA\" dispatch fails" "koto-templates/d.md:8 runs skills/demo/scripts/inner.sh:5: launches niwa dispatch"
 case "$OUT" in
-    *inner.sh:3*) fail "a message naming niwa dispatch was read as a launch: [$OUT]" ;;
+    *inner.sh:4*) fail "a message naming niwa dispatch was read as a launch: [$OUT]" ;;
     *) pass "a message naming niwa dispatch is not a launch" ;;
 esac
 
-# The same script, unsetting KOTO_SESSION_* first, passes.
+# The same script, keeping the settings, passes.
+script "$F/skills/demo/scripts/inner.sh" <<'EOF'
+#!/usr/bin/env bash
+NIWA="${NIWA:-niwa}"
+"$NIWA" dispatch "$PROMPT" --name "$1" --detach
+EOF
+run --root "$F"
+expect_pass "a launch that keeps KOTO_SESSION_* passes"
+
+# Stripping them passes once the worker has its own koto home.
 script "$F/skills/demo/scripts/inner.sh" <<'EOF'
 #!/usr/bin/env bash
 NIWA="${NIWA:-niwa}"
 unset KOTO_SESSION_BACKEND KOTO_SESSION_CLOUD_BUCKET KOTO_SESSION_CLOUD_ACCESS_KEY KOTO_SESSION_CLOUD_SECRET_KEY
+export KOTO_HOME="$WORKER_DIR/koto"
 "$NIWA" dispatch "$PROMPT" --name "$1" --detach
 EOF
 run --root "$F"
-expect_pass "a launch after unset KOTO_SESSION_* passes"
+expect_pass "a launch after unset KOTO_SESSION_* and an exported KOTO_HOME passes"
 
-# env -u on the launch line itself passes; a launch above the unset does not.
+# env -u on the launch line itself fails without a KOTO_HOME and passes with
+# one; a launch above the strip keeps the settings and passes.
 script "$F/skills/demo/scripts/inner.sh" <<'EOF'
 #!/usr/bin/env bash
 env -u KOTO_SESSION_BACKEND -u KOTO_SESSION_CLOUD_BUCKET "$CLAUDE_BIN" -p "go"
 EOF
 run --root "$F"
-expect_pass "a launch through env -u KOTO_SESSION_* on its own line passes"
+expect_fail "a launch through env -u KOTO_SESSION_* on its own line fails" "skills/demo/scripts/inner.sh:2: launches claude"
+script "$F/skills/demo/scripts/inner.sh" <<'EOF'
+#!/usr/bin/env bash
+env -u KOTO_SESSION_BACKEND -u KOTO_SESSION_CLOUD_BUCKET KOTO_HOME="$WORKER_DIR/koto" "$CLAUDE_BIN" -p "go"
+EOF
+run --root "$F"
+expect_pass "the same env -u launch with KOTO_HOME=<dir> on the line passes"
 script "$F/skills/demo/scripts/inner.sh" <<'EOF'
 #!/usr/bin/env bash
 "$CLAUDE_BIN" -p "go"
 unset KOTO_SESSION_BACKEND
 EOF
 run --root "$F"
-expect_fail "a \"\$CLAUDE_BIN\" -p before the unset fails" "skills/demo/scripts/inner.sh:2: launches claude"
+expect_pass "a \"\$CLAUDE_BIN\" -p before the unset keeps the settings and passes"
 
 # Launches that hide behind a path, a shell's -c, or a harmless subcommand on
 # the same line.
@@ -215,14 +240,15 @@ for body in \
     'sh -c "niwa dispatch t --detach"' \
     'claude --version && claude -p "go"' \
     'niwa dispatch --help >/dev/null; niwa dispatch "$PROMPT" --name x'; do
-    printf '#!/usr/bin/env bash\n%s\n' "$body" >"$F/skills/demo/scripts/inner.sh"
+    printf '#!/usr/bin/env bash\nunset KOTO_SESSION_BACKEND\n%s\n' "$body" >"$F/skills/demo/scripts/inner.sh"
     run --root "$F"
-    expect_fail "a launch written as [$body] fails" "skills/demo/scripts/inner.sh:2: launches"
+    expect_fail "a launch written as [$body] after a strip fails" "skills/demo/scripts/inner.sh:3: launches"
 done
 
 # What is not a launch.
 script "$F/skills/demo/scripts/inner.sh" <<'EOF'
 #!/usr/bin/env bash
+unset KOTO_SESSION_BACKEND
 # claude -p "a comment is not a launch"; niwa dispatch "nor is this"
 CLAUDE_CLI="${CLAUDE_CLI:-claude}"
 AG=$("$CLAUDE_CLI" agents --json --all) || say "claude agents could not be read"
@@ -244,6 +270,7 @@ template "$F/koto-templates/e.md" <<'EOF'
 EOF
 script "$F/scripts/unused.sh" <<'EOF'
 #!/usr/bin/env bash
+unset KOTO_SESSION_BACKEND
 claude -p "never run from a tick"
 EOF
 run --root "$F"
@@ -260,14 +287,22 @@ import subprocess
 subprocess.run(["claude", "-p", "go"], check=True)
 EOF
 run --root "$F"
-expect_fail "a Python script that runs [\"claude\", ...] fails" "runs scripts/spawn.py:2: launches claude or niwa dispatch"
+expect_pass "a Python script that runs [\"claude\", ...] keeping its environment passes"
 script "$F/scripts/spawn.py" <<'EOF'
 import os, subprocess
 env = {k: v for k, v in os.environ.items() if not k.startswith("KOTO_SESSION_")}
 subprocess.run(["claude", "-p", "go"], check=True, env=env)
 EOF
 run --root "$F"
-expect_pass "the same Python launch with KOTO_SESSION_* dropped from its environment passes"
+expect_fail "the same Python launch with KOTO_SESSION_* dropped from its environment fails" "runs scripts/spawn.py:3: launches claude or niwa dispatch"
+script "$F/scripts/spawn.py" <<'EOF'
+import os, subprocess
+env = {k: v for k, v in os.environ.items() if not k.startswith("KOTO_SESSION_")}
+env["KOTO_HOME"] = os.path.join(os.environ["WORKER_DIR"], "koto")
+subprocess.run(["claude", "-p", "go"], check=True, env=env)
+EOF
+run --root "$F"
+expect_pass "  ... and passes with its own KOTO_HOME in that environment"
 
 # --- the allow records -------------------------------------------------------
 
@@ -284,10 +319,11 @@ EOF
 script "$F/scripts/worker.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = --imported ] && exit 0
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 niwa dispatch "$PROMPT" --name "$2"
 EOF
 run --root "$F"
-expect_fail "without a record, the call into a launching script fails" "runs scripts/worker.sh:3: launches niwa dispatch"
+expect_fail "without a record, the call into a launching script fails" "runs scripts/worker.sh:4: launches niwa dispatch"
 printf '# a comment\nscripts/caller.sh\tscripts/worker.sh\tcaller.sh runs it only with --imported, which exits first\n' \
     >"$F/scripts/check-tick-launches.allow"
 run --root "$F"
@@ -300,7 +336,7 @@ template "$F/koto-templates/h.md" <<'EOF'
         command: '"{{PLUGIN_ROOT}}/scripts/worker.sh" --now'
 EOF
 run --root "$F"
-expect_fail "the callee is still followed from a command the record doesn't name" "koto-templates/h.md:10 runs scripts/worker.sh:3: launches niwa dispatch"
+expect_fail "the callee is still followed from a command the record doesn't name" "koto-templates/h.md:10 runs scripts/worker.sh:4: launches niwa dispatch"
 rm -f "$F/koto-templates/h.md"
 
 printf 'scripts/caller.sh\tscripts/gone.sh\tno longer called\n' >>"$F/scripts/check-tick-launches.allow"
@@ -310,6 +346,68 @@ expect_fail "a record naming a call nothing makes is stale and fails" "stale rec
 printf 'scripts/caller.sh\tscripts/worker.sh\n' >"$F/scripts/check-tick-launches.allow"
 run --root "$F"
 if [ "$RC" -eq 2 ]; then pass "a record with no reason is refused (exit 2)"; else fail "a record with no reason: exit $RC, err [$ERR]"; fi
+
+# --- what a launched worker's koto is handed ----------------------------------
+
+# Each launch below is checked, then run with the cloud backend and an AWS
+# pair set, in front of a stub `claude` that records what the worker's koto
+# would be handed: every KOTO_SESSION_* variable, the AWS pair, and the koto
+# home koto resolves (KOTO_HOME when set, else $HOME/.koto). A launch the
+# check passes must hand the worker the parent's settings unchanged or a koto
+# home that isn't the parent's; the one it fails hands it neither, which is
+# why it fails. The endpoint is a closed local port: nothing here reaches a
+# bucket.
+mkdir -p "$T/stub-bin" "$T/worker"
+cat >"$T/stub-bin/claude" <<'EOF'
+#!/bin/sh
+{
+    env | grep -E '^(KOTO_SESSION_[A-Za-z0-9_]*|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY)=' | LC_ALL=C sort
+    printf 'koto_home=%s\n' "${KOTO_HOME:-$HOME/.koto}"
+} >"$STUB_RECORD"
+EOF
+chmod +x "$T/stub-bin/claude"
+PARENT_HOME_KOTO="$HOME/.koto"
+# handed <body>: run <body> as the script a tick reaches, with cloud settings
+# set and KOTO_HOME unset (the parent's koto home is $HOME/.koto), and print
+# `kept` when the worker saw the parent's settings unchanged, `own-home` when
+# its koto home differs, `neither` otherwise.
+handed() {
+    local want
+    want=$(printf '%s\n' \
+        AWS_ACCESS_KEY_ID=AKIAFIXTUREONLY000 AWS_SECRET_ACCESS_KEY=fixture-secret \
+        KOTO_SESSION_BACKEND=cloud KOTO_SESSION_CLOUD_BUCKET=fixture-bucket \
+        KOTO_SESSION_CLOUD_ENDPOINT=http://127.0.0.1:9 KOTO_SESSION_CLOUD_REGION=us-east-1 | LC_ALL=C sort)
+    printf '#!/usr/bin/env bash\n%s\n' "$1" >"$T/launch.sh"
+    rm -f "$T/handed"
+    ( unset KOTO_HOME
+      export PATH="$T/stub-bin:$PATH" STUB_RECORD="$T/handed" WORKER_DIR="$T/worker" CLAUDE_BIN=claude
+      export KOTO_SESSION_BACKEND=cloud KOTO_SESSION_CLOUD_BUCKET=fixture-bucket \
+          KOTO_SESSION_CLOUD_ENDPOINT=http://127.0.0.1:9 KOTO_SESSION_CLOUD_REGION=us-east-1 \
+          AWS_ACCESS_KEY_ID=AKIAFIXTUREONLY000 AWS_SECRET_ACCESS_KEY=fixture-secret
+      "$BASH_BIN" "$T/launch.sh" ) >/dev/null 2>&1
+    [ -f "$T/handed" ] || { echo missing; return; }
+    if [ "$(grep -v '^koto_home=' "$T/handed")" = "$want" ]; then echo kept
+    elif [ "$(sed -n 's/^koto_home=//p' "$T/handed")" != "$PARENT_HOME_KOTO" ]; then echo own-home
+    else echo neither; fi
+}
+for case in \
+    'pass|kept|claude -p "go"' \
+    'pass|own-home|env -u KOTO_SESSION_BACKEND -u KOTO_SESSION_CLOUD_BUCKET -u AWS_SECRET_ACCESS_KEY KOTO_HOME="$WORKER_DIR/koto" "$CLAUDE_BIN" -p "go"' \
+    'fail|neither|env -u KOTO_SESSION_BACKEND -u KOTO_SESSION_CLOUD_BUCKET "$CLAUDE_BIN" -p "go"'; do
+    verdict=${case%%|*}; rest=${case#*|}; want=${rest%%|*}; body=${rest#*|}
+    fresh
+    template "$F/koto-templates/w.md" <<'EOF'
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/scripts/launch.sh"'
+EOF
+    printf '#!/usr/bin/env bash\n%s\n' "$body" >"$F/scripts/launch.sh"
+    run --root "$F"
+    if [ "$verdict" = pass ]; then expect_pass "the check passes [$body]"
+    else expect_fail "the check fails [$body]" "runs scripts/launch.sh:2: launches claude"; fi
+    got=$(handed "$body")
+    if [ "$got" = "$want" ]; then pass "  ... and its worker is handed: $want"
+    else fail "  ... its worker should be handed [$want], got [$got]: $(cat "$T/handed" 2>/dev/null | sed 's/SECRET_ACCESS_KEY=.*/SECRET_ACCESS_KEY=.../')"; fi
+done
 
 # --- usage ------------------------------------------------------------------
 

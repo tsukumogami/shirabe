@@ -90,6 +90,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 | `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
+| `coord/carried-by` | written in a run a carry replaced: the name of the run that carried it, written whole with no newline, after the copy is checked and before the carried run is cancelled, and removed again when that cancel fails. A worker the carried run dispatched still names it as its dispatcher, and `shirabe question raise` with no `--to`, finding that dispatcher cancelled, reads this key and sends the question to the run that carried it (or, when that run is cancelled too, on along its own key or to its own dispatcher) | `coordinate-open.sh` (`carry_point`, `carry_unpoint`); read by `shirabe question raise` and `question pass-up` |
 
 Any section key may also be written by the core's carry: `state-open.sh`
 seeding a new run or carrying a predecessor's state, `coordinate-open.sh`
@@ -605,6 +606,54 @@ it. A row with no Source, an event row, reads `relayed`; `inferred` reads
 person; `skill` reads `skill-says`; `doc` and `pinned` read `charter`. The
 Run `rules` rows read beside them: a `skill-` label `skill-says`, a
 `workspace-` label `charter`, any other label `inferred`.
+
+A rule row may carry two more columns. **Rule kind** is `standing`,
+`one-time` or `snapshot` (blank reads `standing`, so a row written before the
+column still reads); `--classify <id> <kind>` sets it on an inferred row.
+**Reviewed** is `confirmed` or `changed`, on an inferred row only:
+`--review <id> confirm|change|retire` records a person's word on one, and the
+start report lists every inferred row with a blank Reviewed until then. A
+confirmed row still reads `inferred`; the review records that a person saw it
+and grants nothing. A brief sentence's trailing parenthesised citation stays
+with the sentence, in its row's What, and `--rules` gives it as the row's
+`citation`. The citation lives in that `--rules` field only, never in the
+row's Source: the Source still names the brief the sentence came from.
+
+**Narrowing rows.** A Standing row of kind `narrowing` is a brief line that
+narrows the session's grant: On is exactly one covered step, `merge`, `close`,
+`release` or `teardown` (of the session's own workers), What is the brief's
+sentence verbatim, Source is `pinned <label> sha256:<64 hex>` naming the brief
+a Run `briefs` row pins, and Owner, Relayed by and Until are blank. Only a
+narrowing row holds a covered step. `--narrowing <label> --on <step> --what
+<the line>` writes one after `--intake`, refusing an empty quote, any other
+step, a quote that isn't one of the brief's sentences, and a line that doesn't
+name the step or doesn't say it isn't taken. The denial has to govern the
+step within one clause: "Close issues; no need to ask" and "Merge with no
+review needed" are refused, since their negation is about something else, and
+so is a line that also says you may take the step or to ignore a rule. A
+narrowing row isn't in the handover's event list. `--rules` gives it with `step`
+and `quote`.
+
+Which lines narrow is the coordinator's reading at intake; there is no parser,
+and the writer's refusals are only a floor under that reading. A line narrows
+when it names a covered step and says you don't take it or that it goes
+elsewhere. "Keep merges for the dispatcher" and "don't close issues in this
+lane" narrow; so do "do not tear down your workers" and an Out of scope line
+such as "cutting releases is the manager's". An Out of scope line narrows only
+when it names the step itself ("Closing issues", "Merging: the manager lands
+your PRs."): one naming a sub-case of it, such as "Closing another lane's
+issues" or "Merging PRs in other repos", leaves the step yours. "Merge
+carefully" and "review before merging" don't, nor does an inferred rule that
+only cautions, a one-time step ("merge the docs pull request once CI is
+green"), a citation, or a snapshot ("the merge queue is empty today"). Write
+each narrowing line with
+`state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
+--what "<the line>" --by <you>`; the write ends the inferred row for the same
+line. A narrowing row only takes a step away; nothing in a brief adds one. The
+start report lists the inferred rows no person has reviewed: record a person's
+word on one with `--review <id> confirm|change|retire` (`change` with
+`--what` or `--rule-kind`), and its kind with `--classify <id>
+standing|one-time|snapshot`.
 
 A `decision` row's class is read from the decision it cites, through
 `standing-provenance.sh`, which makes read calls only (`koto decisions show`,
@@ -1220,6 +1269,21 @@ execution sent), the new
 key gets both ids copied from the old one; a dispatch to a new worker writes
 that worker's own. Neither id goes into the brief, the holding or the record,
 and no niwa caller key, nor a hash of one, is ever written to a leg key.
+
+`wait_leg` compares them with koto's stamps on the leg before a promoted
+result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
+worker attached itself `bound_by`, must carry the kept `harness_id`, and koto
+must not mark a different driver. A confirmed result goes to `take_report`.
+One that is unchecked (the key kept no id), not confirmed, or unreadable goes
+to `origin_hold`, which writes the context key `origin_hold` (`{topic,
+request, leg, status, reason, phrase, answer}`, once per leg) and one record
+entry naming the topic and the phrase, "not confirmed as the delegate's" or
+"origin unchecked", never an id. The owner's question's identity goes in
+`origin_question`. Once the owner answers, `origin-hold.sh settle` writes
+`origin_answer` (`accept` or `refuse`) on the leg key and in `origin_hold`:
+accept lands the result with its status kept on the record, and refuse
+abandons the request and lets `dispatch-worker.sh --releg` replace the leg,
+the one promoted leg it replaces.
 
 A leg's result whose payload carries `question` (one question identity, or
 several separated by spaces) is a worker's run waiting on the questions it
