@@ -614,9 +614,11 @@ enum ValidateOutcome {
 }
 
 /// What happened to one input named on the command line of a per-file run.
-/// Each path gets exactly one, decided before any `--check` filtering, and
-/// the run's outcome is folded from these rather than from the findings the
-/// filter kept.
+/// Each path gets exactly one, decided before any `--check` filtering. Today
+/// only `Unreadable` decides part of the outcome by itself (see
+/// [`Disposition::outcome`]); violations, a schema skip and a frontmatter
+/// that won't parse still reach the outcome through the findings that
+/// `validate_one_input` merges as it goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Disposition {
     /// Read and run through its checks.
