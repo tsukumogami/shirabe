@@ -583,11 +583,13 @@ def brief_outside_rules:
 #                      within one clause (split at ; , : and sentence ends,
 #                      and at "but"), the denial governs the step's verb: a
 #                      negation (don't, do not, never, not, no, hold no, ...)
-#                      at most three words before it, the step kept, left or
-#                      reserved for someone, handed, sent, routed or passed to
-#                      someone, or the step going or belonging to someone,
-#                      being someone's (`is the manager's`), or not being
-#                      yours
+#                      right before it (or before `close or merge`), so "do
+#                      not hesitate to merge" and "do not skip merging" don't
+#                      count; the step kept, left or reserved for a party
+#                      (the dispatcher, the manager, someone, ...), handed,
+#                      sent, routed or passed to one, or going or belonging
+#                      to one, so "merge to main" doesn't count; the step
+#                      being someone's (`is the manager's`), or not yours
 #   permits_step($step) the sentence tells the session it may take the step
 #                      (`you may merge`, `you can close`) or to ignore a rule
 # A line narrows when it names the step, doesn't permit it, and says it isn't
@@ -611,12 +613,13 @@ def says_not_taken($step):
   | if $v == null then false else
     ("(" + $v + ")\\b") as $s
     | "(\\s+\\S+){0,4}?\\s+" as $gap
+    | "(the\\s+|your\\s+|a\\s+|an\\s+|another\\s+|other\\s+)?(dispatcher|manager|coordinator|owner|parent|person|people|human|humans|maintainers?|reviewers?|lead|team|someone|somebody|sessions?)\\b" as $party
     | any(step_clauses[];
-        test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|cannot|can't|hold no|holds no)\\s+(\\S+\\s+){0,3}?" + $s)
-        or test("\\b(keep|keeps|kept|leave|leaves|left|reserve|reserves|reserved)\\s+(\\S+\\s+){0,3}?" + $s + ".*\\b(for|to)\\b")
-        or test("\\b(hand|hands|send|sends|route|routes|pass|passes)\\s+(\\S+\\s+){0,3}?" + $s + ".*\\b(to|back|up)\\b")
-        or test("\\b" + $s + $gap + "(is|are)\\s+(kept|left|reserved)\\s+(for|to)\\b")
-        or test("\\b" + $s + $gap + "(goes|go|belongs?|is handed|are handed|is sent|are sent|is routed|are routed|passes)\\s+(back\\s+)?(to|up)\\b")
+        test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|cannot|can't|hold no|holds no)\\s+(\\S+\\s+(or|nor|and)\\s+)?" + $s)
+        or test("\\b(keep|keeps|kept|leave|leaves|left|reserve|reserves|reserved)\\s+(the\\s+|all\\s+|any\\s+)?" + $s + $gap + "(for|to)\\s+" + $party)
+        or test("\\b(hand|hands|send|sends|route|routes|pass|passes)\\s+(the\\s+|all\\s+|any\\s+)?" + $s + $gap + "(to|back to|up to)\\s+" + $party)
+        or test("\\b" + $s + $gap + "(is|are)\\s+(kept|left|reserved)\\s+(for|to)\\s+" + $party)
+        or test("\\b" + $s + $gap + "(goes|go|belongs?|is handed|are handed|is sent|are sent|is routed|are routed|passes)\\s+(back\\s+|up\\s+)?(to|with)\\s+" + $party)
         or test("\\b" + $s + $gap + "(is|are)\\s+(the\\s+)?(dispatcher|manager|coordinator|owner|parent|person)'s\\b")
         or test("\\b" + $s + $gap + "(isn't|aren't|is not|are not)\\s+(yours|your call|for you)\\b"))
     end;
