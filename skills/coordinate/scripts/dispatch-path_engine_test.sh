@@ -124,6 +124,8 @@ cp "$HERE/../references/entry-points.tsv" "$PR/skills/coordinate/references/"
 # state-common.sh sources scripts/lib/claim-state.sh from the plugin root.
 mkdir -p "$PR/scripts/lib"
 cp "$HERE/../../../scripts/lib/claim-state.sh" "$PR/scripts/lib/"
+# dispatch-worker.sh reads and mints the fleet id with scripts/fleet-id.sh.
+cp "$HERE/../../../scripts/fleet-id.sh" "$PR/scripts/"
 export ST="$T/state"
 mkdir -p "$ST"
 printf '[]\n' >"$ST/rows.json"
