@@ -20,6 +20,13 @@
 # bare values, land the same way. A failed sub-issue POST records the
 # pointer, prints `failed link` and exits 4; the next run links it.
 #
+# No visibility: a roadmap in an internal repository is paired like a public
+# one; on a private roadmap whose M2 still carries `**Public title:**` and
+# `**Public text:**` lines, M2's issue lands in the roadmap's repository with
+# its own title and body, neither public field reaching any call, and the
+# lines stay in the file. Across ensure, check and sync no call reads a
+# repository's visibility.
+#
 # The pointer pull request, ensure without --no-pr, in a git fixture
 # repository with a bare origin: on the one-milestone roadmap it creates the
 # issues as --no-pr does, pushes one commit holding the pointers to the branch
@@ -44,19 +51,22 @@
 # as completed; an In progress issue closed by hand is a disagreement (exit
 # 1) that sync reopens; a Done roadmap's own issue closes. A link that failed
 # after the create is made on the next ensure or sync, and a second run
-# prints unchanged. A failed read exits 4 naming the sync that redoes it.
+# prints unchanged; a recorded older pointer in another repository, of the
+# same owner or not, is left unlinked and still synced. A failed read exits 4
+# naming the sync that redoes it.
 #
 # Adoption: an issue made and not recorded (open or closed, a milestone's or
 # the roadmap's own) by the caller's login with the exact title is adopted,
 # with no create and no edit, and a second run is unchanged; another login's,
 # or a title differing in case or whitespace, is not; two matches refuse the
-# milestone as ambiguous, naming both, and the others go ahead. An older roadmap's
-# populate table: an issue in the allowed place is adopted, one elsewhere is
-# named not-adopted and a new one created. A Draft or Done roadmap gets no gh
-# call and no edit, unless --activating. check prints missing for an
-# unfinished milestone with no pointer and leak-drift for a published pair
-# whose text or landing visibility changed, with no write; sync repairs
-# toward the table and a second sync is unchanged.
+# milestone as ambiguous, naming both, and the others go ahead. An adopted
+# issue that is already a sub-issue keeps its parent. An older roadmap's
+# populate table: an issue in the roadmap's repository is adopted, one
+# elsewhere is named not-adopted and a new one created. A Draft or Done
+# roadmap gets no gh call and no edit, unless --activating. check prints
+# missing for an unfinished milestone with no pointer, and nothing for a
+# private or internal roadmap's recorded issues whatever public fields it
+# holds; sync repairs toward the table and a second sync is unchanged.
 #
 # Usage: bash skills/roadmap/scripts/roadmap-issues_test.sh
 set -uo pipefail
@@ -81,7 +91,8 @@ eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi
 N=0
 # world <fixture> [<owner/repo> <visibility>]...: a fresh gh stand-in whose
 # `gh repo view` is acme/widgets (public) plus the repositories named, and a
-# copy of the fixture at $RM, in a docs/roadmaps directory of its own.
+# copy of the fixture at $RM, in a docs/roadmaps directory of its own. The
+# stand-in serves issues only in a repository it holds a visibility for.
 world() {
     N=$((N + 1))
     export RI_GH="$T/gh$N"
@@ -99,6 +110,9 @@ world() {
 }
 # writes: the recorded calls that change something on GitHub.
 writes() { grep -E '^(issue (create|edit|close|reopen)|api --method (POST|PATCH|PUT|DELETE))' "$RI_GH/calls"; }
+# repo_reads: the recorded calls that read a repository itself
+# (`api repos/<owner>/<repo>`, no path below it), as a visibility read does.
+repo_reads() { grep -E '^api repos/[^/ ]+/[^/ ]+( |$)' "$RI_GH/calls"; }
 # m_issue <TAG>: the milestone's **Issue:** line.
 m_issue() { awk -v h="### $1:" 'index($0, h) == 1 { m = 1; next } /^### / { m = 0 } m && /^\*\*Issue:\*\*/ { print; exit }' "$RM"; }
 # set_issue <TAG> <value>: the milestone's **Issue:** line set to the value,
@@ -449,8 +463,8 @@ eq "sync --tag naming no milestone is usage" 64 $?
 
 # ---- a private roadmap ----------------------------------------------------
 # private_world: ROADMAP-private.md in acme/vault (private). M2's Issue line
-# names acme/pub (public) and carries public fields; M3 records
-# acme/build-kit#5 (private), already a sub-issue.
+# names acme/pub (public) and still carries **Public title:** and **Public
+# text:** lines; M3 records acme/build-kit#5 (private), already a sub-issue.
 private_world() {
     world ROADMAP-private.md acme/vault private acme/pub public acme/build-kit private
     echo acme/vault > "$RI_GH/repo"
@@ -474,6 +488,52 @@ eq "  ... and recorded on the branch" "**Issue:** acme/vault#3" "$(git -C "$ORIG
 eq "the pull request's title names the roadmap's path" "Record the issue pointers of docs/roadmaps/ROADMAP-private.md" "$(cat "$RI_GH/prs/1.title")"
 eq "  ... and the commit message carries it" "docs(roadmap): Record the issue pointers of docs/roadmaps/ROADMAP-private.md" "$(git -C "$ORIGIN" log -1 --format=%s roadmap-issues/private)"
 eq "the title, body and commit message name neither acme/pub nor M2's issue" "" "$(prtext 1 | grep -E 'acme/pub|#')"
+
+echo "== an internal roadmap is paired like a public one =="
+world ROADMAP-one.md
+echo internal > "$RI_GH/vis/acme_widgets"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure exits 0, creating and linking its issues" "0 created roadmap acme/widgets#1
+created M1 acme/widgets#2
+linked M1 acme/widgets#2
+recorded $RM" "$RC $OUT"
+eq "  ... with no refusal" "" "$(grep '^refused' <<< "$OUT")"
+eq "  ... M1's issue a sub-issue of the roadmap's" "acme/widgets#1 acme/widgets#2" "$(cat "$RI_GH/links")"
+eq "  ... and no read of the repository itself" "" "$(repo_reads)"
+
+echo "== a private roadmap whose M2 still carries public fields =="
+PT="Search installed plugins by name"
+PX="Add a command that lists the installed plugins matching a name."
+private_world
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure exits 0, M2 created and linked in the roadmap's repository" "0 created roadmap acme/vault#1
+created M1 acme/vault#2
+linked M1 acme/vault#2
+created M2 acme/vault#3
+linked M2 acme/vault#3
+unchanged acme/build-kit#5
+recorded $RM" "$RC $OUT"
+eq "  ... M2's issue titled with the milestone's own title" "The public search command" "$(cat "$RI_GH/issues/acme_vault_3.title")"
+eq "  ... and its body the Outcome and Evidence" "The internal index from docs/index.md answers the public command, as planned in the private roadmap.
+
+Evidence:
+- A reviewer runs the command and sees the answer." "$(cat "$RI_GH/issues/acme_vault_3.body")"
+eq "  ... neither public field in any call or issue" "" "$(grep -rF -e "$PT" -e "$PX" "$RI_GH/calls" "$RI_GH/issues")"
+eq "  ... and both public lines left in the file as they were" "$(grep '^\*\*Public ' "$FX/ROADMAP-private.md")" "$(grep '^\*\*Public ' "$RM")"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "check on it prints nothing and exits 0" "0 " "$RC $OUT"
+public_field text "Mirrors the Vault index for everyone."
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "  ... and still nothing once the public text names the roadmap's repository" "0 " "$RC $OUT"
+echo internal > "$RI_GH/vis/acme_vault"
+OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+eq "  ... or the roadmap's repository reads internal" "0 " "$RC $OUT"
+OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
+eq "sync on it prints only unchanged lines" "0 unchanged acme/vault#2
+unchanged acme/vault#3
+unchanged acme/build-kit#5
+unchanged acme/vault#1" "$RC $OUT"
+eq "across ensure, check and sync no call reads a repository's visibility" "" "$(repo_reads)"
 
 # ---- adoption: an issue made and not recorded ----------------------------
 # own_issue <owner/repo> <n> <title> [<STATE> [<author>]]: an issue already
@@ -557,6 +617,31 @@ eq "  ... and still opens the pull request for M2" "pr https://github.com/acme/w
 eq "  ... recording M2's issue on the branch" "**Issue:** acme/widgets#4" "$(git -C "$ORIGIN" show roadmap-issues/two:docs/roadmaps/ROADMAP-two.md | grep -F '**Issue:**')"
 eq "  ... naming neither candidate" "" "$(prtext 1 | grep -E '#|acme/')"
 
+echo "== an adopted issue that is already a sub-issue =="
+world ROADMAP-one.md
+own_issue acme/widgets 1 "$M1T"
+echo "acme/widgets#9 acme/widgets#1" > "$RI_GH/links"
+OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
+eq "ensure adopts it and links nothing" "0 created roadmap acme/widgets#2
+adopted M1 acme/widgets#1
+recorded $RM" "$RC $OUT"
+eq "  ... no sub-issue add, its parent kept" "|acme/widgets#9 acme/widgets#1" "$(grep 'sub_issues' "$RI_GH/calls")|$(cat "$RI_GH/links")"
+
+echo "== an older pointer in another repository, with no parent =="
+for r in acme/tools other/tools; do
+    ensured
+    echo public > "$RI_GH/vis/$(printf '%s' "$r" | tr '/' '_')"
+    own_issue "$r" 4 "Elsewhere" CLOSED
+    status "In progress"
+    sed "s|^\*\*Issue:\*\* acme/widgets#2\$|**Issue:** $r#4|" "$RM" > "$T/st" && cat "$T/st" > "$RM"
+    eq "[$r] M1 records the older pointer" "**Issue:** $r#4" "$(m_issue M1)"
+    OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
+    eq "[$r] sync reopens it and links nothing" "0 reopened $r#4
+unchanged acme/widgets#1" "$RC $OUT"
+    eq "  ... no sub-issue add" "" "$(grep 'sub_issues' "$RI_GH/calls")"
+    eq "  ... the links as ensure left them" "acme/widgets#1 acme/widgets#2" "$(cat "$RI_GH/links")"
+done
+
 echo "== an older roadmap whose populate table lists issues =="
 world ROADMAP-legacy.md
 own_issue acme/widgets 12 "Plugin search" OPEN someone
@@ -584,9 +669,9 @@ echo acme/vault > "$RI_GH/repo"
 sed 's#https://github.com/acme/widgets/issues/12#https://github.com/acme/pub/issues/7#' "$RM" > "$T/lg" && cat "$T/lg" > "$RM"
 own_issue acme/pub 7 "Plugin search"
 OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
-eq "a private roadmap's older public issue, M1 with no public fields: a new one in the roadmap's repository" "0 created M1 acme/vault#2
+eq "an older issue in another repository of the owner: a new one in the roadmap's repository" "0 created M1 acme/vault#2
 not-adopted M1 acme/pub#7 -- close it by hand" "$RC $(grep 'M1' <<< "$OUT" | grep -v '^linked')"
-eq "  ... the public issue never read or linked" "" "$(grep -e 'acme/pub/issues' -e 'sub_issues.*pub' "$RI_GH/calls")"
+eq "  ... the older issue never read or linked" "" "$(grep -e 'acme/pub/issues' -e 'sub_issues.*pub' "$RI_GH/calls")"
 
 echo "== a roadmap that isn't Active is left alone =="
 for st in Draft Done; do
@@ -605,7 +690,7 @@ eq "Draft with --activating (the activation) pairs it" "0 created roadmap acme/w
 bash "$RI" ensure "$RM" --activating > /dev/null 2>&1
 eq "  ... and --activating without --no-pr is usage" 64 $?
 
-# ---- check: missing and leak-drift ---------------------------------------
+# ---- check: missing ------------------------------------------------------
 echo "== check on an unfinished milestone with no pointer =="
 world ROADMAP-one.md
 OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
@@ -618,28 +703,6 @@ v3
 status Dropped
 OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
 eq "  ... a finished milestone with no pointer prints nothing" "0 " "$RC $OUT"
-
-echo "== check on a private-to-public pair that drifted =="
-# The pair an earlier ensure published, recorded by hand: ensure no longer
-# publishes, and check still holds a recorded pair to what it was.
-private_world
-set_issue M2 'acme/pub#1'
-own_issue acme/pub 1 "Search installed plugins by name"
-bash "$RI" ensure "$RM" --no-pr > /dev/null 2>&1
-: > "$RI_GH/calls"
-OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
-eq "check on the pair as created agrees" "0 " "$RC $OUT"
-public_field text "Mirrors the Vault index for everyone."
-: > "$RI_GH/calls"
-OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
-eq "public text that now leaks: leak-drift naming the rule" "1 leak-drift M2 repo-name" "$RC $OUT"
-eq "  ... never the matched text" "" "$(grep -i 'vault index' <<< "$OUT")"
-eq "  ... and no write" "" "$(writes)"
-public_field text "Add a command that lists the installed plugins matching a name."
-echo private > "$RI_GH/vis/acme_pub"
-OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
-eq "a landing repository no longer public: leak-drift visibility" "1 leak-drift M2 visibility" "$RC $OUT"
-eq "  ... and no write" "" "$(writes)"
 
 echo "== sync repairs what check reported =="
 ensured

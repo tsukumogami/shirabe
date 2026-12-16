@@ -24,8 +24,8 @@
 # out, and its body the Outcome and then the Evidence clauses. Nothing else
 # goes into either: no tool name, run id, label or comment.
 #
-# A milestone issue is linked as a sub-issue of the roadmap's issue. Only
-# pairs of the same visibility are linked. The pointers are recorded in the
+# A milestone issue is linked as a sub-issue of the roadmap's issue. The
+# pointers are recorded in the
 # roadmap: frontmatter `issue: owner/repo#n` after the `status:` line, and
 # `**Issue:** owner/repo#n` under the milestone, rewriting its Issue line or
 # added after its Status line. A milestone whose Issue line already names an
@@ -46,17 +46,16 @@
 # commit to the branch on `origin`, opens one pull request against the
 # default branch, prints `pr <url>`, and puts the working-tree roadmap back to
 # its committed copy. The pull request's title, body and commit message name
-# the roadmap's path and no issue: a public issue made from a private roadmap
-# is never named in the private repository, so no cross-reference reaches the
-# public issue's timeline. A git or GitHub failure on the way leaves the
+# the roadmap's path and no issue, so the pull request puts no
+# cross-reference on any issue's timeline. A git or GitHub failure on the way leaves the
 # pointers in the working tree and exits 4 naming the rerun, which opens the
 # pull request from them.
 #
 # Before creating an issue, ensure adopts one that already exists, so a run
 # never makes a second issue for something that has one. An issue the older
 # populate command filed for a milestone, linked from the roadmap's generated
-# `## Implementation Issues` table, is adopted when it sits in the repository
-# the rules below give the milestone's issue; one anywhere else is not, and
+# `## Implementation Issues` table, is adopted when it sits in the roadmap's
+# repository; one anywhere else is not, and
 # after the milestone's own line `not-adopted <TAG> <owner/repo#n> -- close it
 # by hand` names it. Otherwise ensure looks, among the issues (open and
 # closed) in the target repository that the gh caller's own login opened,
@@ -65,12 +64,14 @@
 # already records. One match is adopted, two or more refuse the milestone as
 # `ambiguous`, naming every candidate. An adopted issue prints `adopted
 # <TAG|roadmap> <owner/repo#n>`, is recorded as a created one is, and is
-# linked by the rule creation links by unless it is already a sub-issue; its
+# linked under the roadmap's issue unless it is already a sub-issue; its
 # title, body and state are never touched.
 #
 # A recorded milestone issue that is nobody's sub-issue (its link failed
-# after the create) is linked on the next ensure or sync, under the same
-# rule creation links by, printing `linked <owner/repo#n>`.
+# after the create) is linked on the next ensure or sync when it sits in the
+# roadmap issue's repository, printing `linked <owner/repo#n>`. An older
+# pointer to an issue in any other repository is left unlinked, its state
+# still synced.
 #
 # The status-to-state table holds each recorded issue to its milestone's
 # status: Not started and In progress open; Done (Shipped, Closed),
@@ -89,13 +90,7 @@
 # state, `completed`, `not-planned` or `duplicate` when both are closed for
 # different reasons. An issue in agreement prints nothing. On an Active
 # roadmap it prints `missing <TAG>` for an unfinished milestone with no
-# pointer. On a private roadmap, for each milestone published to a public
-# repository of its owner, it re-reads the landing repository's visibility
-# and re-runs ri_leak on the public fields, printing `leak-drift <TAG>
-# <rule>` (`visibility`, `public-field-missing`, or the ri_leak rule) when
-# the pair no longer holds; it names the rule, never the text, and never
-# edits the issue. With --ref it reads the roadmap as committed at that git
-# ref.
+# pointer. With --ref it reads the roadmap as committed at that git ref.
 #
 # sync moves each recorded issue to the state the table gives, one way, from
 # the roadmap: `gh issue close --reason` for an open issue, `gh issue reopen`
@@ -119,21 +114,17 @@
 # -- close it by hand`, `linked <TAG> <owner/repo#n>` (a link at creation or
 # adoption), `linked <owner/repo#n>` (a link repaired), `unchanged
 # <owner/repo#n>`, `recorded <path>`, `pr <url>`, `pending <url>`, `refused
-# <TAG|roadmap> <reason> -- <edit>` (reasons `visibility`, for the
-# roadmap's own repository, and `ambiguous`), `awaiting-verdict
-# <TAG> <owner/repo#n>`, `disagree <TAG|roadmap> <owner/repo#n> <want>
-# <have>`, `missing <TAG>`, `leak-drift <TAG> <rule>`, `closed <owner/repo#n>
-# completed|not-planned`, `reopened <owner/repo#n>` and `failed <operation>
-# <detail> -- <command>`.
+# <TAG|roadmap> ambiguous -- <edit>`, `awaiting-verdict <TAG>
+# <owner/repo#n>`, `disagree <TAG|roadmap> <owner/repo#n> <want> <have>`,
+# `missing <TAG>`, `closed <owner/repo#n> completed|not-planned`, `reopened
+# <owner/repo#n>` and `failed <operation> <detail> -- <command>`.
 #
 # Exit codes: 0 all done (for check, agreement); 1 check found disagreement
-# (a disagree, missing or leak-drift line);
-# 2 a refusal on at least one milestone, the others done; 3 resolve found no
-# pointer; 4 a GitHub or git failure, the work done so far recorded; 64
-# usage.
+# (a disagree or missing line); 2 a refusal on at least one milestone, the
+# others done; 3 resolve found no pointer; 4 a GitHub or git failure, the
+# work done so far recorded; 64 usage.
 #
-# Requires: bash 3.2+, jq, awk, gh, git (the pointer pull request), and perl
-# (Encode, Unicode::Normalize) for the leak check.
+# Requires: bash 3.2+, jq, awk, gh, and git (the pointer pull request).
 set -uo pipefail
 
 PROG=roadmap-issues.sh
@@ -228,15 +219,13 @@ link() {
 }
 
 # link_repair <owner/repo#n>: after ri_issue_read, link a recorded issue that
-# is nobody's sub-issue to the roadmap's issue (PARENT), when the two are one
-# owner's and of one visibility (ROADMAP_VIS), the rule creation links by.
+# is nobody's sub-issue to the roadmap's issue (PARENT), when it sits in the
+# roadmap issue's repository. An older pointer elsewhere is left unlinked.
 # Returns 0 having linked it and printed `linked <issue>`; 1 with nothing to
 # do; 2 when the link failed, the failure printed and FAILED set.
 link_repair() {
     [ -n "$PARENT" ] && [ -z "$RI_PARENT" ] || return 1
-    [ "${1%%/*}" = "${PARENT%%/*}" ] || return 1
-    ri_visibility "${1%%#*}"
-    [ "$RI_V" = "$ROADMAP_VIS" ] || return 1
+    [ "${1%%#*}" = "${PARENT%%#*}" ] || return 1
     if link "$PARENT" "$1"; then
         echo "linked $1"
         return 0
@@ -254,7 +243,7 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
         case "$TAG" in *' '*) RERUN="$RERUN --tag \"$TAG\"" ;; ?*) RERUN="$RERUN --tag $TAG" ;; esac
         [ "$CONFIRMED" = 0 ] || RERUN="$RERUN --confirmed"
     fi
-    FAILED=0 DISAGREE=0 ROADMAP_VIS=
+    FAILED=0 DISAGREE=0
     PARENT=$(ri_fm_scalar "$ROADMAP_FILE" issue)
     if [ -n "$PARENT" ]; then
         ri_pointer_ok "$PARENT" || { echo "$PROG: the frontmatter issue: $PARENT is not owner/repo#n" >&2; exit 2; }
@@ -268,10 +257,6 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
             FAILED=1; return
         fi
         if [ "$CMD" = sync ] && [ "$label" != roadmap ]; then
-            if [ -n "$PARENT" ] && [ -z "$ROADMAP_VIS" ]; then
-                ri_visibility "${PARENT%%#*}"
-                ROADMAP_VIS=$RI_V
-            fi
             link_repair "$iss"
             [ $? = 2 ] && return
         fi
@@ -326,42 +311,6 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
     else
         cp "$T/ms.json" "$T/sel.json"
     fi
-    # drift <TAG> <owner/repo#n>: for check, on a private roadmap, a
-    # milestone published to a public repository of its owner (one whose
-    # landing repository reads public, or that carries public fields) is held
-    # again to what its creation was: the landing repository still public,
-    # both public fields present, and each passing ri_leak. A pair that no
-    # longer holds prints `leak-drift <TAG> <rule>`; the issue is never
-    # touched.
-    drift() {
-        local lr=${2%%#*} pt px v rule
-        [ -n "$PARENT" ] && [ "${lr%%/*}" = "${PARENT%%/*}" ] || return 0
-        if [ -z "$ROADMAP_VIS" ]; then
-            ri_visibility "${PARENT%%#*}"
-            ROADMAP_VIS=$RI_V
-        fi
-        [ "$ROADMAP_VIS" = private ] || return 0
-        pt=$(jq -r .public_title "$T/m.json")
-        px=$(jq -r .public_text "$T/m.json")
-        ri_visibility "$lr"
-        if [ "$RI_V" != public ]; then
-            [ -n "$pt$px" ] || return 0
-            echo "leak-drift $1 visibility"; DISAGREE=1; return 0
-        fi
-        if [ -z "$pt" ] || [ -z "$px" ]; then
-            echo "leak-drift $1 public-field-missing"; DISAGREE=1; return 0
-        fi
-        ri_leak_terms "${PARENT%%#*}" "$PARENT" "$T/ms.json"
-        for v in "$pt" "$px"; do
-            rule=$(ri_leak_run "$v")
-            case $? in
-                0) ;;
-                1) echo "leak-drift $1 $rule"; DISAGREE=1; return 0 ;;
-                *) echo "failed leak-check $1 -- $RERUN"; FAILED=1; return 0 ;;
-            esac
-        done
-    }
-
     RSTATUS=$(ri_fm_scalar "$ROADMAP_FILE" status)
     n=$(jq length "$T/sel.json")
     i=0
@@ -379,7 +328,6 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
             continue
         fi
         one "$TAGV" "$ISSUE" "$(ri_want "$T/m.json")"
-        [ "$CMD" = check ] && [ "$FAILED" = 0 ] && drift "$TAGV" "$ISSUE"
     done
     # The roadmap's own issue: open while Active, closed once Done.
     if [ -z "$TAG" ] && [ -n "$PARENT" ] && [ "$FAILED" = 0 ]; then
@@ -440,13 +388,6 @@ REFUSED=0 FAILED=0
 # line after `status:`; `set<TAB>line<TAB>text` rewrites a line; `add<TAB>
 # line<TAB>text` adds one after it.
 : > "$T/edits"
-
-ri_visibility "$ROADMAP_REPO"
-ROADMAP_VIS=$RI_V
-case "$ROADMAP_VIS" in
-    public|private) ;;
-    *) echo "refused roadmap visibility -- keep the roadmap in a public or private repository"; exit 2 ;;
-esac
 
 # The pointers no adoption may take: every one the roadmap records, and each
 # this run makes or adopts.
@@ -539,8 +480,8 @@ while [ "$i" -lt "$n" ] && [ "$FAILED" = 0 ]; do
     TARGET=$ROADMAP_REPO
     MTITLE=$(jq -r .title "$T/m.json")
     # An issue the older populate command filed for this milestone is
-    # adopted when it sits where the rules above put the milestone's issue;
-    # one anywhere else is named for the author to close.
+    # adopted when it sits in the roadmap's repository; one anywhere else is
+    # named for the author to close.
     CHILD= HOW=created NOTADOPTED=
     LEGACY=$(jq -r --arg t "$TAGV" "$JQ_TAG_KEY"'[.[] | select((.tag | tag_key) == ($t | tag_key)) | .issue][0] // ""' "$T/legacy.json")
     if ri_pointer_ok "$LEGACY" && ! grep -qxF "$LEGACY" "$T/taken"; then
