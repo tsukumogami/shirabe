@@ -10,6 +10,10 @@
 #   state-holding.sh --session S --topic T --identity F    set its worker identity
 #   state-holding.sh --session S --topic T --read          print the row
 #   state-holding.sh --session S --list                    print every row
+#   state-holding.sh --session S --by-session NAME         print the Worker of
+#                                                           the holding whose
+#                                                           kept session name
+#                                                           is NAME
 #   state-holding.sh --session S --topic T --strand        mark it stranded
 #   state-holding.sh --session S --topic T --retire        remove a stranded row,
 #                                                           a merged one whose
@@ -69,6 +73,15 @@
 # the kept identity whole ({} clears it), and changes nothing else, through
 # state-write.sh --identity; a row file may carry it as `identity`. --read and
 # --list print it.
+#
+# --by-session NAME names the holding a message report came from by its
+# sender's niwa session name: it prints the Worker of the one holding whose
+# kept identity's `session_name` is NAME (exit 0). None is exit 1, which
+# includes a holding that keeps no identity yet: the manager then names the
+# topic the report itself names. Two or more is exit 3, and nothing is
+# printed. NAME is compared as data (jq --arg, ==), never as a pattern, so a
+# name holding regex characters matches only itself. It reads only Holdings
+# and writes nothing.
 #
 # --strand marks a holding `stranded`: the coordinator's choice to dispatch its
 # unit again when the worker reports by message and the quiet checks reached
@@ -212,7 +225,8 @@
 # refuse (65): no write could tell which one to put back.
 #
 # Exit codes: 0 written (prints the session holding the record) or printed; 1
-# no row for the topic (--read and --merge-row only); 2 a read failed, --retire's teardown
+# no row for the topic (--read and --merge-row only), or no holding keeps the
+# session name (--by-session); 3 two or more holdings keep it (--by-session); 2 a read failed, --retire's teardown
 # check couldn't run, or its worker listing couldn't be read; 10 refused (no found
 # record, the session holds no record of this scope, provenance, a directed
 # transition, or a writing session that isn't the record's driver); 12 the record changed
@@ -229,7 +243,7 @@ set -uo pipefail
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= IDFILE= ROW_IDENTITY=0 OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
-SKIP_CHECKS=0 WITHDRAW=0 MR_SHA=
+SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
@@ -295,6 +309,7 @@ while [ $# -gt 0 ]; do
         --identity) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=identity; IDFILE=$2; shift 2 ;;
         --read) [ -z "$MODE" ] || usage; MODE=read; shift ;;
         --list) [ -z "$MODE" ] || usage; MODE=list; shift ;;
+        --by-session) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=bysession; BYSESSION=$2; shift 2 ;;
         --strand) [ -z "$MODE" ] || usage; MODE=strand; shift ;;
         --retire) [ -z "$MODE" ] || usage; MODE=retire; shift ;;
         --off-path) [ -z "$MODE" ] || usage; MODE=offpath; shift ;;
@@ -316,6 +331,7 @@ case "$MODE" in
     mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
     offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
     list) [ -z "$TOPIC" ] || usage ;;
+    bysession) [ -z "$TOPIC" ] && [ -n "$BYSESSION" ] || usage ;;
     *) usage ;;
 esac
 if [ "$MODE" = offpath ] || [ "$MODE" = withdraw ] || [ "$MODE" = retire ]; then
@@ -348,7 +364,7 @@ trap 'rm -rf "$T"' EXIT
 
 # --read and --list print Holdings alone, so they read that one section; a
 # write's mode reads the whole record it writes back (shirabe#1315).
-case "$MODE" in read|list) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
+case "$MODE" in read|list|bysession) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
 rs_record "$T/parsed.json" "$FIELDS"
 case $? in
     0) ;;
@@ -376,6 +392,19 @@ list)
     jq -c -L "$HERE" --slurpfile p "$T/parsed.json.pushed" --slurpfile i "$T/parsed.json.identity" \
         'include "state-schema"; holdings_list | map(.worker as $w | if $p[0][$w] then . + {pushed_head: $p[0][$w]} else . end
             | if $i[0][$w] then . + {identity: $i[0][$w]} else . end)' "$T/parsed.json"
+    exit 0
+    ;;
+bysession)
+    # The Workers whose kept session name is NAME, compared as data.
+    jq -c -L "$HERE" --arg n "$BYSESSION" --slurpfile i "$T/parsed.json.identity" \
+        'include "state-schema"; [(.holdings // [])[] | objects | .worker // empty | strings
+            | select((($i[0][.] // {}) | identity_clean | .session_name) == $n)] | unique' \
+        "$T/parsed.json" > "$T/by.json" || lib_die2 "jq failed"
+    case "$(jq length "$T/by.json")" in
+        0) exit 1 ;;
+        1) jq -r '.[0]' "$T/by.json" ;;
+        *) echo "$PROG: $(jq length "$T/by.json") holdings keep that session name: $(jq -r 'join(", ")' "$T/by.json")" >&2; exit 3 ;;
+    esac
     exit 0
     ;;
 mergerow)

@@ -166,11 +166,18 @@
 #    follow_up, verdict_owed, rework, assigned?, issue?, claim?, holders?,
 #    claim_via?, pr_open?, last_activity?, age_hours?, silent?, claim_reason?}],
 #    unpaired (roadmap only), holdings: [{worker, unit, phase,
-#    dispatch_status, parked, merged, stopped, liveness, reason, branch,
-#    pull_request, pr_state, is_draft, stale, conflict, route, paused}],
+#    dispatch_status, parked, merged, stopped, liveness, reason, session_name,
+#    branch, pull_request, pr_state, is_draft, stale, conflict, route, paused}],
 #    decisions: [{decision, question,
 #    state, round, verdict, reason, recommendation, target, owed, identity}], active,
-#    parked, cap, parked_bound, pauses, go_aheads, paused_all}
+#    parked, cap, parked_bound, pauses, go_aheads, paused_all, orphans?}
+# A holding's session_name is its worker's kept niwa session name (the one
+# this visit stored, for a holding paired by its topic), or null when none is
+# kept. orphans is the manager's own workers that no holding names
+# (worker-join.sh wj_orphans: listing rows whose parent fields name
+# NIWA_DISPATCH_ID or CLAUDE_CODE_SESSION_ID), each {dispatch_id?,
+# session_name?, instance_name?}, taken from the listing the visit already
+# read; the key is absent when that listing isn't good or neither id is set.
 # A holding's GitHub fields come from the refresh (worker-join.sh
 # wj_pr_refresh, run by lib_parked): pull_request is the cell after any link
 # or replace this visit wrote, pr_state OPEN, MERGED, CLOSED or "" (none
@@ -288,6 +295,33 @@ while IFS= read -r line; do
         > /dev/null 2> "$T/store.err" \
         || printf '%s: the identity niwa lists for %s was not kept: %s\n' "$PROG" "$w" "$(head -1 "$T/store.err" | lib_scrub)" >&2
 done < "$T/counted.json.store"
+# Each holding's session name, {worker: name}: the kept identity's, or the
+# one this visit stored for a holding paired by its topic. The progress table
+# shows it, and the manager resolves a report's sender with it
+# (state-holding.sh --by-session).
+jq -c -L "$HERE" -n --slurpfile c "$T/counted.json" --slurpfile s "$T/counted.json.store" 'include "state-schema";
+    ([$s[] | objects | {key: (.worker // ""), value: (.identity | identity_clean | .session_name)}]
+     | map(select(.value != null)) | from_entries) as $stored
+    | [$c[0][] | (.worker // "") as $w
+       | {key: $w, value: (((.identity // {}) | identity_clean | .session_name) // $stored[$w])}
+       | select(.value != null)] | from_entries' > "$T/sessions.json" || lib_die2 "jq failed"
+# The manager's own workers no holding names (worker-join.sh wj_orphans),
+# from the listing the step already read: its dispatch id (NIWA_DISPATCH_ID)
+# and Claude session id (CLAUDE_CODE_SESSION_ID) are what a worker's parent
+# fields name. A listing that isn't good, or no id to know the manager's
+# workers by, gives no orphans list (null) rather than an empty one. Display
+# only: an orphan changes no count and no record cell.
+echo null > "$T/orphans.json"
+if [ -n "${NIWA_DISPATCH_ID:-}${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${WJ_OWN_ROOT:-}" ]; then
+    wj_listing "$WJ_OWN_ROOT" > /dev/null
+    if [ "$WJ_OUTCOME" = good ]; then
+        wj_orphans "$WJ_LISTING" \
+            "$(jq -nc --arg d "${NIWA_DISPATCH_ID:-}" --arg s "${CLAUDE_CODE_SESSION_ID:-}" '{dispatch_id: $d, session_id: $s}')" \
+            "$(jq -c --slurpfile s "$T/counted.json.store" '[.[] | {worker} + (if (.identity | type) == "object" then {identity} else {} end)]
+                + [$s[] | objects | {worker, identity}]' "$T/counted.json")" > "$T/orphans.json.new" \
+            && mv "$T/orphans.json.new" "$T/orphans.json" || echo null > "$T/orphans.json"
+    fi
+fi
 
 # Drift: where GitHub disagrees with the record (lib_parked's refresh,
 # worker-join.sh wj_pr_refresh). A merged-outside verdict the run's own merge
@@ -651,7 +685,8 @@ if [ -n "$SESSION" ]; then
 fi
 
 jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$LOGIN" --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --slurpfile d "$T/decisions.json" \
-    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY$LIB_JQ_ACTIVE"'
+    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --slurpfile sn "$T/sessions.json" --slurpfile orph "$T/orphans.json" \
+    --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY$LIB_JQ_ACTIVE"'
     $pz[0] as $p
     | ($st[0].work // []) as $w
     | def row($k; $x): [$w[] | select(.kind == $k and ((.item | tag_key) == ($x | tag_key) or .item == ($host + $x)))][0];
@@ -666,7 +701,7 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$L
                      + {verdict_owed: (row("verdict-owed"; .unit) != null)}
                      + {rework: (row("rework"; .unit) | if . == null then null else .next end)}],
      holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, liveness, reason,
-         branch: (.branch // ""), pull_request: (if .refresh.verdict | IN("link", "replace") then .refresh.pr else .pull_request end),
+         session_name: ($sn[0][.worker] // null), branch: (.branch // ""), pull_request: (if .refresh.verdict | IN("link", "replace") then .refresh.pr else .pull_request end),
          pr_state: .refresh.pr_state, is_draft: .refresh.is_draft, stale: .refresh.stale,
          conflict: (if .refresh.verdict == "conflict" then [.refresh.candidates[] | "#\(.number)"] else null end),
          route, paused: ($p.covers[.unit] // null)}],
@@ -678,7 +713,8 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$L
      cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}
     + (if $scope == "roadmap"
        then {unpaired: [$u[0][] | select(has("issue") and .issue == null and (.done | not)) | .unit]}
-       else {} end)' > "$T/pick.json" || lib_die2 "jq failed"
+       else {} end)
+    + (if $orph[0] == null then {} else {orphans: $orph[0]} end)' > "$T/pick.json" || lib_die2 "jq failed"
 # A milestone this run took or adopted, still assigned to the login, with no
 # holding and paused in the record, is owed back (release-owed <issue>). A
 # unit assigned with no holding and no pause, which a crash leaves, is not:

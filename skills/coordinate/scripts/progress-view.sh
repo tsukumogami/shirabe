@@ -4,7 +4,8 @@
 #
 # Input is the pick facts, context key coord/pick.json as pick_facts wrote it
 # ({units, holdings: [{worker, unit, phase, dispatch_status, parked,
-# pull_request}], ...}), from a file or stdin:
+# pull_request, session_name?, liveness?, reason?, pr_state?, is_draft?,
+# stale?, conflict?, route?}], orphans?, ...}), from a file or stdin:
 #   koto context get <session> coord/pick.json | progress-view.sh [flags]
 #
 # One table, columns Kind | Unit | Session | PR | Status | Next or needs, with
@@ -52,6 +53,18 @@
 # <title>`). A queued roadmap unit the facts list in `unpaired` (it records
 # no issue) reads `unpaired: no issue recorded`, next `pair it with
 # roadmap-issues.sh ensure`: pick never offers it until it is paired.
+# A holding's Session cell is its topic, then, when the facts carry them,
+# `session <name>` (its worker's kept niwa session name) and its liveness
+# with the reason (`live (listed)`, `gone (not-listed)`, `unknown
+# (listing-failed)`). Its PR cell is the pull request the GitHub refresh
+# reads now, the cell a link or replace wrote this visit included: the link,
+# with `(draft)`, `(merged)` or `(closed)` after it when its state says so;
+# `<stored cell> (stale, unread)` when the read failed; or `conflict: #a, #b`
+# when two or more pull requests could be linked. A holding whose facts carry
+# `route: off-path` reads `ended outside the run`, next `send it through the
+# off-path event`. Below the table, the facts' `orphans`, the manager's own
+# workers no holding names, are listed by session name on one line. Pick
+# facts written before these fields existed render as they did.
 # A cell that doesn't apply reads N/A. A pull request is a clickable link,
 # `[#<n>](https://github.com/<owner>/<repo>/pull/<n>)`, never a bare number; a
 # session is inline code; no commit hash is shown, and a cell holding a
@@ -396,6 +409,30 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
         end;
     def code($w): if ($w | test(re_topic)) then "`\($w)`"
         else error("\($w): not a session name") end;
+    # A holding'"'"'s Session cell: its topic, then the session name its
+    # worker keeps and its liveness with the reason, when the facts carry
+    # them (pick facts written before them render as before). A value out of
+    # its shape is left out.
+    def sess($w): code($w)
+        + (({session_name: (.session_name // null)} | identity_clean | .session_name) as $n
+           | if $n != null then ", session `\($n)`" else "" end)
+        + (if ((.liveness // null) | IN("live", "gone", "unknown"))
+           then ", \(.liveness)" + (if ((.reason // "") | test("^[a-z][a-z-]{0,39}$")) then " (\(.reason))" else "" end)
+           else "" end);
+    # A holding'"'"'s PR cell from the GitHub refresh: two or more candidates
+    # read `conflict: #a, #b`; a read that failed shows the stored cell,
+    # marked unread; else the live pull request, with its state when it isn'"'"'t
+    # open and ready.
+    def prcell($w):
+        if ((.conflict // null) | type) == "array" and (.conflict | length) > 0
+        then "conflict: " + ([.conflict[] | strings | select(test("^#[1-9][0-9]*$"))] | join(", "))
+        else (.pull_request | link($w)) as $l
+        | if .stale == true then "\($l) (stale, unread)"
+          elif .pr_state == "MERGED" then "\($l) (merged)"
+          elif .pr_state == "CLOSED" then "\($l) (closed)"
+          elif .pr_state == "OPEN" and .is_draft == true then "\($l) (draft)"
+          else $l end
+        end;
     def row($kind; $unit; $session; $pr; $status; $next; $ex):
         [$kind, $unit, $status, $next] as $plain
         | if any($plain[]; tostring | hashy([$disp] + $ex)) then error("\($session): a cell holds a commit hash") else . end
@@ -466,6 +503,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     | (.pauses // []) as $pz
     | (.login // "") as $login
     | (.host // "") as $host
+    | (.orphans // [] | if type == "array" then . else [] end) as $orphans
     | (if $dated != "" then $dated else empty end),
       (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")) else empty end),
       (if ($held | length) > 0 then "Held elsewhere: " + ([$held[] | held_clause($login; $host)] | join("; ")) else empty end),
@@ -473,13 +511,13 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]
-        | row("Ready to merge"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
+        | row("Ready to merge"; (.unit | with_issue(held_issue)); sess($w); prcell($w);
               (if (.paused // null) != null then "checks passed; held by pause \(.paused)"
                elif .phase == "held" then "checks passed; merge held by your direction" else "checks passed, ready to merge" end);
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
         | ($backing[$w] // null) as $bq
-        | row("Blocked on you"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
+        | row("Blocked on you"; (.unit | with_issue(held_issue)); sess($w); prcell($w);
               (if $bq == null then "blocked"
                elif ($bq.met // false) then "met-pending-withdraw; question `\($bq.question)` was last found met"
                elif ($bq.question // null) != null then "blocked; question `\($bq.question)`"
@@ -508,13 +546,15 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                  + (if $hasreason then ", because \(.reason)" else "" end)
                end); qex)),
       ($h[] | select((.parked != true) and (.worker as $w | $bk | index($w) == null)) | .worker as $w
-        | row("Ongoing"; (.unit | with_issue(held_issue)); code($w); (.pull_request | link($w));
+        | row("Ongoing"; (.unit | with_issue(held_issue)); sess($w); prcell($w);
               ({"dispatching": "dispatching", "dispatch-failed": "dispatch failed", "stranded": "stranded"}[.dispatch_status]
+               // (if (.route // null) == "off-path" then "ended outside the run" else null end)
                // (if .merged == true then "merged" else null end)
                // (if (.paused // null) != null then "paused (\(.paused))" else null end)
                // {"scoping": "scoping", "scoping-ahead": "scoping ahead", "executing": "executing", "held": "held"}[.phase] // (.phase // "N/A"));
               ($next[$w] // (if .dispatch_status == "dispatch-failed" then "redispatch or escalate"
                              elif .dispatch_status == "stranded" then "dispatch its unit again under a new topic"
+                             elif (.route // null) == "off-path" then "send it through the off-path event"
                              elif .merged == true then "tear down its worker"
                              elif .phase == "scoping-ahead" then "its execution is sent when its blocker lands"
                              else "report at its next checkpoint" end)))),
@@ -548,7 +588,15 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                                 elif (.claim // null) == "unreadable" then "its claim is read again at the next pass"
                                 elif (.awaiting // null) != null then "parked until the decision is settled"
                                 elif (.follow_up // null) != null then "its execution: \(.follow_up.next)"
-                                else "assigned as the cap frees, \($i + 1) of \($queue | length) in line" end))))
+                                else "assigned as the cap frees, \($i + 1) of \($queue | length) in line" end)))),
+      # The manager'"'"'s own workers no holding names, below the table: each
+      # by its session name, else its instance name, a value out of its
+      # shape not shown. Display only.
+      ($orphans | if length > 0 then "",
+          "Workers of this run no holding names: "
+          + ([.[] | objects | ({session_name, instance_name} | identity_clean) | (.session_name // .instance_name)
+              | if . == null then "one with no session name" else "`\(.)`" end] | join(", "))
+        else empty end)
 ' "$F" 2> "$T") || {
     WHY=$(sed -n 's/^jq: error ([^)]*): //p' "$T" | head -1)
     echo "$PROG: refused: ${WHY:-the input is not the pick facts}" >&2; exit 65

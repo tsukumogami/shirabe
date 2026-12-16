@@ -35,7 +35,10 @@
 #              the active count, which a gone worker has already left. The
 #              GitHub refresh's fields (branch, pr_state, is_draft, stale,
 #              conflict, route) are left out too: the progress table and the
-#              off-path route read them from the facts, not the decider.
+#              off-path route read them from the facts, not the decider. So
+#              is session_name, which the table and the report lookup read.
+#              The facts' orphans list never reaches the slice either: it is
+#              display only.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
 #   go_aheads, decisions, unpaired
 #              as the facts carry them (unpaired, the tags of the roadmap
@@ -72,5 +75,5 @@ def pick_slice:
                  then .blocked_by |= map(if type == "number" and . >= 1 then ($u[. - 1].unit // .) else . end) else . end
                | del(.holders, .pr_open, .last_activity, .age_hours, .silent, .claim_reason)
                | pick_slice_compact],
-       holdings: [(.holdings // [])[] | del(.liveness, .reason, .branch, .pr_state, .is_draft, .stale, .conflict, .route) | pick_slice_compact]}
+       holdings: [(.holdings // [])[] | del(.liveness, .reason, .session_name, .branch, .pr_state, .is_draft, .stale, .conflict, .route) | pick_slice_compact]}
     + (if ($held | length) > 0 then {held: $held} else {} end);

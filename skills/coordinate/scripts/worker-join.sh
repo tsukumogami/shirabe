@@ -174,6 +174,28 @@
 #       when an argument isn't the JSON asked for or jq fails. Nothing here
 #       writes the record: pick-facts.sh decides what a verdict writes.
 #
+#   wj_orphans <listing> <manager-ids> [<holdings-json>]
+#       The manager's workers no holding names: prints a JSON array of the
+#       rows of <listing> (a good listing's file, wj_listing's path) whose
+#       `parent_session_id`, `authority.parent_session_id` or
+#       `authority.parent_dispatch_id` equals one of <manager-ids>, a JSON
+#       object {dispatch_id, session_id} holding the manager's own niwa
+#       dispatch id and Claude session id (a value that fails its
+#       identity_shapes shape is dropped; with neither left the answer is
+#       []), and that pair with no holding in <holdings-json> (the Holdings
+#       rows, each {worker} and its kept identity when it has one). A row
+#       pairs with a holding when its `dispatch_id` or `authority.dispatch_id`
+#       is the kept dispatch id, its `name` the kept instance name, or its
+#       `session_name` the kept session name, or when its `session_name`, or
+#       its `name` after the `+`, is the holding's topic slug, `-` and eight
+#       lowercase hex digits. Each orphan is that row's identity as
+#       wj_row_identity gives it (members that fail their shape left out), in
+#       the listing's order. The parent fields are ones a worker may be able
+#       to edit inside its instance, so an orphan is for display only: it
+#       never changes a count, a record cell or a teardown. Kept values are
+#       compared as data only. Returns 0, or 2 when an argument isn't the
+#       JSON asked for.
+#
 # It also holds rd_idle and rd_deadline, the pure-bash deadline every read
 # here and in reconcile runs under (reconcile-deps.sh sources this file).
 #
@@ -581,6 +603,42 @@ wj_holding_of() {
 wj_claimed_of() {
     printf '%s' "${2:-[]}" | jq -c --arg t "$1" '[.[]? | objects | select(.worker != $t) | .identity | objects]' 2> /dev/null \
         || printf '[]\n'
+}
+
+wj_orphans() {
+    local listing=${1:-} ids=${2:-} hs=${3:-[]} w slugs='[]'
+    [ -n "$listing" ] && jq -e 'type == "array"' "$listing" > /dev/null 2>&1 || return 2
+    printf '%s' "$ids" | jq -e 'type == "object"' > /dev/null 2>&1 || return 2
+    printf '%s' "$hs" | jq -e 'type == "array"' > /dev/null 2>&1 || return 2
+    declare -F dc_niwa_slug > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 2
+    # Each holding's topic slug, made the way niwa makes it, for the topic
+    # match below.
+    while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        slugs=$(printf '%s' "$slugs" | jq -c --arg s "$(dc_niwa_slug "$w")" 'if $s == "" then . else . + [$s] end') || return 2
+    done < <(printf '%s' "$hs" | jq -r '.[] | objects | .worker // "" | strings')
+    jq -c -L "$WJ_HERE" --argjson ids "$ids" --argjson hs "$hs" --argjson slugs "$slugs" 'include "state-schema";
+        ({dispatch_id: ($ids.dispatch_id // null), session_id: ($ids.session_id // null)} | identity_clean
+         | [.dispatch_id, .session_id] | map(strings)) as $own
+        | [$hs[] | objects | .identity // {} | identity_clean] as $kept
+        | def named($s): type == "string" and startswith($s + "-")
+              and (.[($s | length) + 1:] | test("^[0-9a-f]{8}$"));
+          def topic_named: . as $n | any($slugs[]; . as $s | $n | named($s));
+          def parents: [.parent_session_id,
+                        ((.authority // {}) | if type == "object" then .parent_session_id, .parent_dispatch_id else empty end)]
+              | map(strings);
+          def paired: . as $r
+              | any($kept[];
+                    (.dispatch_id != null and ($r.dispatch_id == .dispatch_id
+                        or ((($r.authority // {}) | type) == "object" and $r.authority.dispatch_id == .dispatch_id)))
+                    or (.instance_name != null and $r.name == .instance_name)
+                    or (.session_name != null and $r.session_name == .session_name))
+                or ($r.session_name | topic_named)
+                or ((($r.name | type) == "string") and ($r.name | contains("+")) and ($r.name | sub("^[^+]*[+]"; "") | topic_named));
+        if ($own | length) == 0 then []
+        else [.[] | objects | select(parents | any(.[]; . as $p | any($own[]; . == $p))) | select(paired | not)
+              | {dispatch_id, session_name, instance_name: .name} | identity_clean]
+        end' "$listing" 2> /dev/null || return 2
 }
 
 # ---- the GitHub refresh -------------------------------------------------------

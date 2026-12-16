@@ -76,7 +76,10 @@
 # conflict, a fork and another holding's pull request writing nothing, the
 # slice leaving the refresh's fields out, and a failed, empty, late or
 # thousand-row list reading stale with the visit exiting 0 and nothing
-# written.
+# written. Each holding's facts carry the session name its worker kept, and
+# the facts list the manager's own workers no holding names as orphans, from
+# the one listing read, with no orphans key when no manager id is known or
+# the listing failed; the slice carries neither.
 #
 # Usage: bash skills/coordinate/scripts/pick-facts_test.sh
 set -uo pipefail
@@ -97,6 +100,9 @@ export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
 chmod +x "$T/claude-cli"
 export DC_CLAUDE_CLI="$T/claude-cli"
+# The manager's own ids decide its orphans; only the block that tests them
+# sets them, so no other block reads this session's.
+unset NIWA_DISPATCH_ID CLAUDE_CODE_SESSION_ID
 PF="$HERE/pick-facts.sh"
 CL="$HERE/coord-log.sh"
 tok_shape() {
@@ -403,6 +409,32 @@ jq -c 'map(if .session_name == "shared_alpha-0000aaaa" then .session_name = "sha
 log_to "$S" dispatch_check reconcile; log_to "$S" reconcile pick_facts
 (cd "$WS" && NIWA_LISTING="$T/own-listing2.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
 eq "kept identities pair two siblings with one slug, each with its own row" "live listed|live listed" "$(own "${P40}alpha")|$(own "${P40}beta")"
+eq "  ... and each holding's facts carry the session name it kept" "shared_alpha-0000aaaa|shared_beta-0000bbbb|null" \
+    "$(facts | jq -r --arg a "${P40}alpha" --arg b "${P40}beta" '[(.holdings[] | select(.worker == $a or .worker == $b or .worker == "dup") | .session_name // "null")] | join("|")')"
+eq "  ... which the slice leaves out" 0 \
+    "$(jq '[.holdings[] | select(has("session_name"))] | length' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+# The manager's own workers no holding names: rows whose parent fields name
+# the manager's dispatch id or Claude session id, from the listing already
+# read. The foreign holding's row pairs by its topic; a stray row with the
+# same parent pairs with nothing. No manager id, or a listing that fails,
+# gives no orphans key at all.
+MGR_SID=$FOREIGN
+MGR_DID=5e6f7081-92a3-4b4c-8d6e-7f8091a2b3c4
+jq -c --arg p "$MGR_SID" --arg d "$MGR_DID" '. + [
+    ({name: "ws+stray_s-0000a0a1", session_name: "stray_s-0000a0a1", path: "/p", parent_session_id: $p}),
+    ({name: "ws+stray_d-0000a0a2", session_name: "stray_d-0000a0a2", path: "/p", authority: {parent_dispatch_id: $d}}),
+    ({name: "ws+other-0000a0a3", session_name: "other-0000a0a3", path: "/p", parent_session_id: "0a0b0c0d-0e0f-4a1b-8c2d-3e4f5a6b7c8d"})]' \
+    "$T/own-listing2.json" > "$T/orphan-listing.json"
+: > "$NIWA_CALLS"
+(cd "$WS" && CLAUDE_CODE_SESSION_ID=$MGR_SID NIWA_DISPATCH_ID=$MGR_DID NIWA_LISTING="$T/orphan-listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "the manager's workers no holding names are its orphans" "stray_s-0000a0a1,stray_d-0000a0a2" \
+    "$(facts | jq -r '[.orphans[]? | .session_name] | join(",")')"
+eq "  ... from the one listing read" 1 "$(grep -c '^list --json$' "$NIWA_CALLS")"
+eq "  ... and the slice carries no orphans" false "$(jq 'has("orphans")' "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+(cd "$WS" && NIWA_LISTING="$T/orphan-listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "with no manager id the facts carry no orphans key" false "$(facts | jq 'has("orphans")')"
+(cd "$WS" && CLAUDE_CODE_SESSION_ID=$MGR_SID NIWA_LIST_MODE=fail NIWA_LISTING="$T/orphan-listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "a listing that fails gives no orphans key rather than an empty list" false "$(facts | jq 'has("orphans")')"
 
 echo "== roadmap: a holding is stopped by its own worker's Claude jobs =="
 # A holding is stopped when the Claude jobs paired with its worker are all

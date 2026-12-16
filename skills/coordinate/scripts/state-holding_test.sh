@@ -26,6 +26,9 @@
 # the check); --retire refusing a withdrawn row; an ended outcome withdrawn
 # by its entry alone; and partial writes (exit 14) finished by a re-run that
 # reads GitHub again, or refused with no entry when GitHub changed.
+# --by-session printing the Worker of the one holding whose kept session name
+# is the one given, exiting 1 for none or a holding with no kept identity and
+# 3 for two, a name with regex characters matching only itself.
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
@@ -208,6 +211,32 @@ echo '"x"' > "$T/id-str.json"
 shw --topic alpha --identity "$T/id-str.json" >/dev/null 2>"$T/err"; eq "an identity that isn't an object is refused" 65 $?
 shw --topic gamma --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "an identity for a topic with no holding is refused" 65 $?
 shw --topic alpha --identity "$T/no-such.json" >/dev/null 2>"$T/err"; eq "an identity file that can't be read is a usage error" 64 $?
+
+echo "== --by-session: the holding a report's sender keeps =="
+# A report names its unit by its sender: the niwa session name a holding's
+# kept identity carries. One match prints the worker; none (no identity, or
+# another name) exits 1; two exit 3, naming both. The name is data.
+jq -nc '{session_name: "alpha-0000abcd"}' > "$T/id-sa.json"
+jq -nc '{session_name: "beta-0000abcd"}' > "$T/id-sb.json"
+shw --topic alpha --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+shw --topic beta --identity "$T/id-sb.json" >/dev/null 2>"$T/err"
+reset_calls
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "a session name one holding keeps prints its worker" "0 alpha" "$RC $OUT"
+OUT=$(shr --by-session gamma-0000abcd 2>"$T/err"); RC=$?
+eq "a name no holding keeps exits 1, printing nothing" "1 " "$RC $OUT"
+OUT=$(shr --by-session 'alpha-0000....' 2>"$T/err"); RC=$?
+eq "a name holding regex characters matches only itself" "1 " "$RC $OUT"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+shw --topic beta --identity "$T/id-none.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session beta-0000abcd 2>"$T/err"); RC=$?
+eq "a holding with no kept identity never matches" "1 " "$RC $OUT"
+shw --topic beta --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "two holdings keeping the name exit 3, printing nothing" "3 " "$RC $OUT"
+grep -qF 'alpha, beta' "$T/err"; eq "  ... and say which on stderr" 0 $?
+shr --by-session alpha-0000abcd --topic alpha >/dev/null 2>&1; eq "--by-session with a topic is a usage error" 64 $?
+shr --by-session '' >/dev/null 2>&1; eq "an empty name is a usage error" 64 $?
 
 echo "== stranded (PRD R15; shirabe#732) =="
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" --argjson b "$(holding beta '{"return_path": "leg req_1:deliver"}')" \

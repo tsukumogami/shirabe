@@ -624,6 +624,14 @@ already be stale. `cause=superseded` stops the run as the Taken over paragraph s
 tick nothing and arm nothing. A worker's message arrives as its own turn and
 ticks its event with `wake: message`.
 
+**Which unit a report is about.** Name a message report's `unit` by who sent
+it, not by what it says: run `state-holding.sh --session <s> --by-session
+<name>` on the sender's niwa session name, and exit 0 prints the Worker of
+the one holding that kept that name. Exit 1 (no holding kept it, or the
+holding kept no identity) falls back to the topic the report names. Exit 3
+means two holdings kept the same name, so the name settles nothing: fall
+back to the topic the report names, as on exit 1.
+
 **The bound and the silence check.** A watcher that hears nothing for two
 hours prints `cause=bound`; tick `quiet` with `wake: bound`. That tick runs
 the quiet check, which flags any worker silent for 30 minutes, so a quiet
@@ -655,7 +663,10 @@ check-in or polling loop.
 A unit can end some way the workflow doesn't list: a person merges its pull
 request by hand, outside the merge step, and its worker's instance is gone.
 Tick `wait` with `event: off-path`, the holding's Worker as `unit` and why it
-ended that way, in a sentence, as `report`. The edge writes `teardown_topic`
+ended that way, in a sentence, as `report`. A holding whose
+`coord/pick.json` facts carry `route: off-path` (its pull request merged
+outside the run, or closed with its worker gone) is one: send it through
+this event, and never close or retire it at pick. The edge writes `teardown_topic`
 and nothing else; `off_path_facts` reads every pull request tied to the
 unit (the holding's own, and every one from its branch in its repository;
 a fork's from a branch of the same name doesn't count) and the worker's

@@ -24,7 +24,10 @@
 # request out of the candidates, makes one list per repository and one view
 # per linked pull request the list leaves out, and reads stale on a failed,
 # empty, late or thousand-row list, a failed view, a spent budget or a step
-# never opened.
+# never opened. wj_orphans lists the rows whose parent fields name the
+# manager's dispatch id or session id and that no holding pairs with (by kept
+# dispatch id, instance name or session name, or by topic), each the identity
+# its row gives, and none without a manager id that holds its shape.
 #
 # The listing comes from testdata/niwa (NIWA_LISTING), run from a workspace
 # made here; Claude jobs from a DC_CLAUDE_HOME made here, their agents
@@ -324,6 +327,45 @@ eq "a paired state file that can't be parsed reads 2" 2 "$(jf "$(hold plugin-api
 eq "a holding that isn't an object reads 2" 2 "$(jf '"x"')"
 rm -rf "$DC_CLAUDE_HOME/jobs"
 eq "no jobs directory reads not finished" 1 "$(jf "$(hold plugin-api)")"
+
+echo "== the manager's workers no holding names =="
+# wj_orphans: rows whose parent fields name the manager's own dispatch id
+# (DID2 here) or Claude session id (SID), and that no holding pairs with.
+MIDS=$(jq -nc --arg d "$DID2" --arg s "$SID" '{dispatch_id: $d, session_id: $s}')
+DID3=7f2e3c4d-5e6f-4a71-8c8d-9e0f1a2b3c4d
+DID4=8a3f4d5e-6f70-4b82-9d9e-0f1a2b3c4d5e
+DID5=9b4a5e6f-7081-4c93-ae0f-1a2b3c4d5e6f
+# by_dispatch: authority.parent_dispatch_id is the manager's dispatch id.
+O_DISP=$(row stray_disp-0000c001 "$DID3" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')
+# by_session: parent_session_id is the manager's Claude session id.
+O_SESS=$(row stray_sess-0000c002 "$DID4" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')
+# A row a holding pairs with by its kept dispatch id, and one a holding
+# pairs with by its topic: both the manager's, neither an orphan.
+O_KEPT=$(row plugin_kept-0000c003 "$DID5" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')
+O_TOPIC=$(row plugin_topic-0000c004 | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')
+# A row with another parent, and one with none.
+O_OTHER=$(row stray_other-0000c005 | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')
+O_NONE=$(row stray_none-0000c006)
+listing "$O_DISP" "$O_SESS" "$O_KEPT" "$O_TOPIC" "$O_OTHER" "$O_NONE"
+HS=$(jq -nc --arg d "$DID5" '[{worker: "plugin-kept", identity: {dispatch_id: $d}}, {worker: "plugin-topic"}]')
+orphans() { wj_orphans "$L" "$1" "${2:-$HS}" | jq -r '[.[] | .session_name // .instance_name // "?"] | join(" ")'; }
+eq "a row whose authority.parent_dispatch_id is the manager's dispatch id, and one whose parent_session_id is its session id, are orphans" \
+    "stray_disp-0000c001 stray_sess-0000c002" "$(orphans "$MIDS")"
+eq "  ... each the identity its row gives" \
+    "{\"dispatch_id\":\"$DID3\",\"session_name\":\"stray_disp-0000c001\",\"instance_name\":\"ws+stray_disp-0000c001\"}" \
+    "$(wj_orphans "$L" "$MIDS" "$HS" | jq -c '.[0]')"
+eq "with no holdings, every row of the manager's is an orphan" \
+    "stray_disp-0000c001 stray_sess-0000c002 plugin_kept-0000c003 plugin_topic-0000c004" "$(orphans "$MIDS" '[]')"
+eq "a holding keeping the row's session name pairs with it" "stray_disp-0000c001" \
+    "$(orphans "$MIDS" "$(printf '%s' "$HS" | jq -c '. + [{worker: "x", identity: {session_name: "stray_sess-0000c002"}}]')")"
+eq "only the session id known: the dispatch-parented row is not the manager's" "stray_sess-0000c002" \
+    "$(orphans "$(jq -nc --arg s "$SID" '{dispatch_id: "", session_id: $s}')")"
+eq "no manager id that holds its shape: no orphans" "" "$(orphans '{"dispatch_id": "x", "session_id": ""}')"
+OUT=$(wj_orphans "$T/missing.json" "$MIDS" "$HS"; printf '%s ' $?; wj_orphans "$L" '[]' "$HS"; printf '%s' $?)
+eq "a listing that isn't an array, or ids that aren't an object, read 2" "2 2" "$OUT"
+listing "$(row stray_disp-0000c001 "$DID3" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p} | .name = "ws+.*"')"
+eq "a value out of its shape is left out of the orphan" '{"session_name":"stray_disp-0000c001"}' \
+    "$(wj_orphans "$L" "$MIDS" '[]' | jq -c '.[0] | del(.dispatch_id)')"
 
 echo "== the GitHub refresh =="
 db_init
