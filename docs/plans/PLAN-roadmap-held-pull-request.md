@@ -19,14 +19,15 @@ Active
 
 With the one-login setting on, the manager that takes a roadmap holds one
 pull request that closes the roadmap's issue for as long as it drives the
-roadmap, keeps that pull request mergeable while milestone edits land on the
-default branch through their own pull requests, and at close-out puts the
-roadmap's Done move on it and merges it last. A second manager on the same
+roadmap, keeps that pull request mergeable while each milestone's held pull
+request, in the same repository, lands that milestone's done edit on the
+default branch, and at close-out, once every milestone's held pull request
+has merged, puts the roadmap's Done move on it and merges it last. A second manager on the same
 login sees the open closing pull request and leaves the roadmap alone. With
 the setting off nothing changes: assignment alone decides.
 
 The work is one new script, `skills/coordinate/scripts/roadmap-held.sh`
-(`take`, `check`, `refresh`, `close-out`, `hand-back`, `covers`), its test suite, a
+(`take`, `check`, `refresh`, `close-out`, `hand-back`), its test suite, a
 narrow set of state and gate additions in
 `skills/coordinate/koto-templates/coordinate.md`, and three reference
 updates. It reuses the per-unit held pull request work (its opener, local
@@ -55,14 +56,15 @@ Shared files and the earlier work each step sits on:
   setting reader) and the assignment take and release scripts, calling them
   unchanged.
 - Step 7 edits `skills/coordinate/koto-templates/coordinate.md`, the one
-  shared file in this plan. It adds a `roadmap_take` state and a
-  `done_declined` terminal after `record_find`, a `check` gate in
+  shared file in this plan. It adds a `roadmap_held_take` state after the
+  assignment work's `take_roadmap_write`, a `check` gate in
   `dispatch_check`, `check` and `refresh` after `roadmap_status`'s confirm,
   a `roadmap_held_close` state before `roadmap_close_step`, and a
-  `hand-back` gate in `teardown_handoff`, and a `covers` gate in front of
-  the assignment work's milestone take. It sits on the assignment work's
-  take and hand-back states in that template and adds routes to them
-  without changing any route they already have. It also adds an engine test for the new routes and edits
+  `hand-back` gate in `teardown_handoff` before
+  `release_roadmap_handed_over`. It sits on the assignment work's take and
+  hand-back states in that template, routes a decline to its existing
+  `done_declined` terminal, and adds routes to them without changing any
+  route they already have; `take_milestone` is not edited. It also adds an engine test for the new routes and edits
   `skills/coordinate/references/landing-milestone-roadmap.md`,
   `skills/coordinate/references/loop.md` (its "Handing over" section) and
   `skills/roadmap/references/roadmap-format.md` (the roadmap's own Done).
@@ -147,21 +149,22 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 `check` returns the pull request to draft and then writes the revert commit (`Return the roadmap to active`) when the roadmap file at the held branch's head reads Done (ready, or a draft an interrupted return left; after a completed revert it prints `held=ok`) and the roadmap at the default branch's head no longer has every milestone closed or a required check failed on the Done commit, and reports a closed, merged-early or unlinked pull request or a changed setting with exits 6, 7, 8 and 9 and a `next=` each (script and test only).
 
-### Step 6: a held roadmap claims its unclaimed milestones, and hand-back lets only those claims lapse
+### Step 6: close-out waits for every milestone's held pull request, and hand-back leaves them open
 
-`covers` reads a milestone with no assignee and no open closing pull request as held by its roadmap's open held pull request (exit 3, `covered=elsewhere`), leaves a milestone with its own claim, an assignee-only one included, to the per-unit reading, and after a hand-back reads inherited claims as lapsed while delegated milestones keep theirs, with no GitHub write (script and test only).
+`close-out` reads the roadmap issue's sub-issues and refuses, naming the pull request, while any milestone's held pull request is open even if the roadmap file already reads that milestone closed, and `hand-back` closes only the roadmap's held pull request, leaving every milestone's held pull request and assignee as it was, so inherited claims lapse and delegated ones stay (script and test only).
 
 ### Step 7: the coordinate run takes, checks, refreshes, closes out and hands back the roadmap at the right states
 
-The template gains the take state and declined terminal, the dispatch check gate, check and refresh after each confirmed edit, the held close state, the hand-back gate and the covers gate before a milestone take, with an engine test, and the three references describe the held pull request.
+The template gains the held take state after the assignment take, the dispatch check gate, check and refresh after each confirmed merge, the held close state and the hand-back gate, with an engine test, and the three references describe the roadmap's held pull request beside the milestones' and merging after them.
 
 ## Implementation Sequence
 
-Step 1 can't start until the per-unit held pull request work
-(`held-setting.sh`, `held-read.sh`, `held-open.sh`, `held-withdraw.sh`,
-`held-release.sh`, `held-own.sh`) and the assignment work (`unit-claim.sh`
-and its take and hand-back states in `coordinate.md`) have landed on the
-default branch; this plan calls them unchanged, and the gh stub in step 1
+The assignment work (`scripts/unit-claim.sh` and its take and hand-back
+states in `coordinate.md`) is on the default branch. Step 1 can't start
+until the per-unit held pull request work (`held-setting.sh`,
+`held-read.sh`, `held-open.sh`, `held-withdraw.sh`, `held-release.sh`,
+`held-own.sh`) has landed there too, and step 6 needs milestone issues
+created as sub-issues of the roadmap's issue in the roadmap's repository; this plan calls them unchanged, and the gh stub in step 1
 mimics the GitHub calls they make.
 
 | Step | Files | Depends on | Sits on |
@@ -171,7 +174,7 @@ mimics the GitHub calls they make.
 | 3 | same two files | Step 2 | GitHub's update-branch API only |
 | 4 | same two files | Step 3 | per-unit merge-last step |
 | 5 | same two files | Step 4 | nothing new |
-| 6 | same two files | Step 2 | the milestone issues work's roadmap reader (milestone to roadmap) |
+| 6 | same two files | Step 4 | the milestone issue work's sub-issues of the roadmap's issue |
 | 7 | `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh` (new), the template's registries where the new states need entries (`directive-ceiling.tsv`, `entry-ceiling.tsv`, the template fingerprint, `coordinate-template-structure_engine_test.sh`, `skill-states_test.sh`), and the three references | Steps 2 to 6 | the assignment work's take and hand-back states |
 
 Steps 3 to 7 stay one-line outlines here on purpose: this plan details only

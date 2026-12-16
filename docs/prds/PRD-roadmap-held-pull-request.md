@@ -10,7 +10,8 @@ problem: |
 goals: |
   A manager that takes a roadmap holds one pull request that closes the
   roadmap's issue for as long as it drives the roadmap, and that pull request
-  merges last. Other managers on the login decline the roadmap and point at
+  merges last, after every milestone's own pull request in the same
+  repository. Other managers on the login decline the roadmap and point at
   it. Milestone progress keeps reaching the default branch and the milestone
   issues while it is open, and every step either works without judgement or
   says what to do next.
@@ -73,8 +74,12 @@ setting, under which a claim counts only while a pull request that closes
 the issue is open; each fleet knows its own pull requests from a local
 record.
 
-Workers get that pull request at the milestone level. A manager gets nothing
-at the roadmap level. With the setting on, a roadmap whose issue is assigned
+Milestones get that pull request. A milestone's issue lives in the
+repository that holds the roadmap, as a GitHub sub-issue of the roadmap's
+issue, and with the setting on whoever takes a milestone holds it through a
+draft pull request in that repository which closes the milestone's issue,
+carries the milestone's done edit, and merges when the milestone is done.
+A manager gets nothing at the roadmap level. With the setting on, a roadmap whose issue is assigned
 to the login but closed by no open pull request reads as free, so a second
 manager on the same login, on another machine, takes it and drives it too.
 The manager has no way to see the first: it looks for a competing run only
@@ -82,7 +87,8 @@ among the koto sessions on its own host.
 
 The pull requests a manager opens today don't close the gap. Each roadmap
 edit (a verdict, a reopen) is a short-lived pull request that merges once
-reviewed, and none of them closes the roadmap's issue. The one pull request
+reviewed, each milestone's held pull request closes only that milestone's
+issue, and none of them closes the roadmap's issue. The one pull request
 in the toolkit that is opened first and merges after everything else, the
 capstone pull request of a plan delivered through several pull requests,
 lives at plan scope. And a pull request held for the roadmap's whole life
@@ -135,11 +141,16 @@ Terms used below. The **fleet's record** is the per-fleet record of pull
 requests the per-unit held pull request work defines; it is **unreadable**
 when it is absent or fails to parse. A **closing pull request** of an issue
 is an open pull request, draft or ready, that targets its repository's
-default branch and that GitHub links to the issue as closing it. A **pending
+default branch and that GitHub links to the issue as closing it. A
+**milestone's held pull request** is the closing pull request that holds a
+milestone's issue under the per-unit held pull request work: a draft in the
+roadmap's repository that carries that milestone's done edit and merges
+when the milestone is done. A **pending
 roadmap edit** is a roadmap edit pull request the manager opened that hasn't
 merged and been confirmed, which the coordinator shows today as a pending
 Side effects row. A **verdict owed** is a milestone whose work landed and
-whose checked verdict hasn't yet merged to the default branch. **Mergeable**
+whose checked verdict hasn't yet merged to the default branch, whether on
+its held pull request or on a roadmap edit. **Mergeable**
 means GitHub reports no conflicts with the default branch and no failing
 required check. A **way-forward line** is a `next=` line naming a command to
 run or the person's action that unblocks the step.
@@ -199,14 +210,19 @@ fleet identifier, and no `key=value` line. Until R10 its diff against the
 default branch is empty.
 
 **R8. Progress lands while the roadmap is held.** A milestone's status on the
-default branch changes only through a checked verdict's roadmap edit (or a
-reopen), never through a merge or a dispatch, and those edits keep opening
-and merging as their own pull requests while the held pull request is open.
-The held pull request never carries a milestone's status, Delivered line,
-Progress row or any other milestone edit.
+default branch changes only through its checked verdict, never through a
+dispatch. With the setting on, a milestone's done edit lands when that
+milestone's held pull request merges, beside the roadmap's held pull request
+in the same repository; the manager's other roadmap edits (a reopen, a drop)
+keep landing as their own pull requests. All of them merge while the
+roadmap's held pull request is open. The roadmap's held pull request never
+carries a milestone's status, Delivered line, Progress row or any other
+milestone edit: it changes only the roadmap's own status, and a milestone's
+held pull request changes only that milestone's section, so neither can
+conflict with the other.
 
-**R9. The held pull request stays mergeable.** Each time a roadmap edit is
-confirmed on the default branch, and again just before R10's commit, the
+**R9. The held pull request stays mergeable.** Each time a milestone's held
+pull request or a roadmap edit merges and is confirmed on the default branch, and again just before R10's commit, the
 manager merges the default branch into the held pull request's branch, never
 by rebasing or force-pushing. With an empty diff the update can't conflict.
 When an update fails, the manager prints the reason and a way-forward line,
@@ -215,7 +231,9 @@ keeps driving the roadmap, and doesn't run R10 until an update succeeds.
 **R10. It merges last.** Only when every milestone on the roadmap at the
 default branch's head closes (Done or Dropped on a roadmap/v2 or v3, Verified
 or Dropped on a roadmap/v4; a roadmap whose milestones are all Dropped
-qualifies) and no roadmap edit is pending does the manager commit the
+qualifies), no milestone's held pull request is open (every sub-issue of
+the roadmap's issue is closed) and no roadmap edit is pending does the
+manager commit the
 roadmap's own move to Done onto the held pull request's branch and mark the
 pull request ready. Its diff is then that move and nothing else. It merges
 through the same merge-last step the capstone pull request takes: merged
@@ -225,7 +243,9 @@ for roadmap edits; otherwise it leaves it ready and unmerged and prints that
 it waits for whoever merges roadmap changes. A repository that allows only
 rebase merges gets the same: the pull request is left ready and the manager
 says why. Its merge closes the roadmap's
-issue.
+issue. The order in the roadmap's repository is therefore fixed: each
+milestone's held pull request merges when that milestone is done, and the
+roadmap's held pull request merges after all of them, last.
 
 **R11. A held pull request closed by someone else stops the manager.** Before
 each dispatch, after each confirmed roadmap edit and at close-out, the
@@ -248,7 +268,7 @@ that order. It runs only when no verdict is owed and no roadmap edit is
 pending, since those live only in the manager's own record; while either is
 unmet it refuses, changes nothing, and lists each blocker with the step that
 clears it. Milestones still in flight stay with the workers that hold them,
-and the hand-back lists each one. A held pull request already marked ready
+their held pull requests left open, and the hand-back lists each one. A held pull request already marked ready
 is closed the same way, Done commit included. Running the hand-back again
 after a failure skips the steps already done and finishes the rest; a held
 pull request already closed counts as done.
@@ -270,7 +290,8 @@ draft and ready.
 **R19. The held pull request claims the roadmap's unclaimed milestones.**
 (Numbered after R16 to R18 because it was added after them.) Holding a roadmap holds every milestone in it that has no claim of its own.
 A milestone issue with no assignee and no open closing pull request takes
-the claim of its roadmap's issue, and the held pull request is that claim:
+the claim of its parent, the roadmap's issue, and the roadmap's held pull
+request is that claim:
 a manager of another fleet that reads such a milestone while the roadmap's
 held pull request is open treats it as held elsewhere and declines it,
 exactly as R3 declines the roadmap. A milestone already claimed when the
@@ -280,7 +301,9 @@ assignees and stay with their delegates; only the inherited claims lapse,
 because the held pull request they read through is closed. A milestone with
 an assignee but no open closing pull request is not covered: the per-unit
 reading decides it, and with the setting on it reads as free. This milestone
-cover rule is a read only: it adds no GitHub write to any milestone issue.
+cover rule is a read only: it adds no GitHub write to any milestone issue,
+and it is the per-unit reading's, which follows a milestone issue's parent;
+this work adds no reader of its own for it.
 
 ### Non-functional
 
@@ -340,11 +363,16 @@ record file.
   match none of `<!--`, `shirabe`, `koto`, `niwa`, the run's id, the
   session's name, or `^[a-z_]+=` on any line, and `git diff` between the
   default branch and its head is empty until close-out.
-- [ ] After two milestones' verdict edits merge, the roadmap file on the
-  default branch shows both at Done (or Verified), both milestone issues are
-  closed, and the held pull request is open with GitHub's merge state not
+- [ ] After two milestones' held pull requests merge with their done edits,
+  the roadmap file on the default branch shows both at Done (or Verified),
+  both milestone issues are closed, and the roadmap's held pull request is
+  open, its diff still empty, with GitHub's merge state not
   `DIRTY` and no failing required check.
-- [ ] After each confirmed roadmap edit, the default branch's head is an
+- [ ] With every milestone at Done on the default branch but one milestone's
+  held pull request still open, close-out refuses, names that pull request,
+  and writes nothing.
+- [ ] After each confirmed merge of a milestone's held pull request or a
+  roadmap edit, the default branch's head is an
   ancestor of the held branch's head, and the pull request's timeline has no
   force-push event.
 - [ ] An update made to fail prints the reason and a `next=` line, the
@@ -420,6 +448,10 @@ record file.
 - Release, deployment, merge ordering across roadmaps, and freezes.
 - Releasing milestones a worker holds when the roadmap is handed back; a
   worker's own hand-back covers them.
+- Opening, carrying and merging a milestone's held pull request, and placing
+  milestone issues in the roadmap's repository as sub-issues of its issue:
+  the per-unit held pull request work and the milestone issue work settle
+  them, and this work only waits for them.
 - Retiring the tool text on the roadmap edit pull requests a manager opens
   for verdicts and reopens; that follows whatever the per-unit work decides
   for pull requests the toolkit opens.
@@ -438,10 +470,13 @@ until the end. The roadmap's own Done has been the author's edit; with the
 setting on it becomes the held pull request's, reviewed like any roadmap
 edit before it merges.
 
-**Verdict edits stay separate pull requests.** They already land on the
-default branch independently, need someone other than the manager to
-approve them, and are what readers follow. Folding them into the held pull
-request would delay every one of them to the roadmap's end.
+**Milestone done edits ride the milestones' own pull requests.** Each
+milestone's held pull request already carries its done edit and merges when
+the milestone is done, needs someone other than the manager to approve it,
+and is what readers follow. Folding them into the roadmap's held pull
+request would delay every one of them to the roadmap's end. The roadmap's
+held pull request sits beside them in the same repository, touches only the
+roadmap's own status, and merges after them.
 
 **Kept mergeable by bringing it up to date, not by keeping it small alone.**
 A branch whose only change is empty can't conflict, but a repository that
@@ -475,5 +510,6 @@ must end.
 - A repository that allows only rebase merges can't merge the held pull
   request, since its opening commit changes nothing; R10 reports that and
   hands it to a person.
-- The roadmap's issue must be one a pull request in the roadmap's repository
-  can close; the earlier work that places roadmap issues settles that.
+- The roadmap's issue and its milestone sub-issues must be ones a pull
+  request in the roadmap's repository can close; the work that places
+  roadmap and milestone issues settles that.
