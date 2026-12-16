@@ -280,11 +280,13 @@ shirabe question answer <identity>
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply the owner types in chat instead is their answer too, but
 only to a question you put to them in the message they replied to, and that
-message must name the question's `header` (`#` and eleven hex digits); koto
-refuses it otherwise. Record it in that same turn with `shirabe question
+message must name the question's `header` (`#` and eleven hex digits) and,
+for an `--option` answer, that option's label; koto refuses it otherwise, so
+name the header and each option's label word for word when you ask. Record it in that same turn with `shirabe question
 answer <identity> --typed --option <label>` when the reply names or restates
 exactly one option, or is plain assent ("yes", "ok", "go") to a message that
-put exactly one question with exactly one recommended option. Use `--typed
+put exactly one question with exactly one recommended option named by its
+label. Use `--typed
 --words` when the whole message is the answer in their words. A hedged reply
 ("probably A, but let me think"), one about something else, and one covering
 several questions without saying which answer goes where (an "ok" after a
@@ -293,8 +295,10 @@ record nothing. It refuses (exit 9, nothing written) in any turn the owner
 didn't type, and exit 3 means this koto can't record a typed reply yet: tell
 the owner their reply isn't recorded as their answer and the question stays
 open. When the prompt fails or times out, ask the owner to answer in chat,
-giving the question, its header, its options and your recommendation in one
-message, and record the reply the same way. Offer the prompt again only when they ask for it; otherwise a
+giving the question, its header, each option's label word for word and your
+recommendation in one message, and record the reply the same way. When koto
+refuses a typed reply with its `named` or `offered` check, ask again as the
+refusal's `next` says. Offer the prompt again only when they ask for it; otherwise a
 dismissal with no reply ends the pass, as above. Exit 4 means koto
 refused the answer: report koto's `error.code` and message as printed and go
 on to the next. When the refusal carries `kept`,

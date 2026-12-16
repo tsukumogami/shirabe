@@ -4313,6 +4313,20 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
     Ok(out)
 }
 
+/// What to do after koto refuses a typed reply because the message the
+/// owner replied to didn't put the question (`named`) or the option picked
+/// (`offered`) to them: ask again, in one message naming both.
+fn reask_hint(check: &str, identity: &str) -> Option<String> {
+    let what = match check {
+        "named" => "didn't name the question",
+        "offered" => "didn't name the option picked",
+        _ => return None,
+    };
+    Some(format!(
+        "The message the owner replied to {what}: ask them again in one message naming {identity}'s `#` header and each option's label word for word, then record their reply to that message."
+    ))
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -4366,6 +4380,10 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                 "{} The owner's typed reply was not recorded and {} is still open.",
                 f.message, a.identity
             );
+            if let Some(hint) = r.check.as_deref().and_then(|c| reask_hint(c, &a.identity)) {
+                f.message = format!("{} {hint}", f.message);
+                f = f.with("next", json!(hint));
+            }
             return Err(discarded(f, &resolved));
         }
         Err(r) => {
