@@ -119,7 +119,23 @@ the stricter validator, and the documents.
 
 ### Step 5: every document describes milestone issues living with their roadmap
 
-The roadmap format, coordinator references, comments, evals and the earlier PRD and DESIGN are amended in place, and the search for the removed terms comes back clean.
+**Goal**: The roadmap format, coordinator references, comments, evals and the earlier PRD and DESIGN are amended in place, and the search for the removed terms comes back clean. Every one of them describes one placement rule: every milestone issue lives in the roadmap's repository as a sub-issue of the roadmap issue, the Issue line holds only a recorded `owner/repo#n` pointer written by ensure, and there is no publish route, leak check, leak-drift, visibility refusal or `**Public title:**`/`**Public text:**` field.
+
+**Acceptance Criteria**:
+
+- [ ] `skills/roadmap/references/roadmap-format.md` drops the Public title and Public text fields from its milestone-field list and example, the `refused ... public-field-missing` and `refused ... leak:*` output lines, the public-title adoption wording, the `leak-drift` paragraph under check, the repeated-public-field validation bullet, and the `**Issue:**` line as a way to name a landing repository. It says a milestone carries no Issue line until ensure writes one, that ensure replaces any other value, and that FC21 accepts only `owner/repo#n`, matching FC21's message.
+- [ ] `skills/roadmap/references/phases/phase-4-validate.md` no longer tells the author to fix a refusal by editing `**Public title:**`/`**Public text:**` or an Issue line naming another repository; `ambiguous` is the only ensure refusal it describes.
+- [ ] `skills/coordinate/references/landing-milestone-roadmap.md` no longer says the worker pull request's merge closes the milestone issue, and says the milestone issue is closed by a pull request in the roadmap's repository; any other coordinator reference that names the milestone issue in a worker brief or a `Closes`/`Fixes` line is amended the same way.
+- [ ] `skills/roadmap/evals/evals.json`: the scenario expecting `ensure` to refuse M2 as `leak:tag` is rewritten to expect M2's issue created in the roadmap repository and linked, and case 23 is renamed or re-described for the new placement, still running `scripts/cases/roadmap-private-pointer-pr.sh`.
+- [ ] `skills/work-on/scripts/run-cascade.sh`'s `roadmap_pointer_urls` comment no longer calls a bare `owner/repo` the repository the issue lands in; the code stays tolerant of it.
+- [ ] The header comment paragraphs of `skills/roadmap/scripts/roadmap-issues.sh` are rewrapped, the `world()` comment in `roadmap-issues_test.sh` no longer implies visibility matters or that the fixtures hold bare values, and the `Feature.issue` doc comment in `crates/shirabe-validate/src/features.rs` says it holds the value as written.
+- [ ] `docs/prds/PRD-roadmap-milestone-issues.md` and `docs/designs/current/DESIGN-roadmap-milestone-issues.md` are amended in place to the new placement, pointing to `DESIGN-milestone-issue-placement.md` where they described the removed override, publish route and visibility match.
+
+**Check**: `git grep -n -i 'leak-drift\|public title\|public text\|ri_leak\|ri_visibility\|refused roadmap visibility\|private-to-public' -- skills scripts crates docs/prds/PRD-roadmap-milestone-issues.md docs/designs/current/DESIGN-roadmap-milestone-issues.md` returns nothing about roadmap milestone issues (unrelated hits, such as the local `public_text` in `crates/shirabe/tests/dashboard_public.rs`, stay); `scripts/check-skill.sh --changed roadmap` and `--changed coordinate` pass; `bash skills/roadmap/scripts/roadmap-issues_test.sh` and `bash scripts/cases/roadmap-private-pointer-pr.sh` still pass; `shirabe validate` passes on every changed doc.
+
+**Dependencies**: Step 2, Step 3, Step 4
+
+**Files**: `skills/roadmap/references/roadmap-format.md`, `skills/roadmap/references/phases/phase-4-validate.md`, `skills/coordinate/references/landing-milestone-roadmap.md` (and any other coordinator reference naming the milestone issue), `skills/roadmap/evals/evals.json`, `skills/work-on/scripts/run-cascade.sh` (comment only), `skills/roadmap/scripts/roadmap-issues.sh` (comment only), `skills/roadmap/scripts/roadmap-issues_test.sh` (comment only), `crates/shirabe-validate/src/features.rs` (comment only), `docs/prds/PRD-roadmap-milestone-issues.md`, `docs/designs/current/DESIGN-roadmap-milestone-issues.md`
 
 ## Implementation Sequence
 
