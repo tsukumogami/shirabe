@@ -71,6 +71,11 @@
 # units unreadable with a reason while the facts print; no claim on a
 # discipline unit or a unit with no issue; held, contested and unreadable
 # units never offered by the slice and listed in its held list; nothing
+# written. The GitHub refresh: link and replace written to the row with an
+# entry each, merged-outside an entry once and routed off-path, closed,
+# conflict, a fork and another holding's pull request writing nothing, the
+# slice leaving the refresh's fields out, and a failed, empty, late or
+# thousand-row list reading stale with the visit exiting 0 and nothing
 # written.
 #
 # Usage: bash skills/coordinate/scripts/pick-facts_test.sh
@@ -768,8 +773,93 @@ db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 
 eq "the opening path, while it is there, wins over the done/ path" pick "$(RS_SESSION="$S" bash "$PF" "${RM[@]}" 2>/dev/null)"
 db '.files["acme/widgets"] |= del(.["main:" + $p])' --arg p "$RPD"
 db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done Done Done Done Done)"
-db '.fail = [{match: "pr view 23", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
-RS_SESSION="$S" bash "$PF" "${RM[@]}" >/dev/null 2>&1; eq "a failed holding read exits 2" 2 $?
+db '.fail = [{match: "pr list --repo acme/widgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+RS_SESSION="$S" bash "$PF" "${RM[@]}" >/dev/null 2>&1; eq "a failed pull request list is no failed visit" 0 $?
+
+echo "== roadmap: the GitHub refresh =="
+# pr_on <n> <state> <branch> [jq object to merge]: a pull request from <branch>.
+pr_on() {
+    db '.prs += [{repo: "acme/widgets", number: $n, title: "w", body: "", state: $s, isDraft: false, isCrossRepository: false,
+        baseRefName: "main", headRefName: $b, headRefOid: $h, author: "alice", editor: null} + ($x // {})]' \
+        --argjson n "$1" --arg s "$2" --arg b "$3" --arg h "$SHA_HEAD" --argjson x "${4:-null}"
+}
+# rh <worker> <unit> <branch> <cell>: a work-on holding on <branch>.
+rh() { holding "$1" "$(jq -nc --arg u "$2" --arg b "$3" --arg p "$4" '{unit: $u, entry_point: "work-on", branch: $b, pull_request: $p}')"; }
+RF_HOLDINGS=$(jq -nc \
+    --argjson a "$(rh lnk '#41' feat/lnk '')" \
+    --argjson b "$(rh rep '#42' feat/rep "$(link 42)")" \
+    --argjson c "$(rh mrg '#44' feat/mrg "$(link 44)")" \
+    --argjson d "$(rh cls '#45' feat/cls "$(link 45)")" \
+    --argjson e "$(rh cfl '#46' feat/cfl '')" \
+    --argjson f "$(rh frk '#48' feat/frk '')" \
+    --argjson g "$(rh own '#49' feat/own "$(link 49)")" \
+    --argjson h "$(rh oth '#50' feat/own '')" \
+    --argjson i "$(rh nob '#51' '' '')" \
+    '[$a, $b, $c, $d, $e, $f, $g, $h, $i]')
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$RF_HOLDINGS" '.holdings = $h')"
+pr_on 41 OPEN feat/lnk; pr_on 42 CLOSED feat/rep; pr_on 43 OPEN feat/rep; pr_on 44 MERGED feat/mrg
+pr_on 45 CLOSED feat/cls; pr_on 46 OPEN feat/cfl; pr_on 47 OPEN feat/cfl
+pr_on 48 OPEN feat/frk '{"isCrossRepository": true}'; pr_on 49 OPEN feat/own
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+only_live "$S"
+reset_calls
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; eq "a visit with drift exits 0" 0 $?
+stored() { bash "$HERE/state-holding.sh" --session "$S" --topic "$1" --read 2>/dev/null | jq -r ".$2"; }
+entries() { bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq '[.[] | select(.kind == "entry")] | length'; }
+hf() { facts | jq -c --arg w "$1" ".holdings[] | select(.worker == \$w) | $2"; }
+eq "one list for the repository, a view for each linked pull request it leaves out" "1 3" \
+    "$(grep -c 'pr list' "$GH_DB.calls") $(grep -c 'pr view' "$GH_DB.calls")"
+grep -q 'pr list --repo acme/widgets --state open --limit 1000' "$GH_DB.calls" \
+    && ok "  ... the list asks for every open pull request, a thousand at most" || bad "  ... the list asks for every open pull request, a thousand at most" "$(calls)"
+eq "link: the one open pull request from the branch is written to the row" "$(link 41) $SHA_HEAD" "$(stored lnk pull_request) $(stored lnk pushed_head)"
+eq "replace: a closed link gives way to the branch's one open pull request" "$(link 43)" "$(stored rep pull_request)"
+eq "merged-outside: the cell stays, the unit routed off-path" "$(link 44) \"off-path\"" "$(stored mrg pull_request) $(hf mrg .route)"
+eq "closed with no candidate: the cell stays, read CLOSED" "$(link 45) \"CLOSED\"" "$(stored cls pull_request) $(hf cls .pr_state)"
+eq "conflict: two candidates, nothing written, both named" "'' [\"#46\",\"#47\"]" "'$(stored cfl pull_request)' $(hf cfl .conflict)"
+eq "a fork's pull request from the same branch name is no candidate" "''" "'$(stored frk pull_request)'"
+eq "a pull request another holding links is no candidate" "'' $(link 49)" "'$(stored oth pull_request)' $(stored own pull_request)"
+eq "a holding with no branch is never read" '"" false null' "$(hf nob .pr_state) $(hf nob .stale) $(hf nob .route)"
+eq "the facts carry the written cell and its state" "\"$(link 41)\" \"OPEN\" false" "$(hf lnk .pull_request) $(hf lnk .pr_state) $(hf lnk .stale)"
+eq "an entry for each link, replace and merged-outside" 3 "$(entries)"
+bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.kind == "entry") | .text' | grep -qF "Holding rep (unit #42): Pull request $(link 42) -> $(link 43)" \
+    && ok "  ... naming the unit, the field, the old and the new value" || bad "  ... naming the unit, the field, the old and the new value" "$(bash "$HERE/state-entry.sh" --session "$S" --list 2>&1)"
+jq -e '.holdings | all(has("route") | not) and all(has("pr_state") | not)' "$KOTO_STORE/context/$S/coord/pick_slice.json" > /dev/null \
+    && ok "the decider's slice leaves the refresh's fields out" || bad "the decider's slice leaves the refresh's fields out" "$(cat "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a second visit writes no entry again" 3 "$(entries)"
+eq "  ... and reads the written link as same" "\"$(link 43)\" \"OPEN\"" "$(hf rep .pull_request) $(hf rep .pr_state)"
+eq "closed with its worker not read gone carries no route" "null" "$(hf cls .route)"
+echo '[]' > "$T/rf-listing.json"
+(cd "$WS" && NIWA_LISTING="$T/rf-listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "closed with its worker gone is routed off-path" '"gone" "off-path"' "$(hf cls .liveness) $(hf cls .route)"
+eq "  ... and the visit closes and retires nothing" "9 $(link 45)" \
+    "$(bash "$HERE/state-holding.sh" --session "$S" --list 2>/dev/null | jq length) $(stored cls pull_request)"
+# deferral-check.sh counts active from the same refresh, listing and jobs.
+PICK_ACTIVE=$(facts | jq -r '"\(.active) \(.parked)"')
+log_to "$S" pick_facts pick
+log_evidence "$S" pick '{"choice": "dispatch", "unit": "Feature 1"}'
+log_to "$S" pick dispatch_check
+(cd "$WS" && NIWA_LISTING="$T/rf-listing.json" bash "$HERE/deferral-check.sh" --session "$S" >/dev/null 2>"$T/err")
+eq "deferral-check.sh reads the same active and parked counts" "$PICK_ACTIVE" \
+    "$(jq -r '"\(.active) \(.parked)"' "$KOTO_STORE/context/$S/coord/dispatch_check.json" 2>/dev/null)"
+# A read that fails, comes late or can't be trusted leaves the holdings stale:
+# nothing written, the visit not failed.
+db '.fail = [{match: "pr list --repo acme/widgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; eq "a failed list exits 0" 0 $?
+eq "  ... and every holding it covers reads stale" "true true" "$(hf lnk .stale) $(hf mrg .stale)"
+eq "  ... writing nothing" "3 $(link 41)" "$(entries) $(stored lnk pull_request)"
+eq "  ... and routing nothing" "null" "$(hf mrg .route)"
+db '.fail = [{match: "pr list --repo acme/widgets", rc: 0, stderr: ""}]'
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a list that prints no array reads stale" "true" "$(hf lnk .stale)"
+db '.fail = []'
+GH_SLEEP_MATCH="pr list" GH_SLEEP_SECS=4 COORD_READ_DEADLINE=1 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a list past its deadline reads stale, the visit exits 0" "0 true" "$? $(hf lnk .stale)"
+db '.prs += [range(1000) | {repo: "acme/widgets", number: (2000 + .), title: "w", body: "", state: "OPEN", isDraft: false,
+    isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a list of a thousand may be cut short: stale" "true" "$(hf lnk .stale)"
 
 echo "== discipline =="
 # dseed [end]: the labelled issues, and the rotation's record and window,

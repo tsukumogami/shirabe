@@ -18,7 +18,13 @@
 # the rest; wj_jobs_finished pairs Claude jobs by the kept session name or
 # session id, else by the full topic (two names matching it read not
 # finished), reads done, stopped and failed as finished, and reads 2 on a
-# failed agents listing or a state file that does not parse.
+# failed agents listing or a state file that does not parse. wj_pr_refresh
+# reads each verdict (same, link, replace, merged-outside, closed, conflict,
+# none, stale), leaves forks, a foreign head owner and another holding's pull
+# request out of the candidates, makes one list per repository and one view
+# per linked pull request the list leaves out, and reads stale on a failed,
+# empty, late or thousand-row list, a failed view, a spent budget or a step
+# never opened.
 #
 # The listing comes from testdata/niwa (NIWA_LISTING), run from a workspace
 # made here; Claude jobs from a DC_CLAUDE_HOME made here, their agents
@@ -318,4 +324,90 @@ eq "a paired state file that can't be parsed reads 2" 2 "$(jf "$(hold plugin-api
 eq "a holding that isn't an object reads 2" 2 "$(jf '"x"')"
 rm -rf "$DC_CLAUDE_HOME/jobs"
 eq "no jobs directory reads not finished" 1 "$(jf "$(hold plugin-api)")"
+
+echo "== the GitHub refresh =="
+db_init
+# gpr <n> <state> <branch> [jq object to merge]: a pull request in acme/widgets.
+gpr() {
+    db '.prs += [{repo: "acme/widgets", number: $n, title: "w", body: "", state: $s, isDraft: false, isCrossRepository: false,
+        baseRefName: "main", headRefName: $b, headRefOid: $h, author: "alice", editor: null} + ($x // {})]' \
+        --argjson n "$1" --arg s "$2" --arg b "$3" --arg h "$SHA_HEAD" --argjson x "${4:-null}"
+}
+cell() { printf '[#%s](https://github.com/acme/widgets/pull/%s)' "$1" "$1"; }
+# gh_hold <worker> <branch> <cell> [jq object to merge]: a holding for the refresh.
+gh_hold() {
+    jq -nc --arg w "$1" --arg b "$2" --arg p "$3" --argjson x "${4:-null}" \
+        '{worker: $w, repo: "acme/widgets", branch: $b, pull_request: $p, verified_head: ""} + ($x // {})'
+}
+# refresh <holdings-json> [repos-json]: wj_pr_refresh's output, in a step of its own.
+refresh() {
+    (
+        . "$HERE/worker-join.sh"
+        wj_open "$T" || exit 1
+        wj_pr_refresh "$1" "${2:-[\"acme/widgets\"]}" "$T/refresh.json" || exit 1
+        cat "$T/refresh.json"
+    )
+}
+vd() { refresh "$1" | jq -r '[.[] | .verdict] | join(" ")'; }
+gpr 41 OPEN feat/a; gpr 42 CLOSED feat/b; gpr 43 OPEN feat/b; gpr 44 MERGED feat/c; gpr 45 CLOSED feat/d
+gpr 46 OPEN feat/e; gpr 47 OPEN feat/e; gpr 48 OPEN feat/f '{"isCrossRepository": true}'
+gpr 49 OPEN feat/g '{"headOwner": "mallory"}'; gpr 50 OPEN feat/h; gpr 51 CLOSED feat/i; gpr 52 OPEN feat/i; gpr 53 OPEN feat/i
+eq "an open linked pull request reads same" same "$(vd "[$(gh_hold w feat/a "$(cell 41)")]")"
+eq "nothing linked, one open candidate, reads link" "link" "$(vd "[$(gh_hold w feat/a '')]")"
+eq "  ... naming its cell" "$(cell 41)" "$(refresh "[$(gh_hold w feat/a '')]" | jq -r '.[0].pr')"
+eq "nothing linked and no candidate reads same" same "$(vd "[$(gh_hold w feat/z '')]")"
+eq "a closed link with one open candidate reads replace" replace "$(vd "[$(gh_hold w feat/b "$(cell 42)")]")"
+eq "a merged link reads merged-outside" merged-outside "$(vd "[$(gh_hold w feat/c "$(cell 44)")]")"
+eq "a closed link with no candidate reads closed" closed "$(vd "[$(gh_hold w feat/d "$(cell 45)")]")"
+eq "two candidates read conflict, unlinked or closed" "conflict conflict" \
+    "$(vd "[$(gh_hold w feat/e ''), $(gh_hold v feat/i "$(cell 51)")]")"
+eq "a fork's pull request is no candidate" same "$(vd "[$(gh_hold w feat/f '')]")"
+eq "a pull request whose head owner isn't the repository's is no candidate" same "$(vd "[$(gh_hold w feat/g '')]")"
+eq "a pull request another holding links is no candidate" "same same" \
+    "$(vd "[$(gh_hold w feat/h ''), $(gh_hold v feat/x "$(cell 50)")]")"
+eq "no branch, or the merged pair, reads none" "none none" \
+    "$(vd "[$(gh_hold w '' ''), $(gh_hold v feat/a '' "$(jq -nc --arg h "$SHA_HEAD" '{verified_head: $h}')")]")"
+eq "a repository outside the run's reads stale" stale "$(refresh "[$(gh_hold w feat/a '')]" '["acme/gadgets"]' | jq -r '.[0].verdict')"
+reset_calls
+refresh "[$(gh_hold w feat/a "$(cell 41)"), $(gh_hold v feat/b "$(cell 42)"), $(gh_hold u feat/c "$(cell 44)")]" > /dev/null
+eq "one list per repository and one view per linked pull request it leaves out" "1 2" \
+    "$(grep -c 'pr list' "$GH_DB.calls") $(grep -c 'pr view' "$GH_DB.calls")"
+H2="[$(gh_hold w feat/a "$(cell 41)"), $(gh_hold v feat/c "$(cell 44)")]"
+db '.fail = [{match: "pr list", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+eq "a failed list reads stale, its views never made" "stale stale 0" \
+    "$(vd "$H2") $(reset_calls; vd "$H2" > /dev/null; grep -c 'pr view' "$GH_DB.calls")"
+db '.fail = [{match: "pr view", rc: 1, stderr: "gh: Not Found"}]'
+eq "a failed view reads stale, the listed one same" "same stale" "$(vd "$H2")"
+db '.fail = [{match: "pr list", rc: 0, stderr: ""}]'
+eq "a list that prints nothing reads stale" "stale stale" "$(vd "$H2")"
+db '.fail = []'
+START=$(date +%s)
+eq "a list past COORD_READ_DEADLINE reads stale" "stale stale" "$(GH_SLEEP_MATCH="pr list" GH_SLEEP_SECS=20 COORD_READ_DEADLINE=1 vd "$H2")"
+[ $(($(date +%s) - START)) -lt 10 ] && ok "  ... and the deadline stops it" || bad "  ... and the deadline stops it" "took $(($(date +%s) - START))s"
+reset_calls
+OUT=$(
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    WJ_START=$((WJ_START - 30))
+    COORD_READ_BUDGET=5 wj_pr_refresh "$H2" '["acme/widgets"]' "$T/refresh.json" || exit 1
+    jq -r '[.[] | .verdict] | join(" ")' "$T/refresh.json"
+)
+eq "a spent budget reads stale" "stale stale" "$OUT"
+eq "  ... and calls no gh" 0 "$(grep -c 'pr ' "$GH_DB.calls")"
+OUT=$(
+    . "$HERE/worker-join.sh"
+    wj_pr_refresh "$H2" '["acme/widgets"]' "$T/refresh.json" || exit 1
+    jq -r '[.[] | .verdict] | join(" ")' "$T/refresh.json"
+)
+eq "a step never opened reads stale" "stale stale" "$OUT"
+db '.prs += [range(999) | {repo: "acme/widgets", number: (2000 + .), title: "w", body: "", state: "OPEN", isDraft: false,
+    isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
+eq "a list of a thousand open pull requests may be cut short: stale" stale "$(vd "[$(gh_hold w feat/a "$(cell 41)")]")"
+OUT=$(
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    wj_pr_refresh '{}' '[]' "$T/refresh.json"; printf '%s ' $?
+    wj_pr_refresh '[]' 'x' "$T/refresh.json"; printf '%s' $?
+)
+eq "holdings or repositories that aren't JSON arrays read 2" "2 2" "$OUT"
 done_tests worker-join

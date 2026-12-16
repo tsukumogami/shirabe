@@ -133,7 +133,11 @@
 # reconcile report's file in the session directory, checked against the
 # reconcile_pass seal (sealed_chain below). GitHub reads:
 # gh api --method GET repos/R/issues/<n> (a filed deferral's issue);
-# gh pr view <n> --repo <repo> --json state,isDraft for each verified holding.
+# and lib_parked's GitHub refresh (worker-join.sh wj_pr_refresh): one gh pr
+# list per repository the holdings with a branch name and a gh pr view per
+# linked pull request those leave out, under the step's read budget. It
+# counts active the way pick-facts.sh does and writes nothing; a failed
+# refresh read leaves the holdings it covers stale, never a failed check.
 set -uo pipefail
 
 PROG=deferral-check
@@ -569,7 +573,7 @@ fi
 
 # The cap and the parked bound.
 [ -s "$T/parsed.json.identity" ] || echo '{}' > "$T/parsed.json.identity"
-lib_parked "$T/holdings.json" "$T/counted.json" "$T/parsed.json.identity" || lib_die2 "a holding's pull request read failed"
+lib_parked "$T/holdings.json" "$T/counted.json" "$T/parsed.json.identity" || lib_die2 "the holdings could not be counted"
 PARKED=$(jq '[.[] | select(.parked)] | length' "$T/counted.json")
 ACTIVE=$(jq "$LIB_JQ_ACTIVE"' [.[] | select(lib_active)] | length' "$T/counted.json")
 ATCAP=0

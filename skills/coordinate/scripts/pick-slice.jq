@@ -32,7 +32,10 @@
 #              none is held, so a slice with no claims is the slice it was.
 #   holdings   every holding, with the same fields left out, and its liveness
 #              and reason left out as well: the decider reads them through
-#              the active count, which a gone worker has already left.
+#              the active count, which a gone worker has already left. The
+#              GitHub refresh's fields (branch, pr_state, is_draft, stale,
+#              conflict, route) are left out too: the progress table and the
+#              off-path route read them from the facts, not the decider.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
 #   go_aheads, decisions, unpaired
 #              as the facts carry them (unpaired, the tags of the roadmap
@@ -69,5 +72,5 @@ def pick_slice:
                  then .blocked_by |= map(if type == "number" and . >= 1 then ($u[. - 1].unit // .) else . end) else . end
                | del(.holders, .pr_open, .last_activity, .age_hours, .silent, .claim_reason)
                | pick_slice_compact],
-       holdings: [(.holdings // [])[] | del(.liveness, .reason) | pick_slice_compact]}
+       holdings: [(.holdings // [])[] | del(.liveness, .reason, .branch, .pr_state, .is_draft, .stale, .conflict, .route) | pick_slice_compact]}
     + (if ($held | length) > 0 then {held: $held} else {} end);

@@ -48,6 +48,9 @@
 # one-issue claim read), issue create|edit (body, title, --add-assignee,
 # --remove-assignee)|close|view,
 # pr list|view|create|edit|ready. A trailing --jq is applied the way gh does.
+# `pr list` serves headRepositoryOwner on every record (the "headOwner" a pull
+# request sets, else the repository's owner) and cuts the list at --limit
+# when one is passed. GH_SLEEP_MATCH/GH_SLEEP_SECS slow a matching call.
 #
 # For the cost capture: GET repos/R/pulls/<n>/commits (the shas listed under
 # "pr_commits": {"R#<n>": [...]}), `run list --repo R [--branch B]` and GET
@@ -95,6 +98,12 @@ done
 [ "${1:-}" = search ] && { echo "gh stub: gh search: $*" >&2; exit 9; }
 
 ALL="$*"
+# GH_SLEEP_MATCH and GH_SLEEP_SECS: a call whose arguments hold the match
+# sleeps that long first, as a slow GitHub answer would (a read's deadline
+# test). Read from the environment, so no other call pays for it.
+if [ -n "${GH_SLEEP_MATCH:-}" ]; then
+    case "$ALL" in *"$GH_SLEEP_MATCH"*) sleep "${GH_SLEEP_SECS:-30}" ;; esac
+fi
 # One read of the DB for what every call needs: the login, then the failure
 # rule this call matches, if any. The login comes first and on one line (a
 # GitHub login has no newline), so everything after the first newline is the
@@ -126,7 +135,7 @@ W1=${1:-} W2=${2:-}
 shift 2 2>/dev/null || shift $#
 [ "$W1" = api ] && set -- "$W2" "$@" && W2=
 
-METHOD=GET JQF= REPO= HEAD= BASE= STATE=open JSONF= TITLE= BODYFILE= PAGINATE=0 DRAFT=0 LIMIT=30 LABEL= INPUT=
+METHOD=GET JQF= REPO= HEAD= BASE= STATE=open JSONF= TITLE= BODYFILE= PAGINATE=0 DRAFT=0 LIMIT=30 LIMIT_SET=0 LABEL= INPUT=
 BRANCH=
 ADD_ASSIGNEE= REMOVE_ASSIGNEE=
 FIELDS=
@@ -139,7 +148,7 @@ while [ $# -gt 0 ]; do
         --head|-H) HEAD=$2; shift 2 ;;
         --base|-B) BASE=$2; shift 2 ;;
         --state|-s) STATE=$2; shift 2 ;;
-        --limit|-L) LIMIT=$2; shift 2 ;;
+        --limit|-L) LIMIT=$2; LIMIT_SET=1; shift 2 ;;
         --label|-l) LABEL=$2; shift 2 ;;
         --branch|-b) BRANCH=$2; shift 2 ;;
         --json) JSONF=$2; shift 2 ;;
@@ -630,13 +639,18 @@ case "$W1 $W2" in
     emit "$(project "$j")"
     ;;
 "pr list")
-    j=$(jq -c --arg r "$REPO" --arg h "$HEAD" --arg s "$STATE" '[.prs[]? | select(.repo == $r and ($h == "" or .headRefName == $h)
+    # An explicit --limit cuts the list as gh does; without one the whole
+    # list is served, as the suites that never pass one expect.
+    j=$(jq -c --arg r "$REPO" --arg h "$HEAD" --arg s "$STATE" --argjson n "$([ "$LIMIT_SET" = 1 ] && echo "$LIMIT" || echo null)" '[.prs[]? | select(.repo == $r and ($h == "" or .headRefName == $h)
             and ($s == "all" or .state == ($s | ascii_upcase)))
         | {number, title, body, state, isDraft, isCrossRepository, baseRefName, headRefName, headRefOid,
            url: "https://github.com/\(.repo)/pull/\(.number)", author: {login: .author},
-           mergedBy: (if .mergedBy then {login: .mergedBy} else null end)}
+           mergedBy: (if .mergedBy then {login: .mergedBy} else null end),
+           headRepositoryOwner: (if has("headOwner") then (if .headOwner == null then null else {login: .headOwner} end)
+                                 else {login: (.repo | split("/")[0])} end)}
           + (if .mergedAt then {mergedAt} else {} end)
-          + (if .mergeCommit then {mergeCommit: {oid: .mergeCommit}} else {} end)]' "$GH_DB")
+          + (if .mergeCommit then {mergeCommit: {oid: .mergeCommit}} else {} end)]
+        | if $n == null then . else .[0:$n] end' "$GH_DB")
     emit "$(project "$j")"
     ;;
 "run list")

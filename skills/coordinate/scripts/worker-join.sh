@@ -138,13 +138,51 @@
 #       The identities every other holding keeps, the <claimed-json>
 #       wj_liveness takes.
 #
+#   wj_pr_refresh <holdings-json> <repos-json> <out>
+#       Each holding's branch and pull request as GitHub has them now, read
+#       under the step's budget: <out> gets a JSON array of {worker, branch,
+#       pr, pr_state, is_draft, candidates, verdict, stale}, one per holding
+#       in order. <holdings-json> is the Holdings rows; <repos-json> the
+#       run's repositories (the host and the holdings' Repo values), a
+#       JSON array of owner/repo. A holding with no Branch cell, or the
+#       merged pair (a Verified head and a blank cell), isn't read: verdict
+#       none, its stored values kept. For the others it makes one
+#       `gh pr list --repo R --state open --limit 1000 --json
+#       <WJ_PR_FIELDS>` per repository they name that <repos-json> holds,
+#       and one `gh pr view N --repo R --json state,isDraft,headRefName`
+#       per linked pull request those lists leave out, each through
+#       wj_gh_read under the per-read deadline and what is left of the
+#       step's budget; a read the budget no longer covers isn't made. A list
+#       is good when gh exits 0 in time and prints an array of fewer than
+#       1,000 records, each in unit-prs.sh's record shape (UP_REC_JQ) with a
+#       pull request URL in its repository; a full list may be cut short. A
+#       view is good when it prints an object with a known state. A
+#       candidate is an open pull request from the holding's branch in its
+#       own repository: not cross-repository, its head owner (when given)
+#       the repository's owner, and not linked by another holding. The
+#       verdict: stale when a read it needs isn't good or wasn't made (the
+#       stored values kept); same when the linked pull request is open, or
+#       nothing is linked and nothing is a candidate; link when nothing is
+#       linked and one candidate is (pr its cell); replace when the linked
+#       one closed unmerged and one candidate is open (pr the candidate's);
+#       merged-outside when the linked one reads MERGED; closed when it
+#       closed unmerged and no candidate is open; conflict when two or more
+#       candidates could be linked. pr is the cell the holding should carry
+#       (`[#n](https://github.com/o/r/pull/n)`), pr_state OPEN, MERGED,
+#       CLOSED or "" for none, is_draft its draft flag or null, candidates
+#       {number, url, cell, head_branch, head_oid, draft}. Returns 0, or 2
+#       when an argument isn't the JSON asked for or jq fails. Nothing here
+#       writes the record: pick-facts.sh decides what a verdict writes.
+#
 # It also holds rd_idle and rd_deadline, the pure-bash deadline every read
 # here and in reconcile runs under (reconcile-deps.sh sources this file).
 #
 # Requires: bash 3.2+, jq, mkfifo, and pkill (procps on Linux, base system on
-# macOS); dispatch-common.sh, which it sources when its caller hasn't; and
-# state-schema.jq beside this file, which wj_liveness includes for
-# identity_clean, so a test that copies this file copies that one too.
+# macOS); dispatch-common.sh, which it sources when its caller hasn't;
+# unit-prs.sh, which wj_pr_refresh sources for UP_REC_JQ when its caller
+# hasn't; gh for wj_pr_refresh; and state-schema.jq beside this file, which
+# wj_liveness includes for identity_clean, so a test that copies this file
+# copies those too.
 
 WJ_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -543,4 +581,154 @@ wj_holding_of() {
 wj_claimed_of() {
     printf '%s' "${2:-[]}" | jq -c --arg t "$1" '[.[]? | objects | select(.worker != $t) | .identity | objects]' 2> /dev/null \
         || printf '[]\n'
+}
+
+# ---- the GitHub refresh -------------------------------------------------------
+# The fields one open-pull-request list asks for. baseRefName is there because
+# unit-prs.sh's record shape (UP_REC_JQ), which every candidate is judged by,
+# requires it.
+WJ_PR_FIELDS=number,url,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,headRepositoryOwner
+WJ_PR_LIMIT=1000
+
+# wj_gh <args...>: gh, reading nothing from stdin and saying nothing on stderr.
+wj_gh() {
+    gh "$@" < /dev/null 2> /dev/null
+}
+
+# wj_gh_read <out> <gh args...>: one GitHub read of the step, its answer in
+# <out>, under the smaller of the per-read deadline and the budget the step
+# has left. Returns gh's status, 124 when the deadline ended it, and 125
+# without running anything when no step is open or no budget is left.
+wj_gh_read() {
+    local out=$1 budget deadline left secs
+    shift
+    wj_is_open || return 125
+    budget=$(wj_secs "${COORD_READ_BUDGET:-}" 20)
+    deadline=$(wj_secs "${COORD_READ_DEADLINE:-}" 10)
+    left=$((budget - ($(date +%s) - WJ_START)))
+    [ "$left" -gt 0 ] || return 125
+    secs=$deadline
+    [ "$left" -lt "$secs" ] && secs=$left
+    local RD_SHELL=wjgh RD_N=0 RD_DIR=$WJ_DIR RD_IDLE=1
+    rd_deadline "$secs" wj_gh "$@" > "$out" 2> /dev/null
+}
+
+# WJ_JQ_REFRESHABLE: a holding the refresh reads, one with a Branch cell that
+# isn't the merged pair (a Verified head and a blank Pull request cell, which
+# a confirmed merge leaves for the teardown and the refresh never touches).
+WJ_JQ_REFRESHABLE='def wj_refreshable: ((.branch // "") | type == "string" and . != "")
+    and (((.verified_head // "") != "" and (.pull_request // "") == "") | not);'
+
+wj_pr_refresh() {
+    local hs=$1 repos=$2 out=$3 d r n v i=0 rc re_repo='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+    printf '%s' "$hs" | jq -e 'type == "array"' > /dev/null 2>&1 || return 2
+    printf '%s' "$repos" | jq -e 'type == "array" and all(.[]; type == "string")' > /dev/null 2>&1 || return 2
+    declare -p UP_REC_JQ > /dev/null 2>&1 || . "$WJ_HERE/unit-prs.sh" || return 2
+    d=$(mktemp -d "${TMPDIR:-/tmp}/wj-refresh.XXXXXX") || return 2
+    : > "$d/lists"
+    : > "$d/views"
+    # One list per repository a refreshable holding names, when the run's
+    # repositories hold it; a holding whose repository is outside them gets no
+    # list and reads stale.
+    printf '%s' "$hs" | jq -r --argjson rs "$repos" "$WJ_JQ_REFRESHABLE"'
+        [.[] | objects | select(wj_refreshable) | .repo | strings
+         | select(. as $r | any($rs[]; ascii_downcase == ($r | ascii_downcase)))]
+        | unique_by(ascii_downcase) | .[]' > "$d/repos" 2> /dev/null || { rm -rf "$d"; return 2; }
+    while IFS= read -r r; do
+        [[ $r =~ $re_repo ]] || continue
+        i=$((i + 1))
+        wj_gh_read "$d/list.$i" pr list --repo "$r" --state open --limit "$WJ_PR_LIMIT" --json "$WJ_PR_FIELDS"
+        rc=$?
+        # A good list: gh exited 0 in time, printed an array short of the
+        # limit (a full one may be cut short), and every record holds the
+        # shape unit-prs.sh asks of one, with a pull request URL in its
+        # repository. Anything else leaves the repository's key null.
+        if [ "$rc" = 0 ] && jq -c --arg r "$r" --argjson lim "$WJ_PR_LIMIT" "$UP_REC_JQ"'
+                if type != "array" or length >= $lim then error("not a whole list") else . end
+                | length as $n
+                | [.[] | . as $o | up_rec($r)
+                   | select(($o.url | type) == "string"
+                            and ($o.url | ascii_downcase) == ("https://github.com/\($r | ascii_downcase)/pull/\(.number)"))
+                   | . + {url: $o.url,
+                          owner: ($o.headRepositoryOwner | if type == "object" then (.login // null) else null end)}]
+                | if length != $n then error("a record outside the shape") else . end
+                | {key: ($r | ascii_downcase), value: .}' "$d/list.$i" >> "$d/lists" 2> /dev/null; then
+            :
+        else
+            jq -nc --arg r "$r" '{key: ($r | ascii_downcase), value: null}' >> "$d/lists" || { rm -rf "$d"; return 2; }
+        fi
+    done < "$d/repos"
+    jq -s -c 'from_entries' "$d/lists" > "$d/lists.json" || { rm -rf "$d"; return 2; }
+    # One view per linked pull request the lists leave out, for a holding
+    # whose own repository's list is good.
+    printf '%s' "$hs" | jq -r -L "$WJ_HERE" --slurpfile l "$d/lists.json" 'include "state-schema"; '"$WJ_JQ_REFRESHABLE"'
+        [.[] | objects | select(wj_refreshable)
+         | select($l[0][(.repo // "" | ascii_downcase)] != null)
+         | (.pull_request // "" | pr_link) as $p | select($p != null)
+         | select(($l[0][$p.repo | ascii_downcase] // []) | any(.[]; (.number | tostring) == $p.number) | not)
+         | "\($p.repo)\t\($p.number)"] | unique_by(ascii_downcase) | .[]' > "$d/need" 2> /dev/null || { rm -rf "$d"; return 2; }
+    i=0
+    while IFS=$'\t' read -r r n; do
+        [[ $r =~ $re_repo ]] && [[ $n =~ ^[1-9][0-9]*$ ]] || continue
+        i=$((i + 1))
+        wj_gh_read "$d/view.$i" pr view "$n" --repo "$r" --json state,isDraft,headRefName
+        rc=$?
+        v=null
+        if [ "$rc" = 0 ]; then
+            v=$(jq -c 'select(type == "object" and (.state | IN("OPEN", "MERGED", "CLOSED"))
+                    and (.isDraft | type) == "boolean" and (.headRefName | type) == "string")
+                    | {state, is_draft: .isDraft, head_branch: .headRefName}' "$d/view.$i" 2> /dev/null)
+            [ -n "$v" ] || v=null
+        fi
+        jq -nc --arg k "$(printf '%s#%s' "$r" "$n" | tr '[:upper:]' '[:lower:]')" --argjson v "$v" '{key: $k, value: $v}' >> "$d/views" \
+            || { rm -rf "$d"; return 2; }
+    done < "$d/need"
+    jq -s -c 'from_entries' "$d/views" > "$d/views.json" || { rm -rf "$d"; return 2; }
+    # The verdicts. A key missing from the lists or the views is a read not
+    # made (no step, or no budget left): stale, as a failed one is.
+    printf '%s' "$hs" | jq -c -L "$WJ_HERE" --slurpfile l "$d/lists.json" --slurpfile v "$d/views.json" \
+        'include "state-schema"; '"$WJ_JQ_REFRESHABLE"'
+        def cell($u): ($u | capture("^https://github\\.com/(?<r>[^/]+/[^/]+)/pull/(?<n>[0-9]+)$")) as $c
+            | "[#\($c.n)](https://github.com/\($c.r)/pull/\($c.n))";
+        def out($b; $p; $st; $dr; $c; $vd):
+            {branch: $b, pr: $p, pr_state: $st, is_draft: $dr, candidates: $c, verdict: $vd, stale: ($vd == "stale")};
+        [.[] | objects] as $all
+        | [$all[] | . as $h
+           | ($h.worker // "") as $w
+           | ($h.branch // "") as $b
+           | ($h.pull_request // "") as $cell
+           | {worker: $w} + (
+             if ($h | wj_refreshable | not) then out($b; $cell; ""; null; []; "none")
+             else ($l[0][($h.repo // "" | ascii_downcase)]) as $list
+             | if $list == null then out($b; $cell; ""; null; []; "stale")
+               else
+                 # Another holding links it: never this one'"'"'s to take.
+                 ([$all[] | select((.worker // "") != $w) | (.pull_request // "" | pr_link) // empty
+                   | "\(.repo | ascii_downcase)#\(.number)"]) as $others
+                 | [$list[] | select(.state == "OPEN" and .cross == false and .head_branch == $b
+                        and (.owner == null or (.owner | ascii_downcase) == (.repo | split("/")[0] | ascii_downcase))
+                        and (("\(.repo | ascii_downcase)#\(.number)") as $k | any($others[]; . == $k) | not))
+                    | {number, url, cell: cell(.url), head_branch, head_oid, draft}] as $cand
+                 | ([$cell | pr_link][0]) as $p
+                 | if $cell == "" then
+                     if ($cand | length) == 0 then out($b; ""; ""; null; []; "same")
+                     elif ($cand | length) == 1 then out($b; $cand[0].cell; "OPEN"; $cand[0].draft; $cand; "link")
+                     else out($b; ""; ""; null; $cand; "conflict") end
+                   elif $p == null then out($b; $cell; ""; null; $cand; "same")
+                   else ([($l[0][$p.repo | ascii_downcase] // [])[] | select((.number | tostring) == $p.number)][0]) as $own
+                   | if $own != null then out($b; $cell; $own.state; $own.draft; $cand; "same")
+                     else ($v[0]["\($p.repo)#\($p.number)" | ascii_downcase]) as $vw
+                     | if $vw == null then out($b; $cell; ""; null; $cand; "stale")
+                       elif $vw.state == "OPEN" then out($b; $cell; "OPEN"; $vw.is_draft; $cand; "same")
+                       elif $vw.state == "MERGED" then out($b; $cell; "MERGED"; $vw.is_draft; $cand; "merged-outside")
+                       elif ($cand | length) == 1 then out($b; $cand[0].cell; "OPEN"; $cand[0].draft; $cand; "replace")
+                       elif ($cand | length) == 0 then out($b; $cell; "CLOSED"; $vw.is_draft; []; "closed")
+                       else out($b; $cell; "CLOSED"; $vw.is_draft; $cand; "conflict") end
+                     end
+                   end
+               end
+             end)]' > "$out" 2> /dev/null
+    rc=$?
+    rm -rf "$d"
+    [ "$rc" = 0 ] || return 2
 }
