@@ -16,6 +16,7 @@ class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/board-record.sh
 class	engine	skills/coordinate/scripts/checks-facts.sh
+class	engine	skills/coordinate/scripts/checks-read.sh
 class	engine	skills/coordinate/scripts/closeout-read.sh
 class	engine	skills/coordinate/scripts/coord-verdict.sh
 class	engine	skills/coordinate/scripts/cut-capture.sh
