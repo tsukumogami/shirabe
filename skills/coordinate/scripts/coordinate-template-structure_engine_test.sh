@@ -67,21 +67,22 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
 # The GitHub record's states and its store choice are gone, and a rotation's
 # end and a roadmap's close no longer pass through a close-out on GitHub.
 # A close comes seven times, once for each code cut_capture_close can end with
-# (0, -1, 1, 126, 127, 137 and 143), all ending the run as closed.
+# (0, -1, 1, 126, 127, 137 and 143), all ending the run as closed, and seven
+# more ending it handed_over when the run kept a successor it dispatched.
 GONE=$(jq -r '[(.states | keys[] | select(test("^(record_move|predecessor_(handoff|close|step|done|handed_over)|rotation_(close|step|done))$"))),
                (.variables // {} | keys[] | select(. == "STORE"))] | .[]' "$J")
 [ -z "$GONE" ] && pass "no GitHub record state or STORE variable is declared" || fail "no GitHub record state or STORE variable is declared" "$GONE"
 jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdict.exit_code"] == 32) | .target] == ["rotation_end"])
        and ([.states.wait.transitions[] | select(.when.event == "end" and .when["vars.DISCIPLINE"].is_set == true) | .target] == ["rotation_end"])
        and ([.states.record_find.transitions[] | .when["gates.record_find_verdict.exit_code"] | select(. == 17 or . == 18 or . == 19)] == [])
-       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [range(7) | ["done", "closed"]])' "$J" >/dev/null \
+       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [range(7) | ["done", "closed"]] + [range(7) | ["done_succeeded", "handed_over"]])' "$J" >/dev/null \
     && pass "a rotation's end goes straight to rotation_end and a roadmap's close ends the run" \
     || fail "a rotation's end goes straight to rotation_end and a roadmap's close ends the run"
 
@@ -91,8 +92,11 @@ jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdi
 # request-leg gate and accepts rescan or back while the leg is open, so the
 # hub is never held by one worker; teardown_inventory's verdict is sealed as a
 # file through coord-log.sh seal --file --key and read by teardown-verdict.sh,
-# which coord-verdict.sh's token form can't carry.
-DISPATCH_STATES='["leg_pick","wait_leg","teardown_inventory"]'
+# which coord-verdict.sh's token form can't carry. origin_hold records a
+# leg's origin with its action and waits on the owner's answer through
+# origin-hold.sh answer, accepting the raised question's identity
+# (shirabe#2682).
+DISPATCH_STATES='["leg_pick","wait_leg","origin_hold","teardown_inventory"]'
 BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | select(.value.default_action != null) | select(.key as $k | ($skip | index($k)) | not) | .key as $s | .value as $v
   | [ (if $v.accepts != null then "\($s): has accepts" else empty end),
       (if ($v.default_action.polling // null) != null then "\($s): polls" else empty end),
@@ -141,9 +145,9 @@ CUTMODE=$(jq -r '[.states | to_entries[] | .key as $s | (.value.gates // {}) | t
     && pass "each cut capture gate is overridable: false and carries the capture it is named for" \
     || fail "each cut capture gate is overridable: false and carries the capture it is named for" "$CUTMODE"
 CUTREAD=$(jq -r '[.states | to_entries[] | .key as $s | (.value.transitions // [])[] | select((.when // {}) | keys | any(startswith("gates.cut_capture"))) | $s] | join(" ")' "$J")
-[ "$CUTREAD" = "$(printf 'roadmap_close_step %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 | sed 's/ $//')" ] \
-    && pass "only roadmap_close_step's fourteen transitions read cut_capture_close" \
-    || fail "only roadmap_close_step's fourteen transitions read cut_capture_close" "$CUTREAD"
+[ "$CUTREAD" = "$(printf 'roadmap_close_step %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 | sed 's/ $//')" ] \
+    && pass "only roadmap_close_step's twenty-one transitions read cut_capture_close" \
+    || fail "only roadmap_close_step's twenty-one transitions read cut_capture_close" "$CUTREAD"
 # Each transition, with its cut_capture_close read taken out, appears exactly seven
 # times, once per code, and the state reads nothing else of it.
 CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
@@ -152,16 +156,16 @@ CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
        | group_by(.) | map(length) | unique | join(" ")) as $groups
     | ([$t[] | (.when // {})["gates.cut_capture_close.exit_code"]] | group_by(.) | map(length) | join(" ")) as $codes
     | "\($reads)|\($groups)|\($codes)"' "$J")
-[ "$CUTPAIR" = "gates.cut_capture_close.exit_code=-1 gates.cut_capture_close.exit_code=0 gates.cut_capture_close.exit_code=1 gates.cut_capture_close.exit_code=126 gates.cut_capture_close.exit_code=127 gates.cut_capture_close.exit_code=137 gates.cut_capture_close.exit_code=143|7|2 2 2 2 2 2 2" ] \
+[ "$CUTPAIR" = "gates.cut_capture_close.exit_code=-1 gates.cut_capture_close.exit_code=0 gates.cut_capture_close.exit_code=1 gates.cut_capture_close.exit_code=126 gates.cut_capture_close.exit_code=127 gates.cut_capture_close.exit_code=137 gates.cut_capture_close.exit_code=143|7|3 3 3 3 3 3 3" ] \
     && pass "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" \
     || fail "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" "$CUTPAIR"
-# Exactly: the state has fourteen transitions, every one reads cut_capture_close,
-# and each target's seven read the seven codes, one each.
+# Exactly: the state has twenty-one transitions, every one reads
+# cut_capture_close, and each target's seven read the seven codes, one each.
 CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
     | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture_close.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
-[ "$CUTTWIN" = "14|done:-1,0,1,126,127,137,143 done_handed_over:-1,0,1,126,127,137,143" ] \
-    && pass "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" \
-    || fail "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
+[ "$CUTTWIN" = "21|done:-1,0,1,126,127,137,143 done_succeeded:-1,0,1,126,127,137,143 release_roadmap_handed_over:-1,0,1,126,127,137,143" ] \
+    && pass "  ... the twenty-one are done, done_succeeded and release_roadmap_handed_over (the hand-back before done_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" \
+    || fail "  ... the twenty-one are done, done_succeeded and release_roadmap_handed_over (the hand-back before done_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.
@@ -170,9 +174,14 @@ DISPATCH=$(jq -r '.states as $st
       (if $st.leg_pick.accepts != null then "leg_pick: has accepts" else empty end),
       (if $st.wait_leg.gates.leg_result.type != "request-leg" then "wait_leg: not a request-leg gate" else empty end),
       (if (($st.wait_leg.accepts // {}) | keys) != ["watch"] then "wait_leg: accepts more than watch" else empty end),
+      (if ($st.wait_leg.gates.leg_origin.command | test("leg-origin\\.sh\" \"\\{\\{SESSION_NAME\\}\\}\" \"\\{\\{WAIT_REQ\\}\\}:\\{\\{WAIT_LEG\\}\\}\" --gate$") | not) then "wait_leg: not leg-origin.sh --gate over its own leg" else empty end),
+      (if ([$st.wait_leg.transitions[] | select(.target == "take_report") | .when["gates.leg_origin.exit_code"]] != [0]) then "wait_leg: take_report not only on a confirmed origin" else empty end),
+      (if ([$st.wait_leg.transitions[] | select(.target == "origin_hold") | .when["gates.leg_origin.exit_code"]] | sort) != [2,3,4] then "wait_leg: origin_hold not on unreadable, unchecked and not confirmed" else empty end),
+      (if ($st.origin_hold.gates.origin_answer.command | test("origin-hold\\.sh\" answer --session \"\\{\\{SESSION_NAME\\}\\}\"$") | not) then "origin_hold: not origin-hold.sh answer" else empty end),
+      (if (($st.origin_hold.accepts // {}) | keys) != ["owner","question"] then "origin_hold: accepts other than owner and question" else empty end),
       (if ($st.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session") | not) then "teardown_inventory: not teardown-verdict.sh gate" else empty end),
       (if $st.teardown_inventory.accepts != null then "teardown_inventory: has accepts" else empty end),
-      ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "teardown_inventory") | .key as $s | .value
+      ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold" or .key == "teardown_inventory") | .key as $s | .value
         | (if (.default_action.polling // null) != null then "\($s): polls" else empty end),
           (if (.default_action.requires_confirmation // false) then "\($s): requires confirmation" else empty end),
           ((.gates // {}) | to_entries[] | select(.value.overridable != false) | "\($s).\(.key): overridable")) ] | .[]' "$J")
@@ -224,6 +233,7 @@ wait>decision_answer wait>decision_evidence wait>decision_raise pick_facts>decis
 roadmap_close>roadmap_blocked roadmap_blocked>wait report_facts>report_questions
 failure>decision_raise surface>decision_raise surface>surface_check dispatch_check>decision_next
 wait_leg>leg_spent leg_spent>record leg_spent>surface
+wait_leg>origin_hold origin_hold>take_report origin_hold>leg_spent origin_hold>surface
 roadmap_status>milestone_verdict milestone_verdict>record milestone_verdict>wait classify_report>roadmap_status
 wait>milestone_reopen milestone_reopen>record milestone_reopen>wait'
 MISSING=$(for e in $EDGES; do
@@ -359,12 +369,16 @@ jq -e '.states.rotation_end.directive + (.states.rotation_end.details // "") | t
 # state no other remaining one leads to. Such a cycle would re-read forever
 # with no evidence to break it; roadmap_close reaching wait through
 # roadmap_blocked, an agent state, is what keeps the close out of one.
-# One edge is left out on purpose: decision_next's `clear` to pick_facts.
+# Two edges are left out on purpose. decision_next's `clear` to pick_facts:
 # pick_facts goes back to decision_next only on decision-next.sh --owed pick,
 # which fires on exactly the rules whose absence is `clear`, read in one pass
 # over the same record, so the pair can't turn twice without a write between.
+# release_milestone's `released` to pick_facts: pick_facts owes a release only
+# on an issue whose latest coord/takes.json entry is a take, and
+# release_milestone passes only once it has recorded the release or found
+# none owed, by the same predicate over the same key.
 check_cycle() {
-    jq -r --arg skip "decision_next>pick_facts" '
+    jq -r --argjson skip '["decision_next>pick_facts","release_milestone>pick_facts"]' '
         def prune: . as {n: $n, e: $e}
             | ($n | map(. as $x | select(any($e[]; .[1] == $x)))) as $k
             | if ($k | length) == ($n | length) then $n
@@ -372,7 +386,7 @@ check_cycle() {
         .states as $st
         | [$st | to_entries[] | select(.value.default_action != null and .value.accepts == null) | .key] as $c
         | [$st | to_entries[] | .key as $f | select($c | index($f)) | .value.transitions[]? | .target
-           | select(. as $t | $c | index($t)) | select(($f + ">" + .) != $skip) | [$f, .]] as $e
+           | select(. as $t | $c | index($t)) | select(($f + ">" + .) as $p | $skip | index([$p]) | not) | [$f, .]] as $e
         | {n: $c, e: $e} | prune | .[]' "$1"
 }
 CYC=$(check_cycle "$J")
@@ -907,7 +921,28 @@ PI=$(jq -c '[.states.pick.accepts.choice.decider.inputs[] | .source | keys[0] + 
 [ "$PI" = '["context:coord/pick_slice.json"]' ] && pass "the pick decider's one input is the slice, with no bound variable beside it" \
     || fail "the pick decider's one input is the slice, with no bound variable beside it" "$PI"
 TERMS=$(jq -r '.states | to_entries[] | select(.value.terminal == true) | .key' "$J" | sort | tr '\n' ' ')
-[ "$TERMS" = "done done_handed_over done_not_active done_stopped " ] && pass "the terminals are the four the report names" || fail "the terminals are the four the report names" "$TERMS"
-RK=$(jq -r '[.states[] | select(.terminal == true) | (.result // {} | keys | sort | join(","))] | unique | join(";")' "$J")
+[ "$TERMS" = "done done_declined done_handed_over done_not_active done_stopped done_succeeded " ] && pass "the terminals are the six the report names" || fail "the terminals are the six the report names" "$TERMS"
+# Every terminal answers a caller's leg (shirabe#2681): outcome, scope, host,
+# and record everywhere, and at done_succeeded, the handover to a
+# successor this run dispatched, also successor and successor_id.
+RK=$(jq -r '[.states | to_entries[] | select(.value.terminal == true) | select(.key != "done_succeeded") | (.value.result // {} | keys | sort | join(","))] | unique | join(";")' "$J")
 [ "$RK" = "host,outcome,record,scope" ] && pass "every terminal's result carries outcome, scope, host, record" || fail "every terminal's result carries outcome, scope, host, record" "$RK"
+SK=$(jq -r '.states.done_succeeded.result // {} | keys | sort | join(",")' "$J")
+[ "$SK" = "host,outcome,record,scope,successor,successor_id" ] && pass "done_succeeded's result adds successor and successor_id" || fail "done_succeeded's result adds successor and successor_id" "$SK"
+SI=$(jq -r '.states.done_succeeded.result.successor_id // ""' "$J")
+[ "$SI" = '${context.coord/successor_id}' ] && pass "successor_id comes from coord/successor_id" || fail "successor_id comes from coord/successor_id" "$SI"
+# Every edge into done_succeeded sets outcome handed_over and needs the
+# successor kept; every edge from the same state into done or done_stopped
+# needs it absent, so a run that dispatched a successor never closes as closed
+# or stopped.
+SUCC_IN=$(jq -r '[.states | to_entries[] | . as $s | .value.transitions[]? | select(.target == "done_succeeded")
+    | select((.context_assignments.outcome // "") != "handed_over" or (.when["gates.successor_kept.exists"] // null) != true) | $s.key] | unique | join(",")' "$J")
+[ -z "$SUCC_IN" ] && pass "every edge into done_succeeded sets handed_over on a kept successor" || fail "every edge into done_succeeded sets handed_over on a kept successor" "$SUCC_IN"
+SUCC_FROM=$(jq -r '[.states | to_entries[] | select(any(.value.transitions[]?; .target == "done_succeeded")) | .key] | sort | join(",")' "$J")
+[ "$SUCC_FROM" = "roadmap_close_step,rotation_end,wait" ] && pass "done_succeeded is reached from the hub, rotation_end and the roadmap close" || fail "done_succeeded is reached from the hub, rotation_end and the roadmap close" "$SUCC_FROM"
+CLOSE_OPEN=$(jq -r '[.states | to_entries[] | select(.key == "wait" or .key == "rotation_end" or .key == "roadmap_close_step") | . as $s
+    | .value.transitions[]? | select(.target == "done" or .target == "done_stopped") | select(.when["gates.successor_kept.exists"] != false) | $s.key] | unique | join(",")' "$J")
+[ -z "$CLOSE_OPEN" ] && pass "a close to done or done_stopped needs no successor kept" || fail "a close to done or done_stopped needs no successor kept" "$CLOSE_OPEN"
+GK=$(jq -r '[.states | to_entries[] | .value.gates.successor_kept? // empty | "\(.type):\(.key)"] | unique | join(",")' "$J")
+[ "$GK" = "context-exists:coord/successor_id" ] && pass "successor_kept reads coord/successor_id" || fail "successor_kept reads coord/successor_id" "$GK"
 echo; echo "coordinate template structure: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

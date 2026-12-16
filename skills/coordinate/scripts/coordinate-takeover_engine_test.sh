@@ -83,6 +83,17 @@
 #      again from the fencing session, its koto init failing again after the
 #      fence, does the same; and run again with the real koto, it prints
 #      outcome=continued naming the fenced successor, with one takeover entry.
+#  14. the questions a takeover carries: with the run reporting to a director
+#      session (its route) and a worker it dispatched holding a question
+#      passed up to it, the takeover prints questions_carried=1 and no
+#      questions_left; koto's history shows the worker's question open,
+#      raised once by the worker at its original time, with one `carried`
+#      entry naming the replacement, and waiting on the new run; shirabe
+#      question pending at the director lists it once, waiting on the new
+#      run, raised by the worker; the predecessor's own question to the owner
+#      keeps its holder; and the opener run again resumes, carrying nothing.
+#      Left out, with a line saying so, without a shirabe that has the
+#      question commands.
 # And the run chain a takeover carries: B holds A's telemetry/cuts-sent byte
 # for byte, record/meta.sessions [A's, B's] with B's once, and the lineage A
 # lacked filled with A's header session_id; a resume, and a start with no
@@ -331,7 +342,7 @@ case "\$1 \${2-}" in
     dispatch*) shift; t=; while [ \$# -gt 0 ]; do [ "\$1" = --name ] && t=\$2; shift; done
         n="\$(printf '%s' "\$t" | tr '-' '_')-1a2b3c4d"
         jq -c --arg n "\$n" '. + [{name: "w", path: "/w", session_name: \$n}]' "$T/niwa-sessions.json" > "$T/niwa-s.tmp" && mv "$T/niwa-s.tmp" "$T/niwa-sessions.json"
-        printf 'Dispatched\n  session name: %s\n' "\$n" ;;
+        printf 'Dispatched\n  session name: %s\nDispatched session %s\n' "\$n" "\$CLAUDE_CODE_SESSION_ID" ;;
     *) exit 64 ;;
 esac
 EOF
@@ -745,8 +756,8 @@ if OPEN_ROLE=director open_run tk-d && [ "$(at)" = reconcile ]; then
         if [ "$RD2" = dispatch ]; then
             dispatch_as_agent "$(cinput lane-l2 "Feature 2" tk-l)"
             NBF="$T/work/.niwa/dispatch-briefs/lane-l2.md"
-            eq "11: the lane dispatched again renders --role manager" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager\` in acme/widgets." \
-                "$DW_RC $(grep -F -- '--role' "$NBF")"
+            eq "11: the lane dispatched again renders --role manager, on its coordinate leg" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager --koto-leg=<req>:coordinate\` in acme/widgets." \
+                "$DW_RC $(grep -F -- '--role' "$NBF" | sed -E 's/--koto-leg=[A-Za-z0-9_-]+:coordinate/--koto-leg=<req>:coordinate/')"
             LSNAP=$(tsnap "$L")
             bopen "$NBF" "$T/work2" "$B_ID"
             eq "11:   ... and its start is refused role-mismatch" "2 refused role-mismatch" "$ORC $(line outcome) $(line reason)"
@@ -901,6 +912,59 @@ if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_poi
     export CLAUDE_CODE_SESSION_ID=$A_ID
 else
     bad "13: the sixth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+# ---- 14. a question waiting on the predecessor is carried to the new run -------
+# The run QA reports to a director session, qdir, its route, so the new run
+# the takeover opens lands in qdir's fleet tree (koto refuses a carry outside
+# the raiser's tree). A worker qw, dispatched by QA, passes a question up to
+# QA; QA raises one of its own to the owner. The takeover carries the
+# worker's question to the new run once, keeping its raiser and raise time,
+# and leaves QA's own question waiting on the owner; a resume carries
+# nothing again.
+export CLAUDE_CODE_SESSION_ID=$A_ID
+WD=$T/work
+if ! q_have; then
+    echo "left out 14: no shirabe with the question commands (SHIRABE_BIN or target/release/shirabe)"
+elif to_reconciled carryq "$(two_holdings carryq)"; then
+    QA_RUN=$S
+    mkdir -p "$T/qdir" "$T/qw"
+    if q_session "$T/qdir" qdir && (cd "$WD" && koto session link "$QA_RUN" --dispatched-by qdir >/dev/null 2>"$T/q.err") \
+        && q_session "$T/qw" qw --dispatched-by "$QA_RUN" \
+        && q_raise "$T/qw" qw "session:$QA_RUN" "Which cache layout should the loader keep?" cache-layout "flat" "nested" && QW_Q=$QI \
+        && q_raise "$WD" "$QA_RUN" person:owner "Should the legacy loader be dropped?" legacy-loader "drop" "keep" && QA_Q=$QI; then
+        ok "14: qw passes a question up to QA, and QA raises one to the owner"
+        (cd "$WD" && koto decisions history "$QW_Q") > "$T/qw-before.json" 2>/dev/null
+        export CLAUDE_CODE_SESSION_ID=$B_ID
+        opener carryq "$T/work2"
+        QB_RUN=$(line session)
+        eq "14: B takes QA over" "0 continued $QA_RUN" "$ORC $(line outcome) $(line predecessor)"
+        eq "14: questions_carried=1, no questions_left" "1 " "$(line questions_carried) $(line questions_left)"
+        guided "14: the guidance block still comes before the opener's last own line" \
+            "start one background \`koto request watch --session $QB_RUN --timeout-secs 7200\`"
+        (cd "$T/work2" && koto decisions history "$QW_Q") > "$T/qw-after.json" 2>/dev/null
+        eq "14: qw's question now waits on the new run, open, raised once by qw, with one carried entry" \
+            "true session:$QB_RUN qw 1 1 the run $QA_RUN was replaced by $QB_RUN" \
+            "$(jq -r '"\(.open) \(.addressee.kind):\(.addressee.name) \(.raiser.name) \([.entries[] | select(.entry == "raise")] | length) \([.entries[] | select(.entry == "carried")] | length) \([.entries[] | select(.entry == "carried")][0].reason)"' "$T/qw-after.json")"
+        eq "14:   ... its raise time unchanged" "$(jq -r '.question.time' "$T/qw-before.json")" "$(jq -r '.question.time' "$T/qw-after.json")"
+        (cd "$T/work2" && "$SHIRABE_BIN" question pending --in qdir) > "$T/qpending.json" 2>"$T/q.err"
+        eq "14: shirabe question pending at qdir lists it once, waiting on the new run, raised by qw, at its raise time" \
+            "1 session:$QB_RUN qw $(jq -r '.question.time' "$T/qw-before.json")" \
+            "$(jq -r --arg q "$QW_Q" '[.questions[]? | select(.identity == $q)] | "\(length) \(.[0].waiting_on) \(.[0].raised_by) \(.[0].raised)"' "$T/qpending.json")"
+        eq "14:   ... and no second copy of it is raised" 1 \
+            "$(jq -r '[.questions[]? | select(.label == "cache-layout")] | length' "$T/qpending.json")"
+        eq "14: QA's own question to the owner keeps its holder, carried nowhere" "person:owner 0" \
+            "$( (cd "$T/work2" && koto decisions history "$QA_Q") | jq -r '"\(.addressee.kind):\(.addressee.handle) \([.entries[] | select(.entry == "carried")] | length)"')"
+        opener carryq "$T/work2"
+        eq "14: the opener run again from B resumes, carrying nothing" "resumed " "$(line outcome) $(line questions_carried)"
+        eq "14:   ... and qw's question still holds one carried entry" 1 \
+            "$( (cd "$T/work2" && koto decisions history "$QW_Q") | jq '[.entries[] | select(.entry == "carried")] | length')"
+    else
+        bad "14: qw passes a question up to QA, and QA raises one to the owner" "$(cat "$T/q.err")"
+    fi
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+else
+    bad "14: the seventh run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 echo; echo "coordinate-takeover engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

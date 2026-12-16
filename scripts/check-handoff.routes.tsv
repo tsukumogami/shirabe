@@ -27,6 +27,7 @@ coordinate	execute	skills/coordinate/scripts/dispatch-path_engine_test.sh
 coordinate	scope	skills/coordinate/scripts/dispatch-worker_test.sh
 coordinate	scope	skills/coordinate/scripts/wait-target_test.sh
 coordinate	scope	skills/coordinate/scripts/dispatch-path_engine_test.sh
+coordinate	coordinate	skills/coordinate/scripts/dispatch-path_engine_test.sh
 coordinate	work-on	skills/coordinate/scripts/dispatch-worker_test.sh
 coordinate	work-on	skills/coordinate/scripts/wait-target_test.sh
 coordinate	work-on	skills/coordinate/scripts/dispatch-path_engine_test.sh

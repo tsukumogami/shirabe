@@ -1049,7 +1049,13 @@ def decisions_cols: [
   ["context", "Context"], ["problem", "Problem"], ["grounds", "Grounds"],
   ["target", "Target"], ["owed", "Owed"], ["asked", "Asked"],
   ["evidence", "Evidence"], ["outcome", "Outcome"], ["decided_by", "Decided by"],
-  ["updated", "Updated"]];
+  ["updated", "Updated"], ["accepts", "Accepts"]];
+# The columns a Decisions table archived on a GitHub record carries: the
+# section before Accepts. An archived entry reads back with no Accepts.
+def d_archive_cols: decisions_cols | map(select(.[0] != "accepts"));
+# An Accepts line: a red check a settled entry accepts, at one head of one pull
+# request (state-decision.sh --settle --accepts; board-record.sh reads it).
+def re_accepts_line: "^#[1-9][0-9]* [0-9a-f]{40} [^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f]$";
 
 def d_states: ["proposed", "coordinator-verdict", "escalated", "settled"];
 # The legacy grounds, then shirabe question pass-up's own: an entry held by a
@@ -1092,7 +1098,7 @@ def check_dcell($key; $private):
   | if ($v | type) != "string" then refuse("decisions.\($key): not a string")
     elif $v | test("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]") then refuse("decisions.\($key): a control character")
     elif ($v | test("\r")) then refuse("decisions.\($key): a carriage return")
-    elif ($v != "") and (($key != "options") and ($key != "evidence")) and ($v | test("\n")) then refuse("decisions.\($key): a line break inside a single item")
+    elif ($v != "") and (($key != "options") and ($key != "evidence") and ($key != "accepts")) and ($v | test("\n")) then refuse("decisions.\($key): a line break inside a single item")
     elif $v == "" then $v
     elif $key == "decision" then (if test("^[1-9][0-9]*$") then . else refuse("decisions.decision: not a positive integer") end)
     elif $key == "round" then (if test("^(0|[1-9][0-9]*)$") then . else refuse("decisions.round: not a count") end)
@@ -1100,9 +1106,10 @@ def check_dcell($key; $private):
     elif $key == "source" then (if test("^(worker [A-Za-z0-9][A-Za-z0-9._-]*|coordinator [A-Za-z0-9][A-Za-z0-9._-]* #[1-9][0-9]* round [1-9][0-9]*|dispatcher|self|question " + re_identity + ") " + re_stamp + "$") then . else refuse("decisions.source: not `worker <topic>`, `coordinator <topic> #<n> round <r>`, `dispatcher`, `self` or `question <identity>`, then a stamp") end)
     elif $key == "verdict" then (if test("^(settle|escalate|hold)$") then . else refuse("decisions.verdict: not settle, escalate or hold") end)
     elif $key == "grounds" then (if (split(", ") | all(. as $g | any(d_grounds[]; . == $g))) then . else refuse("decisions.grounds: not a comma list of \(d_grounds | join(", "))") end)
-    elif $key == "target" then (if test("^(a person|coordinator [A-Za-z0-9][A-Za-z0-9._-]*)$") then . else refuse("decisions.target: not `a person` or `coordinator <topic>`") end)
+    elif $key == "target" then (if test("^(a person|coordinator [A-Za-z0-9][A-Za-z0-9._-]*( [A-Za-z0-9._-]+)*)$") then . else refuse("decisions.target: not `a person` or `coordinator <name>`") end)
     elif $key == "owed" then (if test("^(escalation|withdrawal|reply)$") then . else refuse("decisions.owed: not escalation, withdrawal or reply") end)
     elif ($key == "asked" or $key == "updated") then (if test(re_time_min) then . else refuse("decisions.\($key): not YYYY-MM-DDTHH:MMZ") end)
+    elif $key == "accepts" then (if (split("\n") | all(test(re_accepts_line))) then . else refuse("decisions.accepts: a line that isn't `#<pr> <40-hex head> <check name>`") end)
     elif $key == "options" then (if (split("\n") | all(length > 0)) then . else refuse("decisions.options: an empty option") end)
     elif $key == "evidence" then (if (split("\n") | all(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z [^\\[]+ " + re_stamp + ": .+$"))) then . else refuse("decisions.evidence: a line that isn't `<time> <source> <stamp>: <text>`") end)
     else . end
@@ -1135,6 +1142,8 @@ def check_drow($private):
     else . end
   | if $r.state == "proposed" and $r.verdict != ""
     then refuse("decisions: entry \($r.decision): a proposed entry has no verdict yet") else . end
+  | if $r.accepts != "" and $r.state != "settled"
+    then refuse("decisions: entry \($r.decision): only a settled entry accepts a check") else . end
   | if $r.verdict == "hold" and $r.state != "coordinator-verdict"
     then refuse("decisions: entry \($r.decision): only an entry awaiting a verdict can be held") else . end
   | $r;
@@ -1311,7 +1320,7 @@ def compact_settled:
     | .decision = $e.decision | .round = $e.round | .question = $e.question
     | .options = $e.options
     | .state = "settled" | .source = $e.source | .outcome = $e.outcome
-    | .decided_by = $e.decided_by | .updated = $e.updated
+    | .decided_by = $e.decided_by | .updated = $e.updated | .accepts = ($e.accepts // "")
     # Options stay because evidence can reopen a settled entry, which then
     # needs them to be escalated again; a redirect line stays because losing it
     # would owe the report's redirect a second time.
@@ -1344,13 +1353,13 @@ def dec:
   | gsub("&gt;"; ">") | gsub("&lt;"; "<") | gsub("&amp;"; "&");
 def dec_d: gsub("&#64;"; "@") | dec;
 def d_header:
-  ("| " + (decisions_cols | map(.[1]) | join(" | ")) + " |") + "\n"
-  + ("|" + (decisions_cols | map("---") | join("|")) + "|");
+  ("| " + (d_archive_cols | map(.[1]) | join(" | ")) + " |") + "\n"
+  + ("|" + (d_archive_cols | map("---") | join("|")) + "|");
 def parse_drow:
   (if (startswith("| ") and endswith(" |")) | not then refuse("table row: not | cell | ... |") else . end
    | .[2:-2] | gsub("\\\\\\|"; "\u001f") | split(" | ") | map(gsub("\u001f"; "\\|") | dec_d)) as $cells
-  | if ($cells | length) != (decisions_cols | length) then refuse("Decisions: a row with \($cells | length) cells, not \(decisions_cols | length)")
-    else [range(0; decisions_cols | length) as $i | {(decisions_cols[$i][0]): $cells[$i]}] | add end;
+  | if ($cells | length) != (d_archive_cols | length) then refuse("Decisions: a row with \($cells | length) cells, not \(d_archive_cols | length)")
+    else [range(0; d_archive_cols | length) as $i | {(d_archive_cols[$i][0]): $cells[$i]}] | add end;
 def d_archive_rows:
   split("\n") | (index([d_header | split("\n")[0]]) // null) as $h
   | if $h == null then [] else .[$h + 2:] | map(select(startswith("| ")) | parse_drow) end;

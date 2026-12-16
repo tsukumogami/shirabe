@@ -350,13 +350,13 @@ for route in tool message; do
         # The owner's answer is koto's: recorded from a harness record in this
         # run's session (not the asker's), and the entry settles from it.
         if [ "$route" = tool ]; then
-            q_answer "$WD" "$QI" wait "$S" || bad "15 tool: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
+            q_answer "$WD" "$QI" wait "$S" "$CLAUDE_CODE_SESSION_ID" || bad "15 tool: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
             eq "15 tool: the answer comes back from escalate_send" decision_answer "$(at --with-data '{"sent":"answered","decision":"1","round":"1"}')"
         else
             eq "15 message: sent goes on, and nothing is owed" pick "$(at --with-data '{"sent":"sent"}')"
             eq "15 message: the loop goes on to wait" wait "$(at --with-data '{"choice":"hold"}')"
             eq "15 message: an answer naming no round doesn't leave wait" wait "$(at --with-data '{"event":"answer","decision":"1"}')"
-            q_answer "$WD" "$QI" wait "$S" || bad "15 message: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
+            q_answer "$WD" "$QI" wait "$S" "$CLAUDE_CODE_SESSION_ID" || bad "15 message: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
             eq "15 message: the answer comes back from wait" decision_answer "$(at --with-data '{"event":"answer","decision":"1","round":"1"}')"
         fi
         write_as_agent state-decision.sh --answer --outcome wait

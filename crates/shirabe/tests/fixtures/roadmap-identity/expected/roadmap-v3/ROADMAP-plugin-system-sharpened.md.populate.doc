@@ -93,7 +93,7 @@ Nothing has started.
 | _A maintainer who installed three plugins sees each one listed by name with the version it loaded, without reading the plugin directory by hand._ | | | |
 | A maintainer finds a plugin by name | None | F1 | Not started |
 | _A maintainer finds an installed plugin by name and gets its path, and is told plainly when no plugin by that name is installed._ | | | |
-| A maintainer searches plugins by keyword | None | F2, acme/widgets#12 | Not started |
+| AB3 | None | F2, acme/widgets#12 | Not started |
 | _A maintainer searching for a keyword sees every installed plugin whose description carries it, and only those._ | | | |
 ## Dependency Graph
 
@@ -103,17 +103,17 @@ Nothing has started.
 graph TD
     F1["A maintainer lists the plugins they..."]
     F2["A maintainer finds a plugin by name"]
-    F3["A maintainer searches plugins by keyword"]
+    AB3["A maintainer searches plugins by keyword"]
 
     F1 --> F2
-    F2 --> F3
+    F2 --> AB3
 
     classDef blocked fill:#fff9c4
     classDef needsDesign fill:#e1bee7
 
     class F1 needsDesign
     class F2 blocked
-    class F3 blocked
+    class AB3 blocked
 ```
 
 **Legend**: Yellow = blocked, Purple = needsDesign

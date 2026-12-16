@@ -231,7 +231,7 @@ done
 # (something runs here) to verification_ready, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
 # it could not decide) to verification_deferred. 5 (held: a declared twin
 # isn't at the head) has no gate-only edge, so the run holds there; its one
-# way out is `plan_status: blocked`, to done_blocked.
+# way out is `plan_status: blocked`, to release_issue and on to done_blocked.
 PLAN_EDGES=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_plan" { print $2 "|" $3 }' | sort)
 WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 0;" \
@@ -239,8 +239,8 @@ WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 3;" \
     "verification_deferred|gates.verification_route_plan.exit_code: 2;" \
     "verification_deferred|gates.verification_route_plan.exit_code: -1;" \
-    "done_blocked|gates.verification_route_plan.exit_code: 5;plan_status: blocked;" | sort)
-eq "verification_plan routes 1 to verification_ready, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked" "$WANT_PLAN" "$PLAN_EDGES"
+    "release_issue|gates.verification_route_plan.exit_code: 5;plan_status: blocked;" | sort)
+eq "verification_plan routes 1 to verification_ready, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked, to the hand-back" "$WANT_PLAN" "$PLAN_EDGES"
 PLAN_BLOCK=$(extract_state verification_plan)
 if grep -qE '^    default_action:' <<<"$PLAN_BLOCK"; then
     fail "verification_plan declares an action; it must only route"
@@ -611,6 +611,11 @@ build() {
     for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ { print $3 }' | sort -u); do
         case " $shipped " in *" $t "*) ;; *) stubs="$stubs $t" ;; esac
     done
+    # release_issue, the hand-back, passes straight to done_blocked, so a
+    # fixture that stubs it holds done_blocked too.
+    case " $stubs " in *" release_issue "*)
+        case " $shipped $stubs " in *" done_blocked "*) ;; *) stubs="$stubs done_blocked" ;; esac ;;
+    esac
     {
         printf '%s\n' '---' "name: $name" 'version: "1.0"' \
             'description: Fixture driving the verification deferral through shipped work-on states.' \
@@ -652,7 +657,12 @@ build() {
             case " $shipped " in *" $s "*) extract_state "$s" ;; esac
         done
         for t in $stubs; do
-            printf '%s\n' "  $t:" '    terminal: true'
+            case "$t" in
+                release_issue) printf '%s\n' "  $t:" '    transitions:' '      - target: done_blocked' ;;
+                done_blocked) printf '%s\n' "  $t:" '    terminal: true' '    failure: true' '    accepts:' \
+                    '      failure_reason:' '        type: string' ;;
+                *) printf '%s\n' "  $t:" '    terminal: true' ;;
+            esac
         done
         printf '%s\n' '---' '' '## start' '' 'Start.'
         for s in $shipped $stubs; do
@@ -1104,6 +1114,10 @@ echo "--- a deferred run's pull request"
 
 URL=https://github.com/o/r/pull/7
 CREATED="{\"pr_status\":\"created\",\"pr_url\":\"$URL\"}"
+# A root run states its leg result's fields at result_report on the way to
+# done; result_check's gate is stubbed to pass (leg-result_test.sh and
+# result-fields_test.sh check the fields themselves).
+FIELDS='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed on the pull request"}'
 
 # open_leg <var>...: a fixture named work-on.md (koto admits a session to a
 # leg by its template's file name) from the shipped pr_creation onward,
@@ -1114,8 +1128,8 @@ open_leg() {
     S="vd-leg-$N"
     mkdir -p "$DIR"
     build "$DIR/work-on.md" work-on pr_creation \
-        "pr_creation ci_monitor ci_pass_counting cascade_entry done done_already_complete done_blocked" \
-        closing_keyword=0 ci_passing=0 merge_state_clean=0
+        "pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete done_blocked" \
+        closing_keyword=0 ci_passing=0 merge_state_clean=0 result_fields=0
     REQ=$(cd "$REPO" && koto request create \
         --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \
         --requested-by test --coordinator-of-record test 2>"$DIR/req.err" | jq -r '.request_id // empty')
@@ -1146,6 +1160,7 @@ if open_leg --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=$RE
     fi
     set_rc check-pr-output.sh--deferral-record 0
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "deferred, body with the record: the run ends at done" "done" "$(state)"
     eq "deferred: the leg records done" '"done"' "$(leg .result_final_state)"
     eq "deferred: the leg's status is success" '"success"' "$(leg .result.status)"
@@ -1159,6 +1174,7 @@ if open_leg --var VERIFICATION=local; then
     : > "$LOG"
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "local: created with CI green ends at done" "done" "$(state)"
     eq "local: --deferral-record is never called" 0 "$(calls "check-pr-output.sh --deferral-record")"
     eq "local: the leg's payload carries the pull request" "\"$URL\"" "$(leg .result.payload.pr)"
@@ -1184,6 +1200,7 @@ if open_leg; then
     fi
     set_rc check-pr-output.sh--deferral-record 0
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "auto resolved to hosted-ci, body with the record: the run ends at done" "done" "$(state)"
 fi
 
@@ -1196,6 +1213,7 @@ if open_leg; then
     : > "$LOG"
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
+    tick --with-data "$FIELDS"
     eq "auto resolved to local: created with CI green ends at done" "done" "$(state)"
     eq "auto resolved to local: --deferral-record is never called" 0 "$(calls "check-pr-output.sh --deferral-record")"
 fi

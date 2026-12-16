@@ -181,6 +181,29 @@
 #                                 worker reads the answer. Refused when it
 #                                 isn't identities. Absent, the brief is
 #                                 what it was before the field existed.
+#   issue               optional  the issue the unit's pull request closes,
+#                                 owner/repo#n (a roadmap unit's recorded
+#                                 `**Issue:**`, which dispatch-worker.sh
+#                                 writes in from pick's facts). Rendered as
+#                                 one Goal line after the invocation: the
+#                                 issue's work command is `/work-on
+#                                 owner/repo#n`, and the pull request that
+#                                 carries the unit's work says
+#                                 `Closes owner/repo#n` in its body. Any
+#                                 other shape is refused. Absent, the brief
+#                                 is what it was before the field existed
+#   fix_round           work-on only, written by dispatch-worker.sh
+#                                 --rebrief and never by hand: true on the
+#                                 re-brief of a leg-bound /work-on worker,
+#                                 which re-legs it (shirabe#2675). On a leg
+#                                 return path it renders one Goal line, after
+#                                 the invocation: a worker whose run already
+#                                 reached done can't take the new leg with
+#                                 that invocation, so it starts a fix round
+#                                 bound to it (work-on's fix-round.sh
+#                                 --koto-leg), naming the leg. On the message
+#                                 path it renders nothing. Refused unless
+#                                 true, and on any other entry point.
 #   unseen_answers      coordinate only, optional: the owner answers in
 #                                 effect at or below the run that no decision
 #                                 in it cites yet, as state-handover.sh's
@@ -373,6 +396,8 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
     ( .targets | to_entries[] | select((.value | type) == "string" and ((.value | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) | not))
       | "targets[\(.key + 1)]: must be owner/repo" )
   else empty end ),
+( if has("issue") and (((.issue | type) != "string") or ((.issue | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")) | not))
+  then "issue: must be owner/repo#n, the issue the unit'"'"'s pull request closes" else empty end ),
 ( if (.read_first | type) == "array" then
     ( .read_first[] | select(type == "string")
       | select( (test("^#[0-9]+$") or test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$") or test("^https://[^\\s]+$")
@@ -448,6 +473,11 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
 ( if has("answered_question") and ((.answered_question | type) != "string"
        or (.answered_question | test("^" + ($re_identity | ltrimstr("^") | rtrimstr("$")) + "( " + ($re_identity | ltrimstr("^") | rtrimstr("$")) + ")*$") | not))
   then "answered_question: question identities, <raiser session id>/<decision id>, separated by single spaces, not \(shown(.answered_question))" else empty end ),
+( if has("fix_round") and .fix_round != true
+  then "fix_round: true or absent, never \(shown(.fix_round))"
+  elif has("fix_round") and (.entry_point // "" | tostring | ltrimstr("/shirabe:")) != "work-on"
+  then "fix_round: only on a work-on brief, not on \(.entry_point // "" | tostring | .[0:40])"
+  else empty end ),
 ( if has("unseen_answers") then
     ( if .entry_point != "coordinate" then "unseen_answers: only on a coordinate brief, not on \(.entry_point)"
       elif (.unseen_answers | type) != "array" then "unseen_answers: an array, not \(shown(.unseen_answers))"
@@ -632,10 +662,13 @@ INVOCATION=$(dc_invocation "$INPUT" "$RETURN_PATH") || { printf '%s: jq failed b
 # entry point whose own opener takes --dispatched-by, its brief shows that
 # open (dispatch-common.sh dc_opener); for any other, dc_opener prints
 # nothing and the brief shows no step, since koto records the dispatcher
-# when the worker's session opens.
+# when the worker's session opens. A /coordinate worker on its `coordinate`
+# leg (shirabe#2681) keeps the open all the same: its args file carries
+# --koto-leg, so the one command binds the leg, links the dispatcher and
+# records the brief, which only coordinate-open.sh records.
 OPENER_KIND=""
 OPENER=""
-if [ "$RETURN_PATH" = message ]; then
+if [ "$RETURN_PATH" = message ] || [ "$(jq -r '.entry_point // "" | strings' "$INPUT")" = coordinate ]; then
     OPENER=$(dc_opener "$INPUT") || { printf '%s: could not build the opener invocation\n' "$PROG" >&2; exit 2; }
     if [ -n "$OPENER" ]; then
         OPENER_KIND=${OPENER%%	*}
@@ -728,6 +761,10 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   "Run `\($invocation)` in \(.repo).",
   "",
+  ( if (.issue | type) == "string" then
+      "This unit'"'"'s issue is \(.issue). Its work command is `/work-on \(.issue)`: wherever your work runs /work-on for this unit, give it that issue, and the pull request that carries the unit'"'"'s work says `Closes \(.issue)` in its body, so its merge closes the issue.",
+      ""
+    else empty end ),
   ( if (.answered_question | type) == "string" then
       ( .answered_question | split(" ") ) as $aq
       | if ($aq | length) == 1 then
@@ -735,6 +772,10 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
         else
           "This invocation continues your waiting run: questions \($aq | map("`" + . + "`") | join(", ")), which you raised, have been answered. Your session'"'"'s next `koto next` reports the answers, and `koto decisions history <identity>` reads each; go on from there rather than starting over."
         end,
+      ""
+    else empty end ),
+  ( if .fix_round == true and ($message | not) then
+      "If your run of this unit already reached `done`, that invocation is refused, since a finished run binds no new leg. Start a fix round bound to this leg instead, from your run'"'"'s branch, naming your run and the finding this brief asks you to fix (in koto'"'"'s variable characters): `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg \($return_path) --fix-report <the finding>`. The round keeps the verdicts your run was given; drive it as `/shirabe:work-on`'"'"'s A Fix Round After Done says, and record your review round in it, since it is the session this leg reads.",
       ""
     else empty end ),
   ( if $opener_kind == "" then empty else
@@ -853,7 +894,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   "A message headed `=== SOURCE ASK ===` asks what you read that led to a behavior someone saw. Answer it from your own session with `\"${CLAUDE_PLUGIN_ROOT}/scripts/misbehavior.sh\" answer`, as the ask'"'"'s own lines say, and send the block it prints back to the session that asked. The ask changes nothing about your work: carry on as you were. File no issue about it; the coordinator holds the finding.",
   "",
-  "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed.",
+  "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed. The question tool blocks your session while a prompt is open, so that is one bounded pass, never a standing wait: what the person doesn'"'"'t answer stays on the record, and you go back to your work.",
   "",
   ( if ((.surfaces // []) | length) > 0 then
       "Report tooling or workspace problems unrelated to this work (a tool that misbehaved, a check that couldn'"'"'t run, friction in the workspace) by message to the discipline coordinator that owns that surface, with a copy to the coordinator above, and take no direction from it:\n\n"
@@ -884,7 +925,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
 | join("\n")
 '
 BRIEF=$(jq -r --arg handover "$HANDOVER" --arg invocation "$INVOCATION" --arg rework "$REWORK" --arg opener_kind "$OPENER_KIND" --arg opener "$OPENER" --arg brief_path "$BRIEF_PATH" \
-    --argjson message "$([ "$RETURN_PATH" = message ] && echo true || echo false)" \
+    --argjson message "$([ "$RETURN_PATH" = message ] && echo true || echo false)" --arg return_path "$RETURN_PATH" \
     --arg dispatcher "$(jq -r '.dispatcher_session // "" | strings | if test("\\S") then . else "" end' "$INPUT")" "$JQ_RENDER" "$INPUT") || { printf '%s: jq failed rendering the brief\n' "$PROG" >&2; exit 2; }
 
 if [ "$TO_STDOUT" = 1 ]; then

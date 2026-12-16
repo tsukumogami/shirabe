@@ -19,12 +19,30 @@
 # abandoned or missing leg goes to leg_spent, and a leg read once isn't read
 # again; a leg cancelled before its worker reported is replaced for the same
 # holding by dispatch-worker.sh --releg, leg_spent's `replaced` goes to
-# record, and the worker's later result arrives on the new leg (shirabe#506); a message
+# record, and the worker's later result arrives on the new leg (shirabe#506);
+# a /work-on worker that reported on its leg is re-briefed for a fix by
+# dispatch-worker.sh --rebrief onto a new leg, the shipped fix-round.sh binds
+# a round of its finished run to that leg, the round's result arrives through
+# wait_leg, and the land step reads the round's review round from it
+# (shirabe#2675); a message
 # report for a message-path worker reaches report_facts, one for a leg-bound
 # worker goes back to wait, and one with no text holds until withdrawn; a
 # leg-bound worker's progress message passes take_report as progress and
 # leaves its leg open, and the leg's later result still arrives through
-# wait_leg (shirabe#491);
+# wait_leg (shirabe#491); an /explore, /decision or /release worker opened
+# through the shipped skill-session.sh on its leg can't close without the
+# field its outcome needs, which leaves the leg open, and its close with it
+# reaches report_facts with no message (shirabe#2680);
+# a nested coordinator on a `coordinate` leg, its
+# terminals cut from coordinate.md, sends three progress messages, none of
+# which passes the wait, and its result passes it with outcome, scope, host
+# and record; one that dispatched its successor answers handed_over, koto
+# refuses the successor its predecessor's leg, and --releg opens the
+# successor's leg with its harness id in the key and nowhere in any text; a
+# superseded nested coordinator's request is closed as superseded and the
+# unit's new leg holds no identity; and a re-dispatch of a stranded unit
+# closes its old leg as superseded first, so a late result on it never passes
+# the wait (shirabe#2681);
 # teardown inventories only after the session is stopped, hands only a
 # durable instance on to teardown_handoff (teardown-pass_engine_test.sh runs
 # the pass from there), sends a unique one to promote, and no override record can
@@ -32,8 +50,8 @@
 # for is sealed absent and comes back to teardown with its topic kept, and a
 # listed instance with no directory is an error that goes to surface.
 #
-# Each section names the hand-offs it walks: `deliver`, `execute`, `scope` or
-# `work-on`. A refused or opened dispatch walks the entry point its brief
+# Each section names the hand-offs it walks: `coordinate`, `deliver`,
+# `execute`, `scope` or `work-on`. A refused or opened dispatch walks the entry point its brief
 # names. The wait, wait_leg, take_report and leg_spent states read a leg as
 # the templated {{WAIT_LEG}}, the same states for every leg-bound worker's
 # result, so the sections that drive a leg back through them walk all four on
@@ -45,7 +63,9 @@
 # section runs. scripts/check-handoff.sh sets it for its routes check.
 #
 # Needs koto, git and jq; SKIPs (exit 0) without koto.
-# Usage: [HANDOFF_ROUTE=deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-path_engine_test.sh
+# The superseded case is left out, and says so, on a koto that predates
+# bound_superseded (0.49.0); the floor koto runs the rest.
+# Usage: [HANDOFF_ROUTE=coordinate|deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-path_engine_test.sh
 # Exit codes: 0 all pass (SKIP when a tool is absent); 1 a failure, or a
 # HANDOFF_ROUTE this suite has no sections for.
 set -uo pipefail
@@ -53,8 +73,8 @@ set -uo pipefail
 
 ROUTE=${HANDOFF_ROUTE:-}
 case "$ROUTE" in
-    ''|deliver|execute|scope|work-on) ;;
-    *) echo "FAIL HANDOFF_ROUTE=$ROUTE: this suite's routes are deliver, execute, scope and work-on"; exit 1 ;;
+    ''|coordinate|deliver|execute|scope|work-on) ;;
+    *) echo "FAIL HANDOFF_ROUTE=$ROUTE: this suite's routes are coordinate, deliver, execute, scope and work-on"; exit 1 ;;
 esac
 # section <routes> <title>: print the section's header and succeed when it
 # runs under HANDOFF_ROUTE, or fail so the caller skips it. An empty <routes>
@@ -95,7 +115,7 @@ eq()   { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]
 PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
-for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh \
+for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh leg-origin.sh origin-hold.sh \
     teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh dispatch-worker.sh render-brief.sh; do
     cp "$HERE/$f" "$S/$f"
 done
@@ -143,8 +163,30 @@ case " $* " in
     *) exit 64 ;;
 esac
 EOF
+# state-entry.sh: origin_hold's record entries, one text per line in
+# $ST/entries.log.
+cat >"$S/state-entry.sh" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+    case "$1" in --text-file) cat "$2" >>"$ST/entries.log"; shift 2 ;; *) shift ;; esac
+done
+EOF
 BIN="$T/bin"
 mkdir -p "$BIN"
+# koto-dec: koto, with the owner's answers from $ST/dec: `decisions history
+# <s>/<n>` reads $ST/dec/<s>_<n>.history.json and `decisions show <s> <n>`
+# $ST/dec/<s>_<n>.json. Only the origin section points KOTO at it, so
+# origin-hold.sh reads an answer a person gave without a question tool.
+REAL_KOTO=$(command -v koto)
+cat >"$BIN/koto-dec" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+    "decisions history") f="\$ST/dec/\$(printf '%s' "\$3" | tr / _).history.json"; [ -f "\$f" ] || exit 1; cat "\$f"; exit 0 ;;
+    "decisions show") f="\$ST/dec/\$3_\$4.json"; [ -f "\$f" ] || exit 1; cat "\$f"; exit 0 ;;
+esac
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$BIN/koto-dec"
 # niwa: `list --json` names each worker's instance.
 cat >"$BIN/niwa" <<'EOF'
 #!/usr/bin/env bash
@@ -178,10 +220,10 @@ mkdir -p "$W/.niwa"
 # --- the skeleton template, cut from coordinate.md --------------------------------------------
 
 SRC="$HERE/../koto-templates/coordinate.md"
-UNDER="dispatch wait leg_pick wait_leg leg_spent take_report teardown teardown_inventory promote"
+UNDER="dispatch wait leg_pick wait_leg origin_hold leg_spent take_report teardown teardown_inventory promote"
 # Every state an UNDER state routes to that isn't under test, as a terminal.
-ENDS="record failure report_facts surface teardown_handoff pick_facts quiet_check decision_apply merged_facts rotation_end done_stopped roadmap_status milestone_reopen
-decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold"
+ENDS="record failure report_facts surface teardown_handoff pick_facts quiet_check decision_apply merged_facts rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen
+decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold off_path_facts"
 # block <state>: the state's YAML block, from its `  <state>:` line to the next
 # state's.
 block() {
@@ -253,6 +295,19 @@ tick() { (cd "$W" && koto next "$SESS" --no-cleanup "$@" >"$T/next.json" 2>&1); 
 at() { (cd "$W" && koto status "$SESS" 2>/dev/null) | jq -r '.current_state // .state // "gone"'; }
 ctx() { koto context get "$SESS" "$1" 2>/dev/null; }
 put() { printf '%s' "$2" >"$T/v"; koto context add "$SESS" "$1" --from-file "$T/v" >/dev/null; }
+# Every stand-in worker runs under one harness id, WID, as koto reads it from
+# CLAUDE_CODE_SESSION_ID. kept <request> <leg> <topic>: the coordinator's leg
+# key keeps WID as the launched worker's id, as dispatch-worker.sh's confirm
+# writes it, so wait_leg's leg-origin.sh confirms the worker's result and it
+# goes on to take_report (shirabe#2682). An existing key keeps its fields.
+WID=a1b2c3d4e5f60718
+export CLAUDE_CODE_SESSION_ID=$WID
+kept() {
+    local cur
+    cur=$(ctx "legs/$1/$2")
+    jq -e --arg r "$1" '.request == $r' <<<"$cur" >/dev/null 2>&1 || cur=$(jq -cn --arg r "$1" --arg l "$2" --arg t "$3" '{request:$r, leg:$l, topic:$t, state:"open"}')
+    put "legs/$1/$2" "$(jq -c --arg h "$WID" '.harness_id = $h' <<<"$cur")"
+}
 rows() { printf '%s\n' "$1" >"$ST/rows.json"; }
 # requests <topic>: how many koto requests name the topic's coordinator, the
 # coordinate-<topic> that dispatch-worker.sh opens a worker's leg under.
@@ -401,7 +456,7 @@ Stand-in.
 ## done
 Done.
 EOF
-if section "deliver execute scope work-on" "the leg path"; then
+if section "coordinate deliver execute scope work-on" "the leg path"; then
 REQ=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w1"}' \
     --requested-by coord --coordinator-of-record coordinate-w1 | jq -r .request_id)
 REQ2=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w2"}' \
@@ -410,6 +465,7 @@ rows "[{\"worker\":\"w1\",\"dispatch_status\":\"dispatched\",\"return_path\":\"l
        {\"worker\":\"w3\",\"dispatch_status\":\"dispatched\",\"return_path\":\"message\"}]"
 
 start
+kept "$REQ" scope w1
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg"}'
 eq  "leg: an open leg holds at wait_leg" wait_leg "$(at)"
@@ -439,6 +495,7 @@ SAVED_ROWS=$(cat "$ST/rows.json")
 rows "[{\"worker\":\"w5\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ5:scope\"}]"
 start
 put "legs/$REQ5/scope" "{\"request\":\"$REQ5\",\"leg\":\"scope\",\"topic\":\"w5\",\"state\":\"open\",\"templates\":[\"scope.md\"],\"inputs\":{\"TOPIC\":\"w5\"}}"
+kept "$REQ5" scope w5
 (cd "$T" && koto init scope-w5 --template "$T/tpl/scope.md" --var TOPIC=w5 --koto-leg "$REQ5:scope" >/dev/null 2>"$T/child.err") ||
     fail "the second stand-in worker attaches to its leg" "$(cat "$T/child.err")"
 tick --with-data '{"go":"wait"}'
@@ -508,6 +565,7 @@ REQ5=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"
     --requested-by coord --coordinator-of-record coordinate-w8 | jq -r .request_id)
 rows "[{\"worker\":\"w8\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ5:scope\"}]"
 start
+kept "$REQ5" scope w8
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg"}'
 (cd "$W" && koto overrides record "$SESS" --gate leg_result --rationale "claim" >/dev/null 2>&1)
@@ -533,6 +591,182 @@ case "$(ctx taken_legs)" in
     *"$REQ5:scope"*) pass "leg: the next pick marks it taken" ;;
     *) fail "leg: the next pick marks it taken" "$(ctx taken_legs)" ;;
 esac
+fi
+
+# --- a leg result whose origin isn't confirmed ---------------------------------------------
+#
+# shirabe#2682. The coordinator's leg key keeps the launched worker's harness
+# id (WID); a session under another id (OID) binds the leg and promotes. Its
+# result doesn't reach take_report: wait_leg's leg_origin sends it to
+# origin_hold with the same report, the hold records "not confirmed as the
+# delegate's" once, and nothing lands until the owner answers. An accepted
+# answer, once settled, lands it at report_facts with the status kept; a
+# refused one abandons the request and goes to leg_spent. A key with no id
+# holds the result as origin unchecked.
+OID=0f1e2d3c4b5a6978
+# answer <question> <text>: the owner answered <question> with <text>, a
+# verified person's answer in effect.
+answer() {
+    mkdir -p "$ST/dec"
+    jq -cn --arg t "$2" '{open:false, answer:{session:"sid-owner", id:"000000000009", outcome:"answered", text:$t}}' \
+        >"$ST/dec/$(printf '%s' "$1" | tr / _).history.json"
+    jq -cn '{decision:{decider:{kind:"person"}, reading:"verified"}}' >"$ST/dec/sid-owner_000000000009.json"
+}
+# foreign <request> <topic>: a session under OID binds the leg and promotes.
+foreign() {
+    (export CLAUDE_CODE_SESSION_ID=$OID; cd "$T" && koto init "scope-$2" --template "$T/tpl/scope.md" --var TOPIC="$2" --koto-leg "$1:scope" >/dev/null 2>"$T/child.err" &&
+        koto next "scope-$2" --with-data '{"finish":"go"}' >/dev/null 2>&1) ||
+        fail "origin: the other session binds $1" "$(cat "$T/child.err")"
+}
+if section "deliver execute scope work-on" "a leg result whose origin isn't confirmed"; then
+export KOTO="$BIN/koto-dec"
+: >"$ST/entries.log"
+REQ60=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w60"}' \
+    --requested-by coord --coordinator-of-record coordinate-w60 | jq -r .request_id)
+rows "[{\"worker\":\"w60\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ60:scope\"}]"
+foreign "$REQ60" w60
+start
+kept "$REQ60" scope w60
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "origin: a result another session promoted doesn't reach take_report" origin_hold "$(at)"
+eq  "origin: the hold records not confirmed" "not_confirmed id_differs" "$(ctx origin_hold | jq -r '"\(.status) \(.reason)"')"
+case "$(ctx worker_report)" in
+    *"outcome scoped"*) pass "origin: the report is carried to the hold" ;;
+    *) fail "origin: the report is carried to the hold" "$(ctx worker_report)" ;;
+esac
+eq  "origin: the leg is consumed" yes "$(ctx leg_consumed)"
+eq  "origin: one record entry" 1 "$(grep -c . "$ST/entries.log" | tr -d ' ')"
+case "$(cat "$ST/entries.log")" in
+    *"w60"*"not confirmed as the delegate's"*) pass "origin: the entry names the worker and the phrase" ;;
+    *) fail "origin: the entry names the worker and the phrase" "$(cat "$ST/entries.log")" ;;
+esac
+if grep -qE "$WID|$OID" "$ST/entries.log"; then fail "origin: no harness id in the entry" "$(cat "$ST/entries.log")"; else pass "origin: no harness id in the entry"; fi
+tick
+eq  "origin: no question yet, the hold holds" origin_hold "$(at)"
+(cd "$W" && koto overrides record "$SESS" --gate origin_answer --rationale "claim" >/dev/null 2>&1)
+tick
+eq  "origin: an override record can't stand in for the owner's answer" origin_hold "$(at)"
+tick --with-data '{"owner":"raised","question":"sid-coord/000000000003"}'
+eq  "origin: raised keeps the hold" origin_hold "$(at)"
+eq  "origin: the question is recorded" "sid-coord/000000000003" "$(ctx origin_question)"
+eq  "origin: one entry after the re-entry" 1 "$(grep -c . "$ST/entries.log" | tr -d ' ')"
+answer sid-coord/000000000003 accept
+tick
+eq  "origin: an answer not yet settled holds" origin_hold "$(at)"
+(cd "$W" && bash "$S/origin-hold.sh" settle --session "$SESS" >/dev/null 2>"$T/settle.err")
+eq  "origin: settle records the acceptance (exit 0)" 0 "$?"
+tick
+eq  "origin: an accepted result lands at report_facts" report_facts "$(at)"
+eq  "origin: the leg key records the owner's acceptance" accept "$(ctx "legs/$REQ60/scope" | jq -r .origin_answer)"
+eq  "origin: the status stays on the hold" not_confirmed "$(ctx origin_hold | jq -r .status)"
+
+REQ61=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w61"}' \
+    --requested-by coord --coordinator-of-record coordinate-w61 | jq -r .request_id)
+rows "[{\"worker\":\"w61\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ61:scope\"}]"
+foreign "$REQ61" w61
+start
+kept "$REQ61" scope w61
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "origin, refused: held" origin_hold "$(at)"
+tick --with-data '{"owner":"raised","question":"sid-coord/000000000004"}'
+answer sid-coord/000000000004 refuse
+(cd "$W" && bash "$S/origin-hold.sh" settle --session "$SESS" >/dev/null 2>&1)
+tick
+eq  "origin, refused: goes to leg_spent" leg_spent "$(at)"
+eq  "origin, refused: the report is cleared" "" "$(ctx worker_report)"
+eq  "origin, refused: the request is closed" closed "$(koto request get "$REQ61" | jq -r '(.request // .) | .request_state')"
+eq  "origin, refused: the result stays on koto's record" promoted "$(koto request get "$REQ61" | jq -r '(.request // .) | .legs.scope.result_source')"
+
+REQ62=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w62"}' \
+    --requested-by coord --coordinator-of-record coordinate-w62 | jq -r .request_id)
+rows "[{\"worker\":\"w62\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ62:scope\"}]"
+(cd "$T" && koto init scope-w62 --template "$T/tpl/scope.md" --var TOPIC=w62 --koto-leg "$REQ62:scope" >/dev/null 2>&1 &&
+    koto next scope-w62 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "origin, unchecked: a key with no identity holds the result" origin_hold "$(at)"
+eq  "origin, unchecked: recorded as origin unchecked" "unchecked origin unchecked" "$(ctx origin_hold | jq -r '"\(.status) \(.phrase)"')"
+unset KOTO
+fi
+
+# --- the twelve-slot leg text: the edge and report-source.sh agree --------------------------------------
+#
+# A stand-in worker promotes all eleven named result fields, with values that
+# hold `;`, a newline and a slot label (`pull request`), plus successor_id.
+# wait_leg's shipped edge renders worker_report; take_report's gate is the
+# shipped report-source.sh, which admits a leg report only when its own jq
+# builder makes the same bytes from koto's record of the leg. So reaching
+# report_facts is the byte-identity check, and report-source.sh is also run
+# by hand on the same session and a one-byte change to the text. successor_id
+# has no slot and never reaches worker_report.
+mkdir -p "$T/tpl-wide"
+# Named scope.md, since the leg admits the template by its file name.
+cat >"$T/tpl-wide/scope.md" <<'EOF'
+---
+name: scope
+version: "1.0"
+description: a stand-in worker that fills every leg result field
+initial_state: work
+variables:
+  TOPIC:
+    required: true
+states:
+  work:
+    accepts:
+      finish:
+        type: enum
+        values: [go]
+        required: true
+    transitions:
+      - target: done
+        when:
+          finish: go
+  done:
+    terminal: true
+    result:
+      outcome: "ok; then"
+      step: "2"
+      reason: "a; pull request x\nnext line; artifact y"
+      pr: https://github.com/acme/widgets/pull/8
+      artifact: docs/a.md
+      version: v1.2.3
+      scope: roadmap
+      host: acme/widgets
+      record: https://github.com/acme/widgets/issues/5
+      successor: coordinate-next
+      successor_id: successor-id-w31-marker
+---
+## work
+Stand-in.
+## done
+Done.
+EOF
+if section "deliver execute scope work-on" "the twelve-slot leg text"; then
+REQW=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w31"}' \
+    --requested-by coord --coordinator-of-record coordinate-w31 | jq -r .request_id)
+rows "[{\"worker\":\"w31\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQW:scope\"}]"
+(cd "$T" && koto init scope-w31 --template "$T/tpl-wide/scope.md" --var TOPIC=w31 --koto-leg "$REQW:scope" >/dev/null 2>"$T/child.err") ||
+    fail "wide: the stand-in worker attaches to its leg" "$(cat "$T/child.err")"
+(cd "$T" && koto next scope-w31 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+kept "$REQW" scope w31
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "wide: report-source.sh admits the edge's text, so the two builders agree" report_facts "$(at)"
+WANT_TEXT=$(printf 'leg result: status success; final state done; outcome ok; then; step 2; reason a; pull request x\nnext line; artifact y; pull request https://github.com/acme/widgets/pull/8; artifact docs/a.md; version v1.2.3; scope roadmap; host acme/widgets; record https://github.com/acme/widgets/issues/5; successor coordinate-next')
+eq  "wide: the edge renders all twelve slots in order" "$WANT_TEXT" "$(ctx worker_report)"
+case "$(ctx worker_report)" in
+    *successor-id-w31-marker*) fail "wide: successor_id stays out of worker_report" "$(ctx worker_report)" ;;
+    *) pass "wide: successor_id stays out of worker_report" ;;
+esac
+(cd "$W" && bash "$S/report-source.sh" --session "$SESS" >/dev/null 2>"$T/rs.err")
+eq  "wide: report-source.sh run by hand admits the same text" 0 "$?"
+put worker_report "$WANT_TEXT "
+(cd "$W" && bash "$S/report-source.sh" --session "$SESS" >/dev/null 2>"$T/rs.err")
+eq  "wide: one byte more and report-source.sh refuses it" 3 "$?"
 fi
 
 # --- a leg spent before the worker reported, replaced -----------------------------------------------
@@ -582,6 +816,7 @@ eq  "releg: the holding is the same, still dispatched" dispatched "$(jq -r '.[] 
 tick --with-data '{"move":"replaced","topic":"w20"}'
 eq  "releg: replaced goes to record" record "$(at)"
 start
+kept "$NEWREQ" scope w20
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg"}'
 eq  "releg: the next wait reads the new leg" "$NEWREQ" "$(ctx wait_target | jq -r .request)"
@@ -591,6 +826,182 @@ eq  "releg: the next wait reads the new leg" "$NEWREQ" "$(ctx wait_target | jq -
 tick --with-data '{"watch":"rescan"}'
 eq  "releg: the worker's later result arrives on the new leg" report_facts "$(at)"
 eq  "releg: the report is w20's" w20 "$(ctx report_topic)"
+fi
+
+# --- a /work-on worker re-briefed for a fix, onto a fix round on a new leg ---------------------
+#
+# shirabe#2675. A /work-on worker on w40's leg reports through it and its run
+# sits at done. The coordinator classifies the report needs_fix and runs
+# dispatch-worker.sh --rebrief for real: the spent request is abandoned, a new
+# one is opened for /work-on and the brief names the fix round that binds it.
+# The worker runs the shipped fix-round.sh with that leg, which keeps the
+# verdicts its run was given; the round reaches done and records its review
+# round with the shipped review-round.sh. The next wait reads the new leg, and
+# the land step's evidence read (board-lib.sh bl_review_evidence) finds the
+# round in the fix round's session.
+mkdir -p "$T/tpl-wo"
+cat >"$T/tpl-wo/work-on.md" <<'EOF'
+---
+name: work-on
+version: "1.0"
+description: a stand-in /work-on for dispatch-path_engine_test.sh
+initial_state: work
+variables:
+  ISSUE_NUMBER:
+    required: false
+  ARTIFACT_PREFIX:
+    required: true
+  PLUGIN_ROOT:
+    required: true
+  FIX_REPORT:
+    required: false
+states:
+  work:
+    accepts:
+      finish:
+        type: enum
+        values: [go]
+        required: true
+    transitions:
+      - target: done
+        when:
+          finish: go
+  done:
+    terminal: true
+    result:
+      pr: https://github.com/acme/widgets/pull/40
+---
+## work
+Stand-in.
+## done
+Done.
+EOF
+cat >"$T/brief-w40.json" <<'EOF'
+{"topic": "w40", "repo": "acme/widgets", "unit": "Feature 40",
+ "entry_point": "work-on", "entry_args": ["#40"], "run_mode": "--auto", "phase": "executing",
+ "authority": "You are working for the owner on acme/widgets.", "goal": "Issue 40 is fixed, and the missing test is added.",
+ "checkpoints": ["The pull request is ready."], "acceptance": ["The test fails on main."],
+ "dispatcher_session": "coord-dp"}
+EOF
+if section "work-on" "a /work-on worker re-briefed for a fix takes a fix round onto a new leg"; then
+REQ40=$(koto request create --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \
+    --requested-by coord --coordinator-of-record coordinate-w40 | jq -r .request_id)
+rows "[{\"worker\":\"w40\",\"unit\":\"Feature 40\",\"entry_point\":\"work-on\",\"mode\":\"--auto\",\"phase\":\"executing\",
+       \"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQ40:work-on\",\"repo\":\"acme/widgets\",\"branch\":\"\",
+       \"verified_head\":\"\",\"dispatched\":\"2026-09-26\",\"pull_request\":\"[#40](https://github.com/acme/widgets/pull/40)\"}]"
+printf '[{"name":"x","path":"/p","session_name":"w40-0123abcd"}]\n' >"$ST/sessions.json"
+: >"$ST/niwa.log"
+# The worker's checkout: fix-round.sh records the round's base from HEAD.
+WR="$T/w40-repo"
+git init -q "$WR" && git -C "$WR" commit -q --allow-empty -m base
+HEAD40=$(git -C "$WR" rev-parse HEAD)
+(cd "$WR" && koto init issue_40 --template "$T/tpl-wo/work-on.md" --var ISSUE_NUMBER=40 --var ARTIFACT_PREFIX=issue_40 \
+    --var PLUGIN_ROOT=/nowhere --koto-leg "$REQ40:work-on" >/dev/null 2>"$T/child.err") ||
+    fail "fix round: the worker's run binds its leg" "$(cat "$T/child.err")"
+# The verdicts its panels gave, which the fix round inherits.
+jq -nc --arg h "$HEAD40" '{rev: 1, seats: {"review/architect": {verdict: "pass", judged_at: $h, ac_sha: "a"}},
+    findings: {}, history: [{panel: "review", round: 1, head: $h, rev: 1}]}' >"$T/ledger40.json"
+(cd "$WR" && koto context add issue_40 verdict_ledger.json --from-file "$T/ledger40.json" >/dev/null)
+(cd "$WR" && koto next issue_40 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+kept "$REQ40" work-on w40
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "fix round: the worker's report reaches report_facts through its leg" report_facts "$(at)"
+eq  "fix round: report_topic is the worker" w40 "$(ctx report_topic)"
+# classify_report says needs_fix; at rebrief the coordinator puts the brief
+# input back with what the review found, and re-briefs.
+koto context add "$SESS" brief_input.json --from-file "$T/brief-w40.json" >/dev/null
+( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --rebrief >"$T/rebrief.out" 2>"$T/rebrief.err" )
+eq  "fix round: dispatch-worker.sh --rebrief re-legs the /work-on worker (exit 0)" 0 "$?"
+NEWRP=$(jq -r '.[] | select(.worker == "w40") | .return_path' "$ST/rows.json")
+NEWREQ=${NEWRP#leg }; NEWREQ=${NEWREQ%%:*}
+case "$NEWRP" in
+    "leg $REQ40:work-on") fail "fix round: the holding is on a new leg" "$NEWRP" ;;
+    "leg "*":work-on") pass "fix round: the holding is on a new leg" ;;
+    *) fail "fix round: the holding is on a new leg" "$NEWRP $(cat "$T/rebrief.err")" ;;
+esac
+grep -q "^leg=$NEWREQ:work-on$" "$T/rebrief.out" && pass "fix round: the new leg is printed" || fail "fix round: the new leg is printed" "$(cat "$T/rebrief.out")"
+eq  "fix round: the new request is the only one open under the topic" "$NEWREQ" \
+    "$( (cd "$W" && koto request list --coordinator-of-record coordinate-w40 --state open) | jq -r '[.requests[].request_id] | join(" ")')"
+BRIEF40=$(sed -n 's/^brief=//p' "$T/rebrief.out")
+# shellcheck disable=SC2016 # the worker's ${CLAUDE_PLUGIN_ROOT}, matched literally
+grep -qF -- "fix-round.sh start --from <your run> --koto-leg $NEWREQ:work-on --fix-report <the finding>" "$BRIEF40" \
+    && pass "fix round: the brief names the fix round on the new leg" \
+    || fail "fix round: the brief names the fix round on the new leg" "$(cat "$BRIEF40" 2>/dev/null)"
+# The worker follows the brief: its run is at done, so it starts the round.
+OUT=$(cd "$WR" && FIX_ROUND_TEMPLATE="$T/tpl-wo/work-on.md" bash "$HERE/../../work-on/scripts/fix-round.sh" \
+    start --from issue_40 --koto-leg "$NEWREQ:work-on" --fix-report "review asked for a missing test" 2>"$T/fr.err")
+eq  "fix round: fix-round.sh starts the round on the new leg, inheriting the verdicts" \
+    "$(printf 'session=issue_40-fix-1\nround=1\ninherited=issue_40')" "$OUT"
+eq  "fix round: koto binds the new leg to the round" issue_40-fix-1 \
+    "$( (cd "$W" && koto request get "$NEWREQ") | jq -r '(.request // .) | .legs["work-on"].bound_child // ""')"
+ROUND40=$(jq -nc --arg h "$HEAD40" '{reviewed_head: $h, seats: [
+    {seat: "architect", model: "sonnet", run: "agent-f1", verdict: "pass"},
+    {seat: "maintainer", model: "sonnet", run: "agent-f2", verdict: "pass"},
+    {seat: "pragmatic", model: "sonnet", run: "agent-f3", verdict: "pass"}]}')
+(cd "$WR" && printf '%s\n' "$ROUND40" | bash "$HERE/review-round.sh" record --session issue_40-fix-1 - >/dev/null 2>"$T/rr.err") ||
+    fail "fix round: the round records its review round" "$(cat "$T/rr.err")"
+(cd "$WR" && koto next issue_40-fix-1 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+kept "$NEWREQ" work-on w40
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "fix round: the next wait reads the new leg" "$NEWREQ" "$(ctx wait_target | jq -r .request)"
+eq  "fix round: the round's result arrives on the new leg" report_facts "$(at)"
+eq  "fix round: the report is w40's" w40 "$(ctx report_topic)"
+# The land step's evidence read, over the shipped scripts and the record
+# stand-in: the round is read from the session koto bound to the new leg.
+LANDLIB="$T/landlib"
+rm -rf "$LANDLIB"; mkdir -p "$LANDLIB"
+for f in "$HERE"/*; do ln -s "$f" "$LANDLIB/"; done
+rm -f "$LANDLIB/state-holding.sh"; cp "$S/state-holding.sh" "$LANDLIB/state-holding.sh"
+EV=$(cd "$W" && HERE=$LANDLIB PROG=land-round KOTO_BIN=koto bash -c '. "$HERE/board-lib.sh"; bl_review_evidence "$1" acme/widgets 40' _ "$SESS" 2>"$T/land.err")
+eq  "fix round: the land step reads the round from the fix round's session" "session issue_40-fix-1 ok" \
+    "$(jq -r '"\(.source) \(.session) \(.status)"' <<<"$EV" 2>/dev/null)"
+fi
+
+if section "" "/explore, /decision and /release answer their legs at the close"; then
+# shirabe#2680: a worker on one of the three skills that run the shared
+# skill-session.md opens its session through the shipped skill-session.sh with
+# the leg its brief names, and closes with its result. The template's
+# leg_result_fields gate (scripts/skill-result.sh) refuses a close missing the
+# field the outcome needs, leaving the leg open, and the wait holds; the close
+# that names it promotes the result, and the wait takes it through take_report
+# to report_facts with no message, the leg's fields in the report.
+SS="$HERE/../../../scripts/skill-session.sh"
+n=50
+for leg in "explore spike-report artifact docs/spikes/SPIKE-q.md" \
+           "decision confirmed artifact decision-q:work/report.md" \
+           "release published version v0.25.0"; do
+    set -- $leg
+    skill=$1 outcome=$2 field=$3 value=$4
+    n=$((n + 1))
+    REQS=$(koto request create --with-data "{\"legs\":[{\"name\":\"$skill\",\"role\":\"$skill\",\"template\":\"skill-session.md\",\"inputs\":{}}]}" \
+        --requested-by coord --coordinator-of-record "coordinate-w$n" | jq -r .request_id)
+    rows "[{\"worker\":\"w$n\",\"entry_point\":\"$skill\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQS:$skill\"}]"
+    WR="$T/w$n-repo"
+    git init -q -b main "$WR" && git -C "$WR" commit -q --allow-empty -m base
+    (cd "$WR" && bash "$SS" open "$skill" "q$n" --koto-leg "$REQS:$skill" >"$T/ss-open.out" 2>&1) ||
+        fail "$skill: the worker's session binds its leg" "$(cat "$T/ss-open.out")"
+    (cd "$WR" && bash "$SS" close "$skill-q$n" done --outcome "$outcome" --reason "the run ended there" >"$T/ss-close.out" 2>&1)
+    eq  "$skill: a close without its $field is refused" "refused=leg_result_fields" "$(head -1 "$T/ss-close.out")"
+    start
+    kept "$REQS" "$skill" "w$n"
+    tick --with-data '{"go":"wait"}'
+    tick --with-data '{"event":"leg"}'
+    eq  "$skill: the refused close leaves the leg open, and the wait holds" wait_leg "$(at)"
+    tick --with-data '{"watch":"back"}'
+    (cd "$WR" && bash "$SS" close "$skill-q$n" done --outcome "$outcome" "--$field" "$value" --reason "the run ended there" >"$T/ss-close.out" 2>&1)
+    eq  "$skill: the close with its $field goes through" "closed=done" "$(head -1 "$T/ss-close.out")"
+    tick --with-data '{"event":"leg"}'
+    eq  "$skill: the result reaches report_facts with no message" report_facts "$(at)"
+    eq  "$skill: report_source is leg" leg "$(ctx report_source)"
+    case "$(ctx worker_report)" in
+        *"final state done; outcome $outcome;"*"$field $value;"*) pass "$skill: the report carries the outcome and the $field" ;;
+        *) fail "$skill: the report carries the outcome and the $field" "$(ctx worker_report)" ;;
+    esac
+done
 fi
 
 if section "deliver execute scope work-on" "leg_spent: surface"; then
@@ -620,6 +1031,7 @@ eq  "progress, leg: its leg is still open" open "$(koto request get "$REQ30" | j
 (cd "$T" && koto init scope-w30 --template "$T/tpl/scope.md" --var TOPIC=w30 --koto-leg "$REQ30:scope" >/dev/null 2>&1)
 (cd "$T" && koto next scope-w30 --with-data '{"finish":"go"}' >/dev/null 2>&1)
 start
+kept "$REQ30" scope w30
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg"}'
 eq  "progress, leg: the leg's later result arrives through wait_leg" report_facts "$(at)"
@@ -629,6 +1041,222 @@ rows '[]'
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"progress","unit":"nobody","report":"Checkpoint 1 reached."}'
 eq  "progress: from a topic with no holding goes back to wait" wait "$(at)"
+fi
+
+# --- a nested coordinator on a leg (shirabe#2681) ------------------------------------------------
+#
+# A /coordinate worker answers the `coordinate` leg. Its stand-in is the
+# shipped terminals done_stopped and done_succeeded, cut from coordinate.md
+# unchanged, behind one state that closes the way the hub's `end` does: to
+# done_succeeded when coord/successor_id is kept, else to done_stopped. So the
+# result a parent reads is the one the shipped terminals render.
+{
+    cat <<'EOF'
+---
+name: coordinate
+version: "1.0"
+description: a stand-in nested coordinator for dispatch-path_engine_test.sh
+initial_state: work
+variables:
+  SCOPE:
+    required: true
+  HOST_REPO:
+    required: true
+states:
+  work:
+    accepts:
+      finish:
+        type: enum
+        values: [end]
+        required: true
+    gates:
+      successor_kept:
+        type: context-exists
+        key: coord/successor_id
+        overridable: false
+    transitions:
+      - target: done_stopped
+        when:
+          finish: end
+          gates.successor_kept.exists: false
+        context_assignments:
+          outcome: stopped
+      - target: done_succeeded
+        when:
+          finish: end
+          gates.successor_kept.exists: true
+        context_assignments:
+          outcome: handed_over
+EOF
+    block done_stopped
+    echo
+    block done_succeeded
+    printf -- '---\n## work\nStand-in.\n## done_stopped\nStopped.\n## done_succeeded\nHanded over.\n'
+} >"$T/tpl/coordinate.md"
+# nested <session> <request>: a nested coordinator bound to the request's
+# coordinate leg, its record found.
+nested() {
+    (cd "$T" && koto init "$1" --template "$T/tpl/coordinate.md" --var SCOPE=docs/roadmaps/ROADMAP-sub.md \
+        --var HOST_REPO=acme/widgets --koto-leg "$2:coordinate" >/dev/null 2>"$T/child.err") ||
+        fail "nested: $1 binds to $2's coordinate leg" "$(cat "$T/child.err")"
+    printf '%s' "$1" | (cd "$T" && koto context add "$1" record_url >/dev/null)
+}
+leg_view() { koto request get "$1" | jq -r "(.request // .) | .legs.coordinate | $2"; }
+SUCC_ID=c0ffee00111122223333444455556666
+cat >"$T/brief-coord.json" <<'EOF'
+{"topic": "w51", "repo": "acme/widgets", "unit": "Feature 9",
+ "entry_point": "coordinate", "entry_args": ["docs/roadmaps/ROADMAP-sub.md"], "run_mode": "", "phase": "executing",
+ "authority": "You are working for the owner on acme/widgets.", "goal": "The sub-roadmap is done.",
+ "checkpoints": ["Each feature is landed."], "acceptance": ["The roadmap is Done."],
+ "dispatcher_session": "coord-dp"}
+EOF
+coord_row() { # coord_row <topic> <request> [status]
+    printf '{"worker":"%s","unit":"Feature 9","entry_point":"coordinate","mode":"","phase":"executing","dispatch_status":"%s","return_path":"leg %s:coordinate","repo":"acme/widgets","branch":"","verified_head":"","dispatched":"2026-09-26","pull_request":""}' \
+        "$1" "${3:-dispatched}" "$2"
+}
+coord_req() { koto request create --role coordinate --template coordinate.md --inputs '{}' --requested-by coord --coordinator-of-record "coordinate-$1" | jq -r .request_id; }
+
+if section "coordinate" "a nested coordinator's leg"; then
+# 1. Three progress messages, then its terminal: the parent's wait passes on
+# none of the messages and on the leg's result, which names outcome, scope,
+# host and record.
+REQ50=$(coord_req w50)
+rows "[$(coord_row w50 "$REQ50")]"
+nested coordinate-w50 "$REQ50"
+for i in 1 2 3; do
+    start
+    tick --with-data '{"go":"wait"}'
+    tick --with-data "{\"event\":\"progress\",\"unit\":\"w50\",\"report\":\"Checkpoint $i reached.\"}"
+    eq  "nested: progress message $i is read as progress" progress "$(ctx report_source)"
+    eq  "nested: progress message $i leaves the leg open" open "$(leg_view "$REQ50" .disposition)"
+    start
+    kept "$REQ50" coordinate w50
+    tick --with-data '{"go":"wait"}'
+    tick --with-data '{"event":"leg"}'
+    eq  "nested: after progress message $i the wait holds at wait_leg" wait_leg "$(at)"
+done
+(cd "$T" && koto next coordinate-w50 --no-cleanup --with-data '{"finish":"end"}' >/dev/null 2>&1)
+tick --with-data '{"watch":"rescan"}'
+eq  "nested: the leg's result passes the wait" report_facts "$(at)"
+eq  "nested: as the leg's result" leg "$(ctx report_source)"
+eq  "nested: the result is promoted" promoted "$(leg_view "$REQ50" .result_source)"
+eq  "nested: outcome, scope, host and record are all non-empty" "stopped|docs/roadmaps/ROADMAP-sub.md|acme/widgets|coordinate-w50" \
+    "$(leg_view "$REQ50" '.result.payload | "\(.outcome)|\(.scope)|\(.host)|\(.record)"')"
+
+# 2. A nested coordinator that dispatched its successor answers handed_over,
+# naming the successor; the successor can't answer its predecessor's leg; the
+# parent's new leg for the successor holds the successor's harness id, which
+# no text shows.
+REQ51=$(coord_req w51)
+rows "[$(coord_row w51 "$REQ51")]"
+nested coordinate-w51 "$REQ51"
+printf 'w51-next' | (cd "$T" && koto context add coordinate-w51 coord/successor >/dev/null)
+printf '%s' "$SUCC_ID" | (cd "$T" && koto context add coordinate-w51 coord/successor_id >/dev/null)
+OUT=$( (cd "$T" && koto init coordinate-w51-next --template "$T/tpl/coordinate.md" --var SCOPE=docs/roadmaps/ROADMAP-sub.md \
+    --var HOST_REPO=acme/widgets --koto-leg "$REQ51:coordinate") 2>&1)
+case "$OUT" in
+    *leg_bound_to_different_child*) pass "handover: koto refuses the successor its predecessor's leg (leg_bound_to_different_child)" ;;
+    *) fail "handover: koto refuses the successor its predecessor's leg (leg_bound_to_different_child)" "$OUT" ;;
+esac
+(cd "$T" && koto next coordinate-w51 --no-cleanup --with-data '{"finish":"end"}' >/dev/null 2>&1)
+eq  "handover: the leg's result is handed_over, naming the successor and its id" "handed_over|w51-next|$SUCC_ID" \
+    "$(leg_view "$REQ51" '.result.payload | "\(.outcome)|\(.successor)|\(.successor_id)"')"
+start
+kept "$REQ51" coordinate w51
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "handover: the result passes the wait" report_facts "$(at)"
+case "$(ctx worker_report)" in
+    *"$SUCC_ID"*) fail "handover: successor_id stays out of worker_report" "$(ctx worker_report)" ;;
+    *"successor w51-next"*) pass "handover: worker_report names the successor by topic, without its id" ;;
+    *) fail "handover: worker_report names the successor by topic" "$(ctx worker_report)" ;;
+esac
+koto context add "$SESS" brief_input.json --from-file "$T/brief-coord.json" >/dev/null
+: >"$ST/niwa.log"
+printf '[]\n' >"$ST/sessions.json"
+( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --releg >"$T/releg.out" 2>"$T/releg.err" )
+eq  "handover: --releg opens the successor's leg (exit 0)" 0 "$?"
+[ -n "${DP_DEBUG:-}" ] && cat "$T/releg.err" >&2
+grep -qx 'successor=w51-next' "$T/releg.out" && pass "handover: --releg names the successor by topic" \
+    || fail "handover: --releg names the successor by topic" "$(cat "$T/releg.out" "$T/releg.err")"
+NEWRP=$(jq -r '.[] | select(.worker == "w51") | .return_path' "$ST/rows.json")
+NEWREQ=${NEWRP#leg }; NEWREQ=${NEWREQ%%:*}
+[ "$NEWREQ" != "$REQ51" ] && [ "${NEWRP##*:}" = coordinate ] && pass "handover: the holding is on a new coordinate leg" \
+    || fail "handover: the holding is on a new coordinate leg" "$NEWRP"
+eq  "handover: the new leg's key holds the successor's harness id" "$SUCC_ID" "$(ctx "legs/$NEWREQ/coordinate" | jq -r '.harness_id // ""')"
+case "$(cat "$T/releg.out" "$T/releg.err" "$ST/rows.json" "$ST/niwa.log")" in
+    *"$SUCC_ID"*) fail "handover: the id appears in no output, holding or message" ;;
+    *) pass "handover: the id appears in no output, holding or message" ;;
+esac
+BRIEF51=$(sed -n 's/^brief=//p' "$T/releg.out")
+if [ -n "$BRIEF51" ] && [ -f "$BRIEF51" ] && grep -q "$SUCC_ID" "$BRIEF51"; then
+    fail "handover: the id stays out of the successor's brief" "$BRIEF51"
+else
+    pass "handover: the id stays out of the successor's brief"
+fi
+# The successor binds the new leg, which its predecessor's leg refused it.
+(cd "$T" && koto init coordinate-w51-next --template "$T/tpl/coordinate.md" --var SCOPE=docs/roadmaps/ROADMAP-sub.md \
+    --var HOST_REPO=acme/widgets --koto-leg "$NEWREQ:coordinate" >/dev/null 2>"$T/child.err")
+eq  "handover: the successor binds its own new leg" 0 "$?"
+
+# 3. A nested coordinator superseded by a session nobody dispatched: koto
+# says so on the leg, the parent closes the request as superseded and opens
+# a new leg whose key holds no identity.
+REQ52=$(coord_req w52)
+rows "[$(coord_row w52 "$REQ52")]"
+nested coordinate-w52 "$REQ52"
+(cd "$T" && koto init coordinate-w52-x --template "$T/tpl/coordinate.md" --continues coordinate-w52 --supersede >/dev/null 2>&1)
+if [ "$(leg_view "$REQ52" '.bound_superseded')" = null ]; then
+    echo "left out superseded: this koto doesn't report bound_superseded (koto 0.49.0 does)"
+else
+    eq  "superseded: the leg view says bound_superseded" true "$(leg_view "$REQ52" .bound_superseded)"
+    start
+    put report_topic w52
+    jq -c '.topic = "w52"' "$T/brief-coord.json" >"$T/brief-w52.json"
+    koto context add "$SESS" brief_input.json --from-file "$T/brief-w52.json" >/dev/null
+    ( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --releg >"$T/releg.out" 2>"$T/releg.err" )
+    eq  "superseded: --releg replaces the stranded leg (exit 0)" 0 "$?"
+    eq  "superseded: the old leg is closed as superseded" "abandoned|superseded" "$(leg_view "$REQ52" '"\(.disposition)|\(.abandoned_rationale)"')"
+    NEWRP=$(jq -r '.[] | select(.worker == "w52") | .return_path' "$ST/rows.json")
+    NEWREQ=${NEWRP#leg }; NEWREQ=${NEWREQ%%:*}
+    [ "$NEWREQ" != "$REQ52" ] && pass "superseded: the unit is on a new leg" || fail "superseded: the unit is on a new leg" "$NEWRP $(cat "$T/releg.err")"
+    eq  "superseded: the new leg's key holds no identity" "" "$(ctx "legs/$NEWREQ/coordinate" | jq -r '(.harness_id // "") + (.dispatch_id // "")')"
+fi
+
+# 4. A unit whose worker stopped answering is dispatched again, whatever its
+# entry point (a /scope worker here): the stranded holding's leg is closed as
+# superseded before the new leg opens, and a result its old worker promotes
+# later doesn't pass the wait.
+REQ53=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w53"}' \
+    --requested-by coord --coordinator-of-record coordinate-w53 | jq -r .request_id)
+STRANDED53="{\"worker\":\"w53\",\"unit\":\"Feature 9\",\"entry_point\":\"scope\",\"mode\":\"--auto\",\"phase\":\"scoping-ahead\",
+    \"dispatch_status\":\"stranded\",\"return_path\":\"leg $REQ53:scope\",\"repo\":\"acme/widgets\",\"branch\":\"\",
+    \"verified_head\":\"\",\"dispatched\":\"2026-09-26\",\"pull_request\":\"\"}"
+rows "[$STRANDED53]"
+(cd "$T" && koto init scope-w53 --template "$T/tpl/scope.md" --var TOPIC=w53 --koto-leg "$REQ53:scope" >/dev/null 2>"$T/child.err") ||
+    fail "re-dispatch: the stranded worker was bound to its leg" "$(cat "$T/child.err")"
+start
+put dispatch_topic w54
+put coord/pick.json '{"scope":"roadmap","name":"vault","host":"acme/widgets","units":[{"unit":"Feature 9","number":9,"title":"the vault export"}]}'
+jq -c '.topic = "w54" | .entry_args = ["w54"] | .continues = "w53"' "$T/brief-w20.json" >"$T/brief-w54.json"
+koto context add "$SESS" brief_input.json --from-file "$T/brief-w54.json" >/dev/null
+: >"$ST/niwa.log"
+printf '[]\n' >"$ST/sessions.json"
+tick --with-data '{"go":"dispatch"}'
+( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" >"$T/dw.out" 2>"$T/dw.err" )
+[ -n "${DP_DEBUG:-}" ] && cat "$T/dw.out" "$T/dw.err" >&2
+eq  "re-dispatch: the stranded leg's request is closed as superseded" "closed|superseded" \
+    "$(koto request get "$REQ53" | jq -r '(.request // .) | "\(.request_state)|\(.legs.scope.abandoned_rationale)"')"
+(cd "$T" && koto next scope-w53 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+[ "$(koto request get "$REQ53" | jq -r '(.request // .) | .legs.scope.result_source')" != promoted ] \
+    && pass "re-dispatch: the old worker's later result isn't promoted onto the closed leg" \
+    || fail "re-dispatch: the old worker's later result isn't promoted onto the closed leg"
+rows "[$STRANDED53]"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+[ "$(at)" != report_facts ] && pass "re-dispatch: the old leg's result doesn't pass the wait" \
+    || fail "re-dispatch: the old leg's result doesn't pass the wait" "$(ctx report_topic)"
 fi
 
 # --- the message path ---------------------------------------------------------------------------------
@@ -716,7 +1344,7 @@ tick --with-data '{"event":"report","unit":"w3"}'
 put report_topic w1
 put report_source leg
 put wait_target "{\"path\":\"leg\",\"topic\":\"w1\",\"request\":\"$REQ\",\"leg\":\"scope\",\"disposition\":\"resolved\"}"
-put worker_report "leg result: status success; final state done; outcome scoped; step ; reason ; pull request https://github.com/acme/widgets/pull/666"
+put worker_report "leg result: status success; final state done; outcome scoped; step ; reason ; pull request https://github.com/acme/widgets/pull/666; artifact ; version ; scope ; host ; record ; successor "
 tick
 eq  "message: a leg report rewritten in context is refused, and goes to the human" surface "$(at)"
 eq  "message: that surface step still names the worker" w1 "$(ctx report_topic)"

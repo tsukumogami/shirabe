@@ -244,9 +244,11 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.48.0 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.49.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.48.0
+  `tsuku install` never downgrades a newer koto you already have. 0.49.0
+  stamps a request leg with who bound it and who wrote its result, which
+  `/coordinate` checks before a leg result lands. 0.48.0
   reads a position's whole tree of sessions in one call (`koto decisions open
   --person owner --at <position> --format v1`), which `shirabe question
   pending`, `question render --person owner` and `/coordinate` read through.
@@ -443,6 +445,32 @@ turn. The run mode is
 unattended, `1` attended); with any other value, or none, the session isn't
 known to be unattended.
 
+A prompt niwa delivers into a session that already exists (a retask, a watch
+continuation, a resume, or a wake by its session observer) carries the same
+typed label as a person's later turn. niwa records each delivery's time in
+the session's state file, `$NIWA_SESSION_STATE_DIR/<session_id>.json`
+(niwa's `docs/guides/program-results.md` states the contract), and the guard
+reads that ledger as niwa does. Each entry claims the first unclaimed typed
+later turn within 120 seconds of its time, closed at both ends. A claimed
+turn is one nobody typed: it is denied in an unattended session unless a
+person typed within the last 30 minutes, and it never counts as a person
+typing. A window holding two or more such turns claims none of them, and
+each falls back to the run mode. A state file the guard can't trust (not a
+regular file the user owns with mode `0600`, malformed, larger than 64 KiB,
+an entry of a kind niwa doesn't write, or naming another session), or a
+variable that is relative or names a directory not under a niwa workspace,
+places no typed later turn and starts no clock, so an unattended session's
+question is denied. With no variable, or no file
+yet, the guard decides from the record alone, as it always has: niwa writes
+the file only on a session's first delivery. One delivery slips through
+that: a resume whose session comes back under a new id, since niwa moves
+the state file to that id only after the resumed worker starts (and keeps
+running if the move fails), so until then its prompt reads as typed
+([niwa#910](https://github.com/tsukumogami/niwa/issues/910)).
+`shirabe question render` and
+`answer` read the same ledger, so neither records a pick as the person's in a
+turn niwa delivered.
+
 A session niwa dispatched for a person to talk to is the one exception to
 that fallback. niwa writes `NIWA_DISPATCH_MODE` into the env block of the
 launch settings of every session it dispatches, and into the worker's
@@ -570,7 +598,8 @@ or a session continuing it, no longer needs answered, and takes a reason.
 `question provisional` lists the provisional decisions at and below a session
 with their review, and with `--review` raises the question that asks the owner
 to confirm or overturn one. `render --need` gives a need addressed to the owner
-its prompt, `Provided` or `Declined`. `--in` can be left off: a command then
+its prompt: the need's options, each saying what happens next, or done, can't
+do it and do it another way when the raiser gave none. `--in` can be left off: a command then
 runs in the one workflow session the harness session drives, or in the harness
 session's anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in

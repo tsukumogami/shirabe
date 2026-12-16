@@ -1,34 +1,48 @@
 #!/usr/bin/env bash
 # leg-result_test.sh -- does a /work-on run bound to a caller's leg
-# (--koto-leg) resolve that leg with the pull request it opened? (#995)
+# (--koto-leg) resolve that leg with its named result fields? (#995, #2677)
 # Part of the work-on skill
 #
 # koto builds a bound leg's promoted payload from a `result:` map on the
-# terminal the run lands in. work-on.md's `pr_creation` writes the submitted
-# `pr_url` into context on its created edge, and `done` and
-# `done_already_complete` declare `pr: "${context.pr_url}"`. A coordinator
-# reads that `pr` with state-common.sh's lib_report_pr, so a worker that
-# opened a pull request never has to be asked for it again.
+# terminal the run lands in. A root run reaches `done` or
+# `done_already_complete` through `result_report`, whose evidence schema
+# requires `outcome`, `step` and `reason`, and `result_check`, whose
+# result-fields.sh gate caps `step`, `reason`, `artifact` and `record` and
+# requires the pull request on a run that opened one. `pr_creation` writes
+# `pr_url` on its created edge. A child's fields are written on its edge
+# into done, and the failure terminals fill `outcome`, `step` and `reason`
+# from literals and the failure reason. A coordinator reads `pr` with
+# state-common.sh's lib_report_pr.
 #
 # This file checks two things:
 #
 #   1. Static, no engine: the shipped template carries the assignment on the
-#      created edge, both success terminals declare the map, and done_blocked
-#      declares none, so a failure's payload stays koto's own.
+#      created edge, both success terminals and done_blocked declare the
+#      fields, result_report requires outcome, step and reason, and
+#      result_check runs result-fields.sh.
 #   2. Engine: a fixture built from the SHIPPED state blocks (pr_creation,
-#      ci_monitor, ci_pass_counting, cascade_entry and the three terminals,
-#      extracted from the
-#      template at run time) is opened on a `work-on` leg and driven to each
-#      terminal, and koto's record of the leg is read:
-#        - created + pr_url, CI green, no anchor: done, payload.pr the URL;
-#        - the same as a child (ci_pass_counting straight to done): the URL;
-#        - created with no pr_url: pr "", read as naming none;
-#        - done_already_complete with pr_url in context: the URL;
-#        - done_already_complete with none: pr "" listed under `missing`,
-#          which lib_report_pr reads as naming no pull request;
-#        - done_blocked (no closing keyword): status failure, no pr.
-#      The gh one-liners are replaced by fixed exits and the gate scripts by
-#      fakes under a fake PLUGIN_ROOT, as in output-gates-routing_test.sh.
+#      ci_monitor, ci_pass_counting, cascade_entry, result_report,
+#      result_check and the three terminals, extracted from the template at
+#      run time, with the real result-fields.sh) is opened on a `work-on` leg
+#      and driven to each terminal, and koto's record of the leg is read:
+#        - root, created + pr_url, CI green, fields stated: done, with
+#          outcome, step, reason and pr non-empty and the other seven fields
+#          empty;
+#        - a result_report submission without step is refused by koto;
+#        - a reason over 500 characters, a step over 120 and an artifact
+#          over 300 hold at result_check with a finding each, and a resubmit
+#          with valid fields reaches done;
+#        - the same as a child (ci_pass_counting straight to done): the
+#          literal fields and the URL;
+#        - created with no pr_url: held at result_check, pr-missing, and
+#          result_status blocked ends at done_blocked with the stated reason;
+#        - done_already_complete with and without pr_url in context, and an
+#          outcome that doesn't match the route held;
+#        - done_blocked (no closing keyword): status failure, outcome
+#          blocked, a non-empty reason, no pr.
+#      The gh one-liners are replaced by fixed exits and the other gate
+#      scripts by fakes under a fake PLUGIN_ROOT, as in
+#      output-gates-routing_test.sh.
 #
 # Part 2 skips, loudly, when no koto with --koto-leg is on PATH (the bash 3.2
 # floor leg has no koto).
@@ -93,13 +107,47 @@ for t in "done" done_already_complete; do
     else
         fail "$t does not declare result pr: [$BLOCK]"
     fi
+    for f in outcome step reason artifact record; do
+        # shellcheck disable=SC2016 # the ${...} is koto's, matched literally
+        if grep -q "^      $f: \"\\\${context.result_$f}\"\$" <<<"$BLOCK"; then
+            pass "$t declares result $f from context.result_$f"
+        else
+            fail "$t does not declare result $f: [$BLOCK]"
+        fi
+    done
 done
 BLOCK=$(extract_state done_blocked)
-if grep -q '^    result:' <<<"$BLOCK"; then
-    fail "done_blocked declares a result map; its payload must stay koto's own"
+for f in outcome step reason; do
+    if grep -q "^      $f: ." <<<"$BLOCK"; then
+        pass "done_blocked declares result $f"
+    else
+        fail "done_blocked does not declare result $f: [$BLOCK]"
+    fi
+done
+BLOCK=$(extract_state result_report)
+for f in outcome step reason; do
+    if printf '%s\n' "$BLOCK" | awk -v f="      $f:" '$0 == f { on = 1; next } on && /^      [a-z_]+:$/ { exit } on && /required: true/ { found = 1 } END { exit !found }'; then
+        pass "result_report requires $f"
+    else
+        fail "result_report does not require $f: [$BLOCK]"
+    fi
+done
+if extract_state result_check | grep -q 'skills/work-on/scripts/result-fields.sh" check'; then
+    pass "result_check runs result-fields.sh check"
 else
-    pass "done_blocked declares no result map"
+    fail "result_check does not run result-fields.sh check"
 fi
+# validation_exit's reason is ${context.failure_reason}, so each validation
+# state's exit edge (to decide_first, in front of validation_exit) writes it,
+# or the reason is empty or a stale one from an earlier lap.
+for s in task_validation post_research_validation plan_validation; do
+    # shellcheck disable=SC2016 # the ${...} is koto's, matched literally
+    if grep -q "^          failure_reason: \"$s exit: \${evidence.rationale}\"\$" <<<"$(extract_state "$s")"; then
+        pass "$s's exit edge writes failure_reason from its rationale"
+    else
+        fail "$s's exit edge writes no failure_reason"
+    fi
+done
 
 # --- 2. engine -----------------------------------------------------------------------
 
@@ -138,6 +186,8 @@ cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<EOF
 #!/usr/bin/env bash
 if [ -f "$RC_DIR/role" ]; then cat "$RC_DIR/role"; else echo root; fi
 EOF
+# result_check's gate is the real script, not a fake.
+cp "$SCRIPT_DIR/result-fields.sh" "$FAKE_ROOT/skills/work-on/scripts/result-fields.sh"
 chmod +x "$FAKE_ROOT"/skills/work-on/scripts/*
 
 # stub_block <block> <gate=exit>...: the named gates' commands replaced by
@@ -156,14 +206,18 @@ stub_block() {
 
 # build <dir> <gate=exit>...: a fixture named work-on.md, since koto admits a
 # session to a leg by its template's file name. `start` routes to the shipped
-# pr_creation (go: pr) or straight to the shipped done_already_complete (go:
-# already); the shipped ci_monitor, ci_pass_counting, cascade_entry, done, done_already_complete
-# and done_blocked follow, and any other target is a stub terminal.
+# pr_creation (go: pr) or, as analysis's already-complete edge does, to the
+# shipped result_report with result_route already_complete (go: already); the
+# shipped ci_monitor, ci_pass_counting, cascade_entry, result_report,
+# result_check, done, done_already_complete, release_issue (the hand-back
+# every stop at done_blocked passes; with no issue-take.sh under the fake root
+# it passes at once) and done_blocked follow, and any other target is a stub
+# terminal.
 build() {
     local dir="$1"; shift
     local s blocks="" t stubs=""
-    local shipped="pr_creation ci_monitor ci_pass_counting cascade_entry done done_already_complete done_blocked"
-    for s in pr_creation ci_monitor ci_pass_counting cascade_entry; do
+    local shipped="pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete release_issue done_blocked"
+    for s in pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check; do
         blocks="$blocks$(stub_block "$(extract_state "$s")" "$@")
 "
     done
@@ -189,9 +243,10 @@ build() {
             'states:' '  start:' '    accepts:' '      go:' '        type: enum' \
             '        values: [pr, already]' '        required: true' '    transitions:' \
             '      - target: pr_creation' '        when:' '          go: pr' \
-            '      - target: done_already_complete' '        when:' '          go: already'
+            '      - target: result_report' '        when:' '          go: already' \
+            '        context_assignments:' '          result_route: already_complete'
         printf '%s' "$blocks"
-        for s in "done" done_already_complete done_blocked; do
+        for s in "done" done_already_complete release_issue done_blocked; do
             extract_state "$s"
         done
         for t in $stubs; do
@@ -241,60 +296,114 @@ report_pr() {
 URL=https://github.com/o/r/pull/7
 CREATED="{\"pr_status\":\"created\",\"pr_url\":\"$URL\"}"
 
-# 1. A root run: created, CI green, no PLAN behind it, done.
+PR_FIELDS='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed on the pull request"}'
+# long <n>: n characters of x.
+long() { printf '%*s' "$1" '' | tr ' ' x; }
+# finding <rule>: did the last tick name the result-fields rule?
+has_finding() { grep -q "result-fields/$1" "$DIR/tick.out"; }
+
+# 1. A root run: created, CI green, no PLAN behind it, fields stated, done.
 if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
-    eq "root: created with CI green ends at done" "done" "$(state)"
+    eq "root: created with CI green stops at result_report" result_report "$(state)"
+    tick --with-data "$PR_FIELDS"
+    eq "root: the stated fields end at done" "done" "$(state)"
     eq "root: pr_url is in context" "$URL" "$(cd "$REPO" && koto context get "$S" pr_url 2>/dev/null)"
     eq "root: the leg's result was promoted" '"promoted"' "$(leg .result_source)"
     eq "root: the leg records done" '"done"' "$(leg .result_final_state)"
     eq "root: the leg's status is success" '"success"' "$(leg .result.status)"
     eq "root: the leg's payload carries the pull request" "\"$URL\"" "$(leg .result.payload.pr)"
+    eq "root: outcome" '"pr_ready"' "$(leg .result.payload.outcome)"
+    eq "root: step" '"ci_green"' "$(leg .result.payload.step)"
+    eq "root: reason" '"CI passed on the pull request"' "$(leg .result.payload.reason)"
+    for f in artifact version scope host record successor successor_id; do
+        eq "root: $f is empty" "" "$(leg ".result.payload.$f // \"\"" | jq -r .)"
+    done
     eq "root: the payload lists nothing missing" null "$(leg .result.payload.missing)"
     if [ -f "$COORD_SCRIPTS/state-common.sh" ]; then
         eq "root: lib_report_pr reads the pull request" "$URL" "$(report_pr)"
     fi
 fi
 
-# 2. A child of /execute: ci_pass_counting goes straight to done.
+# 2. A result_report submission that leaves out step is refused by koto.
+if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
+    tick --with-data '{"go":"pr"}'
+    tick --with-data "$CREATED"
+    tick --with-data '{"outcome":"pr_ready","reason":"CI passed"}'
+    RC=$?
+    eq "no step: koto refuses the submission" refused "$([ "$RC" -ne 0 ] && echo refused || echo "accepted")"
+    grep -q 'required field missing' "$DIR/tick.out" && pass "no step: the refusal names the missing field" ||
+        fail "no step: the refusal does not name the missing field: $(head -c 400 "$DIR/tick.out")"
+    eq "no step: the run stays at result_report" result_report "$(state)"
+    eq "no step: the leg is still open" '"open"' "$(leg .disposition)"
+fi
+
+# 3. Fields over their caps hold at result_check with a finding each; a
+# resubmit with valid fields goes on to done.
+if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
+    tick --with-data '{"go":"pr"}'
+    tick --with-data "$CREATED"
+    tick --with-data "{\"outcome\":\"pr_ready\",\"step\":\"$(long 121)\",\"reason\":\"$(long 501)\",\"artifact\":\"$(long 301)\"}"
+    eq "over the caps: the run holds at result_check" result_check "$(state)"
+    has_finding reason-too-long && pass "over the caps: the reason's cap is named" || fail "over the caps: no reason-too-long finding: $(head -c 600 "$DIR/tick.out")"
+    has_finding step-too-long && pass "over the caps: the step's cap is named" || fail "over the caps: no step-too-long finding"
+    has_finding artifact-too-long && pass "over the caps: the artifact's cap is named" || fail "over the caps: no artifact-too-long finding"
+    eq "over the caps: the leg is still open" '"open"' "$(leg .disposition)"
+    tick --with-data '{"result_status":"resubmit"}'
+    eq "over the caps: resubmit goes back to result_report" result_report "$(state)"
+    tick --with-data "{\"outcome\":\"pr_ready\",\"step\":\"$(long 120)\",\"reason\":\"$(long 500)\",\"record\":\"$(long 300)\"}"
+    eq "at the caps: the fields end at done" "done" "$(state)"
+fi
+
+# 4. A child of /execute: ci_pass_counting goes straight to done with the
+# fields its edge writes.
 printf 'child\n' > "$RC_DIR/role"
 if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
     eq "child: created with CI green ends at done" "done" "$(state)"
     eq "child: the leg's payload carries the pull request" "\"$URL\"" "$(leg .result.payload.pr)"
+    eq "child: outcome" '"pr_ready"' "$(leg .result.payload.outcome)"
+    eq "child: step" '"ci_pass_counting"' "$(leg .result.payload.step)"
+    eq "child: reason is set" true "$(leg '.result.payload.reason | length > 0')"
 fi
 rm -f "$RC_DIR/role"
 
-# 3. created sent without pr_url: the edge writes an empty value, so the
-# payload's pr is empty (not listed as missing, since the key was written),
-# and a coordinator reads it as naming no pull request, today's fallback.
+# 5. created sent without pr_url: a root run that opened a pull request must
+# name it, so result_check holds.
 if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
     tick --with-data '{"go":"pr"}'
     tick --with-data '{"pr_status":"created"}'
-    eq "no pr_url: created with CI green still ends at done" "done" "$(state)"
-    eq "no pr_url: the leg's status is success" '"success"' "$(leg .result.status)"
-    eq "no pr_url: pr is empty" '""' "$(leg .result.payload.pr)"
-    if [ -f "$COORD_SCRIPTS/state-common.sh" ]; then
-        eq "no pr_url: lib_report_pr reads no pull request" "" "$(report_pr)"
-    fi
+    tick --with-data "$PR_FIELDS"
+    eq "no pr_url: the run holds at result_check" result_check "$(state)"
+    has_finding pr-missing && pass "no pr_url: the missing pull request is named" || fail "no pr_url: no pr-missing finding: $(head -c 600 "$DIR/tick.out")"
+    eq "no pr_url: the leg is still open" '"open"' "$(leg .disposition)"
+    # No resubmit can supply pr_url, so blocked is the way out.
+    tick --with-data '{"result_status":"blocked","failure_reason":"pr_creation recorded no URL"}'
+    eq "no pr_url: blocked ends at done_blocked" done_blocked "$(state)"
+    eq "no pr_url: the leg's status is failure" '"failure"' "$(leg .result.status)"
+    eq "no pr_url: reason carries the stated failure" '"result_check blocked: pr_creation recorded no URL"' "$(leg .result.payload.reason)"
 fi
 
-# 4. done_already_complete with a pull request recorded (an earlier lap
+ALREADY='{"outcome":"already_complete","step":"analysis","reason":"every criterion was already met"}'
+# 6. done_already_complete with a pull request recorded (an earlier lap
 # opened one).
 if open_leg; then
     printf '%s' "$URL" | (cd "$REPO" && koto context add "$S" pr_url) >/dev/null 2>&1
     tick --with-data '{"go":"already"}'
+    tick --with-data "$ALREADY"
     eq "already, with a pull request: the run ends at done_already_complete" done_already_complete "$(state)"
     eq "already, with a pull request: the leg records done_already_complete" '"done_already_complete"' "$(leg .result_final_state)"
     eq "already, with a pull request: the payload carries it" "\"$URL\"" "$(leg .result.payload.pr)"
+    eq "already, with a pull request: outcome" '"already_complete"' "$(leg .result.payload.outcome)"
 fi
 
-# 5. done_already_complete with none: pr is empty and koto names it missing,
+# 7. done_already_complete with none: pr is empty and koto names it missing,
 # which a coordinator reads as naming no pull request.
 if open_leg; then
     tick --with-data '{"go":"already"}'
+    tick --with-data "$ALREADY"
     eq "already, none: the run ends at done_already_complete" done_already_complete "$(state)"
     eq "already, none: the leg's status is success" '"success"' "$(leg .result.status)"
     eq "already, none: pr is empty" '""' "$(leg .result.payload.pr)"
@@ -304,14 +413,25 @@ if open_leg; then
     fi
 fi
 
-# 6. done_blocked: a body without the closing keyword. Its result is koto's
-# own, with no pr.
+# 8. An outcome that doesn't match how the run got to result_report holds.
+if open_leg; then
+    tick --with-data '{"go":"already"}'
+    tick --with-data "$PR_FIELDS"
+    eq "mismatched outcome: the run holds at result_check" result_check "$(state)"
+    has_finding outcome-route && pass "mismatched outcome: the route is named" || fail "mismatched outcome: no outcome-route finding"
+fi
+
+# 9. done_blocked: a body without the closing keyword. outcome, step and
+# reason are filled, with no pr.
 if open_leg closing_keyword=1 ci_passing=0 merge_state_clean=0; then
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"
     eq "blocked: a body without the closing keyword ends at done_blocked" done_blocked "$(state)"
     eq "blocked: the leg records done_blocked" '"done_blocked"' "$(leg .result_final_state)"
     eq "blocked: the leg's status is failure" '"failure"' "$(leg .result.status)"
+    eq "blocked: outcome" '"blocked"' "$(leg .result.payload.outcome)"
+    eq "blocked: step" '"done_blocked"' "$(leg .result.payload.step)"
+    eq "blocked: reason is the failure reason" true "$(leg '.result.payload.reason | startswith("pr_creation:")')"
     eq "blocked: the payload has no pr" false "$(leg '.result.payload // {} | has("pr")')"
 fi
 

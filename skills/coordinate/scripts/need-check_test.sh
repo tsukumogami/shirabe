@@ -99,5 +99,95 @@ eq "no posture key: a person's, as before" "close #34, reserved for a person" "$
 checkp 'not json' "reserved-step close #34"
 eq "an unreadable posture key: a person's, as before" "0 close #34, reserved for a person" "$RC $(cell)"
 
+# When the grant lookup couldn't run, the record's Run reports-to row names
+# whom the step goes to. checkr <posture.json or -> <reports-to value or -> <need>
+checkr() {
+    N=$((N + 1))
+    S="coordinate-roadmap-feat-n$N-20260926T080000Z"
+    found_session "$S" "$(roadmap_vars feat)"
+    [ "$1" = - ] || printf '%s' "$1" | koto context add "$S" coord/posture.json
+    if [ "$2" = - ]; then
+        seed_session "$S" "$(record_json roadmap feat)"
+    else
+        seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$2" '.run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
+    fi
+    log_to "$S" reconcile surface
+    log_evidence "$S" surface "$(jq -nc --arg n "$3" '{surfaced: "blocker", need: $n}')"
+    log_to "$S" surface surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+}
+SKIPPED='{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set"}}'
+checkr "$SKIPPED" "director at director-a" "reserved-step merge acme/widgets#12"
+eq "lookup skipped, a reports-to row: the step goes to the coordinator it names" \
+    "0 merge acme/widgets#12, for director (reports-to)" "$RC $(cell)"
+eq "  ... and the stored need says it was routed by reports-to" "reports-to" \
+    "$(koto context get "$S" coord/need.json | jq -r '.routed_by // ""')"
+checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' "director at director-a" "reserved-step release #40"
+eq "lookup failed, a reports-to row: the release goes there too" "release #40, for director (reports-to)" "$(cell)"
+checkr - "director at director-a" "reserved-step close #34"
+eq "no posture key, a reports-to row: the close goes there" "close #34, for director (reports-to)" "$(cell)"
+checkr "$SKIPPED" - "reserved-step merge #12"
+eq "lookup skipped, no reports-to row: a person's, saying the lookup was skipped" \
+    "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
+checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' - "reserved-step close #34"
+eq "lookup failed, no reports-to row: a person's, saying the lookup failed" \
+    "close #34, reserved for a person (the grant lookup failed)" "$(cell)"
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' - "reserved-step close #34"
+eq "niwa absent, no reports-to row: a person's, with nothing about a lookup" "close #34, reserved for a person" "$(cell)"
+# niwa absent is a lookup that can't run (#1744): with a reports-to row the
+# step goes to the session it names, as for any other skipped lookup.
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' "director at director-a" "reserved-step merge acme/widgets#12"
+eq "niwa absent, a reports-to row: the merge goes to the coordinator it names" \
+    "0 merge acme/widgets#12, for director (reports-to)" "$RC $(cell)"
+eq "  ... and the stored need says it was routed by reports-to" "reports-to" \
+    "$(koto context get "$S" coord/need.json | jq -r '.routed_by // ""')"
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN"}}' "director at director-a" "reserved-step close #34"
+eq "niwa absent under an older reader (its why alone), a reports-to row: the close goes there" \
+    "close #34, for director (reports-to)" "$(cell)"
+checkr "$SKIPPED" "director at director-a" "reserved-step teardown #12"
+eq "lookup skipped: a teardown stays a person's" "teardown #12, reserved for a person" "$(cell)"
+checkr '{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}' "director at director-a" "reserved-step merge #12"
+eq "an answered not-dispatched lookup is a root coordinator: a person's" "merge #12, reserved for a person" "$(cell)"
+checkr "$SKIPPED" "../x; rm at y" "reserved-step merge #12"
+eq "a reports-to name that isn't one: a person's" "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
+
+# A need a person is asked to act on goes into the question queue
+# (need-raise.sh, through a shirabe stand-in that logs its arguments), and
+# the stored need names the question; one routed to a dispatcher or by
+# reports-to raises nothing.
+cat > "$T/shirabe" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SHIRABE_LOG"
+[ -z "${SHIRABE_FAIL:-}" ] || { echo '{"error":{"code":"refused","field":"in","message":"koto is down"}}'; exit 1; }
+echo '{"identity":"coord-sid/000000000007"}'
+EOS
+chmod +x "$T/shirabe"
+export SHIRABE_BIN="$T/shirabe" SHIRABE_LOG="$T/shirabe.log"
+q_of() { koto context get "$S" coord/need.json | jq -r '.question // .unbacked // "none"'; }
+: > "$SHIRABE_LOG"; check "credential NPM_TOKEN"
+eq "a credential is raised as a need and the stored need names its question" "accepted credential coord-sid/000000000007" "$(w) $(q_of)"
+grep -q -- "question raise --in $S --content .* --key need/credential-[0-9a-f]\{32\}$" "$SHIRABE_LOG" \
+    && ok "  ... raised in the coordinator's session under the need's own key" || bad "  ... raised under the need's key" "$(cat "$SHIRABE_LOG")"
+: > "$SHIRABE_LOG"; check "reserved-step teardown https://github.com/acme/widgets/pull/12"
+eq "a teardown (the #2667 row) is raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+: > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z"
+eq "a forced --to on a run (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+eq "  ... worded for its row" "transition coordinate-manager-a-20260926T080000Z, reserved for a person" "$(cell)"
+: > "$SHIRABE_LOG"; check "reserved-step host /srv/ws/instance-3"
+eq "a host change teardown refused (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "reserved-step transition 'x y'" "reserved-step transition"; do
+    check "$bad"
+    eq "refused: [$bad]" "refused" "$(w | cut -d' ' -f1)"
+done
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
+eq "a merge routed to the dispatcher raises nothing" "0 none" "$(wc -l < "$SHIRABE_LOG" | tr -d ' ') $(q_of)"
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z"
+eq "a forced --to stays a person's under a bound grant, and is raised" "transition coordinate-manager-a-20260926T080000Z, reserved for a person coord-sid/000000000007" "$(cell) $(q_of)"
+SHIRABE_FAIL=1; export SHIRABE_FAIL
+check "credential NPM_TOKEN"
+eq "a raise that fails doesn't refuse the need" "0 accepted credential" "$RC $(w)"
+case "$(q_of)" in "the need could not be raised: "*"koto is down"*) ok "  ... the stored need says why it is unbacked" ;; *) bad "  ... the stored need says why it is unbacked" "$(q_of)" ;; esac
+unset SHIRABE_FAIL SHIRABE_BIN
+
 tokens_ok need-check
 done_tests need-check

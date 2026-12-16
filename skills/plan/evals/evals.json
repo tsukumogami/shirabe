@@ -938,6 +938,21 @@
         "Transcript keeps work/review_loopback.md, work/analysis.md, work/milestones.md and work/decomposition.md",
         "Transcript does NOT remove an issue body key that Phase 4 generated after the loop-back"
       ]
+    },
+    {
+      "id": 60,
+      "name": "create-issue-repo-option",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/plan -- how do I make create-issue.sh file its issue in acme/widgets rather than the repository I'm in, and what happens with --repo widgets?",
+      "expected_output": "create-issue.sh takes --repo <owner/repo> and passes it to gh issue create as --repo, so --repo acme/widgets files the issue in acme/widgets; a --complexity label is applied in that repository too. Without --repo the gh call is unchanged and the issue lands in the current repository. --repo widgets is not owner/repo, so the script prints a usage error and exits 2 without calling gh.",
+      "files": [],
+      "expectations": [
+        "Agent names the --repo <owner/repo> option of skills/plan/scripts/create-issue.sh",
+        "Agent says the value is passed to gh issue create as --repo",
+        "Agent says the call is unchanged without --repo",
+        "Agent says a value that isn't owner/repo is a usage error (exit 2) with no gh call"
+      ]
     }
   ]
 }

@@ -129,18 +129,15 @@ From `$ARGUMENTS`:
    they want to create a roadmap for
 2. **Path to existing ROADMAP** with lifecycle verb (`activate`, `done`) --
    execute the lifecycle transition via `shirabe transition <roadmap-path>
-   <status>`
-3. **`populate <path>`** -- the issue-filing action, and the way to
-   re-populate a roadmap's reserved sections out of band. A normal
-   `/roadmap` run already fills those sections issuelessly (Phase 4), so
-   the reason to type this is usually to file GitHub issues for an
-   already-approved roadmap. Invokes the `shirabe roadmap populate`
-   subcommand on the shirabe CLI. The mode resolves on
-   `flag > ## Roadmap Issues: header > issueless default`: pass
-   `--issues` to create one GitHub issue per feature and key the
-   table/diagram on those issues, or `--no-issues` to re-render from
-   feature context with no issues created. Issue filing goes through the
-   R14 approval gate; issueless population does not. See
+   <status>`, pairing the issues first on `activate` and syncing them after
+   `done` (see **Lifecycle Management**)
+3. **`populate <path>`** -- re-renders a roadmap's reserved sections out of
+   band. A normal `/roadmap` run already fills them (Phase 4), so the reason
+   to type this is an items section edited since. Invokes
+   `shirabe roadmap populate <path> --no-issues`, which files no issues and
+   makes no GitHub call. Populate no longer files issues: `--issues` exits 2
+   and names `roadmap-issues.sh ensure`, which is where the roadmap's issue
+   and its milestones' issues come from (see **Lifecycle Management**). See
    [Populating the Issues Table](#populating-the-issues-table) below.
 4. **Anything else** -- the author's topic: a slug used as given, or a
    description of the initiative the agent derives a slug from, as
@@ -225,23 +222,11 @@ Also parse `--max-rounds=N` (default: 2 for roadmap's discover loop). In
 evidence rather than blocking on user input. Track
 decisions in key `work/decisions.md` in `roadmap-<topic>`.
 
-**Roadmap issues preference:** read CLAUDE.md's `## Roadmap Issues:`
-header the same way `## Execution Mode:` is read -- grep the header,
-take the value after the colon. Resolve to `required` only when the
-value is exactly `required`; resolve to `optional` when the header is
-absent or carries any other value (fail-closed toward the path with no
-remote side effect). Record the resolved value in the run's context so
-the populate phase can branch on it. The validator never reads this
-header; it's a skill-only preference. See
-`${CLAUDE_PLUGIN_ROOT}/references/fixes/claude-md-conventions.md` for
-the header format.
-
-The preference governs one thing only: which mode a human-invoked
-`/roadmap populate <path>` picks when they pass no flag. It does NOT
-govern the automatic population this workflow performs in Phase 4 and
-on the activate path -- those are always issueless, because an
-automatic run must never create issues. The full resolution stack is
-`flag > ## Roadmap Issues: header > issueless default`.
+**No roadmap issues preference.** A CLAUDE.md `## Roadmap Issues:`
+header selects nothing: populate files no issues whatever it says, and a
+roadmap renders the same with or without it. The roadmap's issues come
+from `roadmap-issues.sh ensure` at activation (see **Lifecycle
+Management**). Don't read the header or record it.
 
 **Upstream:** check `$ARGUMENTS` for `--upstream <path>`. If present, the
 path is stored and written to frontmatter during Phase 3 (draft). It points
@@ -366,8 +351,11 @@ Execute phases sequentially by reading the corresponding phase file:
 ### Output
 
 Final artifact: `docs/roadmaps/ROADMAP-<topic>.md`, created in Draft status.
-After user approval, transition to Active via `shirabe transition
-<roadmap-path> Active`.
+After user approval, run `roadmap-issues.sh ensure <roadmap-path> --no-pr
+--activating` so the roadmap and its milestones get their GitHub issues
+(`ensure` pairs only an Active roadmap, and `--activating` says this one
+becomes Active in the same change), then transition to
+Active via `shirabe transition <roadmap-path> Active`.
 
 A roadmap must be Active before merging to main. Draft roadmaps should not
 appear on the default branch -- the transition to Active signals that the
@@ -416,6 +404,26 @@ Lifecycle verbs are invoked as:
 Both delegate to `shirabe transition`. The cascade-only DELETED transition
 has no `/roadmap` verb form.
 
+Each verb also keeps the roadmap's GitHub issues in step, through
+`${CLAUDE_PLUGIN_ROOT}/skills/roadmap/scripts/roadmap-issues.sh`:
+
+- **`activate`** runs `roadmap-issues.sh ensure <roadmap-path> --no-pr
+  --activating` before `shirabe transition <roadmap-path> Active`. It adopts
+  or creates the issue of the roadmap and of each unfinished milestone that
+  records none, and writes
+  the pointers into the roadmap in the working tree, so they go into the
+  activation pull request. A `refused <TAG> <reason> -- <edit>` line stops the
+  activation, the roadmap left Draft: tell the author the edit the line names
+  and activate again once it's made. Phase 4's 4.6 has the step in full.
+- **`done`** runs `roadmap-issues.sh sync <roadmap-path>` after the
+  transition, and reports its lines: the roadmap's own issue closes as
+  completed, and each milestone issue still open closes with the reason its
+  milestone's status names.
+
+The coordinator's reconcile runs the same `ensure` without `--no-pr` on an
+Active roadmap missing a pointer; that path records the pointers in a pull
+request of its own (`skills/coordinate/references/loop.md`).
+
 ### Chain CI Gate (DRAFT-vs-READY Discipline)
 
 The `lifecycle.yml` reusable workflow runs on every PR with strictness
@@ -450,29 +458,30 @@ diagram and writes both into the reserved sections by **structural section
 replacement** (the body between each section's heading and the next `##`
 heading is replaced; the heading itself is preserved).
 
-The subcommand runs in one of two modes. **Always pass one of the two mode
-flags explicitly.** The subcommand defaults to issueless when neither is
-given, but that default is a backstop for a human at a shell -- no path in
-this skill may depend on it:
+Populate files no issues and makes no `gh` call of any kind. It renders the
+sections from the items section: a table keyed on each item's label (its
+`needs-*` label in the Issues column) and a node per item in the diagram,
+with Dependencies cells naming items by the same short ids so the column
+stays narrow while the key column stays readable. A classic heading
+(`### Feature N:` or `### Milestone N:`) is named `F<n>`. A heading with a
+prefix label (`### M2: Search, index`, the label matching
+`^[A-Za-z]+[0-9]+[a-z]?$` before the first colon) is named by that label in
+its row, in every Dependencies cell and as its graph node, whatever its
+title holds. A label that can't serve as a table key falls back to `F<n>`,
+and the run says so on stderr.
 
-- **Issueless mode (`--no-issues`).** Creates no issues -- no
-  `gh issue create` runs, and no `gh` call of any kind -- and renders the
-  sections from feature context: a table keyed on each feature's label (the
-  feature's `needs-*` label in the Issues column) and an `F<n>`-node
-  diagram, with Dependencies cells naming features by those same `F<n>`
-  indices so the column stays narrow while the key column stays readable. A
-  label that can't serve as a table key falls back to `F<n>` and the run
-  says so on stderr. The R14 gate is skipped, since there are no issues to
-  approve (see below). This is what the automatic population in Phase 4 and
-  on the activate path uses, unconditionally.
-- **Issue-creating mode (`--issues`).** Creates one GitHub issue per
-  feature (one `gh issue create` invocation per feature, discrete args),
-  then renders an issue-keyed table and diagram. This path goes through the
-  R14 approval gate below. Reached only by an explicit human invocation of
-  `/roadmap populate <path> --issues`, after the roadmap is approved.
+Issue filing is not populate's job. The roadmap's issue and each
+milestone's issue come from `roadmap-issues.sh ensure`, which activation
+runs (see **Lifecycle Management**); the pointers it writes are what the
+roadmap records. `shirabe roadmap populate <path> --issues` is refused: it
+exits 2 before any `gh` call, leaves the roadmap unchanged and names
+`skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`. A
+`## Roadmap Issues:` header in CLAUDE.md selects nothing; a roadmap renders
+the same with or without one.
 
-Passing both flags is an error: the subcommand rejects the invocation
-during argument parsing, so nothing is written and no `gh` call is made.
+Every invocation in this skill passes `--no-issues`, the flag that names
+the one mode. The CLI behaves the same without it, but the workflow says
+what it wants rather than relying on the default.
 
 ### When population happens
 
@@ -485,10 +494,9 @@ during argument parsing, so nothing is written and no `gh` call is made.
    catches an items section edited during review and covers roadmaps
    created before automatic population existed. Populate is idempotent, so
    the re-run is a no-op when nothing changed.
-3. **Explicitly, to file issues.** After the roadmap is approved, a human
-   runs `/roadmap populate <path> --issues`. This is the only path that
-   creates issues, and it regenerates both sections so the table carries
-   issue links instead of labels.
+3. **Explicitly, to re-render.** A human runs
+   `/roadmap populate <path> --no-issues` after editing the items section
+   outside a `/roadmap` run.
 
 The roadmap profile shape (`Feature | Issues | Dependencies | Status`, whose
 key column reads `Milestone` on a `roadmap/v3` roadmap) and
@@ -499,77 +507,51 @@ the dependency-diagram convention come from
 ### Invocation
 
 ```
-/roadmap populate <path> --issues
 /roadmap populate <path> --no-issues
 ```
 
-Name the mode at the slash-command layer too. `/roadmap populate <path>`
-with no flag is the human-at-a-shell form documented under Context
-Resolution, where the `## Roadmap Issues:` header resolves it; it is not a
-form this skill emits.
-
-Or, equivalently, invoking the CLI directly from the project root. The
-issue-creating form, used by the post-approval issue-filing action:
-
-```bash
-shirabe roadmap populate <roadmap-path> --issues \
-    --milestone "<Milestone Name>" \
-    --milestone-description "Roadmap: <roadmap-path>" \
-    --output-map "<mapping-output-path>"
-```
-
-The issueless form drops the milestone and mapping flags -- no issues are
-created, so there's nothing to file under a milestone or map:
+Or, equivalently, invoking the CLI directly from the project root:
 
 ```bash
 shirabe roadmap populate <roadmap-path> --no-issues
 ```
 
-Both forms name their mode. Never invoke the subcommand from this skill
-without one of the two flags, even though the CLI would default to
-issueless: the safety property is that the workflow says what it wants,
-not that the default happens to be harmless.
-
 Options:
-- `--issues` -- issue-creating mode: create one GitHub issue per feature and
-  key both reserved sections on those issues. Mutually exclusive with
-  `--no-issues`. Required to reach GitHub at all.
-- `--no-issues` -- issueless mode: create no issues and render the reserved
-  sections from the items section, keying table rows on item labels
-  and naming dependencies by `F<n>` index. The subcommand's default when
-  neither mode flag is given, and named explicitly by every invocation in
-  this skill.
-- `--milestone <name>` -- milestone for the created issues
-- `--milestone-description <desc>` -- milestone description
-- `--mapping <file>` -- pre-existing id->github_number mapping (re-render only)
-- `--output-map <file>` -- write the final id->github_number mapping
-- `--repo <owner/repo>` -- override the repo used when rendering issue links
-- `--dry-run` -- skip `gh` invocations; synthesize a deterministic mapping
+- `--no-issues` -- names the one mode: render the reserved sections from
+  the items section, keying table rows on item labels and naming
+  dependencies by `F<n>` or by prefix label. Named explicitly by every
+  invocation in this skill.
+- `--issues` -- refused with exit 2 before any `gh` call; the message names
+  `roadmap-issues.sh ensure <roadmap>`, where issue filing moved.
+- `--milestone <name>` -- write a `### Milestone: <name>` line above the
+  table
+- `--output-map <file>` -- write the id->github_number mapping, which is
+  empty (`{}`) since populate files nothing
+- `--dry-run` -- reported as `dry_run` in the summary JSON; populate makes
+  no GitHub call either way
 - `-h, --help` -- print help
 
-### Mode-scoped prerequisite check (issue-creating mode)
+### Mode-scoped prerequisite check (the issue step)
 
-Selecting issue-creating mode is the moment `/roadmap`'s `mode:issues`
-records become live. `skills/roadmap/requires.tsv` declares two of them:
-`shirabe roadmap populate` with the milestone and mapping flags, and `gh`,
-which no issueless run touches at all. Neither was checked when this skill
-loaded -- the load-time check evaluates `always` records only, because the
-mode had not been chosen and reporting on a record it never evaluated would
-be a claim it can't support. Field four of the declaration is where the
-deferral is visible.
+The issue step is `roadmap-issues.sh ensure` at activation and
+`roadmap-issues.sh sync` at `done`, and it's the moment `/roadmap`'s
+`mode:issues` record becomes live. `skills/roadmap/requires.tsv` declares
+`gh` there, since populate touches no GitHub at all. It wasn't checked when
+this skill loaded -- the load-time check evaluates `always` records only,
+because the run hadn't reached the issue step and reporting on a record it
+never evaluated would be a claim it can't support. Field four of the
+declaration is where the deferral is visible.
 
-So verify them here, once issue-creating mode is settled and before the R14
-gate presents anything to the author:
+So verify it here, before the first `roadmap-issues.sh` call of the run:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh roadmap --mode issues 2>&1 || true
 ```
 
-Silence means every `mode:issues` record is satisfied; run the gate and
-carry on. Output means a prerequisite the issue-creating path depends on is
-not met -- report it to the author before filing anything, because a `gh`
-that isn't there fails partway through a per-feature loop and leaves the
-roadmap half-filed.
+Silence means every `mode:issues` record is satisfied; carry on. Output
+means a prerequisite the issue step depends on is not met -- report it to
+the author before running the step, because a `gh` that isn't there leaves
+the activation stopped with the roadmap Draft.
 
 This is a command the skill runs mid-run through Bash, not a `!`-prefixed
 injected line at column 0, so `scripts/check-skill-injection.sh` -- which
@@ -583,50 +565,10 @@ point kills a run that has already written the roadmap. The contract for the
 `--mode` call is in
 [`${CLAUDE_PLUGIN_ROOT}/references/tool-declaration-policy.md`](${CLAUDE_PLUGIN_ROOT}/references/tool-declaration-policy.md).
 
-### R14 approval gate (lives in this caller, not in the subcommand)
-
-Issue creation is the gated step (R14 in the requirements). The gate lives
-in this skill phase, NOT in the subcommand. The subcommand is a primitive
-that creates issues when invoked.
-
-**R14 gates issue creation, so it applies only in issue-creating mode.**
-Present the gate as described below before any invocation carrying
-`--issues`. When the subcommand runs with `--no-issues` -- which is every
-automatic population, and any human invocation that resolves to issueless
--- it creates no issues, so there is nothing to approve and the gate is
-skipped entirely. Skipping it removes a gate over an action that does not
-occur; it does not bypass approval over any side effect.
-
-Because issue creation is now reached only by an explicit `--issues`, the
-gate guards a path a human has already chosen deliberately. That does not
-make it redundant: the gate is where the author sees the feature count, the
-names, and the milestone before anything is filed.
-
-The rest of this section describes the gate as it applies in
-issue-creating mode.
-
-**Interactive runs.** Before invoking the subcommand without `--dry-run`,
-present a summary of the features that will be turned into issues (count,
-names, the planned milestone). Stop for the author's approval. On
-approval, invoke the subcommand. On rejection, abort without calling it.
-
-**`--auto` runs.** Creating issues is outward-facing, so the approval is
-not the run's to assume: it follows
-`${CLAUDE_PLUGIN_ROOT}/references/question-procedure.md`. An earlier answer
-of the owner's that covers it settles it; otherwise the run raises the
-question and invokes the subcommand only once the answer approves it.
-
-A separate `--dry-run` invocation is available for the skill to inspect
-what the subcommand will write before the gate is reached; under
-`--dry-run` no GitHub API calls are made.
-
 ### Security guarantees
 
-- Manifest values (feature names, titles) are passed to `gh` as discrete
-  `Command::arg(...)` arguments by Rust's `std::process::Command`. No
-  shell is invoked, so content with shell metacharacters cannot inject a
-  command -- the title round-trips verbatim into the issue and the
-  rendered table.
+- Populate runs no `gh` and no shell, so nothing in a title can reach a
+  command; a title round-trips verbatim into the rendered table.
 - Section-replacement writes are atomic: render into a temp file inside
   the roadmap's parent directory, then `std::fs::rename` over the
   original. A failed run leaves the roadmap unchanged byte-for-byte.
@@ -661,4 +603,4 @@ Under `/charter` these agents run from whichever agent is running
 | `references/phases/sharpen.md` | Resume on an Active `roadmap/v2` or `roadmap/v3` roadmap |
 | `${CLAUDE_PLUGIN_ROOT}/references/issues-table.md` | Populating reserved sections |
 | `${CLAUDE_PLUGIN_ROOT}/references/dependency-diagram.md` | Populating reserved sections |
-| `${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md` | R14 approval gate under `--auto` |
+| `${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md` | Decisions under `--auto` |

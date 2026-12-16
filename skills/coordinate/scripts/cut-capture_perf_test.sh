@@ -27,25 +27,28 @@ PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1${2:+: $2}"; }
 
-now_ms() {
-    if [ -n "${EPOCHREALTIME:-}" ]; then
-        local u=${EPOCHREALTIME//[!0-9]/}
-        echo $((10#$u / 1000))
-    else
-        echo $(($(date +%s) * 1000))
-    fi
+# run_ms <command...>: runs it and prints its wall time in milliseconds,
+# from bash's own `time` keyword, which keeps three decimals on every bash
+# (3.2 included) with no tool from the restricted PATH. `date +%s`, the
+# fallback where EPOCHREALTIME is missing, counts whole seconds and turned a
+# 1.4 s then 2.6 s pair into 1000 ms then 3000 ms. The command's own output
+# goes to $T/out and $T/err; its exit status is kept in $T/rc.
+run_ms() {
+    local TIMEFORMAT=%3R r
+    r=$( { time "$@" >"$T/out" 2>"$T/err"; echo $? >"$T/rc"; } 2>&1 )
+    r=${r//[!0-9]/}
+    echo $((10#$r))
 }
 
 : >"$T/events.jsonl"
 # best <transcript>: the fastest of three `compute --cut 1` runs, in
 # milliseconds; nothing when a run fails or prints no record.
 best() {
-    local i t0 ms b=""
+    local i ms b=""
     for i in 1 2 3; do
-        t0=$(now_ms)
-        bash "$CC" compute --cut 1 --transcript "$1" --events "$T/events.jsonl" --capture loop \
-            --home /home/u --tmpdir /tmp-fixture >"$T/out" 2>"$T/err" || return 1
-        ms=$(($(now_ms) - t0))
+        ms=$(run_ms bash "$CC" compute --cut 1 --transcript "$1" --events "$T/events.jsonl" --capture loop \
+            --home /home/u --tmpdir /tmp-fixture)
+        [ "$(cat "$T/rc")" = 0 ] || return 1
         [ "$(wc -l <"$T/out" | tr -d ' ')" = 1 ] || return 1
         if [ -z "$b" ] || [ "$ms" -lt "$b" ]; then b=$ms; fi
     done

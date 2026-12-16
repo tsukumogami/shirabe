@@ -812,10 +812,18 @@ item a line:
                "reason": "<its reason, or what a hold waits on>", "context": "<what is being decided and why now>",
                "problem": "<what is unresolved and why the coordinator can't settle it>",
                "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
-               "target": "<a person or coordinator <topic>>", "owed": "<empty, escalation, withdrawal or reply>",
+               "target": "<a person or coordinator <name>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
-               "outcome": "<outcome and reason>", "decided_by": "<who decided>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
+               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>",
+               "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
+
+Accepts is set only on a settled entry, by `--settle --accepts "<pr> <head>
+<check name>"` (repeatable), and cleared when new evidence reopens it. Each
+line names a red job or required check the decision ruled non-blocking at one
+pull request and head; `board-record.sh` reads a board whose every red is
+such a check, at that pull request and head, as verified. A new head
+needs a new settle.
 
 Every entry has Decision, Round, Question, State, Source and Updated. What
 each state means, and what else it requires:
@@ -850,6 +858,13 @@ that question (`koto decisions attempts --in=<session> --question
 <identity>`); a need takes none. It owes no reply message, since its answer
 is koto's: `--answer` settles it from koto's answer and decider, and refuses
 an `--outcome` that differs.
+
+**The target.** The seat the record's Run reports-to row names:
+`<name> at <address>` is `coordinator <name>`, and the name, which a
+succession keeps while it rewrites the address, is what entries match on. A
+bare `<name>`, or no row, falls back to the REPORTS_TO variable
+(`coordinator <topic>`), and to `a person` without one. An answer's Decided by
+is that seat alone; a final decider further up is kept in its evidence line.
 
 **The release.** Up to four entries are in State `escalated` for one target at a time.
 Each write releases queued entries held by a question into free places, most
@@ -961,6 +976,54 @@ its account, never its only copy. GitHub limits how fast comments are
 created; at most one post per outward entry stays far inside it, and a refused post
 (exit 14, the entry written but not posted) is finished once, later, with
 `state-entry.sh --repost <n> --on <item>`, never in a loop.
+
+### The off-path entry
+
+A unit closed through the off-path exit (`references/loop.md`, The Off-Path
+Exit) leaves one `off-path` entry. Only `state-holding.sh --off-path` writes
+the kind; `state-entry.sh` refuses it from anyone else (exit 64). It reads:
+
+```
+off-path <unit>: <landed|ended|handled>; merged: <owner/repo>#<n> <merge commit> by <login>[, ...]|none; closed: <owner/repo>#<n>[ into <base>][, ...]|none; instance: <present|gone>; reason: <text>[; decided by <person|session> <decider> via <surface> (<session> <id>): "<decision reason>"]
+```
+
+`closed:` lists the pull requests that didn't merge onto the default branch:
+closed unmerged, or merged into another base, named after `into`. The
+decision clause follows when the event cited a decision, which the citation
+names by its subject pointer `unit:<unit>`.
+
+The facts come from `coord/off_path_facts.json`, which `off_path_facts`
+key-seals to its visit. The reason is the manager's `report`, kept as data:
+control characters and `;` become spaces, and it's cut to 200 bytes; the
+decision's reason, decider and surface are kept the same way, with `"` a
+space too. For `landed` the same write puts the row's merged pair in place,
+so the record step's check (`off-path-closed`) finds both, written after the
+capture; a row that was already the merged pair when the check read it is
+not rewritten, the write adds only the entry, and the check orders it by the
+entry's time. For `ended` and `handled` the row keeps the cells the check
+read and the check finds the entry alone. A row that is neither the cells
+the check read nor the pair the write puts there, or, before a `landed`
+write, a Side effects merge row other than the one the check kept, is a
+conflict for the record step's check: `--off-path` refuses to write over it
+(exit 65), and ticking `record` sends the run to `record_conflict`.
+
+The facts also keep, as `prior`, what the write may change: the row's Pull
+request and Verified head cells as the check read them, and for `landed` the
+Side effects merge row the write drops, `{at, row}` with its index, or
+`null` (`state-holding.sh --merge-row` reads it). A pull request that
+changes after the write sends the run from `record` to `record_conflict`,
+where `state-holding.sh --off-path --withdraw` puts those back and appends
+the withdrawal, the same kind from the same writer:
+
+```
+off-path <unit>: withdrawn
+```
+
+once per capture; a second run, or one where nothing was written, appends
+nothing. No entry is removed, so the account keeps both the outcome and its
+withdrawal. After it, `--off-path` refuses (exit 65) the same capture, and
+`--retire` doesn't take the row on the withdrawn entry: the unit closes only
+through a new off-path event.
 
 ### The alignment entry
 
@@ -1145,6 +1208,34 @@ and writes the new request's key `open` with `from` naming the old one; or
 `unwatchable`, its holding moved to message. dispatch-common.sh lists the
 states and their meaning.
 
+The key also keeps the launched worker's identity, so a later reader can
+tell whether a result came from the worker this leg was given to:
+`harness_id`, the id niwa's `Dispatched session` line names, and
+`dispatch_id`, niwa's dispatch id from its listing, kept for audit only.
+`dispatch-worker.sh` writes both at the launch's confirm, before it exits,
+each only when it matches its pattern in dispatch-common.sh; a launch with no
+`Dispatched session` line is reported and keeps no harness id. When the same
+worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
+execution sent), the new
+key gets both ids copied from the old one; a dispatch to a new worker writes
+that worker's own. Neither id goes into the brief, the holding or the record,
+and no niwa caller key, nor a hash of one, is ever written to a leg key.
+
+`wait_leg` compares them with koto's stamps on the leg before a promoted
+result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
+worker attached itself `bound_by`, must carry the kept `harness_id`, and koto
+must not mark a different driver. A confirmed result goes to `take_report`.
+One that is unchecked (the key kept no id), not confirmed, or unreadable goes
+to `origin_hold`, which writes the context key `origin_hold` (`{topic,
+request, leg, status, reason, phrase, answer}`, once per leg) and one record
+entry naming the topic and the phrase, "not confirmed as the delegate's" or
+"origin unchecked", never an id. The owner's question's identity goes in
+`origin_question`. Once the owner answers, `origin-hold.sh settle` writes
+`origin_answer` (`accept` or `refuse`) on the leg key and in `origin_hold`:
+accept lands the result with its status kept on the record, and refuse
+abandons the request and lets `dispatch-worker.sh --releg` replace the leg,
+the one promoted leg it replaces.
+
 A leg's result whose payload carries `question` (one question identity, or
 several separated by spaces) is a worker's run waiting on the questions it
 raised. `wait-target.sh` offers it once with disposition `question` and the
@@ -1265,6 +1356,7 @@ KiB, these lines in this order, with one blank line before `Evidence:` and one b
 ```
 Verdict: <tag> -- <changes needed|verified with follow-ups|verified>
 Checked by: <a login, a session name or a plain name, 60 characters at most>
+Authority: <owner | dispatcher:<dispatch id>>
 Checked on: <YYYY-MM-DD, no later than today>
 Source: <the roadmap's path> at <the 40-character commit it was read at>
 Work checked: <owner/repo#n, owner/repo#n | none>
@@ -1277,7 +1369,12 @@ Follow-ups: <none | new: <title>; amend <tag>: <what>>
 Changes needed: <none | what must change>
 ```
 
-with one Evidence line per clause, numbered in the roadmap's order.
+with one Evidence line per clause, numbered in the roadmap's order. The
+Authority line is optional: it names the basis the verdict was given on,
+`owner` for the person the workspace runs for, or `dispatcher:<dispatch id>`
+for a coordinator deciding as the dispatcher of the work, naming that
+dispatch (a lowercase UUID). An entry without it states no authority, and
+check-verdict prints `authority: null` for it; any other value is refused.
 `milestone.sh check-verdict <roadmap at Source> <tag> <entry> [--worker <topic>]`
 refuses a missing or reordered line, a clause count other than the
 milestone's, a future Checked on, and a verdict that breaks its rules:

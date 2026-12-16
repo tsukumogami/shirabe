@@ -245,7 +245,11 @@ fn answer_help_holds_no_option_for_text() {
         .iter()
         .map(|l| l.split_whitespace().next().unwrap().trim_end_matches(','))
         .collect();
-    assert_eq!(names, vec!["--in", "--call", "--position", "-h"], "{help}");
+    assert_eq!(
+        names,
+        vec!["--in", "--call", "--position", "--relayed", "-h"],
+        "{help}"
+    );
 }
 
 #[test]
@@ -254,11 +258,17 @@ fn answer_in_an_unattended_session_records_nothing_and_calls_only_koto_version()
         ("KOTO_RUN_MODE", "unattended"),
         ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
     ] {
+        // With no record to read, no person can be shown attending: the
+        // same exit 9 and code `render` gives.
         let s = Standin::new();
-        s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
+        let out = s
+            .cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
             .env(var, val)
             .assert()
-            .code(1);
+            .code(9)
+            .get_output()
+            .clone();
+        assert_eq!(json(&out.stdout)["error"]["code"], json!("no_person_turn"));
         assert_eq!(s.log(), vec!["version".to_string()], "{var}");
     }
     // A run mode koto reads as unknown goes on to koto's checks.
@@ -466,7 +476,7 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 
 #[test]
 fn answer_checks_the_koto_minimum_before_the_run_mode() {
-    for v in ["0.47.9", "0.48.0-rc1"] {
+    for v in ["0.48.9", "0.49.0-rc1"] {
         let s = Standin::new();
         s.write("version", v);
         s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
@@ -475,13 +485,14 @@ fn answer_checks_the_koto_minimum_before_the_run_mode() {
             .code(3);
         assert!(s.writes().is_empty(), "{v}");
     }
-    // A pre-release past the minimum meets it, and the run mode then refuses.
+    // A pre-release past the minimum meets it, and with nobody attending the
+    // answer is then refused.
     let s = Standin::new();
-    s.write("version", "0.48.1-rc1");
+    s.write("version", "0.49.1-rc1");
     s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
         .env("KOTO_RUN_MODE", "unattended")
         .assert()
-        .code(1);
+        .code(9);
 }
 
 #[test]
@@ -735,22 +746,27 @@ fn pending_gives_a_person_addressee_no_standing() {
 }
 
 #[test]
-fn a_koto_call_that_hangs_is_stopped_and_exits_6() {
+fn a_combined_read_that_hangs_is_stopped_at_the_default_cap() {
     let s = fleet_with(&[]);
     s.write("sleep", "decisions open\n");
     let t = std::time::Instant::now();
     let out = s
         .cmd(&["pending", "--in", "manager"])
         .assert()
-        .code(6)
+        .success()
         .get_output()
         .clone();
-    // The combined read is held past koto's own 20-second bound, to 25.
-    assert!(t.elapsed() < std::time::Duration::from_secs(40));
+    // The combined read is held past koto's own 20-second bound, to 25 by
+    // default, and the listing goes on with the tree unread.
+    let took = t.elapsed();
+    assert!(took >= std::time::Duration::from_secs(25), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(40), "{took:?}");
     let j = json(&out.stdout);
-    assert_eq!(j["error"]["code"], json!("koto_timeout"));
-    let msg = j["error"]["message"].as_str().unwrap();
+    assert_eq!(j["listing"], json!("partial"), "{j}");
+    assert_eq!(j["tree_error"]["code"], json!("koto_timeout"), "{j}");
+    let msg = j["tree_error"]["message"].as_str().unwrap();
     assert!(msg.contains("koto decisions open"), "{msg}");
+    assert!(msg.contains("25-second cap"), "{msg}");
     assert!(s.writes().is_empty());
 }
 

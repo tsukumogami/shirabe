@@ -483,7 +483,7 @@ fi
 # a hop it cannot find in the template, so this list is checked against the real
 # graph on every run -- if a future edit reroutes the pause path, the walk stops
 # short and the assertions below fail rather than silently testing nothing.
-PAUSE_PATH="settled_branch_record drift_facts worktree_sync worktree_discipline_check spawn_and_await pr_finalization paused_for_review"
+PAUSE_PATH="settled_branch_record drift_facts worktree_sync worktree_discipline_check claim_check spawn_and_await pr_finalization paused_for_review"
 
 walk_to_pause() {
     # $1 session name, $2 extra flag for every hop ("" or --no-cleanup)
@@ -576,7 +576,7 @@ fi
 # still carries the result, and the session is gone, which is what the flag
 # exists to prevent.
 
-TO_CI="settled_branch_record drift_facts worktree_sync spawn_and_await pr_finalization plan_completion ci_monitor"
+TO_CI="settled_branch_record drift_facts worktree_sync claim_check spawn_and_await pr_finalization plan_completion ci_monitor"
 
 # A child that only holds context: the step whose counting gate passed at the
 # fixture's HEAD, so ci_monitor's ci_fix_tests_judged lets failing_fixed
@@ -682,7 +682,7 @@ pass_output_gates() {
     done
 }
 init_orchestrator payload-pause false true
-walk execute-payload-pause settled_branch_record drift_facts worktree_sync spawn_and_await pr_finalization
+walk execute-payload-pause settled_branch_record drift_facts worktree_sync claim_check spawn_and_await pr_finalization
 pass_output_gates execute-payload-pause
 decide execute-payload-pause '{"finalization_status":"updated"}' --no-cleanup
 expect_payload "paused_for_review" execute-payload-pause paused_for_review paused-for-review "" ""
@@ -692,7 +692,7 @@ else
     fail "paused_for_review resume: [$(k status execute-payload-pause | jq -r .result.payload.resume)]"
 fi
 init_orchestrator payload-pause-ctl false true
-walk execute-payload-pause-ctl settled_branch_record drift_facts worktree_sync spawn_and_await pr_finalization
+walk execute-payload-pause-ctl settled_branch_record drift_facts worktree_sync claim_check spawn_and_await pr_finalization
 pass_output_gates execute-payload-pause-ctl
 decide execute-payload-pause-ctl '{"finalization_status":"updated"}' ""
 expect_control "paused_for_review" execute-payload-pause-ctl paused-for-review
@@ -806,7 +806,7 @@ init_orchestrator payload-escalate
 # the directed hops go on from there.
 walk execute-payload-escalate settled_branch_record
 k next execute-payload-escalate --no-cleanup >/dev/null 2>&1
-walk execute-payload-escalate worktree_sync spawn_and_await
+walk execute-payload-escalate worktree_sync claim_check spawn_and_await
 k next execute-payload-escalate --with-data "{\"tasks\":[{\"name\":\"c1\",\"template\":\"$WORKDIR/failing-child.md\"}]}" --no-cleanup >/dev/null 2>&1
 k next execute-payload-escalate.c1 --with-data '{"go":"fail"}' --no-cleanup >/dev/null 2>&1
 k next execute-payload-escalate --no-cleanup >/dev/null 2>&1

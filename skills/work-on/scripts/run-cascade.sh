@@ -53,7 +53,8 @@
 #       {
 #         "action": "lifecycle_pre_probe | delete_plan | transition_design |
 #                    transition_prd | transition_brief |
-#                    update_roadmap_feature | delete_roadmap | commit | push |
+#                    update_roadmap_feature | delete_roadmap |
+#                    close_roadmap_issue | commit | push |
 #                    lifecycle_post_verify",
 #         "target": "<path being acted on, or null for a run-level step>",
 #         "found_in": "<path where the reference was discovered, or null --
@@ -865,6 +866,110 @@ handle_roadmap() {
     fi
 }
 
+# ── Helpers: the roadmap's recorded issues ───────────────────────────────────
+# A roadmap records each milestone's issue on its `**Issue:**` line
+# (`owner/repo#n`) and its own issue as the frontmatter `issue:`. Both are read
+# through skills/roadmap/scripts/roadmap-issues-lib.sh, the reader
+# roadmap-issues.sh uses, so the cascade has no parser of its own. The library
+# is sourced in a subshell: it brings the coordinator's state-common.sh with
+# it, and none of that should reach this script's globals.
+
+RI_LIB_DIR="$SCRIPT_DIR/../../roadmap/scripts"
+
+# roadmap_pointer_urls <roadmap>: one line per milestone `**Issue:**` value
+# that names an issue. A recorded pointer prints as its issue URL; a value
+# that is neither a pointer nor a landing repository (`owner/repo`, no issue
+# yet) prints as `bad <value>`. Returns 2 when the milestones can't be read.
+roadmap_pointer_urls() {
+    (
+        RI_DIR="$RI_LIB_DIR"
+        PROG=run-cascade.sh
+        # shellcheck source=skills/roadmap/scripts/roadmap-issues-lib.sh
+        . "$RI_DIR/roadmap-issues-lib.sh" || exit 2
+        ms=$(ri_milestones "$1") || exit 2
+        jq -r '.[].issue | select(. != "")' <<<"$ms" | while IFS= read -r v; do
+            if ri_pointer_ok "$v"; then
+                printf 'https://github.com/%s/issues/%s\n' "${v%%#*}" "${v##*#}"
+            elif ! ri_repo_ok "$v"; then
+                printf 'bad %s\n' "$v"
+            fi
+        done
+    )
+}
+
+# roadmap_own_issue <roadmap>: the frontmatter `issue:` when it is a recorded
+# pointer, nothing otherwise. Returns 1 when the value is there but malformed.
+roadmap_own_issue() {
+    (
+        RI_DIR="$RI_LIB_DIR"
+        PROG=run-cascade.sh
+        # shellcheck source=skills/roadmap/scripts/roadmap-issues-lib.sh
+        . "$RI_DIR/roadmap-issues-lib.sh" || exit 1
+        v=$(ri_fm_scalar "$1" issue)
+        [[ -n "$v" ]] || exit 0
+        ri_pointer_ok "$v" || { printf '%s\n' "$v"; exit 1; }
+        printf '%s\n' "$v"
+    )
+}
+
+# close_roadmap_issue <owner/repo#n> <roadmap-path> <found-in>: run after the
+# roadmap is deleted. Closes the roadmap's own issue unless an open pull
+# request in the issue's repository closes it, in which case that pull
+# request's merge closes it and the step names it. Every outcome is a
+# `close_roadmap_issue` step; none sets ANY_FAILED, because the roadmap is
+# already gone and a close that didn't happen is a manual follow-up, not a
+# cascade that failed.
+close_roadmap_issue() {
+    local pointer="$1" path="$2" found_in="$3"
+    local repo="${pointer%%#*}" number="${pointer##*#}"
+    local errfile prs gh_rc=0 reason closer
+
+    errfile=$(mktemp)
+    prs=$(gh pr list --repo "$repo" --state open --limit 200 --json number,url,body 2>"$errfile") || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        reason=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "could not list the open pull requests of $repo (${reason:-gh pr list exited $gh_rc}), so the roadmap's issue $pointer was left open; close it by hand unless a pull request closes it: gh issue close $number --repo $repo"
+        return 0
+    fi
+
+    # A closing keyword naming the issue: `#n` (the pull request is in the
+    # issue's repository), `owner/repo#n`, or the issue's URL. The number may
+    # not run on into more digits.
+    closer=$(jq -r --arg repo "$repo" --arg n "$number" '
+        def esc: gsub("(?<c>[.\\\\+*?()|\\[\\]{}^$])"; "\\\(.c)");
+        ("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\\s+(#|" + ($repo | esc) + "#|https://github\\.com/" + ($repo | esc) + "/issues/)" + $n + "(?![0-9])") as $re
+        | [.[] | select((.body // "") | test($re))] | .[0].url // empty' <<<"$prs" 2>"$errfile") || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        reason=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "could not read the open pull requests of $repo (${reason:-jq exited $gh_rc}), so the roadmap's issue $pointer was left open; close it by hand unless a pull request closes it: gh issue close $number --repo $repo"
+        return 0
+    fi
+    rm -f "$errfile"
+    if [[ -n "$closer" ]]; then
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "the roadmap's issue $pointer is left open: the open pull request $closer closes it, and its merge will"
+        return 0
+    fi
+
+    errfile=$(mktemp)
+    gh_rc=0
+    gh issue close "$number" --repo "$repo" > /dev/null 2>"$errfile" || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        reason=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        log_warn "gh issue close failed for $pointer: ${reason:-exit $gh_rc}"
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "could not close the roadmap's issue $pointer (${reason:-gh issue close exited $gh_rc}); close it by hand: gh issue close $number --repo $repo"
+        return 0
+    fi
+    rm -f "$errfile"
+    add_step "close_roadmap_issue" "$path" "$found_in" "ok" "closed $pointer"
+}
+
 # ── Handler: handle_roadmap_deletion ──────────────────────────────────────────
 # Idempotent check + delete for working-lifecycle ROADMAPs. When the existing
 # handle_roadmap() has verified all features are at status Done, this function
@@ -879,7 +984,9 @@ handle_roadmap() {
 #     An issue whose state could not be read records a "skipped" step too,
 #     with a detail that says so and carries the reason, never "still open".
 #
-# On success: records "delete_roadmap" "ok", appends path to STAGED_FILES.
+# On success: records "delete_roadmap" "ok", appends path to STAGED_FILES,
+# and, when the frontmatter records the roadmap's own issue, closes it through
+# close_roadmap_issue (a `close_roadmap_issue` step either way).
 # On git rm failure: sets ANY_FAILED=true and records the step as "failed".
 #
 # Usage: handle_roadmap_deletion <roadmap-path> <found-in>
@@ -935,12 +1042,38 @@ handle_roadmap_deletion() {
     local unreadable_urls=""
     local first_unreadable_url=""
     local first_unreadable_error=""
-    local issue_urls
+    #
+    # Two scans feed it: the milestones' `**Issue:**` pointers, read through
+    # roadmap_pointer_urls and turned into issue URLs, then every issue URL
+    # written in the file. Each issue is checked once, so an issue named by a
+    # pointer and by a URL (or adopted from a legacy `## Implementation
+    # Issues` table) gets one `gh issue view`. Neither scan reads the
+    # frontmatter `issue:`, the roadmap's own issue: it stays open while the
+    # roadmap lives, so it never blocks the deletion, and it is closed below
+    # once the roadmap is gone. A pointer that can't be read, or milestones
+    # the reader can't parse, are unreadable issues like any other.
+    local issue_urls pointer_lines pointer_rc=0
+    pointer_lines=$(roadmap_pointer_urls "$path") || pointer_rc=$?
     issue_urls=$(grep -oE \
         'https://github\.com/[^/]+/[^/]+/issues/[0-9]+' "$path" || true)
+    if [[ "$pointer_rc" -ne 0 ]]; then
+        first_unreadable_url="the **Issue:** lines of $path"
+        first_unreadable_error="the milestone reader roadmap-issues-lib.sh could not parse them"
+        unreadable_urls="$first_unreadable_url"
+    fi
+    local seen_keys=" " issue_key nl=$'\n'
     while IFS= read -r issue_url; do
         [[ -z "$issue_url" ]] && continue
-        check_issue_closed "$issue_url" && issue_rc=0 || issue_rc=$?
+        issue_key=$(printf '%s' "$issue_url" | tr '[:upper:]' '[:lower:]')
+        case "$seen_keys" in *" $issue_key "*) continue ;; esac
+        seen_keys+="$issue_key "
+        if [[ "$issue_url" == "bad "* ]]; then
+            issue_rc=2
+            CHECK_ISSUE_ERROR="the **Issue:** value '${issue_url#bad }' is not owner/repo#n"
+            issue_url="${issue_url#bad }"
+        else
+            check_issue_closed "$issue_url" && issue_rc=0 || issue_rc=$?
+        fi
         if [[ "$issue_rc" -eq 1 ]]; then
             [[ -n "$blocking_issue_url" ]] || blocking_issue_url="$issue_url"
         elif [[ "$issue_rc" -ne 0 ]]; then
@@ -950,7 +1083,7 @@ handle_roadmap_deletion() {
             fi
             unreadable_urls+="${unreadable_urls:+, }$issue_url"
         fi
-    done <<< "$issue_urls"
+    done <<< "${pointer_lines}${pointer_lines:+$nl}${issue_urls}"
 
     local no_rerun="Re-running the cascade is not the recovery: this run goes on to delete the PLAN, and a second run stops at 'PLAN doc not found'."
     # -f because a run without --push stages its edits (the ROADMAP's among
@@ -972,6 +1105,10 @@ handle_roadmap_deletion() {
         return 0
     fi
 
+    # The roadmap's own issue, read while the file is still there.
+    local own_issue="" own_rc=0
+    own_issue=$(roadmap_own_issue "$path") || own_rc=$?
+
     # Active -> Done flip (ephemeral, in-process audit-trail marker).
     if ! "$SHIRABE_BIN" transition "$path" Done > /dev/null 2>&1; then
         log_warn "shirabe transition $path Done failed; proceeding to git rm"
@@ -981,6 +1118,12 @@ handle_roadmap_deletion() {
     if git rm -f "$path" > /dev/null 2>&1; then
         add_step "delete_roadmap" "$path" "$found_in" "ok" ""
         STAGED_FILES+=("$path")
+        if [[ "$own_rc" -ne 0 ]]; then
+            add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+                "the frontmatter issue: value '$own_issue' is not owner/repo#n, so no issue was closed; close the roadmap's issue by hand"
+        elif [[ -n "$own_issue" ]]; then
+            close_roadmap_issue "$own_issue" "$path" "$found_in"
+        fi
     else
         ANY_FAILED=true
         add_step "delete_roadmap" "$path" "$found_in" "failed" \

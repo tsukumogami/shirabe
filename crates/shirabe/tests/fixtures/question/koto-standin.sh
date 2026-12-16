@@ -5,7 +5,7 @@
 # the records a case needs without a koto store.
 #
 # Files a test may write under $KOTO_STANDIN (all optional):
-#   version            the version `koto version` reports (default 0.48.0, the minimum)
+#   version            the version `koto version` reports (default 0.49.0, the minimum)
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
@@ -45,8 +45,14 @@
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
 #   show/<session>_<id> the JSON `decisions show <session> <id>` prints, ahead
 #                      of the other `show` answers
+#   (`decisions settle-on-intent` prints a closing record numbered from the
+#   counter, in the session its --in names)
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
+#   trust.json         the JSON `owner trust --list` prints (default: the
+#                      machine this-host with an owner key enrolled, so an
+#                      answer needs no combined read; a test makes the call
+#                      fail with a `fail` line "owner trust")
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
 #                      matched against the call as `log` records it
 #   slow               one line per call prefix that answers late,
@@ -202,7 +208,7 @@ next_id() {
 
 case "${1:-} ${2:-}" in
     "version "*)
-        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.48.0)"
+        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.49.0)"
         ;;
     "session origin")
         if [ -f "$D/origin/$3" ]; then cat "$D/origin/$3"
@@ -280,6 +286,11 @@ case "${1:-} ${2:-}" in
                 ;;
         esac
         ;;
+    "owner trust")
+        if [ -f "$D/trust.json" ]; then cat "$D/trust.json"; else
+            echo '{"v":1,"machine":"this-host","own":{"fingerprint":"standin"},"trusted":[],"removed":[]}'
+        fi
+        ;;
     "decisions history")
         key="${3/\//_}"
         if [ -f "$D/history/$key" ]; then cat "$D/history/$key"; exit 0; fi
@@ -314,6 +325,18 @@ case "${1:-} ${2:-}" in
                 cat "$D/answer.json" 2>/dev/null || printf '{"v":1,"id":"000000000009","session":"%s","status":"in-effect"}\n' "$6"
                 ;;
         esac
+        ;;
+    "decisions settle-on-intent")
+        # `decisions settle-on-intent <raiser> <id> --in <x> ...`: the
+        # closing record, at the counter's next id.
+        id=$(next_id)
+        in=""
+        rest=("$@")
+        for ((i = 0; i < ${#rest[@]}; i++)); do
+            [ "${rest[$i]}" = --in ] && in="${rest[$((i + 1))]}"
+        done
+        printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","outcome":"settled-on-intent"}\n' \
+            "$id" "$in" "$3" "$4"
         ;;
     "decisions list")
         if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else

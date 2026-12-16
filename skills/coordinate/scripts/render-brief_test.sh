@@ -50,6 +50,9 @@
 # invocation; unseen_answers renders its section on a coordinate brief only;
 # a bad identity, answer or key is refused, and their identities are the
 # only UUID-shaped values a brief takes.
+# An issue (owner/repo#n) renders one Goal line naming it, its /work-on
+# command and the Closes line its pull request carries; absent, the brief is
+# golden; any other shape is refused.
 # Every worker brief carries the fixed Context and handover section word for
 # word, after Workspace rules (or Reporting) and before Keep-alive, with no
 # session id, whatever its standing rules say; a coordinate brief, a lane's or
@@ -434,6 +437,16 @@ has "brief path: ... and says what --brief is" "$(section "$(cat "$BP")" Goal)" 
 WORDS=$(sed -n 's/^`\(.*coordinate-open.sh.*\)`$/\1/p' "$BP" | sed 's/"\${CLAUDE_PLUGIN_ROOT}\/skills[^"]*"/C/; s/"\${CLAUDE_PLUGIN_ROOT}"/X/g; s/"\$ARGS_DIR\/args.json"/A/')
 eq "brief path: the shell reads the --brief word back as the file's path" "--brief|$QW/.niwa/dispatch-briefs/$(jq -r .topic "$BASE").md|A" \
     "$(eval "set -- $WORDS"; printf '%s|%s|%s' "$6" "$7" "$8")"
+# A /coordinate worker on its coordinate leg (shirabe#2681) keeps the open,
+# --brief included: only coordinate-open.sh records the brief, and the
+# invocation's --koto-leg binds the leg in the same command. A leg-bound
+# /deliver worker gets no open step.
+BL=$(bash "$S" --input "$(variant ep-coordinate-leg '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager"')" --return-path req_7:coordinate --workspace-root "$QW" 2>"$T/bl.err")
+eq "coordinate leg: a /coordinate brief on its leg exits 0" 0 "$?"
+has "coordinate leg: its invocation carries the leg" "$(cat "$BL")" "--koto-leg=req_7:coordinate"
+has "coordinate leg: ... and its Goal still shows the open, --brief included" "$(section "$(cat "$BL")" Goal)" \
+    "\`\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $D --brief '$QP' \"\$ARGS_DIR/args.json\"\`"
+lacks "coordinate leg: a leg-bound /deliver brief shows no open step" "$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)" "dispatcher_session:"
 for ep in explore decision release; do
     lacks "brief path: /$ep's opener, written to a root, carries no --brief" \
         "$(cat "$(bash "$S" --input "$(variant "ep-$ep-root" ".entry_point = \"$ep\" | .entry_args = [\"plugin-api\"] | .run_mode = (if \"$ep\" == \"release\" then \"\" else \"--auto\" end)")" --workspace-root "$QW")")" "--brief"
@@ -1014,6 +1027,25 @@ AQ2=$(bash "$S" --input "$(variant answered-two '.answered_question = "'"$QID"' 
 has "answered: two questions are both named" "$AQ2" "This invocation continues your waiting run: questions \`$QID\`, \`w2/3\`, which you raised, have been answered."
 refused "answered: a UUID elsewhere is still refused" "$(variant answered-uuid '.answered_question = "'"$QID"'" | .goal = "see '"$QID"'"')" \
     'input: a value carries a UUID-shaped token'
+# A re-legged /work-on worker's brief names the fix round that binds the new
+# leg (shirabe#2675): its run already reached done, so the invocation alone
+# would be refused.
+WO='.entry_point = "work-on" | .entry_args = ["#12"]'
+FR=$(bash "$S" --input "$(variant fixround "$WO"' | .fix_round = true')" --return-path req_2:work-on --stdout)
+# shellcheck disable=SC2016 # the worker's ${CLAUDE_PLUGIN_ROOT}, matched literally
+has "fix round: the Goal names the fix round on the new leg" "$FR" \
+    '`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg req_2:work-on --fix-report <the finding>`'
+has "fix round: and why the invocation alone won't do" "$FR" "If your run of this unit already reached \`done\`, that invocation is refused"
+eq  "fix round: the line follows the invocation" 'If your run of this unit already reached' \
+    "$(printf '%s\n' "$FR" | awk '/^Run `\/shirabe:work-on/ { getline; getline; print substr($0, 1, 40); exit }')"
+FM=$(bash "$S" --input "$(variant fixround-msg "$WO"' | .fix_round = true')" --stdout)
+has "fix round: on the message path the brief renders" "$FM" "Run \`/shirabe:work-on"
+lacks "fix round: and names no fix round" "$FM" "fix-round.sh"
+FN=$(bash "$S" --input "$(variant fixround-none "$WO")" --return-path req_2:work-on --stdout)
+has "fix round: absent, the leg brief renders" "$FN" "--koto-leg=req_2:work-on"
+lacks "fix round: and names no fix round" "$FN" "fix-round.sh"
+refused "fix round: only true" "$(variant fixround-false "$WO"' | .fix_round = false')" 'fix_round: true or absent, never'
+refused "fix round: only on a work-on brief" "$(variant fixround-deliver '.fix_round = true')" 'fix_round: only on a work-on brief, not on deliver'
 UA='[{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "Pin v2.1.0.\nKeep main out.", "label": "loader-pin"}]'
 UB=$(bash "$S" --input "$(variant unseen "$COORD"' | .role = "manager" | .unseen_answers = '"$UA")" --stdout)
 has "unseen: its own section" "$UB" "## Owner answers not yet marked seen"
@@ -1032,6 +1064,25 @@ refused "unseen: an answer outside its grammar" "$(variant unseen-ans "$COORD"' 
     'unseen_answers[0].answer: <session>:<answer id>'
 refused "unseen: a UUID in an answer's text is refused" "$(variant unseen-uuid "$COORD"' | .role = "manager" | .unseen_answers = [{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "'"$QID"'"}]')" \
     'input: a value carries a UUID-shaped token'
+
+# --- the unit's issue ---------------------------------------------------------------
+#
+# A paired roadmap unit's issue (dispatch-worker.sh writes it in from pick's
+# facts) gives the Goal one line after the invocation: the issue's work
+# command is /work-on <issue>, and the pull request that carries the unit's
+# work says Closes <issue>. Absent, the brief is the golden one; any other
+# shape is refused.
+IS=$(bash "$S" --input "$(variant issue '.issue = "acme/widgets#42"')" --stdout)
+has "issue: the Goal names the issue" "$IS" "This unit's issue is acme/widgets#42."
+has "issue: the worker runs /work-on on it" "$IS" '`/work-on acme/widgets#42`'
+has "issue: its pull request carries Closes" "$IS" '`Closes acme/widgets#42`'
+eq  "issue: the line follows the invocation" 'Run `/shirabe:deliver plugin-api --auto --no-merge` in acme/widgets.' \
+    "$(printf '%s\n' "$IS" | awk '/^This unit.s issue is / { print p2; exit } { p2 = p1; p1 = $0 }')"
+eq  "issue: nothing else changes" "$(cat "$GOLD/base.txt")" "$(printf '%s\n' "$IS" | awk '/^This unit.s issue is / { skip = 2 } skip > 0 { skip--; next } { print }')"
+golden "issue: absent, the base brief is unchanged" "$GOLD/base.txt" --input "$BASE"
+for v in '"acme/widgets"' '"#42"' '"acme/widgets#4x"' '"acme/widgets#42 extra"' '42' 'null'; do
+    refused "issue: $v is refused" "$(variant issue-bad ".issue = $v")" "issue: must be owner/repo#n"
+done
 
 (cd "$T/nowhere" && bash "$S" --input "$BASE" >/dev/null 2>&1); eq "no workspace root is exit 2" 2 "$?"
 bash "$S" --input "$BASE" --workspace-root "$T/nowhere" >/dev/null 2>&1; eq "a root without workspace.toml is exit 2" 2 "$?"

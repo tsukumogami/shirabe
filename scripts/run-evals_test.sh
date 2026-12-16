@@ -34,7 +34,7 @@ set -uo pipefail
 
 # The cases set these themselves; a value from the caller's shell would change
 # what the runner does.
-unset EVAL_MODEL STUB_CLAUDE_RECORD RUN_EVALS_REPO_ROOT RUN_EVALS_SKILLS_DIR
+unset EVAL_MODEL STUB_CLAUDE_RECORD RUN_EVALS_REPO_ROOT RUN_EVALS_SKILLS_DIR SHIRABE_BIN
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -531,6 +531,243 @@ else
   fail "runner started claude: $(cat "$RECORD")"
 fi
 
+# -- a cloud store in the caller's shell --------------------------------------
+
+# A shell that exports koto's cloud settings and starts the runner must not
+# send a case's koto sessions to that bucket. The runner hands a case only
+# PATH, LANG, TMPDIR, a fresh HOME and KOTO_HOME (scripts/lib/script-cases.py),
+# so the settings never reach the case's koto. Shown here with a listener on a
+# local port as the endpoint: a case runs the real koto (init and a tick) with
+# the cloud backend, the bucket, the endpoint and both credential pairs
+# exported in the runner's shell, and no request reaches the listener.
+REAL_KOTO=$(command -v koto 2>/dev/null || true)
+if [ -z "$REAL_KOTO" ]; then
+  pass "cloud settings in the runner's shell: not checked, koto isn't on PATH"
+else
+  mkdir -p "$TREE/skills/cloud/evals"
+  case_script scripts/cases/koto-run.sh 'd=$(mktemp -d) || exit 1
+printf -- "---\nname: probe\nversion: \"1.0\"\ndescription: Two states.\ninitial_state: work\nstates:\n  work:\n    transitions:\n      - target: done\n  done:\n    terminal: true\n---\n\n## work\n\nWork.\n\n## done\n\nDone.\n" > "$d/probe.md"
+cd "$d" && git init -q . || exit 1
+koto init cloud-probe --template "$d/probe.md" || exit 1
+koto next cloud-probe --no-cleanup || exit 1
+echo "koto ran"'
+  cat > "$TREE/skills/cloud/evals/evals.json" <<'EOF'
+{"skill_name": "cloud", "evals": [
+  {"id": 1, "name": "koto-under-cloud-shell", "grader": "script", "handoff": "cloud", "run": "scripts/cases/koto-run.sh"}
+]}
+EOF
+  # Only this case's paths: the tree keeps an untracked script on purpose.
+  git_in "$TREE" add skills/cloud scripts/cases/koto-run.sh
+  git_in "$TREE" commit -q -m "cloud fixture"
+  LISTEN_LOG="$T/listener.log"
+  : > "$LISTEN_LOG"
+  python3 -I -c '
+import socket, sys, threading
+log = sys.argv[1]
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(16)
+print(s.getsockname()[1], flush=True)
+while True:
+    c, _ = s.accept()
+    with open(log, "a") as f:
+        f.write("request\n")
+    try:
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+    finally:
+        c.close()
+' "$LISTEN_LOG" > "$T/listener.port" 2>/dev/null &
+  LISTENER=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -s "$T/listener.port" ] && break
+    sleep 0.1
+  done
+  PORT=$(head -n 1 "$T/listener.port" 2>/dev/null)
+  if [ -z "$PORT" ]; then
+    fail "cloud settings in the runner's shell: the local listener didn't start"
+  else
+    ( export KOTO_SESSION_BACKEND=cloud KOTO_SESSION_CLOUD_BUCKET=fixture-bucket \
+        KOTO_SESSION_CLOUD_ENDPOINT="http://127.0.0.1:$PORT" KOTO_SESSION_CLOUD_REGION=us-east-1 \
+        KOTO_SESSION_CLOUD_ACCESS_KEY=fixture-key KOTO_SESSION_CLOUD_SECRET_KEY=fixture-secret \
+        AWS_ACCESS_KEY_ID=fixture-key AWS_SECRET_ACCESS_KEY=fixture-secret \
+        AWS_ENDPOINT_URL="http://127.0.0.1:$PORT"
+      run_tree cloud
+      printf '%s\n' "$RC" > "$T/cloud.rc"; printf '%s\n' "$OUT" > "$T/cloud.out" )
+    RC=$(cat "$T/cloud.rc"); OUT=$(cat "$T/cloud.out")
+    if [ "$RC" -eq 0 ] && has "PASS 1 koto-under-cloud-shell"; then
+      pass "cloud settings in the runner's shell: the case's koto runs"
+    else
+      fail "cloud settings in the runner's shell: the case's koto runs (rc=$RC): $OUT"
+    fi
+    if [ ! -s "$LISTEN_LOG" ]; then
+      pass "cloud settings in the runner's shell: no request reaches the exported endpoint"
+    else
+      fail "cloud settings in the runner's shell: $(wc -l < "$LISTEN_LOG" | tr -d ' ') request(s) reached the exported endpoint"
+    fi
+  fi
+  kill "$LISTENER" 2>/dev/null; wait "$LISTENER" 2>/dev/null
+  # Later sections count every skill in the tree; take this one back out.
+  git_in "$TREE" rm -r -q skills/cloud scripts/cases/koto-run.sh
+  git_in "$TREE" commit -q -m "drop cloud fixture"
+fi
+
+# -- the shirabe a case runs --------------------------------------------------
+
+# A tree that is shirabe's source (crates/shirabe/Cargo.toml) hands its cases
+# its own build as SHIRABE_BIN, never the shirabe that happens to be on PATH:
+# a release checkout with no build ran the installed release against cases
+# written for the tree's code (shirabe#2709). The stub shirabe first on PATH
+# fails, the tree's "build" passes, and the case runs whichever it is given.
+SRC="$T/src"
+SB="$T/sb-bin"
+CARGO_RECORD="$T/cargo-record"
+mkdir -p "$SRC/scripts/cases" "$SRC/skills/sb/evals" "$SRC/crates/shirabe/src" "$SB"
+cp -R "$SCRIPT_DIR/lib" "$SRC/scripts/lib"
+echo "# sb" > "$SRC/skills/sb/SKILL.md"
+printf '[package]\nname = "shirabe"\n' > "$SRC/crates/shirabe/Cargo.toml"
+echo 'fn main() {}' > "$SRC/crates/shirabe/src/main.rs"
+printf '[workspace]\nmembers = ["crates/shirabe"]\n' > "$SRC/Cargo.toml"
+: > "$SRC/Cargo.lock"
+printf '#!/bin/sh\n"${SHIRABE_BIN:-shirabe}" version\n' > "$SRC/scripts/cases/which-shirabe.sh"
+chmod +x "$SRC/scripts/cases/which-shirabe.sh"
+cat > "$SRC/skills/sb/evals/evals.json" <<'EOF'
+{"skill_name": "sb", "evals": [
+  {"id": 1, "name": "which-shirabe", "grader": "script", "handoff": "sb", "run": "scripts/cases/which-shirabe.sh"}
+]}
+EOF
+printf '#!/bin/sh\necho "the shirabe on PATH ran"\nexit 1\n' > "$SB/shirabe"
+# The stub cargo records its arguments and "builds" a passing shirabe, or
+# fails when CARGO_STUB_FAIL is set.
+cat > "$SB/cargo" <<EOF
+#!/bin/sh
+echo "\$*" >> "$CARGO_RECORD"
+[ -z "\${CARGO_STUB_FAIL:-}" ] || { echo "error: the stub build failed"; exit 101; }
+mkdir -p target/release
+printf '#!/bin/sh\necho "the tree build ran"\n' > target/release/shirabe
+chmod +x target/release/shirabe
+EOF
+chmod +x "$SB/shirabe" "$SB/cargo"
+git_in "$SRC" init -q
+git_in "$SRC" add -A
+git_in "$SRC" commit -q -m fixture
+# Every source file older than any build made below.
+find "$SRC/crates" "$SRC/Cargo.toml" "$SRC/Cargo.lock" -type f -exec touch -t 202001010000 {} +
+
+# run_src [VAR=value...]: the source tree's runner on its one case, the stubs
+# first on PATH and no SHIRABE_BIN unless given; sets OUT and RC.
+run_src() {
+  RC=0
+  : > "$CARGO_RECORD"
+  OUT=$(cd "$T" && env -u SHIRABE_BIN PATH="$SB:$PATH" TMPDIR="$T" "$@" \
+    python3 "$SRC/scripts/lib/script-cases.py" sb 2>&1) || RC=$?
+}
+tree_build() {
+  mkdir -p "$SRC/target/release"
+  printf '#!/bin/sh\necho "the tree build ran"\n' > "$SRC/target/release/shirabe"
+  chmod +x "$SRC/target/release/shirabe"
+}
+
+tree_build
+run_src
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "/src/target/release/shirabe (the tree's build)" \
+  && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a fresh tree build reaches the case as SHIRABE_BIN, not the failing shirabe on PATH, and nothing is rebuilt"
+else
+  fail "shirabe, fresh tree build (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
+rm -rf "$SRC/target"
+run_src
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "(a build of the tree)" \
+  && [ "$(cat "$CARGO_RECORD")" = "build --release --locked -p shirabe" ]; then
+  pass "shirabe: with no tree build, the runner builds one (cargo build --release --locked -p shirabe) and the case runs it"
+else
+  fail "shirabe, no tree build (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
+tree_build
+touch -t 202001010000 "$SRC/target/release/shirabe"
+touch "$SRC/crates/shirabe/src/main.rs"
+run_src
+if [ "$RC" -eq 0 ] && has "(a build of the tree)" && [ -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a tree build older than a source file is rebuilt before the cases run"
+else
+  fail "shirabe, stale tree build (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
+printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/caller-shirabe"
+chmod +x "$T/caller-shirabe"
+run_src SHIRABE_BIN="$T/caller-shirabe"
+if [ "$RC" -eq 0 ] && has "/caller-shirabe (SHIRABE_BIN)" && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: the caller's SHIRABE_BIN is used, not the tree's build"
+else
+  fail "shirabe, caller SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+# A relative SHIRABE_BIN names a file from the caller's directory ($T), not
+# from the repository root the cases run in, so it is made absolute first.
+run_src SHIRABE_BIN=caller-shirabe
+if [ "$RC" -eq 0 ] && has "PASS 1 which-shirabe" && has "/caller-shirabe (SHIRABE_BIN)" \
+  && ! has "shirabe for the cases: caller-shirabe"; then
+  pass "shirabe: a relative SHIRABE_BIN is made absolute from the caller's directory and reaches the case"
+else
+  fail "shirabe, relative SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+rm -rf "$SRC/target"
+run_src CARGO_STUB_FAIL=1
+if [ "$RC" -eq 2 ] && has "error: the stub build failed" && has "refused: the build of shirabe from this tree failed" \
+  && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
+  pass "shirabe: a failed build is shown and the runner refuses with exit 2 before any case runs, never falling back to PATH"
+else
+  fail "shirabe, failed build (rc=$RC): $OUT"
+fi
+
+# No cargo: a PATH holding only what the runner needs and the failing stub.
+NOCARGO="$T/nocargo-bin"
+mkdir -p "$NOCARGO"
+ln -s "$(command -v python3)" "$NOCARGO/python3"
+ln -s "$(command -v git)" "$NOCARGO/git"
+ln -s "$SB/shirabe" "$NOCARGO/shirabe"
+rm -rf "$SRC/target"
+run_src PATH="$NOCARGO"
+if [ "$RC" -eq 2 ] && has "refused: this tree is shirabe's source" && has "cargo is not on PATH" \
+  && ! has "the shirabe on PATH ran" && ! has "which-shirabe"; then
+  pass "shirabe: with no current build and no cargo, the runner refuses with exit 2 before any case runs"
+else
+  fail "shirabe, no cargo (rc=$RC): $OUT"
+fi
+
+tree_build
+run_src SHIRABE_BIN="$T/no-such-shirabe"
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to " && has "/no-such-shirabe, which is not an executable file" \
+  && ! has "which-shirabe"; then
+  pass "shirabe: a SHIRABE_BIN that isn't an executable file is refused with exit 2, not dropped for the tree's build"
+else
+  fail "shirabe, bad SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+printf '#!/bin/sh\necho "the caller shirabe ran"\n' > "$T/noexec-shirabe"
+chmod -x "$T/noexec-shirabe"
+run_src SHIRABE_BIN="$T/noexec-shirabe"
+if [ "$RC" -eq 2 ] && has "refused: SHIRABE_BIN is set to " && has "/noexec-shirabe, which is not an executable file" \
+  && ! has "which-shirabe"; then
+  pass "shirabe: a SHIRABE_BIN naming a file without the execute bit is refused with exit 2"
+else
+  fail "shirabe, non-executable SHIRABE_BIN (rc=$RC): $OUT"
+fi
+
+# A tree that isn't shirabe's source gets no SHIRABE_BIN: its case finds
+# shirabe on PATH, here the failing stub, and no build is attempted.
+rm -rf "$SRC/target"
+mv "$SRC/crates/shirabe/Cargo.toml" "$T/shirabe-Cargo.toml"
+run_src
+mv "$T/shirabe-Cargo.toml" "$SRC/crates/shirabe/Cargo.toml"
+if [ "$RC" -eq 1 ] && has "the shirabe on PATH ran" && ! has "shirabe for the cases" && [ ! -s "$CARGO_RECORD" ]; then
+  pass "shirabe: a tree that isn't shirabe's source passes no SHIRABE_BIN and builds nothing"
+else
+  fail "shirabe, not a source tree (rc=$RC, cargo [$(cat "$CARGO_RECORD")]): $OUT"
+fi
+
 # -- /deliver's hand-off case -----------------------------------------------
 
 if ! command -v koto >/dev/null; then
@@ -709,10 +946,6 @@ fi
 # refusal the harness gives every graded case: no claude, no secret, the skill
 # input passed through the environment and held to a skill name.
 WF="$REPO_ROOT/.github/workflows/run-evals.yml"
-# The composite action the build-and-test job, which runs this suite, installs
-# tsuku through: the dispatch workflow has to pin setup-tsuku at the same
-# commit.
-CHECK_WF="$REPO_ROOT/.github/actions/setup-suites/action.yml"
 
 indent_awk='function indent(s) { match(s, /^ */); return RLENGTH }'
 
@@ -794,21 +1027,23 @@ else
   fail "dispatch workflow: a run: block expands a template: $bodies"
 fi
 
-pin=$(grep -o 'tsukumogami/tsuku/.github/actions/setup-tsuku@[0-9a-f]*' "$CHECK_WF" | head -1)
 line_of() { # line_of <fixed text> -- its line in WF, when it appears exactly once
   local n
   n=$(grep -cF -- "$1" "$WF")
   [ "$n" = 1 ] && grep -nF -- "$1" "$WF" | cut -d: -f1
 }
-pin_at=$(line_of "uses: $pin")
-install_at=$(line_of "run: tsuku install -y")
+# tsuku and koto come from the setup-suites action, which retries each
+# download; the workflow uses setup-tsuku nowhere itself.
+setup_at=$(line_of "uses: ./.github/actions/setup-suites")
+koto_on=$(sed -n "$((${setup_at:-0} + 1)),$((${setup_at:-0} + 2))p" "$WF" | sed 's/^ *//' | tr '\n' '|')
 floor_at=$(line_of "bash scripts/assert-koto-floor.sh")
 evals_at=$(line_of "- name: Run evals")
-if [ -n "$pin" ] && [ -n "$pin_at" ] && [ -n "$install_at" ] && [ -n "$floor_at" ] && [ -n "$evals_at" ] \
-  && [ "$pin_at" -lt "$install_at" ] && [ "$install_at" -lt "$floor_at" ] && [ "$floor_at" -lt "$evals_at" ]; then
-  pass "dispatch workflow: setup-tsuku pinned as the setup-suites action pins it, tsuku install -y and the floor check run before Run evals"
+if [ -n "$setup_at" ] && [ "$koto_on" = "with:|koto: 'true'|" ] && ! grep -qF 'setup-tsuku' "$WF" \
+  && [ -n "$floor_at" ] && [ -n "$evals_at" ] \
+  && [ "$setup_at" -lt "$floor_at" ] && [ "$floor_at" -lt "$evals_at" ]; then
+  pass "dispatch workflow: setup-suites installs tsuku and koto, and the floor check runs, before Run evals"
 else
-  fail "dispatch workflow: install order pin=[$pin] at [$pin_at] install [$install_at] floor [$floor_at] evals [$evals_at]"
+  fail "dispatch workflow: install order setup-suites [$setup_at] with [$koto_on] floor [$floor_at] evals [$evals_at]"
 fi
 
 BLOCK="$T/dispatch-block.sh"

@@ -196,10 +196,11 @@ struct RoadmapArgs {
 #[derive(Subcommand)]
 enum RoadmapCommands {
     /// Populate a roadmap's reserved Implementation Issues and Dependency
-    /// Graph sections. Renders issuelessly by default -- a label-keyed table
-    /// and an `F<n>` diagram from feature context, with no GitHub calls. Pass
-    /// `--issues` to create one GitHub issue per feature and key both
-    /// sections on those issues; `--no-issues` names the default explicitly.
+    /// Graph sections from feature context, with no GitHub calls: a
+    /// label-keyed table and a diagram whose nodes are each feature's alias.
+    /// `--no-issues` names that mode explicitly. Populate files no issues:
+    /// `--issues` exits 2 and points at
+    /// `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`.
     Populate(populate::PopulateArgs),
     /// Move a `roadmap/v2` or `roadmap/v3` roadmap to `roadmap/v4`. Each
     /// milestone at Done, Shipped or Closed becomes Verified when its latest

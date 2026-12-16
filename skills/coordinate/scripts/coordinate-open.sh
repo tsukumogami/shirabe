@@ -80,7 +80,16 @@
 # `unsupported` on an older koto, which still takes the run over. The skill
 # arms `koto request watch --session <new>` from the printed `session=`
 # before the first tick; no script can start a watch whose wake reaches the
-# agent. The same opener run again from
+# agent. Once the new run holds its route, each open question waiting on
+# the old run (a worker's question passed up to it) is carried to the new
+# run with one koto `carried` event (carry_questions, below), so
+# /shirabe:pending lists it once, waiting on the new run, with its original
+# raiser and age, and nothing raises it again; a question the old run raised
+# keeps its holder. It prints `questions_carried=<n>` and, when koto refused
+# or didn't count a carry, `questions_left=<identities>`, each one's reason
+# and the carry to run by hand on stderr. A carry that fails never fails the
+# takeover: the fence is taken and the new run already holds the record, so
+# the question just keeps waiting on the old run. The same opener run again from
 # this session finds the new run its own and resumes it, printing
 # `outcome=resumed` and writing nothing. One cut short after any step
 # converges on the same command run again: before the fence nothing was
@@ -499,6 +508,65 @@ link_route() {
     done
     dl_link "$KOTO" "$run" "$to" || true
 }
+# carry_questions <run> <predecessor>: a takeover's questions. Each open
+# question waiting on the predecessor (`koto decisions open --at <pred>`,
+# addressee session:<pred>) is carried to the new run with one koto
+# `carried` event:
+#
+#   koto decisions carry --in <raiser> --to session:<run>
+#       --reason "the run <pred> was replaced by <run>" --by=session -- <raiser> <id>
+#
+# so it waits on the new run, keeps its raiser and its raise time (its age),
+# and is never raised a second time. The event is recorded in the raiser's own
+# session, since koto judges a carry's writer on read and counts only the
+# raiser, a session continuing it, or one on its dispatcher chain: the new run
+# continues the predecessor, not the raiser, and the predecessor is fenced. A
+# write koto stores without counting (`counts` false) moved nothing and is a
+# failure too. A question already waiting on the new run (a re-run after a
+# crash) is skipped. A question the predecessor raised waits on its own
+# holder (the person or the run's route), not on the predecessor, so it isn't
+# carried: the new run continues its raiser and acts on its answer as the
+# predecessor would have. Runs after link_route, since koto refuses a
+# destination outside the raiser's fleet tree and the route is what places
+# the new run in it. Prints questions_carried=<n>, and questions_left=<ids>
+# (comma-separated) when any question couldn't be carried, each with koto's
+# reason on stderr. A carry that fails never fails the start: the fence is
+# taken and the new run holds the record, so the question stays where it was,
+# waiting on the predecessor, and the same carry can be written by hand. A
+# read of the predecessor's questions that fails says so on stderr and
+# carries nothing.
+carry_questions() {
+    local run=$1 pred=$2 out list q id did raiser n=0 left="" why
+    if ! list=$("$KOTO" decisions open --at "$pred" < /dev/null 2> "$T_ERR") \
+        || ! jq -e '.questions | arrays' <<< "$list" > /dev/null 2>&1; then
+        why=$(printf '%s\n' "$list" | cat - "$T_ERR" | tr -s '\t\n' '  ')
+        echo "coordinate-open: the questions waiting on $pred couldn't be read, so none was carried to $run: ${why:0:400}" >&2
+        printf 'questions_carried=0\n'
+        return 0
+    fi
+    list=$(jq -c --arg p "$pred" '.questions[] | select(.addressee.kind == "session" and .addressee.name == $p)' <<< "$list")
+    while IFS= read -r q; do
+        [ -n "$q" ] || continue
+        id=$(jq -r .identity <<< "$q") did=$(jq -r .id <<< "$q") raiser=$(jq -r .session <<< "$q")
+        if out=$("$KOTO" decisions carry --in "$raiser" --to "session:$run" --reason "the run $pred was replaced by $run" \
+                --by=session -- "$raiser" "$did" < /dev/null 2> "$T_ERR") \
+            && jq -e '.counts == true' <<< "$out" > /dev/null 2>&1; then
+            n=$((n + 1))
+            continue
+        fi
+        if jq -e '.counts == false' <<< "$out" > /dev/null 2>&1; then
+            why="the carry was stored in $raiser without being counted ($(jq -r '.anomaly.reason // "no reason given"' <<< "$out"))"
+        else
+            why=$( { jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' <<< "$out" 2> /dev/null; cat "$T_ERR"; } | tr -s '\t\n' '  ')
+            why=${why% }
+            why="koto refused it: ${why:0:400}"
+        fi
+        echo "coordinate-open: the question $id, raised by $raiser, still waits on $pred, not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
+        left="$left${left:+,}$id"
+    done <<< "$list"
+    printf 'questions_carried=%s\n' "$n"
+    [ -z "$left" ] || printf 'questions_left=%s\n' "$left"
+}
 # rules_record <run>: the Run rules digests of the files this session loaded
 # as rules, written into <run>, which holds a record. rule-files.sh names a
 # file it leaves out on stderr; a failure prints warning=rules-unrecorded, the
@@ -531,8 +599,12 @@ MAP='
 if (type != "array") or (map(type == "string") | all | not) then error("not a JSON array of strings") else . end
 | (index("--") // length) as $cut
 | .[:$cut] as $s
-| reduce range(0; $s | length) as $i ({pairs: [], skip: false, positional: [], bad: null, import: {}, continues: [], role: {}};
+| reduce range(0; $s | length) as $i ({pairs: [], skip: false, positional: [], bad: null, import: {}, continues: [], role: {}, leg: []};
     if .skip then .skip = false
+    elif $s[$i] == "--koto-leg" then
+      if $i + 1 >= ($s | length) then .bad = "--koto-leg needs a value"
+      else .skip = true | .leg += [$s[$i + 1]] end
+    elif ($s[$i] | startswith("--koto-leg=")) then .leg += [$s[$i] | ltrimstr("--koto-leg=")]
     elif $s[$i] == "--continues" then
       if $i + 1 >= ($s | length) then .bad = "--continues needs a value"
       else .skip = true | .continues += [$s[$i + 1]] end
@@ -556,6 +628,22 @@ MAPPED=$(jq -c "$MAP" < "$ARGS_FILE") || usage "the args file is not a JSON arra
 rm -f -- "$ARGS_FILE"
 BAD=$(printf '%s' "$MAPPED" | jq -r '.bad // empty')
 [ -z "$BAD" ] || usage "$BAD"
+
+# The caller's leg (shirabe#2681): --koto-leg=<request>:coordinate, at most
+# once. /coordinate answers only the `coordinate` leg, which
+# entry-points.tsv declares for it; any other name is refused here, before
+# any koto call, so nothing is bound. The leg binds with koto's
+# --attach-live --koto-leg: at the fresh open, once a takeover has landed
+# (koto refuses --koto-leg beside --supersede), and on a resume.
+RE_COORD_LEG='^[a-z0-9_][a-z0-9_-]{0,63}:coordinate$'
+LEG=""
+case "$(printf '%s' "$MAPPED" | jq -r '.leg | length')" in
+    0) ;;
+    1) LEG=$(printf '%s' "$MAPPED" | jq -r '.leg[0]')
+       [[ $LEG =~ $RE_COORD_LEG ]] ||
+           usage "--koto-leg must be <request>:coordinate, the one leg /coordinate answers; got '$LEG'" ;;
+    *) usage "--koto-leg given more than once" ;;
+esac
 
 # wording <code> <fields>: the wording row <code> with each {field} filled from
 # the JSON object <fields> in one pass, so a value is never read as a field.
@@ -834,6 +922,30 @@ rebind_root() {
         return 1
     }
     printf '%s\n' "$out" | grep '^rebound=' || true
+}
+
+# bind_leg <run>: bind <run> to the caller's leg ($LEG) with an attach, for a
+# run this start didn't create with the leg: a takeover's new session (koto
+# refuses --koto-leg beside --supersede) and a resumed run. Prints
+# koto-open.sh's leg= line on success. A refused bind leaves the run as it
+# is, unbound, and prints leg_refused=<koto's code> with koto's words on
+# stderr: the takeover or resume itself stands. No leg, nothing to do.
+bind_leg() {
+    local d out rc code
+    [ -n "$LEG" ] || return 0
+    d=$(bash "$KOTO_OPEN" --alloc-dir) || { echo "leg_refused=alloc"; echo "coordinate-open: $1 wasn't bound to $LEG: no vars directory" >&2; return 0; }
+    jq -nc --arg r "$PLUGIN_ROOT" '[["PLUGIN_ROOT", $r]]' > "$d/leg-vars.json" || { rm -rf "$d"; echo "leg_refused=alloc"; return 0; }
+    out=$(bash "$KOTO_OPEN" "$1" "$TEMPLATE" "$d/leg-vars.json" --attach-live --koto-leg "$LEG" --wording "$WORDING")
+    rc=$?
+    rm -rf "$d"
+    if [ $rc -eq 0 ]; then
+        printf '%s\n' "$out" | grep '^leg=' || true
+        return 0
+    fi
+    code=$(sed -n -e '/^refused=/{s///p;q;}' -e '/^failed=/{s///p;q;}' <<<"$out")
+    echo "leg_refused=${code:-$rc}"
+    echo "coordinate-open: $1 wasn't bound to $LEG ($(printf '%s' "$out" | tr '\n' ' '))" >&2
+    return 0
 }
 
 # compat_line <run>: "<run's compat> <shipped compat> <template hash>" from the
@@ -1305,10 +1417,12 @@ finish_takeover() {
     [ -n "${WATCH_READ:-}" ] || read_watch "$pred"
     printf 'outcome=continued\npredecessor=%s\nsession=%s\npredecessor_stopped=%s\nwatcher=%s\nleg_wake=%s\n' \
         "$pred" "$succ" "$stopped" "$(watcher_result "$pred")" "$(leg_wake)"
+    bind_leg "$succ"
     guide takeover "$succ"
     role_lines
     join_pred "$succ" "$pred"
     link_route "$succ" "$pred"
+    carry_questions "$succ" "$pred"
     brief_record "$succ"
     rules_record "$succ"
     exit 0
@@ -2072,6 +2186,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             chain_set "$OLD" '{}' resume \
                 || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
+            bind_leg "$OLD"
             compat_guide "$OLD"
             role_lines
             link_route "$OLD"
@@ -2087,7 +2202,11 @@ not_self "$SESSION"
 DIR=$(bash "$KOTO_OPEN" --alloc-dir) || usage "could not allocate a vars directory"
 printf '%s' "$MAPPED" | jq -c --arg scope "$SCOPE" --arg root "$PLUGIN_ROOT" --argjson extra "$EXTRA" \
     '[["SCOPE", $scope]] + .pairs + $extra + [["PLUGIN_ROOT", $root]]' > "$DIR/coordinate-vars.json"
-OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --wording "$WORDING")
+if [ -n "$LEG" ]; then
+    OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --attach-live --koto-leg "$LEG" --wording "$WORDING")
+else
+    OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --wording "$WORDING")
+fi
 RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 [ $RC -eq 0 ] || exit $RC
