@@ -867,7 +867,8 @@ case "$ERR" in *"(status 124)"*) ok "  ... the warning names the deadline" ;; *)
 # ---------------------------------------------------------------------------
 # confirm over an archive of a few thousand files (shirabe#999: a per-file
 # check outran koto's 30-second action bound). The real pass and library;
-# stand-ins for the verdict reader, coord-log's seal (it prints the token),
+# stand-ins for the verdict reader, coord-log (it records each call and
+# prints the token),
 # koto's context add (it keeps the detail), the two listings, and a wc
 # that logs each run and can be made slow, so a case can count the processes
 # the size check starts and hold it past its deadline.
@@ -879,6 +880,7 @@ mkdir -p "$P3" "$B3" "$C3"
 cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/teardown-handoff.sh" "$P3/"
 cat >"$P3/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >>"$C3/coord-log.calls"
 while [ $# -gt 0 ]; do [ "$1" = --token ] && echo "$2"; shift; done
 EOF
 cat >"$B3/koto" <<'EOF'
@@ -909,6 +911,7 @@ setup_confirm() {
     rm -rf "$T/carchive" "$C3/slow" "$C3/fails" "$C3/detail.json"
     mkdir -p "$CA/job/tmp"
     : >"$C3/wc.log"
+    : >"$C3/coord-log.calls"
     echo '[]' >"$C3/niwa.json"
     echo '[]' >"$C3/agents.json"
     printf 'topic w5\ninstance tsuku+w5 /i/w5\njob 4b3597d2 4b3597d2-6184-4a48\ntranscript /t/x.jsonl\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nkeyseal %s\n' \
@@ -1022,10 +1025,13 @@ unconfirmed() {
     [ "$KRC" = 1 ] && ok "$1: not confirmed" || bad "$1: not confirmed" "exit $KRC: $KOUT"
     case "$KOUT" in *"$2"*) ok "  ... says why" ;; *) bad "  ... says why" "$KOUT" ;; esac
 }
-# wrote_nothing <label>: no context key stored and no verdict sealed.
+# wrote_nothing <label>: no context key stored and no verdict sealed. The seal
+# is read from the stand-in's call record, not from the output, so a seal
+# call whose word never reaches stdout still fails (third item of shirabe#1626).
 wrote_nothing() {
-    [ ! -e "$C3/detail.json" ] && ! grep -qx 'teardown-\(confirmed\|incomplete\)' <<<"$KOUT" \
-        && ok "$1" || bad "$1" "$KOUT $(cat "$C3/detail.json" 2>/dev/null)"
+    [ ! -e "$C3/detail.json" ] && [ -f "$C3/coord-log.calls" ] && ! grep -q '^seal' "$C3/coord-log.calls" \
+        && ! grep -qx 'teardown-\(confirmed\|incomplete\)' <<<"$KOUT" \
+        && ok "$1" || bad "$1" "$KOUT $(cat "$C3/detail.json" 2>/dev/null) calls: $(cat "$C3/coord-log.calls" 2>/dev/null)"
 }
 
 setup_check

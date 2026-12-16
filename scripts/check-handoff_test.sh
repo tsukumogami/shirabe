@@ -519,6 +519,12 @@ small "work-on.md renamed, against the templated leg" coordinate work-on \
 
 small "a route suite that SKIPs and exits 0" deliver execute "routes" "SKIP: jq not on PATH" \
     -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "SKIP: jq not on PATH"
+# The case above reports no count, so the no-passing-case branch fails it too.
+# This one SKIPs beside a passing count: only the skip branch catches it
+# (shirabe#1822).
+small "a route suite that SKIPs beside a passing case" deliver execute "routes" "skipped: SKIP: jq not on PATH" \
+    -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "SKIP: jq not on PATH" \
+    "ok   stand-in route suite" "Results: 1 passed, 0 failed"
 small "a route suite that passes no case" deliver execute "routes" "reported no passing case" \
     -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "Results: 0 passed, 0 failed"
 
