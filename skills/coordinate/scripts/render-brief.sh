@@ -181,18 +181,7 @@
 #                                 worker reads the answer. Refused when it
 #                                 isn't identities. Absent, the brief is
 #                                 what it was before the field existed.
-#   issue               optional  the issue the unit's pull request closes,
-#                                 owner/repo#n (a roadmap unit's recorded
-#                                 `**Issue:**`, which dispatch-worker.sh
-#                                 writes in from pick's facts). Rendered as
-#                                 one Goal line after the invocation: the
-#                                 issue's work command is `/work-on
-#                                 owner/repo#n`, and the pull request that
-#                                 carries the unit's work says
-#                                 `Closes owner/repo#n` in its body. Any
-#                                 other shape is refused. Absent, the brief
-#                                 is what it was before the field existed
-#   fix_round           work-on only, written by dispatch-worker.sh
+#   fix_round          work-on only, written by dispatch-worker.sh
 #                                 --rebrief and never by hand: true on the
 #                                 re-brief of a leg-bound /work-on worker,
 #                                 which re-legs it (shirabe#2675). On a leg
@@ -396,8 +385,6 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
     ( .targets | to_entries[] | select((.value | type) == "string" and ((.value | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) | not))
       | "targets[\(.key + 1)]: must be owner/repo" )
   else empty end ),
-( if has("issue") and (((.issue | type) != "string") or ((.issue | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")) | not))
-  then "issue: must be owner/repo#n, the issue the unit'"'"'s pull request closes" else empty end ),
 ( if (.read_first | type) == "array" then
     ( .read_first[] | select(type == "string")
       | select( (test("^#[0-9]+$") or test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$") or test("^https://[^\\s]+$")
@@ -761,10 +748,6 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   "Run `\($invocation)` in \(.repo).",
   "",
-  ( if (.issue | type) == "string" then
-      "This unit'"'"'s issue is \(.issue). Its work command is `/work-on \(.issue)`: wherever your work runs /work-on for this unit, give it that issue, and the pull request that carries the unit'"'"'s work says `Closes \(.issue)` in its body, so its merge closes the issue.",
-      ""
-    else empty end ),
   ( if (.answered_question | type) == "string" then
       ( .answered_question | split(" ") ) as $aq
       | if ($aq | length) == 1 then
