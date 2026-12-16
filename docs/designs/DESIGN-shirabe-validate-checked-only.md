@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The per-file run of `shirabe validate` decides its exit code from the findings
   it keeps, so a `--check` subset that drops the SCHEMA skip, an empty argument
@@ -9,14 +9,33 @@ problem: |
   only at a PLAN, so deleting the PLAN removes every obligation on a Planned
   DESIGN, and FC07 passes a roadmap whose diagram has no issue-keyed node. The
   fix has to change how the run accounts for its inputs, not only what it prints.
+decision: |
+  The per-file run gives every path one disposition before the `--check` filter
+  runs (validated, not applicable, not checked, unreadable), and the exit code,
+  the `skipped` list, a new `inputs` tally and a `checks_not_run` list are all
+  read from those dispositions. The filter only decides what is reported, and the
+  SCHEMA and IO findings pass through it. No inputs exits 4 with a message, an
+  unreadable or non-regular path exits 3, a new draft-tolerable L12 flags a
+  Planned DESIGN no PLAN names, FC07 says when it examined nothing, and a tested
+  script maps the reusable workflow's exit codes to fixed error annotations.
+rationale: |
+  Deciding what happened to an input before deciding what to show is what makes
+  the outcome, the counts and the skipped list agree, and it fixes the subset,
+  no-input and missing-path cases with one mechanism instead of three patches.
+  L12 keys on the one status that asserts a PLAN exists, so the orphan rule and
+  every chain obligation stay untouched; FC07 and L12 reuse existing severity
+  classes. The script keeps annotation bytes stable while giving CI distinct
+  titles, and its NUL-split, `--`-guarded file list closes the flag-injection
+  path the old inline step had.
 upstream: docs/prds/PRD-shirabe-validate-checked-only.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: shirabe-validate-checked-only
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
