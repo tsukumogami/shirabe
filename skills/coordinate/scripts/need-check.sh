@@ -233,7 +233,8 @@ fi
 # keyed by the need, so a need raised again reuses its question). A raise
 # that fails doesn't refuse the need: it is stored with `unbacked` saying
 # why, and the progress table marks the row not yet backed. A need met by the
-# time it would be shown is dropped, raised nor routed.
+# time it would be shown is dropped (`dropped` says why), neither raised nor
+# routed.
 QUESTION= UNBACKED= DROPPED=
 if [ -z "$ADDRESSEE" ] || [ "$ADDRESSEE" = root ]; then
     RAISED=$(bash "$HERE/need-raise.sh" --session "$SESSION" --need "$NEED" --cell "$CELL" 2> "$T/raise.err")

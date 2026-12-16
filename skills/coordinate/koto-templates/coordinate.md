@@ -84,7 +84,8 @@ version: "1.0"
 #   coord/need.json             surface_check on `accepted`: the need, worded
 #                               for the progress table, sealed, with the
 #                               question need-raise.sh raised it as for a
-#                               person (`question`), or why not (`unbacked`)
+#                               person (`question`), or why not (`unbacked`),
+#                               or why it was dropped (`dropped`)
 #   coord/finding.json          finding_facts: the finding's issue as
 #                               misbehavior.sh read it (state, owed step, a
 #                               person's answer, stopgaps), the tick's input
