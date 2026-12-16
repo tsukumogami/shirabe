@@ -1,0 +1,456 @@
+---
+schema: design/v1
+status: Draft
+problem: |
+  A coordinate run reads its authority once, in `start_posture`, and every
+  later decision works from that capture: land combines it with a fresh read
+  so that a start deny is never lifted, close and release read nothing new,
+  `need-check.sh` routes from the stored read, and `dispatch-worker.sh`
+  builds a successor's grant from it. niwa#1020 changes a running session's
+  grant and level in place and retasks it, so a manager now resumes holding
+  authority its run doesn't know about, or without authority its run still
+  thinks it has.
+upstream: docs/prds/PRD-coordinator-authority-on-resume.md
+---
+
+# DESIGN: Coordinator authority on resume
+
+## Status
+
+Draft
+
+## Context and Problem Statement
+
+The coordinate skill reads authority in exactly one place. The
+`start_posture` state runs `posture-read.sh`, which calls `niwa authority
+check --json --session <id> -C <instance> --point merge-pr --point
+close-issue --point cut-release` with a three-second bound, folds niwa's
+answer and the workspace's permission settings into a per-step verdict
+(`permit`, `confirm`, `deny` or `unread`, each with a `why` and a `source` of
+`grant` or `workspace`), stores the detail in context key `coord/posture.json`
+and seals a `POSTURE` token to that state's entry. Nothing re-enters
+`start_posture` once the run is past it. The `wait` hub routes each event
+straight to its handler, `reconcile` only re-checks the seal on the start
+capture, and re-invoking the skill in the same Claude session resumes the run
+where it stands.
+
+After start, four things act on that one read:
+
+- **Land and merge.** `land-check.sh` and `land-merge.sh` call
+  `bl_merge_posture` (`scripts/board-lib.sh`), which reads the start capture
+  and a fresh `posture-read.sh --no-seal --detail`, and keeps the stricter of
+  the two. The one exception lets a fresh grant answer replace a start value
+  that wasn't `deny`. A start `deny` is never lifted, so a manager that
+  started without `merge-pr` and was given it stays denied at land.
+  `merge-exec.sh` then does its own live check of `merge-pr` before the
+  command.
+- **Close and release.** The template's prose tells the agent to act "where
+  the posture permits", and no script reads again. In practice the agent
+  reads the start capture.
+- **Routing of a step the run can't take.** `need-check.sh` reads the stored
+  `coord/posture.json` `.grant_check` to decide whether a held step goes to
+  the dispatcher's instance, the run's `reports-to`, or a person.
+- **Dispatch.** `dispatch-worker.sh` resolves `grant: own` (a successor
+  carrying the run's grant) from the stored `grant_check`, on the comment's
+  assumption that "niwa never changes a running session's grant". niwa
+  refuses a grant wider than the dispatcher's live one (exit 11), so a stale
+  wide grant fails the dispatch instead of passing silently, but a stale
+  narrow one passes less than the manager now holds.
+
+niwa#1020 breaks the assumption under all four. `niwa authority change`
+updates a session's grant or level, the gate and `niwa authority check` follow
+at once, and niwa retasks the session with a notice saying what changed.
+The notice is delivered on the session's next wake, which may be much later,
+and it can be lost; it carries no stable marker and no change times. So the
+run can't wait for the notice and parse it. It has to read niwa's answer
+itself, at the points where the answer decides something.
+
+The PRD sets what the run must do, and this design answers each piece:
+
+- Every resume reads the answer before the next finishing step or dispatch,
+  whether or not a notice came, and the run never tries to recognise a
+  notice (R1). The notice and every other message are never a source of
+  authority (R2).
+- Each merge, close and release reads the answer at the step and decides from
+  that read (R3). A fresh answer that lets the session take a step is taken
+  even when an earlier read said no (R4), and one that doesn't is handed over
+  at once (R5). Teardown keeps its source, the permission settings and the
+  launch mode, since niwa has no teardown point.
+- A workspace deny or ask rule naming a step's command still holds the step,
+  and the run hands it to a person naming the rule rather than triggering the
+  prompt (R6). Every hand-off names each cause that applies: the grant, a
+  workspace rule, an unreadable read, or a record row (R7).
+- The run records what it holds and since when, as authority entries written
+  at start and on each difference, shown in the progress view and never read
+  back to decide anything (R8). Record rows can still hold a step but never
+  let the run take one the answer doesn't allow (R9).
+- A dispatch passes only authorities the latest accepted read shows, and the
+  run reads before a dispatch that passes any (R10). An unreadable read holds
+  every finishing step and every authority-passing dispatch, with no fall-back
+  to an earlier read (R11).
+- The run keeps its units, legs, rows and review rounds through all of this;
+  only authority entries are added (R12). It reads only through `niwa
+  authority check`, never niwa's record files (R13), at most one read per
+  resume and one per step or dispatch, plus the merge's existing second read
+  (R14), and keeps no grant model of its own (R15).
+
+The planned `DESIGN-coordinator-authority-settled-steps.md` (Planned, not
+built) already decides a single reader, `authority-read.sh`, and a per-step
+fresh read at each finishing state. Its build waits on niwa answers that this
+feature doesn't need. This design has to land without it and leave nothing
+that work would have to undo.
+
+## Decision Drivers
+
+- **The notice is a wake-up, not data.** It can arrive late, arrive twice
+  (several changes while busy), or never arrive, and its text isn't a stable
+  format. Anything that keys on it misses changes; anything that parses it
+  trusts a message.
+- **Decide from a read made at the decision.** A read made at resume can be
+  stale by the time the step comes; only a read at the step closes that gap.
+- **Narrowing must never wait; widening must never be vetoed by history.**
+  The current `bl_merge_posture` rule gets the first half right and the
+  second wrong.
+- **Keep the run's place.** The run carries units, legs, review rounds and
+  record rows that a restart or re-reconcile would disturb.
+- **One reader.** Every niwa authority call under `skills/coordinate/` should
+  go through one script, so the settled-steps work moves one place, not many.
+- **koto's shape.** States act on entry (`default_action`), route on gates
+  and evidence, and a `wait` edge must never let a gate match beside an
+  event's edge. The design has to fit that, using patterns the template
+  already uses.
+- **Cost.** Each read is a process start and up to three seconds. A resume
+  and each step can afford one; a loop of reads cannot.
+- **Public repo.** Nothing here may name private material.
+
+## Considered Options
+
+### Decision 1: How a resume re-enters the authority read
+
+Today no edge out of `wait` reads authority. R1 needs a read on every resume,
+before the next finishing step or dispatch, without recognising the notice,
+and R12 needs the run to keep its place.
+
+**Chosen: a `resume_read` state between `wait` and every handler.** Each of
+`wait`'s event edges targets `resume_read` instead of its handler, carrying
+the event in a `context_assignments` entry (`resume_event: <event>`).
+`resume_read`'s default action runs `authority-refresh.sh`, which reads the
+answer once, writes `coord/authority.json` and any authority entries, and
+exits 0 whatever the read returned (an unreadable read is a result, not a
+failure of the state). Its transitions route on a `context-matches` gate over
+`resume_event`, one edge per event, to the same handler the event reaches
+today. This is the pattern `leg_pick` already uses to route on what its
+action wrote.
+
+*Alternative: re-enter `start_posture`.* Routing resumes back through
+`start_posture` would reuse the existing reader and seal, but `start_posture`
+leads into `record_find` and `reconcile`, so every resume would re-run the
+start path. That breaks R12 (the run keeps its place) and makes each resume
+cost a reconcile. Rejected.
+
+*Alternative: an `authority` event the agent ticks when it sees a notice.*
+This keys the read on the notice, which R1 rules out: a lost notice means no
+read, and a missed recognition means the same. Rejected.
+
+*Alternative: add the read to each handler's first action.* Every handler
+already starts with a read, so the refresh could be appended to each. That is
+twenty places to keep in step, and a handler revisited for reasons other than
+a resume would read again, breaking R14's one read per resume. Rejected.
+
+### Decision 2: How a step combines the fresh answer with what came before, and tells a grant refusal from a workspace rule
+
+R4 says a fresh answer can widen; R5 says it narrows at once; R6 says
+workspace rules still win; R7 says the hand-off names every cause; R9 says
+record rows narrow and never widen.
+
+**Chosen: the step's own read decides the grant part; the workspace part is
+read fresh beside it; nothing stored can widen.** At each merge, close and
+release the run reads the answer for that step's point and the permission
+settings for that step's command (both already done by `posture-read.sh
+--no-seal --detail`, restricted to one point). The step's verdict is the
+stricter of the grant verdict and the workspace verdict, each keeping its
+`source` and `why`, then any record row that holds the step. The start
+capture is not an input. `bl_merge_posture` loses its "start deny is never
+lifted" rule and its start-capture read; it becomes the stricter-of fold over
+one fresh detail read. A hand-off lists every input that held the step: the
+grant's `why` ("the grant holds close-issue; needs merge-pr", or the decider
+niwa names), the workspace rule (`deny Bash(gh pr merge:*)`), the failed read
+(`lookup: failed (timeout)`), and the row.
+
+The `source` field already separates the two kinds of refusal; this design
+keeps it and stops discarding the second cause when the first one wins. A
+step held by both a workspace rule and the grant names both, so the owner
+knows that adding `merge-pr` alone won't let the manager merge.
+
+*Alternative: keep stricter-of-start-and-fresh.* It's the current rule and
+it is safe against a grant that widens by mistake, but it vetoes every
+legitimate widening, which is the main journey this feature exists for (a
+manager given `merge-pr` merges the next PR itself). Rejected.
+
+*Alternative: refresh the stored capture at resume and keep reading it at
+the step.* One read per resume, none per step. A change that lands between
+the resume and the step (a long review, a second retask still queued) would
+be missed, and R3 asks for the step's own read. Rejected.
+
+### Decision 3: Where the reads live, and how this sequences against the settled-steps design
+
+R3 asks for a read at each merge, close and release; R10 for a read before a
+dispatch that passes an authority; R13 for one way to read. The settled-steps
+design plans `authority-read.sh` as the only code running `niwa authority
+check` and `settle-check.sh` as a check action at each finishing state, but
+neither is built and their build waits on niwa work this feature doesn't
+need.
+
+**Chosen: build `authority-read.sh` now, to the settled-steps contract, and
+put the step reads in the scripts that already guard each step.**
+`authority-read.sh` takes `--session`, `-C`, one or more `--point`, and
+`--json`; it runs the bounded `niwa authority check`, validates the answer
+exactly as `posture-read.sh` does today, and prints the validated answer or
+`lookup: failed (<how>)`. `posture-read.sh`, `merge-exec.sh`'s check,
+`state-stored-set.sh --rules` and the new `authority-refresh.sh` call it
+instead of niwa. The per-step reads go where each step is guarded today:
+`land-check.sh` and `land-merge.sh` (merge, via `bl_merge_posture`), a new
+`step-read.sh --step close|release` that the close-out and release states
+run as their first action, and `dispatch-worker.sh` before any dispatch whose
+`grant` is non-empty or `own`. `need-check.sh` routes from
+`coord/authority.json` (the latest accepted read) instead of
+`coord/posture.json`.
+
+When the settled-steps work is built, `settle-check.sh` replaces
+`step-read.sh` and the merge path's fold, and reuses `authority-read.sh`
+unchanged. This design adds no stored verdict that work would have to stop
+reading: the only new stored thing is the authority entries, which nothing
+reads to decide.
+
+*Alternative: wait for the settled-steps build.* The cleanest end state, but
+it ties this feature to niwa work (a root-session answer, a teardown point, a
+review declaration) that has no date, while niwa#1020 makes the stale-grant
+problem real as soon as it ships. Rejected.
+
+*Alternative: per-step reads inline in each script, no shared reader.* Fewer
+files now, but four scripts would each carry the validation and the bound,
+and R13's "one authority reader once that reader exists" would need a second
+pass. Rejected.
+
+### Decision 4: Where the authority entries live and how "since when" is computed
+
+R8 needs entries at start and on each difference, a held-since per authority
+that resets on a regain, a progress view that shows it, and no reader that
+decides from it. niwa's check answer carries no change times, and its
+notice carries none either.
+
+**Chosen: an append-only record key, `record/authority.jsonl`, written only
+by `authority-refresh.sh` and the start read.** Each line is `{at, kind,
+authority|level, read}`, with `kind` one of `start`, `gained`, `lost`,
+`moved` or `unreadable`, `at` the time the run's read returned, and `read`
+the koto log sequence of the read. The writer compares the new accepted read
+with `coord/authority.json` (the previous accepted read) and appends one line
+per difference. Held-since for an authority is the `at` of its latest
+`start` or `gained` line with no later `lost`. `progress-view.sh` prints one
+`Authority:` line per held authority and one for the level. It lives under
+`record/` so a takeover's carry list (which copies `record/`) keeps the
+history; `coord/authority.json` is not carried, and the successor's own
+start read begins afresh.
+
+The time is the run's read time, not the change time. A change made at 10:00
+to a manager that resumes at 14:00 is recorded at 14:00. That is the best
+the run can know without parsing the notice or niwa's files, and the entry
+says it is the run's read time.
+
+*Alternative: read the change history from `niwa authority show --json`.*
+That carries niwa's own `at`, but it is a second command with its own schema,
+and R13 limits the run to `niwa authority check`. Raised to niwa as a
+question (whether `check --json` could carry the times) rather than worked
+around.
+
+*Alternative: keep the entries in `coord/` beside the read.* Simpler to
+write, but a takeover would drop the history, and the record is where a
+reader looks for what the run did. Rejected.
+
+## Decision Outcome
+
+A resume passes through one new state, `resume_read`, which reads niwa's
+answer once and records what changed, then routes to the handler the event
+would have reached. Each finishing step reads again for its own point and
+decides from that read and a fresh read of the workspace rules, so a grant
+added after start is taken and a grant removed is handed over at the next
+step, whichever comes first. The start capture stops deciding anything after
+start. A hand-off names every cause that held it, with the grant and the
+workspace rule kept apart by the `source` field the run already has. A
+dispatch reads before passing any authority and passes only what that read
+shows. Every read goes through `authority-read.sh`, built now to the
+settled-steps contract so that work replaces the step guards and not the
+reader. What the run holds and since when is an append-only record key that
+the progress view prints and nothing else reads.
+
+The pieces fit because each one reads at the point it decides. The resume
+read keeps the run's view current for routing (`need-check.sh`) and for the
+record; the step reads close the gap between a resume and the step; the
+dispatch read closes it for workers. None of them trusts a stored read to
+widen, and an unreadable read holds rather than falling back.
+
+## Solution Architecture
+
+Paths are under `skills/coordinate/` unless named otherwise.
+
+### Components
+
+| Component | Kind | Change |
+|-----------|------|--------|
+| `scripts/authority-read.sh` | new | The one reader. Bounded `niwa authority check --json --session <id> -C <root> --point ...` (default three seconds, `NIWA_LOOKUP_SECONDS`), validation moved from `posture-read.sh`, output the answer or `lookup: failed (<how>)` with exit 0 on both. |
+| `scripts/authority-refresh.sh` | new | `resume_read`'s action. One read of all three points; on accepted, writes `coord/authority.json` and appends entries to `record/authority.jsonl` for each difference; on unreadable, appends an `unreadable` entry (once per run of consecutive failures) and writes `coord/authority.json` as `{lookup: failed, how}`. |
+| `scripts/step-read.sh` | new | First action of the close-out and release states: one read for the step's point plus the workspace rules for the step's command, printing `take`, `hand-over` or `hold` with every cause. Replaced by `settle-check.sh` when the settled-steps work is built. |
+| `scripts/posture-read.sh` | changed | Calls `authority-read.sh` instead of niwa; gains `--point <p>` to restrict a no-seal read to one step. Start behaviour unchanged, plus writing the `start` entries. |
+| `scripts/board-lib.sh` (`bl_merge_posture`) | changed | Drops the start-capture input and the "start deny never lifted" rule; folds one fresh detail read (grant and workspace, stricter wins) and returns every cause. |
+| `scripts/need-check.sh` | changed | Reads `coord/authority.json` instead of `coord/posture.json`. A failed latest read routes to a person with the failure named. |
+| `scripts/dispatch-worker.sh` | changed | Before a dispatch whose `grant` is non-empty or `own`, calls `authority-read.sh`. Passes only authorities that read shows held; `own` resolves from that read. An unreadable read refuses the dispatch with exit and reason; a dispatch with no grant doesn't read. Removes the "niwa never changes a running session's grant" comment. |
+| `../execute/scripts/merge-exec.sh` | changed | Its check runs through the coordinate reader when called from a coordinate run (the reader path is passed in); behaviour unchanged. |
+| `scripts/state-stored-set.sh` (`--rules`) | changed | Calls `authority-read.sh` (no point). |
+| `scripts/progress-view.sh` | changed | Prints `Authority:` lines from `record/authority.jsonl`. |
+| `koto-templates/coordinate.md` | changed | New `resume_read` state; every `wait` edge retargeted through it; close-out and release states run `step-read.sh` first; prose that says "where the posture permits" says "where the step's read lets the session take it". |
+| `references/state-keys.md` | changed | Documents `coord/authority.json`, `record/authority.jsonl`, `resume_event`. |
+
+### The resume path
+
+```
+wait --(event E)--> resume_read [authority-refresh.sh]
+                       |  context: resume_event = E
+                       +--(resume_event matches E)--> handler(E)   # unchanged target
+```
+
+`authority-refresh.sh` never fails the state: an unreadable read is written
+as data and the run continues to the handler, which then meets R11's hold at
+its next step or dispatch. `resume_read` has no evidence of its own, so an
+idle tick at `wait` still appends nothing; the read happens only when an
+event leaves `wait`.
+
+### A finishing step
+
+```
+step state --> step-read.sh --step S          (close, release)
+           --> land-check / land-merge        (merge, via bl_merge_posture)
+                 read = authority-read.sh --point P(S)
+                 grant verdict  <- read        (take only if held, decider
+                                                session, author exclusion off)
+                 workspace verdict <- deny/ask rules and hooks for S's command
+                 rows <- record rows that hold S
+                 result = stricter of all three; causes = every non-take input
+```
+
+`take` proceeds. `hand-over` goes to the person, dispatcher or
+`reports-to` that `need-check.sh` names from `coord/authority.json`, with
+every cause in the hand-off text. `hold` (an unreadable read) takes nothing
+and says so in the next report. A merge keeps its second read in
+`merge-exec.sh`; R14 allows it.
+
+### Data
+
+`coord/authority.json` (context key, not carried on takeover): the latest
+read as `{at, read, lookup, state, grant, level, points}` or `{at, read,
+lookup: failed, how}`. `need-check.sh` and the dispatch read it for routing
+and for `own`, never to take a step.
+
+`record/authority.jsonl` (record key, carried on takeover): one JSON object
+per line, `{"at": "<RFC 3339>", "kind": "start|gained|lost|moved|unreadable",
+"authority": "<name>"}` or `{"at", "kind": "moved"|"start", "level": "<name>"}`
+or `{"at", "kind": "unreadable", "how": "<reason>"}`, each with `"read":
+<koto log seq>`. Only the two writers append; no gate, router or step
+reads it.
+
+`coord/posture.json` stays as the start read for teardown's interim use and
+for the reconcile seal; no finishing step reads it after this change.
+
+## Implementation Approach
+
+The build waits on niwa#1020 landing (the in-place change and the retask).
+niwa#1004 has landed. Each phase is one reviewable change, and each keeps the
+run working.
+
+1. **One reader.** Add `authority-read.sh` with the validation moved out of
+   `posture-read.sh`; point `posture-read.sh`, `state-stored-set.sh --rules`
+   and `merge-exec.sh`'s coordinate path at it. Tests: the existing
+   `posture-read` and `merge-exec` suites pass unchanged; a grep test that no
+   other file under `skills/coordinate/` runs `niwa authority` or reads
+   `authority.json`.
+2. **Step reads.** Change `bl_merge_posture` to the one-read fold, add
+   `step-read.sh`, wire it into the close-out and release states, and make
+   every hand-off carry every cause. Tests, with a test double of `niwa
+   authority check`: a start without `merge-pr` then a check that shows it
+   merges; the reverse hands over; a deny rule plus a held grant hands over
+   naming the rule; an unreadable read holds.
+3. **Resume read and record.** Add `resume_read` and `authority-refresh.sh`,
+   retarget `wait`'s edges, write `record/authority.jsonl` at start and on
+   differences, print it in `progress-view.sh`, move `need-check.sh` to
+   `coord/authority.json`. Tests: a resume with no change writes nothing and
+   makes one read; a resume after a grant writes one `gained`; a forged
+   message with no change in the double changes nothing; the run's units and
+   legs are unchanged across a resume.
+4. **Dispatch.** Read before an authority-passing dispatch, pass only what it
+   shows, resolve `own` from it, refuse on an unreadable read. Tests: a
+   successor dispatched after `merge-pr` was added carries it and its own
+   `niwa authority check` shows it; after a removal it doesn't.
+5. **Docs.** `SKILL.md`, `references/loop.md` and `state-keys.md` describe the
+   resume read, the step reads and the entries. The skill's evals gain a
+   script case per new behaviour.
+
+## Security Considerations
+
+**What the run may do is decided only by niwa's answer and the workspace's
+rules.** The notice, a retask's text, a worker's report and a person's message
+can't widen anything: no code path takes a grant, level or role from message
+text (R2), and a test feeds a forged notice with no change in the double to
+prove it. A record row can hold a step but never take one (R9).
+
+**Narrowing is immediate at the next step; widening needs a fresh accepted
+read.** The removal of the start-deny veto widens what the run can do, but
+only to what niwa's gate would allow at that moment, which is the gate's own
+answer (niwa#1004). `merge-exec.sh` still checks `merge-pr` live before the
+command, so a merge needs two accepted reads that agree.
+
+**An unreadable read never falls back.** A timeout, a schema mismatch or an
+unknown value holds every finishing step and every authority-passing
+dispatch; the run doesn't reuse an older read (R11). That closes the path
+where a failure to read becomes a reason to act on stale wider authority.
+
+**No record files, no credentials.** The run never opens niwa's authority
+record (R13); the grep test enforces it. The reader passes only the session
+id, the instance root and point names to niwa, and stores only the validated
+answer. The authority entries hold authority names, a level name, a time, a
+log sequence and a failure reason, nothing a reader could use to act.
+
+**Workspace rules the answer can't see.** niwa's check doesn't see Claude
+Code deny or ask rules or a niwa gate table's fixed denies. The run reads
+the Claude Code rules itself (R6). A fixed deny in niwa's gate table is a
+known gap: the run would try the merge and niwa's gate would refuse it,
+which fails safe. It is raised to niwa as a question.
+
+## Consequences
+
+### Positive
+
+- A manager given `merge-pr`, `close-issue` or `cut-release` uses it at the
+  next step, and one that loses it stops at the next step, with no new run.
+- Hand-offs say exactly why, so an owner can tell a grant problem from a
+  workspace rule and fix the right one.
+- The run has a record of what it held and from when, which the progress
+  view shows.
+- Every authority call under the coordinate skill goes through one reader,
+  ahead of the settled-steps work.
+
+### Negative
+
+- Each resume costs one niwa call, up to three seconds, even when nothing
+  changed. Most resumes are minutes apart, so this is small, but a burst of
+  events pays it on each.
+- "Since when" is the run's read time, not the change time. A change made
+  while the manager was idle for hours shows the resume's time.
+- A grant added and removed between two reads leaves no entry.
+- `step-read.sh` is an interim script that the settled-steps work replaces.
+
+### Mitigations
+
+- The read is bounded, and an idle tick at `wait` makes none.
+- The entry names its time as the run's read time; niwa is asked whether its
+  check answer could carry change times.
+- `step-read.sh` has the same inputs and outputs `settle-check.sh` plans, so
+  the replacement changes one state's action, not the callers.
