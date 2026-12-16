@@ -399,6 +399,79 @@ log_to "$S" dispatch_check reconcile; log_to "$S" reconcile pick_facts
 (cd "$WS" && NIWA_LISTING="$T/own-listing2.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
 eq "kept identities pair two siblings with one slug, each with its own row" "live listed|live listed" "$(own "${P40}alpha")|$(own "${P40}beta")"
 
+echo "== roadmap: a holding is stopped by its own worker's Claude jobs =="
+# A holding is stopped when the Claude jobs paired with its worker are all
+# finished (worker-join.sh wj_jobs_finished): by the kept session name, by
+# the kept Claude session id, else by the full topic. A finished job whose
+# name only shares a sibling's 40-character slug decides nothing for this
+# holding, two finished jobs of different names matching one topic leave it
+# active, and a failed read of `claude agents --json --all` (testdata/claude)
+# leaves every holding not stopped. deferral-check.sh counts what pick counts.
+export DC_CLAUDE_HOME="$T/claude-pair" DC_CLAUDE_CLI="$HERE/testdata/claude"
+unset CLAUDE_AGENTS CLAUDE_AGENTS_MODE
+mkdir -p "$DC_CLAUDE_HOME/jobs"
+pjob() { # pjob <id> <session name> <state> [session id]
+    mkdir -p "$DC_CLAUDE_HOME/jobs/$1"
+    jq -nc --arg n "$2" --arg s "$3" --arg i "${4:-}" '{name: $n, state: $s} + (if $i == "" then {} else {sessionId: $i} end)' \
+        > "$DC_CLAUDE_HOME/jobs/$1/state.json"
+}
+PSID=7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+pjob e1e1e1e1 sname-0000a001 done
+pjob e2e2e2e2 swork-0000a002 working
+pjob e3e3e3e3 shared-0000a003 done
+pjob e4e4e4e4 shared-0000a004 working
+pjob e5e5e5e5 renamed-0000a005 stopped "$PSID"
+pjob e6e6e6e6 amb-0000a006 done
+pjob e7e7e7e7 amb-0000a007 done
+PAIR_HOLDINGS=$(jq -nc \
+    --argjson a "$(holding sname "$(dr 91 '#91')")" \
+    --argjson b "$(holding swork "$(dr 92 '#92')")" \
+    --argjson c "$(holding "${P40}gamma" "$(dr 93 '#93')")" \
+    --argjson d "$(holding "${P40}delta" "$(dr 94 '#94')")" \
+    --argjson e "$(holding sid "$(dr 95 '#95')")" \
+    --argjson f "$(holding amb "$(dr 96 '#96')")" \
+    '[$a, $b, $c, $d, $e, $f]')
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$PAIR_HOLDINGS" '.holdings = $h')"
+for n in 91 92 93 94 95 96; do pr $n OPEN true; done
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+only_live "$S"
+keep_id() { # keep_id <topic> <identity-json>
+    printf '%s' "$2" > "$T/pair-id.json"
+    bash "$HERE/state-holding.sh" --session "$S" --topic "$1" --identity "$T/pair-id.json" >/dev/null 2>"$T/err" || cat "$T/err" >&2
+}
+keep_id sname '{"session_name": "sname-0000a001"}'
+keep_id swork '{"session_name": "swork-0000a002"}'
+keep_id "${P40}gamma" '{"session_name": "shared-0000a003"}'
+keep_id "${P40}delta" '{"session_name": "shared-0000a004"}'
+keep_id sid "$(jq -nc --arg i "$PSID" '{session_id: $i}')"
+(cd "$WS" && bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+sp_of() { facts | jq -r --arg w "$1" '.holdings[] | select(.worker == $w) | "stopped \(.stopped)"'; }
+eq "a kept session name whose job finished is stopped" "stopped true" "$(sp_of sname)"
+eq "a kept session name whose job is working is not" "stopped false" "$(sp_of swork)"
+eq "two topics sharing 40 characters are each decided by their own job" "stopped true|stopped false" \
+    "$(sp_of "${P40}gamma")|$(sp_of "${P40}delta")"
+eq "a kept Claude session id pairs the job whose name differs" "stopped true" "$(sp_of sid)"
+eq "two finished jobs of different names matching one topic leave it not stopped" "stopped false" "$(sp_of amb)"
+eq "  ... and the stopped holdings leave the active count" 3 "$(facts | jq -r .active)"
+PAIR_ACTIVE=$(facts | jq -r .active)
+log_to "$S" pick_facts pick
+log_evidence "$S" pick '{"choice":"dispatch","unit":"beta"}'
+log_to "$S" pick dispatch_check
+(cd "$WS" && bash "$HERE/deferral-check.sh" --session "$S" >/dev/null 2>"$T/err")
+eq "deferral-check counts the stopped, shared-prefix and ambiguous cases as pick does" "$PAIR_ACTIVE" \
+    "$(jq -r .active "$KOTO_STORE/context/$S/coord/dispatch_check.json")"
+log_to "$S" dispatch_check reconcile; log_to "$S" reconcile pick_facts
+(cd "$WS" && CLAUDE_AGENTS_MODE=fail bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "a failed read of Claude's agent listing leaves every holding not stopped" "0 6" \
+    "$(facts | jq -r '"\([.holdings[] | select(.stopped == true)] | length) \(.active)"')"
+log_to "$S" pick_facts pick
+log_evidence "$S" pick '{"choice":"dispatch","unit":"beta"}'
+log_to "$S" pick dispatch_check
+(cd "$WS" && CLAUDE_AGENTS_MODE=fail bash "$HERE/deferral-check.sh" --session "$S" >/dev/null 2>"$T/err")
+eq "  ... and deferral-check counts the same" 6 "$(jq -r .active "$KOTO_STORE/context/$S/coord/dispatch_check.json")"
+export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME" DC_CLAUDE_CLI="$T/claude-cli"
+
 echo "== skeleton: a worker removed with niwa frees its slot =="
 # End to end on one input. dispatch-worker.sh dispatches one unit on the leg
 # path, passing --json to the testdata niwa stand-in, whose niwa.dispatch/v1

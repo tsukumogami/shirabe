@@ -197,6 +197,63 @@ gate; eq "  ... and once its leg is resolved it is merged and waiting for teardo
 rm -f "$KOTO_STORE/requests/$REQ.json"
 export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
 
+
+echo "== a message-path worker gone from niwa, or paired by its kept identity =="
+# On the message path a merged holding's worker has finished when niwa's
+# listing no longer shows it (worker-join.sh wj_liveness reads it gone), or
+# when the Claude jobs paired with it by its kept session name are all
+# finished, whatever a job matching its topic reads. A listing that shows it,
+# or one that can't be read, leaves it live. Run from a niwa workspace made
+# here, the listing the testdata/niwa stand-in's.
+HWS="$T/ws-handover"
+mkdir -p "$HWS/.niwa" && : > "$HWS/.niwa/workspace.toml"
+HWS=$(cd -P "$HWS" && pwd -P)
+export DC_CLAUDE_HOME="$T/claude-gone"
+mkdir -p "$DC_CLAUDE_HOME/jobs"
+hrow() { jq -nc --arg s "$1" '{name: ("ws+" + $s), session_name: $s, path: "/p"}'; }
+printf '%s\n' "$(hrow worker_f2-0000aaa2)" | jq -sc . > "$T/h-listing.json"
+printf '%s\n' "$(hrow worker_f2-0000aaa2)" "$(hrow worker_f3-0000aaa3)" | jq -sc . > "$T/h-listing-both.json"
+# keep_f3_id: worker-f3 keeps the session name renamed-0000eee3 beside its
+# holding, in the record's holdings key as a write with --identity leaves it.
+keep_f3_id() {
+    koto context get "$SR" record/holdings \
+        | jq -c 'map(if .worker == "worker-f3" then . + {identity: {session_name: "renamed-0000eee3"}} else . end)' \
+        | koto context add "$SR" record/holdings
+}
+merged_rec() { record '[]' | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""'; }
+# hgate <listing file>: the gate from the workspace, as gate prints it.
+hgate() {
+    (cd "$HWS" && NIWA_LISTING=$1 bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/gate")
+    G="$? $(awk '/^  [^:]*: / { sub(/^  /, ""); sub(/: .*/, ""); printf "%s%s", s, $0; s = "," }' "$T/gate")"
+    echo "     gate: $G"
+}
+seed "$(merged_rec)"
+hgate "$T/h-listing.json"
+eq "a merged message-path worker niwa no longer lists has finished" "1 not-told worker-f2" "$G"
+hgate "$T/h-listing-both.json"
+eq "  ... one niwa still lists, with no job seen here, is live" "1 not-told worker-f2,not-told worker-f3" "$G"
+hgate ""
+eq "  ... and one whose listing can't be read is live" "1 not-told worker-f2,not-told worker-f3" "$G"
+job f3f3f3f3 renamed-0000eee3 done
+job f4f4f4f4 worker_f3-0000eee4 working
+seed "$(merged_rec)"
+keep_f3_id
+hgate "$T/h-listing-both.json"
+eq "a merged worker whose job paired by its kept session name finished has finished, a topic match running notwithstanding" \
+    "1 not-told worker-f2" "$G"
+seed "$(merged_rec)"
+hgate "$T/h-listing-both.json"
+eq "  ... with no kept identity the topic's running job keeps it live" "1 not-told worker-f2,not-told worker-f3" "$G"
+rm -rf "$DC_CLAUDE_HOME/jobs/f4f4f4f4"
+seed "$(merged_rec | jq -c '.holdings[1].return_path = "leg req-gone:deliver"')"
+keep_f3_id
+jq -nc '{legs: {deliver: {disposition: "open", bound_child: "w"}}}' > "$KOTO_STORE/requests/req-gone.json"
+hgate "$T/h-listing.json"
+eq "a leg-bound row still reads its leg: open, it is live whatever niwa and its job say" \
+    "1 not-told worker-f2,not-told worker-f3" "$G"
+rm -f "$KOTO_STORE/requests/req-gone.json"
+export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
+
 echo "== rule rows =="
 EVENTS='[{"standing":"s1","kind":"pause","on":"Feature 3","until":"lifted","what":"hold the third lane","owner":"the human","relayed_by":"","set":"2026-09-26T08:00Z"},
  {"standing":"s2","kind":"approval","on":"","until":"","what":"ship the docs first","owner":"the human","relayed_by":"","set":"2026-09-26T08:01Z"}]'

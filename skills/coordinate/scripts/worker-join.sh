@@ -88,6 +88,27 @@
 #       its dispatch_id, session_name, its `name` as instance_name, and the
 #       root. A row carries no Claude session id.
 #
+#   wj_jobs_finished <holding-json>
+#       Whether the holding's worker has stopped on this host: 0 when at
+#       least one Claude job under ${DC_CLAUDE_HOME:-$HOME/.claude}/jobs
+#       pairs with it and every one that does is finished
+#       (dispatch-common.sh dc_job_finished, given the job's dc_job_row, so
+#       a state file that reads done while `claude agents --json --all`
+#       shows its live pid is not finished, shirabe#1594); 1 when none
+#       pairs or one of them is unfinished; 2 when a read failed (a state
+#       file that can't be parsed, or the agents listing, shirabe#2134). A
+#       job pairs by the holding's worker, not by a grep for its topic: its
+#       state file's `.name` equals the kept `session_name`, or its
+#       `.sessionId` equals the kept `session_id`. A holding that keeps
+#       neither (no identity, or one with only a dispatch id or an instance
+#       name) falls back to the full-topic match, `<niwa slug>-<8 hex>`
+#       (dc_session_matches, the slug cut at 40 characters), and two or more
+#       distinct session names among those jobs read 1: a sibling whose
+#       topic shares the first 40 characters may own one of them. Kept
+#       values are compared as data only. Needs no open step: it reads no
+#       niwa listing. Only 0 frees anything, so every doubt reads as not
+#       finished.
+#
 # It also holds rd_idle and rd_deadline, the pure-bash deadline every read
 # here and in reconcile runs under (reconcile-deps.sh sources this file).
 #
@@ -377,4 +398,49 @@ wj_storable() {
 wj_row_identity() {
     printf '%s' "$1" | jq -c -L "$WJ_HERE" --arg r "${2:-}" 'include "state-schema";
         {dispatch_id, session_name, instance_name: .name, workspace_root: $r} | identity_clean'
+}
+
+wj_jobs_finished() {
+    local h=$1 home=${DC_CLAUDE_HOME:-$HOME/.claude} id sn sid topic slug f fields name job row seen=0 first=""
+    id=$(printf '%s' "$h" | jq -c -L "$WJ_HERE" 'include "state-schema";
+        if type == "object" then .identity // {} | identity_clean else error("not an object") end' 2> /dev/null) || return 2
+    sn=$(printf '%s' "$id" | jq -r '.session_name // ""')
+    sid=$(printf '%s' "$id" | jq -r '.session_id // ""')
+    [ -d "$home/jobs" ] || return 1
+    declare -F dc_job_finished > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 2
+    if [ -n "$sn" ] || [ -n "$sid" ]; then
+        # A grep for the kept values picks the few state files worth
+        # parsing; jq then compares them exactly.
+        while IFS= read -r f; do
+            fields=$(jq -r --arg n "$sn" --arg s "$sid" \
+                'if type != "object" then error("not an object")
+                 elif ($n != "" and (.name // "") == $n) or ($s != "" and (.sessionId // "") == $s) then "pair"
+                 else "" end' "$f" 2> /dev/null) || return 2
+            [ "$fields" = pair ] || continue
+            job=${f%/state.json}
+            job=${job##*/}
+            row=$(dc_job_row "$job") || return 2
+            dc_job_finished "$home" "$job" "$row" > /dev/null || return 1
+            seen=1
+        done < <(grep -lF ${sn:+-e "$sn"} ${sid:+-e "$sid"} -- "$home"/jobs/*/state.json 2> /dev/null)
+        [ "$seen" = 1 ]
+        return
+    fi
+    topic=$(printf '%s' "$h" | jq -r '.worker // ""')
+    slug=$(dc_niwa_slug "$topic")
+    [ -n "$slug" ] || return 1
+    while IFS= read -r f; do
+        name=$(jq -r '.name // "" | strings' "$f" 2> /dev/null) || return 2
+        dc_session_matches "$topic" "$name" || continue
+        # A second session name among the matches: whose job is whose is
+        # unknown, so not finished.
+        [ -z "$first" ] || [ "$first" = "$name" ] || return 1
+        first=$name
+        job=${f%/state.json}
+        job=${job##*/}
+        row=$(dc_job_row "$job") || return 2
+        dc_job_finished "$home" "$job" "$row" > /dev/null || return 1
+        seen=1
+    done < <(grep -lF -- "$slug-" "$home"/jobs/*/state.json 2> /dev/null)
+    [ "$seen" = 1 ]
 }

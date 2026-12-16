@@ -84,9 +84,10 @@
 # (a Verified head and its Pull request cell cleared by a confirmed merge,
 # waiting for its worker's teardown; or a linked pull request GitHub reads
 # merged, when state-common.sh lib_link_merge_frees says its worker has
-# nothing left), stopped (its worker's Claude jobs on this host are all
-# finished, dispatch-common.sh dc_topic_stopped: kept until its pull request
-# merges, draft or not, with nothing running for it) or active; only active
+# nothing left), stopped (the Claude jobs on this host paired with its worker,
+# by its kept session name or id or else its full topic, are all finished,
+# worker-join.sh wj_jobs_finished: kept until its pull request merges, draft
+# or not, with nothing running for it) or active; only active
 # ones count against the cap (shirabe#1419). Stopped is a mark beside the
 # others, not an exclusive class: it takes a row out of the active count
 # only, so a stopped row that is also parked still counts as parked toward

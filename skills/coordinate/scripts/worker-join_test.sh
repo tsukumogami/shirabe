@@ -15,10 +15,14 @@
 # instance name after the `+`, a longer topic sharing its prefix never pairs,
 # and two matches read ambiguous; a step reads the listing once for every
 # holding; identity_clean keeps the members that hold their shape and drops
-# the rest.
+# the rest; wj_jobs_finished pairs Claude jobs by the kept session name or
+# session id, else by the full topic (two names matching it read not
+# finished), reads done, stopped and failed as finished, and reads 2 on a
+# failed agents listing or a state file that does not parse.
 #
 # The listing comes from testdata/niwa (NIWA_LISTING), run from a workspace
-# made here.
+# made here; Claude jobs from a DC_CLAUDE_HOME made here, their agents
+# listing from testdata/claude.
 #
 # Usage: bash skills/coordinate/scripts/worker-join_test.sh
 # Exit codes: 0 all pass; 1 a failure. bash 3.2.
@@ -257,4 +261,61 @@ eq "members that fail their shape are dropped" '{}' "$OUT"
 eq "a root with a newline is dropped" '{}' "$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<<'{"workspace_root": "/a\nb"}')"
 eq "an identity that isn't an object is {}" '{}' "$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<<'"x"')"
 
+
+echo "== finished Claude jobs =="
+# wj_jobs_finished pairs a holding with the Claude jobs of its own worker: by
+# the kept session name or Claude session id, else by the full topic. Jobs
+# are DC_CLAUDE_HOME's; their listing rows come from testdata/claude.
+export DC_CLAUDE_HOME="$T/claude-jobs" DC_CLAUDE_CLI="$HERE/testdata/claude"
+unset CLAUDE_AGENTS CLAUDE_AGENTS_MODE
+# cjob <id> <session name> <state> [session id]: a Claude job.
+cjob() {
+    mkdir -p "$DC_CLAUDE_HOME/jobs/$1"
+    jq -nc --arg n "$2" --arg s "$3" --arg i "${4:-}" '{name: $n, state: $s} + (if $i == "" then {} else {sessionId: $i} end)' \
+        > "$DC_CLAUDE_HOME/jobs/$1/state.json"
+}
+nojobs() { rm -rf "$DC_CLAUDE_HOME"; mkdir -p "$DC_CLAUDE_HOME/jobs"; }
+jf() { wj_jobs_finished "$1"; echo $?; }
+idn() { jq -nc --arg n "$1" '{session_name: $n}'; }
+nojobs
+eq "no job seen reads not finished" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+for s in done stopped failed; do
+    nojobs; cjob a1a1a1a1 plugin_api-0000abcd "$s"
+    eq "a job named by the kept session name that reads $s is finished" 0 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+done
+nojobs; cjob a1a1a1a1 plugin_api-0000abcd working
+eq "  ... one that reads working is not" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+nojobs; cjob a1a1a1a1 plugin_api-0000abcd done; cjob a2a2a2a2 plugin_api-0000abcd working
+eq "  ... nor is one with a second job of that name working" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+P40=shared----------------------------------
+nojobs; cjob b1b1b1b1 shared-0000aaaa done; cjob b2b2b2b2 shared-0000bbbb working
+eq "two topics sharing 40 characters: the one whose own job finished is finished" 0 \
+    "$(jf "$(hold "${P40}alpha" "$(idn shared-0000aaaa)")")"
+eq "  ... and the one whose own job runs is not, the other's finished job notwithstanding" 1 \
+    "$(jf "$(hold "${P40}beta" "$(idn shared-0000bbbb)")")"
+CSID=7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+nojobs; cjob c1c1c1c1 renamed-0000cccc done "$CSID"
+eq "a job whose sessionId is the kept session id decides, its name differing" 0 \
+    "$(jf "$(hold plugin-api "$(jq -nc --arg i "$CSID" '{session_id: $i}')")")"
+nojobs; cjob c1c1c1c1 renamed-0000cccc working "$CSID"
+eq "  ... running, it is not finished" 1 "$(jf "$(hold plugin-api "$(jq -nc --arg i "$CSID" '{session_id: $i}')")")"
+nojobs; cjob d1d1d1d1 plugin_api-0000dddd done
+eq "with no kept identity, one finished job matching the full topic is finished" 0 "$(jf "$(hold plugin-api)")"
+eq "  ... as with an identity that keeps only a dispatch id" 0 "$(jf "$(hold plugin-api "$(jq -nc --arg d "$DID" '{dispatch_id: $d}')")")"
+eq "  ... while a kept session name naming no job is not" 1 "$(jf "$(hold plugin-api "$(idn plugin_api-0000eeee)")")"
+cjob d2d2d2d2 plugin_api-0000ffff done
+eq "two finished jobs with different session names matching the topic are not finished" 1 "$(jf "$(hold plugin-api)")"
+nojobs; cjob d3d3d3d3 plugin_api_more-0000dddd done
+eq "a job of a longer topic sharing the prefix doesn't pair" 1 "$(jf "$(hold plugin-api)")"
+nojobs; cjob a1a1a1a1 plugin_api-0000abcd done
+eq "a failed agents listing reads 2, never finished" 2 "$(CLAUDE_AGENTS_MODE=fail jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+eq "  ... on the topic match too" 2 "$(CLAUDE_AGENTS_MODE=fail jf "$(hold plugin-api)")"
+echo '[{"id": "a1a1a1a1", "pid": '"$$"'}]' > "$T/agents.json"
+eq "a job whose state reads done while the listing shows its live pid is not finished" 1 \
+    "$(CLAUDE_AGENTS="$T/agents.json" jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+printf '{"name": "plugin_api-0000abcd",' > "$DC_CLAUDE_HOME/jobs/a1a1a1a1/state.json"
+eq "a paired state file that can't be parsed reads 2" 2 "$(jf "$(hold plugin-api "$(idn plugin_api-0000abcd)")")"
+eq "a holding that isn't an object reads 2" 2 "$(jf '"x"')"
+rm -rf "$DC_CLAUDE_HOME/jobs"
+eq "no jobs directory reads not finished" 1 "$(jf "$(hold plugin-api)")"
 done_tests worker-join

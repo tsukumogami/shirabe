@@ -359,8 +359,9 @@
 #       unfinished, a state file that names the topic's slug can't be
 #       read, or the listing can't be read (dc_job_row's 2, shirabe#2134).
 #       Only a positive answer frees anything, so every doubt reads as not
-#       stopped. state-common.sh lib_parked counts a stopped holding as
-#       neither active nor parked (shirabe#1419).
+#       stopped. reconcile-check.sh reads it; a holding's cap count and
+#       handover read worker-join.sh wj_jobs_finished instead, which pairs
+#       jobs by the holding's kept identity.
 #
 #   dc_job_row <job-id>
 #       Prints the job's row from `claude agents --json --all` as compact
