@@ -23,6 +23,10 @@
 #   state-stored-set.sh --session S --standing rule --what TEXT --source FORM
 #   state-stored-set.sh --session S --end ID --by WHO
 #   state-stored-set.sh --session S --intake LABEL --by WHO
+#   state-stored-set.sh --session S --narrowing LABEL --on merge|close|release|teardown --what LINE --by WHO
+#   state-stored-set.sh --session S --review ID confirm|retire --by WHO
+#   state-stored-set.sh --session S --review ID change [--what TEXT] [--rule-kind standing|one-time|snapshot] --by WHO
+#   state-stored-set.sh --session S --classify ID standing|one-time|snapshot --by WHO
 #   state-stored-set.sh --session S --work ITEM --kind holding|local-agent|decision|follow-up --who W --next TEXT
 #   state-stored-set.sh --session S --done ITEM [--kind K]
 #   state-stored-set.sh --session S --done ITEM --kind holding --who W
@@ -351,7 +355,45 @@
 # <What>. Source: inferred brief LABEL D.`; one end entry per row ended, as
 # --end tells it; and, with the `briefs` row, the run entry `Run briefs
 # LABEL D set by WHO.`, or, with a `briefs-read` row, `Run briefs-read LABEL
-# D c/n set by WHO.` The `briefs-read` row's removal has no entry.
+# D c/n set by WHO.` The `briefs-read` row's removal has no entry. A trailing
+# parenthesised citation stays with the sentence before it (state-schema.jq's
+# cited_merge), so it is part of that row's What and the row's citation
+# (--rules' `citation`), never a row of its own, and the caps count the rows
+# after that merge.
+# --narrowing LABEL writes a `narrowing` row: a line of the brief LABEL that
+# narrows the session's grant, naming the covered step --on (merge, close,
+# release or teardown, any other refused, 65) and saying the session doesn't
+# take it or sends it elsewhere. Only such a row holds a covered step; an
+# inferred rule row, a one-time step, a citation or a snapshot never does.
+# The agent picks the line, by the narrowing examples in the template's
+# intake text; the writer refuses (65, nothing written) an empty --what
+# quote, a brief no Run `briefs LABEL D` row pins yet (run --intake first) or
+# whose file no longer has D, a quote that isn't one of the brief's sentences
+# under norm_match (read as the intake reads them, every section included),
+# and a line that doesn't name the step or doesn't say it isn't taken
+# (state-schema.jq's narrowing_line, the floor under the agent's reading).
+# The row stores the brief's own sentence as its What, the step as its On,
+# and `pinned LABEL D` as its Source, with the next id; it passes the checks
+# a rule row's What does, the caps excepted, since it is no rule row. The
+# same line already held for the same step writes nothing and exits 0. An
+# `inferred brief LABEL` rule row whose What is the same sentence ends in the
+# same write, so the line is kept apart from every other row. Its entries: the
+# rule entry `s<n> (narrowing on <step>): <What>. Source: pinned LABEL D.`,
+# then an end entry for each row it ended.
+# --review ID records a person's review of an inferred rule row (a rule row
+# whose Source is `inferred`, bare or with its brief; any other row is
+# refused, 65), one of the rows the start report lists as awaiting review:
+# `confirm` marks it Reviewed `confirmed`; `retire` ends it, as --end does;
+# `change` takes --what (the new words, checked as a rule row's What is),
+# --rule-kind or both, and marks it Reviewed `changed`. A reviewed row isn't
+# listed again. A confirmed row stays inferred: the review records a person
+# saw it, and grants nothing. Its entry is a rule entry (`s<n> (rule):
+# <What>. Confirmed by WHO.` or `Changed by WHO.`), or for a retire an end
+# entry, `s<n> (rule: <What>) retired by WHO.`
+# --classify ID K sets an inferred rule row's Rule kind, standing, one-time or
+# snapshot (any other refused, 65), without marking it reviewed; a blank Rule
+# kind reads as standing. Its entry: `s<n> (rule): <What>. Rule kind K, set
+# by WHO.`
 # --rules prints one JSON object per Standing row, in record order, with its
 # class worked out from its Source (state-schema.jq's rule_view: standing,
 # kind, class, what, owner, said, set, pointer, words, source, status,
@@ -502,8 +544,13 @@ SESSION= SCOPE= NAME= REPO= MODE=
 # --successor's status and topic.
 SSTATUS= STOPIC=
 KEY= VALUE= BY= WHO= KIND= WHAT= OWNER= RELAYED= ID= ITEM= NEXT= ON= UNTIL= RFILE=
-# --intake's brief label.
+# --intake's and --narrowing's brief label.
 ILABEL=
+# --review's action, and the Rule kind --classify or --review change sets.
+RACTION= RKIND= HAS_RKIND=0
+# The kind rule_checks holds to the caps: a new rule row; a narrowing row and
+# a changed row add no rule row, so the caps don't apply to them.
+CAP_KIND=rule
 # --intervention's source, and whether it was given.
 INTERVENTION= HAS_INTERVENTION=0
 # --source's form, and whether it was given.
@@ -546,6 +593,10 @@ while [ $# -gt 0 ]; do
         --standing) [ $# -ge 2 ] || usage; setmode standing; KIND=$2; shift 2 ;;
         --end) [ $# -ge 2 ] || usage; setmode end; ID=$2; shift 2 ;;
         --intake) [ $# -ge 2 ] || usage; setmode intake; ILABEL=$2; shift 2 ;;
+        --narrowing) [ $# -ge 2 ] || usage; setmode narrowing; ILABEL=$2; shift 2 ;;
+        --review) [ $# -ge 3 ] || usage; setmode review; ID=$2; RACTION=$3; shift 3 ;;
+        --classify) [ $# -ge 3 ] || usage; setmode classify; ID=$2; RKIND=$3; HAS_RKIND=1; shift 3 ;;
+        --rule-kind) [ $# -ge 2 ] && [ "$HAS_RKIND" = 0 ] || usage; RKIND=$2; HAS_RKIND=1; shift 2 ;;
         --work) [ $# -ge 2 ] || usage; setmode work; ITEM=$2; shift 2 ;;
         --done) [ $# -ge 2 ] || usage; setmode done; ITEM=$2; shift 2 ;;
         --list) setmode list; shift ;;
@@ -587,6 +638,24 @@ case "$MODE" in
     intake) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
             [[ $ILABEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
                 || { echo "$PROG: --intake takes a brief's label: letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or a digit" >&2; exit 64; } ;;
+    narrowing) [ -n "$BY" ] && [ -n "$ON" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$UNTIL" ] || usage
+            [[ $ILABEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
+                || { echo "$PROG: --narrowing takes a brief's label: letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or a digit" >&2; exit 64; }
+            # The covered step and the quote, refused before anything is read.
+            case "$ON" in
+                merge|close|release|teardown) ;;
+                *) echo "$PROG: refused: a narrowing row's --on is one covered step: merge, close, release or teardown" >&2; exit 65 ;;
+            esac
+            [ -n "$(tr -d '[:space:]' <<< "$WHAT")" ] \
+                || { echo "$PROG: refused: a narrowing row quotes the brief line that narrows the grant; the --what quote is empty" >&2; exit 65; } ;;
+    review) [ -n "$BY" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+            case "$RACTION" in
+                confirm|retire) [ -z "$WHAT" ] && [ "$HAS_RKIND" = 0 ] || usage ;;
+                change) [ -n "$WHAT" ] || [ "$HAS_RKIND" = 1 ] \
+                            || { echo "$PROG: --review <id> change takes --what, --rule-kind or both" >&2; exit 64; } ;;
+                *) echo "$PROG: --review takes confirm, change or retire" >&2; exit 64 ;;
+            esac ;;
+    classify) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     work) [ -n "$KIND" ] && [ -n "$WHO" ] && [ -n "$NEXT" ] && [ -z "$BY$WHAT$OWNER$RELAYED$ON$UNTIL" ] || usage ;;
     done) [ -z "$BY$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
           [ -z "$WHO" ] || [ "$KIND" = holding ] || usage ;;
@@ -601,6 +670,17 @@ EOF
     *) usage ;;
 esac
 [ -z "$RIDS" ] || [ "$MODE" = rules ] || usage
+# --review's and --classify's Standing id, and the Rule kind, which goes only
+# with --classify and --review change.
+if [ "$MODE" = review ] || [ "$MODE" = classify ]; then
+    [[ $ID =~ ^s[1-9][0-9]*$ ]] || { echo "$PROG: --$MODE takes a Standing id, s<n>" >&2; exit 64; }
+fi
+if [ "$HAS_RKIND" = 1 ]; then
+    { [ "$MODE" = classify ] || { [ "$MODE" = review ] && [ "$RACTION" = change ]; }; } \
+        || { echo "$PROG: --rule-kind goes only with --review <id> change" >&2; exit 64; }
+    case "$RKIND" in standing|one-time|snapshot) ;;
+        *) echo "$PROG: refused: standing.rule_kind: not one of standing, one-time, snapshot" >&2; exit 65 ;; esac
+fi
 # --covers goes only with an event row, which a person's word decides; a rule
 # row answers no question. Each value is a question identity.
 if [ -n "$COVERS" ]; then
@@ -1111,9 +1191,13 @@ rule_checks() {
     n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"
     [ "$n" -le 400 ] || refuse "standing.$SID: a rule row's What is at most 400 bytes; this one is $n"
     rules_cited "$P"
-    why=$(jq -r -L "$HERE" --arg s "$SOURCE" --slurpfile c "$WD/cited.json" 'include "state-schema";
-        (.standing // []) | map(rule_cite($c[0])) | rule_cap_problem({kind: "rule", source: $s}) // empty' "$P") || lib_die2 "jq failed"
-    [ -z "$why" ] || refuse "standing: $why"
+    # The caps hold a new rule row only (CAP_KIND): a narrowing row and a
+    # changed row add none.
+    if [ "$CAP_KIND" = rule ]; then
+        why=$(jq -r -L "$HERE" --arg s "$SOURCE" --slurpfile c "$WD/cited.json" 'include "state-schema";
+            (.standing // []) | map(rule_cite($c[0])) | rule_cap_problem({kind: "rule", source: $s}) // empty' "$P") || lib_die2 "jq failed"
+        [ -z "$why" ] || refuse "standing: $why"
+    fi
     read -r -a form <<< "$SOURCE"
     if [ "${form[0]}" = pinned ]; then
         jq -e --arg v "${form[1]} ${form[2]}" 'any((.run // [])[]; (.key == "rules" or .key == "briefs") and .value == $v)' "$P" > /dev/null \
@@ -1254,6 +1338,34 @@ next_standing_id() {
     fi
     n=${SID#s}; [ "$used" -ge "$n" ] && SID="s$((used + 1))"
     STANDING_USED=${SID#s}
+}
+# brief_load: the brief record/host names as briefs:$ILABEL, read once into
+# $WD/brief, and IDIG, its digest `sha256:<64 hex>`: its digest and its
+# sentences come from the same bytes. The path is never printed, since it can
+# be a home-directory path. A label record/host doesn't name, a file swapped
+# after its digest was recorded and one past the read cap are refused (65); a
+# file that can't be read exits 2.
+brief_load() {
+    local brief_path irec
+    rs_host "${RS_SESSION:-$SESSION}" "$WD/host" || lib_die2 "cannot read record/host: $(lib_scrub < "$WD/host.err")"
+    brief_path=$(jq -r --arg k "briefs:$ILABEL" '.[$k] // "" | if type == "string" then . else "" end' "$WD/host") || lib_die2 "jq failed"
+    case "$brief_path" in
+        /*) ;;
+        *) refuse "record/host names no brief briefs:$ILABEL; name it with --host briefs:$ILABEL <absolute path>" ;;
+    esac
+    { [ -f "$brief_path" ] && [ -r "$brief_path" ] && cp "$brief_path" "$WD/brief" 2> /dev/null; } || lib_die2 "cannot read the brief $ILABEL"
+    IDIG=$(lib_sha256 "$WD/brief")
+    [[ $IDIG =~ ^[0-9a-f]{64}$ ]] || lib_die2 "cannot read the brief $ILABEL"
+    IDIG=sha256:$IDIG
+    # The digest recorded with the path, when one was: a file swapped after
+    # it was recorded is refused, and so is one past the read cap.
+    irec=$(jq -r --arg k "briefs-digest:$ILABEL" '.[$k] // "" | if type == "string" then . else "" end' "$WD/host") || lib_die2 "jq failed"
+    [ -z "$irec" ] || [ "$irec" = "$IDIG" ] \
+        || refuse "the brief briefs:$ILABEL changed after it was recorded (its digest isn't the one record/host keeps); record it again with --host briefs:$ILABEL <absolute path>"
+    # 262144 is coordinate-open.sh's BRIEF_CAP, the read cap its --brief
+    # check keeps: change the two together.
+    [ "$(wc -c < "$WD/brief" | tr -d ' ')" -le 262144 ] \
+        || refuse "the brief briefs:$ILABEL is larger than 262144 bytes, the most the intake reads"
 }
 # The entry that tells the change: its kind and text; and the entries told
 # after it, in order, one `<kind><TAB><text>` line each: --inferred's rule
@@ -1489,29 +1601,93 @@ end)
     EKIND=end
     ETEXT="$ID ($(printf '%s' "$ROW" | jq -r .kind): $(printf '%s' "$ROW" | jq -r .what)) ended by $BY."
     ;;
+narrowing)
+    # The brief must already be taken in: its Run briefs row pins the digest
+    # the row's Source names, and the file record/host names must still have
+    # it.
+    BV=$(jq -r --arg l "$ILABEL" '[(.run // [])[] | select(.key == "briefs" and (.value | split(" ")[0]) == $l) | .value][0] // ""' "$P") \
+        || lib_die2 "jq failed"
+    [ -n "$BV" ] || refuse "no Run briefs row pins the brief $ILABEL; take it in with --intake $ILABEL first"
+    brief_load
+    [ "$BV" = "$ILABEL $IDIG" ] \
+        || refuse "the brief briefs:$ILABEL isn't the one its Run briefs row pins; take it in again with --intake $ILABEL first"
+    # The quote is one of the brief's sentences, read as the intake reads it
+    # (a trailing citation kept with its sentence), and the row stores the
+    # brief's own words. The line must name the step and say the session
+    # doesn't take it or sends it elsewhere (state-schema.jq's
+    # narrowing_line): the agent picks the line, and this is the floor.
+    jq -R -s -c -L "$HERE" --arg w "$WHAT" --arg st "$ON" 'include "state-schema";
+        [brief_read.lines[] | select((.text | norm_match($w))
+            or (.text | citation_of != null and (sub("\\s*\\([^()]+\\)[.!?]?$"; "") | norm_match($w))))][0] // null
+        | if . == null then {found: false}
+          else .sec as $sec | {found: true, text, names: (.text | names_step($st)), narrows: (.text | narrowing_line($st; $sec))} end' \
+        "$WD/brief" > "$WD/quote.json" || lib_die2 "cannot read the brief $ILABEL"
+    jq -e .found "$WD/quote.json" > /dev/null \
+        || refuse "the quote isn't a sentence of the brief $ILABEL; quote the line as the brief has it"
+    jq -e .names "$WD/quote.json" > /dev/null \
+        || refuse "the line doesn't name the step $ON, so it can't narrow it"
+    jq -e .narrows "$WD/quote.json" > /dev/null \
+        || refuse "the line names $ON but doesn't say the session doesn't take it or sends it elsewhere, so it doesn't narrow the grant"
+    WHAT=$(jq -r .text "$WD/quote.json") || lib_die2 "jq failed"
+    # The same line already held for the same step: nothing to write.
+    if jq -e --arg w "$WHAT" --arg st "$ON" -L "$HERE" 'include "state-schema";
+            any((.standing // [])[]; .kind == "narrowing" and .on == $st and ((.what // "") | norm_match($w)))' "$P" > /dev/null; then
+        exit 0
+    fi
+    SOURCE="pinned $ILABEL $IDIG"
+    KIND=narrowing CAP_KIND=narrowing
+    next_standing_id
+    # The line is kept apart from every other row: an inferred rule row the
+    # intake wrote for the same sentence of this brief ends in the same write.
+    jq -c -L "$HERE" --arg w "$WHAT" --arg l "$ILABEL" 'include "state-schema";
+        [(.standing // [])[] | select(.kind == "rule" and ((.source // "") | split(" ") | length == 4 and .[0] == "inferred" and .[1] == "brief" and .[2] == $l)
+            and ((.what // "") | norm_match($w)))]' "$P" > "$WD/twins.json" || lib_die2 "jq failed"
+    jq --arg s "$SID" --arg on "$ON" --arg w "$WHAT" --arg t "$NOW" --arg src "$SOURCE" --slurpfile tw "$WD/twins.json" '
+        ([$tw[0][].standing]) as $e
+        | .standing = ([(.standing // [])[] | select(.standing as $x | any($e[]; . == $x) | not)]
+            + [{standing: $s, kind: "narrowing", on: $on, until: "", what: $w, owner: "", relayed_by: "", set: $t, source: $src}])' \
+        "$P" > "$WD/next.json" || lib_die2 "jq failed"
+    rule_checks
+    EKIND=rule
+    ETEXT="$SID (narrowing on $ON): $WHAT. Source: $SOURCE."
+    EXTRAS=$(jq -r --arg b "$BY" --arg s "$SID" '.[] | "end\t\(.standing) (rule: \(.what)) ended by \($b): the line narrows the grant, held as \($s)."' "$WD/twins.json") \
+        || lib_die2 "jq failed"
+    [ -z "$EXTRAS" ] || EXTRAS=$EXTRAS$'\n'
+    ;;
+review|classify)
+    ROW=$(jq -c --arg s "$ID" '[(.standing // [])[] | select(.standing == $s)][0] // empty' "$P")
+    [ -n "$ROW" ] || refuse "no Standing row $ID"
+    printf '%s' "$ROW" | jq -e '.kind == "rule" and (((.source // "") | split(" ")[0]) == "inferred")' > /dev/null \
+        || refuse "$ID isn't an inferred rule row; only an inferred rule row is $( [ "$MODE" = review ] && echo reviewed || echo classified ) here"
+    OWHAT=$(printf '%s' "$ROW" | jq -r .what) || lib_die2 "jq failed"
+    EKIND=rule
+    if [ "$MODE" = classify ]; then
+        jq --arg s "$ID" --arg k "$RKIND" '.standing = [(.standing // [])[] | if .standing == $s then .rule_kind = $k else . end]' \
+            "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        ETEXT="$ID (rule): $OWHAT. Rule kind $RKIND, set by $BY."
+    elif [ "$RACTION" = retire ]; then
+        jq --arg s "$ID" '.standing = [(.standing // [])[] | select(.standing != $s)]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        EKIND=end
+        ETEXT="$ID (rule: $OWHAT) retired by $BY."
+    elif [ "$RACTION" = confirm ]; then
+        jq --arg s "$ID" '.standing = [(.standing // [])[] | if .standing == $s then .reviewed = "confirmed" else . end]' \
+            "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        ETEXT="$ID (rule): $OWHAT. Confirmed by $BY."
+    else
+        # A change keeps the row's id and Source and takes the new words, the
+        # new Rule kind or both; the new What is checked as a rule row's is.
+        [ -n "$WHAT" ] || WHAT=$OWHAT
+        jq --arg s "$ID" --arg w "$WHAT" --arg k "$RKIND" '.standing = [(.standing // [])[]
+            | if .standing == $s then .what = $w | .reviewed = "changed" | (if $k != "" then .rule_kind = $k else . end) else . end]' \
+            "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        SID=$ID CAP_KIND=change
+        SOURCE=$(printf '%s' "$ROW" | jq -r .source) || lib_die2 "jq failed"
+        rule_checks
+        ETEXT="$ID (rule): $WHAT. Changed by $BY${RKIND:+, Rule kind $RKIND}."
+    fi
+    ;;
 intake)
-    # The brief record/host names for the label, read once: its digest and
-    # its candidates come from the same bytes. The path is never printed,
-    # since it can be a home-directory path.
-    rs_host "${RS_SESSION:-$SESSION}" "$WD/host" || lib_die2 "cannot read record/host: $(lib_scrub < "$WD/host.err")"
-    BRIEF_PATH=$(jq -r --arg k "briefs:$ILABEL" '.[$k] // "" | if type == "string" then . else "" end' "$WD/host") || lib_die2 "jq failed"
-    case "$BRIEF_PATH" in
-        /*) ;;
-        *) refuse "record/host names no brief briefs:$ILABEL; name it with --host briefs:$ILABEL <absolute path>" ;;
-    esac
-    { [ -f "$BRIEF_PATH" ] && [ -r "$BRIEF_PATH" ] && cp "$BRIEF_PATH" "$WD/brief" 2> /dev/null; } || lib_die2 "cannot read the brief $ILABEL"
-    IDIG=$(lib_sha256 "$WD/brief")
-    [[ $IDIG =~ ^[0-9a-f]{64}$ ]] || lib_die2 "cannot read the brief $ILABEL"
-    IDIG=sha256:$IDIG
-    # The digest recorded with the path, when one was: a file swapped after
-    # it was recorded is refused, and so is one past the read cap.
-    IREC=$(jq -r --arg k "briefs-digest:$ILABEL" '.[$k] // "" | if type == "string" then . else "" end' "$WD/host") || lib_die2 "jq failed"
-    [ -z "$IREC" ] || [ "$IREC" = "$IDIG" ] \
-        || refuse "the brief briefs:$ILABEL changed after it was recorded (its digest isn't the one record/host keeps); record it again with --host briefs:$ILABEL <absolute path>"
-    # 262144 is coordinate-open.sh's BRIEF_CAP, the read cap its --brief
-    # check keeps: change the two together.
-    [ "$(wc -c < "$WD/brief" | tr -d ' ')" -le 262144 ] \
-        || refuse "the brief briefs:$ILABEL is larger than 262144 bytes, the most the intake reads"
+    brief_load
     ISRC="inferred brief $ILABEL $IDIG"
     # A digest a Run briefs row already carries was taken: nothing to do.
     if jq -e --arg v "$ILABEL $IDIG" 'any((.run // [])[]; .key == "briefs" and .value == $v)' "$P" > /dev/null; then

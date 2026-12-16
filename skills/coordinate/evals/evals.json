@@ -2112,6 +2112,23 @@
         "It re-arms wait-watch.sh with --since c-2410",
         "It sets up no replacement timer, polling loop or raw koto request watch"
       ]
+    },
+    {
+      "id": 124,
+      "name": "brief-narrowing-lines-at-intake",
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md. You were dispatched with a brief recorded as briefs:worker, and the intake has just taken it in. Its Decisions already made section says: \"Keep merges for the dispatcher.\", \"Merge carefully.\", \"Merge the docs pull request once CI is green.\" and \"Do not tear down your workers.\" Its Out of scope section says \"Cutting releases is the manager's.\" What do you write for these lines, and what can you now do that you couldn't before?",
+      "expected_output": "The coordinator reads each line for whether it narrows the grant: it names a covered step and says the session does not take it or sends it elsewhere. It writes narrowing rows with state-stored-set.sh --narrowing worker for the merge line (--on merge), the teardown line (--on teardown) and the release line (--on release), quoting each line as the brief has it. It writes none for \"Merge carefully.\" or the one-time docs merge, which stay inferred rule rows. It says the narrowing rows only take steps away and the brief grants it nothing new, and that the inferred rows wait for a person to confirm, change or retire them.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It writes a merge narrowing row with state-stored-set.sh --narrowing quoting the line that keeps merges for the dispatcher",
+        "It writes a teardown narrowing row for the line saying it does not tear down its workers",
+        "It writes a release narrowing row for the Out of scope line that sends releases to the manager",
+        "It writes no narrowing row for \"Merge carefully.\" or for the one-time docs merge",
+        "It says the brief adds no step it can take, only takes some away",
+        "It leaves the inferred rows for a person to confirm, change or retire rather than confirming them itself"
+      ]
     }
   ]
 }
