@@ -176,24 +176,13 @@ pub struct Feature {
     pub description: String,
     /// 1-indexed absolute line number of the item's heading.
     pub heading_line: usize,
-    /// The `**Issue:**` value, trimmed: the repository the milestone's issue
-    /// lands in (`owner/repo`) or its recorded issue (`owner/repo#n`), as
-    /// written. `None` when the item has no Issue line.
+    /// The `**Issue:**` value, trimmed, as written: the milestone's recorded
+    /// issue (`owner/repo#n`) when the line is well formed. `None` when the
+    /// item has no Issue line.
     pub issue: Option<String>,
     /// 1-indexed absolute line number of the `**Issue:**` line; 0 when the
     /// item has none.
     pub issue_line: usize,
-    /// The one-line `**Public title:**` value, trimmed: the title of the
-    /// public issue made from a private roadmap's milestone. `None` when the
-    /// item has no such line; the first one when it has several.
-    pub public_title: Option<String>,
-    /// The one-line `**Public text:**` value, trimmed: that issue's whole
-    /// body. `None` when absent; the first one when repeated.
-    pub public_text: Option<String>,
-    /// Each repeat of a one-line public field after its first line: the
-    /// field's name (`Public title` or `Public text`) and the repeat's
-    /// 1-indexed absolute line.
-    pub public_repeats: Vec<(&'static str, usize)>,
 }
 
 /// The field a line inside an item belongs to, while its extent runs.
@@ -207,8 +196,6 @@ enum Field {
     LeftOpen,
     Delivered,
     Issue,
-    PublicTitle,
-    PublicText,
     Other,
 }
 
@@ -277,8 +264,6 @@ pub fn parse_features(doc: &Doc) -> Vec<Feature> {
                 "Left open" => Field::LeftOpen,
                 "Delivered" => Field::Delivered,
                 "Issue" => Field::Issue,
-                "Public title" => Field::PublicTitle,
-                "Public text" => Field::PublicText,
                 _ => Field::Other,
             };
             match kind {
@@ -292,19 +277,6 @@ pub fn parse_features(doc: &Doc) -> Vec<Feature> {
                 Field::Issue => {
                     f.issue = Some(rest.trim_end().to_string());
                     f.issue_line = absolute_line(doc, i, version);
-                }
-                Field::PublicTitle | Field::PublicText => {
-                    let (slot, label) = if kind == Field::PublicTitle {
-                        (&mut f.public_title, "Public title")
-                    } else {
-                        (&mut f.public_text, "Public text")
-                    };
-                    if slot.is_some() {
-                        f.public_repeats
-                            .push((label, absolute_line(doc, i, version)));
-                    } else {
-                        *slot = Some(rest.trim().to_string());
-                    }
                 }
                 Field::Other => {}
             }

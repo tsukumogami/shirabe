@@ -164,7 +164,7 @@ if [ -n "$VALIDATOR" ]; then
     # The branch's own build (SHIRABE_BIN) holds the field's shape; a release
     # from before the field existed doesn't, so only that build is asked.
     if [ -n "${SHIRABE_BIN:-}" ]; then
-        for v in owner/repo/extra owner/..; do
+        for v in acme/widgets owner/repo/extra owner/..; do
             sed "s|^\*\*Issue:\*\* acme/widgets#2\$|**Issue:** $v|" "$RM" > "$T/repo1/docs/roadmaps/ROADMAP-bad.md"
             (cd "$T" && "$VALIDATOR" validate "$T/repo1/docs/roadmaps/ROADMAP-bad.md") > "$T/v.out" 2>&1; VRC=$?
             eq "shirabe validate rejects **Issue:** $v" 2 "$VRC"

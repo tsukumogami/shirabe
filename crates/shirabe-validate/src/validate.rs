@@ -1197,10 +1197,11 @@ mod tests {
 
     /// The issue pointers roadmap-issues.sh records validate clean: the
     /// frontmatter `issue: owner/repo#n`, and a milestone's `**Issue:**`
-    /// naming either the repository its issue lands in or the issue itself.
+    /// naming its recorded issue, in the roadmap's repository or another.
+    /// A bare repository is no pointer and is refused.
     #[test]
     fn roadmap_issue_pointers_validate_clean() {
-        for value in ["acme/widgets#41", "acme/search", "acme/search.rs#7"] {
+        for value in ["acme/widgets#41", "other/widgets#3", "acme/search.rs#7"] {
             let (md, _) = with_issue_pointers("acme/widgets#40", value);
             let errs = blocking_errors(&md);
             assert!(
@@ -1210,30 +1211,42 @@ mod tests {
         }
     }
 
-    /// A milestone's `**Issue:**` that is neither `owner/repo` nor
-    /// `owner/repo#n` is an FC21 error naming the field and its line, and so
-    /// is a frontmatter `issue:` that isn't `owner/repo#n`.
+    /// A milestone's `**Issue:**` that isn't `owner/repo#n` is an FC21 error
+    /// naming the milestone, the value and its line: a bare repository of
+    /// the roadmap's owner or another, an empty value, a `#n` with no
+    /// repository, an issue URL, and the malformed shapes. So is a
+    /// frontmatter `issue:` that isn't `owner/repo#n`.
     #[test]
     fn a_malformed_roadmap_issue_pointer_is_refused() {
         for value in [
+            "acme/widgets",
+            "other/widgets",
+            "",
+            "#12",
+            "https://github.com/acme/widgets/issues/12",
             "owner/repo/extra",
             "owner/..",
             "owner/.",
             "acme/widgets#0",
-            "#12",
         ] {
             let (md, line) = with_issue_pointers("acme/widgets#40", value);
             let errs = blocking_errors(&md);
+            let quoted = format!("'**Issue:** {value}' at line {line}");
             let hit = errs
                 .iter()
-                .find(|e| e.code == "FC21" && e.message.contains(&format!("'**Issue:** {value}'")));
+                .find(|e| e.code == "FC21" && e.message.contains(&quoted));
             let Some(hit) = hit else {
-                panic!("'**Issue:** {value}' must be an FC21 error, got {errs:?}");
+                panic!("'**Issue:** {value}' must be an FC21 error naming its line, got {errs:?}");
             };
             assert_eq!(hit.line, line, "the finding sits on the Issue line");
             assert!(
-                hit.message.contains(&format!("at line {line}")),
-                "the message names the line: {}",
+                hit.message.contains("AB2"),
+                "the message names the milestone: {}",
+                hit.message
+            );
+            assert!(
+                !hit.message.contains("lands"),
+                "a bare owner/repo is no longer where an issue lands: {}",
                 hit.message
             );
         }
@@ -1250,31 +1263,22 @@ mod tests {
         }
     }
 
-    /// The milestone roadmap with `<lines>` under AB2, before its
-    /// Dependencies line, and the 1-indexed line of the last line added.
-    fn with_ab2_lines(lines: &str) -> (String, usize) {
-        let (md, _) = with_issue_pointers("acme/widgets#40", "acme/pub");
-        let md = md.replacen(
-            "**Issue:** acme/pub\n",
-            &format!("**Issue:** acme/pub\n{lines}"),
+    /// The milestone roadmap with `<lines>` under AB2, after its Issue line
+    /// and before its Dependencies line.
+    fn with_ab2_lines(lines: &str) -> String {
+        let (md, _) = with_issue_pointers("acme/widgets#40", "acme/widgets#41");
+        md.replacen(
+            "**Issue:** acme/widgets#41\n",
+            &format!("**Issue:** acme/widgets#41\n{lines}"),
             1,
-        );
-        let last = lines.lines().last().expect("a line");
-        let lines: Vec<&str> = md.lines().collect();
-        let line = lines
-            .iter()
-            .rposition(|l| *l == last)
-            .expect("the added line")
-            + 1;
-        (md, line)
+        )
     }
 
-    /// `**Public title:**` and `**Public text:**`, the one-line fields a
-    /// public issue made from a private roadmap's milestone is written from,
-    /// validate clean.
+    /// A leftover `**Public title:**` or `**Public text:**` line is an
+    /// unknown field FC21 doesn't read: one of each validates clean.
     #[test]
     fn roadmap_public_fields_validate_clean() {
-        let (md, _) = with_ab2_lines(
+        let md = with_ab2_lines(
             "**Public title:** Find a plugin by name\n**Public text:** A command that finds a plugin by name.\n",
         );
         let errs = blocking_errors(&md);
@@ -1284,31 +1288,18 @@ mod tests {
         );
     }
 
-    /// Either public field repeated is an FC21 error naming the field and
-    /// the line of the repeat.
+    /// Either public field repeated is no longer reported: FC21 holds no
+    /// rule about either line.
     #[test]
-    fn a_repeated_roadmap_public_field_is_refused() {
+    fn a_repeated_roadmap_public_field_is_not_reported() {
         for field in ["Public title", "Public text"] {
-            let (md, line) = with_ab2_lines(&format!(
+            let md = with_ab2_lines(&format!(
                 "**Public title:** Find a plugin\n**Public text:** A command.\n**{field}:** Again\n"
             ));
             let errs = blocking_errors(&md);
-            let hit = errs.iter().find(|e| {
-                e.code == "FC21" && e.message.contains(&format!("repeats '**{field}:**'"))
-            });
-            let Some(hit) = hit else {
-                panic!("a repeated '**{field}:**' must be an FC21 error, got {errs:?}");
-            };
-            assert_eq!(hit.line, line, "the finding sits on the repeated line");
             assert!(
-                hit.message.contains(&format!("at line {line}")),
-                "the message names the line: {}",
-                hit.message
-            );
-            assert_eq!(
-                errs.iter().filter(|e| e.code == "FC21").count(),
-                1,
-                "only the repeat is reported: {errs:?}"
+                errs.is_empty(),
+                "a repeated '**{field}:**' must validate clean, got {errs:?}"
             );
         }
     }
