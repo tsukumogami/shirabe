@@ -48,16 +48,28 @@ pub fn record_path(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
     if sid.is_empty() || sid.contains('/') || sid.contains("..") {
         return None;
     }
-    let projects = home.join(".claude").join("projects");
-    let name = format!("{sid}.jsonl");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&projects)
+    newest_record(
+        &home.join(".claude").join("projects"),
+        &format!("{sid}.jsonl"),
+    )
+}
+
+/// The newest `<projects>/*/<name>` by modification time. A session's record
+/// can sit under more than one project directory (a resume from another
+/// working directory leaves an older copy behind), and the copy the harness
+/// is writing now is the one last modified, whatever its directory is named.
+/// Equal times fall back to the path, so the choice is stable.
+pub fn newest_record(projects: &std::path::Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(projects)
         .ok()?
         .filter_map(Result::ok)
-        .map(|e| e.path().join(&name))
-        .filter(|p| p.is_file())
-        .collect();
-    found.sort();
-    found.pop()
+        .map(|e| e.path().join(name))
+        .filter_map(|p| {
+            let m = std::fs::metadata(&p).ok()?;
+            m.is_file().then(|| (m.modified().ok(), p))
+        })
+        .max()
+        .map(|(_, p)| p)
 }
 
 /// The latest question-tool call in the record whose question at some
@@ -349,5 +361,39 @@ mod tests {
         assert_eq!(reply_text(&path, "call2", 1), None);
         assert_eq!(reply_text(&path, "call1", 0), None);
         std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod newest_record_tests {
+    use super::newest_record;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn the_newest_copy_wins_over_the_last_by_name() {
+        let base = std::env::temp_dir().join(format!("shirabe-newest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (older, newer) = (base.join("z-project"), base.join("a-project"));
+        std::fs::create_dir_all(&older).unwrap();
+        std::fs::create_dir_all(&newer).unwrap();
+        let (o, n) = (older.join("sid.jsonl"), newer.join("sid.jsonl"));
+        std::fs::write(&o, "old\n").unwrap();
+        std::fs::write(&n, "new\n").unwrap();
+        let now = SystemTime::now();
+        std::fs::File::options()
+            .write(true)
+            .open(&o)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(3600))
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&n)
+            .unwrap()
+            .set_modified(now)
+            .unwrap();
+        let got = newest_record(&base, "sid.jsonl");
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(got, Some(n));
     }
 }

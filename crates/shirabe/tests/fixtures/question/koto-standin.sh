@@ -24,6 +24,8 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
+#   (none)             `session chain --json <name>` prints one stretch
+#                      holding only <name>; a `fail` line makes it fail
 #   anchors/<name>     made by `session anchor open`, which prints
 #                      anchor=anchor-<harness id> and opened=new, or
 #                      opened=continued when the file already exists;
@@ -225,6 +227,11 @@ case "${1:-} ${2:-}" in
         ;;
     "session list")
         cat "$D/session-list.json" 2>/dev/null || echo '[]'
+        ;;
+    "session chain")
+        # `session chain --json -- <name>`: a run no other run replaced or
+        # was replaced by, the one stretch holding only it.
+        printf '{"stretches":[{"members":[{"name":"%s"}]}]}\n' "$3"
         ;;
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
