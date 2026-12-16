@@ -30,7 +30,7 @@ Absorbed [BRIEF-roadmap-milestone-issues](docs/briefs/BRIEF-roadmap-milestone-is
 Amended in place after it shipped: every milestone issue now lives in the
 roadmap's own repository as a sub-issue of the roadmap's issue, wherever the
 milestone's work is built, and no work pull request names or closes it.
-[DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
 replaced the per-milestone target repository, the publish route for private
 roadmaps, the visibility-matched sub-issue link and the closing reference in
 a worker's pull request. The requirements below describe the amended
@@ -123,7 +123,7 @@ set of sessions or a run.
   repositories, I want to be asked nothing about where any milestone's work
   goes, so that I write milestones and nothing else. (As first shipped,
   this story asked for author-written public fields on a private roadmap;
-  [DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+  [DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
   removed that route.)
 - As a reader of a public work repository whose work a private roadmap
   tracks, I want nothing in that repository to name the private roadmap or
@@ -201,7 +201,7 @@ the issue step doesn't move, recreate, re-adopt or link it, and still holds
 its state to the milestone's status. (As first shipped, the author could
 name another repository of the same owner per milestone, and another
 owner's repository was refused;
-[DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
 replaced that override with this rule.)
 
 **R4. Beneath the roadmap.** Every milestone issue the issue step creates
@@ -236,7 +236,7 @@ from author-written public fields that had to pass a text check (no
 `docs/` path, `.md` name, roadmap repository name, URL into it, `#n` or
 milestone tag), and refused a public roadmap naming a private repository,
 an internal repository or an unreadable visibility.
-[DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
 removed that route and its check.
 
 **R7. Nothing identifies the tool or the run.** The text this feature
@@ -299,7 +299,7 @@ the milestone's issue with `Closes owner/repo#n`, or wrote `Part of
 owner/repo#n` for part of a milestone, so an in-flight milestone read as
 claimed while that pull request was open. A partial change could then
 close a whole milestone from a repository that doesn't hold the roadmap,
-and [DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+and [DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
 removed it.)
 
 **R13. Issue state follows the checked verdict.** The confirmation step
@@ -637,7 +637,7 @@ shipped. That second option made the author guess, before any work
 started, where each milestone's work would go; it left the roadmap issue
 unable to list milestones in a repository of another visibility; and it
 let a work pull request close a milestone it didn't own.
-[DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
 replaced it with the roadmap's repository.
 
 **What happens to roadmaps written before this.** The same creation step
@@ -665,7 +665,7 @@ carrying the milestone's work, through its closing keyword, so an
 in-flight milestone had an open pull request closing its issue, the signal
 later claim work reads. That let a partial change close a whole milestone,
 from a repository that doesn't hold the roadmap that says what done means,
-and [DESIGN-milestone-issue-placement](../designs/DESIGN-milestone-issue-placement.md)
+and [DESIGN-milestone-issue-placement](../designs/current/DESIGN-milestone-issue-placement.md)
 dropped it.
 
 **Linking.** Every milestone issue the step creates or adopts is linked

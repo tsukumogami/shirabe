@@ -53,7 +53,7 @@ Current
 Amended in place: every milestone issue now lives in the roadmap's own
 repository as a sub-issue of the roadmap's issue, and the worker's brief no
 longer names it.
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 replaced the per-milestone target repository, the publish route for private
 roadmaps with its text check, the visibility reads and visibility-matched
 link, and the closing reference in a worker's pull request. Passages marked
@@ -231,7 +231,7 @@ reporting anything else under FC21.
 As first shipped, the same line also named where the milestone's work would
 land (`**Issue:** owner/repo`, rewritten to the pointer at creation), and
 two more milestone fields carried author-written text for the publish
-route. [DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+route. [DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed the target meaning and both fields.
 
 #### Alternatives Considered
@@ -328,7 +328,7 @@ is told to name, work on or close the milestone issue. The unit facts keep
 Unit identity and holding matching stay tag-keyed. (As first shipped,
 `render-brief.sh` took an optional `issue` field that `dispatch-worker.sh`
 filled from the pick, and the brief told the worker to close it;
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed both.)
 
 #### Alternatives Considered
@@ -443,7 +443,7 @@ roadmap's visibility and carries the milestone's own Outcome and Evidence.
 `roadmap-issues.sh` reads no repository's visibility, takes no
 author-written public fields and runs no check on issue text; `ambiguous`
 is its only refusal. A private roadmap's milestones have no public issue.
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 chose this and replaced the outcome described next.
 
 As first shipped, the decider recorded four alternatives and stalled before
@@ -520,7 +520,7 @@ and FC06 can resolve.
 As first shipped, the brief ran `/work-on owner/repo#n` with full delivery,
 so the worker's pull request carried `Closes owner/repo#n` (or `Part of
 owner/repo#n` for a partial brief) and closed the milestone issue on merge.
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed that, because a partial change then closed a whole milestone from a
 repository that doesn't hold the roadmap.
 
@@ -588,7 +588,7 @@ milestone will read it.
   roadmap's repository, each as a GitHub sub-issue of the roadmap's issue.
   As first shipped, each milestone issue went to the repository its work
   landed in and was linked only when both shared a visibility;
-  [DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+  [DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
   replaced that.
 - *Pre-existing roadmaps.* The first `ensure` (the coordinator's reconcile,
   or by hand) gives an Active roadmap its issues, adopting older populate
@@ -641,7 +641,7 @@ skills/<each changed skill>/evals/evals.json    scenarios, in the phase that edi
 As first shipped, the library also held the visibility reads and the text
 check, `roadmap-format.md` documented two public fields, `render-brief.sh`
 took an optional `issue` field, and `dispatch-worker.sh` filled it;
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed each of them.
 
 The coordinator, the cascade and `/work-on` find the script as
@@ -812,7 +812,7 @@ Deliverables:
 
 As first shipped, this phase also delivered the visibility table, the text
 check with one fixture per rule, and `check`'s drift report for published
-milestones; [DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+milestones; [DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed them and their tests.
 
 ### Phase 3: `/roadmap` activation and done
@@ -849,7 +849,7 @@ Deliverables:
 
 As first shipped, this phase added an `issue` field to `render-brief.sh`
 and had `dispatch-worker.sh` fill it;
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed both.
 
 ### Phase 5: Issue state on the verdict
@@ -924,7 +924,7 @@ Running `ensure` twice at once can create duplicates; exact-title
 adoption, the two-match refusal and the fixed pointer branch per roadmap
 recover from it. As first shipped, a publish route copied author-written
 fields from a private roadmap into public issues behind a text check;
-[DESIGN-milestone-issue-placement](../DESIGN-milestone-issue-placement.md)
+[DESIGN-milestone-issue-placement](./DESIGN-milestone-issue-placement.md)
 removed it rather than disabling it.
 
 **Dependencies.** Not applicable: nothing new is added. The script uses
