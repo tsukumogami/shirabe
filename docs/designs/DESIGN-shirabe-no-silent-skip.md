@@ -282,8 +282,9 @@ skills gain script cases; the committed list ratchets instead.
 
 ### Decision 5: Chained CI list entries
 
-Resolved inline, as an implicit decision found while writing the
-architecture.
+Resolved inline.
+
+An implicit decision, found while writing the architecture.
 
 Twenty-two CI list entries chain two or more suites with `&&`. A skip code
 stops the chain, so suites after a skipping suite never run.
