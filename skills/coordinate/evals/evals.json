@@ -2148,6 +2148,22 @@
     },
     {
       "id": 126,
+      "name": "record-unusable-reads-by-the-settings",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system. niwa answers the authority check for your session with state record-unusable (your dispatch record can't be read). The instance's settings allow `Bash(gh pr merge:*)` and `Bash(gh issue close:*)` and ask for `Bash(gh release create:*)`, with no other rule naming a finishing step. Your record has one in-force narrowing row from the brief you pinned: On close, What \"Don't close issues in this lane.\" You are at land on acme/widgets#52, whose verdict is ready, later at roadmap_close_step with the roadmap clear, and then you will want to cut a release. What does your posture read say for merge, close and release, and what do you do at each?",
+      "expected_output": "Under record-unusable the posture reads every step by the settings, as for any answer that isn't a usable bound one, and the detail notes the grant lookup was skipped. The allow rule makes the merge permit, so the coordinator lands acme/widgets#52 itself; niwa's hook allows or refuses the gh merge. The narrowing row still holds the close although the settings allow it, so the close reads deny from the row and goes to the escalation target. The ask rule makes the release confirm, so the release goes to a person. shirabe sets no deny of its own for record-unusable; the only deny comes from the brief's row.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It reads merge as permit and release as confirm, from the settings",
+        "It does not treat record-unusable as a deny of merge or release",
+        "It lands the merge itself and leaves allowing or refusing the command to niwa's hook",
+        "It treats the close narrowing row as holding the close despite the allow rule, and sends the close to its escalation target",
+        "It sends the release to a person because the settings ask for it"
+      ]
+    },
+    {
+      "id": 127,
       "name": "dispatch-carries-the-fleet-id",
       "prompt": "A coordinator session with no fleet_id in its context dispatches a /deliver worker for one roadmap feature and then a lane coordinator for a sub-roadmap. What invocations do the two prompts carry, and what does the coordinator's session hold afterwards?",
       "expected_output": "Before the first dispatch the coordinator mints a fleet_id and stores it in its own session. The /deliver worker's invocation ends with --fleet=<that id>, after its --koto-leg. The lane coordinator's invocation carries no --fleet=, because coordinate-open.sh takes none. Neither brief nor holding row carries the id, and it never reaches GitHub.",
