@@ -64,7 +64,7 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 
 ### Step 2: A run that skipped a document or checked nothing is never clean
 
-**Goal**: Someone running `shirabe validate` with `--check`, or with no files at all, can no longer get exit 0 for a run that checked nothing. A document the run couldn't route stays in the `skipped` list whatever `--check` selects, an empty argument list says so and exits 4, and every run reports how many inputs it was given and what happened to each.
+**Goal**: Someone running `shirabe validate` with `--check`, or with no files at all, can no longer get exit 0 for a run that checked nothing. A document the run couldn't route stays in the `skipped` list whatever `--check` selects, an empty argument list says so and exits 4, and every run reports how many inputs it was given and what happened to each. Step 1 left the per-input `Disposition` in `crates/shirabe/src/main.rs` with `NotChecked` still mapping to `ValidateOutcome::Clean`, and the `ValidateOutcome::Incomplete` variant (exit 4) defined but unused; this step routes `NotChecked` and the empty argument list to `Incomplete` and builds the tally from the same per-input dispositions.
 
 **Acceptance Criteria**:
 
