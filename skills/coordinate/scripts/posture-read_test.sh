@@ -26,8 +26,8 @@
 # that still wins over it, the lookup's exact arguments, $NIWA_BIN when niwa
 # isn't on PATH, and every failed lookup (no niwa, a non-zero exit, empty or
 # malformed output, values outside niwa's vocabularies, a hang) and
-# not-dispatched and record-unusable reading as with no grant; the sealed token and its detail, with source=grant on the steps the
-# grant decided.
+# not-dispatched and record-unusable reading as with no grant; the sealed
+# token and its detail, with source=grant on the steps the grant decided.
 #
 # Usage: bash skills/coordinate/scripts/posture-read_test.sh
 set -uo pipefail
@@ -403,12 +403,12 @@ eq "with an unreadable hook the grant still decides merge, close and release" \
 gate_fixture; answer "$(bound_doc "$ALL3" autonomous)"
 eq "with niwa off PATH, NIWA_BIN names it" "readable merge:permit close:permit teardown:permit release:permit" \
     "$(seen "$(CLAUDE_CODE_SESSION_ID=$SID NIWA_BIN="$STUB/niwa" PATH="$NOPATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal 2>"$T/err")")"
-answer '{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
-eq "record-unusable reads every step as today" "$TODAY" "$(read_grant)"
 # record-unusable is niwa's answer for a session it can't read a grant for:
 # shirabe takes no step away on it, and the settings decide merge and release
 # as they do for every other non-bound answer (#2811).
 RU='{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
+answer "$RU"
+eq "record-unusable reads every step as today" "$TODAY" "$(read_grant)"
 step_of() { local t=" $1 "; t=${t#* $2:}; printf '%s:%s' "$2" "${t%% *}"; }
 fresh; in_settings "$(perm allow 'Bash(gh pr merge:*)')"; answer "$RU"
 eq "record-unusable with settings that allow the merge reads permit" "merge:permit" "$(step_of "$(read_grant)" merge)"
@@ -422,8 +422,8 @@ fresh; in_settings "$(perm deny 'Bash(gh pr merge:*)' bypassPermissions)"; answe
 eq "record-unusable with settings that deny the merge still reads deny" "merge:deny" "$(step_of "$(read_grant)" merge)"
 gate_fixture
 
-# Every answer that isn't bound or record-unusable, and every failed lookup,
-# reads exactly as with no niwa: today's token plus the release step.
+# Every answer that isn't bound, and every failed lookup, reads exactly as
+# with no niwa: today's token plus the release step.
 eq "with no niwa at all the posture is today's" "$TODAY" \
     "$(seen "$(CLAUDE_CODE_SESSION_ID=$SID PATH="$NOPATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal 2>"$T/err")")"
 answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
@@ -657,7 +657,7 @@ skipped "unparsable output" "niwa error" "$(read_s "$GF")"
 answer '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
 skipped "state not-dispatched" "niwa error" "$(read_s "$GF")"
 eq "  ... keeping lookup: answered and the state for the callers" "answered not-dispatched" "$(jq -r '.grant_check | "\(.lookup) \(.state)"' "$T/d.json")"
-answer '{"schema":"niwa.authority.check/v1","state":"record-unusable","reason":"record-missing","dispatch_id":"dispatch-under-test","grant":[]}'
+answer "$RU"
 eq "skipped: state record-unusable reads as today, merge and release included" \
     "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_s "$GF")"
 eq "  ... noted grant lookup skipped: niwa error" "grant lookup skipped: niwa error" "$(note)"
