@@ -53,6 +53,12 @@
 #     skipped the same way). A chain whose cancelled
 #     dispatcher has no live one above it is refused naming --to, nothing
 #     recorded; a live dispatcher is still the recipient
+#   carried coordinator: a worker whose coordinator was carried (the keys
+#     coordinate-open.sh writes, coord/carried-by among them) raises to the
+#     run that carried it, which lists it; after a second carry to the
+#     newest run, which lists it; with that run cancelled too, to its
+#     dispatcher. The run that took over a worker's dispatcher lists the
+#     worker's question too
 #
 # Not here: a leg whose result payload names a question identity waiting
 # until koto shows that question closed. wait-target_test.sh proves its
@@ -506,6 +512,9 @@ if koto session chain --help > /dev/null 2>&1; then
     A=$(addressee "$QID")
     [ "$A" = session:boss2 ] && pass "a worker whose dispatcher was taken over raises to the run that took its place" \
         || fail "crew's question waits on $A, not session:boss2"
+    QB=$QID
+    pending boss2 && N=$(jq --arg q "$QB" '[.questions[] | select(.identity == $q)] | length' "$T/pending-boss2.json")
+    [ "${N:-}" = 1 ] && pass "  ... which lists it" || fail "  ... pending at boss2 lists it ${N:-?} times"
 else
     echo "SKIP: this koto has no session chain; the taken-over dispatcher case did not run"
 fi
@@ -523,6 +532,45 @@ if koto session chain --help > /dev/null 2>&1; then
 else
     echo "SKIP: this koto has no session chain; the top-level takeover case did not run"
 fi
+
+# A worker whose coordinator was carried (shirabe#2803): the keys
+# coordinate-open.sh writes on a carry, by hand. The new run routes to
+# director, joins the run it carried through chain/parent and
+# coord/predecessor, the carried run names it in coord/carried-by, and the
+# carried run is cancelled. The worker's origin still names the carried run;
+# its question goes to the run that carried it, which lists it.
+carry() { # carry <from> <to>: <to> carries <from>, as the opener writes it
+    start "$2" --dispatched-by director
+    printf '%s' "$1" | koto context add "$2" chain/parent > /dev/null
+    printf '%s' "$1" | koto context add "$2" coord/predecessor > /dev/null
+    printf '%s' "$2" | koto context add "$1" coord/carried-by > /dev/null
+    koto cancel "$1" > /dev/null 2> "$T/cancel.err" || fail "koto cancel $1: $(cat "$T/cancel.err")"
+}
+start lead --dispatched-by director
+start hand --dispatched-by lead
+carry lead lead2
+raise hand merge "Should the pull request merge now?" || finish
+QK=$QID
+A=$(addressee "$QK")
+[ "$A" = session:lead2 ] && pass "a worker whose coordinator was carried raises to the run that carried it" \
+    || fail "hand's question waits on $A, not session:lead2"
+pending lead2 && N=$(jq --arg q "$QK" '[.questions[] | select(.identity == $q)] | length' "$T/pending-lead2.json")
+[ "${N:-}" = 1 ] && pass "  ... pending at the run that carried it lists it" || fail "  ... pending at lead2 lists it ${N:-?} times"
+# Carried again: the question from a worker of the first run goes to the
+# newest run.
+carry lead2 lead3
+raise hand merge "Should the pull request merge now?" || finish
+A=$(addressee "$QID")
+[ "$A" = session:lead3 ] && pass "  ... and after a second carry, to the newest run" \
+    || fail "after a second carry, hand's question waits on $A, not session:lead3"
+pending lead3 && N=$(jq --arg q "$QID" '[.questions[] | select(.identity == $q)] | length' "$T/pending-lead3.json")
+[ "${N:-}" = 1 ] && pass "  ... which lists it" || fail "  ... pending at lead3 lists it ${N:-?} times"
+# The newest run cancelled with nothing further: on to its dispatcher.
+koto cancel lead3 > /dev/null 2>&1
+raise hand merge "Should the pull request merge now?" || finish
+A=$(addressee "$QID")
+[ "$A" = session:director ] && pass "  ... and with the last carrier cancelled, to its dispatcher" \
+    || fail "with lead3 cancelled, hand's question waits on $A, not session:director"
 
 # A chain whose dispatcher is cancelled and that has no live dispatcher above
 # it is refused, nothing recorded, naming --to.

@@ -90,6 +90,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 | `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
+| `coord/carried-by` | written in a run a carry replaced: the name of the run that carried it, written whole with no newline, after the copy is checked and before the carried run is cancelled, and removed again when that cancel fails. A worker the carried run dispatched still names it as its dispatcher, and `shirabe question raise` with no `--to`, finding that dispatcher cancelled, reads this key and sends the question to the run that carried it (or, when that run is cancelled too, on along its own key or to its own dispatcher) | `coordinate-open.sh` (`carry_point`, `carry_unpoint`); read by `shirabe question raise` and `question pass-up` |
 
 Any section key may also be written by the core's carry: `state-open.sh`
 seeding a new run or carrying a predecessor's state, `coordinate-open.sh`
@@ -615,7 +616,8 @@ start report lists every inferred row with a blank Reviewed until then. A
 confirmed row still reads `inferred`; the review records that a person saw it
 and grants nothing. A brief sentence's trailing parenthesised citation stays
 with the sentence, in its row's What, and `--rules` gives it as the row's
-`citation`.
+`citation`. The citation lives in that `--rules` field only, never in the
+row's Source: the Source still names the brief the sentence came from.
 
 **Narrowing rows.** A Standing row of kind `narrowing` is a brief line that
 narrows the session's grant: On is exactly one covered step, `merge`, `close`,
@@ -637,10 +639,14 @@ and the writer's refusals are only a floor under that reading. A line narrows
 when it names a covered step and says you don't take it or that it goes
 elsewhere. "Keep merges for the dispatcher" and "don't close issues in this
 lane" narrow; so do "do not tear down your workers" and an Out of scope line
-such as "cutting releases is the manager's". "Merge carefully" and "review
-before merging" don't, nor does an inferred rule that only cautions, a
-one-time step ("merge the docs pull request once CI is green"), a citation, or
-a snapshot ("the merge queue is empty today"). Write each narrowing line with
+such as "cutting releases is the manager's". An Out of scope line narrows only
+when it names the step itself ("Closing issues", "Merging: the manager lands
+your PRs."): one naming a sub-case of it, such as "Closing another lane's
+issues" or "Merging PRs in other repos", leaves the step yours. "Merge
+carefully" and "review before merging" don't, nor does an inferred rule that
+only cautions, a one-time step ("merge the docs pull request once CI is
+green"), a citation, or a snapshot ("the merge queue is empty today"). Write
+each narrowing line with
 `state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
 --what "<the line>" --by <you>`; the write ends the inferred row for the same
 line. A narrowing row only takes a step away; nothing in a brief adds one. The

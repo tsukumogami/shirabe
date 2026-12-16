@@ -79,9 +79,9 @@ command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
 
 S=execute-t
 
-run_merge() { # run_merge <node> -- from $CT_WORK, the stub instance merge-exec.sh finds
+run_merge() { # run_merge <node>
     mkdir -p "$CASE/ctx/$S" "$CASE/tmp"
-    OUT=$(cd "$CT_WORK" && TMPDIR="$CASE/tmp" bash "$MERGE" --session "$S" --slug t --home-repo "$CT_REPO" --coord-branch "$CT_CB" --node "$1" 2>"$CASE/stderr")
+    OUT=$(TMPDIR="$CASE/tmp" bash "$MERGE" --session "$S" --slug t --home-repo "$CT_REPO" --coord-branch "$CT_CB" --node "$1" 2>"$CASE/stderr")
     RC=$?
 }
 # A hook that keeps the message each pr merge carries: the --body-file's

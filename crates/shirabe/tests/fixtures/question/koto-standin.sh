@@ -24,6 +24,8 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
+#   context/<session>/<key> the bytes `context get -- <session> <key>`
+#                      prints (default: a refusal, as for a missing key)
 #   chain/<name>       the JSON `session chain --json <name>` prints
 #                      (default: one stretch holding only <name>); a
 #                      `fail` line makes it fail
@@ -395,6 +397,13 @@ case "${1:-} ${2:-}" in
         id=$(next_id)
         printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","addressee":"%s"}\n' \
             "$id" "$in" "$raiser" "$qid" "$to"
+        ;;
+    "context get")
+        # `context get -- <session> <key>`: context/<session>/<key> when
+        # written, else a missing key, which koto refuses.
+        if [ -f "$D/context/$3/$4" ]; then cat "$D/context/$3/$4"; else
+            refuse context_missing "failed to read context key '$4' for session '$3'"
+        fi
         ;;
     *)
         refuse standin_unknown "the stand-in does not serve: $*"
