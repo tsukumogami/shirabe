@@ -336,65 +336,31 @@ issue: acme/plans#40
 
 ### Milestone 2: Search index
 
-**Issue:** acme/search#118
+**Issue:** acme/plans#118
 ```
 
 - **frontmatter `issue:`** -- the roadmap's own issue, `<owner>/<repo>#<n>`,
   in the roadmap's repository. Its title is the roadmap's `# ` heading and
   its body the `theme`.
-- **Issue** -- optional, one line. Before an issue exists it names the
-  repository the milestone's work lands in, `<owner>/<repo>`; with no line
-  the issue lands in the roadmap's own repository. Once the issue exists the
-  same line names it, `<owner>/<repo>#<n>`, so the target and the pointer
-  are one value and can't disagree. The issue's title is the milestone's
-  title without its tag, and its body the Outcome and the Evidence clauses.
-
-- **Public title** and **Public text** -- optional, one line each, and
-  read only when a private roadmap's milestone names a public repository
-  of the same owner. The public issue made there carries these two and
-  nothing else: the title as its title and the text as its whole body,
-  never the Outcome, the Evidence, a tag, a path or the roadmap's name.
-
-```markdown
-**Issue:** acme/search
-**Public title:** Search installed plugins by name
-**Public text:** Add a command that lists the installed plugins matching a name.
-```
+- **Issue** -- the milestone's recorded issue, `<owner>/<repo>#<n>`, and
+  nothing else. A milestone carries no Issue line until `ensure` writes
+  one. Every milestone issue lives in the roadmap's own repository as a
+  sub-issue of the roadmap's issue, wherever the milestone's work lands.
+  No worker's pull request names it: it closes when `sync` acts on a
+  closing status, or when a pull request in the roadmap's repository
+  closes it. The issue's
+  title is the milestone's title without its tag, and its body the Outcome
+  and the Evidence clauses.
 
 Neither pointer is written by hand: `skills/roadmap/scripts/roadmap-issues.sh
-ensure <roadmap> --no-pr` creates the missing issues, links each milestone's
-issue as a sub-issue of the roadmap's, and records both pointers. A
-milestone in another owner's repository, or in a repository whose
-visibility the roadmap can't publish to (a private repository from a public
-roadmap, an internal one, or one whose visibility can't be read), is
-refused by name and gets no issue; the others still do. A run on a roadmap
-that already records every pointer changes nothing. The coordinator's pick
-reads each milestone's recorded issue beside its tag.
-
-A private roadmap's milestone in a public repository gets its issue from
-the public fields, after a leak check, and that issue is never linked as a
-sub-issue of the private roadmap's issue. The check normalizes each field
-(Unicode NFKC, format and zero-width characters removed, case folded),
-splits it into tokens on every character that isn't a letter or a digit,
-and refuses:
-
-- any `@` (`leak:mention`);
-- `http://`, `https://`, a markdown link or an HTML tag (`leak:link`);
-- a `docs/` substring or a word ending `.md` (`leak:path`);
-- the name of the roadmap's repository, or of any other repository the
-  roadmap records that isn't public, as `owner/repo` or bare, matched as
-  whole tokens and also with its separators removed, so `build-kit`
-  catches `buildkit` and `build kit` (`leak:repo-name`);
-- a `#` followed by a number (`leak:issue-ref`);
-- any of the roadmap's milestone tags (`leak:tag`).
-
-The refusals name the milestone and the field, never the text that
-matched, and the milestone gets no issue while the others still do:
-
-```text
-refused M2 public-field-missing -- add **Public title:** and **Public text:** under M2
-refused M2 leak:repo-name -- rewrite the public fields of M2 (**Public text:**)
-```
+ensure <roadmap> --no-pr` creates the missing issues in the roadmap's
+repository, links each milestone's issue as a sub-issue of the roadmap's,
+and records both pointers. An Issue line holding anything other than a
+recorded pointer (an older bare `<owner>/<repo>`, for one) doesn't pair the
+milestone: `ensure` creates its issue in the roadmap's repository and
+replaces the value with the new pointer. A run on a roadmap that already
+records every pointer changes nothing. The coordinator's pick reads each
+milestone's recorded issue beside its tag.
 
 `ensure` pairs an Active roadmap only; a Draft or Done roadmap is left
 alone, with no GitHub call and no edit. The `/roadmap` activation passes
@@ -406,35 +372,35 @@ Before creating, it adopts:
 
 - an issue the older populate command filed for the milestone, linked from
   the roadmap's generated `## Implementation Issues` table, when it sits in
-  the repository the rules above give the milestone's issue. One anywhere
-  else (another owner's repository, or a public issue under a private
-  roadmap) isn't adopted: a new issue is made where the rules say, and a
-  line names the old one for the author to close;
-- otherwise an issue, open or closed, in the target repository whose title
-  is exactly the one `ensure` would create (the public title for a public
-  issue from a private roadmap) and which the `gh` caller's own login
-  opened. An issue the roadmap already records never counts, and another
-  login's issue never does. Two or more matches refuse the milestone and
-  name every candidate.
+  the roadmap's repository. One anywhere else isn't adopted: a new issue is
+  made in the roadmap's repository, and a line names the old one for the
+  author to close;
+- otherwise an issue, open or closed, in the roadmap's repository whose
+  title is exactly the one `ensure` would create and which the `gh`
+  caller's own login opened. An issue the roadmap already records never
+  counts, and another login's issue never does. Two or more matches refuse
+  the milestone as `ambiguous` and name every candidate; it is the one
+  refusal `ensure` makes, and the other milestones still get their issues.
 
 An adopted issue is recorded and linked as a created one is, and its title,
 body and state are never touched:
 
 ```text
-adopted M1 acme/search#118
+adopted M1 acme/plans#118
 not-adopted M2 other/search#3 -- close it by hand
-refused M3 ambiguous -- record the right issue on the **Issue:** line of M3 (acme/search#120 acme/search#121)
+refused M3 ambiguous -- record the right issue on the **Issue:** line of M3 (acme/plans#120 acme/plans#121)
 ```
+
+A pointer an older run recorded in another repository stays as it is:
+`ensure` doesn't move or relink it, and `check` and `sync` still hold its
+state to the milestone's status.
 
 `roadmap-issues.sh check <roadmap>` changes nothing. Beside the state lines
 it prints `missing <TAG>` for an unfinished milestone of an Active roadmap
-with no pointer and, for each public issue made from a private roadmap,
-`leak-drift <TAG> <rule>` when its landing repository is no longer public
-(`visibility`), a public field is gone (`public-field-missing`), or the
-public text no longer passes the leak check (the rule's name, never the
-text). `sync` is the repair: it moves each issue toward the state the
-roadmap's status gives and relinks, and never creates, adopts, or edits a
-title or body. A leak-drift is the author's to fix on GitHub.
+with no pointer. `sync` is the repair: it moves each issue toward the state
+the roadmap's status gives and relinks a milestone issue in the roadmap
+issue's repository that nobody parents, and never creates, adopts, or edits
+a title or body.
 
 A Dependencies entry is matched against the other milestones' tags
 exactly: `Milestone 2` names the milestone tagged `Milestone 2`, `AB1` the
@@ -625,11 +591,12 @@ check that names the milestone it fires on (`[FC21] milestone 'Milestone
   that is neither another milestone's tag nor `<owner>/<repo>#<n>`;
 - a Status other than `Not started`, `In progress`, `Done` or `Dropped`;
 - a tag that repeats an earlier milestone's;
-- an Issue line that is neither `<owner>/<repo>` nor `<owner>/<repo>#<n>`
-  (a repository named `.` or `..` is neither), or a frontmatter `issue:` that
-  isn't `<owner>/<repo>#<n>`, naming the field and its line;
-- a `**Public title:**` or `**Public text:**` line repeated under one
-  milestone, naming the field and the repeat's line;
+- an Issue line that isn't `<owner>/<repo>#<n>` (a bare `<owner>/<repo>`,
+  an empty value, `#<n>` alone or a URL; a repository named `.` or `..`
+  never is), reported as not `owner/repo#n`, the milestone's recorded
+  issue, with the advice to leave the line out so that
+  `roadmap-issues.sh ensure` writes it, or a frontmatter `issue:` that isn't
+  `<owner>/<repo>#<n>`, naming the field and its line;
 - a `###` heading in the items section that isn't a milestone heading,
   including one with no title or no space after the colon (`### AB2:Lister`).
 

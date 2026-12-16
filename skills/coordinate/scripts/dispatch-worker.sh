@@ -117,11 +117,11 @@
 #                      roadmap-issues.sh ensure <roadmap>`, the roadmap the
 #                      run's ROADMAP variable names (coord-log.sh vars);
 #                      a unit with no `issue` key (a discipline or
-#                      assigned unit) or one pick didn't list passes. A
-#                      paired unit's `issue` is written into the brief
-#                      input, over any value it gave, so the brief names
-#                      the issue its pull request closes
-#                      (docs/designs/DESIGN-roadmap-milestone-issues.md,
+#                      assigned unit) or one pick didn't list passes. The
+#                      brief names no milestone issue: any `issue` field
+#                      the brief input carries is dropped before the brief
+#                      is rendered
+#                      (docs/designs/DESIGN-milestone-issue-placement.md,
 #                      Decision 3)
 #
 # The run, in order, under a per-topic lock:
@@ -2434,11 +2434,13 @@ if [ "$STATUS" != dispatching ]; then
             "$(jq -r '.unit' "$WORK/unit-facts.json")" "$RM_PATH" >&2
         exit 1
     fi
-    # A paired unit's issue goes into the brief input, over any value it
-    # gave: the brief names the issue the unit's pull request closes.
-    if jq -e '(.issue | type) == "string"' "$WORK/unit-facts.json" >/dev/null; then
-        jq --slurpfile f "$WORK/unit-facts.json" '.issue = $f[0].issue' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" \
-            || die 2 "cannot add the unit's issue to the brief input"
+    # The brief names no milestone issue: the issue lives with its roadmap
+    # and closes through sync, never through the worker's pull request. Any
+    # `issue` the caller gave is dropped from the brief input
+    # (docs/designs/DESIGN-milestone-issue-placement.md, Decision 3).
+    if jq -e 'has("issue")' "$INPUT" >/dev/null; then
+        jq 'del(.issue)' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" \
+            || die 2 "cannot drop the issue from the brief input"
     fi
     PAUSED=$(jq -r '.paused // empty' "$WORK/unit-facts.json")
     [ -z "$PAUSED" ] || die 10 "pause $PAUSED holds this unit, as pick_facts read it: nothing dispatched; submit dispatched: paused"
