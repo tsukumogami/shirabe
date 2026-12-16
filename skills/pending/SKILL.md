@@ -238,7 +238,7 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
   it. Either way it leaves the pass.
 - **Stop.** The pass ends when the person stops answering: they dismiss a
-  prompt, type something other than a pick, or say they're done. It also
+  prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
   in one line how many items still wait and that they stay open on the
   record, where the next `/shirabe:pending` lists them. A session that runs a
@@ -278,10 +278,24 @@ shirabe question answer <identity>
 ```
 
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
-verified. A reply typed in chat after the prompt was dismissed is not: tell
-the person it can only be noted beside a session's settle
-(`settle --owner-note`), never recorded as their answer. Offer the prompt again only when they ask
-for it; otherwise the dismissal ends the pass, as above. Exit 4 means koto
+verified. A reply the owner types in chat instead is their answer too, but
+only to a question you put to them in the message they replied to, and that
+message must name the question's `header` (`#` and eleven hex digits); koto
+refuses it otherwise. Record it in that same turn with `shirabe question
+answer <identity> --typed --option <label>` when the reply names or restates
+exactly one option, or is plain assent ("yes", "ok", "go") to a message that
+put exactly one question with exactly one recommended option. Use `--typed
+--words` when the whole message is the answer in their words. A hedged reply
+("probably A, but let me think"), one about something else, and one covering
+several questions without saying which answer goes where (an "ok" after a
+message that put two) are ambiguous: ask again, naming the header, and
+record nothing. It refuses (exit 9, nothing written) in any turn the owner
+didn't type, and exit 3 means this koto can't record a typed reply yet: tell
+the owner their reply isn't recorded as their answer and the question stays
+open. When the prompt fails or times out, ask the owner to answer in chat,
+giving the question, its header, its options and your recommendation in one
+message, and record the reply the same way. Offer the prompt again only when they ask for it; otherwise a
+dismissal with no reply ends the pass, as above. Exit 4 means koto
 refused the answer: report koto's `error.code` and message as printed and go
 on to the next. When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it

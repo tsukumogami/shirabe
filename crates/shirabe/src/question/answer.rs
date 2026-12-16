@@ -22,8 +22,23 @@ use crate::question_guard::QUESTION_TOOL;
 /// The longest record line read (koto's own bound).
 const MAX_LINE: u64 = 16 << 20;
 
-/// The account's home directory from the user database.
+/// The account's home directory from the user database, never from `$HOME`,
+/// as koto finds it.
+///
+/// A debug build reads `KOTO_TEST_ACCOUNT_HOME` first, the variable a debug
+/// koto reads, so the two read the same place. It exists so the test suites
+/// put the harness records they make in a temporary directory instead of the
+/// real `~/.claude/projects`, which other tools read. It counts only when it
+/// names an existing absolute directory, and is ignored otherwise; nothing
+/// falls back to `$HOME`. Release builds compile it out, so an installed
+/// shirabe trusts only the user database. No other code reads the variable.
 pub fn account_home() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("KOTO_TEST_ACCOUNT_HOME").map(PathBuf::from) {
+        if dir.is_absolute() && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            return Some(dir);
+        }
+    }
     // SAFETY: getpwuid_r writes into the buffers we own; the returned pointer
     // aliases `pwd`, which outlives the read.
     unsafe {
@@ -52,6 +67,27 @@ pub fn record_path(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
         &home.join(".claude").join("projects"),
         &format!("{sid}.jsonl"),
     )
+}
+
+/// The record of harness session `sid` exactly as koto finds it for a
+/// typed reply: the one regular file `<home>/.claude/projects/<dir>/<sid>.jsonl`,
+/// with `<dir>` a real directory. `None` when there is none or more than
+/// one, where koto refuses too.
+pub fn single_record(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
+    if sid.is_empty() || sid.contains('/') || sid.contains("..") {
+        return None;
+    }
+    let root = std::fs::canonicalize(home.join(".claude").join("projects")).ok()?;
+    let name = format!("{sid}.jsonl");
+    let mut found = std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+        .map(|d| d.join(&name))
+        .filter(|c| std::fs::symlink_metadata(c).is_ok_and(|m| m.is_file()));
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
 }
 
 /// The newest `<projects>/*/<name>` by modification time. A session's record

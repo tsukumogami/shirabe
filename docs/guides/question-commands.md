@@ -146,6 +146,28 @@ what koto's own `question-text` and `options` checks compare, and reads
 `show` only when calls with the same words carry different headers. With
 `--call` and `--position` it reads no header at all.
 
+**A reply the owner typed.** `answer <identity> --typed --option <label>`
+(or `--typed --words`) records a reply the owner typed in the session as
+their answer, with no prompt behind it. It runs only where the latest turn
+of the harness record is one the owner typed after the session's opening
+turn, the test `adopt` uses; any other turn exits 9 before koto is called.
+The record is the one koto reads: this harness session's single record under
+the account's home, found from the user database. With `CLAUDE_CONFIG_DIR`
+set, with no record there or with more than one, and in a run that reads
+unattended, it exits 9 too. A turn counts as typed when its entry is labelled
+as koto and the question guard read it: typed, queued while a turn ran, an
+accepted suggestion, or no prompt source. shirabe reads the turn's id and
+text from that record and hands koto the turn's pointer, the SHA-256 of its
+text and either the option label or the whole text (`--words`), the text on
+koto's standard input (`--words-file -`) so it never shows in the process
+list. koto checks the turn against the record it reads, including that the
+session's message right before the turn names the question by its header,
+stores the typed text with the answer, which then reads and counts as the
+owner's like a prompt answer, and refuses a question that is closed or no
+longer waiting on the owner. koto 0.51.0 and older can't record it: exit 3,
+and a later koto is asked whether its `decisions answer` lists `--typed`. A
+typed reply koto refuses is never kept, since the owner can type it again.
+
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
 then letters, digits, `.`, `_` and `-`. Anything else exits 1 before any koto
