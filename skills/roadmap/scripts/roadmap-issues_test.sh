@@ -12,7 +12,7 @@
 # pick-facts_test.sh reads) and passes shirabe validate. A second run prints
 # only unchanged lines, makes no gh write and leaves the file as it was.
 # resolve prints a recorded issue and exits 3 for none. On ROADMAP-two.md,
-# whose M2 carries `**Issue:** acme/secret`, both milestone issues are
+# with M2 set to `**Issue:** acme/secret`, both milestone issues are
 # created in the roadmap's repository and linked under the roadmap's issue,
 # no call names acme/secret, M2's bare line is rewritten to its pointer, and
 # a second run prints only unchanged lines with the file byte for byte the
@@ -125,6 +125,10 @@ set_issue() {
         m && /^\*\*Dependencies:\*\*/ { print v; m = 0 }
         { print }' "$RM" > "$T/si" && cat "$T/si" > "$RM"
 }
+# two_world [<owner/repo> <visibility>]...: world on ROADMAP-two.md with M2's
+# Issue line set to the bare acme/secret. The bare value is written here, not
+# in the fixture, because shirabe validate refuses it in a committed roadmap.
+two_world() { world ROADMAP-two.md "$@"; set_issue M2 acme/secret; }
 
 echo "== ensure on a one-milestone roadmap =="
 world ROADMAP-one.md
@@ -194,7 +198,7 @@ eq "  ... and exits 3 on a roadmap that records none" 3 $?
 eq "  ... printing nothing" "" "$(cat "$T/out")"
 
 echo "== a milestone whose Issue line names another repository =="
-world ROADMAP-two.md acme/secret private
+two_world acme/secret private
 OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
 eq "ensure exits 0" 0 "$RC"
 eq "  ... creating both milestone issues in the roadmap's repository, each linked" "created roadmap acme/widgets#1
@@ -233,7 +237,7 @@ linked M2 acme/widgets#3" "$RC $(grep 'M2' <<< "$OUT")"
 done
 
 echo "== two milestones with bare Issue values =="
-world ROADMAP-two.md
+two_world
 set_issue M1 other/tools
 OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
 eq "ensure exits 0, both created in the roadmap's repository" "0 created M1 acme/widgets#2
@@ -242,7 +246,7 @@ eq "  ... both lines rewritten" "**Issue:** acme/widgets#2|**Issue:** acme/widge
 eq "  ... no call naming either bare value" "" "$(grep -e 'other/tools' -e 'acme/secret' "$RI_GH/calls")"
 
 echo "== a sub-issue POST that fails on a bare-valued roadmap =="
-world ROADMAP-two.md
+two_world
 set_issue M1 other/tools
 echo 'sub_issues' > "$RI_GH/fail"
 OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
@@ -467,6 +471,7 @@ eq "sync --tag naming no milestone is usage" 64 $?
 # text:** lines; M3 records acme/build-kit#5 (private), already a sub-issue.
 private_world() {
     world ROADMAP-private.md acme/vault private acme/pub public acme/build-kit private
+    set_issue M2 acme/pub
     echo acme/vault > "$RI_GH/repo"
     mkdir -p "$RI_GH/issues"
     echo "The build helper learns the index" > "$RI_GH/issues/acme_build-kit_5.title"
@@ -596,7 +601,7 @@ for t in "other:$M1T" "me:a maintainer finds a plugin by name" "me:$M1T " "me:A 
 done
 
 echo "== two own issues with M1's exact title =="
-world ROADMAP-two.md
+two_world
 own_issue acme/widgets 1 "$M1T"
 own_issue acme/widgets 2 "$M1T" CLOSED
 OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
@@ -607,7 +612,7 @@ eq "  ... and still pairing M2, in the roadmap's repository" "created M2 acme/wi
 eq "  ... recording nothing for M1" "**Issue:** acme/widgets#4" "$(grep -F '**Issue:**' "$RM")"
 
 echo "== the pointer pull request with a refused milestone =="
-world ROADMAP-two.md
+two_world
 own_issue acme/widgets 1 "$M1T"
 own_issue acme/widgets 2 "$M1T"
 git_world
