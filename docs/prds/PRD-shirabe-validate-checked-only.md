@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   `shirabe validate` reports success in several cases where it checked nothing: a
   check subset that leaves out the schema check, a lifecycle run after the PLAN is
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-shirabe-validate-checked-only.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
