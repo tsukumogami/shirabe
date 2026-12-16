@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A coordinate run reads its niwa authority once, when it starts. When a
   person adds or removes a running manager's named grant or moves its level,
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-coordinator-authority-on-resume.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
