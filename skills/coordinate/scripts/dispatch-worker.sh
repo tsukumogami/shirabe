@@ -1157,8 +1157,11 @@ successor_keep() {
         printf '%s: niwa printed no harness id for the successor %s: the run'"'"'s close names no successor\n' "$PROG" "$TOPIC" >&2
         return 0
     fi
-    printf '%s' "$TOPIC" | "${KOTO:-koto}" context add "$SESSION" coord/successor >/dev/null 2>&1 &&
-        printf '%s' "$hid" | "${KOTO:-koto}" context add "$SESSION" coord/successor_id >/dev/null 2>&1 &&
+    # The id first, then the topic: a run's close names a successor only once
+    # its topic is kept, so a topic write that fails after the id leaves no
+    # successor named, and an id write that fails writes no topic at all.
+    printf '%s' "$hid" | "${KOTO:-koto}" context add "$SESSION" coord/successor_id >/dev/null 2>&1 &&
+        printf '%s' "$TOPIC" | "${KOTO:-koto}" context add "$SESSION" coord/successor >/dev/null 2>&1 &&
         return 0
     printf '%s: could not keep the successor %s in the run'"'"'s context: its close names no successor\n' "$PROG" "$TOPIC" >&2
 }
@@ -1917,6 +1920,15 @@ if [ "$RELEG" = 1 ]; then
             if [ -z "$HANDOVER" ] || ! [[ $SUCC_ID =~ $DC_RE_HARNESS_ID ]] || ! [[ $SUCC_TOPIC =~ $DC_RE_TOPIC ]]; then
                 die 9 "the leg $OLD_RP of $TOPIC holds the worker's promoted result: it reported, so its leg isn't spent early"
             fi
+            # The successor's id is trusted only from a result that is the
+            # delegate's: leg-origin.sh confirms it, or the owner accepted it
+            # at origin_hold (origin_answer accept on this leg's key).
+            # Otherwise a session nobody launched could name the successor
+            # the new leg's key keeps.
+            if [ "$(dc_leg_field "${OKEY:-}" origin_answer 2>/dev/null)" != accept ] &&
+                ! bash "$HERE/leg-origin.sh" "$SESSION" "$OLD_REQ:$OLD_LEG" --gate >/dev/null 2>&1; then
+                die 9 "the leg $OLD_RP of $TOPIC was handed over by a result not confirmed as the delegate's: its successor isn't taken from it until the owner accepts it"
+            fi
             RELEG_WHY="the leg $OLD_RP of $TOPIC was handed over to $SUCC_TOPIC"
             LEG_IDENTITY=$SUCC_ID
             printf 'successor=%s\n' "$SUCC_TOPIC" ;;
@@ -2470,12 +2482,20 @@ esac
 # rationale `superseded`, before the new leg opens (shirabe#2681). open_leg
 # finds only this topic's own requests, so the old topic's are closed here.
 abandon_stranded_legs() {
-    local rp req st view
+    local rp req st view live
     while IFS= read -r rp; do
         rp=$(dc_rp_from_row "$rp")
         case "$rp" in message | '') continue ;; esac
         req=${rp%%:*}
         grep -Eq "$RE_REQ" <<<"$req" || continue
+        # A request a live holding (any holding not stranded) also names is
+        # that holding's too: closing it would end a leg still answering.
+        # Nothing has been written yet, so the dispatch is refused.
+        live=$(jq -r --arg r "$req" '[.[] | select(.dispatch_status != "stranded")
+            | select((.return_path // "" | strings | ltrimstr("leg ") | split(":")[0]) == $r) | .worker // "" | strings] | join(" ")' <<<"$ALL_ROWS") ||
+            die 2 "the holdings are not JSON"
+        [ -z "$live" ] ||
+            die 1 "refused: the stranded leg $rp of unit [$UNIT_IN] is on a request the live holding $live also names; closing it would end that holding's leg"
         view=$("$KOTO" request get "$req" </dev/null) || view=""
         st=$(jq -r '(.request // .) | .request_state // "" | strings' <<<"$view") || st=""
         [ "$st" = open ] || continue
