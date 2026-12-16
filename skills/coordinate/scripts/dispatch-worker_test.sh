@@ -446,6 +446,13 @@ PICK_ROADMAP='{"scope":"roadmap","name":"plugin-system","units":[
   {"unit":"Feature 1","number":1,"title":"the manifest"},{"unit":"Feature 2","number":2,"title":"the plugin API"}]}'
 INPUT_SCOPE=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "scope" | .entry_args = ["plugin-api", "--intent=continue"]')
 
+# sealed <topic> [verdict]: the detail dispatch_check sealed in context
+# (coord/dispatch_check.json), passing <topic>, or with another verdict.
+# A new dispatch takes its topic from here, never from dispatch_topic.
+sealed() {
+    jq -nc --arg t "$1" --arg v "${2:-ok}" '{verdict: $v, reason: "", open_deferrals: [], active: 0, parked: 0,
+        cap: 3, parked_bound: 2, choice: "", topic: $t}' >"$ST/ctx/coord/dispatch_check.json"
+}
 reset() {
     rm -rf "$ST"
     mkdir -p "$ST/ctx/coord" "$ST/rows"
@@ -453,6 +460,7 @@ reset() {
     : >"$ST/calls.log"
     printf '%s' "$1" >"$ST/ctx/brief_input.json"
     printf '%s' "${2:-plugin-api}" >"$ST/ctx/dispatch_topic"
+    sealed "${2:-plugin-api}"
     printf '%s' "$PICK_ROADMAP" >"$ST/ctx/coord/pick.json"
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
@@ -573,6 +581,55 @@ OUT=$(run 2>/dev/null); RC=$?
 eq  "re-run: exit 0" 0 "$RC"
 eq  "re-run: already-dispatched" already-dispatched "$OUT"
 eq  "re-run: no launch, no write" "" "$(grep -E '^niwa dispatch|record write' "$ST/calls.log")"
+fi
+
+# --- the topic a new dispatch takes: dispatch_check's, not dispatch_topic ---------------------
+
+# A redispatch from failure (shirabe#2756): dispatch_topic is written only on
+# the edge from pick, so it still names the unit pick last chose. The topic
+# the dispatch checks the brief against is the one dispatch_check sealed in
+# coord/dispatch_check.json, which on that visit is the failing unit's.
+if section "deliver" "a redispatch from failure"; then
+reset "$INPUT_DELIVER" manifest
+sealed plugin-api
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "redispatch: a redispatch from failure dispatches the failing unit, not the last unit pick chose" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+lacks "  ... with no refusal naming the stale topic" "$(cat "$T/rd.err")" "names topic"
+has "  ... launching the failing unit's topic" "$(calls)" "[--name] [plugin-api]"
+eq  "  ... its holding dispatched" dispatched "$(row dispatch_status)"
+[ -e "$ST/rows/manifest.json" ] && bad "  ... and no holding for the stale topic" "$(cat "$ST/rows/manifest.json")" || ok "  ... and no holding for the stale topic"
+# A dispatch from pick: dispatch_topic and the sealed topic agree, and a brief
+# naming another topic is refused as before.
+reset "$INPUT_DELIVER"
+OUT=$(run 2>/dev/null); RC=$?
+eq  "from pick: dispatch_topic equal to the sealed topic and the brief's dispatches" "0 session=plugin_api-1a2b3c4d" "$RC $OUT"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "manifest"')"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "from pick: a brief naming another topic is refused, exit 2" 2 "$RC"
+has "  ... naming both topics" "$ERR" "brief_input.json names topic [manifest], not [plugin-api]"
+eq  "  ... with nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+# A sealed detail that doesn't pass this dispatch refuses it, exit 2, before
+# anything is written or launched, as a missing dispatch_topic did.
+sealed_refused() { # sealed_refused <label> <stderr text>
+    ERR=$(run 2>&1 >/dev/null); RC=$?
+    eq  "sealed: $1 is refused, exit 2" 2 "$RC"
+    has "  ... saying why" "$ERR" "$2"
+    eq  "  ... with nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+}
+reset "$INPUT_DELIVER"; rm -f "$ST/ctx/coord/dispatch_check.json"
+sealed_refused "a missing coord/dispatch_check.json" "cannot read coord/dispatch_check.json"
+reset "$INPUT_DELIVER"; printf 'ok plugin-api' >"$ST/ctx/coord/dispatch_check.json"
+sealed_refused "an unreadable coord/dispatch_check.json" "is not dispatch_check's JSON detail"
+reset "$INPUT_DELIVER"; printf '["ok","plugin-api"]' >"$ST/ctx/coord/dispatch_check.json"
+sealed_refused "a detail that isn't an object" "records no passed topic"
+reset "$INPUT_DELIVER"; sealed plugin-api at-cap
+sealed_refused "a verdict that did not pass" "records no passed topic"
+reset "$INPUT_DELIVER"; sealed plugin-api paused
+sealed_refused "a paused verdict" "records no passed topic"
+reset "$INPUT_DELIVER"; sealed "Plugin API"
+sealed_refused "an invalid sealed topic" "isn't a valid topic"
+reset "$INPUT_DELIVER"; sealed ""
+sealed_refused "a passing verdict with no topic" "records no passed topic"
 fi
 
 # --- the leg path ------------------------------------------------------------------------------
@@ -2524,6 +2581,12 @@ jq -nc --arg d "$JDID2" --arg p "$JHID" '[{name: "ws+plugin_api_next-0000cccc", 
     dispatch_id: $d, parent_session_id: $p}]' >"$ST/sessions.json"
 : >"$ST/calls.log"
 OUT=$(run --releg 2>"$T/ho.err"); RC=$?
+eq  "handover: a successor not confirmed as the delegate's is refused, exit 9" 9 "$RC"
+# The owner accepts the handover at origin_hold (shirabe#2681 review): only
+# then is the successor's id taken from the result.
+jq -c '.origin_answer = "accept"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+: >"$ST/calls.log"
+OUT=$(run --releg 2>"$T/ho.err"); RC=$?
 eq  "handover: the re-leg moves the holding to the successor's leg" "0 leg req_2:scope" "$RC $(row return_path)"
 has "  ... and names the successor" "$OUT" "successor=plugin-api-next"
 eq  "  ... the kept identity is the successor's: its session id, and its row's dispatch id, session name and instance name" \
@@ -3192,6 +3255,7 @@ has "role: ... and the fresh-args clause" "$(cat "$CBRIEF")" 'into a fresh `$ARG
 # against the lane's director row (coordinate-takeover_engine_test.sh, case
 # 11), so stopping a lane and dispatching it again can't carry a change.
 printf 'sub-again' >"$ST/ctx/dispatch_topic"
+sealed sub-again
 jq -c '.topic = "sub-again" | .role_change = null | del(.role_change)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 # The fake niwa's session name follows the topic; it's assembled from parts so
 # the fixture doesn't read as a real instance name to the public-content scan.
@@ -3476,10 +3540,11 @@ SUCC_GOAL='Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --rol
 SUCC_S=plugin_system_successor_1-""1a2b3c4d
 # sreset [successor input]: the stand-ins reset, the successor input in
 # context, and every worker input (brief_input.json, dispatch_topic,
-# coord/pick.json) removed, so the mode can't lean on them.
+# coord/dispatch_check.json, coord/pick.json) removed, so the mode can't lean
+# on them.
 sreset() {
     reset "$INPUT_DELIVER"
-    rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/pick.json"
+    rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/dispatch_check.json" "$ST/ctx/coord/pick.json"
     printf '%s' "${1:-$SUCC_INPUT}" >"$ST/ctx/successor_input.json"
     export NIWA_NAME=$SUCC_S RECORD_ROLE=manager
     unset CL_FACTS_RC CL_SCOPE CL_ROADMAP CL_NAME CL_REPO CL_FENCE_BY SUCC_ROW SUCC_WRITE_RC SUCC_WRITE_ON DN_LINE DN_RC DN_ERR
