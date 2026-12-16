@@ -264,8 +264,8 @@ fn answer_help_holds_no_option_for_text() {
     );
     assert!(help.contains("--option <LABEL>"), "{help}");
     assert!(
-        help.lines().any(|l| l.trim_start() == "--words"
-            || l.trim_start().starts_with("--words ")),
+        help.lines()
+            .any(|l| l.trim_start() == "--words" || l.trim_start().starts_with("--words ")),
         "{help}"
     );
 }

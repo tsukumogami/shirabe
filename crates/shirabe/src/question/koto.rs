@@ -142,7 +142,7 @@ pub fn check_typed_answer() -> Result<(), Failure> {
         .expect("TYPED_UNOFFERED_THROUGH is MAJOR.MINOR.PATCH")
         .0;
     let need = || {
-        format!("shirabe question answer --typed records the owner's typed reply with koto's `decisions answer --typed` and needs a koto newer than {TYPED_UNOFFERED_THROUGH} that offers it; nothing was recorded")
+        "shirabe question answer --typed needs a koto whose `decisions answer` supports --typed (koto#980); nothing was recorded".to_string()
     };
     let Some(&(have, pre)) = INSTALLED.get() else {
         return Err(Failure::koto_missing(format!(
