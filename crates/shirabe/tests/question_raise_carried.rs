@@ -163,3 +163,42 @@ fn an_explicit_to_is_unchanged_on_a_carried_run() {
     let out = raise(&s, &["--to", "session:director"]);
     assert_eq!(recipient(&s, &out), json!("session:director"));
 }
+
+fn raise_in(s: &Standin, session: &str) -> std::process::Output {
+    undecided_attempt(s, session);
+    let file = s.file("c.json", good().to_string());
+    s.cmd(&[
+        "raise",
+        "--in",
+        session,
+        "--content",
+        &file,
+        "--attempt",
+        "000000000001",
+    ])
+    .output()
+    .unwrap()
+}
+
+#[test]
+fn a_worker_whose_manager_was_taken_over_raises_to_the_new_manager() {
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    origin(&s, "manager", "director");
+    superseded(&s, "manager", "manager2");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:manager2"));
+}
+
+#[test]
+fn a_cancelled_successor_is_judged_the_same_way() {
+    // manager2 took over manager, holds no link of its own, and was then
+    // cancelled: the walk goes on from the run it superseded, to director.
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    origin(&s, "manager", "director");
+    superseded(&s, "manager", "manager2");
+    cancelled(&s, "manager2");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:director"));
+}

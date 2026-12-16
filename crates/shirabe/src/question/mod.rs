@@ -989,9 +989,18 @@ const MAX_ORIGIN_HOPS: usize = 32;
 /// The default recipient: the session's dispatcher, or person:owner when
 /// nothing dispatched it. `true` when the origin reads unrecorded.
 ///
-/// A dispatcher that can no longer answer is stepped past: one koto records
-/// as cancelled, or one a confirmed supersede fenced (`koto session chain`).
-/// The walk goes on from that session's own origin. A session with no
+/// A dispatcher that can no longer answer is not the recipient:
+///
+/// - one a confirmed supersede fenced (`koto session chain`) is replaced by
+///   the newest run that superseded it, the run that took its place, as koto
+///   stands a successor in its predecessor's place on the tree. When that
+///   successor is the raising run itself or another member of the raising
+///   run's own chain, the fenced run was the raising run's predecessor, not
+///   its dispatcher, so the walk goes on from the fenced run's own origin;
+/// - one koto records as cancelled, with no run superseding it, is stepped
+///   past to its own origin.
+///
+/// A successor that is dead too is judged the same way. A session with no
 /// origin of its own that superseded another run, a takeover through koto's
 /// fence, takes that run's place, and the walk goes on from its origin.
 /// This is how a carried run finds the session that dispatched its chain
@@ -1008,7 +1017,11 @@ fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
     let mut at = session.to_string();
     // The dead dispatchers stepped past, for the refusal.
     let mut dead: Vec<String> = Vec::new();
-    for _ in 0..MAX_ORIGIN_HOPS {
+    // The raising run's own chain, read once a fenced dispatcher needs it.
+    let mut own: Option<Vec<String>> = None;
+    let mut hops = 0;
+    'walk: while hops < MAX_ORIGIN_HOPS {
+        hops += 1;
         let o = koto::run(&["session", "origin", "--", &at])?;
         let origin = o.get("origin").cloned().unwrap_or(Value::Null);
         let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
@@ -1029,22 +1042,46 @@ fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
                 if anchor {
                     return Ok((format!("anchor:{d}"), false));
                 }
-                if dead.iter().any(|s| s == d) || d == session {
-                    break;
+                let mut d = d.to_string();
+                loop {
+                    if d == session || dead.contains(&d) {
+                        break 'walk;
+                    }
+                    let chain = koto::supersedes(&d)?;
+                    if let Some(newest) = chain.successors.last().cloned() {
+                        dead.push(d.clone());
+                        if own.is_none() {
+                            own = Some(koto::supersedes(session)?.members);
+                        }
+                        let ours =
+                            newest == session || own.as_ref().is_some_and(|m| m.contains(&newest));
+                        if ours || !name_ok(&newest) {
+                            at = d;
+                            continue 'walk;
+                        }
+                        hops += 1;
+                        if hops >= MAX_ORIGIN_HOPS {
+                            break 'walk;
+                        }
+                        d = newest;
+                        continue;
+                    }
+                    if koto::cancelled(&d)? {
+                        dead.push(d.clone());
+                        at = d;
+                        continue 'walk;
+                    }
+                    return Ok((format!("session:{d}"), false));
                 }
-                if koto::cancelled(d)? || koto::supersedes(d)?.fenced {
-                    dead.push(d.to_string());
-                    at = d.to_string();
-                    continue;
-                }
-                return Ok((format!("session:{d}"), false));
             }
             "none" => {
                 // A takeover through koto's fence holds no link of its own;
                 // the run it superseded stands in its place.
                 if let Some(p) = koto::supersedes(&at)?.superseded {
-                    if p != session && !dead.contains(&p) && name_ok(&p) {
-                        dead.push(p.clone());
+                    if p != session && name_ok(&p) {
+                        if !dead.contains(&p) {
+                            dead.push(p.clone());
+                        }
                         at = p;
                         continue;
                     }

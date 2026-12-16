@@ -47,7 +47,9 @@
 #     --to to manager, the chain's dispatcher; pending at manager lists it and
 #     manager's settle closes it. A takeover through koto's fence with no link
 #     of its own raises to the superseded run's dispatcher, not the owner
-#     (skipped on a koto with no session chain). A chain whose cancelled
+#     (skipped on a koto with no session chain), and a worker whose
+#     dispatcher was taken over that way raises to the run that took its
+#     place (skipped the same way). A chain whose cancelled
 #     dispatcher has no live one above it is refused naming --to, nothing
 #     recorded; a live dispatcher is still the recipient
 #
@@ -490,6 +492,21 @@ if koto session chain --help > /dev/null 2>&1; then
         || fail "the takeover's question waits on $A, not session:manager"
 else
     echo "SKIP: this koto has no session chain; the takeover case did not run"
+fi
+
+# A worker whose dispatcher was taken over through koto's fence raises to the
+# run that took its place, not to the fenced dispatcher or the one above it.
+if koto session chain --help > /dev/null 2>&1; then
+    start boss --dispatched-by director
+    start crew --dispatched-by boss
+    BS=$(koto status boss 2> /dev/null | jq -r '.current_state')
+    start boss2 --continues boss --supersede --expect-state "$BS"
+    raise crew merge "Should the pull request merge now?" || finish
+    A=$(addressee "$QID")
+    [ "$A" = session:boss2 ] && pass "a worker whose dispatcher was taken over raises to the run that took its place" \
+        || fail "crew's question waits on $A, not session:boss2"
+else
+    echo "SKIP: this koto has no session chain; the taken-over dispatcher case did not run"
 fi
 
 # A chain whose dispatcher is cancelled and that has no live dispatcher above

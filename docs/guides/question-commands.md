@@ -233,11 +233,17 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   earlier run through `chain/parent`, so the origin names the reviewer, never
   the finished predecessor.
 
-  A dispatcher that can't answer is stepped past: one koto records as
-  cancelled (`koto session hierarchy`), or one fenced by a confirmed
-  supersede (`koto session chain`). The recipient is then read from that
-  session's own origin, at most 32 sessions up. This covers a run carried
-  before shirabe 0.67.0, whose dispatched-by link names the run it carried.
+  A dispatcher that can't answer isn't the recipient. One fenced by a
+  confirmed supersede (`koto session chain`) is replaced by the newest run
+  that superseded it, the run that took its place. The exception is when that
+  run is the raiser or another member of the raiser's own chain: then the
+  fenced run was the raiser's predecessor, and the recipient is read from the
+  fenced run's own origin. One koto records as cancelled
+  (`koto session hierarchy`) with no run superseding it is stepped past to
+  its own origin. A successor that is dead too is judged the same way, at
+  most 32 sessions in all. This covers a run carried before shirabe 0.67.0,
+  whose dispatched-by link names the run it carried, and a worker whose
+  coordinator was taken over.
   A session with no origin of its own that superseded another run through
   koto's fence (a takeover whose route link was never written) takes that
   run's origin the same way, rather than going to `person:owner`. A walk that

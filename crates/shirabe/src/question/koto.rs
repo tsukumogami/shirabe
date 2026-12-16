@@ -711,16 +711,18 @@ pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, S
 }
 
 /// Where `session` stands in its succession chain (`koto session chain
-/// --json`): the run it superseded, and whether a later run superseded it.
-/// koto lists a member only once it has verified the hop to it (a hop it
-/// can't verify ends the stretch), so a `supersede` join between two
+/// --json`): the run it superseded, the runs that superseded it in turn
+/// (nearest first, so the last is the newest), and every member of its
+/// stretch. koto lists a member only once it has verified the hop to it (a
+/// hop it can't verify ends the stretch), so a `supersede` join between two
 /// listed members is a confirmed supersede. A `continues` join without the
-/// fence counts for neither. A koto with no `session chain` command, or a
-/// chain that doesn't name the session, has neither.
+/// fence is no supersede. A koto with no `session chain` command, or a chain
+/// that doesn't name the session, gives an empty value.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Succession {
     pub superseded: Option<String>,
-    pub fenced: bool,
+    pub successors: Vec<String>,
+    pub members: Vec<String>,
 }
 
 pub fn supersedes(session: &str) -> Result<Succession, Refused> {
@@ -758,8 +760,16 @@ fn succession_of(v: &Value, session: &str) -> Succession {
         } else {
             None
         };
-        let fenced = members.get(at + 1).is_some_and(by_supersede);
-        return Succession { superseded, fenced };
+        let successors = members[at + 1..]
+            .iter()
+            .take_while(|m| by_supersede(m))
+            .filter_map(name)
+            .collect();
+        return Succession {
+            superseded,
+            successors,
+            members: members.iter().filter_map(name).collect(),
+        };
     }
     Succession::default()
 }

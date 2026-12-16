@@ -403,3 +403,33 @@ fn the_limit_of_twenty_passes_through_as_exit_4_with_kotos_code() {
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].starts_with("decisions readdress"), "{w:?}");
 }
+
+#[test]
+fn a_question_passes_up_to_the_run_that_took_over_the_dispatcher() {
+    // director was superseded by director2 through koto's fence: the
+    // question passes up to director2, not to the fenced director.
+    let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+    let chain = json!({"v": 1, "stretches": [{"members": [
+        {"name": "director", "joined_by": null},
+        {"name": "director2", "joined_by": "supersede"}
+    ]}]})
+    .to_string();
+    s.write("chain/director", &chain);
+    s.write("chain/director2", &chain);
+    let out = pass_up(
+        &s,
+        &["--ground", "changes-scope", "--attempt", "000000000001"],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["to"], json!("session:director2"));
+    let w = s.writes();
+    assert!(
+        w.iter()
+            .any(|r| r.starts_with("decisions readdress") && r.contains("--to session:director2")),
+        "{w:?}"
+    );
+}
