@@ -14,7 +14,8 @@ goals: |
   hands over the ones it lost, keeps deferring to the workspace's own rules,
   says in its record what it holds and since when, and dispatches workers
   against its current grant.
-upstream: docs/briefs/BRIEF-coordinator-authority-on-resume.md
+absorbed:
+  - docs/briefs/BRIEF-coordinator-authority-on-resume.md
 ---
 
 # PRD: Coordinator Authority on Resume
@@ -22,6 +23,28 @@ upstream: docs/briefs/BRIEF-coordinator-authority-on-resume.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-coordinator-authority-on-resume](docs/briefs/BRIEF-coordinator-authority-on-resume.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a change to a running manager's authority reaches
+niwa's gate and `niwa authority check` at once, but not the coordinate run's
+own decisions. The run reads its authority when it starts and routes every
+finishing step and every worker it briefs from that read, so the only way to
+make it act on a change today is to end it and start a new run. This
+document's Problem Statement states that in full.
+
+The outcome it asked for is an owner who changes a manager's grant or level
+and sees the resumed manager act on it: merging the next reviewed pull
+request itself once it holds `merge-pr`, handing merges to a person again
+once it loses it, still deferring to the workspace's own rules and naming
+them, recording what it holds and since when, and dispatching workers against
+its current grant. The Goals and User Stories carry those journeys, including
+a change that lands while the manager is busy, which the Decisions and
+Trade-offs section settles. The boundary it drew, reading only through
+niwa's answer and leaving niwa's side, recall of queued actions and pass-on
+of authority out, is in the Requirements and Out of Scope.
 
 ## Problem Statement
 
