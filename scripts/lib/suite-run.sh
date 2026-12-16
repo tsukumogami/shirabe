@@ -45,8 +45,68 @@
 #       what a SUITE_RUN_EXEC function starts its suite through (see "What a
 #       suite starts with").
 #
+#   suite_run_skip_policy <scope> [<id prefix>]
+#       After suite_run_execute: apply the declarations and the CI rule to
+#       every suite that skipped itself (see "A suite that skips itself"),
+#       then set SR_STALE. A suite's id in the declarations is <id prefix>
+#       followed by its name. An empty scope declares nothing.
+#   suite_run_pass_up
+#       For a runner started on one suite by another launcher: when nothing
+#       failed and a suite skipped itself, print that suite's reason as a
+#       last `SUITE-SKIPPED:` line and return 0, so the runner exits
+#       SUITE_SKIP_CODE and the launcher above it applies its own scope;
+#       return 1 otherwise.
+#
 # After suite_run_execute: SR_FAILED holds the failed suites' names in list
-# order, space-separated; SR_RAN, SR_SKIPPED and SR_TOTAL the counts.
+# order, space-separated; SR_RAN, SR_SKIPPED, SR_SELF_SKIPPED and SR_TOTAL
+# the counts. A suite that skipped itself ran, so it counts in SR_RAN too.
+#
+# A suite that skips itself (scripts/lib/suite-skip.sh, which this library
+# sources)
+#   It exits SUITE_SKIP_CODE (87) after a `SUITE-SKIPPED: <reason>` line.
+#   _sr_finish reads that through suite_skip_verdict before its non-zero
+#   branch: the result is `self-skipped` with the reason, or `failed` for an
+#   87 with no reason line. "command not found" in its log still fails it.
+#   suite_run_skip_policy then turns it into one of:
+#   - `self-skipped (declared)`: a row of scripts/ci/declared-skips.tsv
+#     matches the scope and the suite, and the reason starts with the row's
+#     expected reason. Never fails.
+#   - `self-skipped` that fails the run: CI is set and not empty, and no row
+#     declares it. It gets an `::error` line and goes into SR_FAILED.
+#   - `self-skipped`, reported: CI is unset or empty.
+#   After the run, each declaration of the scope whose suite ran (passed or
+#   failed) gets a `stale declaration: <scope> <suite>` line, in SR_STALE and
+#   below the summary table. A stale line never changes a result.
+#
+# Declarations (scripts/ci/declared-skips.tsv; its header has the format)
+#   suite_run_declarations_load [<root>]
+#       Read and check the table under <root> (default: the tree this library
+#       sits in). A missing table declares nothing. Returns 2, naming the
+#       row, on a row with an empty field, a column count other than four,
+#       or a scope that is neither `check-skill:<skill>` nor the path of an
+#       existing .list file under <root>; a launcher exits 2 on it.
+#   suite_run_declared <scope> <suite> <reason>
+#       Returns 0 when a row matches all three, 1 when none does, 2 when the
+#       table is malformed. Loads the default table on first use.
+#   suite_run_stale_lines <scope> <ran ids>
+#       Print `stale declaration: <scope> <suite>` for each row of the scope
+#       whose suite is one of <ran ids> (one per line).
+#   suite_run_skip_decide <scope> <suite id> <reason>
+#       The policy for one self-skipped suite, for a launcher with its own
+#       loop (check-skill.sh, check-bash-floor.sh): SR_DECIDE is `declared`,
+#       `fail` (CI set and not empty, no row) or `reported`. Returns 2 when
+#       the table is malformed.
+#
+# Disabled cases and text
+#   suite_run_disabled <log>
+#       Print `<case-id><TAB><issue-ref>` for each `DISABLED <case-id>:
+#       <issue-ref> <reason>` line of the log, colour codes stripped, whatever
+#       the suite's result. _sr_finish counts them into the `disabled` column.
+#   suite_run_clean <text>
+#       Print the text safe for a summary or an `::error` line: escape
+#       sequences and control characters dropped, a leading `::` (and the
+#       blanks around it) removed, cut at 200 characters, then each `|`
+#       escaped as `\|`.
 #
 # What the caller sets
 #   SUITE_RUN_LABEL  the name the engine's own lines start with (suite-run)
@@ -94,11 +154,16 @@
 #     can't share one.
 #
 # The summary table
-#   Columns `suite`, `result`, `seconds`; one row per queued suite; a result
-#   is exactly `passed`, `failed`, `skipped` or `not run`. It is appended to
-#   the file GITHUB_STEP_SUMMARY names, or printed when that is unset.
+#   Columns `suite`, `result`, `seconds`, `disabled`; one row per queued
+#   suite; a result is exactly `passed`, `failed`, `self-skipped`,
+#   `self-skipped (declared)`, `skipped` or `not run`, and `disabled` is how
+#   many DISABLED lines the suite printed (`-` for one that never ran). Under
+#   it, one `self-skipped: <suite>: <reason>` line per suite that skipped
+#   itself, then the `stale declaration:` lines of SR_STALE. It is appended
+#   to the file GITHUB_STEP_SUMMARY names, or printed when that is unset.
 #   suite_run_write_table <rows file> writes it from rows of
-#   `<name><TAB><result><TAB><seconds>` for a caller with its own launcher.
+#   `<name><TAB><result><TAB><seconds>[<TAB><disabled>[<TAB><reason>]]` for a
+#   caller with its own launcher; the reason is cleaned here.
 #
 # The runner environment
 #   SUITE_JOBS    suites at once; default 1, which runs them in list order
@@ -149,9 +214,18 @@ fi
 
 SUITE_RUN_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
+# suite_skip_verdict and SUITE_SKIP_CODE. Without them no skip can be read,
+# so a runner whose tree lacks the file stops here.
+# shellcheck source=scripts/lib/suite-skip.sh
+if ! . "$SUITE_RUN_LIB_DIR/suite-skip.sh"; then
+    echo "suite-run.sh: cannot source $SUITE_RUN_LIB_DIR/suite-skip.sh" >&2
+    return 2
+fi
+
 # The paths a change to which disables skipping, from the repository root.
 # The two directory rules are in _sr_protected.
 SUITE_RUN_PROTECTED="scripts/lib/suite-run.sh scripts/lib/suite-slice.sh
+scripts/lib/suite-skip.sh scripts/ci/declared-skips.tsv
 scripts/run-suites.sh scripts/check-skill.sh scripts/check-bash-floor.sh
 skills/coordinate/scripts/run-tests.sh scripts/ci/skill-paths.tsv"
 
@@ -168,12 +242,19 @@ SR_STATE=()
 SR_RC=()
 SR_SECS=()
 SR_PID=()
+SR_REASON=()
+SR_DISABLED=()
+SR_SKIP_FAIL=()
 SR_RUNNING=""
 SR_FAILED=""
 SR_RAN=0
 SR_SKIPPED=0
+SR_SELF_SKIPPED=0
 SR_TOTAL=0
 SR_DIR=""
+SR_STALE=""
+SR_DECL=""
+SR_DECL_LOADED=0
 SUITE_RUN_WHY=""
 
 _sr_label() { printf '%s' "${SUITE_RUN_LABEL:-suite-run}"; }
@@ -221,6 +302,9 @@ suite_run_add() {
     SR_RC[$i]=""
     SR_SECS[$i]=""
     SR_PID[$i]=""
+    SR_REASON[$i]=""
+    SR_DISABLED[$i]=""
+    SR_SKIP_FAIL[$i]=""
     SR_COUNT=$((i + 1))
 }
 
@@ -513,7 +597,7 @@ _sr_title() {
 
 # _sr_finish <index>: print one ended suite's report and record its result.
 _sr_finish() {
-    local i=$1 label name log rc="" secs="" bad=0 cnf=0 why=""
+    local i=$1 label name log rc="" secs="" bad=0 cnf=0 why="" self=0 reason="" dis id ref n=0
     label=$(_sr_label)
     name=${SR_NAME[$i]}
     log="$SR_DIR/$i.log"
@@ -533,9 +617,34 @@ _sr_finish() {
         why="no exit status was recorded"
         echo "$label: $name ended with no exit status recorded"
     elif [ "$rc" != 0 ]; then
-        bad=1
-        echo "$label: $name exited $rc"
+        # A suite that skipped itself, read before the failure branch: an 87
+        # with its reason line is a skip, and anything else non-zero, an 87
+        # with no reason line included, is a failure.
+        suite_skip_verdict "$rc" "$log"
+        if [ "$SUITE_SKIP_RESULT" = self-skipped ]; then
+            self=1
+            reason=$SUITE_SKIP_REASON
+            echo "$label: $name skipped itself: $(suite_run_clean "$reason")"
+        else
+            bad=1
+            echo "$label: $name exited $rc"
+            if [ "$rc" = "$SUITE_SKIP_CODE" ]; then
+                why="it exited $SUITE_SKIP_CODE with no SUITE-SKIPPED: line"
+            fi
+        fi
     fi
+    # DISABLED lines count whatever the result, a skip's included.
+    dis=$(suite_run_disabled "$log")
+    if [ -n "$dis" ]; then
+        while IFS='	' read -r id ref; do
+            [ -n "$id" ] || continue
+            n=$((n + 1))
+            echo "$label: $name: disabled $(suite_run_clean "$id") ($(suite_run_clean "$ref"))"
+        done <<EOF
+$dis
+EOF
+    fi
+    SR_DISABLED[$i]=$n
     if grep -q 'command not found' "$log"; then
         cnf=1
         bad=1
@@ -555,6 +664,9 @@ _sr_finish() {
     if [ "$bad" = 1 ]; then
         SR_STATE[$i]=failed
         echo "::error title=$(_sr_title "$name")::$name exited $rc${why:+; $why}"
+    elif [ "$self" = 1 ]; then
+        SR_STATE[$i]=self-skipped
+        SR_REASON[$i]=$reason
     else
         SR_STATE[$i]=passed
     fi
@@ -649,6 +761,7 @@ _sr_count() {
     SR_FAILED=""
     SR_RAN=0
     SR_SKIPPED=0
+    SR_SELF_SKIPPED=0
     SR_TOTAL=0
     while [ "$i" -lt "$SR_COUNT" ]; do
         case "${SR_STATE[$i]}" in
@@ -658,6 +771,14 @@ _sr_count() {
                 SR_RAN=$((SR_RAN + 1))
                 SR_TOTAL=$((SR_TOTAL + 1))
                 SR_FAILED="$SR_FAILED${SR_FAILED:+ }${SR_NAME[$i]}"
+                ;;
+            self-skipped|"self-skipped (declared)")
+                SR_RAN=$((SR_RAN + 1))
+                SR_TOTAL=$((SR_TOTAL + 1))
+                SR_SELF_SKIPPED=$((SR_SELF_SKIPPED + 1))
+                if [ "${SR_SKIP_FAIL[$i]:-}" = 1 ]; then
+                    SR_FAILED="$SR_FAILED${SR_FAILED:+ }${SR_NAME[$i]}"
+                fi
                 ;;
             skipped) SR_SKIPPED=$((SR_SKIPPED + 1)); SR_TOTAL=$((SR_TOTAL + 1)) ;;
             *) SR_TOTAL=$((SR_TOTAL + 1)) ;;
@@ -708,14 +829,32 @@ suite_run_stop() {
 }
 
 # suite_run_write_table <rows file>: the summary table, from rows of
-# `<name><TAB><result><TAB><seconds>`. A `|` in a name is escaped, since it
-# would end the cell. Appended to GITHUB_STEP_SUMMARY's file when
-# SUITE_RUN_SUMMARY_FILE or that variable names one, else printed.
+# `<name><TAB><result><TAB><seconds>[<TAB><disabled>[<TAB><reason>]]`. A `|`
+# in a name is escaped, since it would end the cell. Under the table, a
+# `self-skipped: <name>: <reason>` line for each row with a reason, the
+# reason cleaned, then SR_STALE's lines. Appended to GITHUB_STEP_SUMMARY's
+# file when SUITE_RUN_SUMMARY_FILE or that variable names one, else printed.
 suite_run_write_table() {
-    local rows=$1 dest=${SUITE_RUN_SUMMARY_FILE:-${GITHUB_STEP_SUMMARY:-}} table
+    local rows=$1 dest=${SUITE_RUN_SUMMARY_FILE:-${GITHUB_STEP_SUMMARY:-}} table name reason extra="" skips
     table=$(awk -F'\t' '
-        BEGIN { print ""; print "| suite | result | seconds |"; print "|---|---|---|" }
-        NF >= 2 { gsub(/\|/, "\\|", $1); printf "| %s | %s | %s |\n", $1, $2, ($3 == "" ? "-" : $3) }' "$rows")
+        BEGIN { print ""; print "| suite | result | seconds | disabled |"; print "|---|---|---|---|" }
+        NF >= 2 { gsub(/\|/, "\\|", $1); printf "| %s | %s | %s | %s |\n", $1, $2, ($3 == "" ? "-" : $3), ((NF < 4 || $4 == "") ? "-" : $4) }' "$rows")
+    skips=$(awk -F'\t' 'NF >= 5 && $5 != "" { print $1 "\t" $5 }' "$rows")
+    while IFS='	' read -r name reason; do
+        [ -n "$reason" ] || continue
+        extra="${extra}self-skipped: $(suite_run_clean "$name"): $(suite_run_clean "$reason")
+"
+    done <<EOF
+$skips
+EOF
+    [ -z "$SR_STALE" ] || extra="$extra$SR_STALE
+"
+    if [ -n "$extra" ]; then
+        table="$table
+
+${extra%
+}"
+    fi
     if [ -n "$dest" ]; then
         printf '%s\n' "$table" >> "$dest" 2>/dev/null || printf '%s\n' "$table"
     else
@@ -734,7 +873,15 @@ suite_run_summary() {
         case "${SR_STATE[$i]}" in
             dropped) ;;
             passed|failed)
-                printf '%s\t%s\t%s\n' "${SR_NAME[$i]}" "${SR_STATE[$i]}" "${SR_SECS[$i]}" >> "$rows"
+                printf '%s\t%s\t%s\t%s\n' "${SR_NAME[$i]}" "${SR_STATE[$i]}" "${SR_SECS[$i]}" \
+                    "${SR_DISABLED[$i]:-0}" >> "$rows"
+                ;;
+            self-skipped|"self-skipped (declared)")
+                # The reason is one line (suite_skip_verdict reads one); a tab
+                # in it becomes a space, so the row keeps five fields. The
+                # table's writer cleans it.
+                printf '%s\t%s\t%s\t%s\t%s\n' "${SR_NAME[$i]}" "${SR_STATE[$i]}" "${SR_SECS[$i]}" \
+                    "${SR_DISABLED[$i]:-0}" "$(printf '%s' "${SR_REASON[$i]}" | tr '\t' ' ')" >> "$rows"
                 ;;
             pending)
                 # Queued and never run (the run was stopped): not a pass.
@@ -749,5 +896,217 @@ suite_run_summary() {
     done
     suite_run_write_table "$rows"
     rm -f "$rows"
+    return 0
+}
+
+# suite_run_clean <text>: see the header ("Disabled cases and text").
+suite_run_clean() {
+    local s esc
+    esc=$(printf '\033')
+    s=$(printf '%s' "$1" | sed -e "s/${esc}\[[0-9;?]*[A-Za-z]//g" | tr -d '\000-\037\177')
+    # A leading `::`, with any blanks before, between or after it, would make
+    # the line a workflow command; every leading colon and blank goes.
+    s=${s#"${s%%[!:[:space:]]*}"}
+    s=${s:0:200}
+    printf '%s' "$s" | sed 's/|/\\|/g'
+}
+
+# suite_run_disabled <log>: see the header ("Disabled cases and text").
+suite_run_disabled() {
+    local esc
+    [ -f "$1" ] || return 0
+    esc=$(printf '\033')
+    sed -e "s/${esc}\[[0-9;]*[A-Za-z]//g" -e 's/\r$//' "$1" 2>/dev/null \
+        | awk '/^DISABLED [^ :]+: [^ ]+/ { id = $2; sub(/:$/, "", id); print id "\t" $3 }'
+    return 0
+}
+
+# The table of declared skips (its header has the format). SR_DECL holds its
+# rows once loaded, `<scope><TAB><suite><TAB><expected reason>` per line.
+SUITE_RUN_DECLARATIONS="scripts/ci/declared-skips.tsv"
+
+# suite_run_declarations_load [<root>]: see the header ("Declarations").
+suite_run_declarations_load() {
+    local root=${1:-} label table parsed kind n scope suite reason f bad=0 rows=""
+    label=$(_sr_label)
+    [ -n "$root" ] || root=$(cd "$SUITE_RUN_LIB_DIR/../.." && pwd)
+    table="$root/$SUITE_RUN_DECLARATIONS"
+    SR_DECL=""
+    SR_DECL_LOADED=1
+    [ -f "$table" ] || return 0
+    # awk, not `read`: with a tab in IFS, bash's read joins two tabs into
+    # one separator and an empty field would vanish unseen.
+    parsed=$(awk -F'\t' '
+        { sub(/\r$/, "") }
+        /^[[:space:]]*(#|$)/ { next }
+        NF != 4 { print "cols\t" NR "\t" NF; next }
+        {
+            for (f = 1; f <= 4; f++) {
+                v = $f; gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+                if (v == "") { print "empty\t" NR "\t" f; next }
+            }
+            print "ok\t" NR "\t" $1 "\t" $2 "\t" $3
+        }' "$table") || {
+        echo "$label: $SUITE_RUN_DECLARATIONS: cannot be read" >&2
+        return 2
+    }
+    while IFS='	' read -r kind n scope suite reason; do
+        [ -n "$kind" ] || continue
+        f="$SUITE_RUN_DECLARATIONS:$n: $(sed -n "${n}p" "$table" | tr '\t' ' ')"
+        case "$kind" in
+            cols)
+                echo "$label: $f: a row has four tab-separated fields, this one has $scope" >&2
+                bad=1
+                continue
+                ;;
+            empty)
+                echo "$label: $f: field $scope is empty" >&2
+                bad=1
+                continue
+                ;;
+        esac
+        case "$scope" in
+            check-skill:*)
+                if ! printf '%s\n' "${scope#check-skill:}" | grep -Eqx '[a-z0-9][a-z0-9-]*'; then
+                    echo "$label: $f: check-skill:<skill> names no skill" >&2
+                    bad=1
+                    continue
+                fi
+                ;;
+            /*|*..*|*[!A-Za-z0-9._/@+-]*)
+                echo "$label: $f: the scope is a list's path from the repository root, or check-skill:<skill>" >&2
+                bad=1
+                continue
+                ;;
+            *.list)
+                if [ ! -f "$root/$scope" ]; then
+                    echo "$label: $f: the scope names no existing list" >&2
+                    bad=1
+                    continue
+                fi
+                ;;
+            *)
+                echo "$label: $f: the scope names no existing list" >&2
+                bad=1
+                continue
+                ;;
+        esac
+        rows="$rows$scope	$suite	$reason
+"
+    done <<EOF
+$parsed
+EOF
+    if [ "$bad" != 0 ]; then
+        SR_DECL=""
+        return 2
+    fi
+    SR_DECL=$rows
+    return 0
+}
+
+# suite_run_declared <scope> <suite> <reason>: see the header.
+suite_run_declared() {
+    local scope suite reason rc
+    if [ "$SR_DECL_LOADED" != 1 ]; then
+        rc=0
+        suite_run_declarations_load || rc=$?
+        [ "$rc" = 0 ] || return 2
+    fi
+    while IFS='	' read -r scope suite reason; do
+        [ -n "$scope" ] || continue
+        [ "$scope" = "$1" ] && [ "$suite" = "$2" ] || continue
+        case "$3" in "$reason"*) return 0 ;; esac
+    done <<EOF
+$SR_DECL
+EOF
+    return 1
+}
+
+# suite_run_stale_lines <scope> <ran ids>: see the header.
+suite_run_stale_lines() {
+    local scope suite reason
+    [ -n "$1" ] || return 0
+    while IFS='	' read -r scope suite reason; do
+        [ -n "$scope" ] && [ "$scope" = "$1" ] || continue
+        if printf '%s\n' "$2" | grep -Fqx -- "$suite"; then
+            printf 'stale declaration: %s %s\n' "$(suite_run_clean "$scope")" "$(suite_run_clean "$suite")"
+        fi
+    done <<EOF
+$SR_DECL
+EOF
+    return 0
+}
+
+# suite_run_skip_decide <scope> <id> <reason>: how one self-skipped suite
+# stands, as SR_DECIDE: `declared`, `fail` (CI is set and not empty, and no
+# row declares it) or `reported`. Returns 2 when the table is malformed.
+suite_run_skip_decide() {
+    local rc=0
+    SR_DECIDE=reported
+    if [ -n "$1" ]; then
+        suite_run_declared "$1" "$2" "$3" || rc=$?
+        [ "$rc" != 2 ] || return 2
+        if [ "$rc" = 0 ]; then
+            SR_DECIDE=declared
+            return 0
+        fi
+    fi
+    [ -z "${CI:-}" ] || SR_DECIDE=fail
+    return 0
+}
+
+# suite_run_skip_policy <scope> [<id prefix>]: see the header.
+suite_run_skip_policy() {
+    local scope=$1 prefix=${2:-} label i=0 name why ran="" rc
+    label=$(_sr_label)
+    SR_STALE=""
+    while [ "$i" -lt "$SR_COUNT" ]; do
+        name=${SR_NAME[$i]}
+        case "${SR_STATE[$i]}" in
+            self-skipped)
+                why=$(suite_run_clean "${SR_REASON[$i]}")
+                rc=0
+                suite_run_skip_decide "$scope" "$prefix$name" "${SR_REASON[$i]}" || rc=$?
+                [ "$rc" = 0 ] || return 2
+                case "$SR_DECIDE" in
+                    declared)
+                        SR_STATE[$i]="self-skipped (declared)"
+                        echo "$label: $name: self-skipped (declared): $why"
+                        ;;
+                    fail)
+                        SR_SKIP_FAIL[$i]=1
+                        echo "$label: $name skipped itself, CI is set, and no row of $SUITE_RUN_DECLARATIONS declares it${scope:+ for $scope}"
+                        echo "::error title=$(_sr_title "$name")::$name skipped itself under CI with no declaration: ${why//%/%25}"
+                        ;;
+                    *)
+                        echo "$label: $name skipped itself (reported, not failed: CI is unset or empty): $why"
+                        ;;
+                esac
+                ;;
+            passed|failed)
+                ran="$ran$prefix$name
+"
+                ;;
+        esac
+        i=$((i + 1))
+    done
+    SR_STALE=$(suite_run_stale_lines "$scope" "$ran")
+    [ -z "$SR_STALE" ] || printf '%s\n' "$SR_STALE"
+    _sr_count
+    return 0
+}
+
+# suite_run_pass_up: see the header.
+suite_run_pass_up() {
+    local i=0 last=""
+    [ -z "$SR_FAILED" ] || return 1
+    while [ "$i" -lt "$SR_COUNT" ]; do
+        case "${SR_STATE[$i]}" in
+            self-skipped|"self-skipped (declared)") last=$i ;;
+        esac
+        i=$((i + 1))
+    done
+    [ -n "$last" ] || return 1
+    printf 'SUITE-SKIPPED: %s\n' "$(suite_run_clean "${SR_REASON[$last]}")"
     return 0
 }

@@ -30,6 +30,9 @@ unset SHIRABE_BIN
 # sets them for its own run must not reach these cases, which set them where
 # they test them.
 unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
+# A suite that skips itself fails under a non-empty CI; a case that wants CI
+# names it.
+unset CI
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CHECK_SH="$SCRIPT_DIR/check-skill.sh"
@@ -1861,13 +1864,13 @@ wait_slow_started() {
 }
 # read_summary <file>: SUM_ALL (every listed suite, sorted, space-separated),
 # SUM_DUP (dup when a suite is in two lists) and SUM_LISTS (each list's suites
-# by file name, `passed=... failed=... running=... not_started=...`), or
-# SUM_ALL=unparsable when the file isn't one object of the four lists.
+# by file name, `passed=... failed=... self_skipped=... running=... not_started=...`), or
+# SUM_ALL=unparsable when the file isn't one object of the five lists.
 read_summary() {
     local got
     got=$(python3 -c '
 import json, sys
-keys = ["passed", "failed", "running", "not_started"]
+keys = ["passed", "failed", "self_skipped", "running", "not_started"]
 d = json.load(open(sys.argv[1]))
 assert isinstance(d, dict) and sorted(d) == sorted(keys)
 assert all(isinstance(d[k], list) and all(isinstance(x, str) for x in d[k]) for k in keys)
@@ -1918,7 +1921,7 @@ RC=$?
 kill_slow
 read_summary "$SUMF"
 if [ "$RC" = 143 ] && [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
-    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh running=slow_test.sh not_started=later_test.sh" ]; then
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh self_skipped= running=slow_test.sh not_started=later_test.sh" ]; then
     pass "summary: a check stopped by TERM leaves passed, failed, running and not-started suites, adding up to the --list selection"
 else
     fail "summary: after TERM: exit $RC, all [$SUM_ALL] want [$SUM_SELECTED], $SUM_DUP, lists [$SUM_LISTS]"
@@ -1937,7 +1940,7 @@ wait "$CHECKER" 2>/dev/null
 RC=$?
 read_summary "$SUMF"
 if [ "$RC" = 1 ] && [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
-    && [ "$SUM_LISTS" = "passed=later_test.sh,pass_test.sh,slow_test.sh failed=fail_test.sh running= not_started=" ]; then
+    && [ "$SUM_LISTS" = "passed=later_test.sh,pass_test.sh,slow_test.sh failed=fail_test.sh self_skipped= running= not_started=" ]; then
     pass "summary: a finished check leaves empty running and not-started lists and the same total"
 else
     fail "summary: finished: exit $RC, all [$SUM_ALL] want [$SUM_SELECTED], $SUM_DUP, lists [$SUM_LISTS]"
@@ -1956,7 +1959,7 @@ wait "$CHECKER" 2>/dev/null
 kill_slow
 read_summary "$SUMF"
 if [ "$SUM_ALL" = "$SUM_SELECTED" ] \
-    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh running=slow_test.sh not_started=later_test.sh" ]; then
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh self_skipped= running=slow_test.sh not_started=later_test.sh" ]; then
     pass "summary: a check killed with no chance to trap leaves the last whole summary it renamed into place"
 else
     fail "summary: after KILL: all [$SUM_ALL], lists [$SUM_LISTS]"
@@ -1973,6 +1976,84 @@ expect "summary unset: the check reports as before" 1 \
     "ok: bash skills/demo/scripts/pass_test.sh" "FAIL: bash skills/demo/scripts/fail_test.sh"
 [ "$BEFORE" = "$AFTER" ] && pass "summary unset: no file is written" \
     || fail "summary unset: files appeared: $(comm -13 <(printf '%s\n' "$BEFORE") <(printf '%s\n' "$AFTER") | tr '\n' ' ')"
+
+# -- A suite that skips itself (exit 87 with a SUITE-SKIPPED: line) ---------------
+# skip_tree: skill demo with skip_test.sh, which skips itself, ok_test.sh,
+# which passes and prints a DISABLED line, and bare_test.sh, which exits 87
+# with no reason line. run_skips <CI>: the check on it with a suite summary and
+# a step summary.
+SKIP_CHANGED="skills/demo/scripts/skip_test.sh
+skills/demo/scripts/ok_test.sh"
+skip_tree() {
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    printf 'echo "SUITE-SKIPPED: no docker here"\nexit 87\n' > "$ROOT/skills/demo/scripts/skip_test.sh"
+    printf 'echo "DISABLED case-a: #12 flaky"\nexit 0\n' > "$ROOT/skills/demo/scripts/ok_test.sh"
+    rm -f "$SUMF" "$WORK/step-summary.md"
+}
+run_skips() {
+    OUT=$(cd "$WORK" && CI="$1" CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SKIP_CHANGED" \
+        SHIRABE_SUITE_SUMMARY="$SUMF" GITHUB_STEP_SUMMARY="$WORK/step-summary.md" \
+        "$BASH_BIN" "$CHECK_SH" --changed demo 2>&1)
+    RC=$?
+    read_summary "$SUMF"
+}
+skip_tree
+run_skips ""
+if [ "$RC" = 0 ] && out_has "skip: bash skills/demo/scripts/skip_test.sh: no docker here (reported, not failed: CI is unset or empty)" \
+    && out_has "ok: bash skills/demo/scripts/ok_test.sh" && out_has "    disabled case-a (#12)" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed= self_skipped=skip_test.sh running= not_started=" ] \
+    && grep -qF '| skills/demo/scripts/skip_test.sh | self-skipped |' "$WORK/step-summary.md" \
+    && grep -qF '| skills/demo/scripts/ok_test.sh | passed | ' "$WORK/step-summary.md" \
+    && grep -qE '^\| skills/demo/scripts/ok_test.sh \| passed \| [0-9]+ \| 1 \|$' "$WORK/step-summary.md" \
+    && grep -qxF 'self-skipped: skills/demo/scripts/skip_test.sh: no docker here' "$WORK/step-summary.md"; then
+    pass "self-skip: with CI empty a suite that skipped itself is a skip: line, self_skipped in the summary, a self-skipped row, and the check passes"
+else
+    fail "self-skip, CI empty: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+    sed 's/^/    /' "$WORK/step-summary.md" 2>/dev/null
+fi
+run_skips true
+if [ "$RC" = 1 ] && out_has "skip: bash skills/demo/scripts/skip_test.sh: no docker here" \
+    && out_has "FAIL: bash skills/demo/scripts/skip_test.sh skipped itself under CI, and no row of scripts/ci/declared-skips.tsv declares it for check-skill:demo" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed=skip_test.sh self_skipped= running= not_started=" ]; then
+    pass "self-skip: with CI=true an undeclared skip fails the check and is listed failed"
+else
+    fail "self-skip, CI=true: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+mkdir -p "$ROOT/scripts/ci"
+printf 'check-skill:demo\tskills/demo/scripts/skip_test.sh\tno docker\tthe runner has no docker\ncheck-skill:demo\tskills/demo/scripts/ok_test.sh\tnever\tit used to skip\n' \
+    > "$ROOT/scripts/ci/declared-skips.tsv"
+run_skips true
+if [ "$RC" = 0 ] && out_has "skip: bash skills/demo/scripts/skip_test.sh: no docker here (declared)" \
+    && out_has "check-skill: stale declaration: check-skill:demo skills/demo/scripts/ok_test.sh" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed= self_skipped=skip_test.sh running= not_started=" ] \
+    && grep -qF '| skills/demo/scripts/skip_test.sh | self-skipped (declared) |' "$WORK/step-summary.md" \
+    && grep -qxF 'stale declaration: check-skill:demo skills/demo/scripts/ok_test.sh' "$WORK/step-summary.md"; then
+    pass "self-skip: with CI=true a declared skip reads self-skipped (declared) and passes, and a declared suite that ran is stale"
+else
+    fail "self-skip, declared: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+printf 'check-skill:demo\tskills/demo/scripts/skip_test.sh\tno docker\n' > "$ROOT/scripts/ci/declared-skips.tsv"
+run_skips ""
+if [ "$RC" = 2 ] && out_has "scripts/ci/declared-skips.tsv:1:" && ! out_has "started bash"; then
+    pass "self-skip: a malformed declaration row exits 2 before any suite starts"
+else
+    fail "self-skip, malformed row: exit $RC"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+rm -f "$ROOT/scripts/ci/declared-skips.tsv"
+printf 'echo "nothing said"\nexit 87\n' > "$ROOT/skills/demo/scripts/skip_test.sh"
+run_skips ""
+if [ "$RC" = 1 ] && out_has "FAIL: bash skills/demo/scripts/skip_test.sh" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed=skip_test.sh self_skipped= running= not_started=" ]; then
+    pass "self-skip: an exit 87 with no SUITE-SKIPPED: line fails"
+else
+    fail "self-skip, an 87 with no reason: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
 
 # -- The skill gate's parts and slices (SKILL_GATE_PART, SUITE_SLICE) -------------
 # Six suites, each recording its name and the three variables as it saw them.
@@ -2226,7 +2307,7 @@ RT_MARKS="$WORK/run-tests-marks"
 export RT_MARKS
 mkdir -p "$RT_DIR" "$RT/scripts/lib" "$WORK/rt-koto"
 cp "$SCRIPT_DIR/../skills/coordinate/scripts/run-tests.sh" "$RT_DIR/run-tests.sh"
-cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$RT/scripts/lib/"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$SCRIPT_DIR/lib/suite-skip.sh" "$RT/scripts/lib/"
 printf '#schema\tskill-requires/v1\nkoto\tnext\t-\talways\ngh\t-\t-\talways\n' > "$RT/skills/coordinate/requires.tsv"
 printf '#!/bin/sh\necho real-koto\n' > "$WORK/rt-koto/koto"
 chmod +x "$WORK/rt-koto/koto"
@@ -2239,7 +2320,7 @@ rt_suite() { # rt_suite <name> <last lines>
 }
 rt_suite env_test.sh 'echo "env: 1 passed, 0 failed"'
 rt_suite env_engine_test.sh 'echo "engine: 1 passed, 0 failed"'
-rt_suite skips_test.sh 'echo "SKIP: jq is not installed"'
+rt_suite skips_test.sh 'echo "SUITE-SKIPPED: jq is not installed"; exit 87'
 rt_suite missing_test.sh 'echo "line 3: nosuchtool: command not found"'
 rt_suite fails_test.sh 'exit 3'
 # run_rt <args...>: the copied runner, with tokens set, a koto on PATH and a
@@ -2268,23 +2349,28 @@ else
     fail "run-tests.sh --suite, engine (rc=$RC): $(cat "$RT_MARKS")"
     printf '%s\n' "$OUT" | sed 's/^/    /'
 fi
-run_rt --suite skills/coordinate/scripts/skips_test.sh
-if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped" && out_has "::error title=skips_test.sh::"; then
-    pass "run-tests.sh --suite: in CI, a suite that skips fails"
-else
-    fail "run-tests.sh --suite, a skip in CI (rc=$RC): $OUT"
-fi
-# Outside CI the same skip is reported and not failed: check-skill.sh starts
-# suites this way on a developer's host too, where a suite may skip by design
-# (one that runs on CI only). A whole run still fails it, as it always has.
+# --suite judges no skip: it passes the suite's own SUITE-SKIPPED: line and
+# exit 87 up to check-skill.sh, which has the scope, in CI and out of it.
+for RT_CI in true ""; do
+    run_rt --suite skills/coordinate/scripts/skips_test.sh
+    if [ "$RC" = 87 ] && [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "SUITE-SKIPPED: jq is not installed" ] \
+        && out_has "run-tests: skips_test.sh skipped itself: jq is not installed" \
+        && ! out_has "::error title=skips_test.sh::"; then
+        pass "run-tests.sh --suite, CI='$RT_CI': a suite that skipped itself is passed up as exit 87 with its reason"
+    else
+        fail "run-tests.sh --suite, a self-skip with CI='$RT_CI' (rc=$RC): $OUT"
+    fi
+done
 RT_CI=""
-run_rt --suite skills/coordinate/scripts/skips_test.sh
-if [ "$RC" = 0 ] && out_has "run-tests: skips_test.sh skipped (reported, not failed: CI is unset" \
-    && ! out_has "::error title=skips_test.sh::"; then
-    pass "run-tests.sh --suite: outside CI, a suite that skips is reported and not failed"
+# An exit 87 with no SUITE-SKIPPED: line is a failure, never a skip.
+rt_suite noreason_test.sh 'exit 87'
+run_rt --suite skills/coordinate/scripts/noreason_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=noreason_test.sh::noreason_test.sh exited 87; it exited 87 with no SUITE-SKIPPED: line"; then
+    pass "run-tests.sh --suite: an exit 87 with no reason line fails"
 else
-    fail "run-tests.sh --suite, a skip outside CI (rc=$RC): $OUT"
+    fail "run-tests.sh --suite, an 87 with no reason (rc=$RC): $OUT"
 fi
+rm -f "$RT_DIR/noreason_test.sh"
 run_rt --suite skills/coordinate/scripts/missing_test.sh
 if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
     pass "  ... while a suite whose output holds the shell's missing-command phrase still fails there"
@@ -2295,13 +2381,43 @@ mkdir -p "$WORK/rt-whole/skills/coordinate/scripts" "$WORK/rt-whole/scripts"
 cp "$RT_DIR/run-tests.sh" "$RT_DIR/skips_test.sh" "$WORK/rt-whole/skills/coordinate/scripts/"
 cp "$RT/skills/coordinate/requires.tsv" "$WORK/rt-whole/skills/coordinate/"
 cp -R "$RT/scripts/lib" "$WORK/rt-whole/scripts/"
-OUT=$(cd "$WORK/rt-whole" && CI="" PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh 2>&1)
-RC=$?
-if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped" && out_has "::error title=skips_test.sh::"; then
-    pass "  ... and a whole run outside CI still fails a suite that skips"
+# run_whole <CI>: the whole run of the copy, which holds only skips_test.sh.
+run_whole() {
+    OUT=$(cd "$WORK/rt-whole" && CI="$1" PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh 2>&1)
+    RC=$?
+}
+run_whole ""
+if [ "$RC" = 0 ] && out_has "run-tests: skips_test.sh skipped itself (reported, not failed: CI is unset or empty)" \
+    && out_has "| skips_test.sh | self-skipped |" && ! out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh, a whole run outside CI: an undeclared self-skip is reported and not failed"
 else
-    fail "run-tests.sh, a whole run outside CI with a skip (rc=$RC): $OUT"
+    fail "run-tests.sh, a whole run outside CI with a self-skip (rc=$RC): $OUT"
 fi
+run_whole true
+if [ "$RC" = 1 ] && out_has "::error title=skips_test.sh::skips_test.sh skipped itself under CI with no declaration" \
+    && out_has "run-tests: failed: skips_test.sh"; then
+    pass "run-tests.sh, a whole run with CI=true: an undeclared self-skip fails"
+else
+    fail "run-tests.sh, a whole run in CI with an undeclared self-skip (rc=$RC): $OUT"
+fi
+mkdir -p "$WORK/rt-whole/scripts/ci"
+printf '# declared\ncheck-skill:coordinate\tskills/coordinate/scripts/skips_test.sh\tjq is not\ttest row\n' \
+    > "$WORK/rt-whole/scripts/ci/declared-skips.tsv"
+run_whole true
+if [ "$RC" = 0 ] && out_has "| skips_test.sh | self-skipped (declared) |" && ! out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh, a whole run with CI=true: a declared self-skip reads self-skipped (declared) and passes"
+else
+    fail "run-tests.sh, a whole run in CI with a declared self-skip (rc=$RC): $OUT"
+fi
+printf 'check-skill:coordinate\tskills/coordinate/scripts/skips_test.sh\t\tno reason\n' \
+    > "$WORK/rt-whole/scripts/ci/declared-skips.tsv"
+run_whole ""
+if [ "$RC" = 2 ] && out_has "scripts/ci/declared-skips.tsv:1:" && ! out_has "::group::skips_test.sh"; then
+    pass "run-tests.sh: a malformed declaration row exits 2, naming the row, before any suite runs"
+else
+    fail "run-tests.sh, a malformed declaration (rc=$RC): $OUT"
+fi
+rm -rf "$WORK/rt-whole/scripts/ci"
 RT_CI=true
 # getent is on the restricted PATH where the host has one: unit-removed.sh
 # reads a group-writable file as writable by others without it, which fails

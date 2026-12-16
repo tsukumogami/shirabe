@@ -13,7 +13,7 @@
 #
 # Usage: bash scripts/run-suites_test.sh
 set -uo pipefail
-unset SUITE_SLICE SUITE_SLICE_COSTS
+unset SUITE_SLICE SUITE_SLICE_COSTS CI
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 RUNNER="$HERE/run-suites.sh"
@@ -157,6 +157,43 @@ if [ $RC -eq 1 ] && grep -q "^run-suites: failed: $T/suites/no-such-suite.sh$" "
     ok "a suite that doesn't exist fails the run"
 else
     bad "a suite that doesn't exist fails the run" "exit $RC; $(cat "$T/out")"
+fi
+
+echo "== a suite that skips itself =="
+# Every case names CI: the rule turns on it.
+printf '#!/usr/bin/env bash\necho "SUITE-SKIPPED: needs docker"\nexit 87\n' > "$T/suites/skips.sh"
+printf '#!/usr/bin/env bash\necho "nothing said"\nexit 87\n' > "$T/suites/bare87.sh"
+for ci in "" true; do
+    CI="$ci" run skips
+    if [ $RC -eq 87 ] && [ "$(tail -n 1 "$T/out")" = "SUITE-SKIPPED: needs docker" ] && ! grep -q '^::error' "$T/out"; then
+        ok "one suite that skipped itself: the run passes the skip up as exit 87 with its reason, CI='$ci'"
+    else
+        bad "one suite that skipped itself: the run passes the skip up as exit 87 with its reason, CI='$ci'" "exit $RC; $(cat "$T/out")"
+    fi
+done
+CI= run skips fails
+if [ $RC -eq 1 ] && grep -q "^run-suites: failed: $T/suites/fails.sh$" "$T/out"; then
+    ok "a failure beside a self-skip still fails the run, which passes no skip up"
+else
+    bad "a failure beside a self-skip still fails the run, which passes no skip up" "exit $RC; $(cat "$T/out")"
+fi
+CI= run skips first
+if [ $RC -eq 0 ] && grep -q "skipped itself (reported, not failed: CI is unset or empty): needs docker" "$T/out"; then
+    ok "several suites with CI empty: an undeclared self-skip is reported, not failed"
+else
+    bad "several suites with CI empty: an undeclared self-skip is reported, not failed" "exit $RC; $(cat "$T/out")"
+fi
+CI=true run skips first
+if [ $RC -eq 1 ] && grep -q "^::error title=$T/suites/skips.sh::" "$T/out"; then
+    ok "several suites with CI=true: an undeclared self-skip fails the run"
+else
+    bad "several suites with CI=true: an undeclared self-skip fails the run" "exit $RC; $(cat "$T/out")"
+fi
+CI= run bare87
+if [ $RC -eq 1 ] && grep -q "^::error title=$T/suites/bare87.sh::.*exited 87; it exited 87 with no SUITE-SKIPPED: line$" "$T/out"; then
+    ok "an exit 87 with no SUITE-SKIPPED: line is a failure"
+else
+    bad "an exit 87 with no SUITE-SKIPPED: line is a failure" "exit $RC; $(cat "$T/out")"
 fi
 
 echo "$PASS passed, $FAIL failed"

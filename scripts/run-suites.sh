@@ -62,10 +62,22 @@
 # list, an entry flagged `alone` runs after the others with nothing else
 # running.
 #
-# Exit codes: 0 every suite passed or was skipped; 1 a suite failed (or
-# --report-not-run); 2 usage, a list the runner refuses, an --only name the
-# list doesn't hold, or a SUITE_SLICE, cost table, SUITE_EVENT or SUITE_JOBS
-# it refuses.
+# A suite that skips itself (scripts/lib/suite-skip.sh: exit 87 after a
+# `SUITE-SKIPPED: <reason>` line) is `self-skipped`, never `passed`. In the
+# list form the list's path is the scope of scripts/ci/declared-skips.tsv:
+# a declared skip reads `self-skipped (declared)`, and with CI set and not
+# empty an undeclared one fails the run. The suite form on one suite has no
+# scope of its own, since another launcher started it: when that suite
+# skipped itself and nothing failed, it ends with the suite's
+# `SUITE-SKIPPED:` line and exits 87, and that launcher decides. On several
+# suites the CI rule applies with nothing declared. The library's header has
+# the rules.
+#
+# Exit codes: 0 every suite passed or was skipped; 1 a suite failed, an
+# undeclared skip under CI (or --report-not-run); 2 usage, a list the runner
+# refuses, an --only name the list doesn't hold, a malformed row of
+# scripts/ci/declared-skips.tsv, or a SUITE_SLICE, cost table, SUITE_EVENT or
+# SUITE_JOBS it refuses; 87 the suite form's one suite skipped itself.
 set -uo pipefail
 
 usage() {
@@ -111,8 +123,10 @@ if [ "$1" = "--list" ]; then
         shift
     done
     # The whole list is loaded first, so a malformed line or a repeated name
-    # anywhere in it is refused before the one entry is picked.
+    # anywhere in it is refused before the one entry is picked. So is a
+    # malformed row of the declared skips.
     suite_run_load_list "$LIST" || exit 2
+    suite_run_declarations_load || exit 2
     if [ "$ONLY_SET" = 1 ]; then
         ONLY_AT=""
         i=0
@@ -215,8 +229,12 @@ EOF
     rc=0
     suite_run_execute || rc=$?
     [ "$rc" -le 1 ] || exit 2
+    # The list is the scope its declarations name; a list outside the
+    # repository has none, so nothing on it is declared.
+    suite_run_skip_policy "$LIST_REL" || exit 2
     suite_run_summary
     echo "run-suites: $SR_RAN of $SR_TOTAL suites ran, $SR_SKIPPED skipped${SUITE_SLICE:+ (slice $SUITE_SLICE)}"
+    [ "$SR_SELF_SKIPPED" = 0 ] || echo "run-suites: $SR_SELF_SKIPPED skipped themselves"
     if [ -n "$SR_FAILED" ]; then
         echo "run-suites: failed: $SR_FAILED"
         exit 1
@@ -252,9 +270,19 @@ run_suite() {
 }
 SUITE_RUN_EXEC=run_suite
 
+suite_run_declarations_load || exit 2
 rc=0
 suite_run_execute || rc=$?
 [ "$rc" -le 1 ] || exit 2
+# One suite: the launcher that started this run has the scope, so a skip is
+# passed up to it as this run's own exit. Several: no scope of their own, so
+# the CI rule applies with nothing declared.
+PASS_UP=0
+if [ "$SR_COUNT" = 1 ]; then
+    PASS_UP=1
+else
+    suite_run_skip_policy "" || exit 2
+fi
 suite_run_summary
 if [ -n "${SUITE_SLICE:-}" ]; then
     echo "run-suites: $SR_RAN of $TOTAL suites (slice $SUITE_SLICE)"
@@ -264,4 +292,7 @@ fi
 if [ -n "$SR_FAILED" ]; then
     echo "run-suites: failed: $SR_FAILED"
     exit 1
+fi
+if [ "$PASS_UP" = 1 ] && suite_run_pass_up; then
+    exit "$SUITE_SKIP_CODE"
 fi

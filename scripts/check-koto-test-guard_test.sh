@@ -173,6 +173,7 @@ chmod +x "$BIN/mktemp"
 G="$T/g"
 mkdir -p "$G/scripts/lib"
 cp "$GUARD" "$G/scripts/lib/koto-test-guard.sh"
+cp "$(dirname "$GUARD")/suite-skip.sh" "$G/scripts/lib/suite-skip.sh"
 REPORT='echo CASES RAN<NL>env | sed -n -E "s/^((KOTO|AWS)_[A-Za-z0-9_]*|CLAUDE_CODE_SESSION_ID)=.*/still set: \1/p"<NL>echo "HOME=$HOME"<NL>echo "DIR=$KOTO_TEST_GUARD_DIR"'
 put "$G/scripts/s_test.sh" "set -uo pipefail<NL>. \"\$(dirname \"\$0\")/lib/koto-test-guard.sh\" || exit 1<NL>$REPORT"
 put "$G/scripts/unguarded_test.sh" 'set -uo pipefail<NL>koto session dir probe'

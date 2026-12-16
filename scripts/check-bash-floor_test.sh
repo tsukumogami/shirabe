@@ -24,6 +24,9 @@ set -euo pipefail
 # a CI job may have it set in the environment that launches this test. Every
 # run below starts from neither variable; a slice case names its slice.
 unset SUITE_SLICE SUITE_SLICE_COSTS
+# A harness that skips itself fails under a non-empty CI; a case that wants
+# CI names it.
+unset CI
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER="$SCRIPT_DIR/check-bash-floor.sh"
@@ -888,6 +891,7 @@ chmod +x "$FLOOR_STANDIN"
 mkdir -p "$STDIN_REPO/scripts/lib"
 cp "$SCRIPT_DIR/lib/suite-slice.sh" "$STDIN_REPO/scripts/lib/suite-slice.sh"
 cp "$SCRIPT_DIR/lib/suite-run.sh" "$STDIN_REPO/scripts/lib/suite-run.sh"
+cp "$SCRIPT_DIR/lib/suite-skip.sh" "$STDIN_REPO/scripts/lib/suite-skip.sh"
 cp "$RUNNER" "$STDIN_REPO/scripts/check-bash-floor.sh"
 sed "s#/bin/bash#$FLOOR_STANDIN#g" "$RUNNER" >"$STDIN_REPO/scripts/check-bash-floor-system.sh"
 chmod +x "$STDIN_REPO/scripts/check-bash-floor-system.sh"
@@ -926,6 +930,14 @@ printf '%s\n' 'workflow: .github/workflows/none.yml' \
 { cat "$STDIN_REPO/scripts/bash-floor/slice.list"
   echo 'cost: scripts/slice-d.sh 50'
   echo 'cost: scripts/slice-a.sh 1'; } >"$STDIN_REPO/scripts/bash-floor/slice-cost.list"
+
+# A suite whose first harness skips itself and whose second passes with a
+# DISABLED line written to stderr, which only a merged log counts.
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/skip-one.sh scripts/after-skip.sh \
+    >"$STDIN_REPO/scripts/bash-floor/skips.list"
+printf '%s\n' 'echo "SUITE-SKIPPED: no docker on this host"' 'exit 87' >"$STDIN_REPO/scripts/skip-one.sh"
+printf '%s\n' 'echo "DISABLED case-a: #12 flaky" >&2' 'echo after >>"$FLOOR_STDIN_MARKS"' \
+    >"$STDIN_REPO/scripts/after-skip.sh"
 
 STDIN_OUT=""
 STDIN_RC=0
@@ -1153,6 +1165,67 @@ test_a_malformed_slice_fails_the_suite() {
 
 # The test unset the slice variables at its top, so a slice exported around a
 # fixture run doesn't reach it.
+# run_skips_suite <runner> <backend> <CI> <summary>: the skips fixture suite
+# with CI as given, output in STDIN_OUT and status in STDIN_RC.
+run_skips_suite() {
+    rm -f "$STDIN_MARKS" "$4"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS -u GITHUB_ACTIONS \
+        PATH="$STUB_BIN:$PATH" STUB_DAEMON=rootless STUB_LOG="$STUB_ROOT/log" STUB_EXEC=1 \
+        CI="$3" GITHUB_STEP_SUMMARY="$4" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/$1" --backend "$2" skips </dev/null 2>&1) || STDIN_RC=$?
+}
+
+# A harness that exits 87 after a SUITE-SKIPPED: line, on both backends: with
+# CI empty it is reported and the suite passes, with CI=true it fails the
+# suite, and a declaration for its list makes it `self-skipped (declared)`.
+# The harness after it still runs, and its DISABLED line, written to stderr,
+# is counted, since each harness's stderr is merged into the kept output.
+test_a_harness_that_skips_itself() {
+    local backend runner summary="$STUB_ROOT/skips-summary.md"
+    local decl="$STDIN_REPO/scripts/ci/declared-skips.tsv"
+    for backend in system docker; do
+        runner=check-bash-floor.sh
+        [ "$backend" = system ] && runner=check-bash-floor-system.sh
+        rm -f "$decl"
+        run_skips_suite "$runner" "$backend" "" "$summary"
+        if [ "$STDIN_RC" -eq 0 ] && [ "$(stdin_marks)" = "after " ] \
+            && grep -qF "check-bash-floor: skips: scripts/skip-one.sh skipped itself (reported, not failed: CI is unset or empty): no docker on this host" <<<"$STDIN_OUT" \
+            && grep -qF "check-bash-floor: skips: scripts/after-skip.sh: disabled case-a (#12)" <<<"$STDIN_OUT" \
+            && grep -qE '^\| skips: scripts/skip-one.sh \| self-skipped \| [0-9]+ \| 0 \|$' "$summary" \
+            && grep -qE '^\| skips: scripts/after-skip.sh \| passed \| [0-9]+ \| 1 \|$' "$summary" \
+            && grep -qxF 'self-skipped: skips: scripts/skip-one.sh: no docker on this host' "$summary"; then
+            pass "$backend backend, CI empty: a harness that skipped itself is reported, not failed, and the next one runs"
+        else
+            fail "$backend backend, CI empty: a self-skip" "exit $STDIN_RC, marks $(stdin_marks): $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+        fi
+        run_skips_suite "$runner" "$backend" true "$summary"
+        if [ "$STDIN_RC" -eq 1 ] \
+            && grep -qF "::error title=bash 3.2 floor: skips: scripts/skip-one.sh::scripts/skip-one.sh skipped itself under CI with no declaration: no docker on this host" <<<"$STDIN_OUT"; then
+            pass "$backend backend, CI=true: an undeclared self-skip fails the suite"
+        else
+            fail "$backend backend, CI=true: an undeclared self-skip" "exit $STDIN_RC: $STDIN_OUT"
+        fi
+        mkdir -p "$STDIN_REPO/scripts/ci"
+        printf 'scripts/bash-floor/skips.list\tscripts/skip-one.sh\tno docker\tthe floor image has no docker\n' >"$decl"
+        run_skips_suite "$runner" "$backend" true "$summary"
+        if [ "$STDIN_RC" -eq 0 ] && grep -qF "skips: scripts/skip-one.sh: self-skipped (declared): no docker on this host" <<<"$STDIN_OUT" \
+            && grep -qE '^\| skips: scripts/skip-one.sh \| self-skipped \(declared\) \|' "$summary"; then
+            pass "$backend backend, CI=true: a declared self-skip reads self-skipped (declared) and passes"
+        else
+            fail "$backend backend, CI=true: a declared self-skip" "exit $STDIN_RC: $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+        fi
+        printf 'scripts/bash-floor/skips.list\tscripts/skip-one.sh\tno docker\n' >"$decl"
+        run_skips_suite "$runner" "$backend" "" "$summary"
+        if [ "$STDIN_RC" -eq 2 ] && grep -qF "scripts/ci/declared-skips.tsv:1:" <<<"$STDIN_OUT" && [ -z "$(stdin_marks)" ]; then
+            pass "$backend backend: a malformed declaration row exits 2 before any harness runs"
+        else
+            fail "$backend backend: a malformed declaration row" "exit $STDIN_RC, marks $(stdin_marks): $STDIN_OUT"
+        fi
+        rm -f "$decl"
+    done
+}
+
 test_an_ambient_slice_does_not_reach_a_fixture_run() {
     local name="an ambient SUITE_SLICE doesn't slice a fixture run"
     (
@@ -1207,6 +1280,7 @@ test_docker_backend_passes_a_slice_through
 test_a_cost_line_moves_a_harness
 test_a_malformed_slice_fails_the_suite
 test_an_ambient_slice_does_not_reach_a_fixture_run
+test_a_harness_that_skips_itself
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

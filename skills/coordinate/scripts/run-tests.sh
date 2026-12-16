@@ -12,9 +12,13 @@
 # python3, which runs the fake S3 server (testdata/fake-s3.py) the cloud
 # suites share a bucket through, and flock or perl, whichever is installed,
 # for the outcome suite's lock case; they are selected with --engine. A suite
-# that skips (an engine suite without either, an offline one without jq)
-# fails, and so does one whose output says "command not found". The suites
-# run through scripts/lib/suite-run.sh, SUITE_JOBS of them at once (default 1).
+# whose output says "command not found" fails. A suite that skips itself
+# (scripts/lib/suite-skip.sh: exit 87 after a `SUITE-SKIPPED: <reason>` line)
+# reads `self-skipped`; a whole run takes check-skill:coordinate as its
+# scope in scripts/ci/declared-skips.tsv, so a declared skip reads
+# `self-skipped (declared)`, and with CI set and not empty an undeclared one
+# fails the run. The suites run through scripts/lib/suite-run.sh, SUITE_JOBS
+# of them at once (default 1).
 #
 # With SUITE_SLICE=i/n set (a CI matrix job), only slice i of the selected
 # suites runs, chosen by scripts/lib/suite-slice.sh and balanced by the cost
@@ -28,14 +32,18 @@
 # environment its name selects (an *_engine_test.sh gets the engine one), with
 # no slice. scripts/check-skill.sh starts each of coordinate's suites this
 # way (the coordinate row of scripts/ci/skill-paths.tsv), so the skill gate
-# runs a suite as this runner does. Outside CI a suite that skips under
-# --suite is reported and not failed (see after_suite below).
+# runs a suite as this runner does. Under --suite a suite that skipped
+# itself is passed up, not judged: the run ends with the suite's
+# `SUITE-SKIPPED:` line and exits 87, and check-skill.sh applies the
+# declarations and the CI rule with its own scope.
 #
 # Usage: bash skills/coordinate/scripts/run-tests.sh [--engine] [--list]
 #        bash skills/coordinate/scripts/run-tests.sh --suite <file>
-# Exit codes: 0 every suite passed; 1 a suite failed, or the suite list is
-# empty; 2 a bad argument, or a SUITE_SLICE, cost table or SUITE_JOBS the
-# runner refuses.
+# Exit codes: 0 every suite passed, or skipped itself where that is allowed;
+# 1 a suite failed, an undeclared skip under CI, or the suite list is empty;
+# 2 a bad argument, a malformed row of scripts/ci/declared-skips.tsv, or a
+# SUITE_SLICE, cost table or SUITE_JOBS the runner refuses; 87 the --suite
+# suite skipped itself.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -172,29 +180,8 @@ run_suite() {
         PATH="$T/stubs:$T/path" "$T/path/bash" "$2"
 }
 SUITE_RUN_EXEC=run_suite
-# A suite SKIPs with exit 0 when a tool it needs is missing (koto for an
-# engine suite, jq for most offline ones); that would report green having run
-# nothing, so it fails here.
-#
-# One exception, under --suite outside CI (CI unset or empty): the skip is
-# reported and the suite is not failed. --suite is how scripts/check-skill.sh
-# starts a suite, on a developer's host as well as in the skill gate, and a
-# suite may skip there by design (the takeover load suite runs on CI only).
-# In CI, where the tools a suite needs are installed and asserted, a skip
-# still fails, under --suite as in a whole run.
-after_suite() {
-    if grep -q '^SKIP' "$3"; then
-        if [ -n "$ONE" ] && [ -z "${CI:-}" ]; then
-            echo "run-tests: $1 skipped (reported, not failed: CI is unset, so this is not a CI run)"
-            return 0
-        fi
-        echo "run-tests: $1 skipped"
-        SUITE_RUN_WHY="it skipped"
-        return 1
-    fi
-    return 0
-}
-SUITE_RUN_AFTER=after_suite
+# A malformed row of the declared skips stops the run before any suite runs.
+suite_run_declarations_load || exit 2
 
 # One suite path per line; split on newlines only, with globbing off for the
 # split so a path is taken as written.
@@ -211,11 +198,23 @@ set +f
 rc=0
 suite_run_execute || rc=$?
 [ "$rc" -le 1 ] || exit 2
+# A whole run judges its skips under coordinate's scope, each suite's id its
+# path from the repository root. --suite judges nothing: it passes the skip
+# up to the launcher that chose the suite.
+if [ -z "$ONE" ]; then
+    suite_run_skip_policy check-skill:coordinate skills/coordinate/scripts/ || exit 2
+fi
 suite_run_summary
 if [ -n "${SUITE_SLICE:-}" ]; then
     echo "run-tests: $SR_RAN of $TOTAL suites (slice $SUITE_SLICE)"
 else
     echo "run-tests: $SR_RAN suites"
 fi
-[ -z "$SR_FAILED" ] || echo "run-tests: failed: $SR_FAILED"
-exit $rc
+if [ -n "$SR_FAILED" ]; then
+    echo "run-tests: failed: $SR_FAILED"
+    exit 1
+fi
+if [ -n "$ONE" ] && suite_run_pass_up; then
+    exit "$SUITE_SKIP_CODE"
+fi
+exit 0

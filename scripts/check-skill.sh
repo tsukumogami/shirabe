@@ -186,10 +186,13 @@
 #                      verification gate's supervisor sets for each command it
 #                      runs and copies into the command's record. When set (and
 #                      not with --list), the script writes one JSON object,
-#                      {"passed": [...], "failed": [...], "running": [...],
-#                      "not_started": [...]}, each list the suites in that state
-#                      by the names --changed --list prints, every selected
-#                      suite in exactly one list. It is written once the
+#                      {"passed": [...], "failed": [...], "self_skipped": [...],
+#                      "running": [...], "not_started": [...]}, each list the
+#                      suites in that state by the names --changed --list
+#                      prints, every selected suite in exactly one list. A
+#                      suite that skipped itself is in self_skipped, unless CI
+#                      is set and no declaration covers it, which puts it in
+#                      failed. It is written once the
 #                      selection is known, at each launch, as each suite ends,
 #                      at the end and first thing on TERM or INT, each time to
 #                      a temporary file renamed over the last, so a KILL leaves
@@ -201,8 +204,10 @@
 #                      --list), step 4 ends by appending the table every
 #                      suite runner writes (scripts/lib/suite-run.sh): one
 #                      row per selected suite, with its result (`passed`,
-#                      `failed`, or `not run` for one that never started) and
-#                      its seconds. Taken and unset before any check runs,
+#                      `failed`, `self-skipped`, `self-skipped (declared)`,
+#                      or `not run` for one that never started), its seconds
+#                      and its DISABLED count, and a line per skip's reason.
+#                      Taken and unset before any check runs,
 #                      like SHIRABE_SUITE_SUMMARY, so a suite that drives a
 #                      runner of its own writes nothing into this step's
 #                      summary. Unset, no table is written.
@@ -238,8 +243,9 @@
 # Exit codes:
 #   0 - every check passed
 #   1 - at least one check failed; each is listed
-#   2 - usage error, an unknown skill, a required tool is missing, or the
-#       repository root or a temporary file can't be set up
+#   2 - usage error, an unknown skill, a required tool is missing, a
+#       malformed row of scripts/ci/declared-skips.tsv, or the repository
+#       root or a temporary file can't be set up
 #   130, 143 - stopped by INT or TERM; the suites it had started are stopped
 #              too
 
@@ -334,6 +340,10 @@ for v in $(env | sed -n 's/^\(KOTO_SESSION_[A-Za-z0-9_]*\)=.*/\1/p'); do
 done
 
 cd "$ROOT" || { echo "check-skill: cannot enter $ROOT" >&2; exit 2; }
+# The declared skips (scripts/ci/declared-skips.tsv) of the tree the suites
+# run from; a malformed row stops the run before anything runs.
+SUITE_RUN_LABEL=check-skill
+suite_run_declarations_load "$ROOT" || exit 2
 
 SKILL_DIR="skills/$SKILL"
 if [ ! -d "$SKILL_DIR" ]; then
@@ -431,13 +441,17 @@ SUMMARY_READY=0
 SUMMARY_SEEN=""
 write_summary() {
     [ -n "$SUMMARY" ] && [ "$SUMMARY_READY" = 1 ] || return 0
-    local i=0 rc q p="" f="" r="" n="" tmp="$SUMMARY.$$.tmp"
+    local i=0 rc kind q p="" f="" s="" r="" n="" tmp="$SUMMARY.$$.tmp"
     while [ "$i" -lt "${#suites[@]}" ]; do
         q=${QSUITES[$i]}
         if [ -f "$RUNS/$i.rc" ]; then
-            rc=""
-            read -r rc < "$RUNS/$i.rc"
-            if [ "$rc" = 0 ]; then p="$p${p:+,}$q"; else f="$f${f:+,}$q"; fi
+            kind=""
+            [ ! -f "$RUNS/$i.verdict" ] || read -r kind _ < "$RUNS/$i.verdict"
+            case "$kind" in
+                passed) p="$p${p:+,}$q" ;;
+                skipped|declared) s="$s${s:+,}$q" ;;
+                *) f="$f${f:+,}$q" ;;
+            esac
         elif [ -f "$RUNS/$i.log" ]; then
             if [ "${1:-}" = final ]; then f="$f${f:+,}$q"; else r="$r${r:+,}$q"; fi
         else
@@ -445,8 +459,8 @@ write_summary() {
         fi
         i=$((i + 1))
     done
-    if printf '{"passed":[%s],"failed":[%s],"running":[%s],"not_started":[%s]}\n' \
-            "$p" "$f" "$r" "$n" > "$tmp" 2>/dev/null; then
+    if printf '{"passed":[%s],"failed":[%s],"self_skipped":[%s],"running":[%s],"not_started":[%s]}\n' \
+            "$p" "$f" "$s" "$r" "$n" > "$tmp" 2>/dev/null; then
         mv -f "$tmp" "$SUMMARY" 2>/dev/null || rm -f "$tmp"
     else
         rm -f "$tmp" 2>/dev/null
@@ -1215,17 +1229,56 @@ fi # the checks part, steps 2 and 3
 # and every suite before it are done, so the output reads as it did when the
 # suites ran one after another.
 NEXT=0
+# suite_verdict <i> <rc>: one line, `<kind><TAB><disabled><TAB><reason>`, for
+# suite i that exited rc: kind is passed, failed, skipped (it skipped itself),
+# declared (a row of scripts/ci/declared-skips.tsv for check-skill:$SKILL
+# covers the skip) or skipfail (an undeclared skip with CI set and not empty);
+# disabled is its count of DISABLED lines and reason the skip's, tabs made spaces. The
+# suite's wrapper writes it before the status file, so whatever reads a status
+# finds the verdict beside it. A nested runner that passed its one suite's skip
+# up (run-tests.sh --suite, run-suites.sh <suite>) reads like the suite.
+suite_verdict() {
+    local kind dis rc2=0
+    suite_skip_verdict "$2" "$RUNS/$1.log"
+    kind=$SUITE_SKIP_RESULT
+    if [ "$kind" = self-skipped ]; then
+        suite_run_skip_decide "check-skill:$SKILL" "${suites[$1]}" "$SUITE_SKIP_REASON" || rc2=$?
+        case "$rc2:$SR_DECIDE" in
+            0:declared) kind=declared ;;
+            0:fail) kind=skipfail ;;
+            0:*) kind=skipped ;;
+            *) kind=failed ;;
+        esac
+    fi
+    dis=$(suite_run_disabled "$RUNS/$1.log" | awk 'END { print NR }')
+    printf '%s\t%s\t%s\n' "$kind" "${dis:-0}" "$(printf '%s' "$SUITE_SKIP_REASON" | tr '\t' ' ')"
+}
 # report_ready: print, in order, every result whose suite and predecessors
-# are done.
+# are done: `ok:` for a pass, `skip:` for a suite that skipped itself, with
+# its reason, and a failure otherwise. A run's DISABLED lines are named
+# whatever its result.
 report_ready() {
-    local rc
+    local kind dis reason
     while [ "$NEXT" -lt "${#suites[@]}" ] && [ -f "$RUNS/$NEXT.rc" ]; do
-        rc=$(cat "$RUNS/$NEXT.rc")
-        if [ "$rc" = 0 ]; then
-            echo "ok: bash ${suites[$NEXT]}"
-        else
-            show_suite_failure "$RUNS/$NEXT.log" "$RUNS/$NEXT.load"
-            fail "bash ${suites[$NEXT]}"
+        kind=failed dis=0 reason=""
+        [ ! -f "$RUNS/$NEXT.verdict" ] || IFS='	' read -r kind dis reason < "$RUNS/$NEXT.verdict"
+        case "$kind" in
+            passed) echo "ok: bash ${suites[$NEXT]}" ;;
+            skipped) echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason") (reported, not failed: CI is unset or empty)" ;;
+            declared) echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason") (declared)" ;;
+            skipfail)
+                echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason")"
+                fail "bash ${suites[$NEXT]} skipped itself under CI, and no row of scripts/ci/declared-skips.tsv declares it for check-skill:$SKILL"
+                ;;
+            *)
+                show_suite_failure "$RUNS/$NEXT.log" "$RUNS/$NEXT.load"
+                fail "bash ${suites[$NEXT]}"
+                ;;
+        esac
+        if [ "${dis:-0}" != 0 ]; then
+            suite_run_disabled "$RUNS/$NEXT.log" | while IFS='	' read -r id ref; do
+                echo "    disabled $(suite_run_clean "$id") ($(suite_run_clean "$ref"))"
+            done
         fi
         NEXT=$((NEXT + 1))
     done
@@ -1257,7 +1310,8 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
       suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
       rc=$?
       echo $((SECONDS - started)) > "$RUNS/$i.secs"
-      [ "$rc" = 0 ] || load1 > "$RUNS/$i.load"
+      [ "$rc" = 0 ] || [ "$rc" = "$SUITE_SKIP_CODE" ] || load1 > "$RUNS/$i.load"
+      suite_verdict "$i" "$rc" > "$RUNS/$i.verdict"
       echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc" ) &
     summary_tick
 done
@@ -1281,6 +1335,21 @@ while [ "$NEXT" -lt "${#suites[@]}" ]; do
     report_ready
 done
 write_summary final
+# A declaration for this skill whose suite ran and didn't skip itself is
+# stale: said, never failed.
+ran=""
+i=0
+while [ "$i" -lt "${#suites[@]}" ]; do
+    kind=""
+    [ ! -f "$RUNS/$i.verdict" ] || read -r kind _ < "$RUNS/$i.verdict"
+    case "$kind" in
+        passed|failed) ran="$ran${suites[$i]}
+" ;;
+    esac
+    i=$((i + 1))
+done
+SR_STALE=$(suite_run_stale_lines "check-skill:$SKILL" "$ran")
+[ -z "$SR_STALE" ] || printf 'check-skill: %s\n' "$SR_STALE"
 # The step summary's table: one row per selected suite. A suite with a log
 # and no status is the failure reported just above; one with neither never
 # started.
@@ -1290,14 +1359,23 @@ if [ -n "$STEP_SUMMARY" ] && [ "${#suites[@]}" -gt 0 ]; then
     while [ "$i" -lt "${#suites[@]}" ]; do
         result="not run"
         secs=""
+        dis=""
+        reason=""
         if [ -f "$RUNS/$i.rc" ]; then
-            result=failed
-            [ "$(cat "$RUNS/$i.rc")" != 0 ] || result=passed
+            kind=failed
+            dis=0
+            [ ! -f "$RUNS/$i.verdict" ] || IFS='	' read -r kind dis reason < "$RUNS/$i.verdict"
+            case "$kind" in
+                passed) result=passed ;;
+                skipped|skipfail) result=self-skipped ;;
+                declared) result="self-skipped (declared)" ;;
+                *) result=failed ;;
+            esac
         elif [ -f "$RUNS/$i.log" ]; then
             result=failed
         fi
         [ ! -f "$RUNS/$i.secs" ] || secs=$(cat "$RUNS/$i.secs")
-        printf '%s\t%s\t%s\n' "${suites[$i]}" "$result" "$secs" >> "$RUNS/rows.tsv"
+        printf '%s\t%s\t%s\t%s\t%s\n' "${suites[$i]}" "$result" "$secs" "$dis" "$reason" >> "$RUNS/rows.tsv"
         i=$((i + 1))
     done
     SUITE_RUN_SUMMARY_FILE="$STEP_SUMMARY" suite_run_write_table "$RUNS/rows.tsv"

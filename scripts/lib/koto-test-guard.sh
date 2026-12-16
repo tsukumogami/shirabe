@@ -36,6 +36,10 @@
 #     KOTO_TEST_GUARD_DIR. With no koto on PATH there is nothing to ask, and
 #     the cleared environment and HOME are what a koto found later sees.
 #
+#   - suite_skip and suite_skip_verdict are defined: this file sources
+#     scripts/lib/suite-skip.sh from its own directory, so a suite skips
+#     itself with `suite_skip "<reason>"` and no further source line.
+#
 # Anything else exits the suite 1 with a FAIL line, before the suite's own
 # code runs: a variable that can't be unset (readonly), a directory that
 # can't be made, a `koto session dir` that fails or points anywhere else.
@@ -86,6 +90,11 @@ _ktg_fail() {
     echo "FAIL: koto-test-guard: $*; no case ran" >&2
     exit 1
 }
+
+# suite_skip, for a suite that skips itself (scripts/lib/suite-skip.sh): every
+# suite that sources this file has it with no line of its own.
+# shellcheck source=scripts/lib/suite-skip.sh
+. "$(dirname "${BASH_SOURCE[0]}")/suite-skip.sh" || _ktg_fail "could not source $(dirname "${BASH_SOURCE[0]}")/suite-skip.sh"
 
 _ktg_cleanup() {
     case "${KOTO_TEST_GUARD_DIR:-}" in */suite-scratch.*) rm -rf "$KOTO_TEST_GUARD_DIR" ;; esac

@@ -128,7 +128,7 @@ fresh_copy() {
     cp "$REPO_ROOT/scripts/check-handoff.sh" "$REPO_ROOT/$RESULTS" "$REPO_ROOT/$ROUTES" \
         "$COPY/scripts/" || return 1
     cp "$REPO_ROOT/scripts/lib/check-handoff.py" "$REPO_ROOT/scripts/lib/koto-test-guard.sh" \
-        "$COPY/scripts/lib/" || return 1
+        "$REPO_ROOT/scripts/lib/suite-skip.sh" "$COPY/scripts/lib/" || return 1
     for s in deliver execute scope work-on coordinate; do
         mkdir -p "$COPY/skills/$s" || return 1
         cp "$REPO_ROOT/skills/$s/SKILL.md" "$COPY/skills/$s/" || return 1

@@ -14,7 +14,7 @@
 #
 # Usage: bash scripts/lib/suite-run_test.sh
 set -uo pipefail
-unset SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY SUITE_SLICE SUITE_SLICE_COSTS
+unset SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY SUITE_SLICE SUITE_SLICE_COSTS CI
 unset GITHUB_STEP_SUMMARY GITHUB_ACTIONS
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +32,7 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; printf '%s\n' "${2-}" | sed
 FIX="$T/repo"
 mkdir -p "$FIX/scripts/lib" "$FIX/scripts/ci" "$FIX/docs" "$FIX/src"
 cp "$SCRIPTS/run-suites.sh" "$FIX/scripts/"
-cp "$HERE/suite-run.sh" "$HERE/suite-slice.sh" "$FIX/scripts/lib/"
+cp "$HERE/suite-run.sh" "$HERE/suite-slice.sh" "$HERE/suite-skip.sh" "$FIX/scripts/lib/"
 RUNNER="$FIX/scripts/run-suites.sh"
 LIST="$FIX/scripts/ci/t.list"
 MARKS="$T/marks"
@@ -259,7 +259,7 @@ EOF
 rm -f "$T/summary.md"
 run_list GITHUB_STEP_SUMMARY="$T/summary.md"
 n=$(rows "$T/summary.md" | wc -l | tr -d ' ')
-hdr=$(grep -c '^| suite | result | seconds |$' "$T/summary.md")
+hdr=$(grep -c '^| suite | result | seconds | disabled |$' "$T/summary.md")
 odd=$(rows "$T/summary.md" | awk -F'\t' '$2 != "passed" && $2 != "failed" && $2 != "skipped" && $2 != "not run"' | wc -l | tr -d ' ')
 if [ "$hdr" = 1 ] && [ "$n" = "$(entries)" ] && [ "$odd" = 0 ]; then
     ok "GITHUB_STEP_SUMMARY gets one table with a row for each of the list's $(entries) entries, each a known result"
@@ -280,7 +280,7 @@ else
 fi
 run_list
 n=$(rows "$T/out" | wc -l | tr -d ' ')
-if [ "$(grep -c '^| suite | result | seconds |$' "$T/out")" = 1 ] && [ "$n" = "$(entries)" ]; then
+if [ "$(grep -c '^| suite | result | seconds | disabled |$' "$T/out")" = 1 ] && [ "$n" = "$(entries)" ]; then
     ok "with GITHUB_STEP_SUMMARY unset the same table is printed"
 else
     bad "with GITHUB_STEP_SUMMARY unset the same table is printed" "$(cat "$T/out")"
@@ -305,9 +305,9 @@ fi
 printf 'a/b_test.sh\tpassed\t3\nodd|name\tfailed\t0\nc\tnot run\t\n' > "$T/rows.tsv"
 out=$(bash -c 'set -euo pipefail; . "$1"; suite_run_write_table "$2"' _ "$HERE/suite-run.sh" "$T/rows.tsv" 2>&1)
 if [ "$(printf '%s\n' "$out" | grep -c '^| ')" = 4 ] &&
-    grep -Fxq '| a/b_test.sh | passed | 3 |' <<<"$out" &&
-    grep -Fxq '| odd\|name | failed | 0 |' <<<"$out" &&
-    grep -Fxq '| c | not run | - |' <<<"$out"; then
+    grep -Fxq '| a/b_test.sh | passed | 3 | - |' <<<"$out" &&
+    grep -Fxq '| odd\|name | failed | 0 | - |' <<<"$out" &&
+    grep -Fxq '| c | not run | - | - |' <<<"$out"; then
     ok "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name"
 else
     bad "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name" "$out"
@@ -855,6 +855,203 @@ env bash "$RUNNER" "$T/no-such-suite.sh" --only docs >"$T/out" 2>&1
 RC=$?
 [ $RC -eq 2 ] && grep -q '^usage:' "$T/out" && ok "--only after named suites is a usage error" || bad "--only after named suites is a usage error" "exit $RC; $(cat "$T/out")"
 g checkout -q -f -B work "$BASE"
+
+echo "== a suite that skips itself: the library =="
+SKIPLIB="$HERE/suite-skip.sh"
+# verdict <rc> <log text>: suite_skip_verdict's result and reason, `result|reason`.
+verdict() {
+    printf '%b' "$2" > "$T/v.log"
+    bash -c '. "$1"; suite_skip_verdict "$2" "$3"; printf "%s|%s" "$SUITE_SKIP_RESULT" "$SUITE_SKIP_REASON"' \
+        _ "$SKIPLIB" "$1" "$T/v.log"
+}
+check_verdict() { # <name> <rc> <log> <want>
+    local got
+    got=$(verdict "$2" "$3")
+    if [ "$got" = "$4" ]; then ok "verdict: $1"; else bad "verdict: $1" "got '$got', want '$4'"; fi
+}
+check_verdict "exit 0 is passed" 0 'all good\n' 'passed|'
+check_verdict "exit 1 is failed" 1 'a case failed\n' 'failed|'
+check_verdict "exit 87 with a reason line is self-skipped with that reason" 87 'SUITE-SKIPPED: jq is not installed\n' 'self-skipped|jq is not installed'
+check_verdict "exit 87 with no reason line is failed" 87 'nothing said\n' 'failed|'
+check_verdict "exit 87 with a coloured reason line reads the reason without the colour" 87 '\033[33mSUITE-SKIPPED: no node\033[0m\r\n' 'self-skipped|no node'
+check_verdict "with several reason lines the last one wins" 87 'SUITE-SKIPPED: first\nmore\nSUITE-SKIPPED: second\n' 'self-skipped|second'
+check_verdict "a reason line from a suite that exits 0 is still passed" 0 'SUITE-SKIPPED: x\n' 'passed|'
+check_verdict "a reason line from a suite that exits 1 is still failed" 1 'SUITE-SKIPPED: x\n' 'failed|'
+out=$(bash -c '. "$1"; suite_skip "no jq here"; echo after' _ "$SKIPLIB" 2>&1)
+RC=$?
+if [ $RC -eq 87 ] && [ "$out" = "SUITE-SKIPPED: no jq here" ]; then
+    ok "suite_skip prints exactly one SUITE-SKIPPED: line and exits 87"
+else
+    bad "suite_skip prints exactly one SUITE-SKIPPED: line and exits 87" "exit $RC; $out"
+fi
+out=$(bash -c '. "$1"; suite_skip ""' _ "$SKIPLIB" 2>"$T/err")
+RC=$?
+if [ $RC -ne 0 ] && [ $RC -ne 87 ] && [ -z "$out" ] && [ -s "$T/err" ]; then
+    ok "suite_skip with an empty reason refuses, on stderr, with neither 0 nor 87"
+else
+    bad "suite_skip with an empty reason refuses, on stderr, with neither 0 nor 87" "exit $RC; $out; $(cat "$T/err")"
+fi
+out=$(bash -c '. "$1"; ( suite_skip "in a subshell" ); echo "subshell=$?"' _ "$SKIPLIB" 2>"$T/err")
+if [ "$out" != "subshell=87" ] && [ "$out" != "subshell=0" ] && ! grep -q SUITE-SKIPPED <<<"$out" && [ -s "$T/err" ]; then
+    ok "suite_skip in a subshell refuses, on stderr, with neither 0 nor 87"
+else
+    bad "suite_skip in a subshell refuses, on stderr, with neither 0 nor 87" "$out; $(cat "$T/err")"
+fi
+bash "$SKIPLIB" >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 2 ] && grep -q 'library' "$T/out"; then
+    ok "running suite-skip.sh exits 2 and says it is a library"
+else
+    bad "running suite-skip.sh exits 2 and says it is a library" "exit $RC; $(cat "$T/out")"
+fi
+long=$(printf 'x%.0s' $(seq 1 300))
+cleaned=$(bash -c '. "$1"; suite_run_clean "$2"' _ "$HERE/suite-run.sh" "$(printf ':: ::error::bad|cell \033[31mred\033[0m\001 %s' "$long")")
+esc=$(printf '\033')
+case "$cleaned" in
+    "error::bad\\|cell red "x*) shape=ok ;;
+    *) shape=bad ;;
+esac
+if [ "$shape" = ok ] && [ "${#cleaned}" -le 201 ] && [ "${#cleaned}" -ge 200 ] \
+    && ! grep -q "$esc" <<<"$cleaned" && ! grep -q "$(printf '\001')" <<<"$cleaned"; then
+    ok "cleaning drops control characters and escape sequences, the leading ::, escapes a pipe and cuts at 200 characters"
+else
+    bad "cleaning drops control characters and escape sequences, the leading ::, escapes a pipe and cuts at 200 characters" "${#cleaned}: $cleaned"
+fi
+printf 'ok 1\nDISABLED case-a: #12 flaky on macOS\n\033[33mDISABLED case-b: owner/repo#7 waits on a fix\033[0m\nDISABLED bad line\n' > "$T/d.log"
+got=$(bash -c '. "$1"; suite_run_disabled "$2"' _ "$HERE/suite-run.sh" "$T/d.log" | tr '\t\n' '= ')
+if [ "$got" = "case-a=#12 case-b=owner/repo#7 " ]; then
+    ok "suite_run_disabled prints the case id and issue of each DISABLED line"
+else
+    bad "suite_run_disabled prints the case id and issue of each DISABLED line" "$got"
+fi
+
+echo "== a suite that skips itself: the list form =="
+DECL="$FIX/scripts/ci/declared-skips.tsv"
+decl() { printf '%b' "$1" > "$DECL"; }
+cat > "$LIST" <<EOF
+sk | pr | * | - | echo "SUITE-SKIPPED: no jq here"; exit 87
+fine | pr | * | - | echo fine
+EOF
+rm -f "$DECL"
+run_list CI=
+if [ $RC -eq 0 ] && [ "$(result sk)" = self-skipped ] && [ "$(result fine)" = passed ] \
+    && grep -q '^run-suites: sk skipped itself (reported, not failed: CI is unset or empty): no jq here$' "$T/out" \
+    && ! grep -q '^::error' "$T/out"; then
+    ok "with CI empty an undeclared self-skip reads self-skipped and the run passes"
+else
+    bad "with CI empty an undeclared self-skip reads self-skipped and the run passes" "exit $RC; $(cat "$T/out")"
+fi
+run_list
+if [ $RC -eq 0 ] && [ "$(result sk)" = self-skipped ]; then
+    ok "with CI unset an undeclared self-skip passes too"
+else
+    bad "with CI unset an undeclared self-skip passes too" "exit $RC; $(cat "$T/out")"
+fi
+run_list CI=true
+if [ $RC -eq 1 ] && [ "$(result sk)" = self-skipped ] \
+    && grep -q '^::error title=sk::sk skipped itself under CI with no declaration: no jq here$' "$T/out" \
+    && grep -q '^run-suites: failed: sk$' "$T/out"; then
+    ok "with CI=true an undeclared self-skip fails the run"
+else
+    bad "with CI=true an undeclared self-skip fails the run" "exit $RC; $(cat "$T/out")"
+fi
+decl '# a comment\n\nscripts/ci/t.list\tsk\tno jq\tthe image has no jq\n'
+run_list CI=true
+if [ $RC -eq 0 ] && [ "$(result sk)" = "self-skipped (declared)" ] && ! grep -q '^::error' "$T/out"; then
+    ok "with CI=true a declared self-skip reads self-skipped (declared) and the run passes"
+else
+    bad "with CI=true a declared self-skip reads self-skipped (declared) and the run passes" "exit $RC; $(cat "$T/out")"
+fi
+decl 'scripts/ci/t.list\tsk\tno node\tthe image has no node\n'
+run_list CI=true
+if [ $RC -eq 1 ] && [ "$(result sk)" = self-skipped ]; then
+    ok "a declaration whose reason the skip doesn't start with leaves it undeclared"
+else
+    bad "a declaration whose reason the skip doesn't start with leaves it undeclared" "exit $RC; $(cat "$T/out")"
+fi
+decl 'scripts/ci/other.list\tsk\tno jq\tanother list\n'
+touch "$FIX/scripts/ci/other.list"
+run_list CI=true
+if [ $RC -eq 1 ]; then
+    ok "a declaration for another list's scope leaves the skip undeclared"
+else
+    bad "a declaration for another list's scope leaves the skip undeclared" "exit $RC; $(cat "$T/out")"
+fi
+rm -f "$FIX/scripts/ci/other.list"
+decl 'scripts/ci/t.list\tsk\tno jq\tthe image has no jq\nscripts/ci/t.list\tfine\tnever\tit used to skip\n'
+run_list CI=true GITHUB_STEP_SUMMARY="$T/skipsum.md"
+if [ $RC -eq 0 ] && grep -q '^stale declaration: scripts/ci/t.list fine$' "$T/out" \
+    && grep -q '^stale declaration: scripts/ci/t.list fine$' "$T/skipsum.md" \
+    && grep -q '^self-skipped: sk: no jq here$' "$T/skipsum.md" \
+    && ! grep -q 'stale declaration: scripts/ci/t.list sk' "$T/out"; then
+    ok "a declaration whose suite ran gets a stale line, in the log and the summary, and the result stands"
+else
+    bad "a declaration whose suite ran gets a stale line, in the log and the summary, and the result stands" "exit $RC; $(cat "$T/out"; cat "$T/skipsum.md")"
+fi
+for bad_row in 'scripts/ci/t.list\tsk\tno jq\n' 'scripts/ci/t.list\tsk\t\tno reason given\n' \
+    'scripts/ci/t.list\tsk\tno jq\twhy\textra\n' 'scripts/ci/none.list\tsk\tno jq\twhy\n' \
+    'check-skill:Bad_Name\tsk\tno jq\twhy\n' '../t.list\tsk\tno jq\twhy\n'; do
+    decl "$bad_row"
+    run_list CI=
+    if [ $RC -eq 2 ] && grep -q 'scripts/ci/declared-skips.tsv:1:' "$T/out" && ! grep -q '^::group::' "$T/out"; then
+        ok "a malformed row exits 2 naming the row, before any suite runs: $(printf '%b' "$bad_row" | tr '\t' ' ')"
+    else
+        bad "a malformed row exits 2 naming the row, before any suite runs: $(printf '%b' "$bad_row" | tr '\t' ' ')" "exit $RC; $(cat "$T/out")"
+    fi
+done
+rm -f "$DECL"
+cat > "$LIST" <<EOF
+dp | pr | * | - | echo "DISABLED case-a: #12 flaky"; echo ok
+df | pr | * | - | echo "DISABLED case-b: #13 slow"; exit 1
+ds | pr | * | - | echo "DISABLED case-c: #14 racy"; echo "SUITE-SKIPPED: nothing to run"; exit 87
+EOF
+run_list CI= GITHUB_STEP_SUMMARY="$T/dis.md"
+dis=$(awk -F'|' '/^\| d/ { gsub(/ /, "", $2); gsub(/ /, "", $5); print $2 "=" $5 }' "$T/dis.md" | tr '\n' ' ')
+if [ "$dis" = "dp=1 df=1 ds=1 " ] && grep -q '^run-suites: dp: disabled case-a (#12)$' "$T/out" \
+    && grep -q '^run-suites: ds: disabled case-c (#14)$' "$T/out"; then
+    ok "DISABLED lines count on a passed, a failed and a self-skipped suite"
+else
+    bad "DISABLED lines count on a passed, a failed and a self-skipped suite" "$dis; $(cat "$T/out")"
+fi
+cat > "$LIST" <<EOF
+evil | pr | * | - | printf 'SUITE-SKIPPED: ::error::forged|cell\\n'; exit 87
+EOF
+run_list CI=true GITHUB_STEP_SUMMARY="$T/evil.md"
+if [ $RC -eq 1 ] && ! grep -q '^::error::forged' "$T/out" \
+    && grep -q '^::error title=evil::evil skipped itself under CI with no declaration: error::forged\\|cell$' "$T/out" \
+    && grep -q '^self-skipped: evil: error::forged\\|cell$' "$T/evil.md"; then
+    ok "a reason holding a workflow command and a pipe reaches the annotation and the summary cleaned"
+else
+    bad "a reason holding a workflow command and a pipe reaches the annotation and the summary cleaned" "exit $RC; $(cat "$T/out"; cat "$T/evil.md")"
+fi
+
+echo "== a suite that skips itself: the suite form =="
+mkdir -p "$T/suites"
+printf '#!/usr/bin/env bash\necho "SUITE-SKIPPED: not on this host"\nexit 87\n' > "$T/suites/sk.sh"
+printf '#!/usr/bin/env bash\necho "fine"\n' > "$T/suites/ok.sh"
+for ci in "" true; do
+    env CI="$ci" bash "$RUNNER" "$T/suites/sk.sh" >"$T/out" 2>&1
+    RC=$?
+    if [ $RC -eq 87 ] && [ "$(tail -n 1 "$T/out")" = "SUITE-SKIPPED: not on this host" ] && ! grep -q '^::error' "$T/out"; then
+        ok "one named suite that skipped itself passes the skip up as exit 87, CI='$ci'"
+    else
+        bad "one named suite that skipped itself passes the skip up as exit 87, CI='$ci'" "exit $RC; $(cat "$T/out")"
+    fi
+done
+env CI=true bash "$RUNNER" "$T/suites/sk.sh" "$T/suites/ok.sh" >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 1 ] && grep -q '^::error title=.*sk.sh::' "$T/out"; then
+    ok "several named suites apply the CI rule themselves: with CI=true an undeclared skip fails"
+else
+    bad "several named suites apply the CI rule themselves: with CI=true an undeclared skip fails" "exit $RC; $(cat "$T/out")"
+fi
+env CI= bash "$RUNNER" "$T/suites/sk.sh" "$T/suites/ok.sh" >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 0 ]; then
+    ok "  ... and with CI empty it is reported, not failed"
+else
+    bad "  ... and with CI empty it is reported, not failed" "exit $RC; $(cat "$T/out")"
+fi
 
 echo "== the positional form =="
 mkdir -p "$T/suites"

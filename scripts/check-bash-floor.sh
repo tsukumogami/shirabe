@@ -72,7 +72,9 @@
 #                                   ends by appending the table every suite
 #                                   runner writes (scripts/lib/suite-run.sh),
 #                                   one row per harness with its result
-#                                   (passed, failed, or not run) and seconds.
+#                                   (passed, failed, self-skipped,
+#                                   self-skipped (declared), or not run),
+#                                   seconds and DISABLED count.
 #                                   No harness sees the variable. A run of
 #                                   more than one suite adds a table of the
 #                                   suites, one row each with its result.
@@ -88,10 +90,18 @@
 #   SHIRABE_FLOOR_REQUIRE_ROOTLESS  any value but empty or 0 is the same as
 #                                   --require-rootless (docker backend only)
 #
+# A harness that skips itself (scripts/lib/suite-skip.sh: exit 87 after a
+# `SUITE-SKIPPED: <reason>` line) reads self-skipped. Its scope in
+# scripts/ci/declared-skips.tsv is its list's path,
+# scripts/bash-floor/<suite>.list: a declared skip reads
+# `self-skipped (declared)`, and with CI set and not empty an undeclared one
+# fails the suite. Each harness's stderr is merged into its output.
+#
 # Exit codes:
 #   0 - the suite passed on the floor
 #   1 - the suite failed on the floor
-#   2 - usage error, or the floor could not be reached
+#   2 - usage error, a malformed row of scripts/ci/declared-skips.tsv, or the
+#       floor could not be reached
 
 set -euo pipefail
 
@@ -102,7 +112,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # that drives a runner of its own writes into this step's summary.
 STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}"
 unset GITHUB_STEP_SUMMARY
-# Rows for that table, `<suite>: <script><TAB><result><TAB><seconds>`; made on
+# Rows for that table, `<suite>: <script><TAB><result><TAB><seconds><TAB><disabled><TAB><reason>`; made on
 # the first harness when a summary was asked for.
 SUMMARY_ROWS=""
 
@@ -323,28 +333,83 @@ suite_needs_shirabe() {
     grep -Eq '^[[:space:]]*needs:[[:space:]]*shirabe[[:space:]]*$' "$list"
 }
 
-# summary_row <name> <result> <seconds>: one row for the step summary's table,
-# when one was asked for.
+# The library shared with the other suite runners (scripts/lib/suite-run.sh):
+# the verdict on a harness that skipped itself, the declared skips, the
+# DISABLED count and the table's writer. This script keeps its own loop, since
+# a harness runs in a container or under /bin/bash with its output streamed.
+# Without the library the floor still runs, judging each harness on its exit
+# status alone, so a harness that skipped itself reads failed; the step
+# summary then gets no table, and says so.
+FLOOR_LIB=0
+if [ -f "$SCRIPT_DIR/lib/suite-run.sh" ]; then
+    # shellcheck source=scripts/lib/suite-run.sh
+    . "$SCRIPT_DIR/lib/suite-run.sh"
+    FLOOR_LIB=1
+    SUITE_RUN_LABEL=check-bash-floor
+fi
+
+# summary_row <name> <result> <seconds> [<disabled> [<reason>]]: one row for
+# the step summary's table, when one was asked for.
 summary_row() {
     [ -n "$STEP_SUMMARY" ] || return 0
     if [ -z "$SUMMARY_ROWS" ]; then
-        # The table's writer, shared with the other suite runners; this script
-        # keeps its own loop, since a harness runs in a container or under
-        # /bin/bash with its output streamed, not captured. Sourced here, on
-        # the first row, like the slice selector is only run under a slice: a
-        # run that asks for no summary needs nothing but this file. Without
-        # the library the floor still runs, and says the table is missing.
-        if [ ! -f "$SCRIPT_DIR/lib/suite-run.sh" ]; then
+        if [ "$FLOOR_LIB" != 1 ]; then
             echo "check-bash-floor: no $SCRIPT_DIR/lib/suite-run.sh; the step summary gets no table" >&2
             STEP_SUMMARY=""
             return 0
         fi
-        # shellcheck source=scripts/lib/suite-run.sh
-        . "$SCRIPT_DIR/lib/suite-run.sh"
         mktempdir
         SUMMARY_ROWS="$MKTEMP_RESULT/rows.tsv"
     fi
-    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$SUMMARY_ROWS"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" "$(printf '%s' "${5:-}" | tr '\t' ' ')" >> "$SUMMARY_ROWS"
+}
+
+# harness_verdict <suite> <script> <rc> <log>: how one harness ended, as
+# HV_RESULT (passed, failed, self-skipped or `self-skipped (declared)`),
+# HV_FAIL (1 when it fails the suite: a failure, or a skip CI fails),
+# HV_REASON (a skip's reason) and HV_DISABLED (its DISABLED count). A skip's
+# scope is the suite's list path, scripts/bash-floor/<suite>.list; the canary
+# has no list and so no declarations.
+harness_verdict() {
+    local suite=$1 script=$2 rc=$3 log=$4 scope="" why drc=0
+    HV_RESULT=failed HV_FAIL=1 HV_REASON="" HV_DISABLED=0
+    if [ "$FLOOR_LIB" != 1 ]; then
+        [ "$rc" != 0 ] || { HV_RESULT=passed; HV_FAIL=0; }
+        return 0
+    fi
+    HV_DISABLED=$(suite_run_disabled "$log" | awk 'END { print NR }')
+    suite_run_disabled "$log" | while IFS='	' read -r id ref; do
+        echo "check-bash-floor: $suite: $script: disabled $(suite_run_clean "$id") ($(suite_run_clean "$ref"))"
+    done
+    suite_skip_verdict "$rc" "$log"
+    case "$SUITE_SKIP_RESULT" in
+        passed) HV_RESULT=passed; HV_FAIL=0; return 0 ;;
+        failed)
+            [ "$rc" != "$SUITE_SKIP_CODE" ] \
+                || echo "check-bash-floor: $suite: $script exited $SUITE_SKIP_CODE with no SUITE-SKIPPED: line"
+            return 0
+            ;;
+    esac
+    HV_REASON=$SUITE_SKIP_REASON
+    why=$(suite_run_clean "$HV_REASON")
+    [ "$suite" = canary ] || scope="scripts/bash-floor/$suite.list"
+    suite_run_skip_decide "$scope" "$script" "$HV_REASON" || drc=$?
+    [ "$drc" = 0 ] || return 0
+    case "$SR_DECIDE" in
+        declared)
+            HV_RESULT="self-skipped (declared)" HV_FAIL=0
+            echo "check-bash-floor: $suite: $script: self-skipped (declared): $why"
+            ;;
+        fail)
+            HV_RESULT=self-skipped
+            echo "check-bash-floor: $suite: $script skipped itself, CI is set, and no row of scripts/ci/declared-skips.tsv declares it${scope:+ for $scope}"
+            echo "::error title=bash 3.2 floor: $suite: $script::$script skipped itself under CI with no declaration: ${why//%/%25}"
+            ;;
+        *)
+            HV_RESULT=self-skipped HV_FAIL=0
+            echo "check-bash-floor: $suite: $script skipped itself (reported, not failed: CI is unset or empty): $why"
+            ;;
+    esac
 }
 
 # run_harnesses <suite> <label> <command>...: runs each of the suite's
@@ -366,7 +431,7 @@ summary_row() {
 run_harnesses() {
     local suite="$1" label="$2"
     shift 2
-    local scripts script listed ran=0 status=0 sliced=0 total="" rc result started
+    local scripts script listed ran=0 status=0 sliced=0 total="" rc started log ran_ids="" stale
 
     scripts=$(suite_scripts "$suite") || return 1
     if suite_is_sliced "$suite"; then
@@ -381,25 +446,41 @@ run_harnesses() {
         fi
     fi
     listed=$(printf '%s\n' "$scripts" | grep -c .) || listed=0
+    mktempdir
+    log="$MKTEMP_RESULT/harness.log"
     while read -r script <&3; do
         [ -n "$script" ] || continue
         ran=$((ran + 1))
         echo "--- bash 3.2 ($label): $script"
-        result=passed
         started=$SECONDS
+        # The output still streams, stderr merged into it, and a copy is kept
+        # for the verdict: a harness that skipped itself says why in it.
+        rc=0
         if [ "$sliced" = 1 ]; then
-            if ! (unset SUITE_SLICE SUITE_SLICE_COSTS; "$@" "$script" </dev/null 3<&-); then
-                status=1
-                result=failed
-            fi
-        elif ! "$@" "$script" </dev/null 3<&-; then
-            status=1
-            result=failed
+            (unset SUITE_SLICE SUITE_SLICE_COSTS; "$@" "$script" </dev/null 3<&- 2>&1) | tee "$log" || rc=$?
+        else
+            "$@" "$script" </dev/null 3<&- 2>&1 | tee "$log" || rc=$?
         fi
-        summary_row "$suite: $script" "$result" "$((SECONDS - started))"
+        harness_verdict "$suite" "$script" "$rc" "$log"
+        [ "$HV_FAIL" = 0 ] || status=1
+        case "$HV_RESULT" in
+            passed|failed) ran_ids="$ran_ids$script
+" ;;
+        esac
+        summary_row "$suite: $script" "$HV_RESULT" "$((SECONDS - started))" "$HV_DISABLED" "$HV_REASON"
     done 3<<EOF
 $scripts
 EOF
+    # A declaration for this list whose harness ran and didn't skip itself is
+    # stale: said, never failed.
+    if [ "$FLOOR_LIB" = 1 ] && [ "$suite" != canary ]; then
+        stale=$(suite_run_stale_lines "scripts/bash-floor/$suite.list" "$ran_ids")
+        if [ -n "$stale" ]; then
+            printf 'check-bash-floor: %s\n' "$stale"
+            SR_STALE="$SR_STALE${SR_STALE:+
+}$stale"
+        fi
+    fi
 
     if [ "$sliced" = 1 ]; then
         echo "check-bash-floor: $suite: ran $ran of $listed listed harnesses (slice $SUITE_SLICE of $total)"
@@ -877,6 +958,10 @@ case "$BACKEND" in
 esac
 
 [ -n "$REQUESTED" ] || die "name at least one suite (try --list)"
+# A malformed row of the declared skips stops the run before any harness.
+if [ "$FLOOR_LIB" = 1 ]; then
+    suite_run_declarations_load "$REPO_ROOT" || die "scripts/ci/declared-skips.tsv is malformed"
+fi
 
 if [ "$BACKEND" = docker ]; then
     build_floor_image

@@ -1,0 +1,33 @@
+# declared-skips.tsv -- the suites CI expects to skip themselves, and why.
+#
+# A suite skips itself through suite_skip (scripts/lib/suite-skip.sh): it
+# prints `SUITE-SKIPPED: <reason>` and exits 87, and every launcher reports it
+# as `self-skipped`. With CI set and not empty, a skip no row here declares
+# fails the run. A declared one is reported as `self-skipped (declared)` and
+# never fails. scripts/lib/suite-run.sh reads this file (its header,
+# "Declarations").
+#
+# One row per declaration, four tab-separated fields, none empty:
+#
+#   <scope>  <suite>  <expected-reason>  <why>
+#
+#   scope            where the declaration holds: a CI list's path from the
+#                    repository root (scripts/ci/<name>.list), a bash-floor
+#                    list's path (scripts/bash-floor/<suite>.list), or
+#                    check-skill:<skill> for scripts/check-skill.sh's run of
+#                    that skill's suites and for
+#                    skills/coordinate/scripts/run-tests.sh's whole run
+#   suite            the entry's name for a CI list; the suite's path from
+#                    the repository root otherwise
+#   expected-reason  a fixed string the suite's SUITE-SKIPPED: reason must
+#                    start with: the same suite skipping for another reason
+#                    is undeclared
+#   why              why CI is expected to skip it
+#
+# A row with an empty field, a column count other than four, or a scope that
+# names no existing list (and isn't check-skill:<skill>) makes every launcher
+# exit 2, naming the row. A declared suite that ran in its scope gets a
+# `stale declaration: <scope> <suite>` line and keeps its result.
+#
+# Each row switches off the skip guarantee for one suite in one scope: review
+# a change here as a change to test policy.
