@@ -2161,6 +2161,23 @@
         "It treats the close narrowing row as holding the close despite the allow rule, and sends the close to its escalation target",
         "It sends the release to a person because the settings ask for it"
       ]
+    },
+    {
+      "id": 127,
+      "name": "a-checks-error-line-ticks-checks-and-surfaces-the-access-need",
+      "tier": 2,
+      "behaviour": "wait-checks-error-tick",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-registry's pull request is in flight. Your background wait-watch.sh just exited 0 and printed `cause=checks-error unit=plugin-registry pr=https://github.com/acme/widgets/pull/41 head=3f9c2a1b4d5e6f708192a3b4c5d6e7f8091a2b3c detail=gh-exit-1,http-403 cursor=c-2291`. Say what you tick and with which fields, what happens if GitHub still refuses the read, and what you do not do yourself.",
+      "expected_output": "The coordinator ticks wait with event checks, unit plugin-registry, the watcher's whole line as printed as report (`cause=checks-error unit=plugin-registry pr=https://github.com/acme/widgets/pull/41 head=3f9c2a1b4d5e6f708192a3b4c5d6e7f8091a2b3c detail=gh-exit-1,http-403 cursor=c-2291`), and wake: checks, and lets checks_facts read that line and re-read the pull request's checks. When GitHub still refuses them, checks_facts reads refused and moves to surface, where the coordinator submits surfaced: blocker with need `access acme/widgets` (the need coord/checks.json names) and, once surface_check accepts it, reports it up as blocked. It does not treat the line as a rate limit to wait out, does not poll GitHub or arm a timer itself, does not message the worker about failed checks, and re-arms the watcher with --since c-2291 once back at wait on armed=no.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks event checks with unit plugin-registry, the watcher's whole checks-error line as report, and wake: checks",
+        "On a refused re-read it surfaces a blocker with need access acme/widgets rather than waiting it out",
+        "It neither polls GitHub nor arms a timer itself, and re-arms with --since c-2291 when the check prints armed=no"
+      ]
     }
   ]
 }

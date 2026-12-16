@@ -7,15 +7,19 @@
 #
 # Blocking mode loops on koto slices: one `koto request watch --session S
 # --timeout-secs 60 --since <cursor>` at a time. Between slices, once the read
-# interval (a minute) has passed, it makes one GitHub GraphQL read covering
-# every tracked pull request: its state, its head and that head's check
-# rollup. It exits 0 on the first of:
+# interval (a minute) has passed, it reads every tracked pull request on
+# GitHub's REST routes (checks-read.sh): its state, its head and that head's
+# check runs and statuses. It exits 0 on the first of:
 #
 #   cause=ring cursor=<c>          the run's wake file rang (a leg result, a
 #                                  question raised to the run)
 #   cause=checks unit=<topic> pr=<url> head=<sha> result=<passed|failed> cursor=<c>
 #                                  a tracked pull request's checks reached a
 #                                  final result not yet in wait/checks_seen
+#   cause=checks-error unit=<topic> pr=<url> head=<sha|none> detail=<d> cursor=<c>
+#                                  GitHub refused the read of a tracked pull
+#                                  request's checks (below), not yet in
+#                                  wait/checks_seen
 #   cause=bound cursor=<c>         the bound (two hours) passed with nothing
 #   cause=superseded cursor=<c>    koto refused the watch: another session has
 #                                  taken the run over
@@ -30,38 +34,51 @@
 # dispatching or dispatched. Its pull request is tracked when its Pull
 # request cell links one (a merged row's cell is blank, so it isn't).
 #
-# The checks read. The query text is fixed: each pull request's owner, name
-# and number go in as GraphQL variables, never into the text. A pull request
-# whose state is MERGED or CLOSED is skipped. Its checks are final when the
-# head's rollup has at least one check and every check run is COMPLETED and
-# every status context is SUCCESS, FAILURE or ERROR. The read takes the
-# head's first 100 checks; a head with more is never read as final, so its
-# finish comes from the bound's silence check instead. The result is failed
-# when any check run concluded FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED
-# or STARTUP_FAILURE or any status context is FAILURE or ERROR, and passed
-# otherwise. A pull request GitHub answers null (deleted, or no longer
-# readable) is skipped, and the others in the same answer are still read.
-# The finish's signature is
+# The checks read is checks-read.sh's cr_read, which checks-facts.sh makes
+# too: three REST calls per pull request (the pull request, its head's check
+# runs, its head's combined status), with the repository, number and head
+# held to their patterns before they go into a route. A pull request that is
+# merged or closed is skipped. Its checks are final when the head has at
+# least one check and every check run is completed and every status is
+# success, failure or error; every page of both is read. The result is
+# failed when any check run concluded failure, timed_out, cancelled,
+# action_required or startup_failure or any status is failure or error, and
+# passed otherwise. The finish's signature is
 #
 #   <owner>/<repo>#<number> <head> <passed|failed> <latest completion time>
 #
-# the latest completion time being the latest completedAt (a status
-# context's createdAt) among the head's checks, so a re-run on the same head
-# makes a new signature and a new head does too. The context key
-# wait/checks_seen holds one signature per line; a line whose first four
-# words are the signature (any words after them, such as a given-up mark, are
-# the writer's) means the finish was taken in, and the watcher doesn't exit
-# on it. The watcher only reads that key; checks_facts writes it.
+# the latest completion time being the latest completed_at (a status's
+# created_at) among the head's checks, so a re-run on the same head makes a
+# new signature and a new head does too. The context key wait/checks_seen
+# holds one signature per line; a line whose first four words are the
+# signature (any words after them, such as a given-up mark, are the writer's)
+# means the finish was taken in, and the watcher doesn't exit on it. The
+# watcher only reads that key; checks_facts writes it.
 #
-# A GitHub read that fails, a rate limit included, never ends the wait: it
-# doubles the read interval, up to fifteen minutes, and a success sets it
-# back to a minute. A failure that lasts to the bound ends the wait with
-# cause=bound. gh's stderr is reduced to its exit status and HTTP status line.
+# A failed read is one of two kinds. A rate limit (HTTP 429, or a 403 whose
+# message names a rate limit), HTTP 5xx, or no HTTP status at all (the
+# network) never ends the wait: it doubles the read interval, up to fifteen
+# minutes, and a success sets it back to a minute; a failure that lasts to
+# the bound ends the wait with cause=bound. A refusal (HTTP 401, 404, a 403
+# that is no rate limit, any other 4xx) won't clear by waiting, so it is
+# never silent: the watcher exits with cause=checks-error, whose detail is
+# `gh-exit-<n>[,http-<code>]` and nothing more of gh's stderr, and whose head
+# is the pull request's head when that read answered (`none` when the pull
+# request read was the one refused). Its signature is
+#
+#   <owner>/<repo>#<number> <head|none> error refused
+#
+# and once checks_facts has written it to wait/checks_seen the watcher skips
+# that pull request at that head without backing off; a new head is a new
+# signature. A finish on another pull request in the same read comes first,
+# so one refused pull request doesn't hold back another's finish. gh's stderr
+# is reduced to its exit status and HTTP status on the watcher's stderr too.
 #
 # Every field of the line is checked against its pattern before it is
 # printed (cause from the list above, unit a dispatch topic, pr a GitHub pull
-# request URL, head 40 hex, result passed or failed, cursor koto's cursor
-# alphabet); a field that fails is exit 3, never a line.
+# request URL, head 40 hex (or `none` on checks-error), result passed or
+# failed, detail the shape above, cursor koto's cursor alphabet); a field
+# that fails is exit 3, never a line.
 #
 # --check prints whether the run's wait is armed, from this host's processes:
 #
@@ -101,7 +118,7 @@
 # pattern, or koto's answer couldn't be read; 64 usage.
 #
 # Reads: state-holding.sh --list; koto request watch; koto context exists and
-# get (wait/checks_seen); gh api graphql; ps. Writes nothing; --stop-extra's
+# get (wait/checks_seen); gh api GET (checks-read.sh); ps. Writes nothing; --stop-extra's
 # signals are its only effect.
 set -uo pipefail
 
@@ -127,6 +144,7 @@ done
 RE_CURSOR='^[A-Za-z0-9:._/+=-]*$'
 [[ $SINCE =~ $RE_CURSOR ]] || usage
 . "$HERE/state-common.sh"
+. "$HERE/checks-read.sh"
 
 # secs <value> <default>: a positive whole number of seconds, or the default.
 secs() { if [[ ${1:-} =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else echo "$2"; fi; }
@@ -210,17 +228,24 @@ read_holdings() {
 
 # ---- output ------------------------------------------------------------------
 
-# emit <cause> [unit pr head result]: check every field, print the line, exit 0.
+# emit <cause> [unit pr head result|detail]: check every field, print the
+# line, exit 0.
 emit() {
     local cause=$1 line
-    case "$cause" in ring|bound|superseded|checks) ;; *) echo "$PROG: cause $cause is not one of ring, checks, bound, superseded" >&2; exit 3 ;; esac
+    case "$cause" in ring|bound|superseded|checks|checks-error) ;; *) echo "$PROG: cause $cause is not one of ring, checks, checks-error, bound, superseded" >&2; exit 3 ;; esac
     [[ $CURSOR =~ $RE_CURSOR ]] || { echo "$PROG: the cursor fails its pattern" >&2; exit 3; }
-    if [ "$cause" = checks ]; then
+    if [ "$cause" = checks ] || [ "$cause" = checks-error ]; then
         [[ $2 =~ $RE_TOPIC ]] || { echo "$PROG: the unit fails its pattern" >&2; exit 3; }
         [[ $3 =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$ ]] || { echo "$PROG: the pull request fails its pattern" >&2; exit 3; }
+    fi
+    if [ "$cause" = checks ]; then
         [[ $4 =~ $RE_SHA ]] || { echo "$PROG: the head fails its pattern" >&2; exit 3; }
         case "$5" in passed|failed) ;; *) echo "$PROG: the result fails its pattern" >&2; exit 3 ;; esac
         line="cause=checks unit=$2 pr=$3 head=$4 result=$5 cursor=$CURSOR"
+    elif [ "$cause" = checks-error ]; then
+        [[ $4 =~ $RE_SHA ]] || [ "$4" = none ] || { echo "$PROG: the head fails its pattern" >&2; exit 3; }
+        [[ $5 =~ $RE_CHECKS_DETAIL ]] || { echo "$PROG: the detail fails its pattern" >&2; exit 3; }
+        line="cause=checks-error unit=$2 pr=$3 head=$4 detail=$5 cursor=$CURSOR"
     else
         line="cause=$cause cursor=$CURSOR"
     fi
@@ -306,70 +331,45 @@ seen() {
     awk -v s="$1" '{ $1 = $1; split($0, f, " "); if (f[1] " " f[2] " " f[3] " " f[4] == s) { found = 1; exit } } END { exit !found }' "$T/seen"
 }
 
-# read_checks: one GraphQL read over the tracked pull requests. Returns 1 on a
-# failed read (the caller backs off); emits a new finish; else returns 0.
+# read_checks: one read over the tracked pull requests (checks-read.sh's
+# cr_read for each). Returns 1 on a failure a later read may get past (the
+# caller backs off); emits a new finish, or else a new refusal; else returns 0.
 read_checks() {
-    local n i decl body q rc http topic repo num state head oid fin result latest sig
-    n=$(grep -c . "$T/tracked" 2> /dev/null || true)
-    [ "${n:-0}" -gt 0 ] || return 0
-    decl= body= i=0
-    set --
-    while IFS='	' read -r topic repo num; do
-        [ -n "$topic" ] || continue
-        decl="$decl\$o$i: String!, \$r$i: String!, \$n$i: Int!, "
-        body="${body}p$i: repository(owner: \$o$i, name: \$r$i) { pullRequest(number: \$n$i) { state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { status conclusion completedAt } ... on StatusContext { state createdAt } } } } } } } } } "
-        set -- "$@" -f "o$i=${repo%%/*}" -f "r$i=${repo#*/}" -F "n$i=$num"
-        i=$((i + 1))
-    done < "$T/tracked"
-    q="query(${decl%, }) { $body}"
-    gh api graphql -f "query=$q" "$@" < /dev/null > "$T/gql.json" 2> "$T/g.err"; rc=$?
-    # gh exits non-zero on an answer carrying errors, which GitHub sends beside
-    # the data when one pull request can't be resolved. Such an answer is read
-    # (that pull request answers null and is skipped), so one deleted pull
-    # request doesn't hold back every other holding's finish. It is a failed
-    # read when it has no data, is rate limited, or answers no pull request.
-    if ! jq -e --argjson n "$i" '. as $r | ($r.data | type == "object")
-            and ([$r.errors[]?.type] | index("RATE_LIMITED") | not)
-            and ((($r.errors // []) | length) == 0
-                 or ([range(0; $n) as $k | $r.data["p\($k)"].pullRequest // empty] | length) > 0)' \
-            "$T/gql.json" > /dev/null 2>&1; then
-        http=$(grep -oE 'HTTP [0-9]{3}' "$T/g.err" 2> /dev/null | head -1)
-        echo "$PROG: the GitHub read failed (exit $rc${http:+, $http})" >&2
-        return 1
-    fi
-    jq -r --argjson n "$i" '.data as $d | range(0; $n) as $i
-        | ($d["p\($i)"].pullRequest // null) as $p
-        | if $p == null then "\($i)\tmissing\t\t\t\t\t" else
-            ($p.commits.nodes[0].commit // {}) as $c
-            | ($c.statusCheckRollup.contexts // {nodes: [], pageInfo: {hasNextPage: false}}) as $x
-            | ($x.nodes // []) as $ns
-            | (($ns | length) > 0 and (($x.pageInfo.hasNextPage // false) | not)
-               and all($ns[]; if .__typename == "CheckRun" then .status == "COMPLETED"
-                              else ((.state // "") | IN("SUCCESS", "FAILURE", "ERROR")) end)) as $final
-            | any($ns[]; if .__typename == "CheckRun"
-                         then ((.conclusion // "") | IN("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))
-                         else ((.state // "") | IN("FAILURE", "ERROR")) end) as $failed
-            | ([$ns[] | (if .__typename == "CheckRun" then .completedAt else .createdAt end) | strings] | max // "") as $latest
-            | [$i, ($p.state // ""), ($p.headRefOid // ""), ($c.oid // ""),
-               (if $final then "final" else "open" end), (if $failed then "failed" else "passed" end), $latest]
-            | map(tostring) | join("\t") end' "$T/gql.json" > "$T/rows.tsv" 2> /dev/null \
-        || { echo "$PROG: the GitHub answer is not the shape asked for" >&2; return 1; }
+    local topic repo num state head fin result latest sig rc err=
+    [ -s "$T/tracked" ] || return 0
     # wait/checks_seen is read again for each GitHub read, never carried from
     # an earlier one: checks_facts may record a finish while this watcher runs
     # (a re-armed watcher racing the manager's tick), and a stale copy would
     # wake the manager again on a finish already taken in.
     rm -f "$T/seen.read"
-    while IFS='	' read -r i state head oid fin result latest; do
+    while IFS='	' read -r topic repo num <&3; do
+        [ -n "$topic" ] || continue
+        cr_read "$repo" "$num" "$T"; rc=$?
+        case $rc in
+            0) ;;
+            2) echo "$PROG: GitHub refused the read of $repo#$num's checks ($CR_DETAIL)" >&2
+               sig="$repo#$num ${CR_HEAD:-none} error refused"
+               seen "$sig" && continue
+               [ -n "$err" ] || err="$topic	$repo	$num	${CR_HEAD:-none}	$CR_DETAIL"
+               continue ;;
+            *) echo "$PROG: the GitHub read failed ($CR_DETAIL)" >&2
+               [ -z "$err" ] || break
+               return 1 ;;
+        esac
+        IFS='	' read -r state head fin result latest < "$T/cr.row"
         [ "$state" = OPEN ] && [ "$fin" = final ] || continue
-        [[ $head =~ $RE_SHA ]] && [ "$head" = "$oid" ] || continue
+        [[ $head =~ $RE_SHA ]] || continue
         [[ $latest =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || continue
-        IFS='	' read -r topic repo num <<EOF
-$(sed -n "$((i + 1))p" "$T/tracked")
-EOF
         sig="$repo#$num $head $result $latest"
         seen "$sig" && continue
         emit checks "$topic" "https://github.com/$repo/pull/$num" "$head" "$result"
-    done < "$T/rows.tsv"
+    done 3< "$T/tracked"
+    if [ -n "$err" ]; then
+        IFS='	' read -r topic repo num head CR_DETAIL <<EOF
+$err
+EOF
+        emit checks-error "$topic" "https://github.com/$repo/pull/$num" "$head" "$CR_DETAIL"
+    fi
     return 0
 }
 

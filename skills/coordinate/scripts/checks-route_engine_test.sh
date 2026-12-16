@@ -16,14 +16,23 @@
 #   stale         the head moved since the line: back to wait
 #   closed        merged on GitHub: back to wait
 #   unreadable    a line field fails its pattern: back to wait; a GitHub read
-#                 that fails only here counts per finish across a write for
-#                 another finish, and the third records the finish given up,
-#                 which the watcher then skips
+#                 that fails only here (HTTP 502) counts per finish across a
+#                 write for another finish; the third is given up only when
+#                 its signature is known, as a refusal's is from its line,
+#                 and the watcher then skips it
+#   refused       GitHub refuses the token the check runs (HTTP 403, no rate
+#                 limit): the watcher prints a checks-error line, whose tick
+#                 goes to surface with the need access acme/widgets, the
+#                 refusal lands in wait/checks_seen and the watcher no longer
+#                 exits on it; the blocker surfaced goes back to wait. A
+#                 checks-error line GitHub now answers is stale; a checks
+#                 line whose re-read is refused is refused too
 # checks_notify takes told: sent and told: unreachable, both to wait. The
-# script finishes under 10 seconds and makes at most two gh calls.
+# script finishes under 10 seconds and makes at most three gh calls.
 #
-# GitHub's answers for checks-facts.sh's two queries and the watcher's come
-# from files under $T/ck; every other gh call goes to the lib's stand-ins.
+# GitHub's answers on the three REST routes checks-read.sh reads (for
+# checks-facts.sh and the watcher alike) come from files under $T/ck; every
+# other gh call goes to the lib's stand-ins.
 #
 # Needs koto, jq and git; SKIPs (exit 0) without koto, which
 # run-tests.sh --engine turns into a failure.
@@ -36,20 +45,32 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 CK="$T/ck"
 mkdir -p "$CK" "$T/cbin"
+# The REST routes checks-read.sh reads, for acme/widgets#12, answered from
+# $CK/pr.json, $CK/runs.json and $CK/status.json, each logged to $CK/calls.
+# $CK/status.fail answers the status route a server error (a read a later one
+# may get past); $CK/refuse answers the check-runs route as GitHub refuses a
+# token it won't show checks to (HTTP 403, no rate limit).
 { printf "#!/usr/bin/env bash\nCK=%q\nREAL=%q\n" "$CK" "$T/bin/gh"; cat <<'EOF'; } > "$T/cbin/gh"
 case "$*" in
-    *checksFacts*) echo facts >> "$CK/calls"; f=facts ;;
-    *checksNames*) echo names >> "$CK/calls"; f=names ;;
-    *"p0: repository"*) f=watch ;;
+    "api --method GET repos/acme/widgets/pulls/12") f=pr ;;
+    "api --method GET --paginate repos/acme/widgets/commits/"*"/check-runs?per_page=100") f=runs ;;
+    "api --method GET --paginate repos/acme/widgets/commits/"*"/status?per_page=100") f=status ;;
     *) exec "$REAL" "$@" ;;
 esac
-[ -f "$CK/$f.json" ] || { echo "HTTP 502: stand-in failure" >&2; exit 1; }
-cat "$CK/$f.json"
-# After answering the watcher, ring the run's wake file (its path in
-# $CK/ring), so a read that emits nothing ends the watch at its next slice.
-if [ "$f" = watch ] && [ -s "$CK/ring" ]; then
+echo "$f" >> "$CK/calls"
+# After any read, ring the run's wake file (its path in $CK/ring), so a read
+# that emits nothing ends the watch at its next slice.
+if [ -s "$CK/ring" ]; then
     W=$(cat "$CK/ring"); mkdir -p "$(dirname "$W")" && printf 'checks-route.%s\n' "$$" >> "$W"
 fi
+if [ "$f" = runs ] && [ -e "$CK/refuse" ]; then
+    echo "gh: Resource not accessible by personal access token (HTTP 403)" >&2; exit 1
+fi
+if [ "$f" = status ] && [ -e "$CK/status.fail" ]; then
+    echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1
+fi
+[ -f "$CK/$f.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+cat "$CK/$f.json"
 EOF
 chmod +x "$T/cbin/gh"
 PATH="$T/cbin:$PATH"
@@ -58,21 +79,26 @@ export PATH
 OTHER=2222222222222222222222222222222222222222
 URL=https://github.com/acme/widgets/pull/12
 
-# answer <alias> <state> <head> <conclusion> <completedAt>: one GraphQL answer.
+# answer <state> <head> <conclusion> <completed_at>: GitHub's answer on the
+# three routes: one check run with that conclusion and one passing status.
 answer() {
-    jq -nc --arg a "$1" --arg s "$2" --arg h "$3" --arg c "$4" --arg t "$5" '{data: {($a): {pullRequest: {state: $s, headRefOid: $h,
-        commits: {nodes: [{commit: {oid: $h, statusCheckRollup: {contexts: {pageInfo: {hasNextPage: false},
-            nodes: [{__typename: "CheckRun", status: "COMPLETED", conclusion: $c, completedAt: $t},
-                    {__typename: "StatusContext", state: "SUCCESS", createdAt: "2026-12-01T09:00:00Z"}]}}}}]}}}}}'
+    jq -nc --arg s "$1" --arg h "$2" '{state: (if $s == "OPEN" then "open" else "closed" end),
+        merged_at: (if $s == "MERGED" then "2026-12-01T11:00:00Z" else null end), head: {sha: $h}}' > "$CK/pr.json"
+    jq -nc --arg c "$3" --arg t "$4" '{total_count: 1, check_runs: [{name: "build", status: "completed",
+        conclusion: ($c | ascii_downcase), completed_at: $t, details_url: "https://github.com/acme/widgets/actions/runs/9"}]}' > "$CK/runs.json"
+    jq -nc '{state: "success", total_count: 1, statuses: [{context: "ci/ext", state: "success", created_at: "2026-12-01T09:00:00Z"}]}' > "$CK/status.json"
 }
-facts() { answer checksFacts "$@" > "$CK/facts.json"; }
-watch() { answer p0 "$@" > "$CK/watch.json"; }
+# The watcher and checks-facts.sh read the same routes now: both set the answer.
+facts() { answer "$@"; }
+watch() { answer "$@"; }
+# names <head>: the head's checks as a failed run names them, the check
+# runs completing at 10:00.
 names() {
-    jq -nc --arg h "$1" '{data: {checksNames: {pullRequest: {commits: {nodes: [{commit: {oid: $h, statusCheckRollup: {contexts: {nodes: [
-        {__typename: "CheckRun", name: ("unit\u0007tests ---- " + ("x" * 200)), conclusion: "FAILURE", detailsUrl: "https://github.com/acme/widgets/actions/runs/1"},
-        {__typename: "CheckRun", name: "lint", conclusion: "TIMED_OUT", detailsUrl: "https://evil.example.com/acme/widgets"},
-        {__typename: "CheckRun", name: "build", conclusion: "SUCCESS", detailsUrl: "https://github.com/acme/widgets/actions/runs/2"},
-        {__typename: "StatusContext", context: "ci/other", state: "ERROR", targetUrl: "https://github.com/other/repo/runs/3"}]}}}}]}}}}}' > "$CK/names.json"
+    jq -nc '{total_count: 3, check_runs: [
+        {name: ("unit\u0007tests ---- " + ("x" * 200)), status: "completed", conclusion: "failure", completed_at: "2026-12-01T10:00:00Z", details_url: "https://github.com/acme/widgets/actions/runs/1"},
+        {name: "lint", status: "completed", conclusion: "timed_out", completed_at: "2026-12-01T09:59:00Z", details_url: "https://evil.example.com/acme/widgets"},
+        {name: "build", status: "completed", conclusion: "success", completed_at: "2026-12-01T09:58:00Z", details_url: "https://github.com/acme/widgets/actions/runs/2"}]}' > "$CK/runs.json"
+    jq -nc '{state: "error", total_count: 1, statuses: [{context: "ci/other", state: "error", created_at: "2026-12-01T09:00:00Z", target_url: "https://github.com/other/repo/runs/3"}]}' > "$CK/status.json"
 }
 line() { printf 'cause=checks unit=feat-1 pr=%s head=%s result=%s cursor=c1' "$URL" "$1" "$2"; }
 checks_tick() { # checks_tick <line>: the state the tick lands on
@@ -114,7 +140,7 @@ snap_load base
 facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z; names "$H"
 eq "failed goes to checks_notify" checks_notify "$(checks_tick "$(line "$H" failed)")"
 eq "  ... the verdict, head and result in coord/checks.json" "failed $H failed" "$(cj '"\(.verdict) \(.head) \(.result)"')"
-eq "  ... two gh calls" 2 "$(calls)"
+eq "  ... three gh calls, the failed names from the same read" 3 "$(calls)"
 X88=$(printf "%88s" ""); X88=${X88// /x}
 eq "  ... failed names cut to 100 characters, control characters and dash runs removed" \
     "unittests - $X88|lint|ci/other" "$(cj '[.failed_checks[].name] | join("|")')"
@@ -135,7 +161,7 @@ echo "== passed-early =="
 snap_load base
 facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
 eq "a pass with no ready report goes to checks_notify" checks_notify "$(checks_tick "$(line "$H" passed)")"
-eq "  ... passed-early, not ready, one gh call" "passed-early false 1" "$(cj '"\(.verdict) \(.ready)"') $(calls)"
+eq "  ... passed-early, not ready, three gh calls" "passed-early false 3" "$(cj '"\(.verdict) \(.ready)"') $(calls)"
 case "$(cj .message)" in *"report is owed"*) ok "  ... the message says the report is owed" ;; *) bad "  ... the message says the report is owed" "$(cj .message)" ;; esac
 eq "told: unreachable goes to wait" wait "$(at --with-data '{"told":"unreachable"}')"
 
@@ -174,19 +200,59 @@ eq "a unit other than the tick's is unreadable" "wait unreadable" \
 echo "== unreadable three times for one finish =="
 snap_load base
 facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z
-rm -f "$CK/names.json"
+touch "$CK/status.fail"
 K="acme/widgets#12 $H failed"
-eq "a names read that fails is unreadable, counted once" "wait unreadable 1" \
+eq "a read that fails only here (HTTP 502) is unreadable, counted once" "wait unreadable 1" \
     "$(checks_tick "$(line "$H" failed)") $(cj .verdict) $(cj ".unreadable_counts[\"$K\"]")"
+rm -f "$CK/status.fail"
 facts OPEN "$MOVED" FAILURE 2026-12-01T10:00:00Z
 eq "a write for another finish keeps the count" "stale 1" \
     "$(checks_tick "$(line "$H" failed)" >/dev/null; cj .verdict) $(cj ".unreadable_counts[\"$K\"]")"
 facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z
+touch "$CK/status.fail"
 eq "the second counts two" "unreadable 2 false" "$(checks_tick "$(line "$H" failed)" >/dev/null; cj '"\(.verdict)"') $(cj ".unreadable_counts[\"$K\"]") $(cj .given_up)"
-eq "the third gives the finish up" "unreadable true" "$(checks_tick "$(line "$H" failed)" >/dev/null; cj '"\(.verdict) \(.given_up)"')"
-eq "  ... wait/checks_seen marks it given up" "$SIG given-up" "$(ctx wait/checks_seen)"
-watch OPEN "$H" FAILURE 2026-12-01T10:00:00Z
+eq "the third counts three, but a finish whose signature no read got isn't given up" "unreadable 3 false" \
+    "$(checks_tick "$(line "$H" failed)" >/dev/null; cj '"\(.verdict)"') $(cj ".unreadable_counts[\"$K\"]") $(cj .given_up)"
+eq "  ... nothing in wait/checks_seen" "" "$(ctx wait/checks_seen)"
+# A refusal's signature is on its line, so its third unreadable gives it up.
+ERRLINE="cause=checks-error unit=feat-1 pr=$URL head=$H detail=gh-exit-1,http-403 cursor=c1"
+snap_load base
+facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z
+checks_tick "$ERRLINE" > /dev/null
+checks_tick "$ERRLINE" > /dev/null
+eq "a refusal whose re-read fails (HTTP 502, retried once) three times is given up" "unreadable true 4" \
+    "$(checks_tick "$ERRLINE" >/dev/null; cj '"\(.verdict) \(.given_up)"') $(calls)"
+eq "  ... wait/checks_seen marks the refusal given up" "acme/widgets#12 $H error refused given-up" "$(ctx wait/checks_seen)"
+rm -f "$CK/status.fail"
+touch "$CK/refuse"
+eq "  ... and the watcher no longer exits on that refusal" "cause=ring" "$(watcher)"
+rm -f "$CK/refuse"
+
+echo "== refused =="
+snap_load base
+facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
+touch "$CK/refuse"
+eq "the watcher prints a checks-error line when GitHub refuses the token the checks" \
+    "cause=checks-error unit=feat-1 pr=$URL head=$H detail=gh-exit-1,http-403" "$(watcher)"
+eq "  ... its checks tick goes to surface" surface "$(checks_tick "$ERRLINE")"
+eq "  ... refused, the need access to the repository, after two gh calls" "refused access acme/widgets 2" \
+    "$(cj '"\(.verdict) \(.need)"') $(calls)"
+eq "  ... the refusal is in wait/checks_seen" "acme/widgets#12 $H error refused" "$(ctx wait/checks_seen)"
 eq "  ... and the watcher no longer exits on it" "cause=ring" "$(watcher)"
+eq "  ... the need surfaced as a blocker is accepted, back to wait" wait \
+    "$(at --with-data '{"surfaced":"blocker","need":"access acme/widgets"}')"
+rm -f "$CK/refuse"
+snap_load base
+facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
+eq "a checks-error line whose re-read GitHub now answers is stale, back to wait" "wait stale" \
+    "$(checks_tick "$ERRLINE") $(cj .verdict)"
+eq "  ... nothing in wait/checks_seen" "" "$(ctx wait/checks_seen)"
+eq "a checks-error line with a detail outside its pattern is unreadable, with no GitHub read" "wait unreadable 0" \
+    "$(checks_tick "${ERRLINE/detail=gh-exit-1,http-403/detail=boom}") $(cj .verdict) $(calls)"
+touch "$CK/refuse"
+eq "a checks line whose re-read is refused is refused too" "surface refused" \
+    "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
+rm -f "$CK/refuse"
 
 echo "== bounds =="
 snap_load base
@@ -198,7 +264,7 @@ V=$(cd "$WD" && bash "$PS/checks-facts.sh" --session "$S" --no-seal 2>/dev/null)
 EL=$((SECONDS - START))
 eq "checks-facts.sh run by itself reads failed" failed "$V"
 [ "$EL" -lt 10 ] && ok "  ... in under 10 seconds ($EL)" || bad "  ... in under 10 seconds" "$EL"
-[ "$(calls)" -le 2 ] && ok "  ... in at most two gh calls" || bad "  ... in at most two gh calls" "$(calls)"
+[ "$(calls)" -le 3 ] && ok "  ... in at most three gh calls" || bad "  ... in at most three gh calls" "$(calls)"
 
 echo
 echo "checks-route_engine: $PASS passed, $FAIL failed"

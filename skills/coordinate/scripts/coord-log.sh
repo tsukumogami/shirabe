@@ -231,7 +231,7 @@
 #       failure.
 #   coord-log.sh wake-record --session S [--after-time T]
 #       Every wake after T, one JSON line each, oldest first:
-#       {"time","cause","unit","acted"} (docs/designs/DESIGN-cf1-manager-wait.md,
+#       {"time","cause","causes","unit","acted"} (docs/designs/DESIGN-cf1-manager-wait.md,
 #       Decision Outcome). A wake is `wait` evidence carrying `wake`, or with
 #       no `wake` a report, progress or checks event (a worker's message, or a
 #       checks finish ticked by hand). Its window runs to the next `wait`
@@ -249,6 +249,15 @@
 #       result with no question reads `none`. wait_target's `unentered` list
 #       would not do: it is a context key, not in the log, and lists questions
 #       waiting on the run, not the one a tick entered.
+#       causes: every arrival the wake carried, `cause` first, so a reader of
+#       `cause` alone reads what it always did. One wake can carry more than
+#       one: a worker that raises a question to the run as it sends its report
+#       arrives as one `report` (or `message`) wake whose report_questions read
+#       `questions`. So any wake whose window holds a QUESTIONS capture reading
+#       `questions` lists `question` too, and a ring whose cause is `question`
+#       lists `report` too when another QUESTIONS capture in its window read
+#       anything else (a leg result with no question beside the one that
+#       raised). Each cause appears once.
 #       unit: the evidence's unit; for a ring, the topic of the holding whose
 #       return path is `leg <request>:<leg>`, the request being the first
 #       WAIT_REQ capture in its window that names one (state-holding.sh
@@ -1029,7 +1038,7 @@ wake-record)
                 else close
                   | if ($wk != null and ($wk | type) == "string") or $ev == "report" or $ev == "progress" or $ev == "checks" then
                       .cur = {time: $x.timestamp, wake: ($wk // (if $ev == "checks" then "checks" else "message" end)),
-                              ev: $ev, unit: (($f.unit // "") | tostring), trans: [], req: null, questions: false}
+                              ev: $ev, unit: (($f.unit // "") | tostring), trans: [], req: null, questions: false, results: false}
                     else . end
                 end
             elif .cur == null then .
@@ -1038,18 +1047,22 @@ wake-record)
             elif $x.type == "variable_captured" and $x.payload.key == "WAIT_REQ" and .cur.req == null then
               ($x.payload.value | word) as $r | if $r == "" or $r == "none" then . else .cur.req = $r end
             elif $x.type == "variable_captured" and $x.payload.key == "QUESTIONS" then
-              if ($x.payload.value | word) == "questions" then .cur.questions = true else . end
+              if ($x.payload.value | word) == "questions" then .cur.questions = true else .cur.results = true end
             else . end)
         | close
         | .out[]
         | select($cut == null or ((.time | secs) > $cut))
         | ["wait>leg_pick", "leg_pick>wait", "wait>checks_facts", "checks_facts>wait", "wait>quiet_check", "quiet_check>wait"] as $noop
+        | (if .ev == "checks" or .wake == "checks" then "checks"
+           elif .wake == "bound" then "bound"
+           elif .wake == "ring" then (if .questions then "question" else "report" end)
+           elif .ev == "report" then "report"
+           else "message" end) as $cause
         | {time,
-           cause: (if .ev == "checks" or .wake == "checks" then "checks"
-                   elif .wake == "bound" then "bound"
-                   elif .wake == "ring" then (if .questions then "question" else "report" end)
-                   elif .ev == "report" then "report"
-                   else "message" end),
+           cause: $cause,
+           causes: ([$cause]
+                    + (if .questions and $cause != "question" then ["question"] else [] end)
+                    + (if .wake == "ring" and $cause == "question" and .results then ["report"] else [] end)),
            unit: (if .wake == "bound" and .ev != "checks" then "" else .unit end),
            req: (if .wake == "ring" then .req else null end),
            acted: any(.trans[]; . as $s | $noop | index([$s]) == null)}' "$LOG") || die "cannot read $LOG"
@@ -1063,7 +1076,7 @@ wake-record)
     fi
     printf '%s\n' "$WAKES" | jq -c --argjson h "$HOLD" '
         . as $w
-        | {time, cause,
+        | {time, cause, causes,
            unit: (if .req == null then .unit
                   else ([$h[] | select((.return_path // "") | tostring | startswith("leg \($w.req):")) | .worker] | first)
                        // "leg \($w.req)" end),

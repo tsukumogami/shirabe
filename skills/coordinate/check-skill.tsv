@@ -263,9 +263,11 @@ cost	pause-cite_engine_test.sh	35
 cost	unit-prs_test.sh	10
 cost	off-path-facts_test.sh	25
 # checks-route_engine_test.sh and wait-watch_test.sh were each measured
-# alone in one run.
-cost	checks-route_engine_test.sh	20
-cost	wait-watch_test.sh	15
+# alone in one run, and again once the checks read moved to REST routes and
+# covered refusals (11.0 user plus 18.7 system, and 7.7 user plus 14.0
+# system CPU seconds), rounded up.
+cost	checks-route_engine_test.sh	30
+cost	wait-watch_test.sh	22
 # leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
 # run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
 # rounded.

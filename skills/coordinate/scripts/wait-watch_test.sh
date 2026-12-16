@@ -4,20 +4,25 @@
 # reports whether the run's wait is armed and --stop-extra stops all but the
 # newest watcher.
 #
-# Covers: each cause against a stubbed koto watch and a stubbed gh GraphQL
-# read (no network); --since honoured, a ring before arming exiting at once,
-# and every line carrying the last slice's cursor; a passed and a failed
-# finish printing unit, pr, head and result; a signature already in
+# Covers: each cause against a stubbed koto watch and a stubbed gh serving
+# the three REST routes checks-read.sh reads (no network); --since honoured,
+# a ring before arming exiting at once, and every line carrying the last
+# slice's cursor; a passed and a failed finish (a failing check run, a status
+# in error) printing unit, pr, head and result; a signature already in
 # wait/checks_seen (with or without words after it) not exiting, and a re-run
 # on the same head (a later completion time) exiting; merged and closed pull
-# requests skipped, and a head still running not final; a GitHub failure
-# never exiting, doubling the read interval up to its ceiling and ending at
-# the bound, with gh's stderr reduced to its HTTP status line; one pull
-# request GitHub can't resolve not holding back another's finish; the query
-# taking every pull request as a variable, never in its text, and ten
-# tracked pull requests costing one query a minute; a holding added while
-# the watcher runs read at the next re-read; a cursor that fails its pattern
-# a non-zero exit with no line; a koto failure exit 2; --check's four
+# requests skipped, and a head still running not final; a rate limit and a
+# server error never exiting, doubling the read interval up to its ceiling
+# and ending at the bound, with gh's stderr reduced to its exit status and
+# HTTP status; a refused checks read (HTTP 403 with no rate limit, or a pull
+# request answering 404) printing a checks-error line on the first read, not
+# exiting again once its signature is in wait/checks_seen and not backed off,
+# and a new head's refusal exiting again; one refused pull request not holding
+# back another's finish; ten tracked pull requests costing one read of three
+# calls each a minute; check runs over several pages read whole; a repository
+# or number outside its pattern refused before any call; a holding added
+# while the watcher runs read at the next re-read; a cursor that fails its
+# pattern a non-zero exit with no line; a koto failure exit 2; --check's four
 # answers from a fixture process listing, counting only this user's watchers
 # on this exact session and a watcher's subshell once; --stop-extra on real
 # processes leaving the newest, and re-reading a pid before signalling it.
@@ -64,36 +69,45 @@ while :; do
     sleep 0.1
 done
 EOF
-# gh stand-in: `api graphql` only, answered from $WW/prs.json (pull request
-# objects keyed "owner/name#n"); every call's time and the query's variables
-# are logged. $WW/ghfail answers a rate limit, with a body after the status;
-# a pull request the fixture lacks answers null beside a NOT_FOUND error, and
-# gh's exit is then 1, as GitHub and gh answer one that can't be resolved.
+# gh stand-in: the three REST routes checks-read.sh reads, answered from
+# $WW/prs.json (pull requests keyed "owner/name#n": {state, head, runs,
+# statuses}); every call's time and route are logged to $WW/gh.calls. A pull
+# request the fixture lacks answers HTTP 404. $WW/ghfail answers a rate limit
+# (HTTP 403 naming it, with a body after the status); $WW/gh502 a server
+# error; $WW/ghrefuse refuses the check-runs route as a token GitHub won't
+# let read checks is refused (HTTP 403, no rate limit), the pull request
+# route still answering.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-[ "${1:-} ${2:-}" = "api graphql" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
-shift 2
-echo "$SECONDS" >> "$WW/gh.calls"
-: > "$WW/vars"
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -f|-F) case "$2" in query=*) printf '%s\n' "${2#query=}" > "$WW/query" ;; *) printf '%s\n' "$2" >> "$WW/vars" ;; esac; shift 2 ;;
-        *) shift ;;
-    esac
-done
+[ "${1:-} ${2:-} ${3:-}" = "api --method GET" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
+shift 3
+[ "${1:-}" = --paginate ] && shift
+route=$1
+echo "$SECONDS $route" >> "$WW/gh.calls"
 if [ -e "$WW/ghfail" ]; then
     echo "gh: API rate limit exceeded for user. secret-body-text (HTTP 403)" >&2
     exit 1
 fi
-jq -Rn --slurpfile prs "$WW/prs.json" '[inputs | capture("^(?<k>[orn])(?<i>[0-9]+)=(?<v>.*)$")]
-    | group_by(.i)
-    | map({i: .[0].i, o: (map(select(.k == "o"))[0].v), r: (map(select(.k == "r"))[0].v), n: (map(select(.k == "n"))[0].v)})
-    | {data: (map({key: "p\(.i)", value: {pullRequest: ($prs[0]["\(.o)/\(.r)#\(.n)"] // null)}}) | from_entries)}
-    | if any(.data[]; .pullRequest == null) then .errors = [{type: "NOT_FOUND", message: "Could not resolve"}] else . end' \
-    < "$WW/vars" > "$WW/answer.json"
-cat "$WW/answer.json"
-# Like gh, exit 1 on an answer that carries errors.
-jq -e '.errors == null' "$WW/answer.json" > /dev/null || exit 1
+[ -e "$WW/gh502" ] && { echo "gh: Bad Gateway secret-body-text (HTTP 502)" >&2; exit 1; }
+case "$route" in
+    repos/*/pulls/*)
+        r=${route#repos/}; r=${r%/pulls/*}; n=${route##*/}
+        jq -e --arg k "$r#$n" '.[$k] // empty | {state: (if .state == "OPEN" then "open" else "closed" end),
+            merged_at: (if .state == "MERGED" then "2026-09-26T10:00:00Z" else null end), head: {sha: .head}}' "$WW/prs.json" \
+            || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+    repos/*/commits/*/check-runs\?*)
+        [ -e "$WW/ghrefuse" ] && { echo "gh: Resource not accessible by personal access token secret-body-text (HTTP 403)" >&2; exit 1; }
+        r=${route#repos/}; r=${r%/commits/*}; h=${route#*/commits/}; h=${h%%/*}
+        # $WW/paged answers one page per check run, as --paginate prints them.
+        jq -c --arg r "$r" --arg h "$h" --argjson paged "$([ -e "$WW/paged" ] && echo true || echo false)" '
+            [to_entries[] | select((.key | startswith($r + "#")) and .value.head == $h) | .value.runs] | first // []
+            | if $paged and length > 0 then .[] | {total_count: 1, check_runs: [.]} else {total_count: length, check_runs: .} end' "$WW/prs.json" ;;
+    repos/*/commits/*/status\?*)
+        r=${route#repos/}; r=${r%/commits/*}; h=${route#*/commits/}; h=${h%%/*}
+        jq -c --arg r "$r" --arg h "$h" '[to_entries[] | select((.key | startswith($r + "#")) and .value.head == $h) | .value.statuses] | first // []
+            | {sha: $h, total_count: length, statuses: .}' "$WW/prs.json" ;;
+    *) echo "gh stub: unexpected route: $route" >&2; exit 9 ;;
+esac
 EOF
 # ps stand-in for --check: `ps -A ...` prints $WW/ps.txt; any other call (the
 # --stop-extra re-read, `ps -p`) is logged and goes to the real ps.
@@ -111,17 +125,18 @@ S=coordinate-roadmap-plugin-system-20260926T080000Z
 ME=$(id -u)
 OTHER=$((ME + 1))
 
-run_check() { check_run '"COMPLETED"' "\"$1\"" "\"$2\""; }
-check_run() { printf '{"__typename":"CheckRun","status":%s,"conclusion":%s,"completedAt":%s}' "$1" "$2" "$3"; }
-# pr <key> <state> <head> <check-json>...: put one pull request in the fixture.
+run_check() { check_run '"completed"' "\"$1\"" "\"$2\""; }
+check_run() { printf '{"name":"ci","status":%s,"conclusion":%s,"completed_at":%s}' "$1" "$2" "$3"; }
+status_ctx() { printf '{"context":"ci/ext","state":"%s","created_at":"%s"}' "$1" "$2"; }
+# pr <key> <state> <head> <check-json>...: put one pull request in the
+# fixture; a check with a context is a status, any other a check run.
 pr() {
     local key=$1 st=$2 head=$3 nodes
     shift 3
     nodes=$(printf '%s\n' "$@" | jq -sc .)
     [ -f "$WW/prs.json" ] || echo '{}' > "$WW/prs.json"
     jq --arg k "$key" --arg s "$st" --arg h "$head" --argjson n "$nodes" \
-        '.[$k] = {state: $s, headRefOid: $h, commits: {nodes: [{commit: {oid: $h,
-            statusCheckRollup: {contexts: {pageInfo: {hasNextPage: false}, nodes: $n}}}}]}}' \
+        '.[$k] = {state: $s, head: $h, runs: [$n[] | select(has("context") | not)], statuses: [$n[] | select(has("context"))]}' \
         "$WW/prs.json" > "$WW/prs.new" && mv "$WW/prs.new" "$WW/prs.json"
 }
 # fresh <holdings-json>: a new run whose record holds these rows, and an empty
@@ -142,7 +157,7 @@ watch() {
     EL=$((SECONDS - t0))
 }
 ONE=$(jq -nc --argjson a "$(holding alpha)" '[$a]')
-RUNNING=$(check_run '"IN_PROGRESS"' null null)
+RUNNING=$(check_run '"in_progress"' null null)
 
 echo "== a ring =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
@@ -179,92 +194,144 @@ eq "a cursor outside its pattern exits 3 and prints no line" "3 " "$RC $OUT"
 
 echo "== a checks finish =="
 fresh "$ONE"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)" "$(run_check SKIPPED 2026-09-26T09:01:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check skipped 2026-09-26T09:01:00Z)"
 watch --bound-secs 10
 eq "a passing finish prints unit, pr, head and result" \
     "0 cause=checks unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD result=passed cursor=w1:0:" "$RC $OUT"
 fresh "$ONE"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)" "$(run_check FAILURE 2026-09-26T09:01:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check failure 2026-09-26T09:01:00Z)"
 watch --bound-secs 10
 eq "a failing finish is result=failed" \
     "0 cause=checks unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD result=failed cursor=w1:0:" "$RC $OUT"
 fresh "$ONE"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)" \
-    '{"__typename":"StatusContext","state":"ERROR","createdAt":"2026-09-26T09:02:00Z"}'
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" \
+    "$(status_ctx error 2026-09-26T09:02:00Z)"
 watch --bound-secs 10
-eq "a status context in ERROR is a failed finish" "0 failed" "$RC $(printf '%s' "$OUT" | sed -n 's/.*result=\([a-z]*\).*/\1/p')"
+eq "a status in error is a failed finish" "0 failed" "$RC $(printf '%s' "$OUT" | sed -n 's/.*result=\([a-z]*\).*/\1/p')"
 
 echo "== wait/checks_seen =="
 fresh "$ONE"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)" "$(run_check SUCCESS 2026-09-26T09:05:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check success 2026-09-26T09:05:00Z)"
 printf 'acme/widgets#12 %s passed 2026-09-26T09:05:00Z\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
 watch --bound-secs 3
 eq "a signature already in wait/checks_seen doesn't exit" "0 cause=bound cursor=w1:0:" "$RC $OUT"
 printf 'acme/widgets#12 %s passed 2026-09-26T09:05:00Z given-up\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
 watch --bound-secs 3
 eq "  ... nor one with words after it" "0 cause=bound cursor=w1:0:" "$RC $OUT"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)" "$(run_check SUCCESS 2026-09-26T09:40:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check success 2026-09-26T09:40:00Z)"
 watch --bound-secs 5
 eq "a re-run on the same head completes later, so it exits" "0 cause=checks $SHA_HEAD" "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\).*head=\([0-9a-f]*\).*/\1 \2/p')"
-pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check SUCCESS 2026-09-26T09:05:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:05:00Z)"
 watch --bound-secs 5
 eq "a new head is a new signature" "0 $SHA_OTHER" "$RC $(printf '%s' "$OUT" | sed -n 's/.*head=\([0-9a-f]*\).*/\1/p')"
 
 echo "== merged and closed pull requests =="
 for st in MERGED CLOSED; do
-    fresh "$ONE"; pr "acme/widgets#12" "$st" "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)"
+    fresh "$ONE"; pr "acme/widgets#12" "$st" "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
     watch --bound-secs 3
     eq "a $st pull request is skipped" "0 cause=bound cursor=w1:0:" "$RC $OUT"
 done
 
 echo "== a GitHub failure =="
-fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)"
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 touch "$WW/ghfail"
 watch --bound-secs 9
-eq "a failure that lasts to the bound ends with cause=bound" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+eq "a rate limit that lasts to the bound ends with cause=bound" "0 cause=bound cursor=w1:0:" "$RC $OUT"
 UNCAPPED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
 # Reads at about 1s, then 1+2, then 3+4: three in nine seconds, not nine.
 [ "$UNCAPPED" -ge 2 ] && [ "$UNCAPPED" -le 4 ] && ok "the read interval doubles after each failure ($UNCAPPED reads in 9s)" \
     || bad "the read interval doubles after each failure" "$UNCAPPED reads"
-grep -q 'HTTP 403' "$T/err" && ! grep -q 'secret-body-text' "$T/err" && ok "  ... gh's stderr is reduced to its HTTP status" \
-    || bad "  ... gh's stderr is reduced to its HTTP status" "$(cat "$T/err")"
+grep -q 'gh-exit-1,http-403' "$T/err" && ! grep -q 'secret-body-text' "$T/err" && ok "  ... gh's stderr is reduced to its exit status and HTTP status" \
+    || bad "  ... gh's stderr is reduced to its exit status and HTTP status" "$(cat "$T/err")"
 rm -f "$WW/gh.calls"
 WAIT_WATCH_READ_MAX_SECS=2 watch --bound-secs 9
 CAPPED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
 [ "$CAPPED" -gt "$UNCAPPED" ] && ok "  ... up to its ceiling ($CAPPED reads in 9s at a 2s ceiling)" || bad "  ... up to its ceiling" "$CAPPED vs $UNCAPPED"
 rm -f "$WW/ghfail" "$WW/gh.calls"
+touch "$WW/gh502"
+watch --bound-secs 6
+N502=$(wc -l < "$WW/gh.calls" | tr -d ' ')
+[ "$RC $OUT" = "0 cause=bound cursor=w1:0:" ] && [ "$N502" -le 3 ] && ok "a server error backs off the same way, never a line ($N502 reads in 6s)" \
+    || bad "a server error backs off the same way, never a line" "$RC $OUT, $N502 reads"
+rm -f "$WW/gh502" "$WW/gh.calls"
 watch --bound-secs 9
 eq "after the failure clears, the finish is read" "0 cause=checks" "$RC ${OUT%% *}"
 
-echo "== a pull request GitHub can't resolve =="
+echo "== a refused checks read =="
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+touch "$WW/ghrefuse"
+watch --bound-secs 20
+eq "checks GitHub refuses (HTTP 403, no rate limit) are a checks-error line, never silence" \
+    "0 cause=checks-error unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD detail=gh-exit-1,http-403 cursor=w1:0:" "$RC $OUT"
+[ "$EL" -le 3 ] && ok "  ... on the first read, with no backoff (${EL}s)" || bad "  ... on the first read, with no backoff" "${EL}s"
+! grep -q 'secret-body-text' "$T/err" && ok "  ... with none of gh's message" || bad "  ... with none of gh's message" "$(cat "$T/err")"
+printf 'acme/widgets#12 %s error refused\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
+rm -f "$WW/gh.calls"
+watch --bound-secs 5
+eq "a refusal already in wait/checks_seen doesn't exit" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+NREF=$(wc -l < "$WW/gh.calls" | tr -d ' ')
+# Two calls a read (the pull request, then the refused check runs), a read a second.
+[ "$NREF" -ge 6 ] && ok "  ... and isn't backed off ($NREF calls in 5s)" || bad "  ... and isn't backed off" "$NREF calls"
+pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
+watch --bound-secs 5
+eq "  ... a new head's refusal is a new one" "0 cause=checks-error $SHA_OTHER" \
+    "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks-error\).*head=\([0-9a-f]*\).*/\1 \2/p')"
+rm -f "$WW/ghrefuse"
+fresh "$ONE"
+watch --bound-secs 5
+eq "a pull request GitHub answers 404 is a checks-error with no head" \
+    "0 cause=checks-error unit=alpha pr=https://github.com/acme/widgets/pull/12 head=none detail=gh-exit-1,http-404 cursor=w1:0:" "$RC $OUT"
+
+echo "== a pull request GitHub can't read beside another's finish =="
 TWO=$(jq -nc --argjson a "$(holding alpha '{"unit": "Feature 1", "pull_request": "[#11](https://github.com/acme/widgets/pull/11)"}')" \
     --argjson b "$(holding beta)" '[$a, $b]')
 fresh "$TWO"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 watch --bound-secs 6
-eq "one unresolvable pull request beside an error doesn't hold back the other's finish" \
+eq "one refused pull request doesn't hold back the other's finish" \
     "0 cause=checks unit=beta" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
-eq "  ... read on the first query, not after a backoff" 1 "$(wc -l < "$WW/gh.calls" | tr -d ' ')"
-fresh "$ONE"; echo '{}' > "$WW/prs.json"
-watch --bound-secs 4
-eq "an answer with errors and no pull request at all is a failed read" "0 cause=bound" "$RC ${OUT% cursor=*}"
-grep -q 'the GitHub read failed' "$T/err" && ok "  ... said on stderr" || bad "  ... said on stderr" "$(cat "$T/err")"
+eq "  ... read on the first round, not after a backoff (four calls)" 4 "$(wc -l < "$WW/gh.calls" | tr -d ' ')"
+printf 'acme/widgets#12 %s passed 2026-09-26T09:00:00Z\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
+watch --bound-secs 6
+eq "  ... and once that finish is taken in, the refusal is the line" "0 cause=checks-error unit=alpha head=none" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2) $(printf '%s' "$OUT" | cut -d' ' -f4)"
 
-echo "== ten pull requests, one query a minute =="
+echo "== ten pull requests, one read a minute =="
 TEN=$(for i in 0 1 2 3 4 5 6 7 8 9; do holding "w$i" "{\"unit\": \"Feature 1$i\", \"pull_request\": \"[#2$i](https://github.com/acme/widgets/pull/2$i)\"}"; done | jq -sc .)
 fresh "$TEN"
 for i in 0 1 2 3 4 5 6 7 8 9; do pr "acme/widgets#2$i" OPEN "$SHA_HEAD" "$RUNNING"; done
 READ=60 watch --bound-secs 6
-eq "ten tracked pull requests over six seconds: the bound, after one query" "0 cause=bound 1" "$RC ${OUT% cursor=*} $(wc -l < "$WW/gh.calls" | tr -d ' ')"
-eq "  ... the one query names all ten" "10" "$(grep -c '^n[0-9]*=2[0-9]$' "$WW/vars")"
-if grep -q 'acme\|widgets\|2[0-9]' "$WW/query"; then bad "  ... and none of them is in the query text" "$(cat "$WW/query")"
-else ok "  ... and none of them is in the query text"; fi
-grep -q '\$n9: Int!' "$WW/query" && ok "  ... each is a typed variable" || bad "  ... each is a typed variable" "$(cat "$WW/query")"
+eq "ten tracked pull requests over six seconds: the bound, after one read of three calls each" "0 cause=bound 30" \
+    "$RC ${OUT% cursor=*} $(wc -l < "$WW/gh.calls" | tr -d ' ')"
+eq "  ... each pull request read on its own route" "10" "$(grep -c ' repos/acme/widgets/pulls/2[0-9]$' "$WW/gh.calls")"
+eq "  ... and each head's check runs and status, every page" "10 10" \
+    "$(grep -c "/commits/$SHA_HEAD/check-runs?per_page=100\$" "$WW/gh.calls") $(grep -c "/commits/$SHA_HEAD/status?per_page=100\$" "$WW/gh.calls")"
+
+echo "== check runs over several pages =="
+fresh "$ONE"; touch "$WW/paged"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$RUNNING"
+watch --bound-secs 3
+eq "a check still running on a later page keeps the head open" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check failure 2026-09-26T09:03:00Z)"
+watch --bound-secs 5
+eq "  ... and a failure on a later page is a failed finish" "0 failed" "$RC $(printf '%s' "$OUT" | sed -n 's/.*result=\([a-z]*\).*/\1/p')"
+
+echo "== the route's values held to their patterns =="
+(
+    T2=$(mktemp -d "${TMPDIR:-/tmp}/cr.XXXXXX")
+    . "$HERE/checks-read.sh"
+    rm -f "$WW/gh.calls"
+    cr_read "../.." 12 "$T2"; r1=$?
+    cr_read "acme/widgets" "12/../x" "$T2"; r2=$?
+    echo "$r1 $r2 $CR_DETAIL $(cat "$WW/gh.calls" 2>/dev/null | grep -c .)"
+    rm -rf "$T2"
+) > "$T/pat"
+eq "a repository with a dot component or a number that isn't one is refused before any call" "2 2 pattern 0" "$(cat "$T/pat")"
 
 echo "== a holding added mid-wait =="
 NOPR=$(jq -nc --argjson a "$(holding alpha '{"pull_request": ""}')" '[$a]')
 fresh "$NOPR"
-pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check SUCCESS 2026-09-26T09:00:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 ( sleep 2; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
 WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 15
 wait
