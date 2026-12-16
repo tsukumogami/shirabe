@@ -5829,11 +5829,17 @@ inventories the worker's instance and seals the verdict, and the stop comes
 first so nothing writes to the instance in between. Take the teardown only as
 far as the posture allows, read fresh here with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
-"{{SESSION_NAME}}" --no-seal`. Go on with the stop when it permits teardown,
-and also when its detail's `grant_check.state` is `bound` and the worker is
-one you dispatched whose handoff comment is written: under your grant the
-teardown of your own worker is yours, and `destroy` confirms it against the
-sealed verdict. Otherwise, where the posture reserves it, hand it to the human.
+"{{SESSION_NAME}}" --no-seal --detail <file>`. Go on with the stop when it
+permits teardown. Also go on when the detail's `grant_check.state` is `bound`,
+the worker is one you dispatched whose handoff comment is written, and nothing
+holds the step: the detail's `steps.teardown.why` doesn't start with `deny ` or
+`ask ` (an explicit rule on a teardown command), and
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session
+"{{SESSION_NAME}}" --rules` lists no in-force `narrowing` row with step
+`teardown`. Under your grant the teardown of your own worker is yours, and
+`destroy` confirms it against the sealed verdict with `--teardown-of`. A rule
+or a narrowing row always holds it; the grant never lifts either. Otherwise,
+where the posture reserves it, hand it to the human.
 
 Submit `removed` only for a unit torn down outside the teardown pass: niwa
 lists no instance for its topic and Claude Code lists no job in it, because
