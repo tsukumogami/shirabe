@@ -9,10 +9,13 @@
 # counts. NIWA_LIST_MODE=fail fails it anyway, =sleep sleeps NIWA_LIST_SLEEP
 # seconds (default 30) first, and =invalid prints a JSON object, not an array.
 #
-# `dispatch --help` lists --brief, --detach, --json, --name and --skill.
+# `dispatch --help` lists --brief, --detach, --json, --name and --skill;
+# NIWA_NO_JSON=1 leaves --json out, as an older niwa's help does.
 # `dispatch <prompt> --name <topic> --detach [--json] ...` launches a worker
 # named `<slug>-<NIWA_HEX>` (NIWA_HEX default 0000abcd; the slug is niwa's,
-# lowercase with every other run of characters one `_`) in instance
+# lowercase with every other run of characters one `_`, cut to 40 characters
+# with a trailing `_` the cut leaves trimmed, as niwa's maxDispatchSlugRunes
+# does) in instance
 # `ws+<session name>`, with dispatch id NIWA_DID and session id NIWA_HID
 # (defaults below), from the directory it runs in as the workspace root. Its
 # row is added to the NIWA_LISTING file when one is named. With --json it
@@ -38,7 +41,11 @@ case "${1:-}" in
         shift
         if [ "${1:-}" = --help ]; then
             log "dispatch --help"
-            printf 'Flags:\n      --brief string\n      --detach\n      --json\n      --name string\n      --skill string\n'
+            if [ "${NIWA_NO_JSON:-}" = 1 ]; then
+                printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --skill string\n'
+            else
+                printf 'Flags:\n      --brief string\n      --detach\n      --json\n      --name string\n      --skill string\n'
+            fi
             exit 0
         fi
         shift # the prompt
@@ -52,7 +59,7 @@ case "${1:-}" in
             esac
         done
         log "dispatch$args"
-        slug=$(printf '%s' "$topic" | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//')
+        slug=$(printf '%s' "$topic" | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//' | cut -c1-40 | sed -e 's/_*$//')
         name="$slug-${NIWA_HEX:-0000abcd}"
         # Fixed, made-up ids. They are joined from their groups because
         # skill-hygiene_test.sh refuses a whole UUID in any shipped file but

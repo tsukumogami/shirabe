@@ -343,6 +343,62 @@ eq "a listing past COORD_READ_DEADLINE reads unknown, every slot kept" "unknown 
 eq "a manager outside the workspace reads every worker unknown, keeping its slot" "workspace-unreadable 4" \
     "$(facts | jq -r '"\(.holdings[0].reason) \(.active)"')"
 
+echo "== roadmap: each holding pairs with its own worker =="
+# Two topics that agree in their first 40 characters but reduce to different
+# slugs each pair with their own row, and both count active. A holding paired
+# by its topic alone with one row that has a top-level dispatch id and session
+# name and no parent naming another session keeps that row's identity; a row
+# with a foreign parent, or whose dispatch id is only its authority's, is
+# still live but nothing is kept. Two rows matching one holding's full topic
+# read unknown (ambiguous) and keep the slot, with nothing kept. Once kept,
+# an identity pairs its holding with its own row even where two siblings'
+# topics reduce to one slug. deferral-check.sh counts what pick counts.
+P40=shared----------------------------------
+DA=1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+DB=2b3c4d5e-6f70-4b8c-9dae-1f2a3b4c5d6e
+DF=3c4d5e6f-7081-4c9d-8ebf-2a3b4c5d6e7f
+DU=4d5e6f70-8192-4dae-9fc0-3b4c5d6e7f80
+FOREIGN=0f0e0d0c-0b0a-4909-8807-060504030201
+printf '%s\n' "$(lrow shared_alpha-0000aaaa "$DA")" "$(lrow shared_beta-0000bbbb "$DB")" \
+    "$(lrow foreign-0000cccc "$DF" | jq -c --arg p "$FOREIGN" '. + {parent_session_id: $p}')" \
+    "$(lrow authonly-0000dddd | jq -c --arg d "$DU" '. + {authority: {dispatch_id: $d}}')" \
+    "$(lrow dup-0000eeee)" "$(lrow dup-0000ffff)" | jq -sc . > "$T/own-listing.json"
+OWN_HOLDINGS=$(jq -nc \
+    --argjson a "$(holding "${P40}alpha" "$(dr 81 '#81')")" \
+    --argjson b "$(holding "${P40}beta" "$(dr 82 '#82')")" \
+    --argjson c "$(holding foreign "$(dr 83 '#83')")" \
+    --argjson d "$(holding authonly "$(dr 84 '#84')")" \
+    --argjson e "$(holding dup "$(dr 85 '#85')")" \
+    '[$a, $b, $c, $d, $e]')
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$OWN_HOLDINGS" '.holdings = $h')"
+for n in 81 82 83 84 85; do pr $n OPEN true; done
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+only_live "$S"
+(cd "$WS" && NIWA_LISTING="$T/own-listing.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+own() { facts | jq -r --arg w "$1" '.holdings[] | select(.worker == $w) | "\(.liveness) \(.reason)"'; }
+kept() { bash "$HERE/state-holding.sh" --session "$S" --topic "$1" --read 2>/dev/null | jq -c '.identity // {} | [.dispatch_id, .session_name] | map(. // "-") | join(" ")'; }
+eq "two topics sharing their first 40 characters each read live" "live listed|live listed" "$(own "${P40}alpha")|$(own "${P40}beta")"
+eq "  ... each keeps its own worker's identity" "\"$DA shared_alpha-0000aaaa\"|\"$DB shared_beta-0000bbbb\"" "$(kept "${P40}alpha")|$(kept "${P40}beta")"
+eq "a row whose parent is another session reads live, nothing kept" "live listed|\"- -\"" "$(own foreign)|$(kept foreign)"
+eq "a row with only its authority's dispatch id reads live, nothing kept" "live listed|\"- -\"" "$(own authonly)|$(kept authonly)"
+eq "two rows matching one holding's full topic read ambiguous, nothing kept" "unknown ambiguous|\"- -\"" "$(own dup)|$(kept dup)"
+eq "  ... and every holding counts active" 5 "$(facts | jq -r .active)"
+log_to "$S" pick_facts pick
+log_evidence "$S" pick '{"choice":"dispatch","unit":"beta"}'
+log_to "$S" pick dispatch_check
+(cd "$WS" && NIWA_LISTING="$T/own-listing.json" bash "$HERE/deferral-check.sh" --session "$S" >/dev/null 2>"$T/err")
+eq "deferral-check counts the same holdings active" "$(facts | jq -r .active)" "$(jq -r .active "$KOTO_STORE/context/$S/coord/dispatch_check.json")"
+# The next visit: the two siblings' workers renamed to one 40-character
+# slug, as a pair of topics reducing to the same slug would be. Their kept
+# identities still tell them apart.
+jq -c 'map(if .session_name == "shared_alpha-0000aaaa" then .session_name = "shared-0000aaaa" | .name = "ws+shared-0000aaaa"
+           elif .session_name == "shared_beta-0000bbbb" then .session_name = "shared-0000bbbb" | .name = "ws+shared-0000bbbb" else . end)' \
+    "$T/own-listing.json" > "$T/own-listing2.json"
+log_to "$S" dispatch_check reconcile; log_to "$S" reconcile pick_facts
+(cd "$WS" && NIWA_LISTING="$T/own-listing2.json" bash "$PF" --session "$S" >/dev/null 2>"$T/err")
+eq "kept identities pair two siblings with one slug, each with its own row" "live listed|live listed" "$(own "${P40}alpha")|$(own "${P40}beta")"
+
 echo "== skeleton: a worker removed with niwa frees its slot =="
 # End to end on one input. dispatch-worker.sh dispatches one unit on the leg
 # path, passing --json to the testdata niwa stand-in, whose niwa.dispatch/v1

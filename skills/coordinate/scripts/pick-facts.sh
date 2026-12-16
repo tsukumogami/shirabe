@@ -94,7 +94,11 @@
 # or unknown) and its reason, from niwa's listing (worker-join.sh
 # wj_liveness, read once for the visit): a gone worker, one a good listing no
 # longer shows, holds no slot, and one whose listing couldn't be read keeps
-# its slot. Local agents have no holding and
+# its slot. A holding with no kept identity pairs by its topic, the rows
+# other holdings' identities pair with left out; when it pairs with one row
+# worker-join.sh wj_storable takes, that row's identity is kept beside it
+# (state-holding.sh --identity), the visit's one write to the record, so the
+# next visit pairs it by dispatch id. Local agents have no holding and
 # are never counted. The counts sit beside CAP and
 # PARKED_BOUND from the session's variables, each from the record's Run
 # section when it has a `cap` or `parked-bound` row.
@@ -249,6 +253,18 @@ printf '%s\n' "$l3" > "$T/decisions.json"
 printf '%s\n' "$l4" > "$T/landed.json"
 [ -s "$T/rec.json.identity" ] || echo '{}' > "$T/rec.json.identity"
 lib_parked "$T/holdings.json" "$T/counted.json" "$T/rec.json.identity" || lib_die2 "a holding's pull request read failed"
+# A holding paired by its topic alone with one storable row keeps that row's
+# identity from now on (lib_parked's <out>.store), so the next read pairs it
+# by dispatch id rather than by a topic a sibling may share. A write that
+# fails is said on stderr and changes nothing this visit reports.
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    w=$(printf '%s' "$line" | jq -r '.worker')
+    printf '%s' "$line" | jq -c '.identity' > "$T/store-identity.json" || continue
+    bash "$HERE/state-holding.sh" --session "${RS_SESSION:-$SESSION}" --topic "$w" --identity "$T/store-identity.json" \
+        > /dev/null 2> "$T/store.err" \
+        || printf '%s: the identity niwa lists for %s was not kept: %s\n' "$PROG" "$w" "$(head -1 "$T/store.err" | lib_scrub)" >&2
+done < "$T/counted.json.store"
 # The cap and parked bound a person set in the record's Run section win over
 # the session's.
 lib_bounds "$T/state.json"

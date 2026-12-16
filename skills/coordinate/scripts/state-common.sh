@@ -1000,18 +1000,23 @@ LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped
 # for every row. A gone worker, one a good listing no longer shows, holds no
 # slot either, and a row whose listing couldn't be read (unknown) keeps its
 # slot. With <identity-json-file> (rs_record's <out>.identity, {worker:
-# identity}), each row is paired by its kept identity; without, by its topic.
+# identity}), each row is paired by its kept identity; without, by its topic,
+# with the rows every other holding's kept identity pairs with left out. A row
+# paired by its topic alone whose one match wj_storable takes gets a line
+# {worker, identity} in <out>.store, the identity that row gives; the caller
+# decides whether to keep it (pick-facts.sh does).
 # A row that is neither parked, merged, stopped nor gone is active
 # (LIB_JQ_ACTIVE, above). Local agents never have a row, so they are never
 # counted. Returns 2 on a failed read.
 lib_parked() {
-    local n i row vh pr st mg sp lv
+    local n i row vh pr st mg sp lv claimed
     declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 2
     declare -F wj_liveness > /dev/null || . "$HERE/worker-join.sh" || return 2
     # The step's listing cache goes in the caller's own directory, beside <out>.
     wj_open "$(dirname "$2")" || return 2
     n=$(jq length "$1") || return 2
     : > "$2.rows"
+    : > "$2.store"
     i=0
     while [ "$i" -lt "$n" ]; do
         row=$(jq -c --argjson i "$i" '.[$i]' "$1")
@@ -1032,7 +1037,23 @@ lib_parked() {
         fi
         sp=false
         dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$row" | jq -r '.worker // ""')" && sp=true
-        lv=$(wj_liveness "$row") || return 2
+        claimed='[]'
+        if [ -n "${3:-}" ]; then
+            claimed=$(jq -c --arg w "$(printf '%s' "$row" | jq -r '.worker // ""')" \
+                '[to_entries[] | select(.key != $w) | .value | objects]' "$3") || return 2
+        fi
+        lv=$(wj_liveness "$row" "$claimed") || return 2
+        # A holding paired by its topic alone (no kept dispatch id or
+        # instance name) whose one match wj_storable takes keeps that row's
+        # identity from now on: it goes to <out>.store for the caller to write.
+        if printf '%s' "$lv" | jq -e '.liveness == "live"' > /dev/null \
+            && ! printf '%s' "$row" | jq -e -L "$HERE" 'include "state-schema";
+                   (.identity // {}) | identity_clean | has("dispatch_id") or has("instance_name")' > /dev/null \
+            && wj_storable "$(printf '%s' "$lv" | jq -c '.row')" "${CLAUDE_CODE_SESSION_ID:-}"; then
+            jq -nc --arg w "$(printf '%s' "$row" | jq -r '.worker // ""')" \
+                --argjson i "$(wj_row_identity "$(printf '%s' "$lv" | jq -c '.row')" "$WJ_OWN_ROOT")" \
+                '{worker: $w, identity: $i}' >> "$2.store" || return 2
+        fi
         printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" --argjson lv "$lv" \
             '. + {parked: $p, merged: $m, stopped: $s, liveness: $lv.liveness, reason: $lv.reason}' >> "$2.rows"
         i=$((i + 1))

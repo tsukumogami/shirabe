@@ -162,6 +162,84 @@ eq "two matching rows read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-a
 listing '"not a row"' "$(row plugin_api-0000abcd)"
 eq "a listing entry that isn't an object is passed over" "live listed" "$(lv "$(hold plugin-api)")"
 
+OUT=$(jq -nc '{instance_name: "ws+a-0000abcd"}')
+listing '{"name": "ws+a-0000abcd", "path": "/p"}' '{"name": "ws+a-0000abcd", "path": "/q"}'
+eq "two rows with the kept instance name read ambiguous" "unknown ambiguous" "$(lv "$(hold plugin-api "$OUT")")"
+
+echo "== rows other holdings claim =="
+# Two topics sharing their first 40 characters reduce to one 40-character
+# slug, as niwa cuts it; their workers' session names differ only in the hex.
+LONG=abcdefghij-abcdefghij-abcdefghij-abcdefg
+LSLUG=abcdefghij_abcdefghij_abcdefghij_abcdefg
+# lvc <holding-json> <claimed-json>: "<liveness> <reason> <session name>".
+lvc() {
+    (
+        cd "$W" || exit 1
+        . "$HERE/worker-join.sh"
+        wj_open "$T" || exit 1
+        wj_liveness "$1" "$2" | jq -r '"\(.liveness) \(.reason) \(.row.session_name // "-")"'
+    )
+}
+listing "$(row "$LSLUG-0000aaaa" "$DID")" "$(row "$LSLUG-0000bbbb" "$DID2")"
+eq "two workers sharing the 40-character slug read ambiguous with nothing claimed" "unknown ambiguous -" \
+    "$(lvc "$(hold "$LONG-one")" '[]')"
+eq "a row another holding's dispatch id claims is left out" "live listed $LSLUG-0000bbbb" \
+    "$(lvc "$(hold "$LONG-two")" "[$(id "$DID")]")"
+eq "a row another holding's instance name claims is left out" "live listed $LSLUG-0000aaaa" \
+    "$(lvc "$(hold "$LONG-one")" "[$(id "" "ws+$LSLUG-0000bbbb")]")"
+listing "$(row "$LSLUG-0000aaaa" "" "$DID")"
+eq "a row claimed through its authority's dispatch id is left out" "gone not-listed -" \
+    "$(lvc "$(hold "$LONG-two")" "[$(id "$DID")]")"
+eq "a claimed identity that fails its shape claims nothing" "live listed $LSLUG-0000aaaa" \
+    "$(lvc "$(hold "$LONG-two")" '[{"dispatch_id": "not-a-uuid"}]')"
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    wj_liveness "$(hold plugin-api)" '{}' > /dev/null
+    printf '%s' $?
+)
+eq "claimed identities that aren't an array are refused" 2 "$OUT"
+
+echo "== wj_fresh =="
+listing "$(row plugin_api-0000abcd)"
+fresh
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    wj_liveness "$(hold plugin-api)" | jq -r .liveness
+    echo '[]' > "$L"
+    wj_liveness "$(hold plugin-api)" | jq -r .liveness
+    wj_fresh
+    wj_liveness "$(hold plugin-api)" | jq -r .liveness
+)
+eq "a step keeps its listing until wj_fresh, which reads niwa again" "live live gone" "$(printf '%s' "$OUT" | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... in two list calls" 2 "$(calls)"
+
+echo "== wj_storable and wj_row_identity =="
+. "$HERE/worker-join.sh"
+SID=9f8e7d6c-5b4a-4321-9876-543210fedcba
+OTHER=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+st() { if wj_storable "$@"; then echo yes; else echo no; fi; }
+R=$(row plugin_api-0000abcd "$DID")
+eq "a row with a top-level dispatch id and session name and no parent is storable" yes "$(st "$R")"
+eq "a row whose dispatch id is only its authority's isn't" no "$(st "$(row plugin_api-0000abcd "" "$DID")")"
+eq "a row with no session name isn't" no "$(st "$(jq -nc --arg d "$DID" '{name: "ws+plugin_api-0000abcd", dispatch_id: $d}')")"
+eq "a row whose parent_session_id names another session isn't" no \
+    "$(st "$(printf '%s' "$R" | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')")"
+eq "a row whose parent_session_id is an allowed one is" yes \
+    "$(st "$(printf '%s' "$R" | jq -c --arg p "$SID" '. + {parent_session_id: $p}')" "$SID")"
+eq "a row whose authority names another parent dispatch isn't" no \
+    "$(st "$(printf '%s' "$R" | jq -c --arg p "$DID2" '.authority = {parent_dispatch_id: $p}')" "$SID")"
+eq "an empty allowed value (no manager session id known) allows no parent" no \
+    "$(st "$(printf '%s' "$R" | jq -c --arg p "$OTHER" '. + {parent_session_id: $p}')" "")"
+eq "the identity a row gives: dispatch id, session name, instance name, root" \
+    "{\"dispatch_id\":\"$DID\",\"session_name\":\"plugin_api-0000abcd\",\"instance_name\":\"ws+plugin_api-0000abcd\",\"workspace_root\":\"$W\"}" \
+    "$(wj_row_identity "$R" "$W")"
+eq "  ... with a value that fails its shape left out" '{"session_name":"plugin_api-0000abcd","instance_name":"ws+plugin_api-0000abcd"}' \
+    "$(wj_row_identity "$(row plugin_api-0000abcd "not-a-uuid")" "relative")"
+
 echo "== identity_clean =="
 OUT=$(jq -c -L "$HERE" 'include "state-schema"; identity_clean' <<EOF
 {"dispatch_id": "$DID", "session_name": "plugin_api-0000abcd", "instance_name": "ws+plugin_api-0000abcd",

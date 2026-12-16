@@ -300,9 +300,12 @@ case "$1" in
         case "$mode" in
             # NIWA_HID is the harness id the `Dispatched session` line names
             # (default 0), and NIWA_NO_HID=1 leaves the line out; NIWA_DID
-            # gives the listing row a dispatch_id.
+            # gives the listing row a dispatch_id (NIWA_NO_ROW_DID=1 keeps it
+            # off the row alone), and NIWA_INST its name (default x).
             ok)
-                jq -c --arg d "${NIWA_DID:-}" '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+                rdid=${NIWA_DID:-}
+                [ "${NIWA_NO_ROW_DID:-}" = 1 ] && rdid=""
+                jq -c --arg d "$rdid" --arg n "${NIWA_INST:-x}" '. + [{"name":$n,"path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
                 case " $* " in
                     *" --json "*)
                         jq -nc --arg d "${NIWA_DID:-}" --arg h "${NIWA_HID:-0}" --arg s "$NIWA_NAME" --arg r "$PWD" \
@@ -2317,6 +2320,7 @@ fi
 # without --json is never passed it, and nothing is kept beside the holding.
 JDID=5d0c1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b
 JHID=9f8e7d6c-5b4a-4321-9876-543210fedcba
+JDID2=6e1d2b3c-4d5e-4f60-9b7c-8d9e0f1a2b3c
 if section "deliver" "the worker's identity from niwa's JSON document"; then
 reset "$INPUT_DELIVER"
 export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
@@ -2328,6 +2332,7 @@ eq  "  ... the five values are kept beside the holding" \
     "$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
     "$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
 eq  "  ... and nothing else" 5 "$(jq 'length' "$ST/identity/plugin-api.json" 2>/dev/null)"
+JSON_ID=$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)
 lacks "  ... the holding row holds none of them" "$(cat "$ST/rows/plugin-api.json")" "$JDID"
 eq  "  ... and nothing on stderr about them" "" "$(grep -E "identity|harness id" "$T/id.err")"
 reset "$INPUT_DELIVER"
@@ -2335,12 +2340,130 @@ export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID RECORD_IDENTITY_MODE=fail
 OUT=$(run 2>"$T/id.err"); RC=$?
 eq  "json: an identity write that fails still dispatches" "0 session=$NIWA_NAME dispatched" "$RC $OUT $(row dispatch_status)"
 has "  ... and says so" "$(cat "$T/id.err")" "the worker identity for plugin-api was not kept beside its holding"
+
 reset "$INPUT_DELIVER"
-export NIWA_HID=$JHID NIWA_DID=$JDID
-run >/dev/null 2>&1
+export NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+OUT=$(run 2>"$T/id.err"); RC=$?
 lacks "json: a niwa without --json is not passed it" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--json]"
-eq  "  ... and nothing is kept beside the holding" "" "$(grep '^record identity' "$ST/calls.log")"
-unset NIWA_HID NIWA_DID
+eq  "text: the launch is confirmed by its session name line" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "  ... the five values are kept beside the holding: the harness id from its Dispatched session line, the rest from the listed row whose session name is the one niwa printed" \
+    "$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
+    "$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+eq  "  ... the same identity --json keeps" "$JSON_ID" "$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)"
+reset "$INPUT_DELIVER"
+jq -nc --arg d "$JDID2" '[{name: "ws+other", path: "/o", session_name: "other-0000ffff", dispatch_id: $d}]' > "$ST/sessions.json"
+export NIWA_HID=$JHID NIWA_NO_ROW_DID=1 NIWA_INST="ws+$NIWA_NAME"
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "text: a listed row with no dispatch id leaves dispatch_id out, not empty" "0 session=$NIWA_NAME|$NIWA_NAME|ws+$NIWA_NAME|$JHID|false" \
+    "$RC $OUT|$(jq -r '[.session_name, .instance_name, .session_id, has("dispatch_id")] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+lacks "  ... nor another row's" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JDID2"
+reset "$INPUT_DELIVER"
+unset NIWA_NO_ROW_DID
+export NIWA_NO_HID=1 NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "text: no Dispatched session line leaves session_id out" "0 false $JDID" \
+    "$RC $(jq -r '"\(has("session_id")) \(.dispatch_id)"' "$ST/identity/plugin-api.json" 2>/dev/null)"
+unset NIWA_HID NIWA_DID NIWA_NO_HID NIWA_NO_ROW_DID NIWA_INST
+fi
+
+# A message-path holding keeps the same five values either way niwa names its
+# worker: from --json's document, or from the `Dispatched session` line, the
+# session name line and the listed row of that exact session name.
+if section "deliver" "the worker's identity on the message path"; then
+INPUT_MSG=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "charter" | .entry_args = ["plugin-api"]')
+reset "$INPUT_MSG"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+run >/dev/null 2>&1
+MSG_JSON=$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)
+eq  "message path, --json: the five values are kept" "message|$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
+    "$(row return_path)|$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+reset "$INPUT_MSG"
+export NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+run >/dev/null 2>&1
+eq  "message path, text: the same identity as --json" "$MSG_JSON" "$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)"
+unset NIWA_HID NIWA_DID NIWA_INST
+fi
+
+# Two topics that share their first 40 characters reduce to one niwa slug, as
+# niwa cuts it at 40: their workers' session names differ only in the hex. A
+# sibling holding's kept identity claims its own row, so it neither blocks
+# this topic's launch nor is taken for its worker; two rows pairing with the
+# topic and no identity to tell them apart refuse the launch as ambiguous.
+LONG1=abcdefghij-abcdefghij-abcdefghij-abcdefg-one
+LONG2=abcdefghij-abcdefghij-abcdefghij-abcdefg-two
+LSLUG=abcdefghij_abcdefghij_abcdefghij_abcdefg
+SDID=7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d
+if section "deliver" "siblings whose topics share their first 40 characters"; then
+INPUT_LONG=$(printf '%s' "$INPUT_DELIVER" | jq -c --arg t "$LONG1" '.topic = $t | .entry_args = [$t, "--no-merge"]')
+# sibling: LONG2's holding, its identity kept, and its worker's row listed.
+sibling() {
+    jq -nc --arg t "$LONG2" --arg d "$SDID" --arg s "$LSLUG-0000aaaa" \
+        '{worker: $t, dispatch_status: "dispatched", return_path: "message", repo: "acme/widgets", identity: {dispatch_id: $d, session_name: $s}}' \
+        >"$ST/rows/$LONG2.json"
+    jq -nc --arg d "$SDID" --arg s "$LSLUG-0000aaaa" '[{name: ("ws+" + $s), path: "/p", session_name: $s, dispatch_id: $d}]' >"$ST/sessions.json"
+}
+reset "$INPUT_LONG" "$LONG1"
+sibling
+export NIWA_NAME="$LSLUG-1a2b3c4d" NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$LSLUG-1a2b3c4d"
+OUT=$(run 2>"$T/sib.err"); RC=$?
+eq  "siblings: a sibling sharing the 40-character slug doesn't block the launch" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "  ... one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "  ... the identity kept is the new worker's, not the sibling's" "$JDID|$NIWA_NAME|ws+$NIWA_NAME" \
+    "$(jq -r '[.dispatch_id, .session_name, .instance_name] | join("|")' "$ST/identity/$LONG1.json" 2>/dev/null)"
+reset "$INPUT_LONG" "$LONG1"
+sibling
+export NIWA_MODE=fail-but-launched NIWA_NAME="$LSLUG-1a2b3c4d"
+OUT=$(run 2>"$T/sib.err"); RC=$?
+eq  "siblings: a launch settled from the listing reads the new worker's row, the sibling's left out" "0 session=$NIWA_NAME dispatched" \
+    "$RC $OUT $(jq -r .dispatch_status "$ST/rows/$LONG1.json")"
+eq  "  ... and keeps that row's session name" "$NIWA_NAME" "$(jq -r .session_name "$ST/identity/$LONG1.json" 2>/dev/null)"
+reset "$INPUT_LONG" "$LONG1"
+jq -nc --arg s "$LSLUG" '[{name: ("ws+" + $s + "-0000aaaa"), path: "/p", session_name: ($s + "-0000aaaa")},
+    {name: ("ws+" + $s + "-0000bbbb"), path: "/p", session_name: ($s + "-0000bbbb")}]' >"$ST/sessions.json"
+export NIWA_NAME="$LSLUG-1a2b3c4d"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "siblings: two rows pairing with the topic and no identity refuse the launch" 5 "$RC"
+has "  ... as ambiguous" "$ERR" "ambiguous"
+eq  "  ... with nothing written or launched" "" "$(grep -E '^niwa dispatch|record write' "$ST/calls.log")"
+unset NIWA_HID NIWA_DID NIWA_INST
+fi
+
+# A nested coordinator that handed its leg over to a successor: the re-leg
+# replaces the holding's kept identity whole with the successor's, its
+# session id the result's and the rest from the successor's listed row, so
+# nothing of the worker that handed over is left.
+if section "scope" "a handover replaces the kept identity"; then
+SUCC_SID=4b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d
+reset "$INPUT_SCOPE"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+run >/dev/null 2>&1
+unset NIWA_HELP NIWA_HID NIWA_DID
+cp "$ST/identity/plugin-api.json" "$T/old-identity.json"
+jq -c --argjson i "$(cat "$T/old-identity.json")" '.identity = $i' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -nc --arg s "$SUCC_SID" '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved",
+    result_source: "promoted", result: {status: "success", payload: {outcome: "handed_over", successor: "plugin-api-next", successor_id: $s}}}}}' \
+    >"$ST/request_get.json"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+jq -nc --arg d "$JDID2" --arg p "$JHID" '[{name: "ws+plugin_api_next-0000cccc", path: "/n", session_name: "plugin_api_next-0000cccc",
+    dispatch_id: $d, parent_session_id: $p}]' >"$ST/sessions.json"
+: >"$ST/calls.log"
+OUT=$(run --releg 2>"$T/ho.err"); RC=$?
+eq  "handover: the re-leg moves the holding to the successor's leg" "0 leg req_2:scope" "$RC $(row return_path)"
+has "  ... and names the successor" "$OUT" "successor=plugin-api-next"
+eq  "  ... the kept identity is the successor's: its session id, and its row's dispatch id, session name and instance name" \
+    "$SUCC_SID|$JDID2|plugin_api_next-0000cccc|ws+plugin_api_next-0000cccc" \
+    "$(jq -r '[.session_id, .dispatch_id, .session_name, .instance_name] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+lacks "  ... with no value of the worker that handed over" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JDID"
+lacks "  ... not its session id" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JHID"
+# A successor row whose parent is some other session isn't taken: the
+# identity holds the session id alone.
+jq -c --argjson i "$(cat "$T/old-identity.json")" '.identity = $i | .return_path = "leg req_1:scope"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+jq -c '.[0].parent_session_id = "0f0e0d0c-0b0a-4909-8807-060504030201"' "$ST/sessions.json" >"$ST/s" && mv "$ST/s" "$ST/sessions.json"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+run --releg >/dev/null 2>"$T/ho.err"; RC=$?
+eq  "handover: a successor row with a foreign parent leaves the session id alone" "0 {\"session_id\":\"$SUCC_SID\"}" \
+    "$RC $(jq -c . "$ST/identity/plugin-api.json" 2>/dev/null)"
 fi
 
 if section "scope" "the worker's identity: a re-leg and a re-brief carry it"; then

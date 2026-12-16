@@ -42,7 +42,13 @@
 #       from the working directory): a kept root is only ever compared with
 #       that one, so a stored path never steers the read. Returns 0.
 #
-#   wj_liveness <holding-json>
+#   wj_fresh
+#       Drops the step's cached listing and restarts its budget, so the next
+#       wj_listing runs niwa again. dispatch-worker.sh reads the listing
+#       before its launch and again after it, when the new worker can only
+#       be in a fresh read. Returns 0; a step not open stays closed.
+#
+#   wj_liveness <holding-json> [<claimed-json>]
 #       Prints {liveness, reason, row}: live (reason listed, row the paired
 #       listing row), gone (reason not-listed, row null) or unknown (row
 #       null). A holding whose dispatch status is `dispatching` is unknown
@@ -56,10 +62,31 @@
 #       the top-level `dispatch_id` are preferred. With none, the root is the
 #       manager's own and a row matches when its `session_name`, or its
 #       `name` after the `+`, is the topic's niwa slug, `-` and eight
-#       lowercase hex digits. One row is live, none is gone, and two or more
-#       is unknown with reason ambiguous. Kept values are compared as data
-#       only, never put into a regex. Returns 0, or 2 when the holding isn't
-#       a JSON object.
+#       lowercase hex digits. <claimed-json>, a JSON array of the identities
+#       other holdings keep, takes out of that topic match every row one of
+#       them pairs with: niwa cuts the slug at 40 characters, so a sibling
+#       whose topic shares its first 40 has a worker this topic matches too,
+#       and its kept identity is what says the row is the sibling's. One row
+#       is live, none is gone, and two or more is unknown with reason
+#       ambiguous. Kept values are compared as data only, never put into a
+#       regex. Returns 0, or 2 when the holding isn't a JSON object or the
+#       claimed identities aren't an array.
+#
+#   wj_storable <row-json> [<allowed-parent>...]
+#       0 when a listing row the topic match paired may become a holding's
+#       kept identity: its top-level `dispatch_id` and `session_name`, which
+#       niwa writes from its own session mapping outside the instance, hold
+#       their shapes, and every parent field it carries (`parent_session_id`,
+#       `authority.parent_session_id`, `authority.parent_dispatch_id`) is one
+#       of the allowed values: the manager's own Claude session id, and for a
+#       successor the session that handed over to it. A row a worker could
+#       have planted inside its instance only ever reads live; it is never
+#       kept. 1 otherwise.
+#
+#   wj_row_identity <row-json> [<workspace-root>]
+#       Prints the identity a listing row gives, cleaned by identity_clean:
+#       its dispatch_id, session_name, its `name` as instance_name, and the
+#       root. A row carries no Claude session id.
 #
 # It also holds rd_idle and rd_deadline, the pure-bash deadline every read
 # here and in reconcile runs under (reconcile-deps.sh sources this file).
@@ -217,6 +244,12 @@ wj_open() {
     [ -n "$RD_IDLE" ] || rd_idle "$d" || return 2
 }
 
+wj_fresh() {
+    wj_is_open || return 0
+    rm -f "$WJ_DIR/own.outcome" "$WJ_DIR/own.json" "$WJ_DIR/own.raw"
+    WJ_START=$(date +%s)
+}
+
 # wj_niwa_list <root>: niwa's listing, run from the root.
 wj_niwa_list() {
     cd "$1" 2> /dev/null && "${NIWA:-niwa}" list --json < /dev/null 2> /dev/null
@@ -276,8 +309,9 @@ wj_answer() {
 }
 
 wj_liveness() {
-    local h=$1 id root slug matches n
+    local h=$1 claimed=${2:-[]} id root slug matches n
     printf '%s' "$h" | jq -e 'type == "object"' > /dev/null 2>&1 || return 2
+    printf '%s' "$claimed" | jq -e 'type == "array"' > /dev/null 2>&1 || return 2
     if [ "$(printf '%s' "$h" | jq -r '.dispatch_status // ""')" = dispatching ]; then
         wj_answer unknown dispatching
         return 0
@@ -304,13 +338,19 @@ wj_liveness() {
         if [ -z "$slug" ]; then
             matches='[]'
         else
-            matches=$(jq -c --arg s "$slug" '
+            matches=$(jq -c -L "$WJ_HERE" --arg s "$slug" --argjson c "$claimed" 'include "state-schema";
                 def named: type == "string" and startswith($s + "-")
                     and (.[($s | length) + 1:] | test("^[0-9a-f]{8}$"));
+                [$c[] | identity_clean | select(has("dispatch_id") or has("instance_name"))] as $claims
+                | def claimed: . as $r | any($claims[];
+                      (.dispatch_id != null and ($r.dispatch_id == .dispatch_id
+                          or ((($r.authority // {}) | type) == "object" and $r.authority.dispatch_id == .dispatch_id)))
+                      or (.instance_name != null and $r.name == .instance_name));
                 [.[] | select(type == "object")
                  | select((.session_name | named)
                           or ((.name | type) == "string" and (.name | contains("+"))
-                              and (.name | sub("^[^+]*[+]"; "") | named)))]' "$WJ_LISTING") || return 2
+                              and (.name | sub("^[^+]*[+]"; "") | named)))
+                 | select(claimed | not)]' "$WJ_LISTING") || return 2
         fi
     fi
     n=$(printf '%s' "$matches" | jq length) || return 2
@@ -319,4 +359,22 @@ wj_liveness() {
         1) wj_answer live listed "$(printf '%s' "$matches" | jq -c '.[0]')" ;;
         *) wj_answer unknown ambiguous ;;
     esac
+}
+
+wj_storable() {
+    local row=$1
+    shift
+    printf '%s' "$row" | jq -e -L "$WJ_HERE" 'include "state-schema";
+        ($ARGS.positional | map(select(. != ""))) as $ok
+        | type == "object"
+        and ({dispatch_id, session_name} | identity_clean | has("dispatch_id") and has("session_name"))
+        and ([.parent_session_id,
+              ((.authority // {}) | if type == "object" then .parent_session_id, .parent_dispatch_id else empty end)]
+             | map(select(. != null and . != "")) | all(. as $p | any($ok[]; . == $p)))' \
+        --args ${1+"$@"} > /dev/null 2>&1
+}
+
+wj_row_identity() {
+    printf '%s' "$1" | jq -c -L "$WJ_HERE" --arg r "${2:-}" 'include "state-schema";
+        {dispatch_id, session_name, instance_name: .name, workspace_root: $r} | identity_clean'
 }
