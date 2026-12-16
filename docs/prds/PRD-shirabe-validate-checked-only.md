@@ -83,6 +83,9 @@ anyone reading annotation text.
   want a defective document, an unreadable path and an unchecked document to fail
   with different exit codes and their own error annotations, so that the failing
   step tells my contributors what to fix.
+- As a script author who calls the validator on a list of paths, I want a path
+  that doesn't exist to exit with a different code from a document that breaks a
+  rule, so that my script can report a typo in the list separately from a defect.
 - As a roadmap author whose features have no issues yet, I want the diagram check
   to tell me it examined no node, so that a stale diagram doesn't pass for a
   consistent one.
@@ -91,111 +94,156 @@ anyone reading annotation text.
 
 ## Requirements
 
+Terms used below. A **routed** input is a file whose name matches an artifact
+prefix, so the validator assigns it a format. A **deciding check** is the schema
+routing gate for a routed input, plus every check selected for the run: all
+applicable checks when `--check` isn't given, the named ones when it is. The
+schema-bearing formats are brief, comp, design, plan, prd, roadmap, strategy and
+vision.
+
 ### Functional
 
-- **R1. Schema routing can't be deselected.** When a file is routed to a format by
-  its name and its `schema:` value is missing or unrecognised, the run's outcome is
-  incomplete (exit 4) and the skip is reported, whatever `--check` selects. This
-  holds for all eight schema-bearing formats.
+- **R1. Schema routing can't be deselected.** When a routed input's `schema:`
+  value is missing or unrecognised, the run's outcome is not checked (exit 4) and
+  the input appears in the JSON envelope's `skipped` list, whatever `--check`
+  selects. This holds for all eight schema-bearing formats.
 - **R2. A subset run states what it didn't check.** A run with `--check` runs, and
-  doesn't refuse. Its human and JSON output name the checks that were not run
-  because they weren't selected. Selecting checks never turns a schema skip
+  doesn't refuse. Its human output carries a line beginning `Not run (not
+  selected):` followed by the codes of the applicable checks that weren't
+  selected, and its JSON envelope carries a `checks_not_run` array of those codes.
+  Annotation output doesn't list them. Selecting checks never turns a schema skip
   (R1) or an unreadable input (R4) into a clean result.
-- **R3. The output names what was considered and what was validated.** In the
-  human and JSON formats, the run reports how many inputs it was given, how many it
-  validated, how many it skipped as not applicable (for example a non-Markdown
-  file with no artifact prefix), how many it routed but didn't check, and how many
-  it couldn't read. The existing annotation lines for findings stay byte-for-byte
-  as they are.
+- **R3. The output names what was considered and what was validated.** The JSON
+  envelope carries an `inputs` object with five integer fields: `given` (paths
+  named), `validated` (inputs checked by every deciding check), `not_applicable`
+  (inputs that exist but aren't documents, such as a non-Markdown file with no
+  artifact prefix), `not_checked` (routed inputs a deciding check didn't run on)
+  and `unreadable`. The human output carries one line reporting the same five
+  counts. Existing annotation lines for findings stay byte-for-byte as they are.
 - **R4. An unreadable input has its own exit code.** A named path that doesn't
-  exist, can't be read, or is a directory produces a finding naming the path and
-  exits 3, whatever the file's extension. A path that exists and isn't a document
-  is still skipped as not applicable.
+  exist, can't be opened for reading, or is a directory produces an error finding
+  naming the path, and the run exits 3, whatever the path's extension. A path that
+  exists and isn't a document is counted as not applicable and doesn't change the
+  exit code.
 - **R5. A run with no inputs says nothing was checked.** Per-file validation with
-  no file arguments prints a message saying no files were given and nothing was
-  checked, in every output format, and exits 4.
-- **R6. Exit codes form one vocabulary.** The per-file run uses: 0 clean (every
-  named input was read and checked, and no error-level finding); 1 the command
-  couldn't run (bad invocation, unknown check code); 2 violations (a document was
-  checked and broke a rule); 3 an input couldn't be read; 4 not checked (an input
-  was read but a check that decides its verdict didn't run, or nothing was given
-  to check). When several apply, the most severe wins in this order: 3, 1, 2, 4,
-  0.
+  no file arguments prints `no files given: nothing was checked` (to standard
+  error in annotation and human formats, and as the envelope's `message` in JSON
+  format, whose `inputs.given` is 0) and exits 4.
+- **R6. Exit codes form one vocabulary for the per-file run.** 0 clean: every
+  named input was read and checked by every deciding check, and no error-level
+  finding. 1 the command couldn't run: a bad invocation, such as an unknown check
+  code or conflicting modes. 2 violations: a checked document broke a rule. 3 an
+  input couldn't be read. 4 not checked: an input was read but a deciding check
+  didn't run on it, or nothing was given to check. When several apply, the most
+  severe wins in this order: 3, 1, 2, 4, 0. The lifecycle, merge-gate and
+  PR-body modes keep their existing codes, apart from the new finding in R7.
 - **R7. The lifecycle check flags a Planned DESIGN with no PLAN.** When a DESIGN
-  is at Planned and no present PLAN names it as upstream, the lifecycle check
-  reports a finding on the DESIGN that names the missing PLAN. It's an error in
-  ready posture and a notice in draft posture. Pre-plan states (a PRD at Accepted
-  or In Progress whose DESIGN is Proposed or Accepted) produce no new finding.
+  under the lifecycle root is at Planned and no PLAN under the same root names it
+  in any entry of its `upstream:`, the lifecycle check reports a finding on the
+  DESIGN whose message contains `no PLAN` and the PLAN path the DESIGN's name
+  implies (`docs/plans/PLAN-<name>.md`). It's an error in ready posture and a
+  notice in draft posture. Pre-plan states (a PRD at Accepted or In Progress whose
+  DESIGN is Proposed or Accepted) produce no new finding.
 - **R8. FC07 says when it examined nothing.** When a roadmap or plan has
   status-class assignments in its dependency diagram and FC07 examined none of
-  them, FC07 emits a notice saying so and why. The notice appears in a full run and
-  under `--check FC07`.
-- **R9. The reusable workflow keeps the distinction.** The reusable
-  validate-docs workflow in this repository reports exit 2, 3 and 4 each with its
-  own error-level annotation that names the outcome, so the checks UI shows
-  whether a document is defective, unreadable or unchecked. It still skips the
-  validator when a pull request changes no document.
+  them, FC07 emits one notice per file whose message contains `examined 0` and
+  `issue-keyed`. It appears in a full run and under `--check FC07`. A document
+  where FC07 examined at least one assignment, or whose diagram has no
+  status-class assignments, gets no such notice.
+- **R9. The reusable workflow keeps the distinction.** The reusable validate-docs
+  workflow in this repository turns exit 2 into an error annotation titled
+  `Document violations`, exit 3 into one titled `Unreadable input`, and exit 4
+  into one titled `Document not checked`, and fails the step for each. The logic
+  that maps codes to annotations can run outside GitHub Actions, so a test can
+  drive it. It still skips the validator, and passes, when a pull request changes
+  no document.
 - **R10. The contract guide matches the behaviour.** The multi-consumer CLI
-  contract guide states the vocabulary in R6, what each consumer should do with
-  each code, the subset rule in R1 and R2, and the selectable check codes as they
-  are today.
+  contract guide lists codes 0 to 4 with the meanings and precedence in R6; tells
+  each of its three consumers (CI, the workflow skills, local pre-commit hooks)
+  what to do with exit 3 and exit 4; states R1 and R2 in its per-check selection
+  section; and lists the selectable check codes the binary accepts today.
 - **R11. The lifecycle workflow claims only what it checks.** The lifecycle
-  workflow's description and comments describe the post-PLAN coverage R7 adds and
-  no longer imply a full terminal-state guarantee for a chain whose PLAN is gone.
+  workflow's comments state that once the PLAN is deleted the check flags a
+  DESIGN still at Planned, and that it doesn't verify the PRD is Done or the
+  DESIGN is Current.
 
 ### Non-functional
 
-- **R12. Annotation stability.** Apart from the new findings and messages R1, R4,
-  R5, R7 and R8 add, annotation-mode output for an existing input stays
-  byte-for-byte the same.
-- **R13. Tests pin each behaviour.** Each of R1, R2, R4, R5, R7 and R8 has an
-  automated test that runs the validator binary and asserts the exit code and the
-  message. Tests create their own temporary directories and don't clean shared
-  paths.
-- **R14. Callers are told.** The pull request that ships this names, as a
-  behaviour change for callers, every case that used to exit 0 and now doesn't
-  (no inputs, a missing non-Markdown path, a subset run on a schema-less document,
-  a Planned DESIGN with no PLAN in ready posture) and every case whose non-zero
-  code changes (a missing or unreadable path moving from 1 to 3).
+- **R12. Annotation stability.** Apart from the findings and messages R1, R4, R5,
+  R7 and R8 add, annotation-mode output for an existing input stays byte-for-byte
+  the same; the existing annotation tests pass unchanged except those that pin
+  behaviour this PRD changes.
+- **R13. Tests pin each behaviour.** Each of R1 to R9 has an automated test that
+  runs the validator binary (or, for R9, the workflow's mapping logic) and asserts
+  the exit code and the substrings named above. Tests create their own temporary
+  directories and remove only those.
+- **R14. Callers are told.** The pull request that ships this names, as behaviour
+  changes for callers, this closed list: no inputs (0 to 4); a missing path without
+  a `.md` extension (0 to 3); a subset run on a schema-less document (0 to 4); a
+  Planned DESIGN with no PLAN in ready posture (0 to 2); a missing or unreadable
+  path or a directory (1 to 3); and the new error annotations in the reusable
+  workflow.
+- **R15. In-repo callers keep working.** Every script and workflow in this
+  repository that calls `shirabe validate` behaves as before on its existing
+  tests, or is updated in the same change.
 
 ## Acceptance Criteria
 
-- [ ] With the released binary built from this work, a valid DESIGN with its
-  `schema:` line removed, validated with `--check FC01`, exits 4 and the output
-  names the file as not checked.
-- [ ] The same holds for each of the eight schema-bearing formats, and for an
-  unrecognised `schema:` value.
-- [ ] A `--check FC01` run on a valid DESIGN exits 0 and its human and JSON output
-  list the checks that were not run.
-- [ ] Human and JSON output of a run over one valid document, one non-Markdown
-  file and one missing path report the counts given, validated, skipped as not
-  applicable and unreadable, and the run exits 3.
-- [ ] A document with an invalid `status:` value exits 2, and a path that doesn't
-  exist exits 3, with and without a `.md` extension.
-- [ ] A directory argument exits 3 with a finding naming the directory.
-- [ ] `shirabe validate` with no file arguments prints a message containing
-  "nothing was checked" and exits 4, in annotation, human and JSON formats.
+- [ ] Using the binary built from this branch, a valid DESIGN with its `schema:`
+  line removed, validated with `--check FC01 --format json`, exits 4 and its
+  envelope's `skipped` list contains the file; with `--format human` the output
+  contains the path and `not checked`.
+- [ ] The same exit and `skipped` entry hold for one schema-less file of each of
+  the eight schema-bearing formats, and for a DESIGN whose `schema:` is
+  `design/v99`.
+- [ ] A `--check FC01` run on a valid DESIGN exits 0; its human output contains a
+  line beginning `Not run (not selected):` that includes `FC02`, and its envelope's
+  `checks_not_run` includes `FC02` and not `FC01`.
+- [ ] A `--format json` run over one valid DESIGN, one existing `.go` file, one
+  schema-less DESIGN and one missing path exits 3 with `inputs` equal to
+  `given 4, validated 1, not_applicable 1, not_checked 1, unreadable 1`; the human
+  output's count line carries the same five numbers.
+- [ ] A DESIGN whose `status:` is `Bogus` exits 2 under a full run; a missing
+  `DESIGN-x.md` and a missing `notes.txt` each exit 3 with a finding naming the
+  path; a directory argument exits 3 with a finding naming the directory; an
+  existing file with its read permission removed exits 3 (the test is skipped when
+  it runs as root).
+- [ ] `--check FC1` exits 1, and so does `--lifecycle . docs/x.md`.
+- [ ] Precedence: a missing path plus a `Bogus`-status DESIGN exits 3; a
+  `Bogus`-status DESIGN plus a schema-less DESIGN exits 2; a schema-less DESIGN
+  plus a valid one exits 4.
+- [ ] `shirabe validate` with no file arguments exits 4 in annotation, human and
+  JSON formats; the first two print `no files given: nothing was checked` to
+  standard error and the JSON envelope carries that message with `inputs.given`
+  equal to 0.
 - [ ] A tree holding a PRD at In Progress and a DESIGN at Planned that names it,
   with no PLAN, checked with `--lifecycle . --mode ready`, exits 2 with a finding
-  on the DESIGN that names the missing PLAN; with `--mode draft` the same finding
-  is a notice and the run exits 0.
-- [ ] The same tree with a PLAN that names the DESIGN produces no such finding,
-  and a tree holding only a PRD at Accepted and a DESIGN at Accepted produces none.
-- [ ] A roadmap whose dependency diagram has status-class assignments on nodes
-  that aren't issue-keyed produces an FC07 notice saying no assignment was
-  examined, in a full run and under `--check FC07`.
-- [ ] Running the reusable validate-docs workflow's validation step against a
-  defective document, a missing path and a schema-less document yields three
-  different exit codes and three different error annotation titles.
-- [ ] The contract guide's exit-code table lists codes 0 to 4 with the meanings in
-  R6, and its per-check selection section states that schema routing can't be
-  deselected.
-- [ ] The lifecycle workflow's comments no longer claim a terminal-state guarantee
-  for a chain whose PLAN has been deleted.
-- [ ] Annotation-mode output for the existing test fixtures is unchanged apart
-  from the findings this work adds.
-- [ ] The pull request body names each behaviour change listed in R14 and closes
-  #363, #380, #388, #349 and #330.
+  on the DESIGN containing `no PLAN` and `docs/plans/PLAN-<name>.md`; with
+  `--mode draft` the same finding is a notice and the run exits 0.
+- [ ] No such finding appears for the same tree with a PLAN naming the DESIGN in
+  its `upstream:`, for a PRD at Accepted with a DESIGN at Accepted, or for a PRD
+  at In Progress with a DESIGN at Proposed.
+- [ ] A roadmap whose diagram assigns status classes only to nodes named `F1` and
+  `F2` produces an FC07 notice containing `examined 0` and `issue-keyed`, in a full
+  run and under `--check FC07`; the same holds for a plan with such a diagram; an
+  issue-keyed roadmap whose classes all match, and a roadmap with no class
+  assignments, produce no such notice.
+- [ ] A test drives the reusable workflow's code-to-annotation logic with exit
+  codes 2, 3 and 4 and asserts the titles `Document violations`, `Unreadable
+  input` and `Document not checked` and a failing result for each; with an empty
+  changed-document set it asserts the validator isn't called and the step passes.
+- [ ] The contract guide's exit table lists codes 0 to 4 with the R6 meanings and
+  the precedence `3, 1, 2, 4, 0`; it names CI, the workflow skills and pre-commit
+  hooks with an instruction for exit 3 and exit 4; its per-check section says
+  schema routing can't be deselected; its list of selectable codes matches the
+  binary's unknown-code message.
+- [ ] The lifecycle workflow's comments contain a sentence saying the check
+  doesn't verify a PRD is Done or a DESIGN is Current once the PLAN is deleted.
+- [ ] The existing annotation-mode tests in `crates/shirabe/tests` pass, with only
+  the no-files test changed; and the in-repo scripts that call `shirabe validate`
+  pass their existing tests.
+- [ ] The pull request body lists each behaviour change in R14 and closes #363,
+  #380, #388, #349 and #330.
 
 ## Out of Scope
 
@@ -226,8 +274,8 @@ anyone reading annotation text.
   arguably a document defect, but moving it isn't needed to separate the cases
   this PRD targets.
 - A selected check that doesn't apply to any input's format (for example a plan
-  check on a brief) is listed as not run but doesn't change the exit code.
-
+  check on a brief) isn't reported and doesn't change the exit code; only
+  applicable checks left out by `--check` are listed.
 ## Decisions and Trade-offs
 
 - **Exit-code vocabulary: reuse the reserved 3, keep 4 for "not checked".** The
