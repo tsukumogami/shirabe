@@ -813,7 +813,8 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
      reasoning: $rec.reasoning, unparseable: $rec.unparseable}
     + (if (.owe // null) == null then {} else {owe: .owe} end)
     + (if $succ == null then {} else {successor: $succ} end)
-    + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)' > "$T/facts.json" <<< "$WJ" \
+    + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
+    + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" md < "$W/report.json" > "$W/report.md" || die "the report could not be rendered"

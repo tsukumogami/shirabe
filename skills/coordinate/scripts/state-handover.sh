@@ -20,8 +20,9 @@
 # one, so a record with no such row reads as it did before the row existed),
 # work (every
 # Work row, local agents included), standing (every Standing row but a `rule`
-# row, so a record holding rules hands over the same events it did before it
-# held any; the rules are read through state-stored-set.sh --rules), holds
+# or `narrowing` row, so a record holding rules hands over the same events it
+# did before it held any; both are read through state-stored-set.sh --rules,
+# and a successor takes the narrowing rows from the briefs it pins), holds
 # (the Holds section as it stands) and gaps. It also prints the crash set (PRD
 # R17): each worker's pushed_head when kept, reports_to (the row, or null),
 # rules and briefs (their rows' values), friction, and host (record/host).
@@ -470,7 +471,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
                          # it did.
                          | .worker as $w | if ($pending | index($w)) != null then .pending = true else . end
                          | if ($missing | index($w)) != null then .missing = true else . end],
-       work: (.work // []), standing: [(.standing // [])[] | select(.kind != "rule")], holds: (.holds // [])}
+       work: (.work // []), standing: [(.standing // [])[] | select(.kind != "rule" and .kind != "narrowing")], holds: (.holds // [])}
     | if ($pending | length) > 0 then .pending = $pending else . end
     | if ($missing | length) > 0 then .missing = $missing else . end
     | .workers |= map(.worker as $w | if $pushed[0][$w] then . + {pushed_head: $pushed[0][$w]} else . end)
