@@ -117,7 +117,8 @@ request is opened and handed back.
   would race it.
 - **Reuse the classifier for refusals.** Publishing must refuse exactly what
   the skills would read as taken (R14), so it calls `unit-claim.sh read`
-  rather than re-deriving claims.
+  rather than re-deriving claims. `roadmap-issues.sh` doesn't call it today;
+  `publish` adds that call.
 - **Nothing private leaks.** The published issue's text is checked before any
   write, and the step adds nothing of its own to it (R16, R17).
 - **Partial failure is recoverable.** Writes are ordered so each later state
@@ -455,8 +456,10 @@ first refusal:
    a comment by the caller exactly matching `Published as <owner>/<name>#<n>.`
    with `<owner>/<name>` equal to the work repository's canonical name, and
    that issue exists, is open, was opened by the caller and has the supplied
-   title, skip to the remaining writes for that issue; a comment naming an
-   issue that fails any of those refuses, naming it.
+   title, skip reads 5 to 7 and go straight to the remaining writes for that
+   issue (the original may already be closed, which read 5 would refuse as
+   done); a comment naming an issue that fails any of those refuses, naming
+   it.
 5. **The claim.** Run `unit-claim.sh read --issue <original> --parent
    <roadmap issue>` with the per-user setting forced off for that one call.
    Two results are allowed: exit 0 with `claim=free`, and exit 0 with
@@ -534,7 +537,11 @@ from the page and when `CS_SILENT_HOURS` changes alone.
 ### Phase 3: Publishing
 
 Add `publish` and the `check` change to `roadmap-issues.sh`, with tests over
-the stubbed `gh` (run by `scripts/check-skill.sh` with the roadmap
+the stubbed `gh`. The stub in `skills/roadmap/scripts/testdata/gh` answers
+only state, reason, parent and closer today, so it gains the reads publishing
+makes (assignees, closing pull requests, the fields `unit-claim.sh` asks for,
+`repo view --json` with visibility, issues enabled and archived, `issue view`
+with comments) and logs `issue create`, `issue comment` and `issue close` (run by `scripts/check-skill.sh` with the roadmap
 skill's other script suites) for each refusal, the preview without
 `--confirm`, the successful write order, the fixed
 comment, each partial failure and its re-run. Add the `/roadmap` section and

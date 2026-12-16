@@ -48,6 +48,12 @@ section is compared with a `CS_STATES` list and `CS_SILENT_HOURS` in
 
 **Acceptance Criteria**:
 
+- [ ] The stubbed `gh` answers the reads publishing makes (assignees,
+  closing pull requests, the fields `unit-claim.sh read` asks for,
+  `repo view --json` with visibility, issues enabled and archived, and
+  `issue view` with comments) and appends each `issue create`, `issue
+  comment` and `issue close` to a call log; the existing
+  `roadmap-issues_test.sh` cases still pass over the extended stub.
 - [ ] Over the stubbed `gh`, `publish <roadmap> <TAG> --repo <work repo>
   --title-file T --body-file B --confirm --no-pr` exits 0 and prints
   `published`, `commented`, `closed ... not-planned` and `recorded` lines in
@@ -76,7 +82,7 @@ fail naming `contested` as missing from the page.
 
 **Dependencies**: None
 
-**Files**: `scripts/lib/claim-state.sh`, `scripts/lib/claim-state_test.sh`, `docs/guides/taking-work-by-hand.md`, `scripts/taking-work-guide_test.sh`, `scripts/ci/static-checks.list`, `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`
+**Files**: `scripts/lib/claim-state.sh`, `scripts/lib/claim-state_test.sh`, `docs/guides/taking-work-by-hand.md`, `scripts/taking-work-guide_test.sh`, `scripts/ci/static-checks.list`, `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh`
 
 ### Step 2: publishing refuses a taken milestone or unsafe text and previews without writing
 
