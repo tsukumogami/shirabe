@@ -232,6 +232,22 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   one dispatched-by link, to its reviewer (or none), and is joined to the
   earlier run through `chain/parent`, so the origin names the reviewer, never
   the finished predecessor.
+
+  A dispatcher that can't answer is stepped past: one koto records as
+  cancelled (`koto session hierarchy`), or one fenced by a confirmed
+  supersede (`koto session chain`). The recipient is then read from that
+  session's own origin, at most 32 sessions up. This covers a run carried
+  before shirabe 0.67.0, whose dispatched-by link names the run it carried.
+  A session with no origin of its own that superseded another run through
+  koto's fence (a takeover whose route link was never written) takes that
+  run's origin the same way, rather than going to `person:owner`. A walk that
+  stepped past a dead dispatcher and finds no live one is refused with exit 1,
+  field `to`, nothing recorded, and a message naming the sessions it stepped
+  past: give `--to`. It never falls back to `person:owner`, since the chain
+  had a dispatcher. An anchor dispatcher, and a live session that no
+  supersede fenced, are taken as the origin names them. `pass-up` resolves
+  the dispatcher it passes up to the same way; its `--to person:owner` still
+  works when the walk is refused.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't

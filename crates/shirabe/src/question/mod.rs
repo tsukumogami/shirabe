@@ -981,33 +981,91 @@ fn state_ok(s: &str) -> bool {
     }
 }
 
+/// The most sessions [`default_recipient`] steps through looking for a live
+/// dispatcher. It bounds a cycle in a damaged record; a walk that reaches
+/// it is refused, not guessed.
+const MAX_ORIGIN_HOPS: usize = 32;
+
 /// The default recipient: the session's dispatcher, or person:owner when
 /// nothing dispatched it. `true` when the origin reads unrecorded.
+///
+/// A dispatcher that can no longer answer is stepped past: one koto records
+/// as cancelled, or one a confirmed supersede fenced (`koto session chain`).
+/// The walk goes on from that session's own origin. A session with no
+/// origin of its own that superseded another run, a takeover through koto's
+/// fence, takes that run's place, and the walk goes on from its origin.
+/// This is how a carried run finds the session that dispatched its chain
+/// when its own link names the run it carried (a carry written before the
+/// coordinate opener kept routes apart) or when it holds no link at all.
+///
+/// A walk that stepped past a dead dispatcher and finds no live one (the
+/// chain ends with no origin, an unrecorded one, or after
+/// [`MAX_ORIGIN_HOPS`]) is refused, so nothing is recorded and the raiser
+/// names `--to`. It never falls back to person:owner: the chain had a
+/// dispatcher, and the owner isn't it. An anchor dispatcher is taken as
+/// koto names it.
 fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
-    let o = koto::run(&["session", "origin", "--", session])?;
-    let origin = o.get("origin").cloned().unwrap_or(Value::Null);
-    let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
-    match state {
-        "dispatched" => {
-            let d = origin
-                .get("dispatcher")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let kind = match origin.get("dispatcher_kind").and_then(Value::as_str) {
-                Some("anchor") => "anchor",
-                _ => "session",
-            };
-            if !name_ok(d) {
-                return Err(Failure::refused(
-                    "to",
-                    format!("koto names a dispatcher for {session} that is not a session name; give --to"),
-                ));
+    let mut at = session.to_string();
+    // The dead dispatchers stepped past, for the refusal.
+    let mut dead: Vec<String> = Vec::new();
+    for _ in 0..MAX_ORIGIN_HOPS {
+        let o = koto::run(&["session", "origin", "--", &at])?;
+        let origin = o.get("origin").cloned().unwrap_or(Value::Null);
+        let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
+        match state {
+            "dispatched" => {
+                let d = origin
+                    .get("dispatcher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let anchor =
+                    origin.get("dispatcher_kind").and_then(Value::as_str) == Some("anchor");
+                if !name_ok(d) {
+                    return Err(Failure::refused(
+                        "to",
+                        format!("koto names a dispatcher for {at} that is not a session name; give --to"),
+                    ));
+                }
+                if anchor {
+                    return Ok((format!("anchor:{d}"), false));
+                }
+                if dead.iter().any(|s| s == d) || d == session {
+                    break;
+                }
+                if koto::cancelled(d)? || koto::supersedes(d)?.fenced {
+                    dead.push(d.to_string());
+                    at = d.to_string();
+                    continue;
+                }
+                return Ok((format!("session:{d}"), false));
             }
-            Ok((format!("{kind}:{d}"), false))
+            "none" => {
+                // A takeover through koto's fence holds no link of its own;
+                // the run it superseded stands in its place.
+                if let Some(p) = koto::supersedes(&at)?.superseded {
+                    if p != session && !dead.contains(&p) && name_ok(&p) {
+                        dead.push(p.clone());
+                        at = p;
+                        continue;
+                    }
+                    break;
+                }
+                if at == session {
+                    return Ok((format!("person:{OWNER}"), false));
+                }
+                break;
+            }
+            _ if at == session => return Ok((format!("person:{OWNER}"), true)),
+            _ => break,
         }
-        "none" => Ok((format!("person:{OWNER}"), false)),
-        _ => Ok((format!("person:{OWNER}"), true)),
     }
+    Err(Failure::refused(
+        "to",
+        format!(
+            "{session}'s dispatcher can't answer and no live dispatcher was found above it (stepped past {}); nothing was recorded. Give --to session:<name> naming the session that dispatched this run, or --to person:{OWNER}",
+            dead.join(", ")
+        ),
+    ))
 }
 
 /// The koto name a `session:` or `anchor:` recipient names, with whether it

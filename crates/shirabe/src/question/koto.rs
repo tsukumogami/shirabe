@@ -710,6 +710,76 @@ pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, S
     Ok(Some((names[..at].to_vec(), names[at + 1..].to_vec())))
 }
 
+/// Where `session` stands in its succession chain (`koto session chain
+/// --json`): the run it superseded, and whether a later run superseded it.
+/// koto lists a member only once it has verified the hop to it (a hop it
+/// can't verify ends the stretch), so a `supersede` join between two
+/// listed members is a confirmed supersede. A `continues` join without the
+/// fence counts for neither. A koto with no `session chain` command, or a
+/// chain that doesn't name the session, has neither.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Succession {
+    pub superseded: Option<String>,
+    pub fenced: bool,
+}
+
+pub fn supersedes(session: &str) -> Result<Succession, Refused> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(Succession::default()),
+        Err(r) => return Err(r),
+    };
+    Ok(succession_of(&v, session))
+}
+
+fn succession_of(v: &Value, session: &str) -> Succession {
+    let stretches = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for s in stretches {
+        let members = s
+            .get("members")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let name = |m: &Value| m.get("name").and_then(Value::as_str).map(str::to_string);
+        let by_supersede =
+            |m: &Value| m.get("joined_by").and_then(Value::as_str) == Some("supersede");
+        let Some(at) = members
+            .iter()
+            .position(|m| name(m).as_deref() == Some(session))
+        else {
+            continue;
+        };
+        let superseded = if at > 0 && by_supersede(&members[at]) {
+            name(&members[at - 1])
+        } else {
+            None
+        };
+        let fenced = members.get(at + 1).is_some_and(by_supersede);
+        return Succession { superseded, fenced };
+    }
+    Succession::default()
+}
+
+/// Whether koto records `session` as cancelled: its own member in `koto
+/// session hierarchy --json` carries `close_kind` `cancelled`. `koto status`
+/// doesn't say; a cancelled run reads as not terminal there.
+pub fn cancelled(session: &str) -> Result<bool, Refused> {
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    Ok(h.get("members")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .any(|m| {
+            m.get("name").and_then(Value::as_str) == Some(session)
+                && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
+        }))
+}
+
 pub struct History {
     pub raw: Value,
 }

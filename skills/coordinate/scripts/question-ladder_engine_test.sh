@@ -6,7 +6,8 @@
 #
 # Five sessions of a two-state template: director, manager (dispatched by
 # director), and w1, w2, w3 (dispatched by manager), so koto's origin gives
-# each worker manager as its dispatcher and manager director.
+# each worker manager as its dispatcher and manager director. The carried
+# cases open their own runs of the same template.
 #
 # An owner's answer comes from a recorded harness session, never a live
 # prompt, as scripts/question-commands_test.sh records one: a record built
@@ -41,6 +42,14 @@
 #     settle --moot with the person's ruling closes it as a session's answer
 #     whose text names no option, so no owner answer exists for its label and
 #     pending at manager no longer lists it
+#   carried: a run whose dispatched-by link names the cancelled run it
+#     carried (the link a carry wrote before shirabe 0.67.0) raises with no
+#     --to to manager, the chain's dispatcher; pending at manager lists it and
+#     manager's settle closes it. A takeover through koto's fence with no link
+#     of its own raises to the superseded run's dispatcher, not the owner
+#     (skipped on a koto with no session chain). A chain whose cancelled
+#     dispatcher has no live one above it is refused naming --to, nothing
+#     recorded; a live dispatcher is still the recipient
 #
 # Not here: a leg whose result payload names a question identity waiting
 # until koto shows that question closed. wait-target_test.sh proves its
@@ -443,5 +452,67 @@ if [ "$(jq '.answers | length' "$T/precedent.json")" = 0 ] \
 else
     fail "precedent $(cat "$T/precedent.json"), pending $(jq -c '.questions' "$T/pending-manager.json")"
 fi
+
+# --- a carried run's default recipient (shirabe#2644) -------------------------
+
+# A carry written before the coordinate opener kept routes apart linked the
+# new run to the run it carried as its dispatcher; the run it carried was
+# then cancelled. Raised with no --to, the question goes to the session that
+# dispatched the chain, which lists it and settles it.
+start coordinate-carry-20261207T130024Z --dispatched-by manager
+start coordinate-carry-20261207T172505Z --dispatched-by coordinate-carry-20261207T130024Z
+koto cancel coordinate-carry-20261207T130024Z > /dev/null 2> "$T/cancel.err" || fail "koto cancel: $(cat "$T/cancel.err")"
+raise coordinate-carry-20261207T172505Z merge "Should the pull request merge now?" || finish
+QC=$QID
+A=$(addressee "$QC")
+[ "$A" = session:manager ] && pass "a carry linked to its cancelled predecessor raises to manager, the chain's dispatcher" \
+    || fail "the carried run's question waits on $A, not session:manager"
+pending manager && N=$(jq --arg q "$QC" '[.questions[] | select(.identity == $q)] | length' "$T/pending-manager.json")
+[ "${N:-}" = 1 ] && pass "  ... pending at manager lists it" || fail "  ... pending at manager lists it ${N:-?} times"
+run settle question settle "$QC" --in manager --chosen SQLite --reason "the checks are green"
+history "$QC"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.open' "$T/history.json")" = false ]; then
+    pass "  ... and manager's answer settles it"
+else
+    fail "  ... manager's settle exited $RC: $(cat "$T/settle.out" "$T/settle.err"); open $(jq -r '.open' "$T/history.json")"
+fi
+
+# A takeover through koto's fence (init --continues --supersede) that holds
+# no link of its own takes the place of the run it superseded: the question
+# goes to that run's dispatcher, not to the owner. Needs `koto session chain`.
+if koto session chain --help > /dev/null 2>&1; then
+    start coordinate-fence-20261207T130024Z --dispatched-by manager
+    FS=$(koto status coordinate-fence-20261207T130024Z 2> /dev/null | jq -r '.current_state')
+    start coordinate-fence-20261207T172505Z --continues coordinate-fence-20261207T130024Z --supersede --expect-state "$FS"
+    raise coordinate-fence-20261207T172505Z merge "Should the pull request merge now?" || finish
+    A=$(addressee "$QID")
+    [ "$A" = session:manager ] && pass "a takeover with no link of its own raises to the superseded run's dispatcher" \
+        || fail "the takeover's question waits on $A, not session:manager"
+else
+    echo "SKIP: this koto has no session chain; the takeover case did not run"
+fi
+
+# A chain whose dispatcher is cancelled and that has no live dispatcher above
+# it is refused, nothing recorded, naming --to.
+start coordinate-orphan-20261207T130024Z
+start coordinate-orphan-20261207T172505Z --dispatched-by coordinate-orphan-20261207T130024Z
+koto cancel coordinate-orphan-20261207T130024Z > /dev/null 2>&1
+content "$T/c.json" merge "Should the pull request merge now?"
+OA=$(attempt coordinate-orphan-20261207T172505Z) || fail "an attempt in the orphan run: $(cat "$T/att.err")"
+koto decisions list coordinate-orphan-20261207T172505Z --format v1 > "$T/orphan-before.json" 2> /dev/null
+run oraise question raise --in coordinate-orphan-20261207T172505Z --content "$T/c.json" --attempt "$OA"
+koto decisions list coordinate-orphan-20261207T172505Z --format v1 > "$T/orphan-after.json" 2> /dev/null
+if [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field' "$T/oraise.out")" = to ] \
+    && jq -e '.error.message | contains("--to") and contains("nothing was recorded")' "$T/oraise.out" > /dev/null \
+    && [ "$(jq '.decisions | length' "$T/orphan-after.json")" = "$(jq '.decisions | length' "$T/orphan-before.json")" ]; then
+    pass "a chain with no live dispatcher is refused (exit 1) naming --to, nothing recorded"
+else
+    fail "the orphan raise exited $RC: $(cat "$T/oraise.out" "$T/oraise.err")"
+fi
+
+# An ordinary live dispatcher is still the recipient.
+raise w1 guard "Which store should the guard cache use?" || finish
+[ "$(addressee "$QID")" = session:manager ] && pass "a run whose dispatcher is live raises to it" \
+    || fail "w1's question waits on $(addressee "$QID")"
 
 finish
