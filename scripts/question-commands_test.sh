@@ -44,6 +44,10 @@
 #     a reply to a message that didn't name the question's header is refused;
 #     the owner's words (--words) reach koto and are stored.
 #     Skipped, saying so, under a koto whose decisions answer has no --typed
+#   every answer case installs harness records under a stand-in account home
+#     (KOTO_TEST_ACCOUNT_HOME, read only by debug builds of koto and
+#     shirabe), never the real one; all of them are skipped, saying so, unless
+#     both binaries read it
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -93,11 +97,21 @@ done
 T=$(mktemp -d "${TMPDIR:-/tmp}/question-commands-test.XXXXXX") || { fail "mktemp failed"; finish; }
 # Kept answers go under the run's own state directory, never the account's.
 export XDG_STATE_HOME="$T/state"
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+# Harness records go under a stand-in account home in the run's directory,
+# never the real ~/.claude/projects, which other tools read. koto and shirabe
+# read the account home from the user database, and only their debug builds
+# read KOTO_TEST_ACCOUNT_HOME first; a release build carries no trace of the
+# name. When either binary lacks it, every case that needs a harness record
+# is skipped, saying so.
+export KOTO_TEST_ACCOUNT_HOME="$T/account"
+mkdir -p "$KOTO_TEST_ACCOUNT_HOME/.claude/projects" || { fail "cannot make the stand-in account home"; finish; }
+reads_test_home() { LC_ALL=C grep -a -q KOTO_TEST_ACCOUNT_HOME "$1" 2>/dev/null; }
+REDIRECTED=0
+if reads_test_home "$(command -v koto)" && reads_test_home "$SHIRABE"; then
+    REDIRECTED=1
+fi
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
-    [ -n "$RECORDS" ] && rm -rf "$RECORDS"
     return 0
 }
 ktg_on_exit cleanup
@@ -289,12 +303,15 @@ fi
 
 # --- answer ------------------------------------------------------------------
 
+# Every case from here to the twenty-question limit installs a harness record,
+# so it runs only where both binaries read the stand-in account home.
+if [ "$REDIRECTED" = 1 ]; then
+
 # koto records an answer in the session that gives it, never in the asker's:
 # the owner answers solo's questions from manager.
 
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-question-commands-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+RECORDS=$(mktemp -d "$KOTO_TEST_ACCOUNT_HOME/.claude/projects/shirabe-question-commands-test.XXXXXX") \
+    || { fail "mktemp under the stand-in account home failed"; finish; }
 
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
@@ -598,6 +615,10 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
+fi
+
+else
+    echo "SKIP: koto ($(command -v koto)) or shirabe ($SHIRABE) is not a debug build reading KOTO_TEST_ACCOUNT_HOME -- the answer and typed-answer cases did not run, since they would write harness records under the real account home"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

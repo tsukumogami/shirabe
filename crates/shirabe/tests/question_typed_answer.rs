@@ -8,10 +8,10 @@
 //! option or the owner's words, and koto checks them against the record.
 //! What real koto decides is in scripts/question-commands_test.sh.
 //!
-//! The record is read where koto reads it, under the account's home from
-//! the user database, so each test writes its record there, in a project
-//! directory and under a harness session id of its own, and removes the
-//! directory when it is done, as scripts/question-commands_test.sh does.
+//! The record is read where koto reads it, under the account's home. Each
+//! test points that home at a directory under the stand-in's own root
+//! through `KOTO_TEST_ACCOUNT_HOME`, which only debug builds of shirabe and
+//! koto read, so no test writes into the real `~/.claude/projects`.
 
 mod guard_records;
 mod question_support;
@@ -31,31 +31,10 @@ fn guard_fixture(name: &str) -> PathBuf {
         .join(format!("{name}.record.jsonl"))
 }
 
-/// The account's home directory from the user database, where koto and
-/// shirabe read a typed reply's record.
-fn account_home() -> PathBuf {
-    use std::ffi::CStr;
-    // SAFETY: getpwuid_r writes only into the buffers passed, which outlive
-    // the read of `pw_dir`.
-    unsafe {
-        let mut pwd: libc::passwd = std::mem::zeroed();
-        let mut buf = vec![0 as libc::c_char; 16 * 1024];
-        let mut result: *mut libc::passwd = std::ptr::null_mut();
-        let rc = libc::getpwuid_r(
-            libc::getuid(),
-            &mut pwd,
-            buf.as_mut_ptr(),
-            buf.len(),
-            &mut result,
-        );
-        assert!(rc == 0 && !result.is_null(), "no account home");
-        PathBuf::from(CStr::from_ptr(pwd.pw_dir).to_str().unwrap())
-    }
-}
-
-/// A project directory under the account's home holding the record of a
-/// harness session id of its own; removed when dropped.
+/// A project directory under the stand-in account home holding the record
+/// of a harness session id of its own.
 struct Home {
+    account: PathBuf,
     dir: PathBuf,
     hid: String,
 }
@@ -66,33 +45,26 @@ impl Home {
     }
 }
 
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// A fresh [`Home`] holding `fixture` as its record, or no record at all.
-fn harness(_s: &Standin, fixture: Option<&str>) -> Home {
+/// A fresh [`Home`] under `s`'s account home, holding `fixture` as its
+/// record, or no record at all. The account home is removed with `s`.
+fn harness(s: &Standin, fixture: Option<&str>) -> Home {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
     let tag = format!(
-        "{}.{}.{}",
+        "{}-{}",
         std::process::id(),
-        N.fetch_add(1, Ordering::SeqCst),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        N.fetch_add(1, Ordering::SeqCst)
     );
-    let dir = account_home()
+    let account = s.root.join("account");
+    let dir = account
         .join(".claude/projects")
-        .join(format!("shirabe-typed-answer-test.{tag}"));
+        .join(format!("shirabe-typed-answer-test-{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
     let home = Home {
+        account,
         dir,
         // Letters, digits and dashes only, as niwa names a ledger file.
-        hid: format!("shirabe-typed-test-{}", tag.replace('.', "-")),
+        hid: format!("shirabe-typed-test-{tag}"),
     };
     if let Some(f) = fixture {
         guard_records::place_record(&guard_fixture(f), &home.record());
@@ -116,6 +88,7 @@ fn answer_typed(
     args.extend_from_slice(flag);
     let mut c = s.cmd(&args);
     c.env_remove("CLAUDE_CONFIG_DIR")
+        .env("KOTO_TEST_ACCOUNT_HOME", &h.account)
         .env("SHIRABE_PRE_ACTION_HOOK", "off");
     for (k, v) in env {
         c.env(k, if *v == "HID" { h.hid.as_str() } else { v });
@@ -588,4 +561,36 @@ fn a_record_koto_cannot_find_is_refused_before_koto_is_asked() {
         String::from_utf8_lossy(&out.stdout)
     );
     assert!(s.log().is_empty(), "{:?}", s.log());
+}
+
+#[test]
+fn a_test_account_home_naming_no_usable_directory_is_ignored() {
+    // Debug builds read KOTO_TEST_ACCOUNT_HOME only when it names an
+    // existing absolute directory; otherwise the user database's home, never
+    // $HOME, so the record under the stand-in home is not found.
+    let s = Standin::new();
+    typed_koto(&s);
+    let h = harness(&s, Some("typed-later-turn"));
+    let file = s.root.join("not-a-dir");
+    std::fs::write(&file, "x").unwrap();
+    let missing = s.root.join("missing").display().to_string();
+    let file = file.display().to_string();
+    let home = h.account.display().to_string();
+    for value in [missing.as_str(), file.as_str(), "account", ""] {
+        let mut c = s.cmd(&["answer", QUESTION, "--in", "manager", "--typed", "--words"]);
+        c.env_remove("CLAUDE_CONFIG_DIR")
+            .env("SHIRABE_PRE_ACTION_HOOK", "off")
+            .env("HOME", &home)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("CLAUDE_CODE_SESSION_ID", &h.hid)
+            .env("KOTO_TEST_ACCOUNT_HOME", value);
+        let out = c.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(9),
+            "{value:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(answers(&s).is_empty(), "{value:?}: {:?}", s.log());
+    }
 }

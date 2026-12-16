@@ -22,8 +22,23 @@ use crate::question_guard::QUESTION_TOOL;
 /// The longest record line read (koto's own bound).
 const MAX_LINE: u64 = 16 << 20;
 
-/// The account's home directory from the user database.
+/// The account's home directory from the user database, never from `$HOME`,
+/// as koto finds it.
+///
+/// A debug build reads `KOTO_TEST_ACCOUNT_HOME` first, the variable a debug
+/// koto reads, so the two read the same place. It exists so the test suites
+/// put the harness records they make in a temporary directory instead of the
+/// real `~/.claude/projects`, which other tools read. It counts only when it
+/// names an existing absolute directory, and is ignored otherwise; nothing
+/// falls back to `$HOME`. Release builds compile it out, so an installed
+/// shirabe trusts only the user database. No other code reads the variable.
 pub fn account_home() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("KOTO_TEST_ACCOUNT_HOME").map(PathBuf::from) {
+        if dir.is_absolute() && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            return Some(dir);
+        }
+    }
     // SAFETY: getpwuid_r writes into the buffers we own; the returned pointer
     // aliases `pwd`, which outlives the read.
     unsafe {
