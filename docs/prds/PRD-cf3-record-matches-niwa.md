@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A /coordinate manager decides how many workers are active, which unit each
   worker holds, and each unit's branch and pull request from its own record,
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-cf3-record-matches-niwa](docs/briefs/BRIEF-cf3-record-matches-niwa.md); carried in Absorbed Brief.
 
@@ -435,6 +435,6 @@ Parent links are missing for many instances, so they serve only to find orphans.
 
 ## Downstream Artifacts
 
-- `docs/designs/DESIGN-cf3-record-matches-niwa.md` (planned): how the identity is
+- `docs/designs/current/DESIGN-cf3-record-matches-niwa.md` (planned): how the identity is
   kept, how the reads are shared across scripts, and how the refresh writes
   through the record's checks.
