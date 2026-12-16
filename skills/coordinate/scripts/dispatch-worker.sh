@@ -17,10 +17,18 @@
 #
 # Inputs, read from the session's context (never from arguments):
 #
-#   dispatch_topic     the topic pick chose; written fresh on the edge into
-#                      dispatch_check and passed through to dispatch
+#   coord/dispatch_check.json
+#                      the detail dispatch_check sealed (deferral-check.sh):
+#                      its `topic` is the topic a new dispatch takes, read
+#                      only when its `verdict` is `ok`. Not dispatch_topic,
+#                      which only the edge from pick writes, so a redispatch
+#                      from failure would find the last unit pick chose there
+#                      (shirabe#2756). A detail that is missing, unreadable,
+#                      not a passing verdict or names no valid topic exits 2
+#                      with nothing written
 #   brief_input.json   the brief input (see render-brief.sh); its topic must
-#                      equal dispatch_topic, or report_topic under --rebrief.
+#                      equal that sealed topic, or report_topic under
+#                      --rebrief and --releg.
 #                      Its optional `grant` is what the worker is dispatched
 #                      holding: the authorities for the landing steps the
 #                      brief hands it (merge-pr, close-issue, cut-release),
@@ -379,7 +387,7 @@
 # the run over (docs/designs/DESIGN-coordinate-successor-role.md). The
 # coordinator runs it from the hub, or at discipline scope from rotation_end,
 # at any unit state: it reads no pick fact, no coord/pick.json, no
-# dispatch_topic and no brief_input.json, so an owed verdict, a pause, a
+# coord/dispatch_check.json and no brief_input.json, so an owed verdict, a pause, a
 # parked decision or an empty scope doesn't stop it. Its
 # input is successor_input.json, from the session's context: a brief input
 # (render-brief.sh) with its topic, authority, goal, checkpoints, acceptance
@@ -610,7 +618,17 @@ read_inputs() {
     if [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
         TOPIC=$(ctx report_topic) || die 2 "cannot read report_topic from the session's context"
     else
-        TOPIC=$(ctx dispatch_topic) || die 2 "cannot read dispatch_topic from the session's context"
+        # The topic dispatch_check passed, never dispatch_topic: the pick edge
+        # alone writes that key, so a redispatch reached from failure still
+        # holds the last unit pick chose there (shirabe#2756). On a visit from
+        # pick the sealed topic is the one pick just wrote, so the one read
+        # covers both paths.
+        ctx coord/dispatch_check.json >"$WORK/dispatch_check.json" 2>/dev/null ||
+            die 2 "cannot read coord/dispatch_check.json from the session's context"
+        TOPIC=$(jq -r 'if type == "object" and .verdict == "ok" then (.topic // "" | strings) else empty end' \
+            "$WORK/dispatch_check.json" 2>/dev/null) ||
+            die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
+        [ -n "$TOPIC" ] || die 2 "coord/dispatch_check.json records no passed topic: dispatch_check did not pass this dispatch"
     fi
     dc_valid_topic "$TOPIC" || die 2 "the topic in context isn't a valid topic: $TOPIC"
     [ "$IN_TOPIC" = "$TOPIC" ] || die 2 "brief_input.json names topic [$IN_TOPIC], not [$TOPIC]"

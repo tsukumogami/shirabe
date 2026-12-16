@@ -536,6 +536,7 @@ jq -nc '{topic: "feat-x", repo: "acme/widgets", entry_point: "deliver", entry_ar
     goal: "The registry ships.", unit: "Feature 2: Registry", checkpoints: ["The PR is ready."],
     acceptance: ["It registers a plugin."], dispatcher_session: "coord-alpha"}' | koto context add "$S" brief_input.json
 printf 'feat-x' | koto context add "$S" dispatch_topic
+printf '{"verdict":"ok","topic":"feat-x"}' | koto context add "$S" coord/dispatch_check.json
 jq -nc '{scope: "roadmap", name: "plugin-system", units: [{unit: "Feature 2", number: 2, title: "Registry"}]}' | koto context add "$S" coord/pick.json
 : > "$NIWA_CALLS"
 OUT=$(cd "$WS" && NIWA_LISTING="$T/sk-listing.json" NIWA_HEX=1a2b3c4d bash "$HERE/dispatch-worker.sh" --session "$S" 2>"$T/sk-dw.err")

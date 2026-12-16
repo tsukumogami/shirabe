@@ -245,8 +245,10 @@ successor() {
 worker() {
     brief mv1 "$1" deliver mv1 executing > "$T/wb.json"
     printf 'mv1' > "$T/topic"
+    printf '{"verdict":"ok","topic":"mv1"}' > "$T/sealed"
     (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/wb.json" > /dev/null &&
-        koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null)
+        koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null &&
+        koto context add "$S" coord/dispatch_check.json --from-file "$T/sealed" > /dev/null)
     : > "$T/work/.niwa/workspace.toml"
     WO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" 2> "$T/wk.err"); WRC=$?
     WE=$(cat "$T/wk.err")
@@ -555,8 +557,10 @@ for c in ci-noopen:noopen ci-paused:paused ci-parked:parked; do
         BEFORE=$(shape)
         brief issue-12 "#12" work-on "#12" executing > "$T/wb.json"
         printf 'issue-12' > "$T/topic"
+        printf '{"verdict":"ok","topic":"issue-12"}' > "$T/sealed"
         (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/wb.json" > /dev/null &&
-            koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null)
+            koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null &&
+            koto context add "$S" coord/dispatch_check.json --from-file "$T/sealed" > /dev/null)
         : > "$T/work/.niwa/workspace.toml"
         (cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" > /dev/null 2> "$T/wk.err"); WRC=$?
         rm -f "$T/work/.niwa/workspace.toml"
