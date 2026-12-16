@@ -304,7 +304,10 @@
 # join, and coord/predecessor names it for this skill's readers. A carry
 # writes both as soon as it lands; a write that fails twice is said on stderr
 # and the run goes on. Runs opened before the join held the earlier run as a
-# dispatched-by link, and the readers still accept that link.
+# dispatched-by link, and the readers still accept that link. A carry also
+# writes one key in the run it carried, coord/carried-by naming the new run
+# (carry_point), so a question from a worker the carried run dispatched goes
+# to the new run; a carry that fails after writing it takes it back.
 #
 # --brief <path> names the brief file a dispatched start was given
 # (render-brief.sh puts it on the brief's opener line). It is checked before
@@ -478,6 +481,34 @@ join_pred() {
             || printf '%s' "$2" | "$KOTO" context add "$1" "$k" > /dev/null 2>&1 \
             || echo "coordinate-open: $1's $k naming $2 wasn't written (two attempts); $1 is open but outside $2's hierarchy, so koto may reclaim it on its own schedule" >&2
     done
+}
+# carry_point: a carry's forward pointer. coord/carried-by in the run carried
+# ($CARRY_FROM) names the new run ($SESSION), written whole with no newline.
+# A worker the carried run dispatched still names it as its dispatcher, and
+# chain/parent is written only in the new run, so without this key `shirabe
+# question raise` from that worker finds a cancelled dispatcher with no
+# successor and steps past it to its dispatcher. The raise reads the key only
+# for a cancelled dispatcher. Written after the copy is checked and before
+# cancel_others, so the pointer is in place when the run is cancelled; a
+# cancel_others that fails takes it back (carry_unpoint), and a failed carry
+# leaves the source as it was. A key already there from an earlier carry of
+# the same run is replaced. A write that fails is said on stderr and the
+# carry stands: those workers' questions go to the carried run's dispatcher.
+CARRY_POINTED=
+carry_point() {
+    printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || { echo "coordinate-open: $CARRY_FROM's coord/carried-by naming $SESSION wasn't written (two attempts); a question from a worker $CARRY_FROM dispatched goes to $CARRY_FROM's dispatcher, not to $SESSION" >&2; return 0; }
+    CARRY_POINTED=1
+}
+# carry_unpoint: take back carry_point's key once the carry fails after it.
+# A removal that fails is said, naming the command; the key is read only
+# once its run is cancelled.
+carry_unpoint() {
+    [ -n "$CARRY_POINTED" ] || return 0
+    "$KOTO" context remove "$CARRY_FROM" coord/carried-by < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $CARRY_FROM's coord/carried-by still names $SESSION, though the carry failed; remove it with koto context remove $CARRY_FROM coord/carried-by" >&2
+    CARRY_POINTED=
 }
 # link_route <run> [<predecessor>]: write the run's route. A --dispatched-by
 # naming a session outside this scope is the route; one naming a run of
@@ -2225,11 +2256,12 @@ RC=$?
 cancel_others() {
     local live id out
     live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all 2>/dev/null)
-    case $? in 0|1) ;; *) echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    case $? in 0|1) ;; *) carry_unpoint; echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
     for id in $live; do
         [ "$id" = "$SESSION" ] && continue
         out=$("$KOTO" cancel "$id" </dev/null) || {
             case "$out" in *session_migrated*) continue ;; esac
+            carry_unpoint
             echo "failed=cancel"; echo "coordinate-open: could not cancel the live run $id" >&2; exit 1
         }
         echo "cancelled=$id"
@@ -2329,6 +2361,7 @@ if [ -n "$CARRY_FROM" ]; then
     # route is written after session=. A failed join is said on stderr; the
     # carry stands.
     join_pred "$SESSION" "$CARRY_FROM"
+    carry_point
     cancel_others
     # The run chain, once the source is cancelled so chain-start follows the
     # link to it. The carry's record/meta already holds it, so this writes

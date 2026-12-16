@@ -261,11 +261,15 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   run is the raiser or another member of the raiser's own chain: then the
   fenced run was the raiser's predecessor, and the recipient is read from the
   fenced run's own origin. One koto records as cancelled
-  (`koto session hierarchy`) with no run superseding it is stepped past to
-  its own origin. A successor that is dead too is judged the same way, at
-  most 32 sessions in all. This covers a run carried before shirabe 0.67.0,
-  whose dispatched-by link names the run it carried, and a worker whose
-  coordinator was taken over.
+  (`koto session hierarchy`) with no run superseding it is replaced by the
+  run that carried it, when its `coord/carried-by` key names one (a
+  `/coordinate` carry writes that key in the run it carried), and otherwise
+  stepped past to its own origin. The key is read only for a cancelled
+  dispatcher, so a raise to a live one costs no extra read. A successor or
+  carrier that is dead too is judged the same way, at most 32 sessions in
+  all. This covers a run carried before shirabe 0.67.0, whose dispatched-by
+  link names the run it carried, a worker whose coordinator was taken over,
+  and a worker whose coordinator was carried into a new run.
   A session with no origin of its own that superseded another run through
   koto's fence (a takeover whose route link was never written) takes that
   run's origin the same way. A takeover chain that never had a dispatcher
@@ -338,6 +342,17 @@ isn't listed, wherever it waits. With no position at all, `pending` fails
 (exit 1) naming `--in`; it never lists the whole store. `--person` takes only
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
+
+A session that took an earlier run's place also lists what waits on it in
+that run's tree, since a worker the earlier run dispatched sits there: the
+runs it superseded through koto's fence (`koto session chain`), and the runs
+a `/coordinate` carry carried into it, each found through its
+`coord/predecessor` key and counted only when that run's `coord/carried-by`
+names it back. Every listing reads its own `coord/predecessor` for this, one
+`koto context get`. At most the nearest three earlier runs are read, each
+with a combined read under the same cap; the rest are named in
+`tree_unread`. A key read that fails leaves out only the run it would have
+found.
 
 The combined read shipped in koto 0.48.0. With an older koto, `pending`
 exits 3 naming the version it needs, and calls nothing past the version read.

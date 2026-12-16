@@ -1055,14 +1055,17 @@ fn standing(d: &str, deadline: Instant) -> Standing {
 ///   run's own chain, the fenced run was the raising run's predecessor, not
 ///   its dispatcher, so the walk goes on from the fenced run's own origin;
 /// - one koto records as cancelled (`koto session hierarchy`, read only when
-///   no fence was found), with no run superseding it, is stepped past to its
-///   own origin.
+///   no fence was found), with no run superseding it, is replaced by the run
+///   that carried it when it names one ([`koto::CARRIED_BY`], read only for
+///   a cancelled dispatcher), and otherwise stepped past to its own origin.
+///   A carry pointer naming the raising run, or a run the walk already
+///   passed, is taken as no pointer.
 ///
-/// A successor that is dead too is judged the same way. A session with no
-/// origin of its own that superseded another run, a takeover through koto's
-/// fence, takes that run's place, and the walk goes on from its origin; a
-/// takeover chain that ends with no dispatcher anywhere goes to the owner, as
-/// a run nothing dispatched does. This is how a carried run finds the session
+/// A successor or carrier that is dead too is judged the same way. A session
+/// with no origin of its own that superseded another run, a takeover through
+/// koto's fence, takes that run's place, and the walk goes on from its
+/// origin; a takeover chain that ends with no dispatcher anywhere goes to the
+/// owner, as a run nothing dispatched does. This is how a carried run finds the session
 /// that dispatched its chain when its own link names the run it carried (a
 /// carry written before the coordinate opener kept routes apart) or when it
 /// holds no link at all.
@@ -1124,8 +1127,30 @@ fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), 
                             if !passed.contains(&d) {
                                 passed.push(d.clone());
                             }
-                            at = d;
-                            continue 'walk;
+                            // A run a carry replaced names the run that
+                            // carried it; that run is judged in its place.
+                            // One already passed, or the raiser itself, is
+                            // no successor: step past to the cancelled run's
+                            // own origin, as with no pointer.
+                            let carrier = koto::by(deadline, || koto::carried_by(&d));
+                            match carrier {
+                                Some(c)
+                                    if name_ok(&c)
+                                        && c != session
+                                        && !passed.contains(&c)
+                                        && !seen.contains(&c) =>
+                                {
+                                    hops += 1;
+                                    if hops >= MAX_ORIGIN_HOPS {
+                                        break 'walk;
+                                    }
+                                    d = c;
+                                }
+                                _ => {
+                                    at = d;
+                                    continue 'walk;
+                                }
+                            }
                         }
                         Standing::Fenced(newest) => {
                             if !passed.contains(&d) {
@@ -1950,7 +1975,7 @@ fn with_succession(
 ) -> Value {
     let (older, newer) = match koto::succession(own) {
         Ok(Some(chain)) => chain,
-        Ok(None) => return v,
+        Ok(None) => (Vec::new(), Vec::new()),
         Err(why) => {
             add_unread(
                 &mut v,
@@ -1990,9 +2015,36 @@ fn with_succession(
                 .map(str::to_string)
         })
         .collect();
+    // The earlier runs to read, nearest first: the runs `own` was carried
+    // from, then each run it superseded with the runs that one was carried
+    // from. Collection stops one past the reads, so a longer history is
+    // said to be unread.
+    let deadline = started + cap;
+    let mut earlier: Vec<String> = Vec::new();
+    let superseded: Vec<String> = older.iter().rev().cloned().collect();
+    'collect: for run in std::iter::once(own.to_string()).chain(superseded) {
+        let mut r = run;
+        loop {
+            if r != own {
+                // Met before: its carries are already followed, and a
+                // cycle of carry keys ends here.
+                if earlier.contains(&r) {
+                    break;
+                }
+                if earlier.len() > PREDECESSOR_READS {
+                    break 'collect;
+                }
+                earlier.push(r.clone());
+            }
+            match koto::by(deadline, || koto::carried_from(&r)) {
+                Some(p) if p != own => r = p,
+                _ => break,
+            }
+        }
+    }
     let mut added = Vec::new();
     let mut unread = Vec::new();
-    for pred in older.iter().rev().take(PREDECESSOR_READS) {
+    for pred in earlier.iter().take(PREDECESSOR_READS) {
         let left = cap.saturating_sub(started.elapsed());
         let read = if left.is_zero() {
             Err(format!(
@@ -2031,6 +2083,12 @@ fn with_succession(
                 "{} earlier runs of {own} before the nearest {PREDECESSOR_READS}",
                 older.len() - PREDECESSOR_READS
             ),
+            "reason": "a listing reads only the nearest earlier runs for questions carried in",
+        }));
+    } else if earlier.len() > PREDECESSOR_READS {
+        unread.push(json!({
+            "machine": "this machine",
+            "part": format!("earlier runs of {own} before the nearest {PREDECESSOR_READS}"),
             "reason": "a listing reads only the nearest earlier runs for questions carried in",
         }));
     }

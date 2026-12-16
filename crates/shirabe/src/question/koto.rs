@@ -862,6 +862,38 @@ pub fn cancelled(session: &str) -> Result<bool, Refused> {
         }))
 }
 
+/// The context key a `/coordinate` carry writes in the run it carried, naming
+/// the new run that now holds its record. The carry joins the new run to the
+/// old one only from the new run's side (`chain/parent`), and isn't a koto
+/// supersede, so `koto session chain` never reports it; this key is the one
+/// forward pointer.
+pub const CARRIED_BY: &str = "coord/carried-by";
+
+/// The run that carried `session`, from its [`CARRIED_BY`] key. `None` when
+/// the key is absent, empty, or the read fails: the caller then takes
+/// `session` as carried by nothing.
+pub fn carried_by(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, CARRIED_BY]).ok()?;
+    let name = String::from_utf8(raw).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The run `session` was carried from: the run its `coord/predecessor` key
+/// names, counted only when that run's [`CARRIED_BY`] names `session` back.
+/// `coord/predecessor` also names a run a takeover fenced or a brief started
+/// from, which never point forward, so the pair is what marks a carry. `None`
+/// when either key is absent or a read fails.
+pub fn carried_from(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
+    let pred = String::from_utf8(raw).ok()?;
+    let pred = pred.trim();
+    if pred.is_empty() || pred == session {
+        return None;
+    }
+    (carried_by(pred).as_deref() == Some(session)).then(|| pred.to_string())
+}
+
 pub struct History {
     pub raw: Value,
 }

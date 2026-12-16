@@ -387,3 +387,147 @@ fn the_refusal_names_only_dead_dispatchers() {
     assert!(!msg.contains(OLD), "{msg}");
     assert!(!msg.contains("()") && !msg.contains("past )"), "{msg}");
 }
+
+/// `carrier` carried `run`: the forward pointer a `/coordinate` carry writes
+/// in the run it carried (shirabe#2803).
+fn carried(s: &Standin, run: &str, carrier: &str) {
+    s.write(&format!("context/{run}/coord/carried-by"), carrier);
+}
+
+#[test]
+fn a_worker_whose_manager_was_carried_raises_to_the_run_that_carried_it() {
+    // The opener carried manager into manager2: manager2 holds a route to
+    // director of its own, manager is cancelled and names manager2. The
+    // worker manager dispatched before the carry still names manager.
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    origin(&s, "manager", "director");
+    origin(&s, "manager2", "director");
+    cancelled(&s, "manager");
+    carried(&s, "manager", "manager2");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:manager2"));
+}
+
+#[test]
+fn a_chain_of_carries_resolves_to_the_newest_live_run() {
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    origin(&s, "manager", "director");
+    origin(&s, "manager2", "director");
+    origin(&s, "manager3", "director");
+    cancelled(&s, "manager");
+    cancelled(&s, "manager2");
+    carried(&s, "manager", "manager2");
+    carried(&s, "manager2", "manager3");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:manager3"));
+}
+
+#[test]
+fn a_cancelled_carrier_with_nothing_further_goes_on_to_its_dispatcher() {
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    origin(&s, "manager", "director");
+    origin(&s, "manager2", "director");
+    cancelled(&s, "manager");
+    cancelled(&s, "manager2");
+    carried(&s, "manager", "manager2");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:director"));
+}
+
+#[test]
+fn a_carry_pointer_naming_the_raiser_or_a_passed_run_is_no_successor() {
+    // The raiser itself: a carry linked to its predecessor (before 0.67.0)
+    // whose predecessor also names it as its carrier.
+    let s = Standin::new();
+    origin(&s, NEW, OLD);
+    origin(&s, OLD, "manager");
+    cancelled(&s, OLD);
+    carried(&s, OLD, NEW);
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("session:manager"));
+    // Two cancelled runs naming each other: the walk goes on from the
+    // second's own origin.
+    let s = Standin::new();
+    origin(&s, "worker", "a");
+    origin(&s, "b", "director");
+    cancelled(&s, "a");
+    cancelled(&s, "b");
+    carried(&s, "a", "b");
+    carried(&s, "b", "a");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:director"));
+}
+
+#[test]
+fn a_chain_of_carries_past_the_hop_bound_is_refused() {
+    let s = Standin::new();
+    origin(&s, "worker", "c0");
+    for i in 0..40 {
+        cancelled(&s, &format!("c{i}"));
+        carried(&s, &format!("c{i}"), &format!("c{}", i + 1));
+    }
+    let msg = refusal(&s, &raise_in(&s, "worker"));
+    assert!(msg.contains("c0"), "{msg}");
+    assert!(
+        !s.log().iter().any(|l| l.starts_with("context get c39")),
+        "the walk went past its bound: {:?}",
+        s.log()
+    );
+}
+
+#[test]
+fn a_carry_pointer_that_fails_to_read_is_stepped_past_as_before() {
+    let s = Standin::new();
+    origin(&s, "worker", "manager");
+    origin(&s, "manager", "director");
+    cancelled(&s, "manager");
+    carried(&s, "manager", "manager2");
+    s.write("fail", "context get|io_error|disk read failed\n");
+    let out = raise_in(&s, "worker");
+    assert_eq!(recipient(&s, &out), json!("session:director"));
+}
+
+#[test]
+fn a_raise_to_a_live_dispatcher_makes_the_same_koto_calls_as_before() {
+    // Every koto call a raise to a live dispatcher makes, in order: the
+    // carry pointer is read only for a cancelled dispatcher, so it adds none.
+    let s = Standin::new();
+    origin(&s, NEW, "manager");
+    carried(&s, "manager", "manager2");
+    let out = raise(&s, &[]);
+    assert_eq!(recipient(&s, &out), json!("session:manager"));
+    let log = s.log();
+    assert!(!log.iter().any(|l| l.starts_with("context ")), "{log:?}");
+    // The whole call list, the content file's scratch path left out: the
+    // same eleven calls main makes.
+    let calls: Vec<String> = log
+        .iter()
+        .map(|l| match l.find(" --file ") {
+            Some(i) => l[..i].to_string(),
+            None => l.clone(),
+        })
+        .map(|l| match l.find(" --subject packet=") {
+            Some(i) => l[..i].to_string(),
+            None => l,
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            "version".to_string(),
+            "version".to_string(),
+            format!("session origin {NEW}"),
+            "session chain manager --json".to_string(),
+            "session hierarchy manager --json".to_string(),
+            "session origin manager".to_string(),
+            format!("decisions attempts --in {NEW}"),
+            format!("decisions record {NEW} --kind escalate --outcome escalated --subject question=q --subject text=Which store should the build cache use? --subject recipient=session:manager --subject label=build cache store --subject need=decision"),
+            format!("decisions content write {NEW} 000000000003"),
+            "decisions show --help".to_string(),
+            format!("decisions content read sid-{NEW}/000000000003"),
+        ],
+    );
+}
