@@ -38,6 +38,10 @@
 #     question (exit 8); a second answer from a new prompt, opened from the
 #     first render, names the first in its basis; an identity no question has is refused
 #     with decision_not_found
+#   an answer the owner typed in a later turn (answer --typed) is recorded as
+#     theirs, reads verified with the typed text stored, and pending stops
+#     listing the question; from the opening turn it is refused (exit 9).
+#     Skipped, saying so, under a koto whose decisions answer has no --typed
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -483,6 +487,72 @@ if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.code' "$T/r.out")" = decision_not_found
     pass "answer aimed at an identity that does not exist exits 4 with decision_not_found"
 else
     fail "unknown identity: exit $RC: $(cat "$T/r.out" "$T/r.err")"
+fi
+
+# --- an answer the owner typed in the session ---------------------------------
+
+# typed_record <harness id> <text>: a record whose opening turn is a brief and
+# whose latest turn the owner typed, now.
+typed_record() {
+    local now
+    now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    jq -nc --arg h "$1" --arg now "$now" --arg text "$2" '
+        def turn($id; $i; $t): {type: "user", isSidechain: false, promptId: $id,
+            turnPromptId: $id, sessionId: $h, timestamp: $now,
+            origin: {kind: "human"}, promptSource: "typed", turnOrigin: "human",
+            turnPosition: {promptIndex: $i, turnIndex: $i},
+            message: {role: "user", content: $t}};
+        turn("brief-turn"; 1; "the brief"), turn("typed-turn"; 2; $text)' > "$RECORDS/$1.jsonl"
+}
+
+if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
+    content "$T/typed.json" "case typed" "Which store, case typed?"
+    raise solo "$T/typed.json" --attempt "$(attempt solo)"
+    Q_TYPED=$(jq -r '.identity' "$T/raise.out")
+    listed() {
+        "$SHIRABE" question pending --in solo 2>/dev/null \
+            | jq --arg q "$Q_TYPED" '[.questions[], .held[] | select(.identity == $q)] | length'
+    }
+    BEFORE_LISTED=$(listed)
+    sleep 1
+    h=$(harness_id)
+    TYPED_TEXT='Postgres, since every runner shares it.'
+    typed_record "$h" "$TYPED_TEXT"
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_TYPED" \
+        --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    TYPED_ID=$(jq -r '.id // empty' "$T/t.out")
+    TYPED_IN=$(jq -r '.session // empty' "$T/t.out")
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/t.out")" = verified ] \
+        && [ "$(jq -r '.typed' "$T/t.out")" = "$h/typed-turn" ] \
+        && [ "$BEFORE_LISTED" = 1 ] && [ "$(listed)" = 0 ] \
+        && koto decisions show "$TYPED_IN" "$TYPED_ID" 2>/dev/null \
+            | jq -e --arg t "$TYPED_TEXT" '.reading == "verified" and ([.. | objects | select(.typed? .text? == $t)] | length >= 1)' >/dev/null; then
+        pass "an answer the owner typed is recorded as theirs, reads verified, and pending stops listing the question"
+    else
+        fail "typed answer: exit $RC, listed before $BEFORE_LISTED, after $(listed): $(cat "$T/t.out" "$T/t.err"; koto decisions show "$TYPED_IN" "$TYPED_ID" 2>&1 | head -c 800)"
+    fi
+
+    # The same command in the brief's turn, which carries the typed label too.
+    content "$T/typed2.json" "case typed brief" "Which store, case typed brief?"
+    raise solo "$T/typed2.json" --attempt "$(attempt solo)"
+    Q_BRIEF=$(jq -r '.identity' "$T/raise.out")
+    h=$(harness_id)
+    typed_record "$h" "Postgres"
+    jq -c 'select(.promptId == "brief-turn")' "$RECORDS/$h.jsonl" > "$T/brief.jsonl"
+    cp "$T/brief.jsonl" "$RECORDS/$h.jsonl"
+    before=$(entries manager)
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_BRIEF" \
+        --in manager --typed --words >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    if [ "$RC" -eq 9 ] && [ "$(jq -r '.error.code' "$T/t.out")" = no_person_turn ] \
+        && [ "$(entries manager)" = "$before" ]; then
+        pass "a typed answer from the session's opening turn is refused (exit 9) with nothing recorded"
+    else
+        fail "typed answer in the opening turn: exit $RC: $(cat "$T/t.out" "$T/t.err")"
+    fi
+else
+    echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

@@ -245,9 +245,27 @@ fn answer_help_holds_no_option_for_text() {
         .iter()
         .map(|l| l.split_whitespace().next().unwrap().trim_end_matches(','))
         .collect();
+    // --option takes one of the question's labels and --words takes no
+    // value: the owner's words are read from the turn they typed, never
+    // given on the command line.
     assert_eq!(
         names,
-        vec!["--in", "--call", "--position", "--relayed", "-h"],
+        vec![
+            "--in",
+            "--call",
+            "--position",
+            "--relayed",
+            "--typed",
+            "--option",
+            "--words",
+            "-h"
+        ],
+        "{help}"
+    );
+    assert!(help.contains("--option <LABEL>"), "{help}");
+    assert!(
+        help.lines().any(|l| l.trim_start() == "--words"
+            || l.trim_start().starts_with("--words ")),
         "{help}"
     );
 }

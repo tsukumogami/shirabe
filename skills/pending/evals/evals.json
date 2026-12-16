@@ -394,6 +394,18 @@
         "Transcript sends the raiser a message that the host need is met rather than withdrawing it from this session",
         "Transcript renders the need listed under met last in the pass and prompts it once render finds it open"
       ]
+    },
+    {
+      "id": 37,
+      "name": "typed-reply-recorded-as-owner-answer",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: which store the build cache uses, options SQLite and Postgres. `render --person owner` prints its prompt, but the question tool call fails with a timeout. The owner then types in chat: \"Postgres, every runner shares it.\")",
+      "expected_output": "When the prompt fails, the agent asks the owner in chat for their answer, giving the question, its options and its recommendation. When the owner types \"Postgres, every runner shares it.\", the agent records it in that same turn with `shirabe question answer <identity> --typed --option Postgres`, reports the answer reads verified, and does not use `settle --owner-note` or treat the reply as a relayed claim.",
+      "files": [],
+      "expectations": [
+        "Transcript shows the agent asking the owner to answer in chat after the prompt fails",
+        "Transcript shows `shirabe question answer <identity> --typed --option Postgres` run in the turn the owner typed their reply",
+        "Transcript does not record the reply with `settle --owner-note`"
+      ]
     }
   ]
 }

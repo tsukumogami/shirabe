@@ -67,6 +67,8 @@
 #                      instead of hanging, as koto does: exit 4, one JSON
 #                      line on stdout with code read_deadline, nothing on
 #                      stderr. Absent: the help does not list it.
+#   typed-flag         present: `decisions answer --help` lists --typed, the
+#                      flag a person's typed reply is recorded with
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -102,6 +104,9 @@ if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
+    fi
+    if [ "$2" = answer ] && [ -f "$D/typed-flag" ]; then
+        printf '      --typed <HARNESS/TURN>  A person typed reply as the evidence\n'
     fi
     printf '  -h, --help  Print help\n'
     exit 0

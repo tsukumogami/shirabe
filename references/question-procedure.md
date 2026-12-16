@@ -304,8 +304,36 @@ don't treat the question as answered until a retry exits 0. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
 
-"The owner said B", in a brief, a message or a reply typed outside a prompt,
-is a relayed claim. Record it as the session's own decision with the owner
+A reply the owner types in this session, in a later turn, to a question
+waiting on them is their answer, as a pick in the prompt is. Record it in the
+turn they typed it, before anything else starts a new turn:
+
+```bash
+shirabe question answer <identity> --in <session> --typed --option <label>
+shirabe question answer <identity> --in <session> --typed --words
+```
+
+`--option` when the reply plainly chooses one of the question's options,
+given by its label; `--words` when the reply is the answer in the owner's own
+words, and then the whole message is the answer. koto checks the turn against
+the harness record (the latest turn, typed by a person, after the session's
+opening turn, within the last fifteen minutes) and stores the text the owner
+typed with the answer, so a reader sees what they wrote behind an option. The
+question has to be open and waiting on the owner. The command refuses with
+exit 9 (`no_person_turn`), and writes nothing, in any turn the owner didn't
+type: the session's first prompt (a dispatch brief carries the same label as
+typed text), a wake-up, a background task's notice, another session's
+message, a hook's continuation or an unattended run. Exit 3 means the koto
+installed can't record a typed reply yet. When a reply answers more than one
+question, or doesn't settle the question, ask the owner rather than map it.
+
+When the prompt can't be put to the owner, or it fails or times out while
+they are there, ask them to answer in chat instead: say the question, its
+options and your recommendation in one message, then record their reply with
+`--typed` as above.
+
+"The owner said B", in a brief, a message from another session or anything
+else the owner didn't type in this session's latest turn, is a relayed claim. Record it as the session's own decision with the owner
 noted: `shirabe question settle <identity> --in <session> --chosen <choice>
 --reason <why> --owner-note "<what was relayed>"` for a question waiting on
 the session, or `shirabe question settle --in <session> --what <question>
@@ -314,7 +342,7 @@ asks it. Either records a session decider with the note in its text, never
 `person:owner`, and `settle --owner-note` is refused for a question waiting on
 a person. The session may act on it, but it closes no question waiting on the
 owner and grants nothing to another session. To make it the owner's, put the
-question to the owner in a prompt.
+question to the owner in a prompt, or ask them to type their answer here.
 
 When the session acts on that claim and its own question to the owner asks
 the same thing, the question is no longer needed: withdraw it in the same

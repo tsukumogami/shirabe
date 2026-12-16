@@ -146,6 +146,20 @@ what koto's own `question-text` and `options` checks compare, and reads
 `show` only when calls with the same words carry different headers. With
 `--call` and `--position` it reads no header at all.
 
+**A reply the owner typed.** `answer <identity> --typed --option <label>`
+(or `--typed --words`) records a reply the owner typed in the session as
+their answer, with no prompt behind it. It runs only where the latest turn
+of the harness record is one the owner typed after the session's opening
+turn, the test `adopt` uses; any other turn exits 9 before koto is called.
+shirabe reads the turn's id and text from that record and hands koto the
+turn's pointer, the SHA-256 of its text and either the option label or the
+whole text (`--words`). koto checks the turn against the record it reads and
+stores the typed text with the answer, which then reads and counts as the
+owner's like a prompt answer, and refuses a question that is closed or no
+longer waiting on the owner. koto 0.51.0 and older can't record it: exit 3,
+and a later koto is asked whether its `decisions answer` lists `--typed`. A
+typed reply koto refuses is never kept, since the owner can type it again.
+
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
 then letters, digits, `.`, `_` and `-`. Anything else exits 1 before any koto

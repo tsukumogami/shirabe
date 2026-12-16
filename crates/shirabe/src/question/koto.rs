@@ -126,6 +126,59 @@ pub fn check_fleet_read(command: &str) -> Result<Duration, Failure> {
     }
 }
 
+/// The last koto release whose `decisions answer` has no `--typed`: no
+/// release up to it records a person's typed reply, so a release at or below
+/// it is refused without being asked. A pre-release build is asked, since one
+/// built from koto's main branch reports the last release's number.
+pub const TYPED_UNOFFERED_THROUGH: &str = "0.51.0";
+
+/// Refuse a koto that can't record a person's typed reply
+/// (`decisions answer --typed`): one at or below [`TYPED_UNOFFERED_THROUGH`],
+/// or a newer one (or a pre-release) whose `decisions answer --help` doesn't
+/// list the flag.
+/// Runs after [`check_version`], whose reading it uses.
+pub fn check_typed_answer() -> Result<(), Failure> {
+    let through = parse_version(TYPED_UNOFFERED_THROUGH)
+        .expect("TYPED_UNOFFERED_THROUGH is MAJOR.MINOR.PATCH")
+        .0;
+    let need = || {
+        format!("shirabe question answer --typed records the owner's typed reply with koto's `decisions answer --typed` and needs a koto newer than {TYPED_UNOFFERED_THROUGH} that offers it; nothing was recorded")
+    };
+    let Some(&(have, pre)) = INSTALLED.get() else {
+        return Err(Failure::koto_missing(format!(
+            "koto's version was not read; {}",
+            need()
+        )));
+    };
+    let shown = format!(
+        "{}.{}.{}{}",
+        have[0],
+        have[1],
+        have[2],
+        if pre { " (a pre-release)" } else { "" }
+    );
+    if have < through || (have == through && !pre) {
+        return Err(Failure::koto_missing(format!(
+            "koto {shown} is installed; {}",
+            need()
+        )));
+    }
+    let offered = match exec(&["decisions", "answer", "--help"]) {
+        Ok(o) => {
+            let flag = |b: &[u8]| String::from_utf8_lossy(b).contains("--typed");
+            flag(&o.stdout) || flag(&o.stderr)
+        }
+        Err(_) => false,
+    };
+    if !offered {
+        return Err(Failure::koto_missing(format!(
+            "koto {shown} is installed and its `decisions answer` doesn't list --typed; {}",
+            need()
+        )));
+    }
+    Ok(())
+}
+
 /// How long the combined read may run by default. koto bounds the read
 /// itself at 20 seconds and names whatever it didn't reach in `unread`,
 /// exiting 0, so shirabe waits past koto's own bound rather than cutting it

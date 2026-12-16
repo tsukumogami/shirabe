@@ -583,6 +583,12 @@ pub fn owner_typed(turn: &question_guard::Turn) -> bool {
 /// account's home that `answer` reads, never one a variable points at), and
 /// when the record's latest turn isn't one the owner typed.
 pub fn no_owner_typed_turn() -> Option<&'static str> {
+    owner_typed_record().err()
+}
+
+/// The record [`no_owner_typed_turn`] reads, when its latest turn is one the
+/// owner typed; otherwise why not.
+fn owner_typed_record() -> Result<PathBuf, &'static str> {
     let mode = run_mode();
     let record = if mode == RunMode::Unattended {
         answer_record()
@@ -590,12 +596,90 @@ pub fn no_owner_typed_turn() -> Option<&'static str> {
         own_record().or_else(answer_record)
     };
     let Some(path) = record else {
-        return Some(
-            "no harness record of this session can be read to show a turn the owner typed",
-        );
+        return Err("no harness record of this session can be read to show a turn the owner typed");
     };
-    (!owner_typed(&latest_turn_in(&path)))
-        .then_some("the latest turn of this session is not one the owner typed")
+    if !owner_typed(&latest_turn_in(&path)) {
+        return Err("the latest turn of this session is not one the owner typed");
+    }
+    Ok(path)
+}
+
+/// The latest turn of this session when the owner typed it: its id and the
+/// text they typed. The same test as [`no_owner_typed_turn`], on the same
+/// record, so `answer --typed` records a reply only where an adoption could
+/// be written; koto then checks the turn again against the record it reads.
+pub struct TypedTurn {
+    pub turn: String,
+    pub text: String,
+}
+
+/// [`TypedTurn`] for this session's latest turn, or why there is none.
+pub fn owner_typed_turn() -> Result<TypedTurn, &'static str> {
+    let path = owner_typed_record()?;
+    let unread =
+        "the text of the latest turn the owner typed can't be read from this session's record";
+    let turn = File::open(&path)
+        .ok()
+        .and_then(|f| latest_turn(BufReader::with_capacity(1 << 16, f)))
+        .ok_or(unread)?;
+    let text = File::open(&path)
+        .ok()
+        .and_then(|f| typed_text(BufReader::with_capacity(1 << 16, f), &turn))
+        .ok_or(unread)?;
+    Ok(TypedTurn { turn, text })
+}
+
+/// The text of the first entry of turn `turn` that is labelled as typed, as
+/// koto reads it: `message.content` when it is a string, else the `text` of
+/// each text item joined by newlines. Entries in a subagent's sidechain and
+/// compaction summaries are passed over.
+pub fn typed_text<R: BufRead>(mut reader: R, turn: &str) -> Option<String> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut reader)
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        if n as u64 > MAX_LINE && line.last() != Some(&b'\n') {
+            let mut sink = Vec::new();
+            reader.read_until(b'\n', &mut sink).ok()?;
+            continue;
+        }
+        let Ok(e) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if e.get("type").and_then(Value::as_str) != Some("user")
+            || e.get("isSidechain") == Some(&Value::Bool(true))
+            || e.get("isCompactSummary") == Some(&Value::Bool(true))
+        {
+            continue;
+        }
+        let pid = e
+            .get("turnPromptId")
+            .and_then(Value::as_str)
+            .or_else(|| e.get("promptId").and_then(Value::as_str));
+        if pid != Some(turn) || e.get("promptSource").and_then(Value::as_str) != Some("typed") {
+            continue;
+        }
+        match e.get("message").and_then(|m| m.get("content")) {
+            Some(Value::String(s)) => return Some(s.clone()),
+            Some(Value::Array(items)) => {
+                let texts: Vec<&str> = items
+                    .iter()
+                    .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|i| i.get("text").and_then(Value::as_str))
+                    .collect();
+                if !texts.is_empty() {
+                    return Some(texts.join("\n"));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The refusal every command gives where no person is attending: exit 9,
