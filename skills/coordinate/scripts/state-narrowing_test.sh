@@ -182,6 +182,10 @@ cat > "$T/b/loose.md" <<'EOF'
 - Keep CI green and merge to main.
 - Do not skip merging the docs PR.
 - Merging goes to the manager.
+- Don't ever merge.
+- Do not try to close an issue.
+- Leave releases to the repo owner.
+- Teardown goes to whoever started the instance.
 - Merging is not yours.
 - Never close an issue yourself.
 EOF
@@ -198,7 +202,9 @@ for l in "Do not hesitate to merge.|merge" "Don't forget to close the issue when
     refused "  ... and a line whose negation or destination isn't about the step: ${l%|*}" "doesn't say the session doesn't take it" \
         --narrowing loose --on "${l#*|}" --what "${l%|*}" --by coord
 done
-for l in "Merging goes to the manager.|merge" "Merging is not yours.|merge" "Never close an issue yourself.|close"; do
+for l in "Merging goes to the manager.|merge" "Merging is not yours.|merge" "Never close an issue yourself.|close" \
+         "Don't ever merge.|merge" "Do not try to close an issue.|close" "Leave releases to the repo owner.|release" \
+         "Teardown goes to whoever started the instance.|teardown"; do
     bash "$RS" "${W[@]}" --narrowing loose --on "${l#*|}" --what "${l%|*}" --by coord >/dev/null 2>"$T/err"
     eq "a line whose denial governs the step narrows: ${l%|*}" "0 ${l#*|}" "$? $(live | jq -r '.standing[-1].on')"
 done
