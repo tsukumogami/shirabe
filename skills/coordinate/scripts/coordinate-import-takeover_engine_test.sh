@@ -15,7 +15,7 @@
 #      predecessor_stopped=yes (A's last event before koto's session_imported
 #      is seconds old); its stderr carries, once each, the import's guidance
 #      block, the imported legs' block and the takeover's, whose line telling
-#      the agent to start `koto request watch --session B --timeout-secs 7200`
+#      the agent to start `wait-watch.sh --session B`
 #      before the first tick names B, every guide line before the last
 #      `coordinate-open:` line, and its stdout holds only key=value lines;
 #   2. watcher=stopped and the watch in `work` has exited and
@@ -206,7 +206,7 @@ eq "1: A's last event before the import is seconds old: predecessor_stopped=yes"
 guided "1: stderr carries the import's block" "An import moves a run another host started here."
 guided "1: stderr carries the imported legs' block" "An import brings every worker's leg (legs/<request>/<leg>) but not its request"
 guided "1: stderr carries the takeover's block, its watch line naming B" \
-    "start one background \`koto request watch --session $B --timeout-secs 7200\`"
+    "start one background \`wait-watch.sh --session $B\`"
 
 # ---- 2. watcher= and leg_wake=, and no state= or tick= ----------------------------
 eq "2: watcher=stopped" stopped "$(line watcher)"

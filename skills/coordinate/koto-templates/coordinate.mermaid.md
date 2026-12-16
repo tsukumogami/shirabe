@@ -5,6 +5,14 @@ stateDiagram-v2
     align_call --> land : call: recorded
     align_call --> wait : call: unreadable
     ask_up --> wait : asked: sent
+    checks_facts --> checks_notify : gates.checks_facts_verdict.exit_code: 250
+    checks_facts --> checks_notify : gates.checks_facts_verdict.exit_code: 251
+    checks_facts --> verify : gates.checks_facts_verdict.exit_code: 252
+    checks_facts --> wait : gates.checks_facts_verdict.exit_code: 253
+    checks_facts --> wait : gates.checks_facts_verdict.exit_code: 135
+    checks_facts --> wait : gates.checks_facts_verdict.exit_code: 172
+    checks_notify --> wait : told: sent
+    checks_notify --> wait : told: unreachable
     classify_report --> verify : classification: done, gates.report_pr.exit_code: 0
     classify_report --> wait : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: feature
     classify_report --> roadmap_status : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: milestone
@@ -335,6 +343,7 @@ stateDiagram-v2
     wait --> failure : event: redispatch
     wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
     wait --> release_roadmap_stopped : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
+    wait --> checks_facts : event: checks
     wait --> done_succeeded : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
     wait_leg --> take_report : gates.leg_origin.exit_code: 0, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> origin_hold : gates.leg_origin.exit_code: 3, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
@@ -352,6 +361,9 @@ stateDiagram-v2
     done_not_active --> [*]
     done_stopped --> [*]
     done_succeeded --> [*]
+    note left of checks_facts
+        gate: checks_facts_verdict
+    end note
     note left of classify_report
         gate: report_pr
     end note

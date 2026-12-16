@@ -10,6 +10,8 @@
 # found tokens it accepts, no record number, and no run-store subcommand),
 # run-start, vars, entered, entry, evidence (--where, --has), captures, unit
 # (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
+# wake-record (each cause, a ring resolved to report or question, the unit
+# from the holding on the leg, every non-acting path, and that it writes nothing),
 # result-line (a report's or progress message's last result block, the latest
 # carrying the key, never another unit's, a merged event's, a line outside a
 # block or an unterminated block; an indented block trimmed), the refusal of
@@ -349,6 +351,110 @@ eq "every wake attributed: messages and merged by unit, a leg by its request, a 
 eq "--after-time counts only the wakes after it" '{"":2,"alpha":1}' \
     "$(bash "$HERE/coord-log.sh" wakes --session "$WS" --after-time 2026-09-26T09:05:00Z | jq -cS .)"
 eq "a run with no wakes prints an empty object" '{}' "$(bash "$HERE/coord-log.sh" wakes --session "$WS" --after-time 2026-09-26T10:00:00Z | jq -c .)"
+log_evidence "$WS" wait '{"event":"checks","unit":"beta","wake":"checks"}' 2026-09-26T10:10:00.000Z
+eq "a checks event counts as a wake for its unit" '{"beta":1}' \
+    "$(bash "$HERE/coord-log.sh" wakes --session "$WS" --after-time 2026-09-26T10:00:00Z | jq -cS .)"
+
+echo "== wake-record =="
+# One run, a wake every ten minutes. alpha's holding is on leg req_a, so a ring
+# whose leg_pick read req_a is alpha's; req_q matches no holding.
+WR=coordinate-roadmap-wakerec-20260926T080000Z
+found_session "$WR" "$(roadmap_vars wakerec)"
+seed_session "$WR" "$(record_json roadmap wakerec | jq -c --argjson a "$(holding alpha '{"return_path":"leg req_a:work-on"}')" --argjson b "$(holding beta)" '.holdings = [$a, $b]')"
+log_to "$WR" reconcile wait 2026-09-26T08:02:00.000Z
+# wr_path <time> <from> <to>...: the transitions of one tick, from <from> on.
+wr_path() { local ts=$1 prev=$2; shift 2; for s in "$@"; do log_to "$WR" "$prev" "$s" "$ts"; prev=$s; done; }
+# 08:10 a ring whose leg tick took in alpha's leg result; the follow-up leg tick
+# (no wake) found nothing more and stays in the ring's window.
+log_evidence "$WR" wait '{"event":"leg","wake":"ring"}' 2026-09-26T08:10:00.000Z
+log_to "$WR" wait leg_pick 2026-09-26T08:10:01.000Z
+log_capture "$WR" WAIT_REQ req_a 2026-09-26T08:10:01.000Z
+wr_path 2026-09-26T08:10:02.000Z leg_pick wait_leg take_report report_facts report_questions
+log_capture "$WR" QUESTIONS "none sealed:40:abc" 2026-09-26T08:10:03.000Z
+wr_path 2026-09-26T08:10:04.000Z report_questions classify_report wait
+log_evidence "$WR" wait '{"event":"leg"}' 2026-09-26T08:11:00.000Z
+log_to "$WR" wait leg_pick 2026-09-26T08:11:01.000Z
+log_capture "$WR" WAIT_REQ none 2026-09-26T08:11:01.000Z
+log_to "$WR" leg_pick wait 2026-09-26T08:11:01.000Z
+# 08:20 a ring whose leg tick entered a question, on a request no holding names.
+log_evidence "$WR" wait '{"event":"leg","wake":"ring"}' 2026-09-26T08:20:00.000Z
+log_to "$WR" wait leg_pick 2026-09-26T08:20:01.000Z
+log_capture "$WR" WAIT_REQ req_q 2026-09-26T08:20:01.000Z
+wr_path 2026-09-26T08:20:02.000Z leg_pick wait_leg take_report report_facts report_questions
+log_capture "$WR" QUESTIONS "questions 1 keyseal:50:abc sealed:50:abc" 2026-09-26T08:20:03.000Z
+wr_path 2026-09-26T08:20:04.000Z report_questions decision_open wait
+# 08:30 a ring that found neither: leg_pick offered none.
+log_evidence "$WR" wait '{"event":"leg","wake":"ring"}' 2026-09-26T08:30:00.000Z
+log_to "$WR" wait leg_pick 2026-09-26T08:30:01.000Z
+log_capture "$WR" WAIT_REQ none 2026-09-26T08:30:01.000Z
+log_to "$WR" leg_pick wait 2026-09-26T08:30:01.000Z
+# 08:40-08:42 checks finishes checks_facts read stale, closed and unreadable.
+m=40
+for v in stale closed unreadable; do
+    log_evidence "$WR" wait '{"event":"checks","unit":"beta","wake":"checks"}' "2026-09-26T08:$m:00.000Z"
+    log_to "$WR" wait checks_facts "2026-09-26T08:$m:01.000Z"
+    log_capture "$WR" CHECKS "$v sealed:60:abc" "2026-09-26T08:$m:01.000Z"
+    log_to "$WR" checks_facts wait "2026-09-26T08:$m:02.000Z"
+    m=$((m + 1))
+done
+# 08:50 a checks finish that told the worker.
+log_evidence "$WR" wait '{"event":"checks","unit":"beta","wake":"checks"}' 2026-09-26T08:50:00.000Z
+wr_path 2026-09-26T08:50:01.000Z wait checks_facts checks_notify wait
+# 09:00 a bound whose silence check found nobody quiet; 09:05 one that did.
+log_evidence "$WR" wait '{"event":"quiet","wake":"bound"}' 2026-09-26T09:00:00.000Z
+log_to "$WR" wait quiet_check 2026-09-26T09:00:01.000Z
+log_capture "$WR" QUIET "quiet-none sealed:70:abc" 2026-09-26T09:00:01.000Z
+log_to "$WR" quiet_check wait 2026-09-26T09:00:02.000Z
+log_evidence "$WR" wait '{"event":"quiet","wake":"bound"}' 2026-09-26T09:05:00.000Z
+wr_path 2026-09-26T09:05:01.000Z wait quiet_check status_message wait
+# 09:10 a worker's report by message; 09:15 a director's message; 09:20 a
+# progress message ticked with no wake; 09:25 a person's decision tick, no wake;
+# 09:26 a leg tick with no wake that follows no ring.
+log_evidence "$WR" wait '{"event":"report","unit":"alpha","report":"ready","wake":"message"}' 2026-09-26T09:10:00.000Z
+wr_path 2026-09-26T09:10:01.000Z wait take_report report_facts report_questions classify_report wait
+log_evidence "$WR" wait '{"event":"director-hold","unit":"","message":"hold","from":"dir","wake":"message"}' 2026-09-26T09:15:00.000Z
+wr_path 2026-09-26T09:15:01.000Z wait director_hold wait
+log_evidence "$WR" wait '{"event":"progress","unit":"beta","report":"halfway"}' 2026-09-26T09:20:00.000Z
+wr_path 2026-09-26T09:20:01.000Z wait take_report report_facts report_questions wait
+log_evidence "$WR" wait '{"event":"decision"}' 2026-09-26T09:25:00.000Z
+wr_path 2026-09-26T09:25:01.000Z wait decision_apply wait
+log_evidence "$WR" wait '{"event":"leg"}' 2026-09-26T09:26:00.000Z
+log_to "$WR" wait leg_pick 2026-09-26T09:26:01.000Z
+log_to "$WR" leg_pick wait 2026-09-26T09:26:01.000Z
+
+BEFORE_LOG=$(cat "$KOTO_STORE/sessions/$WR/koto-$WR.state.jsonl")
+BEFORE_CTX=$(session_snapshot "$WR")
+REC=$(bash "$CL" wake-record --session "$WR"); eq "wake-record exits 0" 0 $?
+# wr_line <n>: the n-th wake (1-based) as "time cause unit acted".
+wr_line() { printf '%s\n' "$REC" | sed -n "${1}p" | jq -r '"\(.time) \(.cause) [\(.unit)] \(.acted)"'; }
+eq "one line per wake: the follow-up leg tick, the decision and the unmarked leg tick are none" 12 "$(printf '%s\n' "$REC" | grep -c .)"
+eq "every line is {time, cause, unit, acted}" true "$(printf '%s\n' "$REC" | jq -s 'all(keys == ["acted", "cause", "time", "unit"])')"
+eq "a ring that took in a leg result is a report, its unit the holding on the leg it read, acted" \
+    "2026-09-26T08:10:00.000Z report [alpha] true" "$(wr_line 1)"
+eq "a ring that entered a question (QUESTIONS read questions) is a question; no holding on its request, so leg <request>" \
+    "2026-09-26T08:20:00.000Z question [leg req_q] true" "$(wr_line 2)"
+eq "a ring that found neither is a report with no unit, not acted (leg_pick offered none)" \
+    "2026-09-26T08:30:00.000Z report [] false" "$(wr_line 3)"
+eq "a checks finish read stale didn't act" "2026-09-26T08:40:00.000Z checks [beta] false" "$(wr_line 4)"
+eq "  ... nor one read closed" "2026-09-26T08:41:00.000Z checks [beta] false" "$(wr_line 5)"
+eq "  ... nor one read unreadable" "2026-09-26T08:42:00.000Z checks [beta] false" "$(wr_line 6)"
+eq "a checks finish that went on to checks_notify acted" "2026-09-26T08:50:00.000Z checks [beta] true" "$(wr_line 7)"
+eq "a bound whose silence check read quiet-none didn't act" "2026-09-26T09:00:00.000Z bound [] false" "$(wr_line 8)"
+eq "a bound that found a quiet worker acted" "2026-09-26T09:05:00.000Z bound [] true" "$(wr_line 9)"
+eq "a worker's report by message is a report for its unit" "2026-09-26T09:10:00.000Z report [alpha] true" "$(wr_line 10)"
+eq "any other message is a message" "2026-09-26T09:15:00.000Z message [] true" "$(wr_line 11)"
+eq "a progress message ticked with no wake is still a wake, a message" "2026-09-26T09:20:00.000Z message [beta] true" "$(wr_line 12)"
+eq "--after-time keeps only the wakes after it" "2026-09-26T09:05:00.000Z 2026-09-26T09:10:00.000Z" \
+    "$(bash "$CL" wake-record --session "$WR" --after-time 2026-09-26T09:00:00Z | jq -r .time | sed -n '1,2p' | tr '\n' ' ' | sed 's/ $//')"
+eq "the command wrote nothing to the log" "$BEFORE_LOG" "$(cat "$KOTO_STORE/sessions/$WR/koto-$WR.state.jsonl")"
+eq "  ... nor to the session's context" "$BEFORE_CTX" "$(session_snapshot "$WR")"
+eq "wake-record on a run with no wakes prints nothing" "" "$(bash "$CL" wake-record --session "$WR" --after-time 2026-09-26T10:00:00Z)"
+bash "$CL" wake-record > /dev/null 2>&1; eq "wake-record with no --session: usage" 64 $?
+# The holdings can't be read: a ring's unit falls back to leg <request>.
+mv "$KOTO_STORE/context/$WR/record" "$T/wr-record"
+eq "with no readable holdings a ring's unit is leg <request>" "leg req_a" \
+    "$(bash "$CL" wake-record --session "$WR" | sed -n 1p | jq -r .unit)"
+mv "$T/wr-record" "$KOTO_STORE/context/$WR/record"
 
 echo "== result-line =="
 RS=coordinate-roadmap-results-20260926T080000Z

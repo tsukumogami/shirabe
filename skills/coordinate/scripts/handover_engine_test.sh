@@ -275,7 +275,7 @@ if [ -n "$TAKEOVER" ]; then
     guided "  ... the import's guidance block" "An import moves a run another host started here."
     guided "  ... the imported legs' block" "An import brings every worker's leg (legs/<request>/<leg>) but not its request"
     guided "  ... and the takeover's, its watch line naming the new run" \
-        "start one background \`koto request watch --session $SUCC --timeout-secs 7200\`" unordered
+        "start one background \`wait-watch.sh --session $SUCC\`" unordered
 else
     OUT=$(host_on b bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err")
     eq "the import succeeds" 0 $?
