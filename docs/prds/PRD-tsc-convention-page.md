@@ -55,8 +55,8 @@ start it.
   it, and release it, all on the GitHub website.
 - A person who runs several sessions on one login knows the one extra step that
   makes their claim count for those sessions.
-- The page stays true as the skills change, because a change that makes them
-  disagree fails a check.
+- The page's list of readings and its silence period can't drift from the
+  skills' own, because a change that makes them disagree fails a check.
 - The holder of a roadmap can put one free milestone in front of a contributor
   who can't see the roadmap's repository, without anything private reaching
   that contributor, and the original issue stops reading as free.
@@ -91,7 +91,8 @@ start it.
 **R1.** One page in the shirabe repository explains, in this order: how to
 tell whether a roadmap or milestone issue is free or taken and by whom; how to
 take one; how to release one; and the extra rule for a login that runs several
-sessions with the per-user setting on. The page is under 900 words.
+sessions with the per-user setting on. The page is under 900 words, counted
+over the whole file as `wc -w` counts them.
 
 **R2.** Every step on the page can be done on the GitHub website. Reading
 needs read access to the issue's repository; taking and releasing need the
@@ -106,7 +107,9 @@ account is assigned, or, with nobody assigned, a collaborator has an open pull
 request that closes it, or the milestone inherits its roadmap's holder),
 **contested** (you and another account are both assigned, or an open pull
 request that closes it comes from someone who isn't a collaborator), and
-**free** (none of these). For each it says what the reader may do.
+**free** (none of these). A collaborator is an account GitHub shows as the
+repository's owner, a member of its organization, or a collaborator on it.
+For each reading the page says what the reader may do.
 
 **R4.** The page states the inherited rule: a milestone issue with no assignee
 and no open closing pull request is held by whoever is assigned its roadmap's
@@ -121,8 +124,8 @@ work.
 **R6.** The page states that releasing means removing only your own login from
 the assignees and closing, unmerged, any pull request you opened that closes
 the issue. It states that a unit assigned to another account is never taken
-from them, and that a held unit untouched for seven days is reported to a
-person as silent, never taken; asking the holder to unassign is the only way
+from them, and that a held unit with no activity on its issue for seven days
+is reported to a person as silent, never taken; asking the holder to unassign is the only way
 forward.
 
 **R7.** The page has one section for the per-user setting. It says the setting
@@ -160,11 +163,14 @@ one milestone and changes no other milestone's issue or record.
 
 **R13.** Publishing is allowed only to the login assigned to the roadmap's
 issue, whatever the per-user setting says. When the roadmap's issue is
-unassigned, publishing refuses and says nobody holds the roadmap; when another
-account is assigned, it refuses and names that account.
+unassigned, publishing refuses and says nobody holds the roadmap; when any
+other account is assigned, alone or beside the publisher, it refuses and
+names the other accounts.
 
 **R14.** Publishing reads the milestone's claim with the same classifier the
-skills use to pick work, and allows exactly two readings: free, and held only
+skills use to pick work, applying the rules every reader shares (the per-user
+setting plays no part, so the publisher's own assignment reads as theirs, not
+as free), and allows exactly two readings: free, and held only
 through the publisher's own hold on the roadmap. It refuses done, contested,
 and every hold that comes from the milestone's own assignee or its own open
 closing pull request, including the publisher's own, and the refusal names
@@ -172,21 +178,24 @@ the holder and whether the hold is an assignment or a pull request (with its
 number).
 
 **R15.** Publishing refuses, and changes nothing on GitHub, when the claim
-can't be read, when the work repository doesn't exist or the publisher can't
+can't be read (any GitHub read the classifier needs fails, or the
+milestone's or roadmap's issue doesn't exist), when the work repository doesn't exist or the publisher can't
 open issues in it, or when the work repository is the roadmap's repository.
 
 **R16.** Publishing refuses a title or body that contains the roadmap
 repository's `owner/name`, its name as a whole word, a URL into it, an issue
-or pull request reference written as `owner/name#n` that names it, or any path
-or file name ending in `.md`. The refusal quotes the part it refused.
+or pull request reference written as `owner/name#n` that names it, or any
+word ending in `.md`. Names match without regard to case; a whole word is
+bounded by the start or end of the text or by a character that is not a
+letter, digit, `-`, `_` or `.`. The refusal quotes the part it refused.
 
 **R17.** The published issue's title and body are exactly the publisher's
 text. Publishing adds no labels, no hidden text, and nothing of its own to
 that issue.
 
 **R18.** After the published issue exists, publishing comments once on the
-original issue, the comment reading only that the milestone was published as
-the new issue, naming it, and then closes the original as not planned. The
+original issue with exactly `Published as <owner>/<name>#<number>.`, naming
+the published issue, and then closes the original as not planned. The
 comment names no tool, session or run. The original then reads as done to
 the classifier under either setting.
 
@@ -202,13 +211,20 @@ issue in that repository.
 
 **R21.** Publishing runs its writes in this order: create the published issue,
 comment on the original, close the original, change the record. Before
-creating anything it refuses, naming the existing issue, when the record
-already names an issue outside the roadmap's repository, or when the work
-repository has an open issue by the publisher with exactly the same title.
-When the original is still open and already carries the publisher's comment
-naming an issue in the work repository, a re-run finishes the remaining steps
-for that issue without creating another. When a step fails, publishing stops
-and reports which steps ran and which didn't, naming the published issue.
+writing anything it reads, in this order, and takes the first that applies:
+
+1. The record already names an issue outside the roadmap's repository:
+   refuse, naming that issue.
+2. The original carries the publisher's comment naming an issue in the work
+   repository: finish whichever of the close and the record change haven't
+   happened, for that issue, creating nothing.
+3. The work repository has an open issue by the publisher whose title equals
+   the supplied title (compared exactly, after trimming leading and trailing
+   whitespace): refuse, naming that issue, because the comment step never ran
+   for it and a person decides whether it is the published one.
+
+When a write fails, publishing stops and reports which steps ran and which
+didn't, naming the published issue when it exists.
 
 ### Non-functional
 
@@ -220,11 +236,15 @@ no GitHub App, label, or marker as a signal.
 
 ### The page
 
-- [ ] Given a fixture of five issues (one closed; one assigned only to the
+- [ ] Given a fixture of eight issues (one closed; one assigned only to the
   reader; one assigned to another account; one assigned to the reader and to
   another account; one unassigned milestone whose roadmap issue is assigned to
-  another account), a person applying only the page's rules gives the
-  classifier's reading for each: done, own, held, contested, held.
+  another account; one unassigned with an open closing pull request by a
+  collaborator; one unassigned with an open closing pull request by a
+  non-collaborator; one with no assignee and no pull request under an
+  unassigned roadmap), a reviewer who hasn't read the skills, applying only the
+  page's rules, gives the classifier's reading for each: done, own, held,
+  contested, held, held, contested, free.
 - [ ] The page contains the terms done, own, held, contested and free, each
   with a statement of what the reader may do.
 - [ ] The page states the inherited rule and that the roadmap's issue shows as
@@ -240,10 +260,14 @@ no GitHub App, label, or marker as a signal.
   or ready pull request closing the issue against the default branch in the
   issue's repository holds it, and that releasing is closing it unmerged.
 - [ ] The page states what a milestone closed as not planned with a pointer
-  comment means, and that copying an issue by hand is not sharing it.
-- [ ] A search of the page for install, configure, command-line, environment
-  variable and the names of the toolkit's components finds no instruction the
-  reader must follow outside the GitHub website.
+  comment means, that copying an issue by hand is not sharing it, and that
+  asking the roadmap's holder to publish it is.
+- [ ] The page states that reading needs read access to the repository and
+  that taking and releasing need the access GitHub requires to change
+  assignees or to open and close a pull request.
+- [ ] The page contains none of the words install, configure, terminal,
+  command line, environment variable, shirabe, koto, niwa, plugin or skill,
+  and no code block.
 - [ ] The page is under 900 words, and its sections come in the order R1
   gives.
 - [ ] The shirabe README contains a link to the page.
@@ -273,7 +297,12 @@ no GitHub App, label, or marker as a signal.
 - [ ] After that publish, the classifier reads the published issue as free for
   the roadmap's holder and for any other login.
 - [ ] Publishing a milestone that is unassigned and has no closing pull
-  request, under a roadmap the publisher holds, succeeds.
+  request, under a roadmap the publisher holds, succeeds, with the per-user
+  setting off and with it on.
+- [ ] A successful publish makes exactly these GitHub writes, in this order:
+  create one issue in the work repository, add one comment to the original,
+  close the original as not planned, change the roadmap document; it adds no
+  label and installs or calls no GitHub App.
 - [ ] Publishing a milestone assigned to another account refuses, names the
   account and says the hold is an assignment; publishing one assigned to the
   publisher refuses the same way.
@@ -283,12 +312,17 @@ no GitHub App, label, or marker as a signal.
   milestone refuses as contested.
 - [ ] Publishing from a roadmap whose issue another account holds refuses and
   names the holder; from one whose issue is unassigned, refuses and says
-  nobody holds it.
+  nobody holds it; from one whose issue is assigned to the publisher and
+  another account, refuses and names the other account.
+- [ ] Publishing a milestone that has its own open closing pull request under
+  a roadmap the publisher holds refuses and names the pull request.
 - [ ] Publishing to a repository that doesn't exist, that the publisher can't
   open issues in, or that is the roadmap's own repository refuses.
-- [ ] Text containing the roadmap repository's `owner/name`, its bare name, a
-  URL into it, an `owner/name#n` reference to it, or a `.md` path refuses and
-  quotes the part refused.
+- [ ] Text containing the roadmap repository's `owner/name`, its bare name in
+  any case, a URL into it, an `owner/name#n` reference to it, or a word ending
+  in `.md` refuses and quotes the part refused.
+- [ ] Text that contains the roadmap repository's name only inside a longer
+  word, or a path that doesn't end in `.md`, is accepted.
 - [ ] Each refusal leaves GitHub unchanged: no issue created, no comment, no
   state change, no document edit.
 - [ ] Publishing when the classifier can't read the claim refuses and changes
@@ -300,9 +334,12 @@ no GitHub App, label, or marker as a signal.
 - [ ] When closing the original fails after the published issue and comment
   exist, publishing reports which steps ran, names the published issue, and a
   re-run closes the original and changes the record without creating a second
-  issue.
-- [ ] The comment on the original contains no tool name, session or run
-  identifier.
+  issue; the same holds when the record change is the step that fails.
+- [ ] When the comment fails after the published issue exists, publishing
+  reports it and names the issue; a re-run refuses, naming that issue as an
+  open issue by the publisher with the same title, and creates nothing.
+- [ ] The comment on the original is exactly `Published as <owner>/<name>#<number>.`
+  for the published issue.
 
 ## Out of Scope
 
