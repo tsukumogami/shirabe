@@ -679,6 +679,37 @@ pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
     }
 }
 
+/// The runs before and after `session` in its succession chain (`koto
+/// session chain --json`), nearest last in the first list and nearest first
+/// in the second. `Ok(None)` only when this koto has no `session chain`
+/// command: the caller lists as if the session had no predecessor or
+/// successor. Every other failure (a timeout, a koto error, a chain that
+/// doesn't name the session) is `Err` with the reason, so the caller can say
+/// the chain went unread rather than drop what was carried in. The read is
+/// local and touches only the chain's members.
+pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, String> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(None),
+        Err(r) => return Err(r.error),
+    };
+    let names: Vec<String> = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("members").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let at = names
+        .iter()
+        .position(|n| n == session)
+        .ok_or_else(|| format!("koto session chain printed no chain naming {session}"))?;
+    Ok(Some((names[..at].to_vec(), names[at + 1..].to_vec())))
+}
+
 pub struct History {
     pub raw: Value,
 }
@@ -721,6 +752,48 @@ impl History {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Whether any counted carry moved the question while it waited on
+    /// `person`: the addressee in effect just before that carry, the raise's
+    /// recipient as every counted pass-up and carry before it readdressed
+    /// it, was that person. koto's carry readdresses the question to the
+    /// session that holds it now, but a carry only moves where the question
+    /// is listed: a question the owner was to answer stays the owner's.
+    pub fn carried_from_person(&self, person: &str) -> bool {
+        let counts = |e: &Value| e.get("counted").and_then(Value::as_bool) != Some(false);
+        // Every counted carry is read, not only the first: a question passed
+        // up to the person after one carry and carried again stays theirs.
+        // koto names the addressee a carry moved the question away from as
+        // `from`; where it doesn't, the addressee is followed through each
+        // pass-up (`recipient`) and carry (`to`).
+        let mut to = super::recipient_string(self.q("recipient").unwrap_or(&Value::Null));
+        for e in self.entries() {
+            if !counts(e) {
+                continue;
+            }
+            match e.get("entry").and_then(Value::as_str) {
+                Some("pass-up") => {
+                    if let Some(t) = e.get("recipient").or_else(|| e.get("to")) {
+                        to = super::recipient_string(t);
+                    }
+                }
+                Some("carried") => {
+                    let from = e
+                        .get("from")
+                        .map(super::recipient_string)
+                        .unwrap_or_else(|| to.clone());
+                    if from.as_str() == Some(person) {
+                        return true;
+                    }
+                    if let Some(t) = e.get("to") {
+                        to = super::recipient_string(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 }
 

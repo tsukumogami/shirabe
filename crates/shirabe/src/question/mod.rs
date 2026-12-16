@@ -1712,15 +1712,164 @@ fn fleet_question(item: &Value) -> Option<(String, Value)> {
 /// its cap is `Ok(Err(..))`: the listing goes on with the tree marked
 /// unread (`tree_error`), as it does for any part it can do without. Any
 /// other failure fails the command.
+///
+/// `own` is the session the listing is for (the position, or the session
+/// whose anchor the position is). koto's walk reaches a question through its
+/// raiser, so a question carried sideways to a run that replaced another
+/// (`koto decisions carry` from a lane's open step to its successor) is not
+/// below the successor and stays below the predecessor. The read is put
+/// right at both ends ([`with_succession`]): the successor also lists what
+/// its earlier runs' trees hold waiting on it, and the predecessor no longer
+/// lists what was carried on to a later run.
 fn read_fleet(
     position: &str,
+    own: &str,
     cap: Duration,
 ) -> Result<(Result<Value, koto::Refused>, Duration), Failure> {
     let started = Instant::now();
     match koto::fleet_read(OWNER, position, cap) {
-        Ok(v) => Ok((Ok(v), started.elapsed())),
+        Ok(v) => {
+            let v = with_succession(v, position, own, started, cap);
+            Ok((Ok(v), started.elapsed()))
+        }
         Err(r) if r.timed_out() => Ok((Err(r), started.elapsed())),
         Err(r) => Err(Failure::koto(&r)),
+    }
+}
+
+/// How many of a session's earlier runs a listing reads for questions
+/// carried in from them, nearest first. Each is a whole combined read under
+/// the listing's one time cap, so the number is kept small; the open step
+/// carries a predecessor's questions as it takes over, so they sit at the
+/// nearest run, and anything older is named in `unread`.
+const PREDECESSOR_READS: usize = 3;
+
+/// The combined read `v` from `position`, put right for `own`'s succession
+/// chain (`koto::succession`, local and bounded to the chain's members):
+///
+/// - an item carried on to a later run of `own` (kind `carried`, waiting on
+///   that run) is dropped, since it is listed there now;
+/// - for each of the `PREDECESSOR_READS` nearest earlier runs, the combined
+///   read from it is taken under what is left of `cap`, and each item there
+///   waiting on `own` or `position` that `v` doesn't already list is added,
+///   with its raiser, machine and age as koto gives them. An earlier run's
+///   read that fails or runs out of time is named in `unread`, never taken
+///   as nothing carried in.
+///
+/// Earlier runs past the nearest `PREDECESSOR_READS` are named in `unread`.
+/// A koto with no `session chain` command lists the session as koto read it;
+/// a chain read that fails is named in `unread`, so a question carried in
+/// from an earlier run is never dropped without a word.
+fn with_succession(
+    mut v: Value,
+    position: &str,
+    own: &str,
+    started: Instant,
+    cap: Duration,
+) -> Value {
+    let (older, newer) = match koto::succession(own) {
+        Ok(Some(chain)) => chain,
+        Ok(None) => return v,
+        Err(why) => {
+            add_unread(
+                &mut v,
+                vec![json!({
+                    "machine": "this machine",
+                    "part": format!("the succession chain of {own}"),
+                    "reason": why,
+                })],
+            );
+            return v;
+        }
+    };
+    let waits_on = |item: &Value, names: &[&str]| {
+        item.get("waiting_on")
+            .and_then(Value::as_str)
+            .is_some_and(|w| {
+                names
+                    .iter()
+                    .any(|n| w == format!("session:{n}") || w == format!("anchor:{n}"))
+            })
+    };
+    let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
+    if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+        items.retain(|i| {
+            !(i.get("kind").and_then(Value::as_str) == Some("carried") && waits_on(i, &newer))
+        });
+    }
+    let here = [own, position];
+    let mut seen: BTreeSet<String> = v["items"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|i| {
+            i.get("identity")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let mut added = Vec::new();
+    let mut unread = Vec::new();
+    for pred in older.iter().rev().take(PREDECESSOR_READS) {
+        let left = cap.saturating_sub(started.elapsed());
+        let read = if left.is_zero() {
+            Err(format!(
+                "no time was left of the {}-second cap to read it",
+                cap.as_secs()
+            ))
+        } else {
+            koto::fleet_read(OWNER, pred, left).map_err(|r| r.error)
+        };
+        match read {
+            Ok(p) => {
+                for item in p["items"].as_array().cloned().unwrap_or_default() {
+                    let Some(id) = item.get("identity").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if waits_on(&item, &here) && seen.insert(id.to_string()) {
+                        added.push(item);
+                    }
+                }
+                unread.extend(p["unread"].as_array().cloned().unwrap_or_default());
+            }
+            Err(why) => unread.push(json!({
+                "machine": "this machine",
+                "part": format!("the tree of {pred}, an earlier run of {own}"),
+                "reason": why,
+            })),
+        }
+    }
+    // Earlier runs past the nearest few aren't read, so a question carried
+    // in from one of them would be missed: say so rather than list as if
+    // the chain had been read whole.
+    if older.len() > PREDECESSOR_READS {
+        unread.push(json!({
+            "machine": "this machine",
+            "part": format!(
+                "{} earlier runs of {own} before the nearest {PREDECESSOR_READS}",
+                older.len() - PREDECESSOR_READS
+            ),
+            "reason": "a listing reads only the nearest earlier runs for questions carried in",
+        }));
+    }
+    if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+        items.extend(added);
+    }
+    add_unread(&mut v, unread);
+    v
+}
+
+/// Append `unread` parts to a listing's `unread` array, making it if absent.
+fn add_unread(v: &mut Value, unread: Vec<Value>) {
+    if unread.is_empty() {
+        return;
+    }
+    if !v.get("unread").is_some_and(Value::is_array) {
+        v["unread"] = json!([]);
+    }
+    if let Some(u) = v.get_mut("unread").and_then(Value::as_array_mut) {
+        u.extend(unread);
     }
 }
 
@@ -1847,6 +1996,9 @@ fn enrich(identity: &str, q: Value, item: Value, origins: &Origins) -> Result<En
             })));
         }
     };
+    // A question carried while it waited on the owner is still the owner's:
+    // the carry moved where it is listed, never who answers it.
+    let for_owner = for_owner || h.carried_from_person(&format!("person:{OWNER}"));
     let raiser = h.raiser();
     let qid = h.id();
     let stored = read_stored(identity, h.packet().as_deref())?;
@@ -2114,7 +2266,32 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             "history_error".into(),
             history_error.map_or(Value::Null, |m| json!(untrusted::text(&m))),
         );
-        e.insert("untrusted".into(), json!(UNTRUSTED_FIELDS));
+        let mut untrusted_fields: Vec<&str> = UNTRUSTED_FIELDS.to_vec();
+        // A question settled on the owner's intent: the owner's words the
+        // root quoted, where they said them and who relayed them, from the
+        // close in effect, so the owner can see what was decided in their
+        // name. Each came from another session, so each is made safe to
+        // print and named as untrusted.
+        if item.get("kind").and_then(Value::as_str) == Some("settled-on-intent") {
+            let close = h.as_ref().and_then(|h| {
+                h.entries().iter().rev().find(|x| {
+                    x.get("entry").and_then(Value::as_str) == Some("settled-on-intent")
+                        && x.get("counted").and_then(Value::as_bool) != Some(false)
+                })
+            });
+            let field = |k: &str| close.and_then(|c| c.get(k)).cloned().unwrap_or(Value::Null);
+            e.insert("intent_words".into(), s(&field("words")));
+            e.insert("intent_source_link".into(), s(&field("source_link")));
+            e.insert("intent_relayed_by".into(), n(&field("relayed_by")));
+            e.insert("intent_time".into(), n(&field("time")));
+            untrusted_fields.extend([
+                "intent_words",
+                "intent_source_link",
+                "intent_relayed_by",
+                "intent_time",
+            ]);
+        }
+        e.insert("untrusted".into(), json!(untrusted_fields));
         questions.push(Listed {
             identity,
             element: e,
@@ -2357,8 +2534,12 @@ fn groups(elements: &[&Value], here: Option<&str>, anchor: Option<&str>) -> Valu
     let mut below = Vec::new();
     for e in elements {
         let id = e.get("identity").cloned().unwrap_or(Value::Null);
+        // A question carried while it waited on the owner is listed with
+        // the owner's (`for_owner`), wherever the carry left it waiting.
+        let for_owner = e.get("for_owner") == Some(&Value::Bool(true));
         match e.get("waiting_on").and_then(Value::as_str) {
-            Some(w) if w == format!("person:{OWNER}") => owner.push(id),
+            Some(w) if for_owner || w == format!("person:{OWNER}") => owner.push(id),
+            None if for_owner => owner.push(id),
             Some(w) if to_here(w) => passed_up.push(id),
             _ => below.push(id),
         }
@@ -2417,7 +2598,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // every list read from it null) and the other parts are still read.
     // The read runs outside the shared deadline, so its time is added to
     // it: a slow combined read never spends the other reads' budget.
-    let (fleet, took) = read_fleet(&position, cap)?;
+    let (fleet, took) = read_fleet(&position, &own, cap)?;
     deadline += took;
     let mut g = Gathered::default();
     let origins = Origins::default();
@@ -2902,7 +3083,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // The combined read runs outside the deadline, so its time is added
         // to it: a slow combined read never leaves the questions' own reads
         // with no time.
-        let (fleet, took) = read_fleet(&position, cap)?;
+        let (fleet, took) = read_fleet(&position, &own, cap)?;
         deadline += took;
         let read = match fleet {
             Ok(read) => read,
@@ -3113,8 +3294,9 @@ fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
 }
 
 /// The prompt for one need open for the owner, with its options. "Open for the
-/// owner" is koto's own read, `decisions open --person owner`, so a need
-/// still waiting on a session is refused rather than put to the person.
+/// owner" is koto's own read, `decisions open --person owner`, or a need
+/// carried while it waited on the owner; a need still waiting on a session
+/// for any other reason is refused rather than put to the person.
 fn render_need(identity: &str) -> Result<Value, Failure> {
     let o = koto::run(&["decisions", "open", "--person=owner"])?;
     let for_owner = o
@@ -3124,6 +3306,13 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
             qs.iter()
                 .any(|q| q.get("identity").and_then(Value::as_str) == Some(identity))
         });
+    // koto lists a need carried while it waited on the owner as waiting on
+    // the session that holds it now, but it is still the owner's to answer.
+    let for_owner = for_owner || {
+        let h = koto::History::read(identity)?;
+        h.raw.get("open").and_then(Value::as_bool) == Some(true)
+            && h.carried_from_person(&format!("person:{OWNER}"))
+    };
     if !for_owner {
         return Err(Failure::refused(
             "need",
