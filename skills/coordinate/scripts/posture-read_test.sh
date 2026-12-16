@@ -831,5 +831,109 @@ for k in sealed bare detail calls niwa; do
         || bad "manager and director read byte-identical: $k" "$(diff "$T/role-manager.$k" "$T/role-director.$k" | head -5)"
 done
 
+echo "== the gate table =="
+# niwa lists the gate operations under each point and marks the ones the
+# workspace's [gate] table denies refused, with the table entry as source.
+# gate_op <point> <operation> <refused>: a jq patch adding one operation.
+gate_op() {
+    printf '(.points[] | select(.point == "%s") | .operations) += [{operation: "%s"%s}]' "$1" "$2" \
+        "$([ "$3" = true ] && printf ', refused: true, source: "[gate.operations] %s", reason: "%s is mapped to deny"' "$2" "$2" \
+            || printf ', decider: "session"')"
+}
+gate_doc() { # gate_doc <patch>...: the all-held autonomous answer with each patch applied
+    local d
+    d=$(bound_doc "$ALL3" autonomous)
+    for p in "$@"; do d=$(printf '%s' "$d" | jq -c "$p"); done
+    printf '%s' "$d"
+}
+gate_fixture default
+answer "$(gate_doc "$(gate_op merge-pr pr-merge true)" '(.points[] | select(.point == "merge-pr")) |= (.refused = true | .decider = "person" | .author_exclusion = "on" | .source = "pr-merge is mapped to deny")')"
+eq "gate table: a refused pr-merge denies the merge ahead of the grant's permit" \
+    "readable merge:deny close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+eq "  ... with source gate-table, naming pr-merge and the table entry" \
+    "gate-table|gate table denies pr-merge: [gate.operations] pr-merge, pr-merge is mapped to deny" \
+    "$(jq -r '.steps.merge | "\(.source)|\(.why)"' "$T/d.json")"
+eq "  ... and the refused operation listed in gate_denies" "merge-pr/pr-merge" \
+    "$(jq -r '[.grant_check.gate_denies[] | "\(.point)/\(.operation)"] | join(",")' "$T/d.json")"
+in_local "$(perm deny 'Bash(gh pr merge:*)')"
+eq "  ... a deny rule naming the merge keeps the gate table's deny on the tie" "deny gate-table" \
+    "$(read_s "$GF" >/dev/null; jq -r '.steps.merge | "\(.verdict) \(.source)"' "$T/d.json")"
+rm -f "$IN/.claude/settings.local.json"
+answer "$(gate_doc "$(gate_op merge-pr pr-merge false)")"
+eq "gate table: a pr-merge the table doesn't deny leaves the grant's permit" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+eq "  ... and gate_denies empty" "0 grant" "$(jq -r '"\(.grant_check.gate_denies | length) \(.steps.merge.source)"' "$T/d.json")"
+
+# A close's two operations can differ: only the one the close runs decides.
+answer "$(gate_doc "$(gate_op close-issue issue-close true)" "$(gate_op close-issue pr-close false)")"
+eq "partial close: --operation issue-close reads the denied operation (deny)" \
+    "readable merge:permit close:deny teardown:confirm release:permit" "$(read_s "$GF" --operation issue-close)"
+eq "  ... naming the deny" "gate-table|gate table denies issue-close: [gate.operations] issue-close, issue-close is mapped to deny" \
+    "$(jq -r '.steps.close | "\(.source)|\(.why)"' "$T/d.json")"
+eq "partial close: --operation pr-close reads the grant's permit" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF" --operation pr-close)"
+eq "  ... from the grant" "grant" "$(jq -r .steps.close.source "$T/d.json")"
+eq "partial close: with no --operation close is the grant's permit" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+eq "  ... with issue-close listed in gate_denies" "close-issue/issue-close" \
+    "$(jq -r '[.grant_check.gate_denies[] | "\(.point)/\(.operation)"] | join(",")' "$T/d.json")"
+answer "$(gate_doc "$(gate_op close-issue issue-close true)" "$(gate_op close-issue pr-close true)")"
+eq "a close with both operations refused is denied with no --operation" \
+    "readable merge:permit close:deny teardown:confirm release:permit" "$(read_s "$GF")"
+answer "$(gate_doc "$(gate_op cut-release release-create true)")"
+eq "gate table: a refused release-create denies the release" \
+    "readable merge:permit close:permit teardown:confirm release:deny" "$(read_s "$GF")"
+eq "  ... with source gate-table" "gate-table" "$(jq -r .steps.release.source "$T/d.json")"
+answer "$(gate_doc "$(gate_op merge-pr pr-merge true)" '.grant = []')"
+read_s "$GF" >/dev/null
+eq "with nothing held, a refused pr-merge still names the gate table" \
+    "deny gate-table" "$(jq -r '.steps.merge | "\(.verdict) \(.source)"' "$T/d.json")"
+code=$(CLAUDE_CODE_SESSION_ID=$SID PATH="$STUB:$PATH" bash "$PRD" --instance-root "$IN" --workspace-root "$WS" --no-seal --operation merge >/dev/null 2>&1; echo $?)
+eq "--operation takes only issue-close or pr-close" 64 "$code"
+
+answer "$(gate_doc '.gate_table = "unreadable"')"
+eq "an unreadable gate table denies merge, close and release" \
+    "readable merge:deny close:deny teardown:confirm release:deny" "$(read_s "$GF")"
+eq "  ... each with source gate-table and the table named" \
+    "gate-table gate-table gate-table|the gate table is unreadable; the gate refuses every operation" \
+    "$(jq -r '"\(.steps.merge.source) \(.steps.close.source) \(.steps.release.source)|\(.steps.merge.why)"' "$T/d.json")"
+eq "  ... and grant_check says so" "unreadable" "$(jq -r .grant_check.gate_table "$T/d.json")"
+eq "  ... with --operation pr-close too" "deny gate-table" \
+    "$(read_s "$GF" --operation pr-close >/dev/null; jq -r '.steps.close | "\(.verdict) \(.source)"' "$T/d.json")"
+
+echo "== held-since times =="
+answer "$(gate_doc '.grant |= map(if .authority == "merge-pr" then .since = "2026-09-26T08:00:00Z"
+        elif .authority == "close-issue" then .since = "2026-09-20T07:00:00Z" | .since_at_or_before = true else . end)
+    | .level_since = "2026-09-25T06:30:00Z" | .level_since_at_or_before = true')"
+eq "a bound answer with since-when members still decides" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+eq "  ... carrying each held authority's since in grant_check.held" \
+    "merge-pr@2026-09-26T08:00:00Z,close-issue@2026-09-20T07:00:00Z(or earlier),cut-release@unknown" \
+    "$(jq -r '[.grant_check.held[] | "\(.authority)@\(.since // "unknown")\(if .since_at_or_before then "(or earlier)" else "" end)"] | join(",")' "$T/d.json")"
+eq "  ... and the level's beside level" "autonomous 2026-09-25T06:30:00Z true" \
+    "$(jq -r '.grant_check | "\(.level) \(.level_since) \(.level_since_at_or_before)"' "$T/d.json")"
+eq "  ... while grant stays the list of names" "merge-pr,close-issue,cut-release" \
+    "$(jq -r '.grant_check.grant | join(",")' "$T/d.json")"
+for patch in '.grant[0].since = "yesterday"' '.grant[0].since = 1758873600' '.grant[0].since_at_or_before = "true"' \
+             '.level_since = "2026-09-25"' '.level_since_at_or_before = 1' \
+             "$(gate_op merge-pr pr-merge true) | .points[0].operations[0].refused = \"yes\"" \
+             '.points[0].refused = "true"' '.gate_table = "broken"' '.gate_table = null' \
+             "$(gate_op merge-pr push-all true)" "$(gate_op merge-pr pr-merge true) | .points[0].operations[0].source = 7" \
+             "$(gate_op merge-pr pr-merge true) | .points[0].operations[0].reason = [\"x\"]" '.points[0].operations = "pr-merge"'; do
+    answer "$(gate_doc "$patch")"
+    skipped "a malformed member [$patch]" "niwa error" "$(read_s "$GF")"
+done
+
+echo "== one reader of niwa's authority =="
+# Only posture-read.sh and state-stored-set.sh run `niwa authority` under
+# skills/coordinate/ (comments and tests aside), and nothing opens niwa's own
+# record file.
+SKILL_DIR=$(cd "$HERE/.." && pwd)
+runners=$(cd "$SKILL_DIR" && find . -type f ! -name '*_test.sh' ! -path '*/testdata/*' ! -name '*.md' -print0 \
+    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | sed 's|.*/||' | sort | tr '\n' ' ')
+eq "niwa authority is run only by posture-read.sh and state-stored-set.sh" "posture-read.sh state-stored-set.sh " "$runners"
+eq "no file under skills/coordinate/ opens .niwa/authority.json" "" \
+    "$(cd "$SKILL_DIR" && grep -rlF '.niwa/authority.json' . | grep -v '_test\.sh$')"
+
 tokens_ok posture-read
 done_tests posture-read

@@ -5731,8 +5731,14 @@ so the merge is made at that head.
 A merge, close or release a worker hands back because its grant doesn't cover
 it is yours first: read the posture fresh with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
-"{{SESSION_NAME}}" --no-seal`, and when it permits the step, take it yourself
-instead of surfacing it. When it doesn't and you are bound to your own dispatch,
+"{{SESSION_NAME}}" --no-seal --detail <file>`, adding `--operation
+issue-close` for an issue's close or `--operation pr-close` for a pull
+request's, since the workspace's gate table can deny one and not the other.
+When it permits the step, take it yourself instead of surfacing it. When it
+doesn't, the step is never tried: quote the detail's `steps.<step>.why` and
+`steps.<step>.source` where you hand it over (a source of `gate-table` means
+the workspace's gate table denies the command, and only its owner can change
+that). When you are bound to your own dispatch,
 `surface_check` words the need for the coordinator that dispatched you, naming
 its instance, and you report up to that coordinator; pass the same dispatcher to
 the progress table as `--dispatcher <instance>` (`-` when the need names none).

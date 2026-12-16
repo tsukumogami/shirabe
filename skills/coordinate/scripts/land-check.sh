@@ -59,7 +59,10 @@
 #    (board-lib.sh's bl_merge_posture), which decides in both directions;
 #    the start's POSTURE capture counts only for a fresh unread on the
 #    posture_ask path: `permit <pr> <sha>`, `deny <pr> <sha>` or
-#    `confirm <pr> <sha>`.
+#    `confirm <pr> <sha>`. For deny and confirm the detail gains
+#    `posture: {why, source}`, the fresh read's merge step as it reads (a
+#    source of gate-table, grant, record or workspace), so the hand-over
+#    block names what held the merge.
 # 9. For those three, the tokens goal_fit reads: when the run is at roadmap
 #    scope and the pull request's Holdings row names a unit by its roadmap
 #    heading tag, the roadmap is read on the host's default branch, and on a
@@ -407,11 +410,19 @@ P=$(bl_merge_posture "$SESSION" "$MS.posture") || exit 2
 # niwa absent means no grant to miss: posture-read.sh marks it `niwa: absent`,
 # and a posture from an older reader has only its "no niwa ..." why, so both
 # are read (the need check reads it the same way).
+# The read's own cause for holding the merge, its merge step's why and source
+# (gate-table, grant, record or workspace), goes in the detail as `posture`,
+# so the hand-over block names what held it.
 case "$P" in
     confirm|deny)
         LK=$(jq -r 'if (.grant_check | type) == "object" and .grant_check.niwa != "absent" and (((.grant_check.why // "") | tostring | startswith("no niwa")) | not)
                     then (.grant_check.lookup // "" | strings) else "" end' "$MS.posture" 2>/dev/null)
-        case "$LK" in skipped|failed) detail '.posture_lookup = $l' --arg l "$LK" ;; esac ;;
+        case "$LK" in skipped|failed) detail '.posture_lookup = $l' --arg l "$LK" ;; esac
+        PM=$(jq -c '.steps.merge // {} | select(type == "object")
+                    | select((.why | type) == "string" and (.source | type) == "string"
+                        and (.source | IN("gate-table", "grant", "record", "workspace")))
+                    | {why, source}' "$MS.posture" 2>/dev/null)
+        [ -z "$PM" ] || detail '.posture = $p' --argjson p "$PM" ;;
 esac
 
 # milestone_evidence: step 9. Prints the milestone detail as JSON, nothing
