@@ -68,14 +68,19 @@ start it.
   working.
 - As a teammate without the toolkit, I want to take a milestone by assigning
   myself, so that the agent sessions working the roadmap leave it alone.
-- As a teammate who can't finish, I want to know exactly what to undo, so that
-  the milestone reads as free again and the next person can take it.
+- As a teammate who can't finish, I want to know to remove my own login and
+  close any pull request I opened that closes the issue, so that the
+  milestone reads as free again and the next person can take it.
 - As a maintainer who runs several sessions on one login with the per-user
   setting on, I want to know what makes my hand-taken claim count, so that my
   own sessions don't pick up the milestone I'm working.
 - As the holder of a private roadmap, I want to publish one free milestone to
   the public repository where its work lands, so that an outside contributor
   can see and take it without seeing anything private.
+- As an outside contributor who can see only the public repository, I want
+  to find a published milestone's issue there and take it by assigning myself
+  or opening a pull request that closes it, so that I can do the work without
+  seeing anything private.
 - As the holder of a roadmap, I want publishing to refuse a milestone someone
   already holds and tell me who, so that I don't hand out work that is taken.
 
@@ -83,172 +88,221 @@ start it.
 
 ### The page
 
-**R1.** One public page explains, in this order: how to tell whether a
-roadmap or milestone issue is free or taken and by whom; how to take one; how
-to release one; and the extra rule for a login that runs several sessions with
-the per-user setting on.
+**R1.** One page in the shirabe repository explains, in this order: how to
+tell whether a roadmap or milestone issue is free or taken and by whom; how to
+take one; how to release one; and the extra rule for a login that runs several
+sessions with the per-user setting on. The page is under 900 words.
 
-**R2.** Every step on the page can be done on the GitHub website with a
-GitHub account and the repository access the step itself needs. The page
-names no tool to install and names no toolkit component as something the
-reader must have.
+**R2.** Every step on the page can be done on the GitHub website. Reading
+needs read access to the issue's repository; taking and releasing need the
+access GitHub requires to change an issue's assignees or to open and close a
+pull request there. The page names no tool to install and names no toolkit
+component as something the reader must have.
 
-**R3.** The page names each way an issue can read (done, yours, held by
-someone else, contested, free) as a term a reader can find, and says for each
-what the reader may do with the issue.
+**R3.** The page names five readings of an issue, using these exact words as
+terms a reader can find: **done** (the issue is closed, or a pull request that
+closes it has merged), **own** (you are its only assignee), **held** (another
+account is assigned, or, with nobody assigned, a collaborator has an open pull
+request that closes it, or the milestone inherits its roadmap's holder),
+**contested** (you and another account are both assigned, or an open pull
+request that closes it comes from someone who isn't a collaborator), and
+**free** (none of these). For each it says what the reader may do.
 
-**R4.** The page states the inherited rule: a milestone issue with no
-assignee and no open closing pull request is held by whoever holds its
-roadmap's issue, and says how to see the roadmap's issue from a milestone's
-page.
+**R4.** The page states the inherited rule: a milestone issue with no assignee
+and no open closing pull request is held by whoever is assigned its roadmap's
+issue. It says that a milestone's page on GitHub shows its roadmap's issue as
+the parent issue.
 
 **R5.** The page states that taking means assigning yourself before starting,
 then reloading the issue and checking that you are the only assignee, and that
-finding another account there means removing yourself and choosing other
+finding another account there too means removing yourself and choosing other
 work.
 
 **R6.** The page states that releasing means removing only your own login from
-the assignees, and closing, unmerged, any pull request you opened that closes
-the issue. It also states that a unit assigned to another account is never
-taken from them, however long it sits, and that the only way forward is to ask
-that account to unassign.
+the assignees and closing, unmerged, any pull request you opened that closes
+the issue. It states that a unit assigned to another account is never taken
+from them, and that a held unit untouched for seven days is reported to a
+person as silent, never taken; asking the holder to unassign is the only way
+forward.
 
-**R7.** The page has one section for the per-user setting. It says the
-setting is chosen by the person who runs the sessions and changes only how
-that person's sessions read work. With it on, an assignment to their login
-with no open closing pull request reads as free to their sessions, and an open
-pull request that closes the issue, targets the default branch and lives in
-the issue's repository is what holds it. Releasing is closing that pull
-request unmerged. The section names nothing the reader must install or
-configure beyond what the person running the sessions already chose.
+**R7.** The page has one section for the per-user setting. It says the setting
+is chosen by the person who runs the sessions and changes only how that
+person's sessions read work. With it on, an assignment to their login with no
+open closing pull request reads as free to their sessions; an open pull
+request, draft or ready, that closes the issue, targets the default branch and
+lives in the issue's repository holds it; and releasing is closing that pull
+request unmerged. The section asks the reader to install or configure nothing.
 
-**R8.** The page tells a reader who finds a milestone issue closed with a
-pointer to an issue in another repository that the milestone was published
-there and is taken and released there. It also says that copying a milestone
-issue to another repository by hand is not a way to share it: asking the
-roadmap's holder to publish it is.
+**R8.** The page says that a milestone issue closed as not planned with a
+comment naming an issue in another repository was published there, and is
+taken and released there. It says that copying a milestone issue to another
+repository by hand is not a way to share it, and that asking the roadmap's
+holder to publish it is.
 
-**R9.** The page is linked from the repository's README, so a reader who
-lands on the repository can find it.
+**R9.** The shirabe repository's README links the page.
 
 ### Keeping the page in step
 
-**R10.** An automated check fails when the page and the rules the skills apply
-disagree on the set of ways an issue can read, or on the period after which a
-held unit is reported as silent. The check fails, rather than passes, when it
-can read nothing from either side.
+**R10.** An automated check compares the page with the code that classifies a
+claim. It fails when the set of readings on the page differs from the set the
+classifier produces, or when the silence period on the page differs from the
+classifier's. It fails, rather than passes, when either file is missing or
+when it reads no readings or no period from either side.
 
-**R11.** The check runs in continuous integration whenever the page or the
-code that classifies a claim changes.
+**R11.** The check runs in continuous integration on every pull request that
+changes the page, the classifier, or the check itself.
 
 ### Publishing a milestone
 
-**R12.** A publish step takes a roadmap, one milestone of it, and a work
-repository, and publishes that one milestone. It publishes nothing else and
-moves no other milestone.
+**R12.** A publish step takes a roadmap document, one milestone in it, a work
+repository, and a title and body for the published issue. It publishes that
+one milestone and changes no other milestone's issue or record.
 
-**R13.** Publishing is allowed only to the login that holds the roadmap's
-issue. When the roadmap's issue is unassigned, or is held by another account,
-publishing refuses and says who holds it, or that nobody does.
+**R13.** Publishing is allowed only to the login assigned to the roadmap's
+issue, whatever the per-user setting says. When the roadmap's issue is
+unassigned, publishing refuses and says nobody holds the roadmap; when another
+account is assigned, it refuses and names that account.
 
-**R14.** Publishing reads the milestone's claim with the same rules the skills
-use to pick work. It refuses when the milestone is done, contested, or held by
-any claim of its own (an assignee or an open closing pull request), and the
-refusal names the holder and whether the hold is an assignment or a pull
-request. A milestone whose only claim is the one inherited from the
-publisher's own hold on the roadmap counts as free for publishing.
+**R14.** Publishing reads the milestone's claim with the same classifier the
+skills use to pick work, and allows exactly two readings: free, and held only
+through the publisher's own hold on the roadmap. It refuses done, contested,
+and every hold that comes from the milestone's own assignee or its own open
+closing pull request, including the publisher's own, and the refusal names
+the holder and whether the hold is an assignment or a pull request (with its
+number).
 
-**R15.** Publishing refuses when the claim can't be read, and changes nothing
-on GitHub when it refuses.
+**R15.** Publishing refuses, and changes nothing on GitHub, when the claim
+can't be read, when the work repository doesn't exist or the publisher can't
+open issues in it, or when the work repository is the roadmap's repository.
 
-**R16.** The published issue's title and body come from text the publisher
-supplies for this purpose, not from the milestone's issue or the roadmap
-document. Publishing refuses text that names the roadmap's repository, links
-into it, references an issue or pull request in it, or names a path to a
-document in it, and says which part of the text it refused.
+**R16.** Publishing refuses a title or body that contains the roadmap
+repository's `owner/name`, its name as a whole word, a URL into it, an issue
+or pull request reference written as `owner/name#n` that names it, or any path
+or file name ending in `.md`. The refusal quotes the part it refused.
 
-**R17.** The published issue carries no link to, mention of, or reference to
-the roadmap's repository or any document in it, and nothing that identifies a
-tool, a session or a run. It has no labels and no hidden text.
+**R17.** The published issue's title and body are exactly the publisher's
+text. Publishing adds no labels, no hidden text, and nothing of its own to
+that issue.
 
-**R18.** After the published issue exists, the original issue is closed as
-not planned, with one comment that names the published issue. The original
-then reads as done, not free, to every reader under either setting and on the
-GitHub website.
+**R18.** After the published issue exists, publishing comments once on the
+original issue, the comment reading only that the milestone was published as
+the new issue, naming it, and then closes the original as not planned. The
+comment names no tool, session or run. The original then reads as done to
+the classifier under either setting.
 
-**R19.** The roadmap's record of the milestone's issue points at the published
-issue from then on, so the skills that keep a roadmap's issues in step with
-its document follow the published issue and leave the closed original alone.
+**R19.** Publishing then changes the roadmap document's record of the
+milestone's issue to the published issue, so the skills that keep a roadmap's
+issues in step with its document follow the published issue and leave the
+closed original alone.
 
-**R20.** A published milestone's issue doesn't inherit its roadmap's hold. It
-is free until someone is assigned to it or opens a pull request that closes
-it, and it is taken and released there by the same rules as any issue in that
-repository.
+**R20.** A published milestone's issue doesn't inherit its roadmap's holder.
+The classifier reads it as free until someone is assigned to it or opens a
+pull request that closes it, and it is taken and released there like any
+issue in that repository.
 
-**R21.** When any step after the published issue's creation fails, publishing
-stops and reports what was done and what was not, naming the published issue,
-so a person can finish or undo it by hand. A second run against the same
-milestone doesn't create a second published issue.
+**R21.** Publishing runs its writes in this order: create the published issue,
+comment on the original, close the original, change the record. Before
+creating anything it refuses, naming the existing issue, when the record
+already names an issue outside the roadmap's repository, or when the work
+repository has an open issue by the publisher with exactly the same title.
+When the original is still open and already carries the publisher's comment
+naming an issue in the work repository, a re-run finishes the remaining steps
+for that issue without creating another. When a step fails, publishing stops
+and reports which steps ran and which didn't, naming the published issue.
 
 ### Non-functional
 
-**R22.** Publishing writes only plain GitHub objects: one new issue, one
-comment and a state change on the original, and the roadmap document edit. It
-uses no GitHub App, label, or marker as a signal.
-
-**R23.** The page is short: a reader can finish it in a few minutes. It
-doesn't explain how the skills work inside.
+**R22.** Publishing writes only these GitHub objects: one new issue, one
+comment and one close on the original, and the roadmap document edit. It uses
+no GitHub App, label, or marker as a signal.
 
 ## Acceptance Criteria
 
-- [ ] A reviewer who hasn't used the toolkit follows the page and, using only
-  the GitHub website, takes a free milestone and then releases it; after the
-  release the milestone reads as free to the skills.
-- [ ] Shown three issues (one free, one assigned to another account, one
-  unassigned milestone under a held roadmap), the same reviewer says correctly
-  for each whether it is free and who holds it, using only the page.
-- [ ] A search of the page finds no instruction that needs a tool beyond the
-  GitHub website and no toolkit component named as something the reader must
-  have.
-- [ ] The page names done, yours, held, contested and free, each with what the
-  reader may do.
-- [ ] The page's per-user setting section says that, with the setting on, an
-  assignment to the login with no open closing pull request reads as free to
-  that login's sessions, and that a draft pull request closing the issue holds
-  it.
-- [ ] The README links the page.
-- [ ] Removing a claim state from the page, or adding one to the claim reader
-  without the page, makes the check fail; changing the silence period in one
-  place only makes it fail; the check fails when either file is missing or
-  yields no states.
-- [ ] The check runs in continuous integration on a pull request that touches
-  the page or the claim reader.
-- [ ] A maintainer holding a private roadmap publishes a free milestone to a
-  public repository of the same owner; a reviewer reads the new issue and
-  finds no link to, or mention of, the private repository or any of its
-  documents, no labels and no hidden text.
-- [ ] After that publish, the original issue is closed as not planned with a
-  comment naming the published issue, and the skills' claim reader reports it
-  as done, with the per-user setting off and on.
-- [ ] After that publish, the roadmap's record of the milestone names the
-  published issue, and the skills' roadmap issue check reports no
-  disagreement for that milestone.
-- [ ] After that publish, the published issue reads as free to the roadmap's
-  holder and to anyone else until someone is assigned to it or opens a
-  closing pull request in the work repository.
-- [ ] Publishing a milestone assigned to another account refuses, names that
-  account and says the hold is an assignment, and leaves GitHub unchanged.
-- [ ] Publishing a milestone with an open closing pull request by another
-  author refuses and names the author and the pull request.
-- [ ] Publishing from a roadmap whose issue is held by another account
-  refuses and names the holder; publishing from a roadmap whose issue is
-  unassigned refuses and says nobody holds it.
-- [ ] Publishing with text that contains the roadmap repository's name, a link
-  into it, an issue reference into it, or a path to one of its documents
-  refuses and names the offending part.
-- [ ] Re-running publish for a milestone already published creates no second
+### The page
+
+- [ ] Given a fixture of five issues (one closed; one assigned only to the
+  reader; one assigned to another account; one assigned to the reader and to
+  another account; one unassigned milestone whose roadmap issue is assigned to
+  another account), a person applying only the page's rules gives the
+  classifier's reading for each: done, own, held, contested, held.
+- [ ] The page contains the terms done, own, held, contested and free, each
+  with a statement of what the reader may do.
+- [ ] The page states the inherited rule and that the roadmap's issue shows as
+  the milestone's parent issue.
+- [ ] The page's take steps say to assign yourself, reload, check you are the
+  only assignee, and remove yourself if another account is there.
+- [ ] The page's release steps say to remove only your own login and close,
+  unmerged, any closing pull request you opened; it says a unit assigned to
+  another account is never taken and that seven days untouched is only
+  reported.
+- [ ] The page's per-user setting section says an assignment with no open
+  closing pull request reads as free to that login's sessions, that a draft
+  or ready pull request closing the issue against the default branch in the
+  issue's repository holds it, and that releasing is closing it unmerged.
+- [ ] The page states what a milestone closed as not planned with a pointer
+  comment means, and that copying an issue by hand is not sharing it.
+- [ ] A search of the page for install, configure, command-line, environment
+  variable and the names of the toolkit's components finds no instruction the
+  reader must follow outside the GitHub website.
+- [ ] The page is under 900 words, and its sections come in the order R1
+  gives.
+- [ ] The shirabe README contains a link to the page.
+
+### The check
+
+- [ ] Removing a reading from the page makes the check fail; adding a reading
+  to the classifier without the page makes it fail.
+- [ ] Changing the silence period in the classifier only, or on the page only,
+  makes the check fail.
+- [ ] The check fails when either file is missing, and when either yields no
+  readings or no period.
+- [ ] A pull request touching only the page runs the check in continuous
+  integration, and so does one touching only the classifier.
+
+### Publishing
+
+- [ ] A maintainer assigned to a private roadmap's issue publishes a free
+  milestone to a public repository; the new issue's title and body equal the
+  supplied text, it has no labels, and its raw body holds no hidden text.
+- [ ] After that publish, the original issue is closed as not planned with one
+  comment naming the published issue and nothing else, and the classifier
+  reads it as done with the per-user setting off and on.
+- [ ] After that publish, the roadmap document's record of that milestone
+  names the published issue, no other milestone's record changed, and the
+  skills' roadmap issue check reports no disagreement for the milestone.
+- [ ] After that publish, the classifier reads the published issue as free for
+  the roadmap's holder and for any other login.
+- [ ] Publishing a milestone that is unassigned and has no closing pull
+  request, under a roadmap the publisher holds, succeeds.
+- [ ] Publishing a milestone assigned to another account refuses, names the
+  account and says the hold is an assignment; publishing one assigned to the
+  publisher refuses the same way.
+- [ ] Publishing a milestone with an open closing pull request by a
+  collaborator refuses and names the author and the pull request number.
+- [ ] Publishing a closed milestone refuses as done; publishing a contested
+  milestone refuses as contested.
+- [ ] Publishing from a roadmap whose issue another account holds refuses and
+  names the holder; from one whose issue is unassigned, refuses and says
+  nobody holds it.
+- [ ] Publishing to a repository that doesn't exist, that the publisher can't
+  open issues in, or that is the roadmap's own repository refuses.
+- [ ] Text containing the roadmap repository's `owner/name`, its bare name, a
+  URL into it, an `owner/name#n` reference to it, or a `.md` path refuses and
+  quotes the part refused.
+- [ ] Each refusal leaves GitHub unchanged: no issue created, no comment, no
+  state change, no document edit.
+- [ ] Publishing when the classifier can't read the claim refuses and changes
+  nothing.
+- [ ] Re-running publish for a milestone whose record already names the
+  published issue refuses and names it; re-running when an open issue by the
+  publisher with the same title exists in the work repository refuses and
+  names it.
+- [ ] When closing the original fails after the published issue and comment
+  exist, publishing reports which steps ran, names the published issue, and a
+  re-run closes the original and changes the record without creating a second
   issue.
-- [ ] Publishing when the claim can't be read refuses and changes nothing.
+- [ ] The comment on the original contains no tool name, session or run
+  identifier.
 
 ## Out of Scope
 
