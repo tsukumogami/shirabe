@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A coordinate run reads its authority once, in `start_posture`, and every
   later decision works from that capture: land combines it with a fresh read
@@ -10,14 +10,36 @@ problem: |
   grant and level in place and retasks it, so a manager now resumes holding
   authority its run doesn't know about, or without authority its run still
   thinks it has.
+decision: |
+  A new `resume_read` state sits between `wait` and every handler: it reads
+  niwa's authority answer once per resume, records what changed, and routes
+  to the handler the event would have reached. Each merge, close and release
+  reads again for its own point and decides from that read and a fresh read
+  of the workspace rules; the start capture no longer decides anything after
+  start. Hand-offs name every cause, keeping grant and workspace-rule
+  refusals apart. A dispatch that passes authority reads first and passes
+  only what that read shows. All reads go through one new reader,
+  `authority-read.sh`, and held authority with its since-when time is an
+  append-only record key that only the progress view reads.
+rationale: |
+  The retask notice can be late, merged or lost, so the run reads niwa's
+  answer itself at every resume and at every step that decides, rather than
+  keying on or parsing the notice. Reading at the step closes the gap between
+  a resume and the step; dropping the start-deny veto lets a fresh grant
+  widen while narrowing still applies at once. Routing resumes through one
+  state keeps the run's place and costs one bounded read per resume, where
+  re-entering the start path would re-reconcile. Building the single reader
+  now, to the planned settled-steps contract, lets this land without waiting
+  on that work and leaves it only the step guards to replace.
 upstream: docs/prds/PRD-coordinator-authority-on-resume.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Coordinator authority on resume
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
