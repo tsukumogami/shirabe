@@ -77,7 +77,26 @@ the stricter validator, and the documents.
 
 ### Step 3: ensure and check stop reading visibility, publishing and leak-checking
 
-An internal or private roadmap pairs like a public one, leftover public fields are ignored, check prints no leak-drift, link repair covers roadmap-repository issues only, and ambiguous is the one refusal left.
+**Goal**: An internal or private roadmap pairs like a public one, leftover public fields are ignored, check prints no leak-drift, link repair covers roadmap-repository issues only, and ambiguous is the one refusal left.
+
+**Acceptance Criteria**:
+
+- [ ] `ensure` on a roadmap whose repository the gh stub reports as `internal` creates and links its milestone issues in that repository and exits 0; no `refused roadmap visibility` line is printed.
+- [ ] `ensure` on `ROADMAP-private.md`, whose milestones still carry `**Public title:**` and `**Public text:**` lines, creates each issue in the roadmap repository with the milestone's own title and body; neither public field's text appears in any call, and the lines are left in the file untouched.
+- [ ] Across `ensure`, `check` and `sync`, the call log shows no `repos/<owner>/<repo>` visibility read.
+- [ ] `check` on a roadmap whose recorded milestone issues sit in the roadmap repository prints no `leak-drift` line, whatever public fields or repository visibility the fixture holds.
+- [ ] `sync` links a recorded issue that has no parent only when its repository is the roadmap issue's repository, printing `linked <owner/repo#n>`; a recorded legacy pointer in another repository, of the same owner or not, is left unlinked but still synced.
+- [ ] An adopted issue that already has a parent is left unlinked.
+- [ ] Two open issues with the same milestone title in the roadmap repository still refuse with `refused <TAG> ambiguous -- ...`, unchanged; no other `refused` line remains in `ensure`.
+- [ ] A legacy entry pointing elsewhere is still reported `not-adopted <TAG> <owner/repo#n> -- close it by hand`.
+- [ ] `ri_visibility`, `ri_leak_terms`, `ri_leak_run`, `ri_leak` and the perl leak rules are gone from `roadmap-issues-lib.sh`, and `ri_milestones` no longer emits `public_title` or `public_text`; `skills/work-on/scripts/run-cascade.sh`, which sources the library, still passes `run-cascade_test.sh`.
+- [ ] The header and inline comments of `roadmap-issues.sh` no longer describe same-visibility linking, the visibility or leak refusals, or a placement rule other than the roadmap's repository.
+
+**Check**: `bash skills/roadmap/scripts/roadmap-issues_test.sh` passes, including an internal-roadmap case that exits 0 with its issues created and linked, a private roadmap with leftover public fields whose calls never carry those fields, a call-log assertion over `ensure`, `check` and `sync` that no `repos/<owner>/<repo>` visibility read happens, and a `check` run that prints no `leak-drift`. `bash scripts/cases/roadmap-private-pointer-pr.sh` and `bash skills/work-on/scripts/run-cascade_test.sh` still pass, and `git grep -n 'ri_visibility\|ri_leak\|leak-drift' -- skills/roadmap/scripts` and `git grep -n -i 'visibility' -- skills/roadmap/scripts/roadmap-issues.sh skills/roadmap/scripts/roadmap-issues-lib.sh` comes back empty.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues-lib.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/roadmap-issues/ROADMAP-private.md`, `scripts/cases/roadmap-private-pointer-pr.sh`
 
 ### Step 4: shirabe validate refuses any milestone Issue value but owner/repo#n
 
