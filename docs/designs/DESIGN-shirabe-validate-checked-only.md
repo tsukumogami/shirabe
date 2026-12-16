@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   The per-file run of `shirabe validate` decides its exit code from the findings
   it keeps, so a `--check` subset that drops the SCHEMA skip, an empty argument
@@ -35,7 +35,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
