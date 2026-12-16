@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+# wait-watch.sh -- the manager's wait: one background command that blocks
+# until something in the run needs a turn, prints one line naming it, and
+# exits. The harness's exit notification is the manager's turn; the manager
+# ticks the event the line names and arms the watcher again
+# (docs/designs/DESIGN-cf1-manager-wait.md).
+#
+# Blocking mode loops on koto slices: one `koto request watch --session S
+# --timeout-secs 60 --since <cursor>` at a time. Between slices, once the read
+# interval (a minute) has passed, it makes one GitHub GraphQL read covering
+# every tracked pull request: its state, its head and that head's check
+# rollup. It exits 0 on the first of:
+#
+#   cause=ring cursor=<c>          the run's wake file rang (a leg result, a
+#                                  question raised to the run)
+#   cause=checks unit=<topic> pr=<url> head=<sha> result=<passed|failed> cursor=<c>
+#                                  a tracked pull request's checks reached a
+#                                  final result not yet in wait/checks_seen
+#   cause=bound cursor=<c>         the bound (two hours) passed with nothing
+#   cause=superseded cursor=<c>    koto refused the watch: another session has
+#                                  taken the run over
+#
+# <c> is koto's wake cursor as of the last slice (the --since given, before
+# any slice answered). Pass it as --since to the next arming, so a ring that
+# arrived while the manager was mid-turn wakes the next watcher at once.
+#
+# What it tracks. The run's Holdings (state-holding.sh --list), read at the
+# start and again every ten minutes, so a holding added mid-wait is picked up
+# within that. A holding is in flight while its Dispatch status is
+# dispatching or dispatched. Its pull request is tracked when its Pull
+# request cell links one (a merged row's cell is blank, so it isn't).
+#
+# The checks read. The query text is fixed: each pull request's owner, name
+# and number go in as GraphQL variables, never into the text. A pull request
+# whose state is MERGED or CLOSED is skipped. Its checks are final when the
+# head's rollup has at least one check and every check run is COMPLETED and
+# every status context is SUCCESS, FAILURE or ERROR. The read takes the
+# head's first 100 checks; a head with more is never read as final, so its
+# finish comes from the bound's silence check instead. The result is failed
+# when any check run concluded FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED
+# or STARTUP_FAILURE or any status context is FAILURE or ERROR, and passed
+# otherwise. A pull request GitHub answers null (deleted, or no longer
+# readable) is skipped, and the others in the same answer are still read.
+# The finish's signature is
+#
+#   <owner>/<repo>#<number> <head> <passed|failed> <latest completion time>
+#
+# the latest completion time being the latest completedAt (a status
+# context's createdAt) among the head's checks, so a re-run on the same head
+# makes a new signature and a new head does too. The context key
+# wait/checks_seen holds one signature per line; a line whose first four
+# words are the signature (any words after them, such as a given-up mark, are
+# the writer's) means the finish was taken in, and the watcher doesn't exit
+# on it. The watcher only reads that key; checks_facts writes it.
+#
+# A GitHub read that fails, a rate limit included, never ends the wait: it
+# doubles the read interval, up to fifteen minutes, and a success sets it
+# back to a minute. A failure that lasts to the bound ends the wait with
+# cause=bound. gh's stderr is reduced to its exit status and HTTP status line.
+#
+# Every field of the line is checked against its pattern before it is
+# printed (cause from the list above, unit a dispatch topic, pr a GitHub pull
+# request URL, head 40 hex, result passed or failed, cursor koto's cursor
+# alphabet); a field that fails is exit 3, never a line.
+#
+# --check prints whether the run's wait is armed, from this host's processes:
+#
+#   armed=yes pid=<pid>            one watcher on the run
+#   armed=no                       none; the next line is `arm: <command>`, the
+#                                  arming command (add --since <cursor> from
+#                                  the last wake line when there was one)
+#   armed=extra pids=<p1>,<p2>...  more than one, oldest first; the next line
+#                                  is `stop: <command>`, the --stop-extra call
+#   armed=not-needed               no holding in flight
+#
+# A watcher is a process owned by the current user whose command runs a file
+# named wait-watch.sh (directly, or as the script of bash or sh) in blocking
+# mode with `--session S` or `--session=S`, S exactly; a watcher's own
+# subshells (same command line, parent a watcher) count once. --check reads
+# nothing on GitHub and writes nothing.
+#
+# --stop-extra stops every watcher on the run but the newest. Immediately
+# before signalling each pid it re-reads that pid's owner and command line
+# and signals it only if it is still a watcher on this run, so a reused pid
+# isn't signalled. It prints `stopped=<pids> kept=<pid>` (comma-separated,
+# either may be empty) and `skipped=<pids>` when a re-read didn't match.
+#
+# Usage:
+#   wait-watch.sh --session S [--since CURSOR] [--bound-secs N]
+#   wait-watch.sh --check --session S
+#   wait-watch.sh --stop-extra --session S
+#
+# --bound-secs exists for tests and defaults to 7200. So do these, each a
+# whole number of seconds: WAIT_WATCH_SLICE_SECS (a koto slice, 60),
+# WAIT_WATCH_READ_SECS (the GitHub read interval, 60), WAIT_WATCH_READ_MAX_SECS
+# (its backoff ceiling, 900), WAIT_WATCH_REREAD_SECS (the Holdings re-read,
+# 600).
+#
+# Exit codes: 0 a line was printed; 2 a koto or record read failed, or koto
+# refused the watch for a reason other than a takeover; 3 a field failed its
+# pattern, or koto's answer couldn't be read; 64 usage.
+#
+# Reads: state-holding.sh --list; koto request watch; koto context exists and
+# get (wait/checks_seen); gh api graphql; ps. Writes nothing; --stop-extra's
+# signals are its only effect.
+set -uo pipefail
+
+PROG=wait-watch
+HERE=$(cd "$(dirname "$0")" && pwd)
+SELF="$HERE/wait-watch.sh"
+SESSION= SINCE= BOUND=7200 MODE=watch
+
+usage() { sed -n '/^# Usage:/,/^# --bound-secs/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
+        --since) [ $# -ge 2 ] || usage; SINCE=$2; shift 2 ;;
+        --bound-secs) [ $# -ge 2 ] || usage; BOUND=$2; shift 2 ;;
+        --check) MODE=check; shift ;;
+        --stop-extra) MODE=stop; shift ;;
+        *) usage ;;
+    esac
+done
+[ -n "$SESSION" ] || usage
+[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage
+[[ $BOUND =~ ^[1-9][0-9]*$ ]] || usage
+RE_CURSOR='^[A-Za-z0-9:._/+=-]*$'
+[[ $SINCE =~ $RE_CURSOR ]] || usage
+. "$HERE/state-common.sh"
+
+# secs <value> <default>: a positive whole number of seconds, or the default.
+secs() { if [[ ${1:-} =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else echo "$2"; fi; }
+SLICE=$(secs "${WAIT_WATCH_SLICE_SECS:-}" 60)
+READ_BASE=$(secs "${WAIT_WATCH_READ_SECS:-}" 60)
+READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
+REREAD=$(secs "${WAIT_WATCH_REREAD_SECS:-}" 600)
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/wait-watch.XXXXXX") || lib_die2 "cannot make a temporary directory"
+trap 'rm -rf "$T"' EXIT
+
+# ---- processes ---------------------------------------------------------------
+
+# watcher_match <session> <uid>: an awk filter over `pid ppid uid etime args`
+# lines, printing `<elapsed-secs> <pid> <ppid>` for each watcher on <session>
+# owned by <uid>.
+watcher_match() {
+    awk -v run="$1" -v me="$2" '
+        function esecs(e,   d, n, p, s) {
+            d = 0; if (index(e, "-")) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
+            n = split(e, p, ":"); s = 0
+            for (k = 1; k <= n; k++) s = s * 60 + p[k]
+            return d * 86400 + s
+        }
+        { n = split($0, a, /[ \t]+/); i = (a[1] == "") ? 2 : 1
+          pid = a[i]; ppid = a[i + 1]; uid = a[i + 2]; et = a[i + 3]; c = i + 4
+          if (uid != me) next
+          b = a[c]; sub(/.*\//, "", b)
+          if (b == "bash" || b == "sh") { c++; b = a[c]; sub(/.*\//, "", b) }
+          if (b != "wait-watch.sh") next
+          hit = 0
+          for (j = c + 1; j <= n; j++) {
+              if (a[j] == "--check" || a[j] == "--stop-extra") next
+              if ((a[j] == "--session" && a[j + 1] == run) || a[j] == "--session=" run) hit = 1
+          }
+          if (hit) print esecs(et), pid, ppid }'
+}
+
+# watcher_pids <session>: this user's watchers on the run, one pid per line,
+# oldest first. A watcher's own subshell (its parent a watcher) is left out.
+watcher_pids() {
+    ps -A -o pid= -o ppid= -o uid= -o etime= -o args= 2> /dev/null \
+        | watcher_match "$1" "$(id -u)" > "$T/procs" || true
+    awk 'NR == FNR { w[$2] = 1; next } !($3 in w)' "$T/procs" "$T/procs" \
+        | sort -k1,1nr -k2,2n | awk '{ print $2 }'
+}
+
+# still_watcher <pid> <session>: does <pid> still belong to this user and run
+# a watcher on the run? Re-read from ps immediately before a signal.
+still_watcher() {
+    local line
+    line=$(ps -p "$1" -o pid= -o ppid= -o uid= -o etime= -o args= 2> /dev/null) || return 1
+    [ -n "$line" ] || return 1
+    [ -n "$(printf '%s\n' "$line" | watcher_match "$2" "$(id -u)")" ]
+}
+
+# ---- the record --------------------------------------------------------------
+
+# read_holdings: $T/holdings.json, the run's Holdings rows; IN_FLIGHT, how
+# many are dispatching or dispatched; $T/tracked, one `topic<TAB>repo<TAB>n`
+# line per in-flight row whose Pull request cell links a pull request.
+# Exits 2 when the record can't be read.
+read_holdings() {
+    local i n row w
+    bash "$HERE/state-holding.sh" --session "$SESSION" --list > "$T/holdings.json" 2> "$T/h.err" \
+        || lib_die2 "state-holding.sh --list failed: $(lib_scrub < "$T/h.err")"
+    jq -c '[.[] | select((.dispatch_status // "") | IN("dispatching", "dispatched"))]' "$T/holdings.json" > "$T/live.json" \
+        || lib_die2 "the Holdings rows are not JSON"
+    IN_FLIGHT=$(jq length "$T/live.json")
+    : > "$T/tracked"
+    n=$IN_FLIGHT i=0
+    while [ "$i" -lt "$n" ]; do
+        row=$(jq -c --argjson i "$i" '.[$i]' "$T/live.json")
+        i=$((i + 1))
+        w=$(printf '%s' "$row" | jq -r '.worker // ""')
+        [[ $w =~ $RE_TOPIC ]] || continue
+        lib_pr_link "$(printf '%s' "$row" | jq -r '.pull_request // ""')" || continue
+        printf '%s\t%s\t%s\n' "$w" "$LINK_REPO" "$LINK_NUM" >> "$T/tracked"
+    done
+}
+
+# ---- output ------------------------------------------------------------------
+
+# emit <cause> [unit pr head result]: check every field, print the line, exit 0.
+emit() {
+    local cause=$1 line
+    case "$cause" in ring|bound|superseded|checks) ;; *) echo "$PROG: cause $cause is not one of ring, checks, bound, superseded" >&2; exit 3 ;; esac
+    [[ $CURSOR =~ $RE_CURSOR ]] || { echo "$PROG: the cursor fails its pattern" >&2; exit 3; }
+    if [ "$cause" = checks ]; then
+        [[ $2 =~ $RE_TOPIC ]] || { echo "$PROG: the unit fails its pattern" >&2; exit 3; }
+        [[ $3 =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$ ]] || { echo "$PROG: the pull request fails its pattern" >&2; exit 3; }
+        [[ $4 =~ $RE_SHA ]] || { echo "$PROG: the head fails its pattern" >&2; exit 3; }
+        case "$5" in passed|failed) ;; *) echo "$PROG: the result fails its pattern" >&2; exit 3 ;; esac
+        line="cause=checks unit=$2 pr=$3 head=$4 result=$5 cursor=$CURSOR"
+    else
+        line="cause=$cause cursor=$CURSOR"
+    fi
+    printf '%s\n' "$line"
+    exit 0
+}
+
+# ---- --check and --stop-extra ------------------------------------------------
+
+if [ "$MODE" = check ]; then
+    read_holdings
+    if [ "$IN_FLIGHT" -eq 0 ]; then echo "armed=not-needed"; exit 0; fi
+    PIDS=$(watcher_pids "$SESSION")
+    COUNT=$(printf '%s' "$PIDS" | grep -c . || true)
+    case "$COUNT" in
+        0) echo "armed=no"; echo "arm: bash $SELF --session $SESSION" ;;
+        1) echo "armed=yes pid=$PIDS" ;;
+        *) echo "armed=extra pids=$(printf '%s\n' "$PIDS" | tr '\n' ',' | sed 's/,$//')"
+           echo "stop: bash $SELF --stop-extra --session $SESSION" ;;
+    esac
+    exit 0
+fi
+
+if [ "$MODE" = stop ]; then
+    PIDS=$(watcher_pids "$SESSION")
+    KEPT=$(printf '%s\n' "$PIDS" | sed -n '$p')
+    STOPPED= SKIPPED=
+    for P in $PIDS; do
+        [ "$P" = "$KEPT" ] && continue
+        if still_watcher "$P" "$SESSION" && kill "$P" 2> /dev/null; then
+            STOPPED="$STOPPED${STOPPED:+,}$P"
+        else
+            SKIPPED="$SKIPPED${SKIPPED:+,}$P"
+        fi
+    done
+    echo "stopped=$STOPPED kept=$KEPT"
+    [ -z "$SKIPPED" ] || echo "skipped=$SKIPPED"
+    exit 0
+fi
+
+# ---- blocking mode -----------------------------------------------------------
+
+KOTO=${KOTO_BIN:-koto}
+CURSOR=$SINCE
+
+# slice <timeout>: one koto watch. Sets WOKE (true/false) and CURSOR; emits
+# superseded; exits 2 on any other refusal and 3 on an answer it can't read.
+slice() {
+    local out rc w c
+    if [ -n "$CURSOR" ]; then
+        out=$("$KOTO" request watch --session "$SESSION" --timeout-secs "$1" --since "$CURSOR" < /dev/null 2> "$T/k.err")
+    else
+        out=$("$KOTO" request watch --session "$SESSION" --timeout-secs "$1" < /dev/null 2> "$T/k.err")
+    fi
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        printf '%s\n' "$out" > "$T/k.out"
+        if grep -q 'session_superseded' "$T/k.out" "$T/k.err"; then emit superseded; fi
+        echo "$PROG: koto request watch failed (exit $rc): $(cat "$T/k.out" "$T/k.err" | lib_scrub)" >&2
+        exit 2
+    fi
+    w=$(printf '%s' "$out" | jq -r '.woke | if type == "boolean" then tostring else "" end' 2> /dev/null)
+    c=$(printf '%s' "$out" | jq -r '.cursor | strings' 2> /dev/null)
+    case "$w" in true|false) ;; *) echo "$PROG: koto's watch answer has no woke" >&2; exit 3 ;; esac
+    [ -n "$c" ] && [[ $c =~ $RE_CURSOR ]] || { echo "$PROG: koto's watch answer has no usable cursor" >&2; exit 3; }
+    WOKE=$w CURSOR=$c
+}
+
+# seen <signature>: is it in wait/checks_seen? Exits 2 on a failed read.
+seen() {
+    local rc
+    if [ ! -e "$T/seen.read" ]; then
+        : > "$T/seen"
+        "$KOTO" context exists "$SESSION" wait/checks_seen < /dev/null > /dev/null 2>&1; rc=$?
+        case $rc in
+            0) "$KOTO" context get "$SESSION" wait/checks_seen < /dev/null > "$T/seen" 2> "$T/s.err" \
+                   || lib_die2 "cannot read wait/checks_seen: $(lib_scrub < "$T/s.err")" ;;
+            1) ;;
+            *) lib_die2 "cannot read wait/checks_seen (koto exit $rc)" ;;
+        esac
+        : > "$T/seen.read"
+    fi
+    awk -v s="$1" '{ $1 = $1; split($0, f, " "); if (f[1] " " f[2] " " f[3] " " f[4] == s) { found = 1; exit } } END { exit !found }' "$T/seen"
+}
+
+# read_checks: one GraphQL read over the tracked pull requests. Returns 1 on a
+# failed read (the caller backs off); emits a new finish; else returns 0.
+read_checks() {
+    local n i decl body q rc http topic repo num state head oid fin result latest sig
+    n=$(grep -c . "$T/tracked" 2> /dev/null || true)
+    [ "${n:-0}" -gt 0 ] || return 0
+    decl= body= i=0
+    set --
+    while IFS='	' read -r topic repo num; do
+        [ -n "$topic" ] || continue
+        decl="$decl\$o$i: String!, \$r$i: String!, \$n$i: Int!, "
+        body="${body}p$i: repository(owner: \$o$i, name: \$r$i) { pullRequest(number: \$n$i) { state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { status conclusion completedAt } ... on StatusContext { state createdAt } } } } } } } } } "
+        set -- "$@" -f "o$i=${repo%%/*}" -f "r$i=${repo#*/}" -F "n$i=$num"
+        i=$((i + 1))
+    done < "$T/tracked"
+    q="query(${decl%, }) { $body}"
+    gh api graphql -f "query=$q" "$@" < /dev/null > "$T/gql.json" 2> "$T/g.err"; rc=$?
+    # gh exits non-zero on an answer carrying errors, which GitHub sends beside
+    # the data when one pull request can't be resolved. Such an answer is read
+    # (that pull request answers null and is skipped), so one deleted pull
+    # request doesn't hold back every other holding's finish. It is a failed
+    # read when it has no data, is rate limited, or answers no pull request.
+    if ! jq -e --argjson n "$i" '. as $r | ($r.data | type == "object")
+            and ([$r.errors[]?.type] | index("RATE_LIMITED") | not)
+            and ((($r.errors // []) | length) == 0
+                 or ([range(0; $n) as $k | $r.data["p\($k)"].pullRequest // empty] | length) > 0)' \
+            "$T/gql.json" > /dev/null 2>&1; then
+        http=$(grep -oE 'HTTP [0-9]{3}' "$T/g.err" 2> /dev/null | head -1)
+        echo "$PROG: the GitHub read failed (exit $rc${http:+, $http})" >&2
+        return 1
+    fi
+    jq -r --argjson n "$i" '.data as $d | range(0; $n) as $i
+        | ($d["p\($i)"].pullRequest // null) as $p
+        | if $p == null then "\($i)\tmissing\t\t\t\t\t" else
+            ($p.commits.nodes[0].commit // {}) as $c
+            | ($c.statusCheckRollup.contexts // {nodes: [], pageInfo: {hasNextPage: false}}) as $x
+            | ($x.nodes // []) as $ns
+            | (($ns | length) > 0 and (($x.pageInfo.hasNextPage // false) | not)
+               and all($ns[]; if .__typename == "CheckRun" then .status == "COMPLETED"
+                              else ((.state // "") | IN("SUCCESS", "FAILURE", "ERROR")) end)) as $final
+            | any($ns[]; if .__typename == "CheckRun"
+                         then ((.conclusion // "") | IN("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))
+                         else ((.state // "") | IN("FAILURE", "ERROR")) end) as $failed
+            | ([$ns[] | (if .__typename == "CheckRun" then .completedAt else .createdAt end) | strings] | max // "") as $latest
+            | [$i, ($p.state // ""), ($p.headRefOid // ""), ($c.oid // ""),
+               (if $final then "final" else "open" end), (if $failed then "failed" else "passed" end), $latest]
+            | map(tostring) | join("\t") end' "$T/gql.json" > "$T/rows.tsv" 2> /dev/null \
+        || { echo "$PROG: the GitHub answer is not the shape asked for" >&2; return 1; }
+    # wait/checks_seen is read again for each GitHub read, never carried from
+    # an earlier one: checks_facts may record a finish while this watcher runs
+    # (a re-armed watcher racing the manager's tick), and a stale copy would
+    # wake the manager again on a finish already taken in.
+    rm -f "$T/seen.read"
+    while IFS='	' read -r i state head oid fin result latest; do
+        [ "$state" = OPEN ] && [ "$fin" = final ] || continue
+        [[ $head =~ $RE_SHA ]] && [ "$head" = "$oid" ] || continue
+        [[ $latest =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || continue
+        IFS='	' read -r topic repo num <<EOF
+$(sed -n "$((i + 1))p" "$T/tracked")
+EOF
+        sig="$repo#$num $head $result $latest"
+        seen "$sig" && continue
+        emit checks "$topic" "https://github.com/$repo/pull/$num" "$head" "$result"
+    done < "$T/rows.tsv"
+    return 0
+}
+
+START=$SECONDS
+DEADLINE=$((START + BOUND))
+read_holdings
+NEXT_REREAD=$((START + REREAD))
+INTERVAL=$READ_BASE
+NEXT_READ=$START
+while :; do
+    LEFT=$((DEADLINE - SECONDS))
+    [ "$LEFT" -gt 0 ] || emit bound
+    [ "$LEFT" -lt "$SLICE" ] && S=$LEFT || S=$SLICE
+    slice "$S"
+    [ "$WOKE" = true ] && emit ring
+    if [ "$SECONDS" -ge "$NEXT_REREAD" ]; then
+        read_holdings
+        NEXT_REREAD=$((SECONDS + REREAD))
+    fi
+    if [ "$SECONDS" -ge "$NEXT_READ" ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
+        if read_checks; then
+            INTERVAL=$READ_BASE
+        else
+            INTERVAL=$((INTERVAL * 2))
+            [ "$INTERVAL" -gt "$READ_MAX" ] && INTERVAL=$READ_MAX
+        fi
+        NEXT_READ=$((SECONDS + INTERVAL))
+    fi
+done

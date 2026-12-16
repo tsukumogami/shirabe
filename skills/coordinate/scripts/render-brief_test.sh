@@ -437,6 +437,16 @@ has "brief path: ... and says what --brief is" "$(section "$(cat "$BP")" Goal)" 
 WORDS=$(sed -n 's/^`\(.*coordinate-open.sh.*\)`$/\1/p' "$BP" | sed 's/"\${CLAUDE_PLUGIN_ROOT}\/skills[^"]*"/C/; s/"\${CLAUDE_PLUGIN_ROOT}"/X/g; s/"\$ARGS_DIR\/args.json"/A/')
 eq "brief path: the shell reads the --brief word back as the file's path" "--brief|$QW/.niwa/dispatch-briefs/$(jq -r .topic "$BASE").md|A" \
     "$(eval "set -- $WORDS"; printf '%s|%s|%s' "$6" "$7" "$8")"
+# A /coordinate worker on its coordinate leg (shirabe#2681) keeps the open,
+# --brief included: only coordinate-open.sh records the brief, and the
+# invocation's --koto-leg binds the leg in the same command. A leg-bound
+# /deliver worker gets no open step.
+BL=$(bash "$S" --input "$(variant ep-coordinate-leg '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager"')" --return-path req_7:coordinate --workspace-root "$QW" 2>"$T/bl.err")
+eq "coordinate leg: a /coordinate brief on its leg exits 0" 0 "$?"
+has "coordinate leg: its invocation carries the leg" "$(cat "$BL")" "--koto-leg=req_7:coordinate"
+has "coordinate leg: ... and its Goal still shows the open, --brief included" "$(section "$(cat "$BL")" Goal)" \
+    "\`\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $D --brief '$QP' \"\$ARGS_DIR/args.json\"\`"
+lacks "coordinate leg: a leg-bound /deliver brief shows no open step" "$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)" "dispatcher_session:"
 for ep in explore decision release; do
     lacks "brief path: /$ep's opener, written to a root, carries no --brief" \
         "$(cat "$(bash "$S" --input "$(variant "ep-$ep-root" ".entry_point = \"$ep\" | .entry_args = [\"plugin-api\"] | .run_mode = (if \"$ep\" == \"release\" then \"\" else \"--auto\" end)")" --workspace-root "$QW")")" "--brief"

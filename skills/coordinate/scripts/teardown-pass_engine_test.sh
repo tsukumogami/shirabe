@@ -18,7 +18,7 @@
 # and no transcript/), the job's state.json, timeline.jsonl and tmp/, and the
 # worker's koto sessions (by
 # execution directory, and nothing else), with a manifest whose hashes hold;
-# it runs exactly one `niwa destroy --force <name>`, at the workspace root,
+# it runs exactly one `niwa destroy <name>`, unforced, at the workspace root,
 # and exactly one `claude rm <job>`, confirms both listings, and leaves the
 # transcript where it was; with the row removed, `destroyed` passes
 # teardown_confirm to record. A second pass on the same verdict refuses and
@@ -137,19 +137,21 @@ esac
 EOF
 BIN="$T/bin"
 mkdir -p "$BIN"
-# niwa: `list --json` reads the listing; `destroy --force <name>` is logged
-# with the directory it ran in, and removes the instance and its entry.
+# niwa: `list --json` reads the listing; `destroy <name>` is logged with the
+# directory it ran in, and removes the instance and its entry. Any other
+# argument, a forcing flag among them, is a usage error.
 cat >"$BIN/niwa" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
     list) cat "$ST/niwa.json" ;;
     destroy)
         printf '%s | %s\n' "$*" "$(pwd -P)" >>"$ST/niwa.log"
-        [ "$2" = --force ] || exit 64
-        p=$(jq -r --arg n "$3" '.[] | select(.name == $n) | .path' "$ST/niwa.json")
-        [ -n "$p" ] || { echo "no instance $3" >&2; exit 1; }
+        [ "$#" = 2 ] || exit 64
+        case "$2" in ''|-*) exit 64 ;; esac
+        p=$(jq -r --arg n "$2" '.[] | select(.name == $n) | .path' "$ST/niwa.json")
+        [ -n "$p" ] || { echo "no instance $2" >&2; exit 1; }
         rm -rf "$p"
-        jq -c --arg n "$3" '[.[] | select(.name != $n)]' "$ST/niwa.json" >"$ST/n.tmp" && mv "$ST/n.tmp" "$ST/niwa.json" ;;
+        jq -c --arg n "$2" '[.[] | select(.name != $n)]' "$ST/niwa.json" >"$ST/n.tmp" && mv "$ST/n.tmp" "$ST/niwa.json" ;;
     *) printf '%s\n' "$*" >>"$ST/niwa.log"; exit 64 ;;
 esac
 EOF
@@ -370,7 +372,7 @@ eq  "teardown.json records what the pass acted on, with niwa's dispatch id" \
     "w5|tsuku+w5|$INST|$JOB|$SID|false|dsp-01:7f3a.b|null" \
     "$(jq -r '[.topic, .instance.name, .instance.path, .job.id, .job.session, .removed, .niwa.dispatch_id, .niwa.reason] | map(tostring) | join("|")' "$A/teardown.json")"
 eq  "the pass posts one cost entry" cost "$(cat "$ST/cost.log")"
-eq  "exactly one destroy, of the one instance, at the workspace root" "destroy --force tsuku+w5 | $W" "$(cat "$ST/niwa.log")"
+eq  "exactly one destroy, of the one instance, at the workspace root" "destroy tsuku+w5 | $W" "$(cat "$ST/niwa.log")"
 eq  "exactly one rm, of the one job" "rm $JOB" "$(cat "$ST/claude.log")"
 [ -e "$INST" ] && fail "the instance is gone" "" || pass "the instance is gone"
 [ -e "$HOME/.claude/jobs/$JOB" ] && fail "the job directory is gone" "" || pass "the job directory is gone"

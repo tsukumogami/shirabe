@@ -82,7 +82,7 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
         )
     })?;
     let root = chain.last().cloned().unwrap_or_else(|| raiser.to_string());
-    let read = koto::fleet_read(OWNER, &root).map_err(|r| {
+    let read = koto::fleet_read(OWNER, &root, koto::fleet_read_timeout()?).map_err(|r| {
         unread(
             format!("koto's combined read at {root} (koto decisions open --person {OWNER} --at {root} --format v1)"),
             &r.error,
@@ -163,7 +163,8 @@ pub fn check_key(raiser: &str, key: &str, links_to: Option<&str>) -> Result<(), 
                 "the key {key} is already open in this tree as {id}, raised by {}; raise it again with --links-to {id} to link to it, or answer that one. Nothing was recorded.",
                 untrusted::text(&by)
             ),
-        )),
+        )
+        .with("open", json!(id))),
         _ => Ok(()),
     }
 }

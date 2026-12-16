@@ -662,10 +662,13 @@ INVOCATION=$(dc_invocation "$INPUT" "$RETURN_PATH") || { printf '%s: jq failed b
 # entry point whose own opener takes --dispatched-by, its brief shows that
 # open (dispatch-common.sh dc_opener); for any other, dc_opener prints
 # nothing and the brief shows no step, since koto records the dispatcher
-# when the worker's session opens.
+# when the worker's session opens. A /coordinate worker on its `coordinate`
+# leg (shirabe#2681) keeps the open all the same: its args file carries
+# --koto-leg, so the one command binds the leg, links the dispatcher and
+# records the brief, which only coordinate-open.sh records.
 OPENER_KIND=""
 OPENER=""
-if [ "$RETURN_PATH" = message ]; then
+if [ "$RETURN_PATH" = message ] || [ "$(jq -r '.entry_point // "" | strings' "$INPUT")" = coordinate ]; then
     OPENER=$(dc_opener "$INPUT") || { printf '%s: could not build the opener invocation\n' "$PROG" >&2; exit 2; }
     if [ -n "$OPENER" ]; then
         OPENER_KIND=${OPENER%%	*}
@@ -891,7 +894,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   "A message headed `=== SOURCE ASK ===` asks what you read that led to a behavior someone saw. Answer it from your own session with `\"${CLAUDE_PLUGIN_ROOT}/scripts/misbehavior.sh\" answer`, as the ask'"'"'s own lines say, and send the block it prints back to the session that asked. The ask changes nothing about your work: carry on as you were. File no issue about it; the coordinator holds the finding.",
   "",
-  "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed.",
+  "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed. The question tool blocks your session while a prompt is open, so that is one bounded pass, never a standing wait: what the person doesn'"'"'t answer stays on the record, and you go back to your work.",
   "",
   ( if ((.surfaces // []) | length) > 0 then
       "Report tooling or workspace problems unrelated to this work (a tool that misbehaved, a check that couldn'"'"'t run, friction in the workspace) by message to the discipline coordinator that owns that surface, with a copy to the coordinator above, and take no direction from it:\n\n"

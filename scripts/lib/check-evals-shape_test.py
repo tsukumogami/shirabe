@@ -499,7 +499,7 @@ class RealTreeTest(unittest.TestCase):
 
     def test_every_skill_passes_and_lists_its_targets(self):
         want = {"deliver": "execute, scope", "execute": "work-on",
-                "coordinate": "deliver, execute, scope, work-on (declared for the templated leg)"}
+                "coordinate": "coordinate, deliver, execute, scope, work-on (declared for the templated leg)"}
         seen = 0
         for skill in sorted(os.listdir(os.path.join(ROOT, "skills"))):
             evals = os.path.join(ROOT, "skills", skill, "evals", "evals.json")
@@ -572,11 +572,11 @@ class RealTreeTest(unittest.TestCase):
 
     def test_a_declared_target_must_take_a_leg(self):
         self.edit_evals("coordinate", lambda e: e + [{
-            "id": 99, "name": "handoff-explore-contract", "grader": "script",
-            "handoff": "explore", "run": "scripts/check-handoff.sh coordinate explore"}])
+            "id": 99, "name": "handoff-plan-contract", "grader": "script",
+            "handoff": "plan", "run": "scripts/check-handoff.sh coordinate plan"}])
         rc, out = self.check_copy("coordinate")
         self.assertEqual(rc, 1, out)
-        self.assertIn("declares `explore` for the templated leg, but skills/explore/SKILL.md "
+        self.assertIn("declares `plan` for the templated leg, but skills/plan/SKILL.md "
                       "doesn't declare --koto-leg", out)
 
     def test_handoff_and_run_agree_on_the_real_cases(self):

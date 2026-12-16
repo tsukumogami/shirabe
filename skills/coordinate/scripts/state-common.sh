@@ -27,7 +27,19 @@ RE_NAME='^[A-Za-z0-9._-]+$'
 # check_worker): a letter or digit, then letters, digits, `.`, `_` or `-`.
 # Every script that holds a topic to its shape uses this one.
 RE_TOPIC='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-RE_LOGIN='^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$'
+# RE_LOGIN (a GitHub login), lib_redact and lib_scrub live in
+# scripts/lib/claim-state.sh, the reading of a unit's claim, which holds the one
+# login pattern every skill checks a login against. Sourced through this
+# file's own path, so a caller's HERE doesn't have to reach it. The path is
+# followed through symlinks first (no readlink -f, which macOS lacks), so a
+# directory of links to these scripts still reaches the repository's library.
+_sc_src=${BASH_SOURCE[0]}
+while [ -L "$_sc_src" ]; do
+    _sc_link=$(readlink "$_sc_src")
+    case $_sc_link in /*) _sc_src=$_sc_link ;; *) _sc_src=$(dirname "$_sc_src")/$_sc_link ;; esac
+done
+. "$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
+unset _sc_src _sc_link
 RE_NUM='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
@@ -46,20 +58,6 @@ lib_sha256() {
         if command -v sha256sum > /dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
         else shasum -a 256 < "$1" | cut -d' ' -f1; fi
     } 2> /dev/null
-}
-
-# lib_redact: replace anything shaped like a GitHub token (a ghp_, gho_,
-# ghu_, ghs_ or ghr_ prefix, or github_pat_, then six or more token
-# characters) and drop control characters. The one token rule; lib_scrub and
-# board-lib.sh's bl_scrub differ only in how much text they keep.
-lib_redact() {
-    sed -E 's/(gh[pousr]_[A-Za-z0-9_]{6,}|github_pat_[A-Za-z0-9_]{6,})/[redacted]/g' | tr -d '\000-\010\013\014\016-\037'
-}
-
-# lib_scrub: a gh error quoted inside one diagnostic, redacted and capped at
-# 300 bytes, so it can never carry a credential.
-lib_scrub() {
-    lib_redact | head -c 300
 }
 
 # lib_facts: the run's scope, name and host. From the session's init variables
@@ -850,22 +848,25 @@ lib_report_pr() {
 }
 
 # LIB_ARRIVAL_EVENTS: the wait events that tell a unit it has new state to
-# verify: a worker's report, a leg's arrival, and a director's hold or lift
-# message (docs/designs/DESIGN-director-alignment-review.md). Named once, as a
-# coord-log.sh --where alternation; every other event that carries a unit
-# (progress, merged, a quiet tick, a retire) keeps the meaning it has.
-LIB_ARRIVAL_EVENTS='report|leg|director-hold'
+# verify: a worker's report, a leg's arrival, a director's hold or lift
+# message (docs/designs/DESIGN-director-alignment-review.md), and a checks
+# finish the wait's watcher saw (docs/designs/DESIGN-cf1-manager-wait.md).
+# Named once, as a coord-log.sh --where alternation; every other event that
+# carries a unit (progress, merged, a quiet tick, a retire) keeps the meaning
+# it has.
+LIB_ARRIVAL_EVENTS='report|leg|director-hold|checks'
 
 # lib_unreported_arrival: did the run's latest arrival (wait evidence whose
 # event is in LIB_ARRIVAL_EVENTS) come after its latest entry into
 # report_facts? A report and a leg pass report_facts on their way to verify;
 # an arrival that carried no report doesn't, so the report_facts capture is an
 # older report's. Returns 0 with ARRIVAL_UNIT set to its `unit` evidence
-# (empty when it named none); 1 when the latest arrival went through
-# report_facts, or there is none. Exits 2 on a failed read.
+# (empty when it named none) and ARRIVAL_EVENT to its event; 1 when the
+# latest arrival went through report_facts, or there is none. Exits 2 on a
+# failed read.
 lib_unreported_arrival() {
     local ev ent rc seq
-    ARRIVAL_UNIT=
+    ARRIVAL_UNIT= ARRIVAL_EVENT=
     ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where "event=$LIB_ARRIVAL_EVENTS" 2> /dev/null)
     rc=$?
     case $rc in 0) ;; 1) return 1 ;; *) lib_die2 "cannot read the session log" ;; esac
@@ -876,6 +877,7 @@ lib_unreported_arrival() {
     [[ $seq =~ ^[0-9]+$ ]] || lib_die2 "the wait evidence has no sequence"
     [ "$seq" -gt "${ent%% *}" ] || return 1
     ARRIVAL_UNIT=$(printf '%s' "$ev" | jq -r '.fields.unit // "" | tostring') || lib_die2 "the wait evidence is not JSON"
+    ARRIVAL_EVENT=$(printf '%s' "$ev" | jq -r '.fields.event // "" | tostring') || lib_die2 "the wait evidence is not JSON"
     return 0
 }
 

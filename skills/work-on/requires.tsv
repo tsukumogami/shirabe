@@ -87,6 +87,22 @@
 # three and nothing else: gh for the issue and its milestone, git log for the
 # files the issue names, and jq for the age arithmetic and its report.
 #
+# scripts/unit-claim.sh, which scripts/work-on-open.sh runs before any koto
+# call on an issue-backed open, reads the issue's claim in one `gh api
+# graphql` call (assignees, closing pull requests, the token's login) and
+# classifies it with jq through scripts/lib/claim-state.sh. It writes nothing
+# to GitHub. Both tools are the `always` gh and jq records below; it adds none.
+#
+# The take and hand-back (work-on.md's take_issue, take_issue_write and
+# release_issue) run scripts/issue-take.sh, which calls unit-claim.sh read,
+# verify-take and verify-release (the same one `gh api graphql` call, up to
+# three times for a verify) and stores what they print with `koto context
+# add`, reading `koto context get` and `koto context exists`; take_issue's
+# claim gate reads its word with `koto context get`. The one GitHub write,
+# `gh issue edit <n> --repo <owner/repo> --add-assignee <login>` or
+# `--remove-assignee <login>`, is the agent's, the command the directive
+# names. All of these are records already listed below; it adds none.
+#
 # ps reads processes for two scripts. scripts/run-verification.sh tells its
 # own supervisor from a recycled pid (`ps -p <pid> -o command=`) and counts a
 # process group (`ps -A -o pgid=`); scripts/test-change.sh stamps its lock
@@ -127,7 +143,7 @@
 #not-a-call-site	skills/work-on/scripts/check-pr-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #not-a-call-site	skills/work-on/scripts/check-branch-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #
-# The koto floor. /work-on needs koto 0.48.0, shirabe's koto minimum
+# The koto floor. /work-on needs koto 0.49.0, shirabe's koto minimum
 # (scripts/assert-koto-floor.sh). 0.37.0 is the release whose `overrides
 # record` takes a decider (`--by`, `--surface`, `--link`, declared below).
 # 0.15.0 is the release whose value routing and
@@ -192,8 +208,8 @@ koto	decider answer	--gate,--criterion,--answer	always
 # `context history` for the transition writes of decide_origin the arrivals
 # are counted from and for when a dispatched-by link was recorded, which
 # decides whether a dispatcher's answer approves a deferral. These are `always`: entry's gate runs on every run, so
-# every run's preflight needs them, and each is in koto 0.48.0, the minimum
-# scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
+# every run's preflight needs them, and each is in koto 0.48.0, within the
+# minimum scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
 # the ones the directive has the agent run, `always` for the same reason; the
 # shirabe this plugin ships carries them, and the gate refuses an older one by
 # name (`question precedent --help`). A waiting run is continued by

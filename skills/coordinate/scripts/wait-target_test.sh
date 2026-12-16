@@ -12,10 +12,11 @@
 # leg keys: select records a bound child's name once, and a leg with no key
 # is passed over; the leg mode writes `taken` with the result, or `spent`,
 # and keeps a key already marked. For report-source.sh: a leg report
-# admitted, a message admitted for a message-path worker, for a leg-bound one
-# whose leg is taken or unwatchable or whose request this host doesn't hold,
-# and refused for a leg-bound one watched here or an unknown topic, and
-# malformed inputs.
+# admitted, a message admitted for a message-path worker; for a leg-bound
+# one, sent back while its leg is open (exit 1), progress once the leg is
+# spent (exit 4), held for the owner when this host doesn't hold its request
+# (exit 5) and admitted only on the owner's settled accept; refused for an
+# unknown topic, and malformed inputs.
 # For a waiting run (a recorded leg payload, testdata/waiting-leg/, whose
 # `question` names a question koto's history reads open): select holds the
 # unit as waiting on it, picks an open leg over it or none, takes and marks
@@ -485,30 +486,52 @@ eq  "source: so is its progress" 1 "$(src beta progress)"
 jq -c 'map(if .worker == "beta" then .dispatch_status = "dispatched" else . end)' "$ST/rows.json" >"$ST/rows.x" && mv "$ST/rows.x" "$ST/rows.json"
 req req_g execute open
 eq  "source: a message for a leg-bound worker is refused" 1 "$(src gamma message)"
-# PRD R16: once the leg is read or can't be watched from here, a message is
-# the worker's only way to report, and it stands.
+# shirabe#2683: a message is never a leg-bound worker's result. Its leg open,
+# it goes back to the hub (exit 1); its leg spent, it is progress (exit 4);
+# its request not on this host, it waits for the owner at origin_hold
+# (exit 5), and stands (exit 0) only on the owner's settled accept there.
+# PRD R16 admitted it as the worker's report in every spent case.
 legkey() { mkdir -p "$ST/ctx/legs/$1"; jq -nc --arg r "$1" --arg l "$2" --arg s "$3" '{request: $r, leg: $l, topic: "gamma", state: $s}' >"$ST/ctx/legs/$1/$2"; }
 legkey req_g execute taken
-eq  "source: a message for a worker whose leg was taken is admitted" 0 "$(src gamma message)"
+eq  "source: exit 4, a message for a worker whose leg was taken is progress" 4 "$(src gamma message)"
 legkey req_g execute unwatchable
-eq  "source: a message for a worker whose leg is unwatchable is admitted" 0 "$(src gamma message)"
+eq  "source: exit 4, a message for a worker whose leg is unwatchable is progress" 4 "$(src gamma message)"
 legkey req_g execute open
-eq  "source: a message for a worker whose leg is open here is refused" 1 "$(src gamma message)"
+eq  "source: exit 1, a message for a worker whose leg is open here goes back to the hub" 1 "$(src gamma message)"
 printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"resolved","result_source":"promoted","result":{"status":"success"}}}}\n' >"$ST/req/req_g.json"
-eq  "source: a message for a worker whose leg holds its promoted result, the key not yet marked, is admitted" 0 "$(src gamma message)"
+eq  "source: exit 4, a message for a worker whose leg holds its promoted result, the key not yet marked, is progress" 4 "$(src gamma message)"
 printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"resolved","result_source":"explicit","result":{"status":"failure"}}}}\n' >"$ST/req/req_g.json"
-eq  "source: one whose leg was spent without its result is refused" 1 "$(src gamma message)"
+eq  "source: exit 4, so is one whose leg was spent without its result" 4 "$(src gamma message)"
+printf '{"request_id":"req_g","legs":{"execute":{"name":"execute","disposition":"abandoned"}}}\n' >"$ST/req/req_g.json"
+eq  "source: exit 4, so is one whose leg was abandoned" 4 "$(src gamma message)"
+printf '{"request_id":"req_g","legs":{}}\n' >"$ST/req/req_g.json"
+eq  "source: exit 4, so is one whose leg is gone from its request" 4 "$(src gamma message)"
 req req_g execute open
 : >"$ST/req/req_g.gone"
-eq  "source: a message for a worker whose request this host doesn't hold is admitted" 0 "$(src gamma message)"
-rm -f "$ST/req/req_g.gone" "$ST/req/req_g.json"
-eq  "source: a message for a leg-bound worker whose request can't be read is 2" 2 "$(src gamma message)"
+eq  "source: exit 5, a message for a worker whose request this host doesn't hold waits for the owner" 5 "$(src gamma message)"
+hold() { jq -nc --arg t "$1" --arg r "$2" --arg l "$3" --arg why "$4" --arg a "$5" \
+    '{topic: $t, request: $r, leg: $l, status: "not_confirmed", reason: $why, phrase: "not confirmed as the delegate'"'"'s", answer: $a}' >"$ST/ctx/origin_hold"; }
+hold gamma req_g execute request_not_on_host ""
+eq  "source: exit 5, still, while the hold has no answer" 5 "$(src gamma message)"
+hold gamma req_g execute request_not_on_host refuse
+eq  "source: exit 5, and when the owner refused" 5 "$(src gamma message)"
+hold gamma req_g execute id_differs accept
+eq  "source: exit 5, and when the accept was for a leg result's hold, not this one" 5 "$(src gamma message)"
+hold gamma req_other execute request_not_on_host accept
+eq  "source: exit 5, and when the accept named another request" 5 "$(src gamma message)"
+hold beta req_g execute request_not_on_host accept
+eq  "source: exit 5, and when the accept named another topic" 5 "$(src gamma message)"
+hold gamma req_g execute request_not_on_host accept
+eq  "source: exit 0, the owner's settled accept for this topic and leg admits it" 0 "$(src gamma message)"
+rm -f "$ST/ctx/origin_hold" "$ST/req/req_g.gone" "$ST/req/req_g.json"
+eq  "source: exit 2, a message for a leg-bound worker whose request can't be read" 2 "$(src gamma message)"
 rm -rf "$ST/ctx/legs"
-# shirabe#2094: a unit's run moved to a continuation, dispatched under another
-# topic with a leg of its own, stays bound to the predecessor's leg and
-# promotes there. The continuation's own leg never resolves, so a promoted
-# result on an earlier leg of the same unit lets its message stand. The unit
-# is compared, never the topic; a different unit's leg, or a spent key, never.
+# shirabe#2683: a unit's run moved to a continuation answers the
+# continuation's own leg (the continues dispatch closed the stranded leg, so
+# the resumed run attaches to the new one). A result promoted to an earlier
+# leg of the same unit is never read for a message: whatever that leg holds,
+# a message naming a pull request doesn't stand for the continuation
+# (shirabe#2094 admitted it).
 UNIT='acme/widgets#41: fix the widget'
 jq -c --arg u "$UNIT" '. + [{"worker":"kappa-cont","dispatch_status":"dispatched","return_path":"leg req_c:work-on","unit":$u}]' \
     "$ST/rows.json" >"$ST/rows.x" && mv "$ST/rows.x" "$ST/rows.json"
@@ -521,9 +544,9 @@ req req_c work-on open
 eq  "source: a continuation's message with no earlier leg of its unit is refused" 1 "$(src kappa-cont message)"
 ukey req_k work-on kappa replaced "$UNIT"
 promoted req_k work-on done success
-eq  "source: a message whose unit's run promoted to the predecessor's leg, under another topic, is admitted" 0 "$(src kappa-cont message)"
+eq  "source: a message whose unit's run promoted to the predecessor's leg, under another topic, is refused" 1 "$(src kappa-cont message)"
 promoted req_k work-on done_blocked failure
-eq  "source: so is one whose run promoted a failure to the predecessor's leg" 0 "$(src kappa-cont message)"
+eq  "source: so is one whose run promoted a failure to the predecessor's leg" 1 "$(src kappa-cont message)"
 ukey req_k work-on kappa spent "$UNIT"
 eq  "source: a promoted result on a spent key of the same unit is refused" 1 "$(src kappa-cont message)"
 rm -rf "$ST/ctx/legs/req_k"

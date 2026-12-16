@@ -233,15 +233,22 @@ release.
 
 ## Before Dispatching an Issue
 
-List the pull requests that reference the issue from its timeline:
+The read is the workflow's, not yours. `pick_facts` reads every roadmap
+unit's issue, its assignees and the pull requests that close or mention it,
+in one GraphQL read, and gives each unit a claim in `coord/pick.json`: a unit
+held, contested, unreadable or raced (this run's take of it was crowded
+twice) is listed under `held` in the slice and isn't offered.
 
-```bash
-gh api "repos/<owner/repo>/issues/<n>/timeline" --paginate \
-  --jq '.[] | select(.event == "cross-referenced") | .source.issue | select(.pull_request) | {number, state, url: .html_url}'
-```
-
-An open or merged one that closes the issue means the unit is taken or
-done; read it before dispatching anything.
+Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
+again, fresh, with the roadmap's issue as its parent, for the unit you submit
+(its tag in `coord/pick.json`). A free issue goes to `take_milestone_write`:
+run the add-assignee command `coord/take.json` names, which adds only this
+session's login, and submit `write: ran`; the state reads it back. Held or
+closed goes back to `pick_facts` with no write, and another account taking it
+at the same time sends the run through `release_milestone`, which removes this
+session's login. The run's takes and hand-backs are in `coord/takes.json`;
+the roadmap's own issue is taken the same way at `take_roadmap`, and handed
+back before the run stops or hands over.
 
 ## Checking a Worker's Premise
 
@@ -570,14 +577,171 @@ its issue, a roadmap can close with it, and the closing lines count it in
 `findings_open=`. A stopgap's rule row ends only once a release holds the
 fix (`references/state-keys.md`, Rule rows).
 
+## The Wait
+
+The `wait` state's Waking paragraph keeps to the steps; this is the detail
+behind them (`docs/designs/DESIGN-cf1-manager-wait.md`).
+
+One watcher, `scripts/wait-watch.sh --session <run>`, waits for the whole
+run while any holding is in flight, leg-bound or message-path alike. It
+blocks in short koto slices on the run's wake file and, between slices,
+reads GitHub once a minute for every pull request a holding in flight
+links. It prints one line and exits on the first of a ring (a leg result, a
+question raised to the run, a takeover), a checks finish not yet in
+`wait/checks_seen`, the bound, or a takeover koto refused. The harness's
+notice that a background command exited is your turn: nothing else gives
+you one while no person types.
+
+`wait-watch.sh --check --session <run>` runs on every visit and reads only
+this host's processes. `armed=yes` needs nothing. `armed=no` prints the
+arming command on its `arm:` line; run it in the background. `armed=extra`
+means more than one is running: run its `stop:` line,
+`wait-watch.sh --stop-extra --session <run>`, which keeps the newest and
+re-reads each pid's owner and command line before signalling it, so a
+reused pid is never signalled. `armed=not-needed` means no holding is in
+flight, and nothing is armed.
+
+**The cursor.** Every line ends with `cursor=<c>`, koto's wake cursor as of
+the watcher's last slice. Arm the next watcher with `--since <c>`, so a ring
+that arrived while you were mid-turn wakes it at once instead of waiting for
+the bound, and appends it already covered don't wake it again. Hold the
+cursor in your turn, never in the record or a file. With no cursor in hand
+(a fresh start, or after a compaction lost it), arm without `--since`: the
+first slice reads from now, and the check on the next visit is the backstop
+for anything that arrived in between.
+
+**The ticks.** Each cause's tick carries `wake` with the cause, since the
+run's log is the wake record (`coord-log.sh wake-record`). `cause=ring`
+ticks `leg` with `wake: ring`, then `leg` again until `leg_pick` offers
+none; those follow-up ticks carry no `wake`, so they stay in that ring's
+record, and the same ticks take in questions addressed to the run.
+`cause=checks` ticks `checks` with the line's `unit`, the whole line as
+printed as `report`, and `wake: checks`. `checks_facts` reads the line from
+that `report` (one that isn't the watcher's six-field checks line finishes
+`unreadable`, and the finish is never recorded as seen, so the next watcher
+wakes on it again), then re-reads the pull request, because the line may
+already be stale. `cause=superseded` stops the run as the Taken over paragraph says:
+tick nothing and arm nothing. A worker's message arrives as its own turn and
+ticks its event with `wake: message`.
+
+**The bound and the silence check.** A watcher that hears nothing for two
+hours prints `cause=bound`; tick `quiet` with `wake: bound`. That tick runs
+the quiet check, which flags any worker silent for 30 minutes, so a quiet
+lane spends one turn every two hours and a worker that went idle without a
+word is found within that. A quiet tick without `wake` isn't counted as a
+wake. A GitHub read that fails never ends the wait: the watcher backs its
+reads off to fifteen minutes, and a failure that lasts to the bound ends
+with `cause=bound`.
+
+**The crash rule.** A watcher that exits non-zero (koto failed, or a field
+of its line failed its pattern) prints no cause: arm again, with the cursor
+you hold. Its exit is still a turn, so a dead watcher wakes you rather than
+leaving you idle. A watcher that died without a notice (a restarted
+session) shows as `armed=no` on your next visit to `wait`, and you arm it
+there.
+
+**After a takeover.** The opener printed `outcome=continued` and
+`session=<new run>`: arm the first watcher on that session, in the same
+turn and before the first tick. On `leg_wake=supported` it also hears the
+legs earlier members opened.
+
+**A `time` pause.** While one stands, its minute brings the `resume` tick:
+one silent wait until that minute, which prints one line only then, is the
+one wait besides the watcher. Arm nothing else: no timer, scheduled wake,
+check-in or polling loop.
+
+## The Off-Path Exit
+
+A unit can end some way the workflow doesn't list: a person merges its pull
+request by hand, outside the merge step, and its worker's instance is gone.
+Tick `wait` with `event: off-path`, the holding's Worker as `unit` and why it
+ended that way, in a sentence, as `report`. The edge writes `teardown_topic`
+and nothing else; `off_path_facts` reads every pull request tied to the
+unit (the holding's own, and every one from its branch in its repository;
+a fork's from a branch of the same name doesn't count) and the worker's
+instance in niwa's listing, and key-seals what it read in
+`coord/off_path_facts.json`.
+
+`landed`, a pull request merged onto its repository's default branch and
+none open, goes to `record`. There, `state-holding.sh --session <s> --topic
+<unit> --off-path` reads GitHub again, refuses (exit 65, nothing written)
+when any of those pull requests changed since the check, and writes the
+outcome: the row's merged pair (Pull request blank, Verified head the head
+GitHub merged by the later merge) and one `off-path` entry
+(`references/state-keys.md`, The off-path entry). A row that was already the
+merged pair when the check read it gets only the entry, and the check orders
+the outcome by the entry's time, since no record write happened. It also
+refuses (exit 65, nothing written) when the unit's row, or the Side effects
+merge row the write drops, changed since the check; tick `record` then: its
+check reads a row that is neither what the check read nor what the write puts
+there, or a changed merge row before the write, as a conflict, and the run
+goes to `record_conflict`. The record check reads
+`off-path-closed` and the run goes to `teardown`, as a `retire` would: tick
+`removed` when the instance and job are already gone, `stopped` after
+stopping a live worker. The teardown pass and `--retire` end the holding, and
+`record` confirms on to `pick_facts`. From the event to `pick_facts` the run
+passes eight states: `off_path_facts`, `record`, the five teardown states and
+`record` again.
+
+The write and the record check are two reads of GitHub, and a pull request
+can still change between them. Then the check reads `conflict` and the run
+goes to `record_conflict` with `teardown_topic` cleared. There, before the
+usual repair, run `state-holding.sh --session <s> --topic <unit> --off-path
+--withdraw`: from the sealed capture alone, it puts back the row's Pull
+request and Verified head cells and the Side effects merge row the write
+dropped, and appends `off-path <unit>: withdrawn`. It is safe to run again
+(exit 0, nothing changed), exits 14 when the row went back but its entry
+didn't (run it again), and refuses (exit 65, nothing written) a row that is
+neither what the check read nor what the write put there. When the write
+itself stopped halfway (exit 14: the row written, its entry not), running
+`--off-path` again reads GitHub once more and writes only the entry, or
+refuses (exit 65) with no entry when GitHub no longer gives the outcome; the
+record check then reads the same change and the withdrawal undoes the row.
+
+A unit that ended with nothing merged onto its default branch (its pull
+requests closed unmerged or merged into another base, or none at all)
+closes the same way as `ended`, or as `handled` when the event also cites,
+as `decision`, a koto decision that the unit was handled: `<session> <id>`,
+the session that recorded it and its 12-digit id. The cited decision has to
+be a settled judgment with a decider, whose subject pointer is
+`unit:<unit>`, recorded after the unit was dispatched by a session outside
+this run. Record it from the deciding session with `koto decisions record
+<session> --kind judgment --outcome settled --by <decider> --subject
+what=<what> --subject pointer=unit:<unit>`. For `ended` and `handled`,
+`--off-path` leaves the row's cells as they were and writes only the
+entry; after the teardown pass, `--retire` ends the unmerged row on that
+entry, refusing (exit 65) while a pull request of the unit is open or once
+one has merged onto the default branch. A cited decision beside `landed` is
+checked the same way and quoted in its entry.
+
+Five readings refuse, back to `wait` with `teardown_topic` cleared and
+nothing written, the reason stored in `coord/off_path_facts.json`'s `why`:
+`unknown-topic`, a `unit` no Holdings row's Worker names; `open-pr`, a pull
+request tied to the unit still open or a draft, named in the reason;
+`unreadable`, a read that can't be trusted (a Pull request cell that isn't
+the unit's own, a branch name git wouldn't take, a list that may be cut
+short, a response that isn't JSON or lacks a field asked for, a read that
+failed or ran past its deadline); `bad-decision`, a cited decision that
+doesn't hold (malformed, not found or unreadable, reversed, refused, not a
+settled judgment, with no decider, about another unit, recorded before the
+dispatch, or decided by this run); and `unmerged-work`, a unit with nothing
+merged onto its default branch whose instance is still present and whose
+branch holds commits no merged pull request carries, which teardown wouldn't
+remove. None of them closes the unit: a read the exit can't trust is never
+taken for an `ended` one. Every GitHub read names the unit's repository
+itself, so it never resolves against the checkout's remote. `--retire` of a
+row whose teardown was outside the run refuses (exit 65) while a pull
+request of its unit is open.
+
 ## Counting Wakes
 
 Each wake counts for the record: a holding's Work row carries its Wakes,
 which `state-stored-set.sh --work` brings up to date from this run's log at
-each write (the events report, progress, leg, quiet, merged and resume, each
-counted for the worker it names, the leg it read or the topics a quiet sweep
-named), and the final count goes into an entry when the holding's row leaves
-Work.
+each write (the events report, progress, leg, quiet, merged, resume and
+checks, each counted for the worker it names, the leg it read or the topics
+a quiet sweep named), and the final count goes into an entry when the
+holding's row leaves Work. `coord-log.sh wake-record --session <run>`
+prints each wake with its time, cause, unit and whether its tick acted.
 
 A run another session has taken over (`session_superseded`) loses nothing
 when it stops: the newest session holds the record and the legs.
@@ -622,6 +786,37 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 `niwa dispatch --profile coordinator` with the invocation on the prompt's
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
+
+A coordinator dispatched as a parent's worker carries
+`--koto-leg=<request-id>:coordinate` on its brief's invocation line. The
+opener binds the run to that leg at a fresh open, after a takeover, or on a
+resume, and refuses any other leg name before koto runs, binding nothing. A
+takeover or resume whose bind koto refuses still opens the run, printing
+`leg_refused=<code>` with koto's words on stderr: report it up, since the run
+then answers no leg. Every terminal answers the leg with `outcome`, `scope`,
+`host` and `record`.
+
+A coordinator on its parent's `coordinate` leg hands its leg over too. The
+`--successor` dispatch keeps the successor's topic and harness id in the
+run's context (`coord/successor`, `coord/successor_id`), and the run's close,
+from `wait`'s `end`, `rotation_end` or `roadmap_close_step`, ends at
+`done_succeeded`: its leg result is `outcome: handed_over` with `successor`
+and `successor_id`. The id stays out of every report, message and record
+entry. koto refuses the successor its predecessor's leg, so the parent opens
+a new one: its `wait_leg` passes on the promoted result, and
+`dispatch-worker.sh --session <run> --releg` on that holding opens a new
+`coordinate` leg whose key holds the successor's harness id, prints
+`successor=<topic>`, `brief=` and `leg=`, and the parent messages the
+successor its brief. A dispatch the launch can't confirm from niwa's output
+keeps no id, and the run closes as before.
+
+A parent whose nested coordinator was superseded by a session nobody
+dispatched sees the leg `superseded` (koto's `bound_superseded`, from koto
+0.49.0): `--releg` closes the request with the rationale `superseded` and
+opens a new leg whose key holds no identity. A new dispatch that `continues`
+a stranded holding closes that holding's open leg the same way before its
+own leg opens, so a result the stranded worker promotes later never passes
+the wait.
 
 Message each worker you hold whose brief carries a context-size line that
 size lines in their briefs no longer apply: it compacts in place and hands

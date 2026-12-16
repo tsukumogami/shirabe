@@ -14,6 +14,6 @@ shirabe	question adopt	--under	always
 shirabe	question attempt	--in,--what,--result,--basis	always
 shirabe	question pass-up	--in,--ground,--attempt	always
 shirabe	question render	--person,--need	always
-shirabe	question answer	--in	always
+shirabe	question answer	--in,--relayed	always
 shirabe	question provisional	--in,--review	always
 shirabe	question seen	--in	always

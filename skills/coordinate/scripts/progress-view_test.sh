@@ -2,7 +2,8 @@
 # progress-view_test.sh -- the progress table: four kinds of row in a fixed
 # order (Ready to merge in merge order, Blocked on you, Ongoing, Waiting to be
 # assigned in assignment order), a pull request as a clickable link, a session as inline
-# code, and no commit hash.
+# code, and no commit hash. A unit held or contested elsewhere is named on
+# one Held elsewhere line above the table and not queued.
 # Usage: bash skills/coordinate/scripts/progress-view_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -56,8 +57,8 @@ grep -qF '| [#14](https://github.com/acme/widgets/pull/14) |' <<<"$OUT" \
 grep -qF '| merge 1 of 2 |' <<<"$OUT" && ok "a ready row says its merge position" || bad "a ready row says its merge position" "$OUT"
 grep -qF '| `plugin-sandbox` | [#14](https://github.com/acme/widgets/pull/14) | checks passed, ready to merge | merge 1 of 2 |' <<<"$OUT" \
     && ok "a ready row says its checks passed" || bad "a ready row says its checks passed" "$OUT"
-grep -qF '| blocked | credential: NPM_TOKEN |' <<<"$OUT" \
-    && ok "a blocked row says what it needs" || bad "a blocked row says what it needs" "$OUT"
+grep -qF '| blocked; not yet backed (no --queue session to read the question queue in) | credential: NPM_TOKEN |' <<<"$OUT" \
+    && ok "a blocked row says what it needs, and that no queue was read to back it" || bad "a blocked row says what it needs" "$OUT"
 grep -qF '| `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | scoping ahead |' <<<"$OUT" \
     && ok "an ongoing row carries its link and status" || bad "an ongoing row carries its link and status" "$OUT"
 # A merged row waiting for teardown: ongoing, merged, its worker torn down next.
@@ -164,7 +165,7 @@ eq_ "a reserved release still takes a pull request" "release acme/widgets#14, re
 for need in "reserved-step merge https://github.com/acme/widgets/releases" \
     "reserved-step close https://github.com/acme/widgets/releases/tag/v1.4.0" \
     "reserved-step teardown https://github.com/acme/widgets/releases"; do
-    refused "a releases link goes with a release only: [$need]" "reserved-step names a pull request or an issue" \
+    refused "a releases link goes with a release only: [$need]" "names a pull request or an issue" \
         --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=$need" "$F"
 done
 for need in "reserved-step release https://github.com/acme/widgets/releases/tag/" \
@@ -364,6 +365,52 @@ NOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2> "$T/err")
     && ok "with no pause the table starts at its header" || bad "with no pause the table starts at its header" "$NOUT"
 grep -qF 'the table is undated: pass --session' "$T/err" \
     && ok "without --session stderr says the table is undated" || bad "without --session stderr says the table is undated" "$(cat "$T/err")"
+
+# Claims (pick-facts.sh, scripts/lib/claim-state.sh): a unit held or contested
+# elsewhere goes on one Held elsewhere line above the table, after Paused,
+# and out of the queue; an unreadable one stays queued and says so.
+# held <unit> <issue> <claim> <via> <holders-json> <age_hours> <silent>
+held() {
+    jq -nc --arg u "$1" --arg i "$2" --arg c "$3" --arg v "$4" --argjson h "$5" --argjson a "$6" --argjson s "$7" \
+        '{unit: $u, number: 0, title: "T", status: "Not started", done: false, blocked: false, blocked_by: [], blocker_landed: false,
+          holding: null, issue: $i, claim: $c, holders: $h, claim_via: $v, pr_open: ($v == "pr"), last_activity: "",
+          age_hours: $a, silent: $s}'
+}
+CLAIMED=$(jq -nc --argjson a "$(held M8 acme/widgets#12 held assignee '["alice"]' 72 false)" \
+    --argjson b "$(held M9 acme/widgets#14 held pr '["bob"]' 216 true)" \
+    --argjson c "$(held M10 acme/widgets#15 contested assignee '["carol"]' 400 false)" \
+    --argjson d "$(held M11 acme/widgets#16 held roadmap '["dave"]' 720 false)" \
+    --argjson e "$(held M12 acme/tools#17 contested pr '["eve", "ghost"]' 10 false)" \
+    --argjson f "$(held M13 acme/widgets#18 free none '[]' 900 false)" \
+    --argjson g "$(held M14 acme/widgets#19 unreadable none '[]' 0 false | jq -c '.claim_reason = "the claim read failed"')" \
+    '[$a, $b, $c, $d, $e, $f, $g]')
+jq --argjson c "$CLAIMED" '.host = "acme/widgets" | .login = "me" | .units += $c' "$F" > "$T/pick-held.json"
+HOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-held.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && ok "facts with claims render" || bad "facts with claims render" "exit $RC: $(cat "$T/err")"
+[ "$(head -1 <<<"$HOUT")" = "Held elsewhere: #12 by @alice (3d); #14 by @bob, silent (9d); #15 contested by @me and @carol; #16 by @dave with the roadmap, no pull request; acme/tools#17 contested by @eve and @ghost" ] \
+    && ok "one Held elsewhere line names each held unit, a silent one, a contested one and one held with the roadmap" || bad "the Held elsewhere line" "$(head -1 <<<"$HOUT")"
+[ "$(printf '%s\n' "$HOUT" | sed -n 3p)" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
+    && ok "  ... and the table follows it" || bad "  ... and the table follows it" "$HOUT"
+grep -qE '\| (M8|M9|M10|M11|M12): ' <<<"$HOUT" && bad "  ... a held or contested unit is not queued" "$HOUT" || ok "  ... a held or contested unit is not queued"
+grep -qF '| Waiting to be assigned | M13: T (acme/widgets#18) | N/A | N/A | ready to assign |' <<<"$HOUT" \
+    && ok "  ... a free unit is queued as before" || bad "  ... a free unit is queued as before" "$HOUT"
+grep -qF '| Waiting to be assigned | M14: T (acme/widgets#19) | N/A | N/A | claim unreadable | its claim is read again at the next pass |' <<<"$HOUT" \
+    && ok "  ... an unreadable claim stays queued and says so" || bad "  ... an unreadable claim stays queued and says so" "$HOUT"
+# Silence is the facts' (168 hours in claim-state.sh): 167 hours is 6 days, not silent.
+jq --argjson c "[$(held M8 acme/widgets#12 held assignee '["alice"]' 167 false)]" '.host = "acme/widgets" | .units += $c' "$F" > "$T/pick-167.json"
+[ "$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-167.json" 2> "$T/err" | head -1)" = "Held elsewhere: #12 by @alice (6d)" ] \
+    && ok "a unit held 167 hours is not named silent" || bad "a unit held 167 hours" "$(cat "$T/err")"
+jq --argjson c "$CLAIMED" '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "lifted", what: "x", owner: "the human", relayed_by: "", set: "2026-10-01T19:37Z", state: "in-force"}]
+    | .host = "acme/widgets" | .login = "me" | .units += $c' "$F" > "$T/pick-held-paused.json"
+HPOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-held-paused.json" 2> "$T/err")
+[ "$(printf '%s\n' "$HPOUT" | sed -n 1p | cut -c1-8)|$(printf '%s\n' "$HPOUT" | sed -n 2p | cut -c1-15)|$(printf '%s\n' "$HPOUT" | sed -n 3p)" = "Paused: |Held elsewhere:|" ] \
+    && ok "  ... after the Paused line, then a blank line" || bad "  ... after the Paused line" "$HPOUT"
+jq '.units += [{unit: "M15", number: 0, title: "T", status: "Not started", done: false, blocked: false, blocked_by: [], blocker_landed: false,
+                holding: null, issue: "acme/widgets#20", claim: "own", holders: [], claim_via: "roadmap", pr_open: false,
+                last_activity: "", age_hours: 0, silent: false}]' "$F" > "$T/pick-own.json"
+OOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-own.json" 2> "$T/err")
+[ "$(head -1 <<<"$OOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] && grep -qF '| M15: T (acme/widgets#20) | N/A | N/A | ready to assign |' <<<"$OOUT" \
+    && ok "with nothing held there is no Held elsewhere line, and an own unit is queued" || bad "with nothing held" "$OOUT"
 
 # --session: the facts are dated by their own coord/pick.json write and read
 # stale once a record/meta write has a higher seq (the seat-progress design's

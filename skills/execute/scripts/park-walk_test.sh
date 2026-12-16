@@ -115,7 +115,7 @@ export PATH="$T/bin:$PATH"
 
 P="$T/plugin"
 mkdir -p "$P/skills/execute/scripts" "$P/skills/work-on/scripts" "$P/skills/plan/scripts"
-for f in park.sh park-lib.sh parked-state.sh; do
+for f in park.sh park-lib.sh parked-state.sh claim-check.sh; do
     ln -s "$REPO/skills/execute/scripts/$f" "$P/skills/execute/scripts/$f"
 done
 ln -s "$REPO/skills/work-on/scripts/decide-first-gate.sh" "$P/skills/work-on/scripts/decide-first-gate.sh"
@@ -161,7 +161,12 @@ variables:
 states:
 EOF
     cat "$T/parent-states.cut"
+    # claim_check stands in for the claim read: waiting_record goes back to
+    # spawn_and_await through it, and these plans name no GitHub issue.
     cat <<'EOF'
+  claim_check:
+    transitions:
+      - target: spawn_and_await
   pr_finalization:
     terminal: true
   escalate:
@@ -172,7 +177,7 @@ EOF
     failure: true
 ---
 EOF
-    for s in spawn_and_await escalate_parked waiting_record done_waiting pr_finalization escalate escalate_upstream_drift; do
+    for s in spawn_and_await escalate_parked waiting_record done_waiting claim_check pr_finalization escalate escalate_upstream_drift; do
         printf '\n## %s\n\nThe %s state.\n' "$s" "$s"
     done
 } > "$T/execute.md"

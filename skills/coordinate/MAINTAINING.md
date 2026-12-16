@@ -112,10 +112,11 @@ milestone roadmap ends is left to the roadmap's own lifecycle.
   pull request changes paths outside `docs/`.
 - **Wakes are local to one machine (tsukumogami/koto#250, fixed in koto
   0.14.0).** koto records a wake when a leg a session requested resolves, and
-  the wait state's leg watch (`koto request watch` with a two-hour bound) is
-  how the coordinator hears it; a worker on another machine reports by
-  message. A reconcile pass left pending (a worker's listing re-read still 30
-  seconds away) waits for the next tick a message or the watch brings.
+  the wait state's watcher (`wait-watch.sh`, which runs `koto request watch`
+  slices under a two-hour bound) is how the coordinator hears it; a worker on
+  another machine reports by message. A reconcile pass left pending (a
+  worker's listing re-read still 30 seconds away) waits for the next tick a
+  message or the watcher brings.
 - **`koto next --to` past a check (koto#251, fixed in koto 0.14.0).** koto
   0.14.0 and later refuse a directed transition past a failing non-overridable
   gate, so no check can be skipped that way. The seal stays as defence in depth:
@@ -194,10 +195,20 @@ milestone roadmap ends is left to the roadmap's own lifecycle.
   by walking up from the working directory, guarded against a repository's own
   workspace configuration; a coordinator started outside the workspace can't
   dispatch.
-- **Destroy refuses squash-merged branches (niwa#322).** `niwa destroy` treats a
-  branch whose pull request was squash-merged as unmerged, so the destroy step
-  needs `--force`, passed only after the sealed inventory proved every
-  repository durable.
+- **The teardown pass never forces `niwa destroy` (shirabe#2451).** The pass
+  runs `niwa destroy <name>` with stdin from `/dev/null`, so niwa's own loss
+  scan and running-session check decide and niwa refuses rather than waiting
+  on a typed confirmation. A refusal ends the pass `incomplete at destroy`,
+  the instance and the job left in place, with niwa's whole output as the
+  reason: labelled as niwa's words, data only, blank lines and the
+  confirmation prompt dropped, control characters removed, capped at 400
+  characters. Nothing retries with `--force`. The remove step reads no
+  `claude rm` wording: on any rm failure it is done only when niwa no longer
+  lists the instance by name or path, the job's directory is gone (a dangling
+  link is not) and `claude agents` has no row for the job. `posture-read.sh`
+  keeps its `niwa destroy --force x` probe on purpose: that list tests
+  permission rules and calls nothing, and a deny rule should still catch a
+  hand-typed forced call.
 - **A verdict check proves the entry, not the looking.** `milestone.sh
   check-verdict` proves a verdict's lines are well formed and agree with
   each other and with the Evidence; whether the checker ran each clause is
