@@ -100,7 +100,22 @@ the stricter validator, and the documents.
 
 ### Step 4: shirabe validate refuses any milestone Issue value but owner/repo#n
 
-FC21 reports bare, empty, #n and URL values on a milestone Issue line, and a repeated Public title line is no longer reported.
+**Goal**: FC21 reports bare, empty, #n and URL values on a milestone Issue line, and a repeated Public title line is no longer reported. The scripts already treat every non-pointer value as unpaired and ignore the public fields; this step holds a committed roadmap to the same contract.
+
+**Acceptance Criteria**:
+
+- [ ] A milestone `**Issue:**` of `acme/widgets` (bare, same owner), `other/widgets` (bare, other owner), an empty value, `#12` and `https://github.com/acme/widgets/issues/12` each produce an FC21 error naming the milestone, the value and its line; the message no longer describes `owner/repo` as where the issue lands.
+- [ ] `acme/widgets#40` on a milestone line, and a frontmatter `issue: acme/widgets#1`, still validate clean; the existing malformed values (`owner/repo/extra`, `owner/..`, `owner/.`, `acme/widgets#0`) are still refused.
+- [ ] A milestone with two `**Public title:**` (or two `**Public text:**`) lines produces no FC21 finding, and a roadmap carrying one of each validates clean; `public_title`, `public_text` and `public_repeats` are gone from `features.rs`, and FC21's public-field repeat check is gone from `checks.rs`.
+- [ ] `roadmap-issues_test.sh`'s `SHIRABE_BIN` block also asserts that a bare `**Issue:** acme/widgets` is refused (exit 2, FC21 naming the field and line).
+- [ ] No committed roadmap the repository validates (docs/roadmaps and any CI-validated fixture) carries a bare Issue value. The script fixtures `ROADMAP-two.md` and `ROADMAP-private.md` keep their bare values on purpose, since they exercise ensure's replacement, and are not swept into a validate run.
+- [ ] `skills/work-on/scripts/run-cascade.sh` keeps reading a bare value tolerantly (it only collects pointer URLs); its code is unchanged here, and step 5 corrects its comment.
+
+**Check**: `cargo test -p shirabe-validate` passes, including the reworked `a_malformed_roadmap_issue_pointer_is_refused` covering bare, empty, `#n` and URL values, the flipped `roadmap_issue_pointers_validate_clean`, and the reworked public-field test showing a repeat is not reported; `SHIRABE_BIN=<branch build> bash skills/roadmap/scripts/roadmap-issues_test.sh` passes with the new bare-value rejection; `git grep -n 'public_title\|public_text\|public_repeats' -- crates` comes back empty.
+
+**Dependencies**: Step 1
+
+**Files**: `crates/shirabe-validate/src/checks.rs`, `crates/shirabe-validate/src/features.rs`, `crates/shirabe-validate/src/validate.rs`, `skills/roadmap/scripts/roadmap-issues_test.sh`
 
 ### Step 5: every document describes milestone issues living with their roadmap
 
