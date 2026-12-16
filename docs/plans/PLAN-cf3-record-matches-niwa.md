@@ -172,7 +172,26 @@ Each script that newly reads liveness opens the step with `wj_open <dir>` in its
 
 ### Step 6: the progress table shows session, liveness and live pull request, and a report names its unit by sender
 
-The table renders session name, liveness, reason, pull request state and orphans, and loop.md has the manager resolve a message report's unit with state-holding.sh --by-session.
+**Goal**: The progress table shows what niwa and GitHub report for each holding, and lists the manager's workers that no holding names. The manager resolves a message report's unit from its sender's session name.
+
+- `worker-join.sh` gains `wj_orphans <listing> <manager-ids>`: the listing rows whose `authority.parent_dispatch_id` or `parent_session_id` equals the manager's own dispatch id or Claude session id and that pair with no holding. `pick-facts.sh` writes them as an `orphans` list in `coord/pick.json`, from the listing it already read (no second read). A listing that isn't good gives no orphans list rather than an empty one.
+- `state-holding.sh --session S --by-session NAME` prints the Worker of the one holding whose kept `session_name` is `NAME`: exit 0 with the Worker, 1 when none (including a holding with no kept identity), 3 when more than one. `NAME` is compared as data, never as a pattern.
+- `progress-view.sh` and `pick-slice.jq` render, per holding, the kept session name, the liveness and its reason, and the pull request column as the live pull request, `closed`, `stale` (the stored value, marked unread) or `conflict: #a, #b`, from the fields step 5 put in `coord/pick.json` (`liveness`, `reason`, `branch`, `pr_state`, `is_draft`, `stale`, `conflict`, `route`). Orphans are listed below the table. Pick facts written before these fields existed still render as they did.
+- `skills/coordinate/references/loop.md` tells the manager to name a message report's `unit` with `state-holding.sh --by-session` on the sender's session name, falling back to the topic the report names on exit 1, and to send a holding whose pick facts carry `route: off-path` through the `off-path` event it already documents, never closing or retiring it at pick. No template edge changes.
+
+**Acceptance Criteria**:
+
+- [ ] `progress-view_test.sh` covers a live, a gone and an unknown holding with their reasons; a holding whose cell was linked this visit; `pr_state` OPEN, draft, MERGED and CLOSED; a stale holding shown as unread rather than as a state; a conflict naming its candidates; a `route: off-path` holding; and an orphans list rendered below the table.
+- [ ] Pick facts without the new fields render as before.
+- [ ] `wj_orphans` returns a row whose `authority.parent_dispatch_id` matches the manager's dispatch id, and one whose `parent_session_id` matches its session id, when no holding pairs with them; it leaves out a row a holding pairs with and a row with another parent.
+- [ ] `state-holding.sh --by-session` exits 0 with the Worker for one match, 1 for none or a holding with no kept identity, and 3 for two holdings keeping the same session name; a name holding regex characters matches only itself.
+- [ ] `loop.md` names `state-holding.sh --by-session` as how a message report's unit is resolved and the `off-path` event as where a `route: off-path` holding goes.
+
+**Check**: Run `bash skills/coordinate/scripts/progress-view_test.sh`, `pick-facts_test.sh`, `worker-join_test.sh`, `state-holding_test.sh` and `reader-agreement_test.sh` from the repository root with only the `testdata` stand-ins, no network; all exit 0. `bash scripts/check-tool-diagnostic-discards.sh` and `bash scripts/check-cost-rows.sh` exit 0, and `scripts/check-skill.sh --changed coordinate` passes for the Markdown change. If a gate script changes, re-record the coordinate template's `gate_scripts` digest with `scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print` at the current compat number when exit meanings are unchanged.
+
+**Dependencies**: Step 5
+
+**Files**: `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/pick-slice.jq`, their `_test.sh` files, `skills/coordinate/scripts/testdata/`, `skills/coordinate/references/loop.md`, `skills/coordinate/koto-templates/coordinate.compat.json`
 
 ### Step 7: a leg spent early while its worker reads live can be re-legged even with a linked pull request
 
