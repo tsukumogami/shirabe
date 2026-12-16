@@ -472,8 +472,24 @@ dc_unit_matches() {
     grep -Fxq -- "$1" <<<"$forms"
 }
 
+# dc_niwa_slug <topic>: the slug niwa makes of a dispatch name: lowercase,
+# every run of other characters one `_`, no `_` at either end, cut to 40
+# characters with a trailing `_` the cut leaves trimmed. A topic in its own
+# grammar (lowercase letters, digits and `-`) is slugged with builtins, since
+# every dispatch-worker.sh call slugs its topic; anything else goes through
+# the same rules in tr and sed.
 dc_niwa_slug() {
     local s
+    if [[ $1 =~ ^[a-z0-9-]*$ ]]; then
+        s=${1//-/_}
+        while [[ $s == *__* ]]; do s=${s//__/_}; done
+        s=${s#_}
+        s=${s%_}
+        s=${s:0:40}
+        s=${s%_}
+        printf '%s\n' "$s"
+        return 0
+    fi
     s=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//')
     s=$(printf '%s' "$s" | cut -c1-40 | sed -e 's/_*$//')
     printf '%s\n' "$s"

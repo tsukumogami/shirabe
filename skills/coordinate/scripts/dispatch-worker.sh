@@ -921,7 +921,13 @@ resolve_grant() {
 # of its line, so neither a longer flag nor another flag's text naming it
 # counts.
 help_lists() {
-    grep -Eq -- "^[[:space:]]*(-[A-Za-z], )?$1([[:space:]=]|\$)" <<<"$HELP"
+    # The help's lines matched with bash's own regex, not grep: a launch asks
+    # this for several flags, and each grep is a process.
+    local re="^[[:space:]]*(-[A-Za-z], )?$1([[:space:]=]|\$)" line
+    while IFS= read -r line; do
+        [[ $line =~ $re ]] && return 0
+    done <<<"$HELP"
+    return 1
 }
 
 # launch_flag <flag> <argument...>: add the arguments to LAUNCH_ARGS when the
@@ -1045,43 +1051,54 @@ dispatch_prompt() {
 #
 # A worker's launch (not a successor's) also passes --json when the help lists
 # it: niwa then prints a niwa.dispatch/v1 document in place of its report, and
-# launch_session reads the worker's identity from it (launch_name, and
+# launch_read reads the worker's identity from it (the confirm's name, and
 # keep_identity for the record).
 LOG=""
 RC=0
 JSON_ARGS=()
 
-# launch_session: the `session` object of the niwa.dispatch/v1 document the
-# launch printed, compact, or nothing when LOG holds none.
-launch_session() {
+# What the launch reported, read once from LOG by launch_read when the launch
+# ends, since the confirm, keep_identity and send_dispatched each ask for it:
+# the `session` object of the niwa.dispatch/v1 document, compact
+# (LAUNCH_DOC), and the session name, session id and dispatch id it names,
+# or, with no document, the name and id from niwa's report lines. All empty
+# before a launch and on a resumed run, which launches nothing.
+LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
+launch_read() {
+    local _ out line name=0 hid=0 re_name='^[[:space:]]*session name: (.*)$'
+    LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
     [ -n "${LOG:-}" ] && [ -f "$LOG" ] || return 0
-    jq -c 'select(type == "object" and .schema == "niwa.dispatch/v1" and (.session | type) == "object") | .session' \
-        "$LOG" 2>/dev/null | head -1
+    out=$(<"$LOG")
+    # Only output that names the document's schema can hold one; niwa's
+    # report lines are read without starting jq.
+    case "$out" in
+        *niwa.dispatch/v1*)
+            LAUNCH_DOC=$(jq -cn 'first(inputs | select(type == "object" and .schema == "niwa.dispatch/v1"
+                and (.session | type) == "object") | .session)' "$LOG" 2>/dev/null) ;;
+    esac
+    if [ -z "$LAUNCH_DOC" ]; then
+        # The first `session name:` line and the first `Dispatched session`
+        # line, the id without carriage returns or trailing whitespace.
+        while IFS= read -r line; do
+            if [ "$name" = 0 ] && [[ $line =~ $re_name ]]; then
+                LAUNCH_NAME=${BASH_REMATCH[1]} name=1
+            fi
+            if [ "$hid" = 0 ] && [[ $line == "Dispatched session "* ]]; then
+                LAUNCH_HID=${line#Dispatched session } hid=1
+            fi
+        done <<<"$out"
+        LAUNCH_HID=${LAUNCH_HID//$'\r'/}
+        while [[ $LAUNCH_HID == *[[:space:]] ]]; do LAUNCH_HID=${LAUNCH_HID%?}; done
+        return 0
+    fi
+    # The three values separated by \037, ended by a `.` field so the last
+    # keeps its own newlines; a value that isn't a string is empty.
+    IFS=$'\037' read -r -d '' LAUNCH_NAME LAUNCH_HID LAUNCH_DID _ <<EOF || :
+$(printf '%s' "$LAUNCH_DOC" | jq -j '[.session_name, .session_id, .dispatch_id, "."]
+    | map(if type == "string" then . else "" end) | join("\u001f")')
+EOF
 }
 
-# launch_name: the session name the launch reports, from its document or its
-# `session name:` line.
-launch_name() {
-    local s
-    s=$(launch_session)
-    if [ -n "$s" ]; then
-        printf '%s' "$s" | jq -r '.session_name // "" | strings'
-    else
-        sed -n 's/^[[:space:]]*session name: //p' "$LOG" | head -1
-    fi
-}
-
-# launch_hid: the Claude session id the launch reports, from its document's
-# session_id or its `Dispatched session` line; nothing when it reports none.
-launch_hid() {
-    local s
-    s=$(launch_session)
-    if [ -n "$s" ]; then
-        printf '%s' "$s" | jq -r '.session_id // "" | strings'
-    elif [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//'
-    fi
-}
 launch_niwa() {
     local prompt=$1 topic=$2
     shift 2
@@ -1098,7 +1115,9 @@ launch_niwa() {
         PROFILE_ARGS=()
         DEFAULT_PROFILE=0
         launch_niwa "$prompt" "$topic" ${1+"$@"}
+        return
     fi
+    launch_read
 }
 
 if [ -n "$IMPORTED" ]; then
@@ -1184,23 +1203,37 @@ find_session() {
 # characters is never taken for this topic's worker. 0 live, 1 gone, 2 the
 # listing couldn't be read, 3 two or more rows pair (ambiguous).
 find_worker() {
-    local h rows claimed ans
-    rm -f "$WORK/listed.json"
+    local h rows claimed ans out verdict row name
+    [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
     wj_open "$WORK" || return 2
     wj_fresh
-    if [ -n "${ROW:-}" ]; then
-        h=$(printf '%s' "$ROW" | jq -c --arg t "$TOPIC" '{worker: $t} + (if (.identity | type) == "object" then {identity} else {} end)') || return 2
-    else
-        h=$(jq -nc --arg t "$TOPIC" '{worker: $t}')
-    fi
     rows=${ALL_ROWS:-}
     [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
-    claimed=$(printf '%s' "$rows" | jq -c --arg t "$TOPIC" '[.[]? | select(.worker != $t) | .identity | objects]' 2>/dev/null) || claimed='[]'
+    # The holding and the identities the other holdings keep, in one jq: the
+    # holding on the first line and the claims on the second, each compact.
+    # A row that isn't a holding fails the read (2); records that can't be
+    # read claim nothing.
+    out=$(printf '%s' "$rows" | jq -cRs --arg t "$TOPIC" --argjson row "${ROW:-null}" '. as $rows
+        | (if $row == null then {worker: $t}
+         else $row | {worker: $t} + (if (.identity | type) == "object" then {identity} else {} end) end),
+        (try ($rows | fromjson | [.[]? | select(.worker != $t) | .identity | objects]) catch [])') || return 2
+    h=${out%%$'\n'*}
+    claimed=${out#*$'\n'}
     ans=$(wj_liveness "$h" "$claimed") || return 2
-    case "$(printf '%s' "$ans" | jq -r '"\(.liveness) \(.reason)"')" in
+    # The answer's verdict, its row and the row's session name, one per line,
+    # the last line a `.` so a name ending in a newline keeps it.
+    out=$(printf '%s' "$ans" | jq -r '"\(.liveness) \(.reason)", (.row | tojson),
+        (.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings), "."') || return 2
+    out=${out%.}
+    verdict=${out%%$'\n'*}
+    out=${out#*$'\n'}
+    row=${out%%$'\n'*}
+    name=${out#*$'\n'}
+    name=${name%$'\n'}
+    case "$verdict" in
         live\ *)
-            printf '%s' "$ans" | jq -c '.row' >"$WORK/listed.json" || rm -f "$WORK/listed.json"
-            printf '%s' "$ans" | jq -r '.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings'
+            printf '%s\n' "$row" >"$WORK/listed.json" || rm -f "$WORK/listed.json"
+            [ -z "$name" ] || printf '%s\n' "$name"
             return 0
             ;;
         gone\ *) return 1 ;;
@@ -2355,16 +2388,19 @@ confirm() {
 # holding keeps what is known and nothing in its place.
 keep_identity() {
     local name=${1:-} rp hid="" did="" key rc doc
-    doc=$(launch_session)
+    doc=$LAUNCH_DOC
     if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        hid=$(launch_hid)
+        hid=$LAUNCH_HID
     fi
     # niwa's document names the worker whole: its five values go beside the
     # holding (state-holding.sh --identity, which keeps those that hold their
     # shape), so every reader pairs the holding with niwa's listing by them.
+    # An identity with nothing in it is no file at all, which the write below
+    # skips as it skips an empty one.
     if [ -n "$doc" ]; then
         printf '%s' "$doc" | jq -c '{dispatch_id, session_name, instance_name, session_id, workspace_root}
-            | with_entries(select(.value | type == "string"))' >"$WORK/identity.json" || rm -f "$WORK/identity.json"
+            | with_entries(select(.value | type == "string")) | if . == {} then empty else . end' \
+            >"$WORK/identity.json" || rm -f "$WORK/identity.json"
     else
         # The listing row named exactly by the confirmed session name: the
         # one find_worker kept when it names it, else one fresh read.
@@ -2380,13 +2416,13 @@ keep_identity() {
             fi
         fi
         jq -nc -L "$HERE" --arg n "$name" --arg h "$hid" --arg r "$ROOT" \
-            --argjson row "$(cat "$WORK/listed.json" 2>/dev/null || echo null)" 'include "state-schema";
+            --argjson row "$( [ -f "$WORK/listed.json" ] && printf '%s' "$(<"$WORK/listed.json")" || echo null)" 'include "state-schema";
             {session_name: $n, session_id: $h, workspace_root: $r}
             + (if ($row | type) == "object" and $row.session_name == $n
                then {dispatch_id: $row.dispatch_id, instance_name: $row.name} else {} end)
-            | identity_clean' >"$WORK/identity.json" 2>/dev/null || rm -f "$WORK/identity.json"
+            | identity_clean | if . == {} then empty else . end' >"$WORK/identity.json" 2>/dev/null || rm -f "$WORK/identity.json"
     fi
-    if [ -f "$WORK/identity.json" ] && ! jq -e '. == {}' "$WORK/identity.json" >/dev/null 2>&1; then
+    if [ -s "$WORK/identity.json" ]; then
         bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err" ||
             printf '%s: the worker identity for %s was not kept beside its holding: %s\n' "$PROG" "$TOPIC" \
                 "$(head -1 "$WORK/identity.err" 2>/dev/null)" >&2
@@ -2405,7 +2441,7 @@ keep_identity() {
     # above. A listing that can't be read, or has no row of that name, leaves
     # the dispatch id absent.
     if [ -n "$doc" ]; then
-        did=$(printf '%s' "$doc" | jq -r '.dispatch_id // "" | strings') || did=""
+        did=$LAUNCH_DID
     elif [ -f "$WORK/listed.json" ]; then
         did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || did=""
     elif [ -n "${LOG:-}" ]; then
@@ -2456,9 +2492,9 @@ EOF
         name=$(jq -r 'select(.scope == "roadmap") | .name // empty | strings' "$UNITS_FILE") || name=""
         [ -z "$name" ] || roadmap="ROADMAP-$name"
     fi
-    if [ -n "$(launch_session)" ]; then
-        ws=$(launch_hid)
-        wd=$(launch_session | jq -r '.dispatch_id // "" | strings') || wd=""
+    if [ -n "$LAUNCH_DOC" ]; then
+        ws=$LAUNCH_HID
+        wd=$LAUNCH_DID
     else
         if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
             ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
@@ -2802,7 +2838,7 @@ esac
 help_lists --json && JSON_ARGS=(--json)
 launch_niwa "$PROMPT" "$TOPIC" ${LINEAGE[@]+"${LINEAGE[@]}"}
 if [ "$RC" -eq 0 ]; then
-    NAME=$(launch_name)
+    NAME=$LAUNCH_NAME
     if dc_session_matches "$TOPIC" "$NAME"; then
         confirm "$NAME"
     fi

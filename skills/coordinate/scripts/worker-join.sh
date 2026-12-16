@@ -206,7 +206,13 @@
 # wj_liveness includes for identity_clean, so a test that copies this file
 # copies those too.
 
-WJ_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The directory by expansion rather than dirname(1): every dispatch-worker.sh
+# run sources this file, so each process saved here is saved on every call.
+case ${BASH_SOURCE[0]} in
+    */*) WJ_HERE=${BASH_SOURCE[0]%/*} ;;
+    *) WJ_HERE=. ;;
+esac
+WJ_HERE=$(cd "${WJ_HERE:-/}" && pwd)
 
 rd_valid_secs()   { [[ $1 =~ ^[1-9][0-9]{0,3}$ ]]; }
 
@@ -344,10 +350,12 @@ wj_open() {
     wj_is_open && return 0
     declare -F dc_workspace_root > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 2
     [ -n "${1:-}" ] && [ -d "$1" ] || return 2
+    # mktemp -d makes the directory 0700 itself, on macOS and GNU alike.
     d=$(mktemp -d "$1/worker-join.XXXXXX") || return 2
-    chmod 700 "$d" || return 2
     WJ_DIR=$d
-    WJ_START=$(date +%s)
+    # The step's clock is bash's own SECONDS, not date(1): only differences
+    # of it are read, and reading it costs no process.
+    WJ_START=$SECONDS
     WJ_OWN_ROOT=$(dc_workspace_root 2> /dev/null) || WJ_OWN_ROOT=""
     # The idle pipe rd_deadline waits on: any open one serves, so a caller's
     # own is kept.
@@ -356,8 +364,10 @@ wj_open() {
 
 wj_fresh() {
     wj_is_open || return 0
-    rm -f "$WJ_DIR/own.outcome" "$WJ_DIR/own.json" "$WJ_DIR/own.raw"
-    WJ_START=$(date +%s)
+    if [ -e "$WJ_DIR/own.outcome" ] || [ -e "$WJ_DIR/own.json" ] || [ -e "$WJ_DIR/own.raw" ]; then
+        rm -f "$WJ_DIR/own.outcome" "$WJ_DIR/own.json" "$WJ_DIR/own.raw"
+    fi
+    WJ_START=$SECONDS
 }
 
 # wj_niwa_list <root>: niwa's listing, run from the root.
@@ -381,7 +391,7 @@ wj_listing() {
     else
         budget=$(wj_secs "${COORD_READ_BUDGET:-}" 20)
         deadline=$(wj_secs "${COORD_READ_DEADLINE:-}" 10)
-        left=$((budget - ($(date +%s) - WJ_START)))
+        left=$((budget - (SECONDS - WJ_START)))
         if [ "$left" -le 0 ]; then
             WJ_OUTCOME=listing-timeout
         else
@@ -390,19 +400,20 @@ wj_listing() {
             # Its own tag and directory for rd_deadline's files, whoever
             # opened the idle pipe.
             local RD_SHELL=wj RD_N=0 RD_DIR=$WJ_DIR RD_IDLE=1
-            rd_deadline "$secs" wj_niwa_list "$root" > "$WJ_DIR/own.raw" 2> /dev/null
+            # Read straight into own.json, which only a good outcome keeps:
+            # no rename and no second removal on the usual path.
+            rd_deadline "$secs" wj_niwa_list "$root" > "$WJ_DIR/own.json" 2> /dev/null
             rc=$?
             case "$rc" in
-                0) if jq -e 'type == "array"' "$WJ_DIR/own.raw" > /dev/null 2>&1; then
+                0) if jq -e 'type == "array"' "$WJ_DIR/own.json" > /dev/null 2>&1; then
                        WJ_OUTCOME=good
-                       mv "$WJ_DIR/own.raw" "$WJ_DIR/own.json" || WJ_OUTCOME=listing-failed
                    else
                        WJ_OUTCOME=listing-invalid
                    fi ;;
                 124) WJ_OUTCOME=listing-timeout ;;
                 *) WJ_OUTCOME=listing-failed ;;
             esac
-            rm -f "$WJ_DIR/own.raw"
+            [ "$WJ_OUTCOME" = good ] || rm -f "$WJ_DIR/own.json"
         fi
         printf '%s\n' "$WJ_OUTCOME" > "$WJ_DIR/own.outcome"
     fi
@@ -418,37 +429,57 @@ wj_answer() {
     jq -nc --arg l "$1" --arg r "$2" --argjson row "${3:-null}" '{liveness: $l, reason: $r, row: $row}'
 }
 
+#
+# A read runs once per dispatch-worker.sh call, so it costs two jq processes
+# beside the listing's own read: one that checks and reads the holding, and
+# one that pairs it with the listing and prints the answer (the coordinate
+# eval's hand-off case runs this path a few hundred times, on the bash 3.2
+# floor).
+WJ_ANSWER_JQ='if length == 0 then {liveness: "gone", reason: "not-listed", row: null}
+    elif length == 1 then {liveness: "live", reason: "listed", row: .[0]}
+    else {liveness: "unknown", reason: "ambiguous", row: null} end'
 wj_liveness() {
-    local h=$1 claimed=${2:-[]} id root slug matches n
-    printf '%s' "$h" | jq -e 'type == "object"' > /dev/null 2>&1 || return 2
-    printf '%s' "$claimed" | jq -e 'type == "array"' > /dev/null 2>&1 || return 2
-    if [ "$(printf '%s' "$h" | jq -r '.dispatch_status // ""')" = dispatching ]; then
+    local h=$1 claimed=${2:-[]} id root slug keyed worker status out
+    # One read of the holding: its status, its cleaned identity, whether
+    # that identity is keyed, its workspace root and its topic, separated by
+    # \037 and ended by a `.` field so the last value keeps its own newlines.
+    out=$(jq -nj -L "$WJ_HERE" --argjson h "$h" --argjson c "$claimed" 'include "state-schema";
+        if ($h | type) != "object" or ($c | type) != "array" then error("not a holding") else . end
+        | (($h.dispatch_status // "") == "dispatching") as $dispatching
+        # A dispatching holding is answered before its identity is read.
+        | (if $dispatching then {} else $h.identity // {} | identity_clean end) as $id
+        | [if $dispatching then "dispatching" else "read" end,
+           ($id | tojson),
+           (if ($id | has("dispatch_id") or has("instance_name")) then "keyed" else "topic" end),
+           ($id.workspace_root // "" | tostring),
+           ($h.worker // "" | tostring), "."] | join("\u001f")' 2> /dev/null) || return 2
+    IFS=$'\037' read -r -d '' status id keyed root worker _ <<< "$out" || :
+    if [ "$status" = dispatching ]; then
         wj_answer unknown dispatching
         return 0
     fi
     wj_is_open || { wj_answer unknown listing-failed; return 0; }
-    id=$(printf '%s' "$h" | jq -c -L "$WJ_HERE" 'include "state-schema"; .identity // {} | identity_clean') || return 2
-    root=$(printf '%s' "$id" | jq -r '.workspace_root // ""')
     [ -n "$root" ] || root=$WJ_OWN_ROOT
     wj_listing "$root" > /dev/null
     if [ "$WJ_OUTCOME" != good ]; then
         wj_answer unknown "$WJ_OUTCOME"
         return 0
     fi
-    if printf '%s' "$id" | jq -e 'has("dispatch_id") or has("instance_name")' > /dev/null; then
-        matches=$(jq -c --argjson id "$id" '
+    if [ "$keyed" = keyed ]; then
+        jq -c --argjson id "$id" '
             [.[] | select(type == "object")] as $rows
             | [$rows[] | select($id.dispatch_id != null and .dispatch_id == $id.dispatch_id)] as $top
             | if ($top | length) > 0 then $top
               else [$rows[] | select(($id.dispatch_id != null and ((.authority // {}) | type) == "object"
                                        and .authority.dispatch_id == $id.dispatch_id)
-                                     or ($id.instance_name != null and .name == $id.instance_name))] end' "$WJ_LISTING") || return 2
+                                     or ($id.instance_name != null and .name == $id.instance_name))] end
+            | '"$WJ_ANSWER_JQ" "$WJ_LISTING" || return 2
     else
-        slug=$(dc_niwa_slug "$(printf '%s' "$h" | jq -r '.worker // ""')")
+        slug=$(dc_niwa_slug "$worker")
         if [ -z "$slug" ]; then
-            matches='[]'
+            printf '%s\n' '{"liveness":"gone","reason":"not-listed","row":null}'
         else
-            matches=$(jq -c -L "$WJ_HERE" --arg s "$slug" --argjson c "$claimed" 'include "state-schema";
+            jq -c -L "$WJ_HERE" --arg s "$slug" --argjson c "$claimed" 'include "state-schema";
                 def named: type == "string" and startswith($s + "-")
                     and (.[($s | length) + 1:] | test("^[0-9a-f]{8}$"));
                 [$c[] | identity_clean | select(has("dispatch_id") or has("instance_name"))] as $claims
@@ -460,15 +491,10 @@ wj_liveness() {
                  | select((.session_name | named)
                           or ((.name | type) == "string" and (.name | contains("+"))
                               and (.name | sub("^[^+]*[+]"; "") | named)))
-                 | select(claimed | not)]' "$WJ_LISTING") || return 2
+                 | select(claimed | not)]
+                | '"$WJ_ANSWER_JQ" "$WJ_LISTING" || return 2
         fi
     fi
-    n=$(printf '%s' "$matches" | jq length) || return 2
-    case "$n" in
-        0) wj_answer gone not-listed ;;
-        1) wj_answer live listed "$(printf '%s' "$matches" | jq -c '.[0]')" ;;
-        *) wj_answer unknown ambiguous ;;
-    esac
 }
 
 wj_storable() {
@@ -663,7 +689,7 @@ wj_gh_read() {
     wj_is_open || return 125
     budget=$(wj_secs "${COORD_READ_BUDGET:-}" 20)
     deadline=$(wj_secs "${COORD_READ_DEADLINE:-}" 10)
-    left=$((budget - ($(date +%s) - WJ_START)))
+    left=$((budget - (SECONDS - WJ_START)))
     [ "$left" -gt 0 ] || return 125
     secs=$deadline
     [ "$left" -lt "$secs" ] && secs=$left
