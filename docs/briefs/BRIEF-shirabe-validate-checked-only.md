@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A clean result from `shirabe validate` doesn't promise that anything was checked.
   Several invocations report success after checking nothing, and the one exit code
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -134,13 +134,6 @@ the feature-keyed nodes, so a stale diagram stops passing for consistent.
   their workflows are theirs to update.
 - Directory arguments. A directory passed as a file is already refused with an
   error, so there's nothing left to change there.
-
-## Open Questions
-
-- Which exit code each outcome takes, and whether the code that today means "not
-  checked" keeps its number or folds into another, is left to the PRD.
-- Whether a narrowed run that omits a deciding check refuses outright or runs and
-  states what it skipped is left to the PRD.
 
 ## References
 
