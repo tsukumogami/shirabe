@@ -51,9 +51,7 @@ next reviewed merge itself instead of handing it to a person. The path runs
 through the new single reader, the merge fold and the command's check.
 
 **Acceptance Criteria**:
-- [ ] With a test double whose answer lacks `merge-pr` at start and holds
-  it at land, the land check prints a `permit` merge verdict with source
-  `grant`, and the merge command is invoked.
+- [ ] With a test double whose answer lacks `merge-pr` at start and holds it at land, the land check prints a `permit` merge verdict with source `grant`, and the merge command is invoked with `--authority-answer` naming the pre-command read.
 - [ ] The same run makes exactly two `niwa authority check` calls between
   the land check and the merge command (the step read and the pre-command
   read), counted by the double.
@@ -76,13 +74,13 @@ reports no failure.
 
 ### Step 2: a step the run can no longer take is handed over naming every cause
 
-**Goal**: When the step's own read doesn't let the session take a merge, a
+**Goal**: The start read writes the baseline `coord/authority_read.json` and one `start` entry per held authority. When the step's own read doesn't let the session take a merge, a
 close or a release, or a workspace rule names the step's command, or the
-read fails, the run hands the step over (or holds it) and the hand-off text
-names each cause. Routing comes from the last accepted read, not the start
+read fails, the run hands the step over and the hand-off text names each cause. Routing comes from the last accepted read, not the start
 capture.
 
 **Acceptance Criteria**:
+- [ ] After start, `record/authority.jsonl` holds one `start` entry per authority the double's answer holds and one for the level, and `coord/authority_read.json` holds that answer as `accepted`.
 - [ ] With the double holding `merge-pr` at start and not at land, the merge
   is handed over and the hand-off names "the grant holds" with what it holds
   and "needs merge-pr".
@@ -91,10 +89,9 @@ capture.
 - [ ] With `merge-pr` held and a deny rule naming the merge command in the
   instance's settings, the merge is handed to a person and the hand-off
   names the deny rule as the cause, though the grant would allow it.
-- [ ] With the double timing out at a close, the close is held and the next
-  report names the failed read; no earlier read is used.
+- [ ] With the double timing out at a close, the close isn't taken: it is handed to the person the last accepted read names, the hand-off names the timed-out read, and the next report says so; no earlier read is used to take it.
 - [ ] A held step routes to the person, dispatcher or `reports-to` that the
-  last accepted read names, read from `coord/authority.json`.
+  last accepted read names, read from `coord/authority_read.json`.
 
 **Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
 lost-grant, workspace-rule, close and unreadable cases pass; quote each
@@ -103,6 +100,7 @@ case's hand-off line.
 **Dependencies**: Step 1
 
 **Files**: `skills/coordinate/scripts/step-read.sh`,
+`skills/coordinate/scripts/posture-read.sh`,
 `skills/coordinate/scripts/need-check.sh`,
 `skills/coordinate/koto-templates/coordinate.md`
 
@@ -116,7 +114,7 @@ A dispatch that passes authority reads first, passes only what that read shows, 
 
 ### Step 5: the skill's prose describes reading at resume and at each step
 
-`SKILL.md`, `references/loop.md` and `references/state-keys.md` describe the resume read, the step reads, `coord/authority.json` and the authority entries.
+`SKILL.md`, `references/loop.md` and `references/state-keys.md` describe the resume read, the step reads, `coord/authority_read.json` and the authority entries.
 
 ## Implementation Sequence
 

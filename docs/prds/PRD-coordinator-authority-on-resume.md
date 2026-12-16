@@ -200,8 +200,7 @@ Terms.
   passes any authority. A successor asked to carry the run's own grant gets
   what that read shows. The run never asks niwa to pass an authority its
   latest read doesn't show.
-- **R11. An unreadable read holds.** When any read is unreadable, the run
-  takes no finishing step and passes no authority to a dispatch until a later
+- **R11. An unreadable read holds.** When any read is unreadable, the run takes no finishing step (each step it reaches is handed over naming the failed read, R7) and passes no authority to a dispatch until a later
   read is accepted. It writes an entry saying the read failed and how, says
   so in its next report, and reads again at its next finishing step or
   dispatch. It never falls back to an earlier read to take a step or pass an
@@ -298,8 +297,7 @@ check` that returns the documents described.
 - [ ] Comparing the run's units, legs, record rows and review rounds before
   and after a resume and read shows no difference; only authority entries
   were added (R12).
-- [ ] A search of `skills/coordinate/`, scripts and prose, finds no read of
-  `authority.json` and no instruction to read it (R13).
+- [ ] A search of `skills/coordinate/`, scripts and prose, finds no read of niwa's own record file, `.niwa/authority.json`, and no instruction to read it (R13).
 - [ ] Counting `niwa authority check` calls over a resume that reaches no
   finishing step shows one call; over a close, one call; over a merge, at
   most two; over a dispatch that passes an authority, one (R14).
