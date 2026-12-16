@@ -339,16 +339,7 @@ const MAX_LINE: u64 = question_guard::MAX_LINE as u64;
 fn own_record() -> Option<PathBuf> {
     let id = harness_id()?;
     let dir = question_guard::Env::from_process().harness_dir?;
-    let projects = dir.join("projects");
-    let name = format!("{id}.jsonl");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&projects)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path().join(&name))
-        .filter(|p| p.is_file())
-        .collect();
-    found.sort();
-    let path = found.pop()?;
+    let path = answer::newest_record(&dir.join("projects"), &format!("{id}.jsonl"))?;
     question_guard::checked_record_path(path.to_str()?, Some(&dir))
 }
 
@@ -571,6 +562,40 @@ pub fn no_person_turn() -> Option<&'static str> {
         question_guard::wall_clock_ms(),
     ))
     .then_some("no person has typed in this session recently enough to answer a prompt")
+}
+
+/// Whether a turn shows the owner typed it: labelled as typed and placed
+/// after the session's opening turn. The opening turn never shows it, since
+/// a dispatch brief carries the same label as a typed first prompt, and
+/// neither does a turn no person typed, however recently a person typed
+/// before it, nor a turn whose origin the record doesn't establish.
+pub fn owner_typed(turn: &question_guard::Turn) -> bool {
+    turn.origin == question_guard::Origin::TypedLabel && !turn.opening
+}
+
+/// Why no write that only the owner makes may be recorded here, or `None`
+/// when the latest turn of this harness session's record is one the owner
+/// typed ([`owner_typed`]). Stricter than [`no_person_turn`], which lets a
+/// prompt open wherever a person may be attending and leaves the rest to the
+/// question guard at the prompt: a write such as an adoption has no prompt
+/// behind it, so nothing else would check it. It refuses when no harness
+/// record can be read (an unattended run reads only the record under the
+/// account's home that `answer` reads, never one a variable points at), and
+/// when the record's latest turn isn't one the owner typed.
+pub fn no_owner_typed_turn() -> Option<&'static str> {
+    let mode = run_mode();
+    let record = if mode == RunMode::Unattended {
+        answer_record()
+    } else {
+        own_record().or_else(answer_record)
+    };
+    let Some(path) = record else {
+        return Some(
+            "no harness record of this session can be read to show a turn the owner typed",
+        );
+    };
+    (!owner_typed(&latest_turn_in(&path)))
+        .then_some("the latest turn of this session is not one the owner typed")
 }
 
 /// The refusal every command gives where no person is attending: exit 9,
