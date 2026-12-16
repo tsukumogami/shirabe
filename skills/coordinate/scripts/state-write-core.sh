@@ -628,22 +628,71 @@ core_write_rotation() {
 # `koto session flush <to>`, trying again when the push fails on its way to
 # the bucket (shirabe#1955). A failed push leaves koto's batch open and the
 # window's adds in <to>'s local copy, so the flush alone is retried, never an
-# add. koto's own split decides what a retry can clear: a session conflict
-# needs `koto session resolve`, and a migrated session, or one bound to
-# another directory, refuses every write, so each of those fails on its
-# first try; anything else (an unreachable bucket, a failed PUT) is tried
-# again after each pause in CORE_FLUSH_PAUSES, seconds, default "2 5 10":
-# four tries in all. koto's last message is left in <errfile>. Returns 0
-# flushed, 1 not.
+# add. koto's own split decides what a retry can clear, read from the `code`
+# of the JSON object koto prints (core_flush_retryable): only a push the
+# bucket didn't take for want of reaching it (`push_owed` with any reason but
+# `credentials_rejected`) and a lookup that couldn't finish
+# (`session_lookup_failed`) are tried again; every other code (a
+# `session_conflict` needs `koto session resolve`, a `store_mismatch` or a
+# migrated session refuses every write) fails on its first try. A koto that
+# prints no code (0.51.0 and older answer a failed flush with text) is read
+# by its message as before. A retry runs after each pause in
+# CORE_FLUSH_PAUSES, seconds, default "2 5 10": four tries in all. koto's
+# last output is left in <errfile>. Returns 0 flushed, 1 not.
 CORE_FLUSH_PAUSES=${CORE_FLUSH_PAUSES:-2 5 10}
 core_flush_window() {
     local to=$1 err=$2 p
     for p in $CORE_FLUSH_PAUSES -; do
         "$KOTO" session flush "$to" < /dev/null > "$err" 2>&1 && return 0
-        grep -q 'session conflict:\|session_migrated\|session_bound_elsewhere' "$err" && return 1
+        core_flush_retryable "$err" || return 1
         [ "$p" = - ] && return 1
         sleep "$p"
     done
+}
+
+# core_koto_object <file>: the last line of <file> that parses as a JSON
+# object carrying a string `code`, compact on one line; nothing when there is
+# none. koto prints its error object on stdout as one line; anything else in
+# <file> (warnings on stderr) is passed over.
+core_koto_object() {
+    jq -cR 'fromjson? | objects | select(.code | type == "string")' "$1" 2> /dev/null | tail -n 1
+}
+
+# core_flush_retryable <errfile>: 0 when the failed flush whose output is in
+# <errfile> may clear on a retry, 1 when it can't (see core_flush_window).
+core_flush_retryable() {
+    local obj code reason
+    obj=$(core_koto_object "$1")
+    if [ -n "$obj" ]; then
+        code=$(jq -r '.code' <<< "$obj")
+        reason=$(jq -r '.reason // "" | strings' <<< "$obj")
+        case "$code" in
+            push_owed) [ "$reason" != credentials_rejected ] ;;
+            session_lookup_failed) return 0 ;;
+            *) return 1 ;;
+        esac
+        return
+    fi
+    ! grep -q 'session conflict:\|session_migrated\|session_bound_elsewhere' "$1"
+}
+
+# core_koto_why <errfile>: koto's failure in <errfile>, scrubbed, for a
+# message that stops on it. When koto's object carries a `code`, the line
+# leads with it, then the `owed` objects it lists (each `object`, and its
+# `key` when it names one), then koto's `error`; otherwise it is the scrubbed
+# text as koto printed it.
+core_koto_why() {
+    local obj
+    obj=$(core_koto_object "$1")
+    if [ -n "$obj" ]; then
+        jq -r '"code " + .code
+            + (if (.owed | type) == "array" and (.owed | length) > 0
+               then "; owed: " + ([.owed[] | if type == "object" then ((.object // "?" | tostring) + (if .key then " " + (.key | tostring) else "" end)) else tostring end] | join(", "))
+               else "" end)
+            + (if .error then "; " + (.error | tostring) else "" end)' <<< "$obj" | lib_scrub
+        return
+    fi
+    lib_scrub < "$1"
 }
 
 # core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
@@ -761,7 +810,7 @@ core_carry() {
     # may say why a flush failed on either stream.
     if [ -n "$win" ]; then
         core_flush_window "$to" "$d/k.err" \
-            || { echo "$PROG: the carry into $to failed closing its write window: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
+            || { echo "$PROG: the carry into $to failed closing its write window: $(core_koto_why "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
     fi
     # The highest of the source's own standing_used, the ids the entries name
     # and the Standing rows': the next id in the new run is above all of them.
