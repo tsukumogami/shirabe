@@ -46,8 +46,9 @@
 #     Skipped, saying so, under a koto whose decisions answer has no --typed
 #   every answer case installs harness records under a stand-in account home
 #     (KOTO_TEST_ACCOUNT_HOME, read only by debug builds of koto and
-#     shirabe); with release builds, under the real one only on a GitHub
-#     Actions runner, and otherwise all of them are skipped, saying so
+#     shirabe); with release builds, under the real one only on a
+#     GitHub-hosted Actions runner, and otherwise all of them are skipped,
+#     saying so
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -102,8 +103,9 @@ export XDG_STATE_HOME="$T/state"
 # read the account home from the user database, and only their debug builds
 # read KOTO_TEST_ACCOUNT_HOME first; a release build carries no trace of the
 # name. When either binary lacks it, the record cases run against the real
-# account home only on a GitHub Actions runner, whose home is thrown away
-# with the job (CI installs a released koto); anywhere else every case that
+# account home only on a GitHub-hosted Actions runner, whose home is thrown
+# away with the job (CI installs a released koto); a self-hosted runner may run
+# under a developer's own user, so it doesn't count. Anywhere else every case that
 # needs a harness record is skipped, saying so.
 export KOTO_TEST_ACCOUNT_HOME="$T/account"
 mkdir -p "$KOTO_TEST_ACCOUNT_HOME/.claude/projects" || { fail "cannot make the stand-in account home"; finish; }
@@ -112,10 +114,11 @@ RECORDS_HOME=""
 RECORDS=""
 if reads_test_home "$(command -v koto)" && reads_test_home "$SHIRABE"; then
     RECORDS_HOME="$KOTO_TEST_ACCOUNT_HOME"
-elif [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${RUNNER_TEMP:-}" ]; then
+elif [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${RUNNER_TEMP:-}" ] \
+    && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
     unset KOTO_TEST_ACCOUNT_HOME
     RECORDS_HOME=$(eval echo "~$(id -un)")
-    echo "NOTE: release builds on a GitHub Actions runner -- harness records go under the runner's own account home ($RECORDS_HOME)"
+    echo "NOTE: release builds on a GitHub-hosted Actions runner -- harness records go under the runner's own account home ($RECORDS_HOME)"
 fi
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
@@ -627,7 +630,7 @@ else
 fi
 
 else
-    echo "SKIP: koto ($(command -v koto)) or shirabe ($SHIRABE) is not a debug build reading KOTO_TEST_ACCOUNT_HOME and this is not a GitHub Actions runner -- the answer and typed-answer cases did not run, since they would write harness records under the real account home"
+    echo "SKIP: koto ($(command -v koto)) or shirabe ($SHIRABE) is not a debug build reading KOTO_TEST_ACCOUNT_HOME and this is not a GitHub-hosted Actions runner -- the answer and typed-answer cases did not run, since they would write harness records under the real account home"
 fi
 
 # --- the twenty-question limit ---------------------------------------------
