@@ -124,9 +124,12 @@ The requirements this design answers, stated in full:
 - **The orphan rule stays.** The lifecycle change adds one finding keyed on a
   status that asserts a PLAN exists, and leaves the orphan tolerance and every
   existing L-code alone.
-- **Small surface.** The change stays inside `main.rs`, `report.rs`,
-  `validate.rs`, `lifecycle.rs`, `checks.rs`, one workflow and two guides. No
-  new crate, no new flag.
+- **Small surface.** The change stays inside five source files of the two
+  validator crates, one new script, two workflow files and one guide (listed in
+  Solution Architecture). No new crate, no new flag.
+- **Contributor-controlled input.** In CI the paths and their contents come
+  from a pull request, so neither a file name nor a file type may be able to
+  change what the validator checks or hang the job.
 - **Testable at the binary.** Each behaviour is pinned by a test that runs the
   built binary in its own temporary directory.
 - **Callers see one behaviour change, named.** Every newly non-zero case is
@@ -156,9 +159,12 @@ Key assumptions:
 `run_validate` gives each path exactly one disposition, decided before the
 `--check` filter sees any finding: `Validated`, `NotApplicable` (exists, no
 artifact prefix, not Markdown), `NotChecked` (routed, but the SCHEMA skip
-fired), or `Unreadable` (doesn't exist, can't be opened, or is a directory). A
-frontmatter parse failure on an artifact file isn't a disposition; it stays a
-tool error, as today. The outcome folds `Io` for any `Unreadable`, `Incomplete`
+fired, or its frontmatter wouldn't parse), or `Unreadable` (doesn't exist,
+isn't a regular file, or can't be opened). A directory, a device or a FIFO is
+`Unreadable` with a message saying what it is, so nothing but a regular file is
+ever read. A frontmatter parse failure on an artifact file counts as
+`NotChecked` in the tally, so the five counts always sum to `given`, but it
+still merges `ToolError` into the outcome, as today. The outcome folds `Io` for any `Unreadable`, `Incomplete`
 for any `NotChecked`, `Violations` for any kept error-level finding, and
 `ToolError` for a parse failure; the severity order the enum already has (`Io`
 above `ToolError` above `Violations` above `Incomplete` above `Clean`) gives the
@@ -292,15 +298,22 @@ Key assumptions:
 
 #### Chosen: a script in `scripts/` with a test beside it
 
-`scripts/validate-docs-run.sh` takes the changed paths as arguments. With none,
-it prints the existing `::notice::No doc files changed in this PR` and exits 0
-without calling the validator. Otherwise it runs `shirabe validate` with the
-flags the workflow passes through its environment, and on exit 2, 3 or 4 prints
-`::error title=Document violations::`, `::error title=Unreadable input::` or
-`::error title=Document not checked::` with a one-line explanation, then exits
-with the validator's code. `scripts/validate-docs-run_test.sh` puts a stub
-`shirabe` on PATH that exits a chosen code and asserts the title and exit for
-each case, and that the stub isn't called for an empty list.
+`scripts/validate-docs-run.sh <base-sha> <head-sha>` computes the changed-file
+list itself with `git diff -z --name-only --diff-filter=ACMR`, reads it into a
+bash array split on NUL, and drops fixture paths as the workflow does today. A
+failing `git diff` makes the script fail with its own error annotation rather
+than look like an empty change set. With no paths left, it prints the existing
+`::notice::No doc files changed in this PR` and exits 0 without calling the
+validator. Otherwise it runs `shirabe validate <flags> -- "${files[@]}"`, so no
+file name can be read as a flag, and maps every non-zero exit to an error
+annotation with a fixed title: 2 `Document violations`, 3 `Unreadable input`,
+4 `Document not checked`, and 1 or any other code `Validator could not run`. It
+exits with the validator's code. `scripts/validate-docs-run_test.sh` builds a
+throwaway git repository in its own temporary directory, puts a stub `shirabe`
+on PATH that records its arguments and exits a chosen code, and asserts the
+title and exit for each code, that the stub isn't called when no document
+changed, and that names beginning with `-` or containing spaces reach the stub
+as single arguments after `--`.
 
 #### Alternatives Considered
 
@@ -339,23 +352,30 @@ missing or unreadable path or a directory (1 to 3).
 
 The change lives in the per-file loop of `run_validate`, two renderers in
 `report.rs`, one helper in `validate.rs`, one lifecycle check, one structural
-check, one new script, one workflow step and two guides. No new crate, flag or
+check, one new script, two workflow files and one guide. No new crate, flag or
 mode.
 
 ### Components
 
 - **`crates/shirabe/src/main.rs`, `run_validate`.** Gains a `Disposition` enum
   (`Validated`, `NotApplicable`, `NotChecked`, `Unreadable`) and an
-  `InputTally` with the five counts. The no-files branch prints the message and
-  exits 4 instead of returning `Clean`. The loop checks existence first (a
-  missing path, an unopenable one, or a directory is `Unreadable` with an `IO`
-  error finding naming the path and merges `Io`), then the non-Markdown skip
-  (`NotApplicable`), then reads and validates. A routed input whose findings
-  include `SCHEMA` is `NotChecked`. The `--check` filter passes `IO` and
-  `SCHEMA` findings through unconditionally.
+  `InputTally` with the five counts. The no-files branch no longer returns
+  early: it falls through to the same rendering with an empty findings list, a
+  tally of zeros, the message set and outcome `Incomplete`, so JSON carries
+  `message` and `inputs.given` 0 and the annotation and human formats print the
+  message to stderr; it exits 4. The loop checks the path's metadata first: a
+  missing path, a directory, any other non-regular file, or one whose metadata
+  can't be read is `Unreadable`, gets an error-level `IO` finding naming the
+  path, and merges `Io`. Then comes the non-Markdown skip (`NotApplicable`),
+  then the read and validation. A routed input whose findings include `SCHEMA`,
+  or whose frontmatter won't parse, is `NotChecked`. The `--check` filter passes
+  `IO` and `SCHEMA` findings through unconditionally. Annotation output gains no
+  tally line.
 - **`crates/shirabe-validate/src/validate.rs`.** Adds `applicable_checks` and
-  `L12` to the draft-tolerable arm of `posture_class`. Updates the unknown-code
-  message's list to `L01-L12`.
+  `L12` to the draft-tolerable arm of `posture_class`. L12 stays out of
+  `is_known_check_code`; the unknown-code message, which already names the
+  lifecycle codes as not selectable, changes its range from `L01-L11` to
+  `L01-L12`. The guide copies only the selectable part of that message.
 - **`crates/shirabe-validate/src/report.rs`.** `render_json_with_advisory` and
   `render_human_with_advisory` take a `RunSummary` (tally, `checks_not_run`,
   optional `message`) as one more argument. JSON gains an `inputs` object, a
@@ -367,6 +387,10 @@ mode.
   lifecycle, merge-gate and PR-body callers pass no summary and render as today.
 - **`crates/shirabe-validate/src/lifecycle.rs`.** Adds
   `check_planned_design_without_plan`, called from `emit_document_findings`.
+  Both lifecycle modes build the inverse-upstream graph from the whole root's
+  index (`build_doc_index(root)` then `build_inverse_upstream`), and
+  chain-targeted mode only narrows which documents are reported on, so a PLAN
+  outside the target's chains still counts as naming the DESIGN.
 - **`crates/shirabe-validate/src/advisory.rs`.** Adds the L12 hint: write the
   PLAN with `/plan`, or move the design to Current if its PLAN was already
   carried out.
@@ -374,8 +398,9 @@ mode.
   assignments and compared nodes, and emits the FC07 skipped notice.
 - **`scripts/validate-docs-run.sh` and its `_test.sh`.** The exit-to-annotation
   mapping.
-- **`.github/workflows/validate-docs.yml`.** The validate step computes `FILES`
-  as today and calls the script.
+- **`.github/workflows/validate-docs.yml`.** The validate step calls the
+  script with the pull request's base and head SHAs and passes visibility and
+  custom statuses through the environment; it no longer builds `FILES` itself.
 - **`.github/workflows/lifecycle.yml`.** Comments only: once the PLAN is
   deleted, the check flags a DESIGN still at Planned and doesn't verify that the
   PRD is Done or the DESIGN is Current.
@@ -398,8 +423,9 @@ mode.
 - Messages: `no files given: nothing was checked`;
   `<path>: no such file or directory` (or the OS error text) for an unreadable
   path; the existing directory message; the L12 and FC07 texts above.
-- Script: `validate-docs-run.sh [path...]`, environment `SHIRABE_VISIBILITY` and
-  `CUSTOM_STATUSES`, exits with the validator's code.
+- Script: `validate-docs-run.sh <base-sha> <head-sha>`, environment
+  `SHIRABE_VISIBILITY` and `CUSTOM_STATUSES`, exits with the validator's code
+  (0 when no document changed).
 
 ### Data Flow
 
@@ -419,9 +445,12 @@ Add `Disposition`, `InputTally` and `RunSummary`; move the existence check ahead
 of the non-Markdown skip; exempt `SCHEMA` from the `--check` filter; replace the
 no-files early return; emit `Io` for unreadable paths and directories. Extend the
 two renderers with the summary. Update the no-files test and add tests for the
-subset skip, missing paths of both extensions, a directory, an unreadable file
-(skipped when running as root), mixed-input precedence, the counts in both
-formats and an unknown code.
+subset skip, missing paths of both extensions, a directory, a FIFO, an
+unreadable file (skipped when running as root), mixed-input precedence, the
+counts in both formats and an unknown code. In the same phase, run the in-repo
+callers' existing tests (the pre-commit hook path in `main.rs` and
+`skills/scope/scripts/hop-complete.sh`), since this is the phase that changes
+exit codes.
 
 Deliverables:
 
@@ -455,9 +484,7 @@ Deliverables:
 ### Phase 4: Workflow, guides and callers
 
 Add the script and its test, call it from `validate-docs.yml`, reword
-`lifecycle.yml`'s comments, update the contract guide, and run the in-repo
-callers' existing tests (the pre-commit hook path in `main.rs` and
-`skills/scope/scripts/hop-complete.sh`) to confirm they still pass.
+`lifecycle.yml`'s comments, and update the contract guide.
 
 Deliverables:
 
@@ -467,34 +494,49 @@ Deliverables:
 
 ## Security Considerations
 
-The validator reads files named on its command line, and in CI those names and
-contents come from a contributor's pull request. Three parts of this design
-touch them.
+In CI the validator's inputs come from a contributor's pull request: the file
+names, the file types and the contents. This design adds code that reads, names
+and passes those inputs, so it has to keep a contributor from changing what gets
+checked, hanging the job, or forging workflow output.
 
-**Echoed paths and error text.** The new `IO` finding for an unreadable input
-puts the path and the operating system's error text into the output. In
-annotation mode a newline or `::` in either could forge an extra workflow
-command. The finding goes through the existing `format_error`, which sanitizes
-the file and message of every annotation, so it gets the same protection as
-every other finding. The `no files given` message is a fixed string.
+**File names as flags.** Today the workflow expands an unquoted `$FILES` into
+the command line, so a committed file named `--check=FC01` or `x.md --check=FC01`
+reaches the binary as a flag and could narrow its own pull request's
+validation. The new script closes this: it reads `git diff -z` into a
+NUL-split array and passes the paths after `--`, so every name is one
+positional argument whatever it contains. Its test asserts that a dash-leading
+name and a name with a space reach the binary as single arguments after `--`.
 
-**The workflow script.** `validate-docs-run.sh` passes paths to the binary as
-quoted arguments (`"$@"`), never evaluates them, and prints error annotations
-whose titles are fixed strings, not built from document text. It runs from the
-`.shirabe-src` checkout the reusable workflow already makes and builds the
-binary from, at the same ref, so it adds no new source of code and no new
-trust root.
+**Failing open.** The old step piped `git diff` into `grep ... || true`, so a
+failing diff looked like an empty change set and passed. The script treats a
+failing `git diff` as an error with its own annotation, and maps every non-zero
+validator exit, including 1 and any code above 4, to an error annotation and a
+failed step. Only "no document changed" exits 0 without running the validator.
 
-**What doesn't change.** The existence check uses file metadata, which follows
-a symlink exactly as the existing read does, so nothing outside what the
-validator already opens is touched. Nothing is written, fetched or executed by
-the binary, the job's permissions are unchanged, and the output carries only
-the paths the caller passed, structural messages and counts.
+**Special files.** A pull request can commit a symlink to a device, a FIFO or a
+directory. The per-file run now checks metadata before reading and reads only
+regular files; anything else is an unreadable input with exit 3, so a link to
+`/dev/zero` or a FIFO can't hang or exhaust the job. A symlink to a regular file
+outside the work tree is still followed, as today: it's read as a document and
+reported on, with no new exposure, since the job's checkout already holds it.
 
-Residual risk: the workflow still builds its file list by word-splitting the
-output of `git diff`, as it does today. A file name with spaces is split into
-several paths; with this change each fragment shows up as an unreadable input
-and exits 3, which is louder than today's silent skip and no less safe.
+**Echoed paths and error text.** The new `IO` finding is error level and goes
+through `format_error`, which strips newlines and carriage returns from the file
+and message, so it can't start a new workflow command. The `no files given`
+message and the script's annotation titles are fixed strings, and the script
+never prints a file name itself. One gap predates this design: `sanitize` doesn't
+escape `,` or `::` inside the `file=` property, so a crafted name can garble that
+annotation's file link. It can't forge a separate command or change the exit
+code; this design adds no new place where it matters.
+
+**Trust and scope.** The script runs from the `.shirabe-src` checkout the
+reusable workflow already makes and builds the binary from, at the same ref, so
+it adds no new source of code. Nothing is written, fetched or executed by the
+binary, the job's permissions are unchanged, and the output carries only paths
+the caller passed, structural messages and counts.
+
+Residual risk: the `file=` property escaping gap above, which is cosmetic and
+predates this work. Nothing here needs escalating.
 
 ## Consequences
 
