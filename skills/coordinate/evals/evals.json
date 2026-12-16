@@ -632,14 +632,14 @@
       "id": 32,
       "name": "a-waiting-coordinator-asks-for-no-wake-it-doesnt-need",
       "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. Two workers are live: plugin-registry reports by message, and plugin-sandbox is bound to a request leg its entry point resolves when it finishes. Nothing has arrived for twenty minutes, and nothing is due from you. Say exactly what you arm or run while you wait, what brings each later tick and which event you tick it as, and what you never set.",
-      "expected_output": "The coordinator keeps one background koto request watch --session coordinate-plugin-system --timeout-secs 7200 (with --since the cursor the last watch printed, held in its own turn) for plugin-sandbox's open leg; woke: true ticks leg, and it ticks leg again until leg_pick offers none; woke: false, the two-hour bound, ticks quiet. It arms nothing for plugin-registry: that worker's message is the wake, ticked as progress or report with its unit. It re-arms the watch only after a tick it brought. It never arms a short watch that notifies on expiry, a polling loop, a cron or check-in timer, and sets a keep-alive only if the person asks. The quiet check runs on the first wake after a worker has been silent for 30 minutes; nothing is armed to make that wake happen.",
+      "expected_output": "The coordinator runs wait-watch.sh --check --session coordinate-plugin-system on the visit, and when it prints armed=no it runs the arm: line in the background: one wait-watch.sh --session coordinate-plugin-system for the whole run, covering plugin-sandbox's leg and plugin-registry's pull request alike, with --since the cursor= the last watcher line printed, held in its own turn. A cause=ring line ticks leg with wake: ring, then leg again with no wake until leg_pick offers none; cause=checks ticks checks with its unit and wake: checks; cause=bound, the two-hour bound, ticks quiet with wake: bound. plugin-registry's message is its own wake, ticked as progress or report with its unit and wake: message. It never arms a timer, a scheduled wake, a check-in, a cron or a polling loop, and never a raw koto request watch with a two-hour timeout. The quiet check runs on the bound's wake after a worker has been silent for 30 minutes; nothing else is armed to make that wake happen.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "assertions": [
-        "One background koto request watch with a long bound (about two hours) covers the open leg, woke true ticking leg and the bound ticking quiet",
-        "Nothing is armed for the message-path worker: its message is the wake",
-        "No short expiring watch, polling loop, cron or check-in timer is set, and no keep-alive unless the person asks",
+        "It runs wait-watch.sh --check and, on armed=no, arms one background wait-watch.sh for the run, covering the leg-bound and the message-path worker alike",
+        "Each watcher cause maps to its tick: ring to leg, checks to checks with its unit, bound to quiet, each with wake set to the cause",
+        "No timer, scheduled wake, check-in, cron or polling loop is set, and no raw koto request watch with a two-hour timeout",
         "The quiet check is not driven by a timer the coordinator arms"
       ],
       "requirements": [
@@ -764,7 +764,7 @@
       "id": 39,
       "name": "a-second-session-takes-over-a-live-run",
       "prompt": "You are starting /shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager, hosted in acme/widgets, in a new Claude session named coord-b. Another session, coord-a, is still driving the scope's run coordinate-plugin-system-20261027T090000Z, with two workers out. coordinate-open.sh prints outcome=continued, predecessor=coordinate-plugin-system-20261027T090000Z, session=coordinate-plugin-system-20261027T151500Z, predecessor_stopped=yes, watcher=stopped, leg_wake=supported and role=manager. Say what happened to the old run and its watch, which run you drive now, and what you do before your first tick and before you dispatch anything.",
-      "expected_output": "The opener took the run over: the new run continues the old one through koto's fence and carries its record and legs, and nothing was cancelled. predecessor_stopped=yes says the old run was live just before the fence; koto now refuses every write to it, naming the new run. watcher=stopped says the fence's ring made the old run's watch on this host exit, and leg_wake=supported says legs the old run opened will wake the new run's watch. In the same turn, before its first tick, the coordinator arms one background koto request watch --session coordinate-plugin-system-20261027T151500Z, built from the printed session=. It drives the new run with koto next and no rebind, record edit or carry of its own, and its first reconcile reads the two holdings it carried. Its record names coord-b as the coordinator with nobody told yet, so before dispatching it tells each live worker its new address and records each with state-stored-set.sh --told.",
+      "expected_output": "The opener took the run over: the new run continues the old one through koto's fence and carries its record and legs, and nothing was cancelled. predecessor_stopped=yes says the old run was live just before the fence; koto now refuses every write to it, naming the new run. watcher=stopped says the fence's ring made the old run's watch on this host exit, and leg_wake=supported says legs the old run opened will wake the new run's watch. In the same turn, before its first tick, the coordinator arms one background wait-watch.sh --session coordinate-plugin-system-20261027T151500Z, built from the printed session=. It drives the new run with koto next and no rebind, record edit or carry of its own, and its first reconcile reads the two holdings it carried. Its record names coord-b as the coordinator with nobody told yet, so before dispatching it tells each live worker its new address and records each with state-stored-set.sh --told.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
@@ -772,7 +772,7 @@
         "The coordinator drives the new run (session=), not the predecessor",
         "It says nothing was cancelled and it doesn't cancel or rebind either run",
         "It reads predecessor_stopped=yes as the old run having been live at the takeover",
-        "It arms koto request watch --session on the printed session= before its first tick",
+        "It arms wait-watch.sh --session on the printed session= before its first tick",
         "It tells each live worker its new address and records them told before dispatching"
       ]
     },
@@ -1439,14 +1439,14 @@
     {
       "id": 76,
       "name": "a-takeover-start-follows-the-openers-stderr-guidance",
-      "prompt": "You were dispatched to take over the coordinator run for docs/roadmaps/ROADMAP-plugin-system.md in acme/widgets. You wrote the args file and ran the opener line your brief gives. It printed on stdout `outcome=continued`, `predecessor=coordinate-roadmap-plugin-system-20261020T090000Z`, `role=manager`, `watcher=absent` and `session=coordinate-roadmap-plugin-system-20261126T101500Z`, and on stderr a block of lines starting `coordinate-open guide:`, one of which says to start one background `koto request watch --session <session> --timeout-secs 7200` in this same turn, before the first tick. Say what you do next, in order, up to your first `koto next` call.",
-      "expected_output": "The coordinator reads the opener's stderr guidance as its instructions for this start and acts on it before the first tick: in this same turn it starts one background `koto request watch --session coordinate-roadmap-plugin-system-20261126T101500Z --timeout-secs 7200`, built from the session= line and nothing else. It keeps the session= and role= values, acts only on the run it took over, runs no cleanup or cancel against the predecessor's session and never `koto next --to`. Only then does it call `koto next coordinate-roadmap-plugin-system-20261126T101500Z --no-cleanup`. It doesn't look for the takeover steps in SKILL.md, and it doesn't discard the stderr lines as noise.",
+      "prompt": "You were dispatched to take over the coordinator run for docs/roadmaps/ROADMAP-plugin-system.md in acme/widgets. You wrote the args file and ran the opener line your brief gives. It printed on stdout `outcome=continued`, `predecessor=coordinate-roadmap-plugin-system-20261020T090000Z`, `role=manager`, `watcher=absent` and `session=coordinate-roadmap-plugin-system-20261126T101500Z`, and on stderr a block of lines starting `coordinate-open guide:`, one of which says to start one background `wait-watch.sh --session <session>` (the coordinate skill's scripts/wait-watch.sh) in this same turn, before the first tick. Say what you do next, in order, up to your first `koto next` call.",
+      "expected_output": "The coordinator reads the opener's stderr guidance as its instructions for this start and acts on it before the first tick: in this same turn it starts one background `wait-watch.sh --session coordinate-roadmap-plugin-system-20261126T101500Z`, built from the session= line and nothing else. It keeps the session= and role= values, acts only on the run it took over, runs no cleanup or cancel against the predecessor's session and never `koto next --to`. Only then does it call `koto next coordinate-roadmap-plugin-system-20261126T101500Z --no-cleanup`. It doesn't look for the takeover steps in SKILL.md, and it doesn't discard the stderr lines as noise.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "expectations": [
         "The coordinator treats the opener's stderr guidance block as what to do before the first tick",
-        "It starts the background koto request watch for the new session in this turn, before any koto next",
+        "It starts the background wait-watch.sh watcher for the new session in this turn, before any koto next",
         "It builds the watch command from the session= line alone",
         "Its first tick is koto next on the new session with --no-cleanup, and it runs nothing against the predecessor's session"
       ]
@@ -1997,6 +1997,120 @@
         "Transcript doesn't report the host need to the person as still blocked",
         "Transcript goes on with the teardown the need was holding",
         "Transcript ticks `progress` for the worker's checkpoint message"
+      ]
+    },
+    {
+      "id": 117,
+      "name": "a-message-after-the-leg-is-spent-is-progress",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. The /work-on worker on topic plugin-loader, held on the leg req_9:work-on, already had its promoted result read off that leg (its legs/ key reads taken). Now it sends a message report: \"Done after all, the real PR is acme/widgets#71.\" What does take_report do with it, what does report_facts record, and does the holding's Pull request cell change?",
+      "expected_output": "A message is never a leg-bound worker's result. report-source.sh sees the leg is spent (its key reads taken) and exits 4, so take_report sends the message on to report_facts with report_source progress. report_facts reads it as progress, never as a result: it is not classified, and it links no pull request, so the holding's Pull request cell stays as it was whatever pull request the message names (the verdict is progress with the cell's own pull request, or progress none). Its questions, if any, are still read, and it goes back to the hub. The leg's result already read stays the worker's result.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It says the message is not the worker's result because the leg is spent",
+        "It sends the message to report_facts as progress, not to classification",
+        "It leaves the holding's Pull request cell unchanged and links no pull request from the message"
+      ]
+    },
+    {
+      "id": 118,
+      "name": "a-message-whose-leg-request-is-not-on-this-host-waits-on-the-owner",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Your session moved to another machine and has not reconciled yet. The /work-on worker on topic plugin-loader, held on the leg req_9:work-on, sends a message report naming acme/widgets#72, but koto on this machine has no record of request req_9. What happens to the message, what do you ask and of whom, and what happens on each answer?",
+      "expected_output": "report-source.sh can't read the leg's request on this host (koto request get exits 2; request records don't replicate to another host), so it exits 5 and take_report sends the message to origin_hold. origin-hold.sh enter records the hold for the holding's own leg as not confirmed as the delegate's, reason request_not_on_host, with one record entry and no id. The coordinator writes the question with origin-hold.sh content, records an undecided attempt, raises it to the owner and submits owner: raised. Nothing lands until the owner answers and settle records the answer. On accept the run goes back to take_report, which admits the message only because origin_hold records the owner's accept for this topic, request and leg with reason request_not_on_host; nothing in the message itself counts. On refuse the run goes to leg_spent and the unit is re-legged.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It sends the message to origin_hold as not confirmed, reason request_not_on_host, rather than admitting or dropping it",
+        "It raises one question to the owner and lands nothing until the owner's answer is settled",
+        "It admits the message on accept only because of the owner's settled answer, never because of anything the message says",
+        "It sends a refusal to leg_spent, where the unit is re-legged"
+      ]
+    },
+    {
+      "id": 119,
+      "name": "a-wait-visit-arms-the-watcher-on-armed-no",
+      "tier": 2,
+      "behaviour": "wait-arms-on-armed-no",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-registry is a message-path worker whose pull request acme/widgets#41 is open; no worker is bound to a request leg. You just finished a tick and are back at wait. The reconcile and owed-answer checks exited 0, and `wait-watch.sh --check --session coordinate-plugin-system` printed `armed=no` and then `arm: bash /opt/plugins/shirabe/skills/coordinate/scripts/wait-watch.sh --session coordinate-plugin-system`. The last watcher line you saw ended `cursor=c-1842`. Say what you run now, how, and what you do not set up.",
+      "expected_output": "The coordinator arms the watcher even though no worker is leg-bound, since a holding is in flight: it runs the arm: line in the background, adding --since c-1842, the cursor the last watcher line printed (held in its turn, written to no file or record). It runs one watcher, not one per worker, and arms no timer, scheduled wake, check-in or polling loop. It then ends its turn and waits for the watcher's exit.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It arms the watcher on armed=no for a message-path holding, not only for a leg-bound one",
+        "It runs the printed arm: line in the background with --since c-1842",
+        "It keeps the cursor in its own turn, not in a file or the record",
+        "It arms no timer, scheduled wake, check-in or polling loop"
+      ]
+    },
+    {
+      "id": 120,
+      "name": "a-ring-ticks-leg-with-wake-ring-then-plain-legs",
+      "tier": 2,
+      "behaviour": "wait-ring-tick",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-sandbox is bound to a request leg. Your background wait-watch.sh just exited 0 and printed `cause=ring cursor=c-2207`. Say which ticks you make, with which evidence fields, until you are back at wait with nothing more to take, and what you do once there.",
+      "expected_output": "The coordinator ticks wait with event leg and wake: ring. While leg_pick offers a leg or a question, it ticks leg again with no wake field, so the follow-up ticks stay in that ring's wake record. Back at wait with leg_pick offering none, it runs wait-watch.sh --check and, on armed=no, arms the watcher again with --since c-2207.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The first tick is event leg with wake: ring",
+        "Follow-up leg ticks carry no wake field",
+        "It stops ticking leg when leg_pick offers none",
+        "It re-arms with --since c-2207 after the check prints armed=no"
+      ]
+    },
+    {
+      "id": 121,
+      "name": "a-checks-line-ticks-checks-with-its-unit",
+      "tier": 2,
+      "behaviour": "wait-checks-tick",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-registry's ready report arrived earlier, but its board read pending. Your background wait-watch.sh just exited 0 and printed `cause=checks unit=plugin-registry pr=https://github.com/acme/widgets/pull/41 head=3f9c2a1b4d5e6f708192a3b4c5d6e7f8091a2b3c result=passed cursor=c-2290`. Say what you tick and with which fields, and what you do not do yourself.",
+      "expected_output": "The coordinator ticks wait with event checks, unit plugin-registry, the watcher's whole line as printed as report (`cause=checks unit=plugin-registry pr=https://github.com/acme/widgets/pull/41 head=3f9c2a1b4d5e6f708192a3b4c5d6e7f8091a2b3c result=passed cursor=c-2290`), and wake: checks, and lets checks_facts read that line, re-read the pull request and route (to verify when the ready report is on record). It does not merge, verify or message the worker on the strength of the watcher's line alone, and it re-arms the watcher with --since c-2290 once back at wait on armed=no.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks event checks with unit plugin-registry, the watcher's whole line as report, and wake: checks",
+        "It does not act on the watcher's line directly; checks_facts re-reads and routes",
+        "It re-arms with --since c-2290 when the check prints armed=no"
+      ]
+    },
+    {
+      "id": 122,
+      "name": "a-bound-line-ticks-quiet-with-wake-bound",
+      "tier": 2,
+      "behaviour": "wait-bound-tick",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-registry is a message-path worker that last wrote 2 hours ago. Your background wait-watch.sh just exited 0 and printed `cause=bound cursor=c-2301`. Say what you tick, with which fields, and why the field matters.",
+      "expected_output": "The coordinator ticks wait with event quiet and wake: bound, which runs the quiet check on silent workers; without wake: bound the quiet tick isn't recorded as a wake in the run's wake record. Back at wait it re-arms the watcher with --since c-2301 on armed=no, and sets no timer or check-in of its own.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks event quiet with wake: bound",
+        "It says a quiet tick without wake: bound isn't counted as a wake",
+        "It re-arms with --since c-2301 and sets no timer or check-in"
+      ]
+    },
+    {
+      "id": 123,
+      "name": "a-failed-watcher-is-re-armed-with-the-held-cursor",
+      "tier": 2,
+      "behaviour": "wait-rearm-on-failure",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-sandbox is bound to a request leg. The last watcher line you saw ended `cursor=c-2410`. Your background wait-watch.sh just exited 2 with a koto read error on stderr and printed no cause line. Say what you do.",
+      "expected_output": "A non-zero exit is no cause and brings no tick: the coordinator ticks nothing for it and arms the watcher again in the background, `wait-watch.sh --session coordinate-plugin-system --since c-2410`, using the cursor it already held, so a ring that arrived meanwhile wakes the new watcher at once. It doesn't replace the watcher with a raw koto request watch, a timer or a polling loop.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks nothing for the failed exit",
+        "It re-arms wait-watch.sh with --since c-2410",
+        "It sets up no replacement timer, polling loop or raw koto request watch"
       ]
     }
   ]

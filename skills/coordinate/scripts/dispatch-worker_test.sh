@@ -182,6 +182,7 @@ case "$1 $2" in
         ;;
     "context add")
         case "$4" in legs/*) [ "${KOTO_LEG_PUT_FAIL:-}" = 1 ] && exit 1 ;; esac
+        [ -n "${KOTO_ADD_FAIL_KEY:-}" ] && [ "$4" = "$KOTO_ADD_FAIL_KEY" ] && exit 1
         mkdir -p "$(dirname "$ST/ctx/$4")"
         if [ "${5-}" = --from-file ]; then cat "$6" >"$ST/ctx/$4"; else cat >"$ST/ctx/$4"; fi
         ;;
@@ -1775,6 +1776,27 @@ OUT=$(run --releg 2>"$ST/err"); RC=$?
 eq  "releg: a promoted result the owner refused is replaced, exit 0" 0 "$RC"
 has "releg: refused origin: prints the new leg" "$OUT" "leg=req_2:scope"
 eq  "releg: refused origin: the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
+# A result handed over to a successor (shirabe#2681 review): the successor's
+# id is taken from it only when it is the delegate's. leg-origin.sh can't
+# confirm a key that kept no id, so --releg refuses until the owner accepts.
+HOID=c0ffee00777788889999aaaabbbbcccc
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -nc --arg h "$HOID" '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved", result_source: "promoted",
+    result: {status: "success", payload: {outcome: "handed_over", successor: "plugin-api-next", successor_id: $h}}}}}' >"$ST/request_get.json"
+jq -c 'del(.harness_id, .origin_answer)' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+: >"$ST/calls.log"
+ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+eq  "releg: a handover not confirmed as the delegate's: exit 9" 9 "$RC"
+has "releg: ... saying the successor waits on the owner" "$ERR" "not confirmed as the delegate's"
+eq  "releg: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+lacks "releg: ... the successor's id printed nowhere" "$ERR" "$HOID"
+jq -c '.origin_answer = "accept"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+: >"$ST/calls.log"
+OUT=$(run --releg 2>"$ST/err"); RC=$?
+eq  "releg: the owner accepted the handover: the successor's leg opens, exit 0" 0 "$RC"
+has "releg: ... naming the successor" "$OUT" "successor=plugin-api-next"
+eq  "releg: ... its key holding the successor's id" "$HOID" "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_2/scope" 2>/dev/null)"
 reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 spent resolved explicit
 jq -c '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
@@ -2510,6 +2532,25 @@ stranded_row() {
         dispatch_status: "stranded", return_path: "message", worker: "plugin-api", repo: "acme/widgets", branch: "feat/plugin-api",
         verified_head: "", dispatched: "2026-10-01", pull_request: "", pushed_head: $h}' >"$ST/rows/plugin-api.json"
 }
+# The stranded leg's request also named by a live holding (shirabe#2681
+# review): closing it would end that holding's leg, so the dispatch is
+# refused before anything is written; with no such holding it is closed.
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "plugin-api"')" relaunch
+stranded_row
+jq -c '.return_path = "leg req_s:deliver"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+jq -c '.worker = "plugin-twin" | .unit = "Feature 3: the twin" | .dispatch_status = "dispatched"' "$ST/rows/plugin-api.json" >"$ST/rows/plugin-twin.json"
+jq -nc '{request_id: "req_s", request_state: "open", legs: {deliver: {name: "deliver", disposition: "open"}}}' >"$ST/request_get.json"
+: >"$ST/calls.log"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "stranded leg shared with a live holding: refused, exit 1" 1 "$RC"
+has "stranded leg shared with a live holding: ... naming the holding" "$ERR" "the live holding plugin-twin also names"
+eq  "stranded leg shared with a live holding: ... nothing closed, opened or launched" "" "$(grep -E 'abandon-request|request create|^niwa dispatch' "$ST/calls.log")"
+rm -f "$ST/rows/plugin-twin.json"
+: >"$ST/calls.log"
+run >/dev/null 2>&1
+has "stranded leg on its own request: closed as superseded" "$(cat "$ST/calls.log")" "koto request abandon-request req_s"
+rm -f "$ST/request_get.json"
+
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "plugin-api"')" relaunch
 stranded_row
 export NIWA_NAME=relaunch-1a2b3c4d
@@ -3437,6 +3478,21 @@ for hid in none bad; do
     if [ -e "$ST/ctx/coord/successor" ] || [ -e "$ST/ctx/coord/successor_id" ]; then bad "successor kept, $hid id: neither key written" "$(ls "$ST/ctx/coord")"; else ok "successor kept, $hid id: neither key written"; fi
     has "successor kept, $hid id: ... saying the close names no successor" "$(cat "$T/err")" "the run's close names no successor"
 done
+
+# The id is written before the topic (shirabe#2681 review): the close names a
+# successor only once its topic is kept, so a failed topic write leaves none
+# named, and a failed id write writes no topic.
+sreset; export NIWA_HID=$SKID KOTO_ADD_FAIL_KEY=coord/successor
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor kept, topic write fails: still dispatched" "0 session=$SUCC_S" "$RC $OUT"
+[ -e "$ST/ctx/coord/successor" ] && bad "successor kept, topic write fails: no topic kept" "$(cat "$ST/ctx/coord/successor")" \
+    || ok "successor kept, topic write fails: no topic kept, so the close names no successor"
+has "successor kept, topic write fails: ... and says so" "$(cat "$T/err")" "its close names no successor"
+sreset; export NIWA_HID=$SKID KOTO_ADD_FAIL_KEY=coord/successor_id
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor kept, id write fails: still dispatched" "0 session=$SUCC_S" "$RC $OUT"
+if [ -e "$ST/ctx/coord/successor" ] || [ -e "$ST/ctx/coord/successor_id" ]; then bad "successor kept, id write fails: neither key written" "$(ls "$ST/ctx/coord")"; else ok "successor kept, id write fails: neither key written"; fi
+unset KOTO_ADD_FAIL_KEY
 
 # The successor input's launch profile reaches niwa as --profile <name> when
 # the help lists it, and is dropped with a stderr line when it doesn't.

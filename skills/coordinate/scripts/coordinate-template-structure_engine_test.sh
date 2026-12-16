@@ -67,7 +67,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -179,13 +179,24 @@ DISPATCH=$(jq -r '.states as $st
       (if ([$st.wait_leg.transitions[] | select(.target == "origin_hold") | .when["gates.leg_origin.exit_code"]] | sort) != [2,3,4] then "wait_leg: origin_hold not on unreadable, unchecked and not confirmed" else empty end),
       (if ($st.origin_hold.gates.origin_answer.command | test("origin-hold\\.sh\" answer --session \"\\{\\{SESSION_NAME\\}\\}\"$") | not) then "origin_hold: not origin-hold.sh answer" else empty end),
       (if (($st.origin_hold.accepts // {}) | keys) != ["owner","question"] then "origin_hold: accepts other than owner and question" else empty end),
+      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 4)
+            | [.target, .when["gates.report_present.matches"], (.when.withdrawn // null), (.context_assignments // {})]]
+           != [["report_facts", true, null, {"report_source": "progress"}], ["wait", false, "withdrawn", {"worker_report": "", "report_topic": ""}]])
+          then "take_report: a message on a spent leg (exit 4) not to report_facts as progress with text, withdrawn to wait without" else empty end),
+      (if ([$st.take_report.transitions[] | select(.when["gates.report_source_ok.exit_code"] == 5)
+            | [.target, .when["gates.report_present.matches"], (.when.withdrawn // null), (.context_assignments // null)]]
+           != [["origin_hold", true, null, null], ["wait", false, "withdrawn", {"worker_report": "", "report_topic": ""}]])
+          then "take_report: a message whose request is not on this host (exit 5) not to origin_hold with text, withdrawn to wait without" else empty end),
       (if ($st.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session") | not) then "teardown_inventory: not teardown-verdict.sh gate" else empty end),
       (if $st.teardown_inventory.accepts != null then "teardown_inventory: has accepts" else empty end),
       ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold" or .key == "teardown_inventory") | .key as $s | .value
         | (if (.default_action.polling // null) != null then "\($s): polls" else empty end),
           (if (.default_action.requires_confirmation // false) then "\($s): requires confirmation" else empty end),
           ((.gates // {}) | to_entries[] | select(.value.overridable != false) | "\($s).\(.key): overridable")) ] | .[]' "$J")
-[ -z "$DISPATCH" ] && pass "the dispatch path's action states keep theirs" || fail "the dispatch path's action states keep theirs" "$DISPATCH"
+# DRC guards the check itself: a jq program that fails to run (a quote in a
+# message ends it early) yields no lines, which would read as a pass.
+DRC=$?
+[ "$DRC" -eq 0 ] && [ -z "$DISPATCH" ] && pass "the dispatch path's action states keep theirs" || fail "the dispatch path's action states keep theirs" "rc=$DRC $DISPATCH"
 
 # The removed route: teardown takes `removed` into the same inventory as
 # `stopped`; the inventory's gate passes --absent-route, and its two absent
@@ -943,6 +954,15 @@ SUCC_FROM=$(jq -r '[.states | to_entries[] | select(any(.value.transitions[]?; .
 CLOSE_OPEN=$(jq -r '[.states | to_entries[] | select(.key == "wait" or .key == "rotation_end" or .key == "roadmap_close_step") | . as $s
     | .value.transitions[]? | select(.target == "done" or .target == "done_stopped") | select(.when["gates.successor_kept.exists"] != false) | $s.key] | unique | join(",")' "$J")
 [ -z "$CLOSE_OPEN" ] && pass "a close to done or done_stopped needs no successor kept" || fail "a close to done or done_stopped needs no successor kept" "$CLOSE_OPEN"
+# wait's end edge with no successor kept stops the run through the release of
+# the roadmap issue (merged from main), and only the kept successor's twin
+# skips it: the run's successor holds the same login, so releasing the issue
+# would unassign the successor too (shirabe#2681 review).
+WEND=$(jq -r '[.states.wait.transitions[] | select(.when.event == "end" and (.when | has("gates.successor_kept.exists")))
+    | "\(.when["gates.successor_kept.exists"]):\(.target):\(.context_assignments.outcome // "")"] | sort | join(" ")' "$J")
+[ "$WEND" = "false:release_roadmap_stopped:stopped true:done_succeeded:handed_over" ] \
+    && pass "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" \
+    || fail "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" "$WEND"
 GK=$(jq -r '[.states | to_entries[] | .value.gates.successor_kept? // empty | "\(.type):\(.key)"] | unique | join(",")' "$J")
 [ "$GK" = "context-exists:coord/successor_id" ] && pass "successor_kept reads coord/successor_id" || fail "successor_kept reads coord/successor_id" "$GK"
 echo; echo "coordinate template structure: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

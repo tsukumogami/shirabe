@@ -24,8 +24,8 @@
 #      brief's tokens in its args file and --dispatched-by naming the
 #      predecessor, prints outcome=continued and predecessor=<run>, only
 #      key=value lines on stdout, and on stderr the takeover's guidance block
-#      once, its line telling the successor to start `koto request watch
-#      --session <its run> --timeout-secs 7200` before the first tick naming
+#      once, its line telling the successor to start `wait-watch.sh
+#      --session <its run>` before the first tick naming
 #      its own run, before the last `coordinate-open:` line; its Run
 #      section holds its own coordinator row, role manager and no successor
 #      row; both runs' chain-start reads the same; and its first reconcile's
@@ -333,7 +333,7 @@ if mrun handover owed; then
         # start the watch on its own run before the first tick, named from
         # session=, comes before the last coordinate-open: line when there is
         # one, and stdout holds only key=value lines.
-        WATCH="start one background \`koto request watch --session $SB --timeout-secs 7200\`"
+        WATCH="start one background \`wait-watch.sh --session $SB\`"
         GN=$(grep '^coordinate-open guide: ' "$T/open.err" | grep -cF -- "$WATCH")
         GL=$(grep -n '^coordinate-open guide: ' "$T/open.err" | tail -1 | cut -d: -f1)
         GM=$(grep -n '^coordinate-open: ' "$T/open.err" | tail -1 | cut -d: -f1)

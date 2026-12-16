@@ -221,14 +221,47 @@
 #   coord-log.sh wakes --session S [--after-time T]
 #       The run's wakes, attributed (docs/designs/current/DESIGN-coordinate-paused-state.md,
 #       Decision 4): a wake is `wait` evidence whose event is report, progress,
-#       leg, quiet, merged or resume, after T (an ISO-8601 time; every wake
-#       when absent). report, progress and merged count for their evidence's
-#       unit; leg for `leg <request>`, the request of the first WAIT_REQ
+#       leg, quiet, merged, checks or resume, after T (an ISO-8601 time; every
+#       wake when absent). report, progress, merged and checks count for their
+#       evidence's unit; leg for `leg <request>`, the request of the first WAIT_REQ
 #       capture after it and before the next `wait` evidence, when it read
 #       one; quiet for each topic the first QUIET capture after it named
 #       silent; anything else, resume included, for the run. Prints one JSON
 #       object, {"<topic>" | "leg <request>" | "": count}. Exit 0; 2 read
 #       failure.
+#   coord-log.sh wake-record --session S [--after-time T]
+#       Every wake after T, one JSON line each, oldest first:
+#       {"time","cause","unit","acted"} (docs/designs/DESIGN-cf1-manager-wait.md,
+#       Decision Outcome). A wake is `wait` evidence carrying `wake`, or with
+#       no `wake` a report, progress or checks event (a worker's message, or a
+#       checks finish ticked by hand). Its window runs to the next `wait`
+#       evidence, except that the follow-up `leg` ticks after a ring, which
+#       carry no `wake`, stay in the ring's window.
+#       cause: `checks` and `bound` as the wake says (a checks event is
+#       `checks` whatever its `wake`); a `message` (or unmarked) wake is
+#       `report` for a report event and `message` for any other; a `ring` is
+#       `question` when a QUESTIONS capture in its window reads `questions`,
+#       and `report` otherwise, a ring that found neither included.
+#       The capture that tells the two rings apart is QUESTIONS, the verdict
+#       report_questions seals into the log: a leg tick that entered a
+#       question took it in through report_questions, whose `questions`
+#       verdict is the one that opens its entry (decision_open), while a leg
+#       result with no question reads `none`. wait_target's `unentered` list
+#       would not do: it is a context key, not in the log, and lists questions
+#       waiting on the run, not the one a tick entered.
+#       unit: the evidence's unit; for a ring, the topic of the holding whose
+#       return path is `leg <request>:<leg>`, the request being the first
+#       WAIT_REQ capture in its window that names one (state-holding.sh
+#       --list, read only when a ring named a request); the log holds the
+#       request, not the topic. `leg <request>` when no holding does or the
+#       holdings can't be read, and "" when the window named no request;
+#       for a bound, "".
+#       acted: false exactly when every transition in the window is one of
+#       wait->leg_pick and leg_pick->wait (leg_pick offering none),
+#       wait->checks_facts and checks_facts->wait (stale, closed or
+#       unreadable) or wait->quiet_check and quiet_check->wait (quiet-none),
+#       or the window has no transition; those are the only edges from the
+#       three states back to wait. Writes nothing. Exit 0; 2 read failure.
 #   coord-log.sh result-line --session S --unit TOPIC --line KEY
 #       A line of a message-path worker's result block, as its report
 #       carried it. Of the `wait` evidence whose event is report or progress
@@ -961,7 +994,7 @@ wakes)
               | (($x.payload.fields // {}) | (.event // "") | tostring) as $ev
               | (($x.payload.fields // {}) | (.unit // "") | tostring) as $u
               | if ($cut != null and ($x.timestamp | secs) <= $cut) then .
-                elif ($ev == "report" or $ev == "progress" or $ev == "merged") then .open = {ev: $ev, k: [$u]}
+                elif ($ev == "report" or $ev == "progress" or $ev == "merged" or $ev == "checks") then .open = {ev: $ev, k: [$u]}
                 elif ($ev == "leg" or $ev == "quiet") then .open = {ev: $ev, k: null}
                 elif $ev == "resume" then .open = {ev: $ev, k: [""]}
                 else . end
@@ -976,6 +1009,65 @@ wakes)
             else . end)
         | close
         | reduce .keys[] as $k ({}; .[$k] += 1)' "$LOG" || die "cannot read $LOG"
+    ;;
+wake-record)
+    need SESSION
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    # One pass over the log builds each wake's window (see the header); the
+    # cause, unit and acted are read from it after.
+    WAKES=$(jq -cn --arg t "$AFTER_TIME" '
+        def secs: (. // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0;
+        def close: if .cur == null then . else .out += [.cur] | .cur = null end;
+        def word: (. // "") | tostring | sub(" sealed:.*$"; "") | split(" ") | .[0] // "";
+        ($t | if . == "" then null else secs end) as $cut
+        | reduce (inputs | select(.type != null)) as $x ({cur: null, out: []};
+            if $x.type == "evidence_submitted" and $x.payload.state == "wait" then
+              ($x.payload.fields // {}) as $f
+              | (($f.event // "") | tostring) as $ev
+              | ($f.wake // null) as $wk
+              | if $wk == null and $ev == "leg" and .cur != null and .cur.wake == "ring" then .
+                else close
+                  | if ($wk != null and ($wk | type) == "string") or $ev == "report" or $ev == "progress" or $ev == "checks" then
+                      .cur = {time: $x.timestamp, wake: ($wk // (if $ev == "checks" then "checks" else "message" end)),
+                              ev: $ev, unit: (($f.unit // "") | tostring), trans: [], req: null, questions: false}
+                    else . end
+                end
+            elif .cur == null then .
+            elif ($x.type == "transitioned" or $x.type == "directed_transition" or $x.type == "rewound") then
+              .cur.trans += ["\(($x.payload.from // "") | tostring)>\(($x.payload.to // "") | tostring)"]
+            elif $x.type == "variable_captured" and $x.payload.key == "WAIT_REQ" and .cur.req == null then
+              ($x.payload.value | word) as $r | if $r == "" or $r == "none" then . else .cur.req = $r end
+            elif $x.type == "variable_captured" and $x.payload.key == "QUESTIONS" then
+              if ($x.payload.value | word) == "questions" then .cur.questions = true else . end
+            else . end)
+        | close
+        | .out[]
+        | select($cut == null or ((.time | secs) > $cut))
+        | ["wait>leg_pick", "leg_pick>wait", "wait>checks_facts", "checks_facts>wait", "wait>quiet_check", "quiet_check>wait"] as $noop
+        | {time,
+           cause: (if .ev == "checks" or .wake == "checks" then "checks"
+                   elif .wake == "bound" then "bound"
+                   elif .wake == "ring" then (if .questions then "question" else "report" end)
+                   elif .ev == "report" then "report"
+                   else "message" end),
+           unit: (if .wake == "bound" and .ev != "checks" then "" else .unit end),
+           req: (if .wake == "ring" then .req else null end),
+           acted: any(.trans[]; . as $s | $noop | index([$s]) == null)}' "$LOG") || die "cannot read $LOG"
+    [ -n "$WAKES" ] || exit 0
+    # A ring's unit is its request's holding topic; the holdings are read only
+    # when some ring named a request, and a failed read leaves `leg <request>`.
+    HOLD='[]'
+    if printf '%s\n' "$WAKES" | jq -e 'select(.req != null)' > /dev/null; then
+        HOLD=$(bash "$HERE/state-holding.sh" --session "$SESSION" --list 2> /dev/null) || HOLD='[]'
+        printf '%s' "$HOLD" | jq -e 'type == "array"' > /dev/null 2>&1 || HOLD='[]'
+    fi
+    printf '%s\n' "$WAKES" | jq -c --argjson h "$HOLD" '
+        . as $w
+        | {time, cause,
+           unit: (if .req == null then .unit
+                  else ([$h[] | select((.return_path // "") | tostring | startswith("leg \($w.req):")) | .worker] | first)
+                       // "leg \($w.req)" end),
+           acted}' || die "cannot read the wakes"
     ;;
 result-line)
     need SESSION UNIT LINE

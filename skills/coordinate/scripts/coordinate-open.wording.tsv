@@ -50,7 +50,7 @@ ask_role	This run's role is the person's call: manager or director. Ask them onc
 # is filled only with a run name the opener matched against its own pattern,
 # and {label} only with a brief label it matched the same way.
 guide.takeover	This start took the run over: {session} continues its predecessor through koto's fence, and koto refuses every write to the old run from now on.
-guide.takeover	In this same turn, before the first tick, start one background `koto request watch --session {session} --timeout-secs 7200`, built from the session= line and nothing else. No script can arm it for you; from then on the hub's Waking rule keeps exactly one running.
+guide.takeover	In this same turn, before the first tick, start one background `wait-watch.sh --session {session}` (the coordinate skill's scripts/wait-watch.sh), built from the session= line and nothing else. No script can arm it for you; from then on the hub's Waking rule keeps exactly one running.
 guide.takeover	predecessor_stopped=yes: the old run was live just before the fence; no: it wasn't. It drives no more either way.
 guide.takeover	watcher=stopped: the old run's watch on this host exited. absent: none ran here. unobserved: the old run's last writer was another host, or a watch here still ran 5 seconds after the ring (its pid is named above; stop it). Neither absent nor unobserved stops the takeover.
 guide.takeover	leg_wake=unsupported: a leg an earlier member opened doesn't wake this run's watch, so its result reaches you through the worker's message or the next reconcile.

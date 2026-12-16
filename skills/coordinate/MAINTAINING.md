@@ -112,10 +112,11 @@ milestone roadmap ends is left to the roadmap's own lifecycle.
   pull request changes paths outside `docs/`.
 - **Wakes are local to one machine (tsukumogami/koto#250, fixed in koto
   0.14.0).** koto records a wake when a leg a session requested resolves, and
-  the wait state's leg watch (`koto request watch` with a two-hour bound) is
-  how the coordinator hears it; a worker on another machine reports by
-  message. A reconcile pass left pending (a worker's listing re-read still 30
-  seconds away) waits for the next tick a message or the watch brings.
+  the wait state's watcher (`wait-watch.sh`, which runs `koto request watch`
+  slices under a two-hour bound) is how the coordinator hears it; a worker on
+  another machine reports by message. A reconcile pass left pending (a
+  worker's listing re-read still 30 seconds away) waits for the next tick a
+  message or the watcher brings.
 - **`koto next --to` past a check (koto#251, fixed in koto 0.14.0).** koto
   0.14.0 and later refuse a directed transition past a failing non-overridable
   gate, so no check can be skipped that way. The seal stays as defence in depth:
