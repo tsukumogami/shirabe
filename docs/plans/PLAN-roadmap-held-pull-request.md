@@ -64,7 +64,10 @@ Shared files and the earlier work each step sits on:
   `release_roadmap_handed_over`. It sits on the assignment work's take and
   hand-back states in that template, routes a decline to its existing
   `done_declined` terminal, and adds routes to them without changing any
-  route they already have; `take_milestone` is not edited. It also adds an engine test for the new routes and edits
+  route they already have except `take_roadmap`'s take-own route, retargeted
+  to `roadmap_held_take`; `take_milestone` is not edited. Its gates follow the
+  template's `coord-verdict.sh` pattern, with the new verdict codes added to
+  that script's table and its shape tests. It also adds an engine test for the new routes and edits
   `skills/coordinate/references/landing-milestone-roadmap.md`,
   `skills/coordinate/references/loop.md` (its "Handing over" section) and
   `skills/roadmap/references/roadmap-format.md` (the roadmap's own Done).
@@ -143,7 +146,7 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 ### Step 4: close-out writes Done on the held pull request and merges it last, or leaves it ready for a person
 
-`close-out` refuses until every milestone is closed and a refresh landed, writes the Done move as `Mark the roadmap done` pinned to the blob sha, checks the diff is only that move, marks it ready, and merges with the grant or exits 10 naming why (script and test only).
+`close-out` refuses until every milestone is closed and a refresh landed, writes the Done move as `Mark the roadmap done` pinned to the blob sha, checks the diff is only that move, marks it ready, and merges with the grant or exits 10 naming why; the sub-issue guard joins this condition in step 6 (script and test only).
 
 ### Step 5: check returns a ready held pull request to draft when a milestone reopens
 
@@ -151,11 +154,11 @@ the cases `declines held elsewhere`, `declines other assignee`,
 
 ### Step 6: close-out waits for every milestone's held pull request, and hand-back leaves them open
 
-`close-out` reads the roadmap issue's sub-issues and refuses, naming the pull request, while any milestone's held pull request is open even if the roadmap file already reads that milestone closed, and `hand-back` closes only the roadmap's held pull request, leaving every milestone's held pull request and assignee as it was, so inherited claims lapse and delegated ones stay (script and test only).
+`close-out` reads the roadmap issue's sub-issues and refuses, naming the pull request, while any milestone's held pull request is open even if the roadmap file already reads that milestone closed, and `hand-back` closes only the roadmap's held pull request, leaving every milestone's held pull request and assignee as it was, so inherited claims lapse and delegated ones stay; its test also runs the per-unit reading against a held roadmap to check R19's three cases, adding no reader of its own (script and test only).
 
 ### Step 7: the coordinate run takes, checks, refreshes, closes out and hands back the roadmap at the right states
 
-The template gains the held take state after the assignment take, the dispatch check gate, check and refresh after each confirmed merge, the held close state and the hand-back gate, with an engine test, and the three references describe the roadmap's held pull request beside the milestones' and merging after them.
+The template gains the held take state after the assignment take, the dispatch check gate, check and refresh after `roadmap_status`'s confirm, which follows every milestone's held pull request merge and every roadmap edit merge, the held close state and the hand-back gate, with an engine test, and the three references describe the roadmap's held pull request beside the milestones' and merging after them.
 
 ## Implementation Sequence
 

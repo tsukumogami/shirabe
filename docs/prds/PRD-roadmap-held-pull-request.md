@@ -42,7 +42,7 @@ The outcome it asked for: from the moment a manager takes a roadmap, a
 draft pull request closing the roadmap's issue is open, reads as a person
 would write it, and stays open as long as that manager drives the roadmap.
 A second manager declines and points at it. Milestones keep landing as they
-always have, each verdict reaching the default branch on its own while the
+always have, each milestone's done edit reaching the default branch on its own while the
 held pull request sits open and mergeable beside them, and when the last
 milestone closes it merges and the roadmap's issue closes. A clean hand-back
 closes it and unassigns the issue, so another manager can start from what
@@ -54,7 +54,7 @@ the User Stories.
 
 Its boundary kept the feature to opening, holding, refreshing, merging and
 handing back the roadmap's held pull request, and how it coexists with the
-verdict edits. It left out the setting, the fleet's record, the reading and
+milestones' own pull requests. It left out the setting, the fleet's record, the reading and
 race rules and the per-unit opener (the per-unit held pull request work),
 issue creation and assignment rules (earlier work), behaviour with the
 setting off, review between fleets, taking over silent claims, handing
@@ -86,7 +86,7 @@ The manager has no way to see the first: it looks for a competing run only
 among the koto sessions on its own host.
 
 The pull requests a manager opens today don't close the gap. Each roadmap
-edit (a verdict, a reopen) is a short-lived pull request that merges once
+edit (a reopen, a drop, and with the setting off a verdict) is a short-lived pull request that merges once
 reviewed, each milestone's held pull request closes only that milestone's
 issue, and none of them closes the roadmap's issue. The one pull request
 in the toolkit that is opened first and merges after everything else, the
@@ -232,7 +232,9 @@ keeps driving the roadmap, and doesn't run R10 until an update succeeds.
 default branch's head closes (Done or Dropped on a roadmap/v2 or v3, Verified
 or Dropped on a roadmap/v4; a roadmap whose milestones are all Dropped
 qualifies), no milestone's held pull request is open (every sub-issue of
-the roadmap's issue is closed) and no roadmap edit is pending does the
+the roadmap's issue is closed; the milestone issue work's sync closes a
+Dropped milestone's issue as not planned, so an all-Dropped roadmap still
+qualifies) and no roadmap edit is pending does the
 manager commit the
 roadmap's own move to Done onto the held pull request's branch and mark the
 pull request ready. Its diff is then that move and nothing else. It merges
@@ -264,8 +266,10 @@ and keeps driving the roadmap; R10 runs again once its condition holds.
 A manager's clean hand-back of a roadmap (its run ends without closing the
 roadmap) closes the held pull request without a comment, marks it released
 in the fleet's record, and removes the login from the roadmap's issue, in
-that order. It runs only when no verdict is owed and no roadmap edit is
-pending, since those live only in the manager's own record; while either is
+that order. It runs only when the manager's record shows no verdict owed and
+no roadmap edit pending. It reads both from that record, since a verdict
+owed that hasn't yet reached a milestone's held pull request and a pending
+roadmap edit are known nowhere else; while either is
 unmet it refuses, changes nothing, and lists each blocker with the step that
 clears it. Milestones still in flight stay with the workers that hold them,
 their held pull requests left open, and the hand-back lists each one. A held pull request already marked ready
@@ -288,7 +292,7 @@ the Done and revert commits, and moving the held pull request between
 draft and ready.
 
 **R19. The held pull request claims the roadmap's unclaimed milestones.**
-(Numbered after R16 to R18 because it was added after them.) Holding a roadmap holds every milestone in it that has no claim of its own.
+Holding a roadmap holds every milestone in it that has no claim of its own.
 A milestone issue with no assignee and no open closing pull request takes
 the claim of its parent, the roadmap's issue, and the roadmap's held pull
 request is that claim:
@@ -488,8 +492,9 @@ case, at the cost of one check run per refresh.
 never merges roadmap edits unless its run is granted that; the held pull
 request follows the same rule rather than adding a merge permission.
 
-**A clean hand-back needs no record-only state.** A verdict owed and a
-pending roadmap edit live only in the manager's own record, so a hand-back
+**A clean hand-back needs no record-only state.** A verdict owed is known
+only to the manager's record until its done edit reaches a milestone's held
+pull request, and a pending roadmap edit only to that record, so a hand-back
 that left one would leave work the next manager can't see. Milestones in
 flight are different: their workers hold them on GitHub, so the hand-back
 lists them and leaves them. Requiring nothing in flight at all was
