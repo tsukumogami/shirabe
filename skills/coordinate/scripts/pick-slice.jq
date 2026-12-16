@@ -31,8 +31,8 @@
 #              unreadable or raced one, in the facts' order. The key is absent when
 #              none is held, so a slice with no claims is the slice it was.
 #   holdings   every holding, with the same fields left out, and its liveness
-#              and reason too: the decider reads them through the active
-#              count, which a gone worker has already left.
+#              and reason left out as well: the decider reads them through
+#              the active count, which a gone worker has already left.
 #   scope, name, host, cap, active, parked, parked_bound, paused_all, pauses,
 #   go_aheads, decisions, unpaired
 #              as the facts carry them (unpaired, the tags of the roadmap

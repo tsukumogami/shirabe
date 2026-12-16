@@ -101,6 +101,21 @@ OUT=$(
 )
 eq "a step answers every holding from one listing" "live gone live " "$OUT"
 eq "  ... read once" 1 "$(calls)"
+fresh
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.reason)"'
+)
+eq "a step never opened reads unknown listing-failed" "unknown listing-failed" "$OUT"
+eq "  ... and calls no niwa" 0 "$(calls)"
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open; printf '%s ' $?
+    wj_open "$T/no-such-dir"; printf '%s' $?
+)
+eq "wj_open with no directory, or one that doesn't exist, refuses" "2 2" "$OUT"
 
 echo "== the workspace =="
 fresh

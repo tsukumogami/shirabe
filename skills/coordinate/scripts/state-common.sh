@@ -972,11 +972,15 @@ lib_link_merge_frees() {
         and ($ep == "work-on" or (((.verified_head // "") != "") and $ep != "execute"))' > /dev/null
 }
 
+# LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
+# under the cap. pick-facts.sh and deferral-check.sh count with it, so their
+# active counts agree.
+LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped | not) and (.liveness != "gone");'
+
 # lib_parked <holdings-json-file> <out> [<identity-json-file>]: the Holdings
 # rows as a JSON array, each with `parked` and `merged` set. A row is parked
-# when it has a Verified
-# head and its pull request is open and not a draft (gh pr view in the linked
-# repository). A row is merged when lib_row_merged holds (a confirmed merge
+# when it has a Verified head and its pull request is open and not a draft
+# (gh pr view in the linked repository). A row is merged when lib_row_merged holds (a confirmed merge
 # cleared the cell and keeps the row until its worker's teardown), or when
 # its linked pull request reads MERGED and lib_link_merge_frees holds: a merge
 # made before a handover, by a person or while no coordinator ran takes no
@@ -993,18 +997,13 @@ lib_link_merge_frees() {
 # stopped and parked still counts as parked. Each row also gets `liveness`
 # (live, gone or unknown) and its `reason`, from worker-join.sh wj_liveness:
 # the step opens in the directory <out> is in, so the listing is read once
-# for every row. A gone
-# worker, one a good listing no longer shows, holds no slot either, and a row
-# whose listing couldn't be read (unknown) keeps its slot. With
-# <identity-json-file> (rs_record's <out>.identity, {worker: identity}), each
-# row is paired by its kept identity; without, by its topic. A row that is
-# neither parked, merged, stopped nor gone is active (LIB_JQ_ACTIVE). Local
-# agents never have a row, so they are never counted. Returns 2 on a failed
-# read.
-# LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
-# under the cap. pick-facts.sh and deferral-check.sh count with it, so their
-# active counts agree.
-LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped | not) and (.liveness != "gone");'
+# for every row. A gone worker, one a good listing no longer shows, holds no
+# slot either, and a row whose listing couldn't be read (unknown) keeps its
+# slot. With <identity-json-file> (rs_record's <out>.identity, {worker:
+# identity}), each row is paired by its kept identity; without, by its topic.
+# A row that is neither parked, merged, stopped nor gone is active
+# (LIB_JQ_ACTIVE, above). Local agents never have a row, so they are never
+# counted. Returns 2 on a failed read.
 lib_parked() {
     local n i row vh pr st mg sp lv
     declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 2

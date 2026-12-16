@@ -69,8 +69,9 @@ RD_MISBEHAVIOR=$RD_HERE/../../../scripts/misbehavior.sh
 . "$RD_HERE/state-read.sh"
 # rd_valid_secs, rd_idle and rd_deadline, the deadline every read runs under,
 # live in worker-join.sh beside the worker liveness reads that share them.
-# Sourcing it again starts a fresh deadline state, as a subshell that sources
-# this file expects.
+# Sourcing it again resets rd_deadline's idle pipe (RD_IDLE), as a subshell
+# that sources this file expects; a step wj_open already opened (WJ_DIR) is
+# kept.
 # shellcheck source=/dev/null
 . "$RD_HERE/worker-join.sh"
 

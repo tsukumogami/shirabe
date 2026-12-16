@@ -10,20 +10,22 @@
 # for one listing and one holding they all give the same answer.
 #
 # The step: one script run's private cache directory (mode 0700), opened by
-# wj_open or by the first function that needs it, holding the listing read
-# for this run and rd_deadline's files. A step reads `niwa list --json` at
-# most once per workspace root, under a budget of COORD_READ_BUDGET seconds
-# (default 20) for the whole step and COORD_READ_DEADLINE seconds (default
-# 10) for one read.
+# wj_open, holding the listing read for this run and rd_deadline's files. A
+# step reads `niwa list --json` at most once, under a budget of
+# COORD_READ_BUDGET seconds (default 20) for the whole step and
+# COORD_READ_DEADLINE seconds (default 10) for one read. Only the manager's
+# own workspace root is ever read (see wj_listing), so the step caches one
+# listing; any other root reads workspace-unreadable without a call.
 #
-#   wj_open [<dir>]
-#       Opens the step: a new private directory inside <dir> (the caller's
-#       own temporary directory, which it removes on exit), or with no <dir>
-#       one from mktemp -d, removed by an EXIT trap added to the caller's.
-#       Starts the budget and opens rd_deadline's idle pipe when no one has.
-#       Once open, later calls return at once. Call it in the script's main
-#       shell: a step opened inside `$(...)` lasts only as long as that.
-#       Returns 2 when no directory can be made.
+#   wj_open <dir>
+#       Opens the step: a new private directory inside <dir>, the caller's
+#       own temporary directory, which the caller removes on exit. Starts the
+#       budget and opens rd_deadline's idle pipe when no one has. Once open,
+#       later calls return at once. Call it in the script's main shell: a
+#       step opened inside `$(...)` lasts only as long as that. wj_listing
+#       and wj_liveness never open a step themselves: called before wj_open,
+#       they answer listing-failed without running niwa. Returns 2 when <dir>
+#       isn't a directory or no directory can be made in it.
 #
 #   wj_listing <root>
 #       The listing of workspace root <root>: sets WJ_OUTCOME to good,
@@ -63,7 +65,9 @@
 # here and in reconcile runs under (reconcile-deps.sh sources this file).
 #
 # Requires: bash 3.2+, jq, mkfifo, and pkill (procps on Linux, base system on
-# macOS); dispatch-common.sh, which it sources when its caller hasn't.
+# macOS); dispatch-common.sh, which it sources when its caller hasn't; and
+# state-schema.jq beside this file, which wj_liveness includes for
+# identity_clean, so a test that copies this file copies that one too.
 
 WJ_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -193,24 +197,17 @@ wj_secs() {
     if rd_valid_secs "${1:-}"; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
 }
 
+# wj_is_open: whether wj_open has opened this step.
+wj_is_open() {
+    [ -n "$WJ_DIR" ] && [ -d "$WJ_DIR" ]
+}
+
 wj_open() {
-    local d prev
-    [ -n "$WJ_DIR" ] && [ -d "$WJ_DIR" ] && return 0
+    local d
+    wj_is_open && return 0
     declare -F dc_workspace_root > /dev/null || . "$WJ_HERE/dispatch-common.sh" || return 2
-    if [ -n "${1:-}" ]; then
-        [ -d "$1" ] || return 2
-        d=$(mktemp -d "$1/worker-join.XXXXXX") || return 2
-    else
-        d=$(mktemp -d "${TMPDIR:-/tmp}/worker-join.XXXXXX") || return 2
-        # Added to the caller's EXIT trap, never in place of it. trap -p quotes
-        # the command in single quotes, an inner one as '\''.
-        prev=$(trap -p EXIT)
-        prev=${prev#trap -- \'}
-        prev=${prev%\' EXIT}
-        prev=${prev//\'\\\'\'/\'}
-        # shellcheck disable=SC2064
-        trap "rm -rf '$d'${prev:+; $prev}" EXIT
-    fi
+    [ -n "${1:-}" ] && [ -d "$1" ] || return 2
+    d=$(mktemp -d "$1/worker-join.XXXXXX") || return 2
     chmod 700 "$d" || return 2
     WJ_DIR=$d
     WJ_START=$(date +%s)
@@ -228,7 +225,7 @@ wj_niwa_list() {
 wj_listing() {
     local root=${1:-} budget deadline left secs rc
     WJ_OUTCOME="" WJ_LISTING=""
-    wj_open || { WJ_OUTCOME=listing-failed; return 0; }
+    wj_is_open || { WJ_OUTCOME=listing-failed; return 0; }
     if [ -z "$root" ] || [ -z "$WJ_OWN_ROOT" ] || [ "$root" != "$WJ_OWN_ROOT" ] \
         || [ ! -d "$root" ] || [ ! -d "$root/.niwa" ]; then
         WJ_OUTCOME=workspace-unreadable
@@ -285,7 +282,7 @@ wj_liveness() {
         wj_answer unknown dispatching
         return 0
     fi
-    wj_open || { wj_answer unknown listing-failed; return 0; }
+    wj_is_open || { wj_answer unknown listing-failed; return 0; }
     id=$(printf '%s' "$h" | jq -c -L "$WJ_HERE" 'include "state-schema"; .identity // {} | identity_clean') || return 2
     root=$(printf '%s' "$id" | jq -r '.workspace_root // ""')
     [ -n "$root" ] || root=$WJ_OWN_ROOT
