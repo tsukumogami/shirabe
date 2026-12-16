@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   shirabe decides who holds a roadmap or milestone from GitHub assignment and,
   with a per-user setting on, from an open pull request that closes the unit's
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-tsc-convention-page](docs/briefs/BRIEF-tsc-convention-page.md); carried in Absorbed Brief.
 
