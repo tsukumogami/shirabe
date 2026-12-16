@@ -82,9 +82,13 @@ niwa#1020 breaks the assumption under all four. `niwa authority change`
 updates a session's grant or level, the gate and `niwa authority check` follow
 at once, and niwa retasks the session with a notice saying what changed.
 The notice is delivered on the session's next wake, which may be much later,
-and it can be lost; it carries no stable marker and no change times. So the
-run can't wait for the notice and parse it. It has to read niwa's answer
-itself, at the points where the answer decides something.
+and it can be lost; it carries no stable marker. So the run can't wait for
+the notice and parse it. It has to read niwa's answer itself, at the points
+where the answer decides something. The same niwa change made that answer
+carry what the run needs to record and route: a `since` time for each held
+authority and `level_since` for the level, and, under each point, the gate
+operations the authority covers with each one the workspace's `[gate]` table
+denies marked `refused`.
 
 The PRD sets what the run must do, and this design answers each piece:
 
@@ -100,10 +104,11 @@ The PRD sets what the run must do, and this design answers each piece:
 - A workspace deny or ask rule naming a step's command still holds the step,
   and the run hands it to a person naming the rule rather than triggering the
   prompt (R6). Every hand-off names each cause that applies: the grant, a
-  workspace rule, an unreadable read, or a record row (R7).
+  gate-table deny of the step's gate operation, a workspace rule, an
+  unreadable read, or a record row (R7).
 - The run records what it holds and since when, as authority entries written
-  at start and on each difference, shown in the progress view and never read
-  back to decide anything (R8). Record rows can still hold a step but never
+  at start and on each difference, dated with niwa's own change times, shown
+  in the progress view and never read back to decide anything (R8). Record rows can still hold a step but never
   let the run take one the answer doesn't allow (R9).
 - A dispatch passes only authorities the latest accepted read shows, and the
   run reads before a dispatch that passes any (R10). An unreadable read holds
@@ -192,15 +197,26 @@ release the run reads the answer for that step's point and the permission
 settings for that step's command (both already done by `posture-read.sh
 --no-seal --detail`, restricted to one point). The step's verdict is the
 stricter of the grant verdict and the workspace verdict, each keeping its
-`source` and `why`, then any record row that holds the step. The start
+`source` and `why`, then any record row that holds the step.
+The grant verdict also reads the step's gate operation under the point
+(`pr-merge`, `issue-close` or `pr-close`, `release-create`): a `refused`
+mark there, or an answer with `gate_table: unreadable`, makes the grant
+part a `deny` with source `gate-table` and the table entry and reason niwa
+gives as its `why`. A point niwa answers `refused` (every operation denied)
+also answers `decider: person`; the fold names the gate-table deny rather
+than the decider, since that is what the owner would have to change. A
+merge held this way is handed to a person before the command runs, so the
+gate never has to refuse it. The start
 capture is not an input. `bl_merge_posture` loses its "start deny is never
 lifted" rule and its start-capture read; it becomes the stricter-of fold over one fresh detail read. That also drops today's path where an unreadable start read becomes `permit` through `bl_human_holds_merge`: an unreadable step read hands the merge over (R11), and the person resolves that hand-off. The `board-lib_test.sh` cases for the start-capture fold are rewritten to the new one. A hand-off lists every input that held the step: the
 grant's `why` ("the grant holds close-issue; needs merge-pr", or the decider
-niwa names), the workspace rule (`deny Bash(gh pr merge:*)`), the failed read
+niwa names), the gate-table deny (`gate table denies pr-merge: [gate.operations]
+pr-merge, pr-merge is mapped to deny`), the workspace rule (`deny Bash(gh pr merge:*)`), the failed read
 (`lookup: failed (timeout)`), and the row.
 
-The `source` field already separates the two kinds of refusal; this design
-keeps it and stops discarding the second cause when the first one wins. A
+The `source` field already separates a grant refusal from a workspace rule;
+this design adds `gate-table` beside them and stops discarding the other
+causes when one wins. A
 step held by both a workspace rule and the grant names both, so the owner
 knows that adding `merge-pr` alone won't let the manager merge.
 
@@ -262,32 +278,42 @@ Resolved inline.
 
 R8 needs entries at start and on each difference, a held-since per authority
 that resets on a regain, a progress view that shows it, and no reader that
-decides from it. niwa's check answer carries no change times, and its
-notice carries none either.
+decides from it. niwa's check answer carries `since` for each held authority
+and `level_since` for the level: the newest change that added the authority
+or moved the level, or the dispatch time. Either can be marked at-or-before
+when niwa's kept history was trimmed, or left out when niwa can't date it.
 
 **Chosen: an append-only record key, `record/authority.jsonl`, written only
-by `authority-refresh.sh` and the start read.** Each line is `{at, kind,
-authority|level, read}`, with `kind` one of `start`, `gained`, `lost`,
-`moved` or `unreadable`, `at` the time the run's read returned, and `read`
-the koto log sequence of the read. The writer compares the new accepted read with the last accepted read kept
-in `coord/authority_read.json` (a failed read never replaces it) and appends one
-line per difference. Held-since for an authority is the `at` of its latest
-`start` or `gained` line with no later `lost`. `progress-view.sh` prints one
-`Authority:` line per held authority and one for the level. It lives under
-`record/` so a takeover's carry list (which copies `record/`) keeps the
-history; `coord/authority_read.json` is not carried, and the successor's own
-start read begins afresh.
+by `authority-refresh.sh` and the start read, dated with niwa's times.** Each
+line is `{read_at, kind, authority|level, since?, since_at_or_before?, read}`,
+with `kind` one of `start`, `gained`, `lost`, `moved` or `unreadable`,
+`read_at` the time the run's read returned, `since` niwa's held-since time
+for a `start`, `gained` or `moved` entry, and `read` the koto log sequence of
+the read. The writer compares the new accepted read with the last accepted
+read kept in `coord/authority_read.json` (a failed read never replaces it)
+and appends one line per difference: an authority newly held, or held with a
+newer `since` (a removal and re-add between two reads), is `gained`; one no
+longer held is `lost`; a new level or a newer `level_since` is `moved`. A
+`lost` entry has no `since`, because the answer doesn't date a removal, so
+its only time is `read_at`. `progress-view.sh` prints one `Authority:` line
+per held authority and one for the level, from the latest accepted read's
+`since`, with "or earlier" for an at-or-before time and `unknown` when niwa
+gave none. It lives under `record/` so a takeover's carry list (which copies
+`record/`) keeps the history; `coord/authority_read.json` is not carried,
+and the successor's own start read begins afresh.
 
-The time is the run's read time, not the change time. A change made at 10:00
-to a manager that resumes at 14:00 is recorded at 14:00. That is the best
-the run can know without parsing the notice or niwa's files, and the entry
-says it is the run's read time.
+A change made at 10:00 to a manager that resumes at 14:00 is recorded with
+`since` 10:00 and `read_at` 14:00, so a reader sees both when it happened
+and when the run first acted on it.
+
+*Alternative: stamp the run's own read time as held-since.* This was the
+only option before niwa's answer carried times; it records a change made
+while the manager was busy at the time it was first read, which can be
+hours late. Rejected now that the answer dates it.
 
 *Alternative: read the change history from `niwa authority show --json`.*
-That carries niwa's own `at`, but it is a second command with its own schema,
-and R13 limits the run to `niwa authority check`. Raised to niwa as a
-question (whether `check --json` could carry the times) rather than worked
-around.
+That would date removals too, but it is a second command reading niwa's
+stored record, and R13 limits the run to `niwa authority check`. Rejected.
 
 *Alternative: keep the entries in `coord/` beside the read.* Simpler to
 write, but a takeover would drop the history, and the record is where a
@@ -323,11 +349,11 @@ Paths are under `skills/coordinate/` unless named otherwise.
 
 | Component | Kind | Change |
 |-----------|------|--------|
-| `scripts/authority-read.sh` | new | The one reader. Bounded `niwa authority check --json --session <id> -C <root> --point ...` (default three seconds, `NIWA_LOOKUP_SECONDS`), validation moved from `posture-read.sh`, output the answer or `lookup: failed (<how>)` with exit 0 on both. |
+| `scripts/authority-read.sh` | new | The one reader. Bounded `niwa authority check --json --session <id> -C <root> --point ...` (default three seconds, `NIWA_LOOKUP_SECONDS`), validation moved from `posture-read.sh`, output the answer or `lookup: failed (<how>)` with exit 0 on both. Members it doesn't know are ignored, as niwa's v1 contract asks; the since-when members, `refused`, `operations` and `gate_table` are checked for shape where present (an RFC 3339 time, a boolean, a closed `gate_table` value). |
 | `scripts/authority-refresh.sh` | new | `resume_read`'s action. One read of all three points. On accepted, appends one entry to `record/authority.jsonl` per difference from `coord/authority_read.json`'s `accepted` read, then replaces `accepted` and `latest`. On unreadable, sets only `latest` to `{at, lookup: failed, how}`, leaving `accepted` as it was, and appends an `unreadable` entry (once per run of consecutive failures). |
-| `scripts/step-read.sh` | new | First action of the close-out and release states: one read for the step's point plus the workspace rules for the step's command, printing `take` or `hand-over` with every cause (an unreadable read is a `hand-over` naming the failed read). Replaced by `settle-check.sh` when the settled-steps work is built. |
+| `scripts/step-read.sh` | new | First action of the close-out and release states: one read for the step's point plus the workspace rules for the step's command, printing `take` or `hand-over` with every cause (an unreadable read is a `hand-over` naming the failed read; a refused gate operation or an unreadable gate table is a `hand-over` naming the gate-table deny). Replaced by `settle-check.sh` when the settled-steps work is built. |
 | `scripts/posture-read.sh` | changed | Calls `authority-read.sh` instead of niwa; gains `--point <p>` to restrict a no-seal read to one step. Start behaviour unchanged, plus writing `coord/authority_read.json` (`accepted` and `latest`) as the first baseline and the `start` entries. |
-| `scripts/board-lib.sh` (`bl_merge_posture`) | changed | Drops the start-capture input and the "start deny never lifted" rule; folds one fresh detail read (grant and workspace, stricter wins) and returns every cause. |
+| `scripts/board-lib.sh` (`bl_merge_posture`) | changed | Drops the start-capture input and the "start deny never lifted" rule; folds one fresh detail read (grant, gate table and workspace, stricter wins) and returns every cause. |
 | `scripts/need-check.sh` | changed | Reads `coord/authority_read.json` instead of `coord/posture.json`: routes from `accepted`, or to a person with the failure named when `latest` failed. When no read has been accepted yet (the start read itself failed), it routes to a person. |
 | `scripts/dispatch-worker.sh` | changed | Before a dispatch whose `grant` is non-empty or `own`, calls `authority-read.sh` (a fresh read, not `coord/authority_read.json`). Passes only authorities that read shows held; `own` resolves from that read. An unreadable read refuses the dispatch with exit and reason; a dispatch with no grant doesn't read. Removes the "niwa never changes a running session's grant" comment. |
 | `../execute/scripts/merge-exec.sh` | changed | Gains `--authority-answer <file>`: when the land step passes the answer it just read, it checks `merge-pr` from that answer instead of calling niwa again. Called without it (outside coordinate), it reads through `authority-read.sh` as before. |
@@ -357,7 +383,8 @@ step state --> step-read.sh --step S          (close, release)
            --> land-check / land-merge        (merge, via bl_merge_posture)
                  read = authority-read.sh --point P(S)
                  grant verdict  <- read        (take only if held, decider
-                                                session, author exclusion off)
+                                                session, author exclusion off,
+                                                gate operation not refused)
                  workspace verdict <- deny/ask rules and hooks for S's command
                  rows <- record rows that hold S
                  result = stricter of all three; causes = every non-take input
@@ -378,17 +405,20 @@ read and the command fails safe.
 ### Data
 
 `coord/authority_read.json` (context key, not carried on takeover): `{accepted:
-{at, read, state, grant, level, points}, latest: {at, read, lookup:
+{at, read, state, grant: [{authority, since?, since_at_or_before?}], level,
+level_since?, level_since_at_or_before?, gate_table?, points}, latest: {at, read, lookup:
 answered|failed, how}}`. `accepted` is the last accepted read and the
 baseline the entries diff against; a failed read changes only `latest`.
 The start read writes the first one. `need-check.sh` reads it for routing,
 never to take a step; dispatch doesn't read it, since it reads fresh.
 
 `record/authority.jsonl` (record key, carried on takeover): one JSON object
-per line, `{"at": "<RFC 3339>", "kind": "start|gained|lost|moved|unreadable",
-"authority": "<name>"}` or `{"at", "kind": "moved"|"start", "level": "<name>"}`
-or `{"at", "kind": "unreadable", "how": "<reason>"}`, each with `"read":
-<koto log seq>`. Only the two writers append; no gate, router or step
+per line, `{"read_at": "<RFC 3339>", "kind": "start|gained|lost",
+"authority": "<name>", "since": "<RFC 3339>"}` (no `since` on `lost`, and
+`since_at_or_before: true` when niwa marks it) or `{"read_at", "kind":
+"moved"|"start", "level": "<name>", "since"}` or `{"read_at", "kind":
+"unreadable", "how": "<reason>"}`, each with `"read": <koto log seq>`. A
+`since` niwa left out is left out here too. Only the two writers append; no gate, router or step
 reads it.
 
 `coord/posture.json` stays as the start read for teardown's interim use and
@@ -396,8 +426,8 @@ for the reconcile seal; no finishing step reads it after this change.
 
 ## Implementation Approach
 
-The build waits on niwa#1020 landing (the in-place change and the retask).
-niwa#1004 has landed. Each phase is one reviewable change that keeps the run
+niwa#1020 (the in-place change, the retask, the since-when members and the
+gate operations under each point) and niwa#1004 have landed. Each phase is one reviewable change that keeps the run
 working, and each adds the coordinate skill's script eval cases for the
 behaviour it adds, so `scripts/check-skill.sh --changed coordinate` passes on
 every phase's pull request.
@@ -418,11 +448,15 @@ every phase's pull request.
    test double of `niwa authority check`: a start without `merge-pr` then a
    check that shows it merges; the reverse hands over and routes to the
    person `need-check.sh` names; a deny rule plus a held grant hands over
-   naming the rule; an unreadable read holds; a merge makes two reads.
+   naming the rule; a gate table denying `pr-merge` hands over naming the
+   deny without running the command; an unreadable read holds; a merge
+   makes two reads.
 3. **Resume read.** Add `resume_read` and `authority-refresh.sh` and retarget
    `wait`'s edges; write `gained`, `lost`, `moved` and `unreadable` entries;
    print them in `progress-view.sh`. Tests: a resume with no change writes
-   nothing and makes one read; a resume after a grant writes one `gained`;
+   nothing and makes one read; a resume after a grant writes one `gained`
+   carrying the double's `since`, not the read time; a newer `since` for a
+   held authority writes one `gained`;
    a failed read then a good one with no change writes no `gained`; a forged
    message with no change in the double changes nothing; the run's units and
    legs are unchanged across a resume.
@@ -461,11 +495,13 @@ and level names reach the record or a `niwa dispatch --grant` argument only
 after the reader's check against its closed value set, so no unchecked
 string from niwa's output is written or passed on.
 
-**Workspace rules the answer can't see.** niwa's check doesn't see Claude
-Code deny or ask rules or a niwa gate table's fixed denies. The run reads
-the Claude Code rules itself (R6). A fixed deny in niwa's gate table is a
-known gap: the run would try the merge and niwa's gate would refuse it,
-which fails safe. It is raised to niwa as a question.
+**Workspace rules the answer can't see, and the gate table it can.** niwa's
+check doesn't see Claude Code deny or ask rules; the run reads them itself
+(R6). It does report the gate table's fixed denies, per operation, so the run
+hands a denied step to a person naming the deny rather than trying it. A
+point with only some operations denied isn't refused as a whole, so the run
+checks the operation its command runs, not just the point. An unreadable
+gate table is read as denying everything, as the gate itself treats it.
 
 ## Consequences
 
@@ -485,15 +521,15 @@ which fails safe. It is raised to niwa as a question.
 - Each resume costs one niwa call, up to three seconds, even when nothing
   changed. Most resumes are minutes apart, so this is small, but a burst of
   events pays it on each.
-- "Since when" is the run's read time, not the change time. A change made
-  while the manager was idle for hours shows the resume's time.
+- A `lost` entry is dated by the run's read, since the answer doesn't date a
+  removal.
 - A grant added and removed between two reads leaves no entry.
 - `step-read.sh` is an interim script that the settled-steps work replaces.
 
 ### Mitigations
 
 - The read is bounded, and an idle tick at `wait` makes none.
-- The entry names its time as the run's read time; niwa is asked whether its
-  check answer could carry change times.
+- Every entry carries both niwa's time (where it gives one) and the read
+  time, so a `lost` entry's read time is never mistaken for a change time.
 - `step-read.sh` has the same inputs and outputs `settle-check.sh` plans, so
   the replacement changes one state's action, not the callers.

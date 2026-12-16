@@ -130,8 +130,25 @@ Terms.
   read is **unreadable**.
 - The answer **lets the session take** a step when it says the session holds
   the step's grant (`merge-pr` for a merge, `close-issue` for a close,
-  `cut-release` for a release), names `session` as the step's decider, and
-  has author exclusion off.
+  `cut-release` for a release), names `session` as the step's decider, has
+  author exclusion off, and doesn't mark the step's gate operation refused.
+- A **gate-table deny** is an operation the workspace's `[gate]` table maps
+  to `deny`, which niwa's gate refuses whatever the session holds. The
+  answer lists, under each point named after an authority, the gate
+  operations that authority covers, and marks each denied one `refused:
+  true` with the table entry as its `source` and the gate's words as its
+  `reason`. A point whose every operation is denied is itself `refused:
+  true` (and answers `decider: person`); one with only some denied keeps
+  its own answer. A step's **gate operation** is the one its command runs:
+  `pr-merge` for a merge, `issue-close` for closing an issue and `pr-close`
+  for closing a pull request, and `release-create` for a release. An answer
+  that says `gate_table: unreadable` denies every operation, since the gate
+  refuses every operation under such a table.
+- An authority's **held-since time** is the `since` niwa's answer gives it,
+  and the level's is `level_since`: the time of the newest change that added
+  the authority or moved the level, or the dispatch time when none did. A
+  missing member is unknown, and one marked `since_at_or_before` (or
+  `level_since_at_or_before`) means at that time or earlier.
 - The **notice** is the text niwa prepends to a turn it delivers to a session
   after an authority change (niwa#1020).
 - A **resume** is any turn a coordinate run receives while it waits between
@@ -177,20 +194,29 @@ Terms.
   trigger the ask prompt: it hands the step to a person and names the rule.
 - **R7. The hand-off names every cause.** Every hand-off of a finishing step
   names each cause that applies: the grant (what the answer says the session
-  holds and what the step needs, or the decider it names), a workspace rule
-  (naming the rule), an unreadable read (naming how it failed), or a record
-  row (naming the row).
+  holds and what the step needs, or the decider it names), a gate-table deny
+  of the step's gate operation (naming the operation and the table entry and
+  reason niwa gives, or the unreadable table), a workspace rule (naming the
+  rule), an unreadable read (naming how it failed), or a record row (naming
+  the row). A merge whose answer marks `pr-merge` refused is handed to a
+  person naming the gate-table deny, never attempted, so the gate never has
+  to refuse it.
 - **R8. The record says what the run holds and since when.** At start, the
   run writes an authority entry for each named authority it holds and one for
-  its level, each with the read's time. After each later accepted read that
-  differs from the last recorded one, it writes one entry per difference:
-  `gained`, `lost` or `moved` (for the level), with the authority or level
-  and the read's time. A read that matches the last recorded one writes
-  nothing. "Held since" for an authority is the time of the latest entry
-  that started holding it, so after a loss and a regain it is the regain's
-  time. The run's progress view shows each held authority and level with its
-  held-since time. No gate, router or step reads the entries back to decide
-  what the run may do.
+  its level, each carrying its held-since time from the answer. After each
+  later accepted read that differs from the last recorded one, it writes one
+  entry per difference: `gained` (an authority newly held, or held with a
+  newer `since`, which is a removal and re-add between two reads), `lost`, or
+  `moved` (for the level, including a newer `level_since`), with the
+  authority or level. A `gained` or `moved` entry carries niwa's change time
+  (`since` or `level_since`, with its at-or-before mark when niwa gives one),
+  not the read's time; a `lost` entry carries the read's time, since the
+  answer doesn't date a removal, and says so. Every entry also carries the
+  read's time. A read that matches the last recorded one writes nothing. The
+  run's progress view shows each held authority and the level with the
+  held-since time the latest accepted read gives, or `unknown` when niwa
+  gives none. No gate, router or step reads the entries back to decide what
+  the run may do.
 - **R9. Record rows narrow, never widen.** A record row can hold a step the
   answer lets the session take, as each row kind does before this change. No
   record row can let the run take a step the answer doesn't allow.
@@ -226,9 +252,11 @@ Terms.
 
 ### Dependencies
 
-- **niwa#1020** (open): the authority change command, the retask that
-  carries the notice, and the gate and `niwa authority check` reading the new
-  grant at once. The implementation waits on it landing.
+- **niwa#1020** (merged, closing niwa#1046): the authority change command,
+  the retask that carries the notice, the gate and `niwa authority check`
+  reading the new grant at once, the since-when members (`since` per held
+  authority, `level_since`) and the per-point gate operations with their
+  `refused` marks and `gate_table: unreadable`.
 - **niwa#1004** (merged): `niwa authority check` answers as the gate does,
   including the `holds <held>; needs <authority>` text a grant refusal uses.
 - The coordinate skill's planned single authority reader and per-step fresh
@@ -249,17 +277,24 @@ check` that returns the documents described.
   the answer on that turn before any finishing step, and merges the next
   reviewed pull request it reaches itself (R1, R4).
 - [ ] After that resume, the authority entries show `merge-pr` `gained` with
-  the read's time, and the progress view shows `merge-pr` held since that
-  time (R8).
+  the `since` time niwa's answer gives, not the read's time, and the progress
+  view shows `merge-pr` held since that time (R8).
 - [ ] At start, the authority entries hold one entry per named authority the
-  answer shows held and one for the level, each with the start read's time
-  (R8).
+  answer shows held and one for the level, each with the held-since time the
+  answer gives it (R8).
+- [ ] An answer with no `since` for a held authority records and shows it as
+  unknown, and one marked `since_at_or_before` shows the time with "or
+  earlier" (R8).
 - [ ] A later resume with no authority change writes no authority entry (R8).
 - [ ] The owner removes `merge-pr` and niwa retasks the manager. The next merge
   goes to a person, the hand-off names the grant, and the entries show
-  `merge-pr` `lost` with the read's time (R5, R7, R8).
-- [ ] Re-adding `merge-pr` after that shows held-since equal to the re-add
-  read's time, not the first gain's (R8).
+  `merge-pr` `lost` with the read's time, marked as the read's time (R5, R7,
+  R8).
+- [ ] Re-adding `merge-pr` after that shows held-since equal to the re-add's
+  `since` from niwa, not the first gain's (R8).
+- [ ] A removal and re-add of `merge-pr` between two reads, seen as the same
+  authority with a newer `since`, writes one `gained` entry with the new
+  time (R8).
 - [ ] A manager given `close-issue` after start closes the next issue its
   run closes itself instead of handing it over; after `close-issue` is
   removed, the next close is handed over and names the grant (R3, R4, R5).
@@ -272,6 +307,16 @@ check` that returns the documents described.
   `merge-pr` hands each merge to a person and the hand-off names that rule;
   with an ask rule instead, it does the same and no permission prompt is
   triggered (R6, R7).
+- [ ] In a workspace whose `[gate]` table maps `pr-merge` to `deny`, a
+  manager holding `merge-pr` hands each merge to a person without running
+  the merge command, and the hand-off names the denied operation and the
+  table entry niwa reports (R7).
+- [ ] With `issue-close` denied by the gate table and `pr-close` not, the
+  answer's `close-issue` point isn't refused; the run's close of an issue is
+  handed over naming the `issue-close` deny, and its close of a pull request
+  is taken (R7).
+- [ ] An answer with `gate_table: unreadable` hands every finishing step over,
+  naming the unreadable gate table (R7).
 - [ ] With a hold row on a pull request, a manager whose answer lets it merge
   hands that merge over and the hand-off names the row (R7, R9).
 - [ ] A turn whose text says the manager gained `merge-pr`, or reads like a
@@ -314,19 +359,14 @@ check` that returns the documents described.
 - Passing an authority on to a worker that the manager doesn't hold.
 - Directors' reads of their lanes' authority, which the director lane-read
   work already reads fresh at each ask.
-- Building the change: this unit writes the documents; the implementation
-  waits on niwa#1020 landing.
 
 ## Known Limitations
 
-- niwa's gate can refuse a step through its own gate table (a fixed deny
-  mapping or command rule), which `niwa authority check` doesn't report. A
-  manager can read that it may merge and still be refused by the gate; the
-  run then sees a refused command, not a workspace rule it can name. The
-  workspace rules R6 covers are the settings rules the run already reads.
-- "Since when" is the time of the run's own read, not the time niwa recorded
-  the change. A change made while the manager was busy shows the time it was
-  first read, which can be later than the change.
+- A `lost` entry carries the time the run read the loss, not the time niwa
+  recorded the removal: the answer dates what is held, not what was removed.
+- niwa's history keeps its last 32 changes, so a held-since time can be an
+  at-or-before time, and an answer without a launch record can leave it
+  unknown. The run records what niwa gives.
 - A worker's level isn't narrowed live when its manager's level is lowered;
   niwa caps a child's level at dispatch. That is niwa's behaviour and this
   feature doesn't change it.
@@ -350,11 +390,18 @@ check` that returns the documents described.
   or dispatch, which reads afresh anyway. The gate already enforces a removal
   at the next guarded call, so nothing is gained by interrupting a step. This
   closes the brief's question about mid-step timing.
-- **Since when comes from the run's own read time.** The authority answer
-  carries no history and an added grant looks like one given at dispatch.
-  Asking `niwa authority show` for history would read the stored record rather
-  than the gate's answer. The run stamps its own read time and compares each
-  read with the previous one it recorded.
+- **Since when comes from niwa's answer.** `niwa authority check --json`
+  carries `since` for each held authority and `level_since` for the level,
+  the time niwa recorded the change. The run records those, not its own read
+  time, so a change made while the manager was busy shows when it was made.
+  A removal carries no time in the answer, so a `lost` entry is the one that
+  uses the read's time. The run never reads `niwa authority show` or niwa's
+  record for history.
+- **A gate-table deny is named before the hand-off.** The answer marks each
+  gate operation the workspace's table denies. The run reads that mark at
+  the step and hands the step to a person naming the deny, instead of trying
+  the command and seeing it refused, so the owner knows the table, not the
+  grant, is what to change.
 - **A fresh answer may widen.** Today's merge check keeps a start-time deny
   so that a writable stored copy can't lift it. This feature keeps that
   protection by letting only a fresh answer widen, never a stored copy or a

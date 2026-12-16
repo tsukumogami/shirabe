@@ -25,9 +25,9 @@ that passes authority reads first and passes only what it shows. Every read
 goes through one new reader, `authority-read.sh`, and the run keeps an
 append-only record of what it holds and since when.
 
-This plan covers the whole design in one pull request. Its build waits on
-niwa#1020 (the in-place authority change and its retask) landing; niwa#1004
-has landed. Every step is tested against a test double of `niwa authority
+This plan covers the whole design in one pull request. niwa#1020 (the
+in-place authority change, its retask, the since-when times and the gate
+operations under each point) and niwa#1004 have landed. Every step is tested against a test double of `niwa authority
 check`, so no step needs a live niwa change to show its behaviour.
 
 ## Decomposition Strategy
@@ -92,24 +92,37 @@ capture.
 - [ ] With `merge-pr` held and a deny rule naming the merge command in the
   instance's settings, the merge is handed to a person and the hand-off
   names the deny rule as the cause, though the grant would allow it.
+- [ ] With `merge-pr` held and the double's `merge-pr` point listing
+  `pr-merge` as `refused` by the gate table, the merge is handed to a person
+  without the merge command running, and the hand-off names the denied
+  operation and the table entry.
+- [ ] With the double's `close-issue` point listing `issue-close` refused and
+  `pr-close` not, an issue close is handed over naming the deny and a pull
+  request close is taken; an answer with `gate_table: unreadable` hands
+  every step over naming the unreadable table.
+- [ ] A run already in flight with no `coord/authority_read.json` (started
+  before this change) routes a held step to a person, naming the missing
+  baseline.
 - [ ] With the double timing out at a close, the close isn't taken: it is handed to the person the last accepted read names, the hand-off names the timed-out read, and the next report says so; no earlier read is used to take it.
 - [ ] A held step routes to the person, dispatcher or `reports-to` that the
   last accepted read names, read from `coord/authority_read.json`.
 
 **Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
-lost-grant, workspace-rule, close and unreadable cases pass; quote each
-case's hand-off line.
+lost-grant, workspace-rule, gate-table, close and unreadable cases pass;
+quote each case's hand-off line.
 
 **Dependencies**: Step 1
 
 **Files**: `skills/coordinate/scripts/step-read.sh`,
 `skills/coordinate/scripts/posture-read.sh`,
 `skills/coordinate/scripts/need-check.sh`,
+`skills/coordinate/scripts/board-lib.sh`,
+`skills/coordinate/scripts/land-check.sh`,
 `skills/coordinate/koto-templates/coordinate.md`
 
 ### Step 3: every resume reads once and records what the run holds and since when
 
-A resume passes through `resume_read`, which reads once, writes `gained`, `lost`, `moved` or `unreadable` entries only on a difference, and the progress view prints each held authority with its held-since time.
+A resume passes through `resume_read`, which reads once, writes `gained`, `lost`, `moved` or `unreadable` entries only on a difference, dated with niwa's `since` and `level_since` (a `lost` entry with the read's time), and the progress view prints each held authority with its held-since time from niwa. The unreadable-read path is tested through `resume_read` itself.
 
 ### Step 4: a dispatch passes only the authority the run holds now
 
