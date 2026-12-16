@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The claim rules shirabe applies to roadmap and milestone issues exist only
   as code in scripts/lib/claim-state.sh and the scripts that call it, so a
@@ -36,7 +36,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
