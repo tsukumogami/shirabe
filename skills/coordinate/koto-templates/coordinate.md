@@ -5213,7 +5213,9 @@ ask rule naming the step narrows it, or a narrowing row the run record took
 from a brief you pinned. The posture is read fresh at the merge and decides
 it either way: a grant added since the start lifts a start deny, and one
 withdrawn since narrows a start permit. Anywhere else (no niwa, a failed lookup,
-a session niwa didn't dispatch) it is read from the settings, and a merge or
+a session niwa didn't dispatch, a dispatch record niwa can't use) it is read
+from the settings, a narrowing row from a brief you pinned still holds its
+step, and a merge or
 need handed to a person while the lookup didn't run says so. Read a settings file for the keys you need and never print one
 whole: its env block can hold credentials.
 
