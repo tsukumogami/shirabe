@@ -1623,12 +1623,18 @@ $CS/scripts/teardown-pass_test.sh"
 # A plain script selects its own suite and the three suites that walk the tree
 # to it (the walk rows), nothing more.
 CW="$CS/scripts/coordinate-template-structure_engine_test.sh"
-for s in need-check quiet-check; do
+for s in quiet-check; do
     run_coord_list $CS/scripts/$s.sh
     expect_listed "coordinate: a change to $s.sh selects only ${s}_test.sh and the suites that walk to it" \
         "$CW $CS/scripts/${s}_test.sh $CS/scripts/skill-hygiene_test.sh $CS/scripts/state-structure_test.sh" \
         "selects 4 of"
 done
+# need-check.sh is also driven by report-item_test.sh, which checks the items
+# need-check adds, so a change to it selects that suite as well.
+run_coord_list $CS/scripts/need-check.sh
+expect_listed "coordinate: a change to need-check.sh selects need-check_test.sh, report-item_test.sh and the suites that walk to it" \
+    "$CW $CS/scripts/need-check_test.sh $CS/scripts/report-item_test.sh $CS/scripts/skill-hygiene_test.sh $CS/scripts/state-structure_test.sh" \
+    "selects 5 of"
 
 # The suites that walk the tree reach a file without naming it: skill-hygiene
 # greps every file git tracks under the skill but the suites, state-structure
