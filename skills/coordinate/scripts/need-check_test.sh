@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # need-check_test.sh -- need-check.sh over prepared session logs: each need
 # kind accepted and worded, every other need refused (a free-text decision
-# above all), the need read only from the latest surface evidence, and the
-# stored need checked against its seal.
+# above all), the need read only from the latest surface evidence, the stored
+# need checked against its seal, and a reserved step routed by the session's
+# grant: refused when the grant holds it, to the escalation target when it
+# doesn't, dropped when its condition is already met.
 #
 # Usage: bash skills/coordinate/scripts/need-check_test.sh
 set -uo pipefail
@@ -12,6 +14,38 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 . "$HERE/testdata/test-lib.sh"
 CL="$HERE/coord-log.sh"
 N=0
+
+# A shirabe stand-in that logs its arguments: a raise names a question, a
+# `question recheck --need` finds the need met only when SHIRABE_MET is set
+# (saying SHIRABE_SAID when that is set), and SHIRABE_FAIL makes every call
+# fail.
+cat > "$T/shirabe" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SHIRABE_LOG"
+[ -z "${SHIRABE_FAIL:-}" ] || { echo '{"error":{"code":"refused","field":"in","message":"koto is down"}}'; exit 1; }
+if [ "${1-} ${2-} ${3-}" = "question recheck --need" ]; then
+    if [ -n "${SHIRABE_MET:-}" ]; then jq -nc --arg s "${SHIRABE_SAID:-acme/widgets#12 is merged}" '{result: "met", said: $s}'; else echo '{"result":"needed"}'; fi
+    exit 0
+fi
+echo '{"identity":"coord-sid/000000000007"}'
+EOS
+# The fresh posture read's stand-in: with FRESH_DETAIL it writes that file as
+# the detail (after FRESH_SLEEP seconds, when set) and prints a token; without
+# it the read fails, as one that can't run does.
+cat > "$T/posture" <<'EOS'
+#!/usr/bin/env bash
+[ -z "${FRESH_SLEEP:-}" ] || sleep "$FRESH_SLEEP"
+[ -n "${FRESH_DETAIL:-}" ] || { echo "posture-read: no fresh read here" >&2; exit 2; }
+while [ $# -gt 0 ]; do case "$1" in --detail) cp "$FRESH_DETAIL" "$2"; shift 2 ;; *) shift ;; esac; done
+echo "readable merge:confirm close:confirm teardown:confirm release:confirm"
+EOS
+chmod +x "$T/shirabe" "$T/posture"
+export SHIRABE_BIN="$T/shirabe" SHIRABE_LOG="$T/shirabe.log" NEED_CHECK_POSTURE_READ="$T/posture"
+: > "$SHIRABE_LOG"
+unset FRESH_DETAIL FRESH_SLEEP SHIRABE_MET SHIRABE_FAIL
+# fresh <detail json>: the fresh read gives this detail for the next checks.
+fresh() { printf '%s' "$1" > "$T/fresh.json"; export FRESH_DETAIL="$T/fresh.json"; }
+
 # check <need>: a session whose latest surface evidence names it, then the check
 check() {
     N=$((N + 1))
@@ -25,6 +59,7 @@ check() {
 }
 w() { printf '%s' "$OUT" | cut -d' ' -f1-2; }
 cell() { koto context get "$S" coord/need.json | jq -r .cell; }
+items() { bash "$HERE/report-item.sh" list --session "$S" 2>/dev/null; }
 
 check "credential NPM_TOKEN"
 eq "a credential is accepted" "0 accepted credential" "$RC $(w)"
@@ -66,7 +101,8 @@ eq "the latest surface evidence is the one read" "refused" "$(w | cut -d' ' -f1)
 bash "$HERE/need-check.sh" >/dev/null 2>&1; eq "no session is usage" 64 "$?"
 
 # Who a reserved step goes to follows the coordinator's own grant answer, as
-# posture-read.sh stored it. checkp <posture.json or -> <need>: check with it.
+# posture-read.sh stored it (the fresh read fails here, so the sealed posture
+# is read). checkp <posture.json or -> <need>: check with it.
 checkp() {
     N=$((N + 1))
     S="coordinate-roadmap-feat-n$N-20260926T080000Z"
@@ -78,20 +114,19 @@ checkp() {
     OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
 }
 BOUND='{"grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["merge-pr"],"parent":{"dispatch_id":"x","instance":"ws+lead-coord"}}}'
+ROOT='{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}'
 checkp "$BOUND" "reserved-step close acme/widgets#34"
 eq "bound, lacking close: accepted" "0 accepted reserved-step" "$RC $(w)"
 eq "bound, lacking close: the need names the dispatcher's instance" "close acme/widgets#34, for dispatcher ws+lead-coord" "$(cell)"
 case "$(cell)" in *"reserved for a person"*) bad "bound: never reserved for a person" "$(cell)" ;; *) ok "bound: never reserved for a person" ;; esac
 checkp "$BOUND" "reserved-step release #40"
 eq "bound: a release goes to the dispatcher too" "release #40, for dispatcher ws+lead-coord" "$(cell)"
-checkp "$BOUND" "reserved-step teardown #40"
-eq "bound: a teardown stays a person's" "teardown #40, reserved for a person" "$(cell)"
 checkp "$(jq -c '.grant_check.parent = {"dispatch_id": "x"}' <<<"$BOUND")" "reserved-step merge #12"
 eq "bound, the dispatcher's instance unknown: still the dispatcher's" "merge #12, for the dispatcher" "$(cell)"
 checkp "$(jq -c '.grant_check.parent.instance = "../etc; rm"' <<<"$BOUND")" "reserved-step merge #12"
 eq "bound, an instance name that isn't one: the dispatcher, unnamed" "merge #12, for the dispatcher" "$(cell)"
-checkp '{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}' "reserved-step close acme/widgets#34"
-eq "root coordinator: a person's, as before" "close acme/widgets#34, reserved for a person" "$(cell)"
+checkp '{"grant_check":{"lookup":"answered","state":"record-unusable","grant":[]}}' "reserved-step close acme/widgets#34"
+eq "an unusable dispatch record: a person's, as before" "close acme/widgets#34, reserved for a person" "$(cell)"
 checkp '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN"}}' "reserved-step close #34"
 eq "no lookup: a person's, as before" "close #34, reserved for a person" "$(cell)"
 checkp - "reserved-step close #34"
@@ -101,15 +136,16 @@ eq "an unreadable posture key: a person's, as before" "0 close #34, reserved for
 
 # When the grant lookup couldn't run, the record's Run reports-to row names
 # whom the step goes to. checkr <posture.json or -> <reports-to value or -> <need>
+# [<holdings json array>]
 checkr() {
     N=$((N + 1))
     S="coordinate-roadmap-feat-n$N-20260926T080000Z"
     found_session "$S" "$(roadmap_vars feat)"
     [ "$1" = - ] || printf '%s' "$1" | koto context add "$S" coord/posture.json
     if [ "$2" = - ]; then
-        seed_session "$S" "$(record_json roadmap feat)"
+        seed_session "$S" "$(record_json roadmap feat | jq -c --argjson h "${4:-[]}" '.holdings = $h')"
     else
-        seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$2" '.run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
+        seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$2" --argjson h "${4:-[]}" '.holdings = $h | .run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
     fi
     log_to "$S" reconcile surface
     log_evidence "$S" surface "$(jq -nc --arg n "$3" '{surfaced: "blocker", need: $n}')"
@@ -146,24 +182,14 @@ eq "niwa absent under an older reader (its why alone), a reports-to row: the clo
     "close #34, for director (reports-to)" "$(cell)"
 checkr "$SKIPPED" "director at director-a" "reserved-step teardown #12"
 eq "lookup skipped: a teardown stays a person's" "teardown #12, reserved for a person" "$(cell)"
-checkr '{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}' "director at director-a" "reserved-step merge #12"
-eq "an answered not-dispatched lookup is a root coordinator: a person's" "merge #12, reserved for a person" "$(cell)"
 checkr "$SKIPPED" "../x; rm at y" "reserved-step merge #12"
 eq "a reports-to name that isn't one: a person's" "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
 
 # A need a person is asked to act on goes into the question queue
-# (need-raise.sh, through a shirabe stand-in that logs its arguments), and
-# the stored need names the question; one routed to a dispatcher or by
-# reports-to raises nothing.
-cat > "$T/shirabe" <<'EOS'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$SHIRABE_LOG"
-[ -z "${SHIRABE_FAIL:-}" ] || { echo '{"error":{"code":"refused","field":"in","message":"koto is down"}}'; exit 1; }
-echo '{"identity":"coord-sid/000000000007"}'
-EOS
-chmod +x "$T/shirabe"
-export SHIRABE_BIN="$T/shirabe" SHIRABE_LOG="$T/shirabe.log"
+# (need-raise.sh, through the shirabe stand-in), and the stored need names
+# the question; one routed to a dispatcher or by reports-to raises nothing.
 q_of() { koto context get "$S" coord/need.json | jq -r '.question // .unbacked // "none"'; }
+raised() { grep -c '^question raise ' "$SHIRABE_LOG" | tr -d ' '; }
 : > "$SHIRABE_LOG"; check "credential NPM_TOKEN"
 eq "a credential is raised as a need and the stored need names its question" "accepted credential coord-sid/000000000007" "$(w) $(q_of)"
 grep -q -- "question raise --in $S --content .* --key need/credential-[0-9a-f]\{32\}$" "$SHIRABE_LOG" \
@@ -180,14 +206,156 @@ for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "rese
     eq "refused: [$bad]" "refused" "$(w | cut -d' ' -f1)"
 done
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
-eq "a merge routed to the dispatcher raises nothing" "0 none" "$(wc -l < "$SHIRABE_LOG" | tr -d ' ') $(q_of)"
+eq "a merge routed to the dispatcher raises nothing" "0 none" "$(raised) $(q_of)"
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z"
 eq "a forced --to stays a person's under a bound grant, and is raised" "transition coordinate-manager-a-20260926T080000Z, reserved for a person coord-sid/000000000007" "$(cell) $(q_of)"
 SHIRABE_FAIL=1; export SHIRABE_FAIL
 check "credential NPM_TOKEN"
 eq "a raise that fails doesn't refuse the need" "0 accepted credential" "$RC $(w)"
 case "$(q_of)" in "the need could not be raised: "*"koto is down"*) ok "  ... the stored need says why it is unbacked" ;; *) bad "  ... the stored need says why it is unbacked" "$(q_of)" ;; esac
-unset SHIRABE_FAIL SHIRABE_BIN
+unset SHIRABE_FAIL
+
+echo "== a step the session's grant holds is refused =="
+# The fresh posture read decides: a step it reads permit from the grant is the
+# session's own, refused with the grant named, and shown to nobody.
+HELD_MERGE=$(jq -c '. + {steps: {merge: {verdict: "permit", why: "niwa authority check: merge-pr held", source: "grant"},
+    close: {verdict: "deny", why: "niwa authority check: close-issue not held", source: "grant"},
+    teardown: {verdict: "confirm", why: "no rule; defaultMode default", source: "workspace"},
+    release: {verdict: "confirm", why: "no rule; defaultMode default", source: "workspace"}}}' <<<"$BOUND")
+fresh "$HELD_MERGE"
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
+eq "bound, the grant holds merge: refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+grep -q "refused: merge acme/widgets#12 is this session's own step: its grant holds it (merge-pr)" "$T/err" \
+    && ok "  ... with a reason naming merge-pr" || bad "  ... with a reason naming merge-pr" "$(cat "$T/err")"
+eq "  ... nothing raised, no report item, no stored need" "0 [] absent" \
+    "$(raised) $(items) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step close acme/widgets#34"
+eq "bound, the grant doesn't hold close: to the dispatcher" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
+eq "  ... and a report item for the dispatcher it was routed to, nothing raised" '0 [{"kind":"need","step":"close","target":"acme/widgets#34","message":"close acme/widgets#34, for dispatcher ws+lead-coord","for":"dispatcher ws+lead-coord"}]' \
+    "$(raised) $(items | jq -c 'map(del(.at))')"
+# A permit that isn't the grant's (a settings allow) doesn't make the step held.
+fresh "$(jq -c '.steps.merge.source = "workspace"' <<<"$HELD_MERGE")"
+checkp "$BOUND" "reserved-step merge #12"
+eq "bound, merge permitted by settings alone: not held, to the dispatcher" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+# The fresh read is what counts: a sealed start that said bound and held is
+# overruled by a fresh read that says not held. The sealed read routes and
+# never refuses: a narrowing since the start isn't in it, so a merge it holds
+# still goes to the dispatcher rather than being refused and lost.
+unset FRESH_DETAIL
+: > "$SHIRABE_LOG"; checkp "$HELD_MERGE" "reserved-step merge #12"
+eq "the fresh read failed: the sealed posture's held merge is not refused, it is routed" \
+    "0 accepted reserved-step|merge #12, for dispatcher ws+lead-coord" "$RC $(w)|$(cell)"
+eq "  ... with a report item for the dispatcher, nothing raised" "0 dispatcher ws+lead-coord" "$(raised) $(items | jq -r '.[0].for')"
+grep -q "fresh posture read failed or timed out" "$T/err" && ok "  ... saying the fresh read failed" || bad "  ... saying the fresh read failed" "$(cat "$T/err")"
+fresh "$(jq -c '.steps.merge.verdict = "deny"' <<<"$HELD_MERGE")"
+checkp "$HELD_MERGE" "reserved-step merge #12"
+eq "a fresh read that no longer holds the merge beats a sealed one that did" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+fresh "$HELD_MERGE"; export FRESH_SLEEP=3 NEED_POSTURE_SECONDS=1
+checkp "$BOUND" "reserved-step merge #12"
+eq "a fresh read past its time bound: the sealed posture, which holds nothing, routes it" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+unset FRESH_SLEEP NEED_POSTURE_SECONDS FRESH_DETAIL
+checkp - "reserved-step merge #12"
+eq "neither read: nothing is refused on it" "0 merge #12, reserved for a person" "$RC $(cell)"
+# A held step only counts under a bound answer.
+fresh "$(jq -c '.grant_check = {lookup: "skipped", why: "CLAUDE_CODE_SESSION_ID is not set"}' <<<"$HELD_MERGE")"
+checkp - "reserved-step merge #12"
+eq "a grant permit under a skipped lookup is not a held step" "0 merge #12, reserved for a person (the grant lookup was skipped)" "$RC $(cell)"
+unset FRESH_DETAIL
+
+echo "== a step the session doesn't hold goes to its escalation target =="
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step teardown #40"
+eq "bound: a teardown the session doesn't hold goes to the dispatcher" "0 teardown #40, for dispatcher ws+lead-coord" "$RC $(cell)"
+eq "  ... nothing raised, and a report item names it" '0 teardown #40 teardown #40, for dispatcher ws+lead-coord' \
+    "$(raised) $(items | jq -r '.[0] | "\(.step) \(.target) \(.message)"')"
+checkr "$BOUND" "director at director-a" "reserved-step merge acme/widgets#12"
+eq "bound, a reports-to row: the item is for the dispatcher the need was routed to, not the row's seat" \
+    "merge acme/widgets#12, for dispatcher ws+lead-coord|dispatcher ws+lead-coord" \
+    "$(cell)|$(items | jq -r '.[0].for')"
+checkp "$(jq -c '.grant_check.parent = {"dispatch_id": "x"}' <<<"$BOUND")" "reserved-step close #34"
+eq "bound, the dispatcher's instance unknown: the item is for the dispatcher" "the dispatcher" "$(items | jq -r '.[0].for')"
+: > "$SHIRABE_LOG"; checkp "$ROOT" "reserved-step merge #12"
+eq "nothing dispatched this manager: the merge goes to the person who started it" "0 merge #12, for the person who started this run" "$RC $(cell)"
+eq "  ... raised for that person, and in the report to them" "1 coord-sid/000000000007 the person who started this run" \
+    "$(raised) $(q_of) $(items | jq -r '.[0].for')"
+checkr "$ROOT" "director at director-a" "reserved-step teardown #12"
+eq "root: a teardown goes to the person who started it, not reserved" "teardown #12, for the person who started this run" "$(cell)"
+checkp "$ROOT" "reserved-step host /srv/ws/instance-3"
+eq "root: a host change stays reserved for a person" "host /srv/ws/instance-3, reserved for a person" "$(cell)"
+
+echo "== a need whose condition is met is dropped =="
+export SHIRABE_MET=1
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
+eq "a routed need found met: accepted, dropped, nothing routed" '0 accepted reserved-step condition met: acme/widgets#12 is merged []' \
+    "$RC $(w) $(koto context get "$S" coord/need.json | jq -r '.dropped // "none"') $(items)"
+grep -q "^question recheck --need reserved-step merge acme/widgets#12$" "$SHIRABE_LOG" \
+    && ok "  ... checked with shirabe question recheck --need" || bad "  ... checked with recheck" "$(cat "$SHIRABE_LOG")"
+: > "$SHIRABE_LOG"; checkp "$ROOT" "reserved-step merge acme/widgets#12"
+eq "a person's need found met when it would be raised: dropped, not raised" "condition met: acme/widgets#12 is merged 0 []" \
+    "$(koto context get "$S" coord/need.json | jq -r '.dropped // "none"') $(raised) $(items)"
+checkr "$SKIPPED" "director at director-a" "reserved-step merge acme/widgets#12"
+eq "a reports-to need found met: dropped too" "condition met: acme/widgets#12 is merged" "$(koto context get "$S" coord/need.json | jq -r '.dropped // "none"')"
+# What a check found is its tool's words: the stored reason is capped at 200
+# characters and carries no control or format character, on the raised path
+# (need-raise.sh's `met`, passed on as it is) and the routed one alike.
+export SHIRABE_SAID="$(printf 'line one\nline two \033[31mred\342\200\256 ')$(printf '%0400d' 0)"
+DROP_OK='.dropped | startswith("condition met: line one line two ") and length <= 200 and (test("[\\p{Cc}\\p{Cf}]") | not)'
+checkp "$ROOT" "reserved-step merge acme/widgets#12"
+koto context get "$S" coord/need.json | jq -e "$DROP_OK" > /dev/null \
+    && ok "a raised need's dropped reason: one line, no control or format character, at most 200 characters" \
+    || bad "a raised need's dropped reason: one line, no control or format character, at most 200 characters" "$(koto context get "$S" coord/need.json)"
+grep "dropped:" "$T/err" | LC_ALL=C grep -q "$(printf '\033')" \
+    && bad "  ... and the message on stderr carries no escape" "$(cat "$T/err")" || ok "  ... and the message on stderr carries no escape"
+checkp "$BOUND" "reserved-step merge acme/widgets#12"
+koto context get "$S" coord/need.json | jq -e "$DROP_OK" > /dev/null \
+    && ok "a routed need's dropped reason: at most 200 characters too" \
+    || bad "a routed need's dropped reason: at most 200 characters too" "$(koto context get "$S" coord/need.json)"
+unset SHIRABE_MET SHIRABE_SAID
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
+eq "a routed need whose condition still holds is routed" "none merge acme/widgets#12, for dispatcher ws+lead-coord" \
+    "$(koto context get "$S" coord/need.json | jq -r '.dropped // "none"') $(cell)"
+
+echo "== comment links in the run's scope =="
+GADGETS=$(jq -nc '[{unit: "Feature 2", entry_point: "/shirabe:deliver", mode: "--auto", phase: "executing", dispatch_status: "dispatched",
+    return_path: "message", worker: "gadgets-w", repo: "acme/gadgets", branch: "feat/x", verified_head: "", dispatched: "2026-09-26",
+    pull_request: "[#5](https://github.com/acme/gadgets/pull/5)"}]')
+checkr - - "reserved-step teardown https://github.com/acme/widgets/pull/12#issuecomment-9001"
+eq "a comment on a pull request in the host repository is accepted" "0 accepted reserved-step" "$RC $(w)"
+checkr - - "reserved-step teardown https://github.com/acme/gadgets/issues/7#issuecomment-42" "$GADGETS"
+eq "a comment on an issue in a repository a holding names is accepted" "0 accepted reserved-step" "$RC $(w)"
+eq "  ... worded as it was given" "teardown https://github.com/acme/gadgets/issues/7#issuecomment-42, reserved for a person" "$(cell)"
+checkr - - "reserved-step teardown https://github.com/elsewhere/tools/pull/3#issuecomment-1" "$GADGETS"
+eq "a comment in a repository outside the scope is refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+grep -q "neither the run's host nor the repository of any holding" "$T/err" && ok "  ... saying it is outside the scope" || bad "  ... saying why" "$(cat "$T/err")"
+checkr - - "reserved-step teardown https://github.com/acme/gadgets/issues/7#issuecomment-42"
+eq "a comment in a repository no holding names any more is refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+for bad in "reserved-step merge https://github.com/acme/widgets/pull/12#issuecomment-9001" \
+    "reserved-step teardown https://github.com/acme/widgets/pull/12#issuecomment-" \
+    "reserved-step teardown https://github.com/acme/widgets/pull/12#discussion_r1" \
+    "reserved-step teardown https://github.com/../x/pull/12#issuecomment-1"; do
+    check "$bad"
+    eq "refused: [$bad]" "refused" "$(w | cut -d' ' -f1)"
+done
+# No route is read from a token or an account name: the scripts never name one.
+if grep -nE 'GH_TOKEN|GITHUB_TOKEN|gh auth|api user|\.login|whoami' "$HERE/need-check.sh" "$HERE/need-lib.sh" "$HERE/report-item.sh" > "$T/tok"; then
+    bad "no script on the route reads a token or an account name" "$(cat "$T/tok")"
+else
+    ok "no script on the route reads a token or an account name"
+fi
+
+echo "== niwa absent: as before, byte for byte =="
+fresh '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"},"steps":{"merge":{"verdict":"confirm","why":"no rule; defaultMode default","source":"workspace"}}}'
+: > "$SHIRABE_LOG"; checkr - - "reserved-step close #34"
+eq "niwa absent, no reports-to row: the stored need is today's" \
+    '{"kind":"reserved-step","argument":"close #34","cell":"close #34, reserved for a person","question":"coord-sid/000000000007"}' \
+    "$(koto context get "$S" coord/need.json)"
+eq "  ... and no report item" "[]" "$(items)"
+checkr - "director at director-a" "reserved-step merge acme/widgets#12"
+eq "niwa absent, a reports-to row: the stored need is today's" \
+    '{"kind":"reserved-step","argument":"merge acme/widgets#12","cell":"merge acme/widgets#12, for director (reports-to)","routed_by":"reports-to"}' \
+    "$(koto context get "$S" coord/need.json)"
+checkr - "director at director-a" "reserved-step teardown #12"
+eq "niwa absent: a teardown stays a person's" "teardown #12, reserved for a person []" "$(cell) $(items)"
+unset FRESH_DETAIL
 
 tokens_ok need-check
 done_tests need-check

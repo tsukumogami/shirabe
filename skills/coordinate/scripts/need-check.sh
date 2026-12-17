@@ -16,7 +16,16 @@
 # list (phrasing-lib.sh): a choice goes to decision_raise, never into a need.
 # An accepted need is worded for the progress table's cell and stored in the
 # context key coord/need.json ({kind, argument, cell, routed_by?, question? or
-# unbacked?}) with coord-log.sh seal --file --key.
+# unbacked? or dropped?}) with coord-log.sh seal --file --key.
+#
+# A teardown may name a comment on a pull request or an issue
+# (https://github.com/<o>/<r>/(pull|issues)/<n>#issuecomment-<n>), the
+# worker's handoff when it has no branch or issue of its own. The comment's
+# repository must be in the run's scope: the host repository (the session's
+# HOST_REPO) or the Repo of one of the record's Holdings rows
+# (state-common.sh lib_in_scope). A comment anywhere else is refused, and so
+# is one outside the host when the Holdings can't be read. The link decides
+# this, never a token or an account name.
 #
 # A need a person is asked to act on (every need but a step routed to a
 # dispatcher or by reports-to, below) is raised in the question queue with
@@ -25,24 +34,61 @@
 # stored need names it as `question`. A raise that fails doesn't refuse the
 # need: it is stored with `unbacked` saying why, and the table marks the row.
 #
-# Who a reserved merge, close or release goes to follows the coordinator's own
-# grant, as posture-read.sh stored its `niwa authority check` answer in
-# coord/posture.json (grant_check). A coordinator bound to its dispatch hands
-# the step to the coordinator that dispatched it: the cell names that
-# dispatcher's instance (grant_check.parent.instance, `<step> <link>, for
-# dispatcher <instance>`), or `for the dispatcher` when the answer names no
-# instance. When the lookup didn't answer (skipped, niwa absent included,
-# failed, or no grant_check or coord/posture.json at all; shirabe#1744), the
-# record's Run `reports-to` row
-# says whom the coordinator reports to: the step goes to the name it holds
-# (`<step> <link>, for <name> (reports-to)`), and the stored need carries
-# `routed_by: reports-to` to say the fallback was taken. A lookup that
-# answered anything but bound (not dispatched), or no reports-to row with a
-# name, is a root coordinator, and the step is reserved for a person as
-# before; when the lookup was skipped or failed with niwa present, the cell
-# says so (`..., reserved for a person (the grant lookup was skipped)`).
-# A teardown, a forced transition and a host change are the workspace's, not
-# the grant's, and stay reserved for a person.
+# A need's condition is checked again at the moment it would be shown: for a
+# raised need, need-raise.sh's own check before it raises; for a routed one,
+# `shirabe question recheck --need` here (SHIRABE_BIN when set), bounded by
+# NEED_RECHECK_SECONDS (8). A need found met is dropped: nothing is raised or
+# routed, and the stored need carries `dropped: "condition met: <what the
+# check found>"`, one line with no control or format character, at most 200
+# characters. A check that fails, times out or names nothing doesn't drop the
+# need.
+#
+# Who a reserved merge, close, release or teardown goes to follows the
+# coordinator's own grant, read fresh at this step: posture-read.sh
+# --session S --no-seal --detail (NEED_CHECK_POSTURE_READ names another
+# reader, for tests), bounded by NEED_POSTURE_SECONDS (15). When that read
+# fails, times out or leaves no detail, the posture sealed at the start,
+# coord/posture.json, is read instead, to route the need only: a narrowing
+# since the start isn't in it, so it never refuses one. When neither reads,
+# no grant is known and nothing is refused on it. Its grant_check is niwa's
+# `niwa authority check` answer.
+#
+#   bound            A step the grant holds is the session's own: its verdict
+#                    in the fresh read's detail is `permit` with source
+#                    `grant` (the grant entry merge-pr, close-issue or
+#                    cut-release, or for a teardown the own-worker teardown
+#                    rule). Such a need is refused, its reason naming the
+#                    grant, and nothing is shown to a person: the
+#                    coordinator takes the step. Any
+#                    other step goes to the escalation target, the
+#                    coordinator that dispatched this one: the cell names that
+#                    dispatcher's instance (grant_check.parent.instance,
+#                    `<step> <link>, for dispatcher <instance>`), or `for the
+#                    dispatcher` when the answer names no instance.
+#   not-dispatched   (an answered lookup) nothing dispatched this coordinator,
+#                    so its escalation target is the person who started it:
+#                    `<step> <link>, for the person who started this run`,
+#                    raised in the question queue like any person's need.
+#   no answer        (skipped, niwa absent included, failed, or no
+#                    grant_check at all; shirabe#1744) the record's Run
+#                    `reports-to` row says whom the coordinator reports to: a
+#                    merge, close or release goes to the name it holds
+#                    (`<step> <link>, for <name> (reports-to)`), and the
+#                    stored need carries `routed_by: reports-to`. With no
+#                    reports-to row with a name, or for a teardown, the step
+#                    is reserved for a person as before; when the lookup was
+#                    skipped or failed with niwa present, the cell says so
+#                    (`..., reserved for a person (the grant lookup was
+#                    skipped)`).
+#   anything else    (record-unusable) reserved for a person, as before.
+#
+# A step routed to the escalation target under an answered lookup (bound or
+# not-dispatched) is also put in the coordinator's next report to that
+# target: report-item.sh add, kind `need`, its message the cell, `--for` the
+# seat chosen here (`dispatcher <instance>`, `the dispatcher` or `the person
+# who started this run`). A forced
+# transition and a host change are the workspace's, not the grant's, and
+# stay reserved for a person whatever the grant answers.
 #
 # Verdicts (sealed to this visit): `accepted <kind> keyseal:<seq>:<sha256>`,
 # or `refused`. Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
@@ -61,6 +107,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$SESSION" ] || usage
 . "$HERE/phrasing-lib.sh"
+# shellcheck source=dispatch-common.sh
+. "$HERE/dispatch-common.sh"
 die2() { echo "$PROG: $*" >&2; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-check.XXXXXX") || die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
@@ -78,29 +126,101 @@ reports_to_name() {
         printf '%s\n' "${row%% at *}"
     )
 }
+# in_scope <owner/repo>: 0 when the repository is the run's host or the Repo
+# of a Holdings row (lib_in_scope), 1 when it is neither, 2 when the host or,
+# for a repository other than the host, the Holdings can't be read. In a
+# subshell, as reports_to_name.
+in_scope() {
+    (
+        # shellcheck source=state-common.sh
+        . "$HERE/state-common.sh" > /dev/null 2>&1 || exit 2
+        REPO=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" 2> /dev/null | jq -r '.HOST_REPO // ""') || exit 2
+        [[ $REPO =~ $RE_REPO ]] || exit 2
+        printf '[]' > "$T/none.json"
+        lib_in_scope "$1" "$T/none.json" 2> /dev/null && exit 0
+        rs_record_api "$T/scope.json" "$SESSION" holdings 2> /dev/null || exit 2
+        jq '.holdings // []' "$T/scope.json" > "$T/holdings.json" 2> /dev/null || exit 2
+        lib_in_scope "$1" "$T/holdings.json" 2> /dev/null && exit 0
+        exit 1
+    )
+}
+# recheck: is the need's condition met now? 0 with what the check found on
+# stdout when it is; 1 when it isn't, or the check failed, timed out or named
+# nothing.
+recheck() {
+    dc_with_deadline "${NEED_RECHECK_SECONDS:-8}" dc_tree "${SHIRABE_BIN:-shirabe}" question recheck --need "$NEED" \
+        < /dev/null > "$T/recheck.json" 2> /dev/null
+    [ "$(jq -r '.result // empty' "$T/recheck.json" 2> /dev/null)" = met ] || return 1
+    jq -j '.said // empty | tostring | gsub("[[:cntrl:]]+"; " ")' "$T/recheck.json" 2> /dev/null | head -c 300
+}
+# posture: the grant's detail into $T/posture.json, read fresh (FRESH=1),
+# else the sealed coord/posture.json (FRESH=0); empty when neither reads.
+FRESH=0
+posture() {
+    if dc_with_deadline "${NEED_POSTURE_SECONDS:-15}" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
+            --session "$SESSION" --no-seal --detail "$T/fresh.json" < /dev/null > /dev/null 2> "$T/fresh.err" \
+        && jq -e '(.grant_check | type) == "object" and (.steps | type) == "object"' "$T/fresh.json" > /dev/null 2>&1; then
+        cp "$T/fresh.json" "$T/posture.json"
+        FRESH=1
+        return 0
+    fi
+    echo "$PROG: the fresh posture read failed or timed out; reading the posture sealed at the start" >&2
+    # A missing or unreadable posture leaves koto's or jq's own message on
+    # stderr and no grant known.
+    "$KOTO" context get "$SESSION" coord/posture.json > "$T/posture.json" || : > "$T/posture.json"
+}
 
 EV=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state surface)
 case $? in 0) ;; 1) refuse "no evidence was submitted at surface" ;; *) die2 "cannot read the session log" ;; esac
 NEED=$(printf '%s' "$EV" | jq -r '.fields.need // ""') || die2 "the surface evidence is not JSON"
 . "$HERE/need-lib.sh"
 need_parse "$NEED" || refuse "$NERR"
-KIND=$NK ARG=$NARG CELL=$NCELL ADDRESSEE=
-if [ "$KIND" = reserved-step ] && ! need_person_step "$NSTEP"; then
+KIND=$NK ARG=$NARG CELL=$NCELL ADDRESSEE= SEAT=
+# The argument is a token by now, but the list is the backstop behind that.
+# Its patterns are phrases, so the token is read with its separators as
+# spaces: `should-we-ship` is checked as `should we ship`.
+phrase_match decision "$(printf '%s' "$ARG" | tr '_.-' '   ')"
+case $? in 0) refuse "the need reads as a decision; raise it instead" ;; 1) ;; *) die2 "the phrasing list can't be read" ;; esac
+if [ "$KIND" = reserved-step ] && need_comment_link "$NTARGET"; then
+    in_scope "$NCREPO"
+    case $? in
+        0) ;;
+        1) refuse "$NTARGET is a comment in $NCREPO, which is neither the run's host nor the repository of any holding" ;;
+        *) refuse "$NTARGET is a comment in $NCREPO, and the run's scope couldn't be read to show it is in scope" ;;
+    esac
+fi
+if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     set -- "$KIND" "$NSTEP" "$NTARGET"
-    # A missing or unreadable posture leaves koto's or jq's own
-    # message on stderr and the step a person's, as before.
-    GC=$("$KOTO" context get "$SESSION" coord/posture.json | jq -c '.grant_check | objects') || GC=""
-    if [ "$(printf '%s' "$GC" | jq -r '.state // "" | strings')" = bound ]; then
+    posture
+    GC=$(jq -c '.grant_check | objects' "$T/posture.json") || GC=""
+    STATE=$(printf '%s' "$GC" | jq -r '.state // "" | strings')
+    LOOKUP=$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')
+    if [ "$STATE" = bound ]; then
+        # A step the grant holds is the session's own: refused here, so it is
+        # taken rather than shown to anyone. Only a fresh read refuses: the
+        # posture sealed at the start predates any narrowing since, so it
+        # routes the need and never refuses it.
+        HELD=
+        [ "$FRESH" != 1 ] \
+            || HELD=$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)
+        [ "$HELD" != permit/grant ] \
+            || refuse "$2 $3 is this session's own step: its grant holds it ($(need_grant_for "$2")), so take it; nothing is shown to a person"
         DISP=$(printf '%s' "$GC" | jq -r '(.parent | objects | .instance) // "" | strings') || DISP=""
         if [[ $DISP =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
-            CELL="$2 $3, for dispatcher $DISP"
+            SEAT="dispatcher $DISP"
         else
-            CELL="$2 $3, for the dispatcher"
+            SEAT="the dispatcher"
         fi
+        CELL="$2 $3, for $SEAT"
         # A step routed to the dispatcher is the dispatcher's to take, so no
         # person is asked and nothing is raised; routed_by stays empty for it.
         ADDRESSEE=dispatcher
-    elif [ "$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')" != answered ]; then
+    elif [ "$LOOKUP" = answered ] && [ "$STATE" = not-dispatched ]; then
+        # Nothing dispatched this coordinator: its escalation target is the
+        # person who started it, who is asked through the question queue.
+        SEAT="the person who started this run"
+        CELL="$2 $3, for $SEAT" ADDRESSEE=root
+    elif ! need_person_step "$2" && [ "$LOOKUP" != answered ]; then
         RT=$(reports_to_name) || RT=""
         if [[ $RT =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
             CELL="$2 $3, for $RT (reports-to)" ADDRESSEE=reports-to
@@ -120,30 +240,43 @@ if [ "$KIND" = reserved-step ] && ! need_person_step "$NSTEP"; then
         fi
     fi
 fi
-# The argument is a token by now, but the list is the backstop behind that.
-# Its patterns are phrases, so the token is read with its separators as
-# spaces: `should-we-ship` is checked as `should we ship`.
-phrase_match decision "$(printf '%s' "$ARG" | tr '_.-' '   ')"
-case $? in 0) refuse "the need reads as a decision; raise it instead" ;; 1) ;; *) die2 "the phrasing list can't be read" ;; esac
 
 # A need a person is asked to act on is put in the question queue, so
 # /shirabe:pending lists what the progress table's row says (need-raise.sh,
 # keyed by the need, so a need raised again reuses its question). A raise
 # that fails doesn't refuse the need: it is stored with `unbacked` saying
-# why, and the progress table marks the row not yet backed.
-QUESTION= UNBACKED=
-if [ -z "$ADDRESSEE" ]; then
+# why, and the progress table marks the row not yet backed. A need met by the
+# time it would be shown is dropped (`dropped` says why), neither raised nor
+# routed.
+QUESTION= UNBACKED= DROPPED=
+if [ -z "$ADDRESSEE" ] || [ "$ADDRESSEE" = root ]; then
     RAISED=$(bash "$HERE/need-raise.sh" --session "$SESSION" --need "$NEED" --cell "$CELL" 2> "$T/raise.err")
     case "$RAISED" in
         "raised "*|"reused "*) QUESTION=${RAISED#* } ;;
-        "met "*) UNBACKED="already met when raised (${RAISED#met }); nothing was put to a person: tell the worker to go on" ;;
+        "met "*) DROPPED="condition met: ${RAISED#met }" ;;
         *) UNBACKED="the need could not be raised: $(head -c 300 "$T/raise.err" | tr '\n' ' ')" ;;
     esac
+elif MET=$(recheck); then
+    DROPPED="condition met: $MET"
 fi
-jq -nc --arg k "$KIND" --arg a "$ARG" --arg c "$CELL" --arg r "$([ "$ADDRESSEE" = dispatcher ] || printf '%s' "$ADDRESSEE")" \
-    --arg q "$QUESTION" --arg u "$UNBACKED" '
+# What a check found is its tool's words: stored and shown as one line with
+# no control or format character (a bidi override included), at most 200
+# characters.
+if [ -n "$DROPPED" ]; then
+    DROPPED=$(jq -rn --arg d "$DROPPED" '$d | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+"; " ") | .[0:200]') || die2 "cannot word the dropped need"
+fi
+if [ -n "$DROPPED" ]; then
+    echo "$PROG: dropped: $DROPPED; nothing was raised or routed: tell the worker to go on" >&2
+elif [ "$ADDRESSEE" = dispatcher ] || [ "$ADDRESSEE" = root ]; then
+    # The item is for the seat chosen here, never one report-item.sh works
+    # out again from the reports-to row.
+    bash "$HERE/report-item.sh" add --session "$SESSION" --kind need --step "$NSTEP" --target "$NTARGET" --message "$CELL" --for "$SEAT" \
+        > /dev/null 2> "$T/item.err" || die2 "cannot add the report item: $(head -c 300 "$T/item.err" | tr '\n' ' ')"
+fi
+jq -nc --arg k "$KIND" --arg a "$ARG" --arg c "$CELL" --arg r "$([ "$ADDRESSEE" != reports-to ] || printf '%s' "$ADDRESSEE")" \
+    --arg q "$QUESTION" --arg u "$UNBACKED" --arg d "$DROPPED" '
     {kind: $k, argument: $a, cell: $c} + (if $r == "" then {} else {routed_by: $r} end)
-    + (if $q != "" then {question: $q} elif $u != "" then {unbacked: $u} else {} end)' > "$T/need.json" || die2 "cannot build the need"
+    + (if $d != "" then {dropped: $d} elif $q != "" then {question: $q} elif $u != "" then {unbacked: $u} else {} end)' > "$T/need.json" || die2 "cannot build the need"
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state surface_check --file "$T/need.json" --key coord/need.json) || die2 "cannot store the need"
 [[ $KS =~ ^sealed:[0-9]+:[0-9a-f]{64}$ ]] || die2 "the need's seal is malformed"
 seal "accepted $KIND keyseal:${KS#sealed:}"

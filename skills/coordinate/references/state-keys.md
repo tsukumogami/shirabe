@@ -326,7 +326,7 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
 `record/work`, each once it has a row:
 
 ```json
-{"run": [{"key": "<arguments, cap, parked-bound, coordinator, told, pending, missing, rules, briefs, friction, reports-to, role or successor>",
+{"run": [{"key": "<arguments, cap, parked-bound, silent-hours, coordinator, told, pending, missing, rules, briefs, friction, reports-to, role or successor>",
           "value": "<the value>", "set_by": "<who set it>", "set": "<YYYY-MM-DDTHH:MMZ>"}],
  "standing": [{"standing": "<s<n>>", "kind": "<pause, go-ahead, approval, answer, assignment or rule>",
                "on": "<a pause's or go-ahead's scope, an assignment's unit, or empty>",
@@ -345,7 +345,10 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
 **Run** holds the run's arguments, the cap in force (the readers of the cap
 take it over the `--cap` the session was opened with), the parked bound in
 force when one was set (a `parked-bound` row, taken over `--parked-bound` the
-same way), this coordinator's
+same way), the silence threshold when one was set (a `silent-hours` row, a
+whole number from 0 to 999999: how many hours a unit another account holds
+goes untouched before the pick and the status name it silent, 168 without
+one), this coordinator's
 address (its messaging address: the session name a worker can message, which
 may hold `_`, or a dispatch topic; never a session id, a path or an instance
 name), one `told` row per party

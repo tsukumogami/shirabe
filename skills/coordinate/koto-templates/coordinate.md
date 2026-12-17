@@ -84,7 +84,8 @@ version: "1.0"
 #   coord/need.json             surface_check on `accepted`: the need, worded
 #                               for the progress table, sealed, with the
 #                               question need-raise.sh raised it as for a
-#                               person (`question`), or why not (`unbacked`)
+#                               person (`question`), or why not (`unbacked`),
+#                               or why it was dropped (`dropped`)
 #   coord/finding.json          finding_facts: the finding's issue as
 #                               misbehavior.sh read it (state, owed step, a
 #                               person's answer, stopgaps), the tick's input
@@ -4350,9 +4351,11 @@ were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
-accepted the need in `coord/need.json`: before anything else, report it
-up with the progress table, `--blocked <session>=<the need>` and
-`--queue {{SESSION_NAME}}`, since nothing else shows it to a person.
+accepted the need in `coord/need.json`. When it carries `dropped`, nothing was
+raised or routed: report nothing for it and message the worker to go on.
+Otherwise, before anything else, report it up with the progress table,
+`--blocked <session>=<the need>`, `--queue {{SESSION_NAME}}` and the
+routing flag `surface` names.
 
 <!-- details -->
 
@@ -5717,7 +5720,9 @@ transition <session>` (a forced `koto next --to`), `reserved-step host <path>`
 `surfaced: blocker`. Once `surface_check` accepts it, report up at once,
 before anything else: the progress table with `--blocked <session>=<the need
 as you submitted it>` and `--queue {{SESSION_NAME}}`, which words it in the
-"Blocked on you" rows. When
+"Blocked on you" rows. When the need it stores in `coord/need.json` carries
+`dropped`, its condition was already met: nothing was raised or routed, so
+report nothing for it and message the worker to go on. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
 Pull requests are links, workers are inline code, and no commit hash is shown,
@@ -5734,13 +5739,18 @@ A merge, close or release a worker hands back because its grant doesn't cover
 it is yours first: read the posture fresh with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
 "{{SESSION_NAME}}" --no-seal`, and when it permits the step, take it yourself
-instead of surfacing it. When it doesn't and you are bound to your own dispatch,
-`surface_check` words the need for the coordinator that dispatched you, naming
-its instance, and you report up to that coordinator; pass the same dispatcher to
-the progress table as `--dispatcher <instance>` (`-` when the need names none).
-When `surface_check` words it `for <name> (reports-to)` instead, pass
-`--reports-to <name>`, so the row isn't read as a person's need.
-Only a root coordinator's reserved step goes to a person.
+instead of surfacing it. When it doesn't, `surface_check` words a reserved
+merge, close, release or teardown for your escalation target, and the progress
+table takes the flag that matches the words. Bound to your own dispatch, the
+need reads `for dispatcher <instance>` (or `for the dispatcher`): a teardown
+goes there like a merge, close or release, and you report up to that
+coordinator, passing `--dispatcher <instance>` (`-` when the need names none).
+When nothing dispatched you, it reads `for the person who started this run`:
+pass `--root`, and the row is that person's, raised in the question queue.
+When it reads `for <name> (reports-to)`, pass `--reports-to <name>`, so the
+row isn't read as a person's need. A forced transition and a host change stay
+reserved for a person, as does a step `surface_check` words `reserved for a
+person`.
 
 A need a person holds that reaches you some other way than a worker's report
 (a manager's run stuck until someone forces `koto next --to`, a host change a
@@ -5807,7 +5817,19 @@ teardown, ask the worker what exists only in its head, and have it written into 
 comment on its pull request or issue, or into its final report. For a
 teardown it must be a comment on the unit's merged pull request or its issue:
 that comment's link is the `handoff` the teardown needs, and the teardown
-refuses without it, because a removed session can't add it later. Route a finding
+refuses without it, because a removed session can't add it later.
+
+The handoff comment is public text on GitHub, whoever writes it, you or the
+worker. It says what the work found, what it left undone and what the next
+person needs, in the repository's own terms: the issue, the pull request, the
+branch, the files. It names no worker topic, no skill or command that ran, no
+session, job or dispatch id, and no coordinator, manager or fleet: nothing in
+it identifies a tool or a run. Write "handed back unfinished: the parser
+change is on no branch; the open question is X", never "retired by the
+coordinator; its `/work-on` run was refused because a koto session named
+issue_58 ...". teardown_handoff refuses a comment that names the worker's
+topic, its job, session or dispatch id, or this session's name; edit the
+comment and submit `teardown` again. Route a finding
 that belongs to no issue and no pull request, before the worker is retired, to
 the discipline coordinator that owns the surface, or file it as an issue; a
 deferral row is not a home for it.
@@ -5893,8 +5915,9 @@ if you are shown it.
 pass will act on: the instance in niwa's listing, the one Claude Code job
 whose working directory it is (finished), its transcript, the holding's merged
 pull requests and the handoff comment, read back from GitHub. A refusal (no
-merged pull request, no handoff link or one on another unit, no single
-finished job) goes to the human with its reason in the sealed verdict's
+merged pull request, no handoff link or one on another unit, a handoff
+comment that names the worker's topic or an id of the run, no single finished
+job) goes to the human with its reason in the sealed verdict's
 `reason` line (`koto context get "{{SESSION_NAME}}" teardown_handoff`);
 nothing has been removed.
 
@@ -5921,7 +5944,10 @@ when its handoff link is a comment on the unit's issue and its holding names
 no branch, or one GitHub shows with no commit beyond the default branch. The
 verdict says `pr none` beside the link, with `branch none` or the branch. A
 branch with a commit beyond its base, an unmerged pull request's included,
-is refused, as is a link anywhere but the issue. `--retire` then removes the
+is refused, as is a link anywhere but the issue. A unit named by its
+milestone tag (`Milestone 1`) has the issue the pick's facts list for that tag,
+so a milestone dropped before its pull request opened is handed back with a
+comment on that issue. `--retire` then removes the
 row merged or not, and abandons a leg-bound row's request with the handoff
 link as its rationale.
 
