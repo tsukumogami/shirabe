@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # report-item_test.sh -- report-item.sh over prepared sessions: an item added
-# in its documented shape, for the seat lib_escalation_target names; the same
-# item added twice kept once; list and clear; and every malformed call
-# refused before anything is written.
+# in its documented shape, for the seat --for names or, without it, the one
+# lib_escalation_target names; the same item added twice kept once; list and
+# clear; every malformed call refused before anything is written, the same
+# under any locale.
 #
 # Usage: bash skills/coordinate/scripts/report-item_test.sh
 set -uo pipefail
@@ -50,6 +51,31 @@ fresh_run "" "lead-coord"
 add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
 eq "the REPORTS_TO variable names it when no row does" "coordinator lead-coord" "$(list | jq -r '.[0].for')"
 
+# --for names the seat outright: the reports-to row and REPORTS_TO are not
+# read for it, so a need need-check.sh routed to the dispatcher is queued for
+# the dispatcher, not for the coordinator the record names.
+fresh_run "director at director-a" "lead-coord"
+eq "--for: added" "added" "$(add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34, for dispatcher ws+lead" --for "dispatcher ws+lead")"
+eq "  ... the item is for that seat, not the reports-to row's" "dispatcher ws+lead" "$(list | jq -r '.[0].for')"
+eq "  ... and the same item for another seat is another item" "added 2" \
+    "$(add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" --for "the person who started this run") $(list | jq length)"
+fresh_run "../x; rm at y"
+eq "--for: a reports-to row that can't be read is never consulted" "added the dispatcher" \
+    "$(add --kind need --step merge --target "#12" --message "merge #12, for the dispatcher" --for "the dispatcher") $(list | jq -r '.[0].for')"
+
+# The value checks read the same under any locale: a bidi override is
+# refused and a message of 300 two-byte characters is accepted, in the C
+# locale as in a UTF-8 one.
+fresh_run
+RLO=$(printf '\342\200\256')
+LC_ALL=C bash "$RI" add --session "$S" --kind need --step merge --target x --message "merge ${RLO}21# egrem" > /dev/null 2>&1
+eq "LC_ALL=C: a message with a bidi override is a usage error" "64 []" "$? $(list)"
+LC_ALL=C bash "$RI" add --session "$S" --kind need --step merge --target x --message "$(printf 'a\302\205b')" > /dev/null 2>&1
+eq "LC_ALL=C: a message with a C1 control is a usage error" "64 []" "$? $(list)"
+WIDE=$(i=0; while [ $i -lt 300 ]; do printf '\303\251'; i=$((i + 1)); done)
+eq "LC_ALL=C: 300 two-byte characters are within 500 characters" "added 300" \
+    "$(LC_ALL=C bash "$RI" add --session "$S" --kind need --step merge --target x --message "$WIDE" 2>"$T/err") $(list | jq -r '.[0].message | length')"
+
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
     local what=$1; shift
@@ -67,6 +93,9 @@ usage_is "no target" add --session "$S" --kind need --step merge --message y
 usage_is "a message over two lines" add --session "$S" --kind need --step merge --target x --message "$(printf 'a\nb')"
 usage_is "a message over 500 characters" add --session "$S" --kind need --step merge --target x --message "$(printf '%0501d' 0)"
 usage_is "list takes no item" list --session "$S" --kind need
+usage_is "list takes no seat" list --session "$S" --for "the dispatcher"
+usage_is "an empty --for" add --session "$S" --kind need --step merge --target x --message y --for ""
+usage_is "a --for over two lines" add --session "$S" --kind need --step merge --target x --message y --for "$(printf 'a\nb')"
 printf 'not json' | koto context add "$S" coord/report-items.json
 bash "$RI" list --session "$S" > /dev/null 2>&1
 eq "a stored key that isn't an array is a read failure" "2" "$?"
