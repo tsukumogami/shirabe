@@ -153,7 +153,7 @@ cs_set_silent_hours "$CS_SILENT_HOURS"
 # token's, from SHIRABE_TEST_LOGIN. A TEST SETTING, not a feature: it lets a
 # walkthrough on a host with one GitHub account run live sessions as another
 # login against issues really assigned to that account. It changes only which
-# login the claim reads compare against (unit-claim.sh without --login, and the
+# login the claim reads compare against (unit-claim.sh read without --login, and the
 # coordinate manager's pick); every write still goes out under the token's
 # own account. Prints the login and returns 0 when the variable is set and
 # matches RE_LOGIN; returns 1, printing nothing, when it is unset or empty;

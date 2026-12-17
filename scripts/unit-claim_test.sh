@@ -241,12 +241,13 @@ verify() {
 }
 verify verify-take '{"assignees":["me"]}'
 eq "the login alone: exit 0" 0 "$RC"
-gh_issue_claim_seq "$GHD" '{"assignees":["me"]}'
-SHIRABE_TEST_LOGIN=tester bash "$UC" verify-take --issue acme/widgets#7 >"$T/out" 2>"$T/err"
-eq "the test login doesn't apply to a verify mode: the token's write reads confirmed" "0 me take-confirmed" \
-    "$? $(sed -n 's/^login=//p' "$T/out") $(sed -n 's/^verdict=//p' "$T/out")"
 eq "  ... claim=own verdict=take-confirmed, one read" "own take-confirmed 1" "$(line claim) $(line verdict) $READS"
 eq "  ... no next=, no write" "no|" "$(has next)|$WRITES"
+gh_issue_claim_seq "$GHD" '{"assignees":["me"]}'
+SHIRABE_TEST_LOGIN=tester bash "$UC" verify-take --issue acme/widgets#7 >"$T/out" 2>"$T/err"
+TL_RC=$?
+eq "the test login doesn't apply to a verify mode: the token's write reads confirmed" "0 me take-confirmed" \
+    "$TL_RC $(sed -n 's/^login=//p' "$T/out") $(sed -n 's/^verdict=//p' "$T/out")"
 verify verify-take '{"assignees":["me","someone-else"]}'
 eq "another account beside the login: exit 10" 10 "$RC"
 eq "  ... verdict=take-crowded, holders=someone-else, a reason=" "take-crowded someone-else yes" \

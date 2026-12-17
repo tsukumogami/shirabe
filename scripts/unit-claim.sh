@@ -46,6 +46,9 @@
 # Output: key=value lines on stdout.
 #   issue= login= claim= holders= (comma-separated) via= pr_open=
 #   last_activity= age_hours= silent= parent= verdict=
+# silent= is judged at claim-state.sh's default threshold (168 hours): a
+# manager's Run silent-hours row is read by pick-facts.sh alone, and a session
+# opening one issue has no run to read it from.
 # and next= (the way forward) on held, contested and done. A failed read
 # prints issue= (and login= once known), claim=unreadable, reason= and next=;
 # `unreadable` is not a claim, and a failed read never prints claim=free.

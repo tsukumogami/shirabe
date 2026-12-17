@@ -846,6 +846,11 @@ printf '{"units":[{"unit":"Milestone 1","issue":"acme/tools#591"}]}\n' >"$KOTO_S
 ofixture "" absent
 jq -c '.unit = "Milestone 1"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
 refused "a milestone tag whose issue is in another repository" "the holding names no branch, and the unit names no issue in acme/widgets for its handoff comment"
+ofixture "" absent
+jq -c '.unit = "Milestone 1"' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
+OUT=$(KOTO_BOUND_ELSEWHERE=coord/pick.json seal); RC=$?
+eq "a pick whose presence koto can't answer: exit 2, not a unit with no issue" 2 "$RC"
+has "  ... it says the pick's facts could not be checked" "$(cat "$T/seal.err")" "the pick's facts could not be checked"
 rm -f "$KOTO_STORE/context/coord/coord/pick.json"
 # The handoff comment names nothing that identifies the run behind it.
 ofixture "" absent
