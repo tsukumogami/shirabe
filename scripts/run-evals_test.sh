@@ -861,7 +861,7 @@ if [ -s "$BLOCK" ] && grep -q 'scripts/run-evals.sh' "$BLOCK"; then
     fail "dispatch SKILL empty (block rc=$BLOCK_RC, direct rc=$RC): block [$BLOCK_OUT] direct [$OUT]"
   fi
 
-  for value in '--withhold=x' '--list' '--help' '--all''fx;touch pwned' '../fx' 'Fx'; do
+  for value in '--withhold=x' '--list' '--help' '--all' 'fx;touch pwned' '../fx' 'Fx'; do
     run_block "$TREE" "$value"
     want="Error: the skill input must be empty or a skill name matching [a-z0-9][a-z0-9-]*, got '$value'"
     if [ "$RC" -eq 1 ] && [ "$OUT" = "$want" ] && ! has "script cases:" && ! has "ablation" \
