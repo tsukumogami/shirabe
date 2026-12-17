@@ -120,6 +120,35 @@ for tg in "https://github.com/acme/widgets/pull/12" "https://github.com/acme/wid
     "https://github.com/acme/widgets/releases/tag/v1.2.0" "acme/widgets#12" "#12"; do
     eq "a hook stop's target may be [$tg]" "added" "$(add --kind hook-stop --step merge --target "$tg" --message "stopped" --for "seat $tg")"
 done
+# A comment link may carry any anchor GitHub gives a comment: an issue or
+# pull request comment, a review, a review comment (in the conversation or
+# on the files view), a discussion comment and a commit comment.
+fresh_run
+for tg in "https://github.com/acme/widgets/pull/12#discussion_r1234567" \
+    "https://github.com/acme/widgets/pull/12#pullrequestreview-2345678" \
+    "https://github.com/acme/widgets/pull/12/files#r1234567" \
+    "https://github.com/acme/widgets/pull/12/changes#r1234567" \
+    "https://github.com/acme/widgets/discussions/5#discussioncomment-345678" \
+    "https://github.com/acme/widgets/commit/0123456789abcdef0123456789abcdef01234567#commitcomment-456789"; do
+    eq "a hook stop's target may be the comment [$tg]" "added" "$(add --kind hook-stop --step merge --target "$tg" --message "stopped" --for "seat $tg")"
+done
+
+# A --message-file is read only when it is a regular file that resolves under
+# ${TMPDIR:-/tmp}, where the template has the coordinator write it: a path
+# elsewhere, a link out of it and a .. that climbs out are refused.
+fresh_run
+mkdir -p "$T/tmpd" "$T/outside"
+printf 'stopped by a hook\n' > "$T/tmpd/msg"
+printf 'not for a report\n' > "$T/outside/msg"
+ln -s "$T/outside/msg" "$T/tmpd/link"
+tadd() { TMPDIR="$T/tmpd" bash "$RI" add --session "$S" "$@" 2>"$T/err"; }
+eq "a --message-file under TMPDIR is read" "added stopped by a hook" \
+    "$(tadd --kind hook-stop --step merge --target "#7" --message-file "$T/tmpd/msg") $(list | jq -r '.[0].message')"
+for mf in "$T/outside/msg" "$T/tmpd/link" "$T/tmpd/../outside/msg"; do
+    tadd --kind hook-stop --step merge --target "#8" --message-file "$mf" > /dev/null
+    eq "a --message-file outside TMPDIR is refused: [${mf#"$T"/}]" "64 1" "$? $(list | jq length)"
+done
+grep -q 'TMPDIR' "$T/err" && ok "  ... and the refusal names TMPDIR" || bad "  ... and the refusal names TMPDIR" "$(cat "$T/err")"
 
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
