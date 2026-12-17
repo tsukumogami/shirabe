@@ -268,6 +268,8 @@ mkdir -p "$HOME"
 # The merge confirm read polls for up to 20 s by default; no case here needs to
 # wait for a merge to land.
 export MERGE_CONFIRM_WAIT_SECS=0
+# The held pull request setting off: the login match decides ownership.
+export SHIRABE_HELD_PR=off
 
 # --- the fixture the sessions run in ------------------------------------------
 #
@@ -387,7 +389,7 @@ gh_fixture() {
     rm -rf "$GH_FIX"; mkdir -p "$GH_FIX"; : > "$GH_FIX/gh.log"
     echo '{"login":"octo"}' > "$GH_FIX/user.out"
     echo '{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' > "$GH_FIX/repo.out"
-    jq -nc --arg url "$PR_URL" '[{url: $url, state: "OPEN", isCrossRepository: false,
+    jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "OPEN", isCrossRepository: false,
         author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
     jq -nc --arg head "$HEAD_SHA" '{state: "OPEN", isDraft: false, mergeStateStatus: "CLEAN",
         reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
@@ -426,6 +428,9 @@ init_orchestrator() {
     # The run identity execute-open.sh mints at the session's birth; the
     # scripts the template runs only read it.
     printf '00112233445566778899aabbccddeeff' | k context add "$s" run_id >/dev/null 2>&1
+    # The fleet the session belongs to (fleet-id.sh): held-own.sh reads its
+    # record, which is empty here, so the login match decides.
+    printf '00112233445566778899aabbccddeeff' | k context add "$s" fleet_id >/dev/null 2>&1
     # The settled branch, as settled_branch_record would record it. The
     # owned-PR lookups on pr_finalization, plan_completion and ci_monitor are
     # non-overridable, so a directed hop out of those states runs them, and
@@ -735,7 +740,7 @@ expect_control "the DIRTY done_blocked" execute-payload-dirty-ctl ready-awaiting
 gh_fixture merged-elsewhere
 echo '[{"name":"build","bucket":"pass"},{"name":"test (macos-latest)","bucket":"fail"}]' > "$GH_FIX/checks.out"
 at_ci_monitor payload-merged-elsewhere
-jq -nc --arg url "$PR_URL" '[{url: $url, state: "MERGED", isCrossRepository: false,
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
     author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
 jq -nc --arg head "$HEAD_SHA" '{state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN",
     reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
