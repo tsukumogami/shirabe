@@ -1000,7 +1000,9 @@ mod tests {
             .replace("PLAN-x.md#196", "PLAN-x.md#abc");
         let findings = check_coordination_body(&body);
         assert!(
-            findings.iter().all(|f| !f.message.contains("declaration marker")),
+            findings
+                .iter()
+                .all(|f| !f.message.contains("declaration marker")),
             "no marker finding is reported: {:?}",
             findings
         );
