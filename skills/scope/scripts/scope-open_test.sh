@@ -815,6 +815,35 @@ LOGGIT
         bad "a replaced run keeps its fleet_id" "old [$F_OLD] new [$(fleet_of t-hrp)]"
     fi
 
+    echo "== --issue=, the issue the unit is held by =="
+    issue_of() { k context get "scope-$1" held_issue 2>/dev/null; }
+    held_open on '["t-his","--issue=acme/widgets#12"]'
+    eq "--issue given: the open succeeds" "0" "$RC"
+    eq "--issue given: the session's held_issue is that issue" "acme/widgets#12" "$(issue_of t-his)"
+    eq "--issue given: TOPIC is the topic alone" '"t-his"' "$(vars '[.[] | select(.[0] == "TOPIC") | .[1]][0]')"
+    held_open on '["t-his"]'
+    eq "--issue then none, attached: the held_issue is kept" "acme/widgets#12" "$(issue_of t-his)"
+    held_open on '["t-hin"]'
+    if k context exists scope-t-hin held_issue >/dev/null 2>&1; then
+        bad "no --issue: no held_issue is recorded" "$(issue_of t-hin)"
+    else
+        ok "no --issue: no held_issue is recorded"
+    fi
+    for badi in '--issue=widgets#12' '--issue=acme/widgets#0' '--issue=acme/widgets#12x' '--issue=-acme/widgets#1' '--issue=acme/..#1' '--issue=' '--issue'; do
+        held_open on "[\"t-hib\",\"$badi\"]"
+        eq "$badi: exit 2" "2" "$RC"
+        has "$badi: the next= line names the expected form" "next=give --issue=<owner>/<repo>#<number>" "$STDOUT"
+        if no_session t-hib; then ok "$badi: no session opened"; else bad "$badi: no session opened"; fi
+    done
+    held_open on '["t-hib","--issue=acme/widgets#1","--issue=acme/widgets#1"]'
+    eq "--issue given twice: exit 2" "2" "$RC"
+    if no_session t-hib; then ok "--issue given twice: no session opened"; else bad "--issue given twice: no session opened"; fi
+    held_open on '["t-hir","--issue=acme/widgets#7"]'
+    k next scope-t-hir --no-cleanup --with-data '{"pick":"clean"}' >/dev/null 2>&1
+    held_open on '["t-hir"]'
+    eq "a replaced run: the replace is reported" "opened=replaced" "$(printf '%s\n' "$STDOUT" | sed -n 1p)"
+    eq "a replaced run: the new session's held_issue equals the old one's" "acme/widgets#7" "$(issue_of t-hir)"
+
     LEAK=""
     for id in "$F_ON" "$FID" "$F_OLD" "$(fleet_of t-hun)" "$(fleet_of t-hoff)"; do
         [ -n "$id" ] && grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"

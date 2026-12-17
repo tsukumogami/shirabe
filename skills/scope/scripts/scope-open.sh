@@ -65,6 +65,16 @@
 #                       run's, or mints one: it is the fleet's root. A
 #                       malformed or repeated one exits 2 with a next= line
 #                       before any session opens.
+#   --issue=<owner/repo#N>
+#                       not a variable: the issue the unit is held by, taken
+#                       out of the tokens the same way (scripts/held-issue.sh
+#                       take), checked against GitHub's owner, repository and
+#                       number grammar, and recorded as the session's context
+#                       key held_issue once it is open. A malformed or
+#                       repeated one exits 2 with a next= line naming the
+#                       expected form before any session opens. Without it a
+#                       replaced run's held_issue is carried into the new
+#                       session, and an attached session keeps its own.
 #   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
@@ -142,7 +152,8 @@
 # other koto failures); 64 for this script's own refusals; 3 a waiting run
 # whose question is open; 70 a waiting run that could not be read or rewound;
 # 2 also for a held-pull-request setting other than on or off, or a malformed
-# or repeated --fleet=, each with a next= line and no session opened.
+# or repeated --fleet= or --issue=, each with a next= line and no session
+# opened.
 #
 # Requires: bash 3.2+, jq. No eval anywhere, and no token is ever expanded by
 # a shell: the tokens reach koto only through the vars file.
@@ -287,6 +298,22 @@ case "$?" in
     *)
         printf '%s\n' "$FLEET_OUT" | grep '^next='
         printf '/scope: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>\n' >&2
+        exit 2
+        ;;
+esac
+
+# --issue=<owner/repo#N>, the issue the unit is held by, taken out the same
+# way and checked against GitHub's owner, repository and number grammar. A
+# malformed or repeated one stops the open with exit 2 and the reader's next=
+# line naming the expected form, before any session opens.
+HELD_ISSUE_SH="$HERE/../../../scripts/held-issue.sh"
+ISSUE_OUT=$(bash "$HELD_ISSUE_SH" take "$ARGS_FILE" 2>/dev/null)
+case "$?" in
+    0) HELD_ISSUE=$(printf '%s\n' "$ISSUE_OUT" | sed -n 's/^issue=//p') ;;
+    64) HELD_ISSUE="" ;;
+    *)
+        printf '%s\n' "$ISSUE_OUT" | grep '^next='
+        printf '/scope: --issue must be given at most once, as --issue=<owner>/<repo>#<number>\n' >&2
         exit 2
         ;;
 esac
@@ -614,6 +641,8 @@ read_prior_round "$SESSION"
 # only), written into the new session after opened=replaced, so a replaced
 # run stays in its fleet. No session or no key reads as none.
 PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
+# The finished run's held issue, carried across a replace the same way.
+PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
 set -- "$SESSION" "$PLUGIN_ROOT/skills/scope/koto-templates/scope.md" "$VARS_FILE" --attach-live
 [ "$CONTINUED" -eq 1 ] || set -- "$@" --replace-terminal
 set -- "$@" --wording "$WORDING"
@@ -643,6 +672,14 @@ if [ "$RC" -eq 0 ]; then
     FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
     bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
         || printf '%s: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$PROG" "$SESSION" "$SESSION" >&2
+    # The held issue: this invocation's --issue=, else the replaced run's.
+    # An attached session keeps the one it has when none is given.
+    case "$OUT" in *opened=replaced*) ;; *) PRIOR_ISSUE="" ;; esac
+    ISSUE_FOR="${HELD_ISSUE:-$PRIOR_ISSUE}"
+    if [ -n "$ISSUE_FOR" ]; then
+        bash "$HELD_ISSUE_SH" set "$SESSION" "$ISSUE_FOR" </dev/null >/dev/null 2>&1 \
+            || printf '%s: could not record the held issue in %s; run held-issue.sh set %s <owner/repo#N> to record it\n' "$PROG" "$SESSION" "$SESSION" >&2
+    fi
     printf 'session=%s\n' "$SESSION"
 else
     printf 'outcome=error\n'
