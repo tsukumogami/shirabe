@@ -4,9 +4,8 @@
 sessions (a root session and every session it dispatches) holds a unit of work
 by an open pull request that closes the unit's issue, and recognizes its own
 pull requests from a local record rather than from anything written on GitHub.
-It's off unless you turn it on, and nothing in this release changes behaviour
-yet: what lands first is the setting's reader, the fleet id every session
-carries, and the record later releases read and write.
+It's off unless you turn it on, and with it off, taking and releasing work
+behaves as it did before.
 
 ## When to turn it on
 
