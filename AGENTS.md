@@ -8,16 +8,20 @@ not just code review. These guidelines apply to any agent working on this repo.
 When adding or modifying a skill:
 
 1. **Write eval scenarios** in `skills/<name>/evals/evals.json`. A skill keeps
-   its description cases (`"grader": "description"`), which describe its key
-   behaviors and don't run: each has a prompt (what a real user would say),
-   expected output (what the skill should produce), and assertions
-   (objectively verifiable checks). It also keeps a `grader: script` case,
-   with `handoff` naming the target and `run` the command, for each hand-off
-   target the shape check derives from its koto templates. Every case
-   declares its `grader`, one of the two; the shape check refuses a case with
-   none or any other value. A description case never counts as coverage: a
-   skill with no script case is named by `scripts/check-evals-exist.sh` as
-   `warning: uncovered: <skill>`, which doesn't fail.
+   two kinds of case, and every case declares which in its `grader`; the shape
+   check refuses a case with none or any other value.
+   - A **description** (`"grader": "description"`) describes a key behaviour
+     in prose: a prompt (what a real user would say), expected output (what
+     the skill should produce), and assertions (objectively verifiable
+     checks). Descriptions never run.
+   - A **script-graded** case (`"grader": "script"`) names a command in `run`
+     and passes when it exits 0. A skill keeps one, with `handoff` naming the
+     target, for each hand-off target the shape check derives from its koto
+     templates.
+
+   Coverage counts script-graded cases only. A skill with none is
+   **uncovered**: `scripts/check-evals-exist.sh` and `run-evals.sh --all` name
+   it in a warning, `warning: uncovered: <skill>`, and neither fails on it.
 
 2. **Pass the skill gate.** A pull request's definition of done for a skill
    change is `scripts/check-skill.sh --changed <skill-name>`: `shirabe
@@ -26,9 +30,9 @@ When adding or modifying a skill:
    every other skill's that target it.
 
 3. **The release runs the script cases.** `/shirabe:release` runs every
-   skill's script cases and stops on any failing case until the person
+   skill's script-graded cases and stops on any failing case until the person
    releasing confirms it (see `.claude/shirabe-extensions/release.md`). No
-   path runs a graded scenario. To run a skill's script cases before then,
+   path runs a description. To run a skill's script cases before then,
    run `scripts/run-evals.sh <skill-name>` (see Running Evals below) and fix
    the skill if one fails.
 
@@ -45,42 +49,32 @@ Evals are co-located with their skill, not in a central directory:
 skills/<name>/
   SKILL.md
   evals/
-    evals.json                # This skill's eval scenarios + expectations
-    fixtures/                 # Optional. <eval-name>/<path> supplies the content
-                              # for a path that eval declares under files:;
-                              # files/<path> supplies it for the whole suite.
-    workspace/                # gitignored; created by run-evals.sh
-      iteration-N/
-        <eval-name>/
-          workspace/            # This scenario's working tree. Paths declared
-                                # under files: are materialized here before the run.
-          with_skill/outputs/   # Agent outputs with skill loaded, plus
-                                # post_run_tree/ and post_run_tree_manifest.txt:
-                                # the scenario working tree as the run left it
-          without_skill/outputs/ # Baseline outputs without skill
-          eval_metadata.json    # Prompt + resolved criteria for this eval
-          grading.json          # Pass/fail per assertion
-          timing.json           # Token count and duration
-        benchmark.json          # Aggregated results for this iteration
-        validation_summary.json # Machine-readable tally for this iteration
+    evals.json                # This skill's descriptions and script-graded cases
+    fixtures/                 # Optional. Files a description's premise names,
+                              # and shims the skill's script suites use
 ```
 
-A scenario's graded criteria come from its `expectations` key, falling back to
-`assertions` where a suite still uses the older name. A scenario that grades
-zero criteria fails the run: a suite reporting green having graded nothing is
-the failure this harness exists to prevent. Assertions about files a run was
-supposed to produce are graded against `post_run_tree/`, not against the
-agent's account of what it did.
+A script-graded case's `run` is checked against the containment rules in the
+header of `scripts/lib/script-cases.py` before it runs: its command is
+`scripts/check-handoff.sh` or a tracked script under `scripts/cases/`, and it
+runs in a closed environment from the repository root.
 
 ## Running Evals
 
-`scripts/run-evals.sh` runs script cases only, through
+`scripts/run-evals.sh` runs script-graded cases, through
 `scripts/lib/script-cases.py`, which has no code path to a model. A
-description case is listed as `DESCRIBED` and never run or counted; one with
+description is listed as `DESCRIBED` and never run or counted; a case with
 no or an unknown `grader` is listed as refused, and no flag or environment
-variable changes that. A selection that runs no script case says so, as
-`no case ran: <skill>: <why>`, and exits 0.
-It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
+variable changes that. A selection that runs no script-graded case (a skill
+whose cases are all descriptions, or a `--scenario` that matches none) prints
+one line in place of the total and exits 0:
+
+```text
+no case ran: <skill>: <why>
+```
+
+`--all` keeps its total, and adds `warning: uncovered: <skill>` for each
+uncovered skill. It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
 hand-off cases), and it runs on any host, macOS's `/bin/bash` 3.2 included.
 
 ```bash
@@ -97,33 +91,22 @@ scripts/run-evals.sh --all
 scripts/run-evals.sh --scenario <case-name> <skill-name>
 ```
 
-Exit status: 0 every script case passed (0 of 0 included), 1 a script case
-failed or was refused, or a usage error in the arguments `run-evals.sh` reads
-itself, 2 a usage error `script-cases.py` caught or a file it could not read
-or write, 3 a missing prerequisite (`python3`, `git`) or `--prep-only`, which
-prepared a graded run and is refused. The header of `scripts/run-evals.sh`
-lists every option.
+Exit status: 0 every script-graded case run passed, or the selection ran
+none; 1 a script-graded case failed or was refused, or a usage error in the
+arguments `run-evals.sh` reads itself; 2 a usage error `script-cases.py`
+caught or a file it could not read or write; 3 a missing prerequisite
+(`python3`, `git`). The header of `scripts/run-evals.sh` lists every option.
 
-### The preflight check during evals
+### The preflight check
 
-`scripts/run-evals.sh` exports `SHIRABE_PREFLIGHT_DISABLE=1`, which turns off
-the prerequisite check every skill body injects at load
-(`scripts/skill-preflight.sh`). Tier-2 fixtures put shim binaries under the
-working directory and prepend that directory to PATH; the check refuses to
-probe a binary that resolves under `$PWD` and says so, and since these evals
-are transcript-graded that block would silently change the input to every
-scenario in the corpus. Keep the variable set for every agent the harness
-spawns.
-
-The exception is an eval carrying `"preflight": "live"`. The harness gives
-those a different instruction: run with the variable cleared. They exist to
-prove the injected line still executes, and with the check switched off they
-would assert nothing. `skills/inflight/evals/evals.json` has the pair — one
-fixture skill whose declaration cannot be satisfied, one that every host meets
-— loaded from the self-contained fixture plugin under
-`skills/inflight/evals/fixtures/preflight-liveness/`. The deterministic half of
-the same assertion runs on every pull request in
-`scripts/skill-preflight_test.sh`.
+Every skill body injects a prerequisite check at load
+(`scripts/skill-preflight.sh`). The descriptions carrying
+`"preflight": "live"` in `skills/inflight/evals/evals.json` describe the pair
+that proves the injected line still executes — one fixture skill whose
+declaration cannot be satisfied, one that every host meets, under
+`skills/inflight/evals/fixtures/preflight-liveness/` — and, like every
+description, never run. What does run, on every pull request, is the
+deterministic half of the same assertion in `scripts/skill-preflight_test.sh`.
 
 ## Shell Scripts Target bash 3.2
 
@@ -206,8 +189,8 @@ fixtures under `hooks/testdata/question-guard/` and the guard switched off
 (`SHIRABE_PRE_ACTION_HOOK=off`), so the result doesn't rest on the guard's
 deny. A skill that opens a prompt states, in its `SKILL.md`, that it opens one
 only while the person is there to answer (`references/question-procedure.md`,
-step 5); the model-graded scenarios cover the agent's
-side of that, and no path runs them automatically.
+step 5); the skill's descriptions describe the agent's side of that, and
+they never run.
 
 ## Skill Quality Standards
 

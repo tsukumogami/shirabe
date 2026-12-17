@@ -269,18 +269,20 @@ a skill's koto loop, not after.
 
 Whenever a skill is created or updated, create or update its scenarios in
 `skills/<name>/evals/evals.json`. A skill keeps two kinds, and every case
-declares which with its `grader`. Its `grader: description` cases describe its
-behaviour and don't run: no path runs one, not the pull request, the release
-or a schedule, and none counts as coverage. Its `grader: script`
-cases run a command and need no model. A skill whose koto templates hand off
-to another skill needs a `grader: script` case per hand-off target, which the
-shape check derives from the templates and requires.
+declares which with its `grader`. Its descriptions (`"grader": "description"`)
+describe its behaviour and never run: no path runs one, not the pull request,
+the release or a schedule. Its script-graded cases (`"grader": "script"`) run
+a command and need no model. Coverage counts script-graded cases only: a
+skill with none is uncovered, and the eval tooling names it in a warning,
+`warning: uncovered: <skill>`, not a failure. A skill whose koto templates
+hand off to another skill needs a script-graded case per hand-off target,
+which the shape check derives from the templates and requires.
 
 The pull request's definition of done is `scripts/check-skill.sh --changed
 <skill>` (see `.claude/shirabe-extensions/README.md`). It checks the
 scenarios' shape along with the skill's Markdown, templates and the script
-suites the change touches, then runs the skill's own script cases and every
-case other skills keep on their hand-offs to it. CI runs every suite.
+suites the change touches, then runs the skill's own script-graded cases and
+every case other skills keep on their hand-offs to it. CI runs every suite.
 
 The shape check still holds the tier-2 rule: each tier-2 scenario names the
 behaviour it exercises in `"behaviour"`, and exactly one scenario per
@@ -288,13 +290,14 @@ behaviour carries `"release": true`, so a new tier-2 scenario either joins a
 behaviour or starts one and marks itself `release`.
 
 `/shirabe:release` runs the eval check declared in
-`.claude/shirabe-extensions/release.md`, which runs every skill's script
-cases, changed or not, and stops the release on any failing case until a
-person confirms it.
+`.claude/shirabe-extensions/release.md`, which runs every skill's
+script-graded cases, changed or not, and stops the release on any failing
+case until a person confirms it.
 
 For a local run, use `scripts/run-evals.sh <skill>`. It runs the skill's
-script cases on any host, macOS's bash 3.2 included, and refuses its graded
-ones.
+script-graded cases on any host, macOS's bash 3.2 included, and lists its
+descriptions without running them. A skill with only descriptions prints
+`no case ran: <skill>: <why>` and exits 0.
 
 ## Directory Structure
 

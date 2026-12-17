@@ -169,16 +169,17 @@ mktempdir() {
 # Exemptions - shell that CI runs and this deliberately does not floor-check:
 #
 #   scripts/run-evals.sh (run-evals.yml)
-#       Drives the `claude` CLI against live models. It now runs from the
-#       maintainer's /shirabe:release session, through scripts/release-eval-check.sh
-#       as declared in .claude/shirabe-extensions/release.md, on a release host
-#       that has bash 4 (the extension says so), and on workflow_dispatch. An
-#       operator tool that cannot run offline or in a container; no skill runs
-#       it on an adopter's machine, where /bin/bash may be 3.2.
+#       Parses its arguments and hands the selection to
+#       scripts/lib/script-cases.py, or a --withhold run to the ablation
+#       harness. It runs from the maintainer's /shirabe:release session,
+#       through scripts/release-eval-check.sh as declared in
+#       .claude/shirabe-extensions/release.md, and on workflow_dispatch. Its
+#       own suite runs it under /bin/bash, so it holds to bash 3.2, but no
+#       skill runs it on an adopter's machine, so it stays off the floor.
 #   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (build-and-test.yml)
-#       The runner's own suite, run offline against a stub claude on ubuntu
-#       runners. It tests an operator tool that never reaches a user's macOS
-#       /bin/bash, so it stays off the floor with the runner.
+#       The runner's own suite, run offline on ubuntu runners with a failing
+#       stub claude first on PATH, which shows no run starts one. It tests an
+#       operator tool, so it stays off the floor with the runner.
 #   scripts/ablation/ (build-and-test.yml and ci-static.yml)
 #       The runner's ablation mode and its checks: an operator tool that
 #       starts model sessions, plus repository lint over pull requests. No

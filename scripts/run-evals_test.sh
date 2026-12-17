@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# run-evals_test.sh -- test harness for scripts/run-evals.sh: the session
-# classifier the graded path used, and the script-case runner every selection
-# now goes to (scripts/lib/script-cases.py), with the changed-since-tag list.
+# run-evals_test.sh -- test harness for scripts/run-evals.sh and the
+# script-case runner every selection goes to (scripts/lib/script-cases.py).
 #
 # Usage: bash scripts/run-evals_test.sh
 #
@@ -17,13 +16,14 @@
 # fixture scripts under scripts/cases/ its cases name, so nothing is written
 # into this checkout.
 #
-# Four groups:
-#   classifier cases run scripts/lib/classify-eval-session.py against the
-#   fixture transcripts directly;
-#   runner cases run scripts/run-evals.sh end to end: the fixture skill in the
-#   copy, and /deliver's hand-off case on this tree and on a mutated copy
-#   (those need koto, which check-handoff.sh compiles the templates with);
-#   selection cases run --list-changed against a throwaway repository;
+# Groups:
+#   runner cases run scripts/run-evals.sh end to end on the fixture skills in
+#   the copy: script, refused and description cases, the options, --list (with
+#   no claude on PATH) and the options that are gone;
+#   a cloud store in the caller's shell, which the case environment drops;
+#   the shirabe a case runs, picked before any case runs;
+#   /deliver's hand-off case on this tree and on a mutated copy (those need
+#   koto, which check-handoff.sh compiles the templates with);
 #   dispatch cases check .github/workflows/run-evals.yml as text and run its
 #   `Run evals` block under /bin/bash: on the fixture copy, on each input it
 #   must refuse, and on this tree for /deliver (koto again), along with the
@@ -34,12 +34,11 @@ set -uo pipefail
 
 # The cases set these themselves; a value from the caller's shell would change
 # what the runner does.
-unset EVAL_MODEL STUB_CLAUDE_RECORD RUN_EVALS_REPO_ROOT RUN_EVALS_SKILLS_DIR SHIRABE_BIN
+unset EVAL_MODEL STUB_CLAUDE_RECORD RUN_EVALS_SKILLS_DIR SHIRABE_BIN
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 RUNNER="$SCRIPT_DIR/run-evals.sh"
-CLASSIFY="$SCRIPT_DIR/lib/classify-eval-session.py"
 FIXTURES="$SCRIPT_DIR/run-evals/fixtures"
 
 PASS_COUNT=0
@@ -53,219 +52,6 @@ ktg_on_exit cleanup
 
 RC=0
 OUT=""
-
-# -- classifier -------------------------------------------------------------
-
-classify() { # classify <command> <transcript> [<requested-mode>]
-  RC=0
-  OUT=$(python3 "$CLASSIFY" "$@" 2>&1) || RC=$?
-}
-
-field() { # field <name> -- read one field of the last verdict JSON in OUT
-  printf '%s' "$OUT" | python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"
-}
-
-# The six fixtures are real captures (see each file's header). The inline
-# transcripts further down are hand-written, and only for shapes no real run
-# has produced here: an ExitPlanMode, a denial with no denial record.
-
-classify verdict "$FIXTURES/plan-mode.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = not_executed ] \
-  && [ "$(field permission_mode)" = plan ] \
-  && [ "$(field executing_calls_ran)" = 2 ]; then
-  pass "real plan-mode session: not_executed although its read-only command and plan-file Write ran"
-else
-  fail "plan-mode transcript (rc=$RC): $OUT"
-fi
-
-classify verdict "$FIXTURES/all-denied.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = not_executed ] \
-  && [ "$(field executing_calls)" = 3 ] && [ "$(field permission_denials)" = 3 ] \
-  && [ "$(field executing_calls_ran)" = 0 ]; then
-  pass "real all-denied session: three calls, three denials, not_executed"
-else
-  fail "all-denied transcript (rc=$RC): $OUT"
-fi
-
-classify verdict "$FIXTURES/all-failed.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = executed ] \
-  && [ "$(field executing_calls_ran)" = 2 ] && [ "$(field permission_denials)" = 0 ]; then
-  pass "real session whose every command exited nonzero: executed (exit 2 territory, not 4)"
-else
-  fail "all-failed transcript (rc=$RC): $OUT"
-fi
-
-classify verdict "$FIXTURES/executed.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = executed ] \
-  && [ "$(field permission_mode)" = acceptEdits ] \
-  && [ "$(field executing_calls_ran)" = 2 ]; then
-  pass "real graded run: a subagent's Write and the parent's Bash both count; later inits ignored"
-else
-  fail "executed transcript (rc=$RC): $OUT"
-fi
-
-classify verdict "$FIXTURES/executed.jsonl"
-if grep -q "^I ran iteration 2" <<<"$(field result_text)"; then
-  pass "real graded run: the final message is the last of its three result messages"
-else
-  fail "executed transcript final message: $(field result_text)"
-fi
-
-cat > "$T/exit-plan-then-stop.jsonl" <<'EOF'
-{"type":"system","subtype":"init","permissionMode":"acceptEdits"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_e1","name":"Bash","input":{"command":"ls"}}]},"parent_tool_use_id":null}
-{"type":"user","message":{"content":[{"tool_use_id":"toolu_e1","type":"tool_result","content":"a","is_error":false}]},"parent_tool_use_id":null}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_e2","name":"ExitPlanMode","input":{"plan":"p"}}]},"parent_tool_use_id":null}
-{"type":"user","message":{"content":[{"tool_use_id":"toolu_e2","type":"tool_result","content":"not approved","is_error":true}]},"parent_tool_use_id":null}
-{"type":"result","subtype":"success","result":"stopped","permission_denials":[]}
-EOF
-classify verdict "$T/exit-plan-then-stop.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = not_executed ] && [ "$(field exit_plan_mode)" = True ]; then
-  pass "ExitPlanMode outside plan mode with nothing run after it: not_executed"
-else
-  fail "exit-plan-then-stop (rc=$RC): $OUT"
-fi
-
-cat > "$T/exit-plan-then-run.jsonl" <<'EOF'
-{"type":"system","subtype":"init","permissionMode":"acceptEdits"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_r1","name":"ExitPlanMode","input":{"plan":"p"}}]},"parent_tool_use_id":null}
-{"type":"user","message":{"content":[{"tool_use_id":"toolu_r1","type":"tool_result","content":"ok","is_error":false}]},"parent_tool_use_id":null}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_r2","name":"Bash","input":{"command":"python3 grade.py"}}]},"parent_tool_use_id":null}
-{"type":"user","message":{"content":[{"tool_use_id":"toolu_r2","type":"tool_result","content":"Exit code 1","is_error":true}]},"parent_tool_use_id":null}
-{"type":"result","subtype":"success","result":"ran","permission_denials":[]}
-EOF
-classify verdict "$T/exit-plan-then-run.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = executed ]; then
-  pass "ExitPlanMode outside plan mode followed by a command that ran: executed"
-else
-  fail "exit-plan-then-run (rc=$RC): $OUT"
-fi
-
-# Cut short before any denial record: the tool-result text is the fallback.
-cat > "$T/denied-text-only.jsonl" <<'EOF'
-{"type":"system","subtype":"init","permissionMode":"acceptEdits"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_t1","name":"Bash","input":{"command":"gh pr list"}}]},"parent_tool_use_id":null}
-{"type":"user","message":{"content":[{"tool_use_id":"toolu_t1","type":"tool_result","content":"This command requires approval","is_error":true}]},"parent_tool_use_id":null}
-EOF
-classify verdict "$T/denied-text-only.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = not_executed ] && [ "$(field permission_denials)" = 1 ]; then
-  pass "a denial with no denial record is recognised by its text"
-else
-  fail "denied-text-only (rc=$RC): $OUT"
-fi
-
-# A session with background agents ends each turn with its own result message.
-# A denial recorded in an earlier one still counts, and the final message is
-# the last one.
-cat > "$T/multi-result.jsonl" <<'EOF'
-{"type":"system","subtype":"init","permissionMode":"acceptEdits"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_m1","name":"Bash","input":{"command":"gh pr list"}}]},"parent_tool_use_id":null}
-{"type":"user","message":{"content":[{"tool_use_id":"toolu_m1","type":"tool_result","content":"denied"}]},"parent_tool_use_id":null}
-{"type":"result","subtype":"success","result":"first turn","permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_m1"}],"parent_tool_use_id":null}
-{"type":"result","subtype":"success","result":"final turn","permission_denials":[],"parent_tool_use_id":null}
-EOF
-classify verdict "$T/multi-result.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = not_executed ] \
-  && [ "$(field permission_denials)" = 1 ] && [ "$(field result_text)" = "final turn" ]; then
-  pass "several result messages: every denial counts, the last message is the final one"
-else
-  fail "several result messages (rc=$RC): $OUT"
-fi
-
-: > "$T/empty.jsonl"
-classify verdict "$T/empty.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = unknown ]; then
-  pass "empty transcript: unknown, not a claim either way"
-else
-  fail "empty transcript (rc=$RC): $OUT"
-fi
-
-classify report "$FIXTURES/plan-mode.jsonl" acceptEdits
-if [ "$RC" -eq 4 ] \
-  && grep -q "NESTED SESSION DID NOT EXECUTE" <<<"$OUT" \
-  && grep -q "Permission mode in effect: plan" <<<"$OUT" \
-  && grep -q "Permission mode requested: acceptEdits" <<<"$OUT"; then
-  pass "report on plan-mode: exit 4, named failure, mode in effect and mode requested"
-else
-  fail "report on plan-mode (rc=$RC): $OUT"
-fi
-
-classify report "$FIXTURES/executed.jsonl" acceptEdits
-if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then
-  pass "report on executed: exit 0, silent"
-else
-  fail "report on executed (rc=$RC): $OUT"
-fi
-
-classify report "$FIXTURES/executed.jsonl" dontAsk
-if [ "$RC" -eq 0 ] && grep -q "ran in permission mode acceptEdits, not the dontAsk" <<<"$OUT"; then
-  pass "report on executed in another mode: exit 0, with a note naming both modes"
-else
-  fail "report on a mode mismatch (rc=$RC): $OUT"
-fi
-
-# The session ended while its with-skill agent still ran: it executed, so the
-# exit stays 0, but the stopped agent is named with its status, and the one
-# that completed is not.
-classify verdict "$FIXTURES/agent-stopped.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = executed ] && [ "$(field agents_launched)" = 2 ] \
-  && [ "$(field unfinished_agents)" = "[{'description': 'With-skill execute eval run', 'status': 'stopped'}]" ]; then
-  pass "real stopped-agent session: two agents launched, only the stopped one is listed, with its status"
-else
-  fail "agent-stopped verdict (rc=$RC): $OUT"
-fi
-classify report "$FIXTURES/agent-stopped.jsonl" acceptEdits
-if [ "$RC" -eq 0 ] && grep -q "EVAL AGENT DID NOT FINISH" <<<"$OUT" \
-  && grep -q "Did not finish: With-skill execute eval run (status: stopped)" <<<"$OUT" \
-  && ! grep -q "Did not finish: Baseline" <<<"$OUT"; then
-  pass "report on a stopped agent: exit 0, named failure, the stopped agent and its status"
-else
-  fail "report on a stopped agent (rc=$RC): $OUT"
-fi
-# A session that ran its agents in the foreground and waited: both complete,
-# none is listed, and the report says nothing.
-classify verdict "$FIXTURES/agents-foreground.jsonl"
-if [ "$RC" -eq 0 ] && [ "$(field verdict)" = executed ] && [ "$(field agents_launched)" = 2 ] \
-  && [ "$(field unfinished_agents)" = "[]" ]; then
-  pass "real foreground session: two agents launched, none listed as unfinished"
-else
-  fail "agents-foreground verdict (rc=$RC): $OUT"
-fi
-classify report "$FIXTURES/agents-foreground.jsonl" acceptEdits
-if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then
-  pass "report on a foreground session: exit 0, silent"
-else
-  fail "report on a foreground session (rc=$RC): $OUT"
-fi
-# unfinished, for a run where some scenarios graded: the unfinished agents
-# alone, never the did-not-execute claim, and nothing when all completed.
-classify unfinished "$FIXTURES/agent-stopped.jsonl"
-if [ "$RC" -eq 0 ] && grep -q "Did not finish: With-skill execute eval run (status: stopped)" <<<"$OUT" \
-  && ! grep -q "DID NOT EXECUTE" <<<"$OUT"; then
-  pass "unfinished on a stopped agent: exit 0, the agent and its status only"
-else
-  fail "unfinished on a stopped agent (rc=$RC): $OUT"
-fi
-classify unfinished "$FIXTURES/agents-foreground.jsonl"
-if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then
-  pass "unfinished on a foreground session: exit 0, silent"
-else
-  fail "unfinished on a foreground session (rc=$RC): $OUT"
-fi
-
-classify report "$T/missing.jsonl" acceptEdits
-if [ "$RC" -eq 2 ] && ! grep -q "NESTED SESSION DID NOT EXECUTE" <<<"$OUT"; then
-  pass "report on a missing transcript: exit 2, no not-executed claim"
-else
-  fail "report on a missing transcript (rc=$RC): $OUT"
-fi
-
-classify result-text "$FIXTURES/plan-mode.jsonl"
-if [ "$RC" -eq 0 ] && grep -q "started in plan mode" <<<"$OUT"; then
-  pass "result-text prints the session's final message"
-else
-  fail "result-text (rc=$RC): $OUT"
-fi
 
 # -- runner -----------------------------------------------------------------
 
@@ -544,12 +330,17 @@ else
   fail "default run (rc=$RC): $OUT"
 fi
 
-run_tree --prep-only fx
-if [ "$RC" -eq 3 ] && has "--prep-only prepares a model-graded run" && [ ! -d "$TREE/skills/fx/evals/workspace" ]; then
-  pass "--prep-only is refused with exit 3 and prepares nothing"
-else
-  fail "--prep-only (rc=$RC): $OUT"
-fi
+# The graded path's options are gone: each is an unknown option, exit 1, and
+# prepares nothing.
+for gone in --prep-only --validate --list-changed; do
+  run_tree "$gone" fx
+  if [ "$RC" -eq 1 ] && has "Error: unknown option '$gone'" && ! has "script cases:" \
+    && [ ! -d "$TREE/skills/fx/evals/workspace" ]; then
+    pass "$gone is an unknown option, exit 1"
+  else
+    fail "$gone (rc=$RC): $OUT"
+  fi
+done
 
 run_tree --bogus fx
 if [ "$RC" -eq 1 ] && has "unknown option '--bogus'"; then
@@ -563,6 +354,24 @@ if [ "$RC" -eq 0 ] && has "Skills with evals:" && has "  fx (17 evals)" && has "
   pass "--list keeps its behaviour"
 else
   fail "--list (rc=$RC): $OUT"
+fi
+
+# --list needs no claude and no koto: a PATH holding python3 and the system
+# tools only.
+LISTBIN="$T/list-bin"
+mkdir -p "$LISTBIN"
+ln -s "$(command -v python3)" "$LISTBIN/python3"
+if PATH="$LISTBIN:/usr/bin:/bin" command -v claude >/dev/null; then
+  fail "a claude in /usr/bin or /bin: the no-claude --list run cannot be made"
+else
+  RC=0
+  OUT=$(cd "$T" && PATH="$LISTBIN:/usr/bin:/bin" bash "$TREE/scripts/run-evals.sh" --list 2>&1) || RC=$?
+  if [ "$RC" -eq 0 ] && has "  fx (17 evals)" && has "  two (2 evals)" && has "  desc (2 evals)" \
+    && ! has "claude CLI not found"; then
+    pass "--list with no claude on PATH lists every skill with evals, exit 0"
+  else
+    fail "--list with no claude (rc=$RC): $OUT"
+  fi
 fi
 
 if record_empty; then
@@ -822,17 +631,17 @@ else
   }
   run_real "$FIXTURES/bin:$PATH"
   PLAIN_OUT="$OUT"
-  refused_all=yes
+  described_all=yes
   i=1
   while [ "$i" -le 33 ]; do
-    case "$OUT" in *"DESCRIBED $i "*) ;; *) refused_all="no ($i)" ;; esac
+    case "$OUT" in *"DESCRIBED $i "*) ;; *) described_all="no ($i)" ;; esac
     i=$((i + 1))
   done
   if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
-    && has "script cases: 2 of 2 passed" && [ "$refused_all" = yes ] && record_empty; then
+    && has "script cases: 2 of 2 passed" && [ "$described_all" = yes ] && record_empty; then
     pass "deliver on /bin/bash: cases 34 and 35 pass, cases 1 to 33 are listed as descriptions, 2 of 2 passed, exit 0, no claude call"
   else
-    fail "deliver (rc=$RC, described all: $refused_all): $OUT"
+    fail "deliver (rc=$RC, described all: $described_all): $OUT"
   fi
 
   run_real "$FIXTURES/bin:$PATH" ANTHROPIC_API_KEY=sk-test ANTHROPIC_AUTH_TOKEN=tok-test \
@@ -897,87 +706,6 @@ else
     fail "script-cases.py on the mutated copy (rc=$RC): $OUT"
   fi
   rm -rf "$MT"
-fi
-
-# -- changed-since-tag selection --------------------------------------------
-
-# A throwaway repository with its own tags. RUN_EVALS_REPO_ROOT points git at
-# it and RUN_EVALS_SKILLS_DIR at its skills/, so the selection never reads
-# this checkout's history. --list-changed keeps its behaviour: it prints the
-# selection and runs nothing.
-REPO="$T/repo"
-mkdir -p "$REPO"
-git_in "$REPO" init -q
-make_skill() { # make_skill <name> -- a skill with one graded scenario
-  mkdir -p "$REPO/skills/$1/evals"
-  echo "# $1" > "$REPO/skills/$1/SKILL.md"
-  printf '{"skill_name": "%s", "evals": [{"id": 1, "name": "%s-scenario", "prompt": "p", "expected_output": "o", "files": [], "expectations": ["stub criterion"]}]}\n' "$1" "$1" \
-    > "$REPO/skills/$1/evals/evals.json"
-}
-make_skill alpha
-make_skill beta
-make_skill gamma
-mkdir -p "$REPO/skills/noevals"
-echo "# no evals" > "$REPO/skills/noevals/SKILL.md"
-echo "notes" > "$REPO/skills/gamma/notes.md"
-git_in "$REPO" add -A
-git_in "$REPO" commit -q -m init
-
-run_select() { # run_select <runner args...>
-  RC=0
-  OUT=$(cd "$T" && RUN_EVALS_REPO_ROOT="$REPO" RUN_EVALS_SKILLS_DIR="$REPO/skills" \
-    STUB_CLAUDE_RECORD="$RECORD" PATH="$FIXTURES/bin:$PATH" TMPDIR="$T" bash "$RUNNER" "$@" 2>&1) || RC=$?
-}
-
-run_select --list-changed
-if [ "$RC" -eq 0 ] && has "No v* tag found" \
-  && [ "$(printf '%s\n' "$OUT" | grep -v '^No v' | tr '\n' ' ')" = "alpha beta gamma " ]; then
-  pass "selection: with no v* tag every skill with evals is listed, and the note says so"
-else
-  fail "selection, no tag (rc=$RC): $OUT"
-fi
-
-git_in "$REPO" tag v0.1.0
-echo "changed" >> "$REPO/skills/alpha/SKILL.md"
-printf '{"skill_name": "beta", "evals": [{"id": 1, "name": "beta-scenario", "prompt": "p2", "expected_output": "o", "files": [], "expectations": ["stub criterion"]}]}\n' \
-  > "$REPO/skills/beta/evals/evals.json"
-echo "changed" >> "$REPO/skills/noevals/SKILL.md"
-git_in "$REPO" commit -q -am "change alpha, beta's evals, and a skill without evals"
-
-run_select --list-changed
-if [ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | tr '\n' ' ')" = "alpha beta " ]; then
-  pass "selection: --list-changed prints a changed skill and an evals/-only change, not gamma or a skill without evals"
-else
-  fail "selection, --list-changed (rc=$RC): $OUT"
-fi
-
-make_skill delta
-git_in "$REPO" add -A
-git_in "$REPO" commit -q -m "add delta"
-git_in "$REPO" mv skills/gamma/notes.md skills/delta/notes.md
-git_in "$REPO" commit -q -m "move a file from gamma to delta"
-run_select --list-changed
-if [ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | tr '\n' ' ')" = "alpha beta delta gamma " ]; then
-  pass "selection: a rename selects both the skill the file left and the one it joined"
-else
-  fail "selection, rename (rc=$RC): $OUT"
-fi
-
-# A root git cannot read is an error, not "no tag" selecting every skill.
-mkdir -p "$T/not-a-repo"
-RC=0
-OUT=$(cd "$T" && RUN_EVALS_REPO_ROOT="$T/not-a-repo" RUN_EVALS_SKILLS_DIR="$REPO/skills" \
-  PATH="$FIXTURES/bin:$PATH" GIT_CEILING_DIRECTORIES="$T" bash "$RUNNER" --list-changed 2>&1) || RC=$?
-if [ "$RC" -eq 2 ] && has "is not a git repository" && ! has "No v* tag found"; then
-  pass "selection: a repository root git cannot read exits 2 instead of selecting everything"
-else
-  fail "selection, unreadable root (rc=$RC): $OUT"
-fi
-
-if record_empty; then
-  pass "selection: no run started claude"
-else
-  fail "selection started claude: $(cat "$RECORD")"
 fi
 
 # -- the run-evals.yml dispatch ---------------------------------------------
@@ -1133,7 +861,7 @@ if [ -s "$BLOCK" ] && grep -q 'scripts/run-evals.sh' "$BLOCK"; then
     fail "dispatch SKILL empty (block rc=$BLOCK_RC, direct rc=$RC): block [$BLOCK_OUT] direct [$OUT]"
   fi
 
-  for value in '--withhold=x' '--prep-only' '--validate' '--all' 'fx;touch pwned' '../fx' 'Fx'; do
+  for value in '--withhold=x' '--list' '--help' '--all''fx;touch pwned' '../fx' 'Fx'; do
     run_block "$TREE" "$value"
     want="Error: the skill input must be empty or a skill name matching [a-z0-9][a-z0-9-]*, got '$value'"
     if [ "$RC" -eq 1 ] && [ "$OUT" = "$want" ] && ! has "script cases:" && ! has "ablation" \
@@ -1151,17 +879,17 @@ if ! command -v koto >/dev/null; then
   fail "koto is not on PATH: the dispatch block's /deliver run on this tree was not checked"
 else
   run_block "$REPO_ROOT" deliver
-  refused_all=yes
+  described_all=yes
   i=1
   while [ "$i" -le 33 ]; do
-    case "$OUT" in *"DESCRIBED $i "*) ;; *) refused_all="no ($i)" ;; esac
+    case "$OUT" in *"DESCRIBED $i "*) ;; *) described_all="no ($i)" ;; esac
     i=$((i + 1))
   done
   if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
-    && has "script cases: 2 of 2 passed" && [ "$refused_all" = yes ] && record_empty; then
+    && has "script cases: 2 of 2 passed" && [ "$described_all" = yes ] && record_empty; then
     pass "dispatch: SKILL=deliver on this tree passes cases 34 and 35, lists 1 to 33 as descriptions, 2 of 2 passed, exit 0"
   else
-    fail "dispatch SKILL=deliver (rc=$RC, described all: $refused_all): $OUT"
+    fail "dispatch SKILL=deliver (rc=$RC, described all: $described_all): $OUT"
   fi
 fi
 
@@ -1186,29 +914,22 @@ if [ "$RC" -eq 0 ] && has "script cases: 1 of 1 passed"; then
 else
   fail "arguments --scenario (rc=$RC): $OUT"
 fi
-run_tree_sh --prep-only fx
-if [ "$RC" -eq 3 ] && has "Error: --prep-only prepares a model-graded run, and graded cases don't run;"; then
-  pass "arguments: --prep-only fx is refused, exit 3"
-else
-  fail "arguments --prep-only (rc=$RC): $OUT"
-fi
 run_tree_sh --list
-list_rc=$RC
-run_tree_sh --list-changed
-if [ "$list_rc" -eq 0 ] && [ "$RC" -eq 0 ]; then
-  pass "arguments: --list and --list-changed exit 0"
+if [ "$RC" -eq 0 ] && has "  fx (17 evals)"; then
+  pass "arguments: --list exits 0"
 else
-  fail "arguments --list (rc=$list_rc), --list-changed (rc=$RC): $OUT"
+  fail "arguments --list (rc=$RC): $OUT"
 fi
-run_tree_sh --validate fx
-if [ "$RC" -eq 2 ] && has "Error: no iterations found in"; then
-  pass "arguments: --validate fx finds no iterations, exit 2"
+run_tree_sh desc
+if [ "$RC" -eq 0 ] && has "no case ran: desc:" && ! has "script cases:"; then
+  pass "arguments: desc, only descriptions, says no case ran, exit 0"
 else
-  fail "arguments --validate (rc=$RC): $OUT"
+  fail "arguments desc (rc=$RC): $OUT"
 fi
 run_tree_sh --help
-if [ "$RC" -eq 1 ]; then
-  pass "arguments: --help exits 1"
+if [ "$RC" -eq 1 ] && has "--scenario <a,b,...>" && has "--summary-out <file>" && has "--list" \
+  && ! has "prep-only" && ! has "validate" && ! has "list-changed"; then
+  pass "arguments: --help names only the surviving options, exit 1"
 else
   fail "arguments --help (rc=$RC): $OUT"
 fi

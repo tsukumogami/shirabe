@@ -8,7 +8,7 @@ docs/designs/current/DESIGN-evals-at-release.md (Decision 3, Security Considerat
 Usage:
   eval-pass-rates.py merge --previous <file or ->... [--no-baseline-reason <text>]
       [--summary <file>]... [--selected <skill>]... --version <v>
-      --last-tag <tag or ''> [--confirmed <a,b>] [--tolerance <rate>] --out <file>
+      --last-tag <tag or ''> [--confirmed <a,b>] --out <file>
   eval-pass-rates.py stamp --record <file> --version <v> [--measured <skill>]...
 
 merge
@@ -49,8 +49,7 @@ merge
     scenario set. "regressed" when the case passed there or the skill's rate
     is below that entry's; otherwise "still failing" when the case failed
     there; otherwise "failing, no baseline".
-  - The exit never reads the baseline, and --tolerance, still accepted as a
-    rate from 0 to 1, changes nothing. Any failing case exits 5, the output
+  - The exit never reads the baseline. Any failing case exits 5, the output
     ending with "confirm: RELEASE_CONFIRMED_DROPS=<every skill with a failing
     case>", unless --confirmed names every one of those skills, when it
     prints "confirmed: <skill>" for each and exits 0.
@@ -425,14 +424,6 @@ def cmd_merge(args):
         if not SKILL_RE.match(name):
             raise UsageError("--selected has an invalid skill name")
     confirmed = set(parse_skill_list(args.confirmed, "--confirmed"))
-    try:
-        tolerance = float(args.tolerance)
-    except ValueError:
-        raise UsageError("--tolerance is not a number")
-    if not math.isfinite(tolerance) or tolerance < 0 or tolerance > 1:
-        raise UsageError("--tolerance is not a rate from 0 to 1")
-    # Accepted and checked so a caller that still passes it keeps working;
-    # a script run's exit never reads the baseline, so it changes nothing.
 
     history, baseline_warnings = compose_baseline(args.previous, args.no_baseline_reason)
     for message in baseline_warnings:
@@ -531,7 +522,6 @@ def main(argv):
     merge.add_argument("--version", required=True)
     merge.add_argument("--last-tag", required=True)
     merge.add_argument("--confirmed", default="")
-    merge.add_argument("--tolerance", default="0")
     merge.add_argument("--out", required=True)
     stamp = sub.add_parser("stamp")
     stamp.error = parser.error

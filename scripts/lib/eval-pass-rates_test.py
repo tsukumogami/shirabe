@@ -67,11 +67,10 @@ class Case(unittest.TestCase):
         return proc.returncode, proc.stdout + proc.stderr
 
     def merge(self, previous, summaries, selected, confirmed="", last_tag="v0.23.0",
-              version="0.24.0", reason="", tolerance=None):
+              version="0.24.0", reason="", extra=()):
         args = ["merge", "--version", version,
                 "--last-tag", last_tag, "--out", self.out, "--confirmed", confirmed]
-        if tolerance is not None:
-            args += ["--tolerance", tolerance]
+        args += list(extra)
         for path in ([previous] if isinstance(previous, str) else previous):
             args += ["--previous", path]
         if reason:
@@ -239,11 +238,12 @@ class PreviousRecordTest(Case):
         self.assertEqual(self.merge("-", [], [], confirmed="a;b")[0], 2)
         self.assertEqual(self.run_tool()[0], 2)
 
-    def test_invalid_tolerance_is_usage(self):
-        for value in ("x", "-0.1", "1.5", "nan"):
-            with self.subTest(value=value):
-                rc, out = self.merge("-", [], [], tolerance=value)
-                self.assertEqual(rc, 2, out)
+    def test_tolerance_is_gone(self):
+        # It only ever tuned the model-graded path; a caller still passing it
+        # is told, not silently ignored.
+        rc, out = self.merge("-", [], [], extra=["--tolerance", "0.05"])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("--tolerance", out)
 
 
 class StampTest(Case):
@@ -312,10 +312,10 @@ class ScriptRunTest(Case):
 
     THIS_RUN = [("a", "fail"), ("b", "pass")]
 
-    def deliver_run(self, previous, confirmed="", tolerance=None):
+    def deliver_run(self, previous, confirmed=""):
         summ = self.script_summary({"deliver": script_summary_entry(self.THIS_RUN)})
         return self.merge(previous, [summ], ["deliver"], confirmed=confirmed,
-                          tolerance=tolerance, last_tag="v0.40.0", version="0.41.0")
+                          last_tag="v0.40.0", version="0.41.0")
 
     def baseline(self, cases, **kwargs):
         return self.write(record({"deliver": script_record_entry(cases, **kwargs)},
@@ -442,15 +442,6 @@ class ScriptRunTest(Case):
         self.assertEqual(brief["exit_code"], 2)
         self.assertNotIn("pass_rate", brief)
 
-    def test_tolerance_changes_nothing(self):
-        prev = self.baseline([("a", "pass"), ("b", "pass")])
-        rc, out = self.deliver_run(prev)
-        rc1, out1 = self.deliver_run(prev, tolerance="1")
-        self.assertEqual((rc, rc1), (5, 5), out1)
-        self.assertIn("case deliver/a: regressed\n", out1)
-        self.assertEqual(out1.strip().splitlines()[-1],
-                         "confirm: RELEASE_CONFIRMED_DROPS=deliver")
-
     def bad_cases(self):
         secret = "SECRETVALUE"
         good = script_record_entry([("a", "pass")])
@@ -523,8 +514,8 @@ class ScriptRunTest(Case):
                 self.assertNotIn("ignored", out)
                 self.assertNotIn("uncovered", self.result()["skills"]["deliver"])
 
-    def test_a_graded_summary_is_ignored(self):
-        graded = self.write({"schema": "run-evals-summary/v1", "skills": {"brief": {
+    def test_a_summary_under_another_schema_is_ignored(self):
+        graded = self.write({"schema": "other-summary/v1", "skills": {"brief": {
             "runs": 1, "runs_passed": 1, "assertions_passed": 9, "assertions_graded": 10,
             "models": ["sonnet"], "exit_code": 0}}})
         rc, out = self.merge("-", [graded], ["brief"])

@@ -694,6 +694,37 @@ with_row() {
 }
 RECORDED_PATHS='scripts/**,docs/guides/*.md'
 
+# A recorded path with no glob characters that names no file in the tree is
+# covered: the file it filtered on is gone. One that still exists, and a
+# recorded glob that matches nothing, keep the rule.
+tree "$T/tree-path-gone"
+with_row "$T/tree-path-gone" pr "$RECORDED_PATHS,tools/gone.yml" - -
+tree_guard "$T/tree-path-gone"
+GONE_RC=$RC GONE_OUT=$OUT
+tree "$T/tree-path-kept"
+with_row "$T/tree-path-kept" pr "$RECORDED_PATHS,tools/kept.yml" - -
+mkdir -p "$T/tree-path-kept/tools"
+: >"$T/tree-path-kept/tools/kept.yml"
+tree_guard "$T/tree-path-kept"
+if [ "$GONE_RC" -eq 0 ] && [ "$RC" -eq 1 ] \
+    && grep -qF "layout rules hold" <<<"$GONE_OUT" \
+    && has "list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches tools/kept.yml" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a recorded path naming no file is covered; one that still exists is held to the entry"
+else
+    fail "recorded path gone (rc=$GONE_RC): $GONE_OUT; recorded path kept (rc=$RC): $OUT"
+fi
+tree "$T/tree-glob-gone"
+with_row "$T/tree-glob-gone" pr "$RECORDED_PATHS,tools/*.yml" - -
+tree_guard "$T/tree-glob-gone"
+if [ ! -e "$T/tree-glob-gone/tools" ] && [ "$RC" -eq 1 ] \
+    && has "list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches tools/*.yml" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a recorded glob that matches no file is still held to the entry"
+else
+    fail "recorded glob with no file (rc=$RC): $OUT"
+fi
+
 # Events against the record: an entry that drops one the job ran on fails.
 tree "$T/tree-event-dropped"
 with_row "$T/tree-event-dropped" pr,push "$RECORDED_PATHS" = -

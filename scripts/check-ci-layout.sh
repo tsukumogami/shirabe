@@ -131,7 +131,10 @@
 #     matched by one of the entry's globs (`*` crosses `/`, as in the runner),
 #     and a recorded `*` needs `*`. A recorded push filter that differs from
 #     the pull_request one is held the same way: an entry has one paths
-#     field, so it covers both. An entry under any other name is not
+#     field, so it covers both. A recorded path with no glob characters
+#     that names no file in the tree is covered: the file it filtered on is
+#     gone. A recorded glob is held to the rule whether or not anything
+#     matches it. An entry under any other name is not
 #     compared with anything: the record holds a filter per job, not per
 #     suite, so there is no recorded filter to hold such an entry to. What
 #     keeps a former filter from being lost is recorded-job, which requires
@@ -736,6 +739,17 @@ def check_skill_paths(workflows, tree):
                                "never selects the skill by it")
 
 
+def path_gone(tree, recorded):
+    """A recorded path with no glob characters that names no file in the tree.
+
+    The file it filtered on was deleted, so no change can touch it and no
+    entry has to keep it. A recorded glob is never gone this way.
+    """
+    if any(c in recorded for c in "*?["):
+        return False
+    return not os.path.lexists(os.path.join(tree["root"], recorded))
+
+
 def check_list_paths(_workflows, tree):
     names = record_names(tree)
     for entry in tree["lists"]:
@@ -752,7 +766,8 @@ def check_list_paths(_workflows, tree):
                     if recorded == "*":
                         covered = "*" in globs or "**" in globs
                     else:
-                        covered = any(glob_covers(glob, recorded) for glob in globs)
+                        covered = (any(glob_covers(glob, recorded) for glob in globs)
+                                   or path_gone(tree, recorded))
                     if not covered:
                         yield (entry["list"], "list-paths",
                                f"entry {entry['name']} has paths narrower than the recorded "
