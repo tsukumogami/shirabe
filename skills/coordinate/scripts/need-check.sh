@@ -88,9 +88,12 @@
 # NEED_CHECK_BUDGET_SECONDS (24), counted from the script's start: the
 # teardown verdict read, the fresh posture read, the raise (need-raise.sh,
 # NEED_RAISE_SECONDS, 10) and the recheck. Each is bounded by its own
-# seconds or by what the budget has left after keeping the recheck's
-# seconds and 2 more for the writes that follow, whichever is less (the
-# recheck and the raise keep only the 2). One with no second left isn't
+# seconds or by what the budget has left after keeping what comes after
+# it, whichever is less. The fresh posture read keeps the recheck's seconds
+# and 2 more for the writes that follow; the verdict read, which runs
+# before the fresh read, keeps those and FRESH_FLOOR (2) more, so it never
+# leaves the fresh read it decides nothing to run in; the recheck and the
+# raise keep only the 2 for the writes. One with no second left isn't
 # run, and counts as one that failed: a fresh read that doesn't run leaves
 # the sealed posture, which never refuses; a verdict read that doesn't run
 # leaves the teardown routed; a raise that doesn't run leaves the need
@@ -195,6 +198,10 @@ in_scope() {
 BUDGET_START=$SECONDS
 BUDGET=${NEED_CHECK_BUDGET_SECONDS:-24}
 RECHECK_S=${NEED_RECHECK_SECONDS:-8}
+# WRITES_S: the seconds kept for the writes after the last read (the stored
+# need, the report item); FRESH_FLOOR: the least the verdict read leaves the
+# fresh read it is made for (the header's time budget).
+WRITES_S=2 FRESH_FLOOR=2
 for v in "$BUDGET" "$RECHECK_S" "${NEED_POSTURE_SECONDS:-15}" "${NEED_TEARDOWN_SECONDS:-4}" "${NEED_RAISE_SECONDS:-10}"; do
     [[ $v =~ ^[0-9]{1,4}$ ]] || { echo "$PROG: a time bound is a whole number of seconds: [$v]" >&2; exit 64; }
 done
@@ -208,7 +215,7 @@ within() {
 # nothing or had no time left to run.
 recheck() {
     local b
-    b=$(within "$RECHECK_S" 2)
+    b=$(within "$RECHECK_S" "$WRITES_S")
     [ "$b" -gt 0 ] || { echo "$PROG: no time left in the budget to recheck the need's condition" >&2; return 1; }
     dc_with_deadline "$b" dc_tree "${SHIRABE_BIN:-shirabe}" question recheck --need "$NEED" \
         < /dev/null > "$T/recheck.json" 2> /dev/null
@@ -219,11 +226,11 @@ recheck() {
 # sealed for this session is ready for, printed, when <link> is that
 # verdict's handoff comment or one of its merged pull requests; 1 otherwise
 # (no verdict, a refusal, another worker's link, a read that failed or ran
-# out of time). Keeps the fresh read's seconds and the recheck's in the
-# budget.
+# out of time). Keeps what the fresh read keeps (the recheck's seconds and
+# WRITES_S) plus FRESH_FLOOR, so the fresh read still has seconds to run.
 teardown_of() {
     local b v id host n r
-    b=$(within "${NEED_TEARDOWN_SECONDS:-4}" $((RECHECK_S + 2 + 2)))
+    b=$(within "${NEED_TEARDOWN_SECONDS:-4}" $((RECHECK_S + WRITES_S + FRESH_FLOOR)))
     [ "$b" -gt 0 ] || return 1
     dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_HANDOFF_READ:-$HERE/teardown-handoff.sh}" read --session "$SESSION" \
         < /dev/null > "$T/verdict.txt" 2> /dev/null || return 1
@@ -254,7 +261,7 @@ teardown_of() {
 FRESH=0
 posture() {
     local b
-    b=$(within "${NEED_POSTURE_SECONDS:-15}" $((RECHECK_S + 2)))
+    b=$(within "${NEED_POSTURE_SECONDS:-15}" $((RECHECK_S + WRITES_S)))
     if [ "$b" -gt 0 ] && dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
             --session "$SESSION" --no-seal --detail "$T/fresh.json" ${1:+--teardown-of "$1"} < /dev/null > /dev/null 2> "$T/fresh.err" \
         && jq -e '(.grant_check | type) == "object" and (.steps | type) == "object"' "$T/fresh.json" > /dev/null 2>&1; then
@@ -356,7 +363,7 @@ QUESTION= UNBACKED= DROPPED=
 if [ -z "$ADDRESSEE" ] || [ "$ADDRESSEE" = root ]; then
     # Bounded by the budget (the header's): a raise cut short is unbacked,
     # and raising it again later reuses its question.
-    RB=$(within "${NEED_RAISE_SECONDS:-10}" 2)
+    RB=$(within "${NEED_RAISE_SECONDS:-10}" "$WRITES_S")
     if [ "$RB" -gt 0 ]; then
         RAISED=$(dc_with_deadline "$RB" dc_tree bash "$HERE/need-raise.sh" --session "$SESSION" --need "$NEED" --cell "$CELL" \
             < /dev/null 2> "$T/raise.err")

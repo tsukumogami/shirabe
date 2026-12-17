@@ -454,7 +454,7 @@ el=$(( $(date +%s) - t0 ))
 eq "  ... and the recheck still ran, dropping the met need" "condition met: acme/widgets#12 is merged" \
     "$(koto context get "$S" coord/need.json | jq -r '.dropped // "none"')"
 unset FRESH_SLEEP SHIRABE_MET
-export HANDOFF_VERDICT="$VERDICT_OK" HANDOFF_SLEEP=20 FRESH_SLEEP=20
+export HANDOFF_VERDICT="$VERDICT_OK" HANDOFF_SLEEP=20 FRESH_SLEEP=20 NEED_CHECK_BUDGET_SECONDS=8 NEED_RECHECK_SECONDS=2
 t0=$(date +%s); checkp "$BOUND" "reserved-step teardown acme/widgets#12"
 el=$(( $(date +%s) - t0 ))
 [ "$el" -le 10 ] && ok "a slow verdict read and a slow fresh read together stay in the budget: ${el}s" \
