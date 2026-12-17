@@ -285,6 +285,21 @@ git -C "$CASE/clone" reset -q --hard HEAD~1
 SHIRABE_HELD_PR=on open_local --issue o/r#5 --branch feature/5-export --fleet "$A"
 check "contested: a branch with another fleet's draft exits 3" eval 'rc_is 3 && has contested=feature/5-export && one_next && not_called "pr (create|close)"'
 
+# Contested: a recovered pending entry makes the branch the fleet's, but
+# origin's branch has other history, so the push is refused as behind
+# (held_push exit 5). The open reports it as contested and forces nothing.
+new_case open-behind '.here = "o/r"'
+new_repo
+git -C "$CASE/clone" commit -q --allow-empty -m "history the fleet doesn't have"
+git -C "$CASE/clone" push -q origin HEAD:refs/heads/feature/5-export
+git -C "$CASE/clone" reset -q --hard HEAD~1
+BEFORE=$(git -C "$CASE/origin.git" rev-parse feature/5-export)
+held_seed "fleet-$A" "pending/o/r/feature/5-export.json" '{"branch":"feature/5-export","created_at":"2025-12-31T10:00:00Z","issue":"o/r#5","repo":"o/r"}'
+SHIRABE_HELD_PR=on open_local --issue o/r#5 --branch feature/5-export --fleet "$A"
+check "contested: a push refused as behind exits 3" eval 'rc_is 3 && has contested=feature/5-export && one_next && not_called "pr create"'
+check "contested: the behind branch is untouched" eval '[ "$(git -C "$CASE/origin.git" rev-parse feature/5-export)" = "$BEFORE" ]'
+check "contested: the behind open's pending entry is gone" eval '! [ -e "$KST/sessions/fleet-$A/ctx/pending/o/r/feature/5-export.json" ]'
+
 # The git data API path: no checkout of the issue's repository.
 new_case open-api
 run held-open.sh --issue o/r#5 --branch docs/milestone-5 --fleet "$A"
