@@ -12,7 +12,7 @@ description: >-
   knows where the topic stopped. Do NOT use it to write only the documents
   (`/scope`), to run a PLAN that already exists and needs no re-scoping
   (`/execute`), or to fix one known issue (`/work-on`).
-argument-hint: '<topic-slug> [--auto|--interactive] [--no-merge] [--upstream <path>] [--max-rounds=N] [--coordinated|--no-coordinated] [--review-floor=<level>] [--review-ceiling=<level>] [--store github|session] [--koto-leg=<request-id>:deliver] [--fleet=<id>]'
+argument-hint: '<topic-slug> [--auto|--interactive] [--no-merge] [--upstream <path>] [--max-rounds=N] [--coordinated|--no-coordinated] [--review-floor=<level>] [--review-ceiling=<level>] [--store github|session] [--koto-leg=<request-id>:deliver] [--fleet=<id>] [--issue=<owner/repo#N>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -49,7 +49,8 @@ store is local to a machine; Moving a Run, below, says what survives a move.
 | `--review-floor=<level>`, `--review-ceiling=<level>` | The review-level bound (`light`, `standard` or `full`), forwarded to `/execute` unchanged, which hands it to every `/work-on` run it starts. Without them `/execute` gets neither. |
 | `--store github\|session` | Where a coordinated run keeps its record, forwarded to `/execute` on a coordinated PLAN only, beside the PR `/scope` published, which `/execute` gets as `--coordination-pr`; its setup checks both. A single-pr PLAN gets neither, so `--store` is ignored there. |
 | `--koto-leg=<request-id>:deliver` | Binds this run's `deliver-<topic>` session to a leg of a caller's koto request; see Answering a Caller's Leg. Not forwarded to either child. |
-| `--fleet=<id>` | The fleet a dispatching coordinator runs this session in (32 lowercase hexadecimal characters). `deliver-open.sh` takes it out of the tokens and records it as the session's `fleet_id`; without it the session keeps a replaced run's, or mints one as its fleet's root. A malformed or repeated value exits 2 with a `next=` line before any session opens. Not forwarded to either child. |
+| `--fleet=<id>` | The fleet a dispatching coordinator runs this session in (32 lowercase hexadecimal characters). `deliver-open.sh` takes it out of the tokens and records it as the session's `fleet_id`; without it the session keeps a replaced run's, or mints one as its fleet's root. A malformed or repeated value exits 2 with a `next=` line before any session opens. Forwarded to `/scope`, so its pull request lands in this fleet's record; not forwarded to `/execute`. |
+| `--issue=<owner/repo#N>` | The issue the unit is held by, when a coordinator hands this session one. `deliver-open.sh` takes it out of the tokens, checks it against GitHub's owner, repository and number grammar, and records it as the session's `held_issue`; a replaced run's is carried. The scope leg forwards it to `/scope`, whose setup takes the unit by its held pull request. A malformed or repeated value exits 2 with a `next=` line before any session opens. |
 
 koto checks every argument a koto variable can express, not this file: a
 repeated flag, both mode flags, both coordination flags, a malformed topic or

@@ -1189,7 +1189,13 @@ followed by, from this run's forwarded settings:
 - `--max-rounds={{MAX_ROUNDS}}`, only when that value after `=` is not empty;
 - `--coordinated` when the coordination setting `{{COORDINATION}}` reads
   `coordinated`, `--no-coordinated` when it reads `no-coordinated`, and neither
-  when it reads `none`.
+  when it reads `none`;
+- `--fleet=<id>`, with the id `koto context get {{SESSION_NAME}} fleet_id`
+  prints, so /scope records its pull request in this run's fleet;
+- `--issue=<owner/repo#N>`, with the value `koto context get {{SESSION_NAME}}
+  held_issue` prints, only when `koto context exists {{SESSION_NAME}}
+  held_issue` exits 0: the issue this run was handed, which /scope's setup
+  takes by its held pull request.
 
 Pass nothing else. Who makes the call depends on this run's mode, which reads
 `{{MODE}}`; follow the bullet that matches it:

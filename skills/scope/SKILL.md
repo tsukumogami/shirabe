@@ -15,7 +15,7 @@ description: >-
   PLAN that already exists (`/execute`), to fix one known issue
   (`/work-on`), or to justify a project or sequence a multi-feature
   initiative (`/charter`).
-argument-hint: '<topic-slug or freeform topic> [--upstream <path>] [--intent=continue|stop] [--coordinated|--no-coordinated] [--auto|--interactive] [--max-rounds=N] [--koto-leg=<request-id>:<leg>] [--fleet=<id>]'
+argument-hint: '<topic-slug or freeform topic> [--upstream <path>] [--intent=continue|stop] [--coordinated|--no-coordinated] [--auto|--interactive] [--max-rounds=N] [--koto-leg=<request-id>:<leg>] [--fleet=<id>] [--issue=<owner/repo#N>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -217,6 +217,19 @@ the others and records the id as the session's `fleet_id`. Without it the
 session keeps a replaced run's `fleet_id`, or mints one, as its fleet's root.
 A malformed or repeated value exits 2 with a `next=` line and opens nothing.
 The id stays local: no pull request, issue or branch name carries it.
+
+`--issue=<owner/repo#N>` names the issue the unit is held by, when a
+coordinator or `/deliver` hands this run one. `scope-open.sh` takes it out the
+same way, checks it against GitHub's owner, repository and number grammar, and
+records it as the session's `held_issue`; a malformed or repeated value exits
+2 with a `next=` line naming the expected form and opens nothing. A replaced
+run's `held_issue` is carried into the new session. With held pull requests
+on, the `setup` state takes the unit by it
+(`skills/execute/scripts/held/held-take.sh`): a free unit's draft pull request
+is opened on the branch this run publishes, one the fleet already holds is
+reused, and a unit someone else holds stops the run at `bail` with the
+holder's lines. The publish then pushes to that pull request and rewrites its
+body, keeping `Closes #N.` in Part 1, and never creates a second one.
 
 At entry `scope-open.sh` also reads the held-pull-request setting once
 (`scripts/held-setting.sh`). When the setting reads off because the session

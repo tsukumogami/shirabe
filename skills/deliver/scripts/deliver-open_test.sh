@@ -742,6 +742,30 @@ for id in "$F_ON" "$FID" "$(fleet_of t-hun)" "$(fleet_of t-hoff)"; do
 done
 if [ -z "$LEAK" ]; then ok "no gh or git call carried a fleet id"; else bad "no gh or git call carried a fleet id" "$LEAK"; fi
 
+echo "== --issue=, the issue the unit is held by =="
+held_open on '["t-his","--issue=o/r#5"]'
+eq "--issue given: exit 0" 0 "$RC"
+eq "--issue given: the session's held_issue" "o/r#5" "$(ctx_get t-his held_issue)"
+eq "--issue given: TOPIC is the topic alone" '["t-his"]' "$(var TOPIC)"
+held_open on '["t-hno"]'
+eq "no --issue: no held_issue" "" "$(ctx_get t-hno held_issue)"
+for badi in '--issue=o/r#0' '--issue=o/r' '--issue=-o/r#5'; do
+    held_open on "[\"t-hib\",\"$badi\"]"
+    eq "$badi: exit 2" 2 "$RC"
+    has "$badi: a next= line" "next=give --issue=" "$STDOUT"
+    eq "$badi: no session" none "$(state_of t-hib)"
+done
+held_open on '["t-hib","--issue=o/r#5","--issue=o/r#6"]'
+eq "two --issue: exit 2" 2 "$RC"
+eq "two --issue: no session" none "$(state_of t-hib)"
+# A finished run replaced keeps its held issue; a new one given replaces it.
+to_terminal t-his
+held_open on '["t-his"]'
+eq "a replaced run: the held_issue carried across" "o/r#5" "$(ctx_get t-his held_issue)"
+to_terminal t-his
+held_open on '["t-his","--issue=o/r#7"]'
+eq "a replaced run given --issue: the new held_issue" "o/r#7" "$(ctx_get t-his held_issue)"
+
 echo "== usage =="
 (cd "$R" && bash "$OPEN" >/dev/null 2>&1)
 eq "no args file is a usage error" 64 "$?"

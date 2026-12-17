@@ -128,6 +128,14 @@
 #                       session keeps the earlier run's fleet_id, or mints one:
 #                       it is the fleet's root. A malformed or repeated one
 #                       exits 2 with a next= line before any session opens.
+#   --issue=<owner/repo#N>
+#                       not a variable: the issue the unit is held by, taken
+#                       out the same way (scripts/held-issue.sh take) and
+#                       recorded as the session's held_issue once it is open;
+#                       the scope leg passes it on to /scope as --issue=. A
+#                       replaced run's is carried; an attached session keeps
+#                       its own. A malformed or repeated one exits 2 with a
+#                       next= line before any session opens.
 #   anything else       the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails the
 #                       topic pattern at koto
@@ -162,7 +170,8 @@
 # otherwise); 1 when the cleanup of this worktree's
 # earlier session failed; 64 for this script's own usage refusals.
 # 2 also for a held-pull-request setting other than on or off, or a malformed
-# or repeated --fleet=, each with a next= line and no session opened.
+# or repeated --fleet= or --issue=, each with a next= line and no session
+# opened.
 #
 # Requires: bash 3.2+, jq, koto. No eval anywhere, and no token is ever
 # expanded by a shell: the tokens reach koto only through the vars file.
@@ -305,6 +314,21 @@ case "$?" in
     *)
         printf '%s\n' "$FLEET_OUT" | grep '^next='
         printf '/deliver: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>\n' >&2
+        exit 2
+        ;;
+esac
+
+# --issue=<owner/repo#N>, the issue the unit is held by, taken out the same
+# way and recorded as held_issue once the session is open; the scope leg
+# hands it to /scope, whose setup takes the unit by it.
+HELD_ISSUE_SH="$HERE/../../../scripts/held-issue.sh"
+ISSUE_OUT=$(bash "$HELD_ISSUE_SH" take "$ARGS_FILE" 2>/dev/null)
+case "$?" in
+    0) HELD_ISSUE=$(printf '%s\n' "$ISSUE_OUT" | sed -n 's/^issue=//p') ;;
+    64) HELD_ISSUE="" ;;
+    *)
+        printf '%s\n' "$ISSUE_OUT" | grep '^next='
+        printf '/deliver: --issue must be given at most once, as --issue=<owner>/<repo>#<number>\n' >&2
         exit 2
         ;;
 esac
@@ -536,6 +560,8 @@ ACCEPTED=""
 # that replaces it stays in its fleet.
 PRIOR_FLEET=""
 [ "$LISTED" = yes ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
+PRIOR_ISSUE=""
+[ "$LISTED" = yes ] && PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
 if [ "$LISTED" != no ]; then
     PROBE_VARS=$(write_vars '[["TOPIC", .topic], ["PLUGIN_ROOT", $root]]') \
         || stop "error=usage" "could not write the probe's vars file" 64
@@ -589,6 +615,14 @@ if [ "$RC" -eq 0 ]; then
     FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
     bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
         || printf 'deliver-open: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$SESSION" "$SESSION" >&2
+    # The held issue: this invocation's --issue=, else the replaced run's. An
+    # attached session keeps its own when none is given.
+    case "$ACCEPTED" in opened=replaced) ;; *) PRIOR_ISSUE="" ;; esac
+    ISSUE_FOR="${HELD_ISSUE:-$PRIOR_ISSUE}"
+    if [ -n "$ISSUE_FOR" ]; then
+        bash "$HELD_ISSUE_SH" set "$SESSION" "$ISSUE_FOR" </dev/null >/dev/null 2>&1 \
+            || printf 'deliver-open: could not record the held issue in %s; run held-issue.sh set %s <owner/repo#N> to record it\n' "$SESSION" "$SESSION" >&2
+    fi
     # A resumed run adopts, once, a pull request it opened before the fleet
     # record existed (held-adopt.sh reads its old run marker). Best effort:
     # a failure leaves held_adopted unrecorded and the next entry retries.
