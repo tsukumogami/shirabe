@@ -408,11 +408,15 @@ fn the_reasons_come_from_one_list_per_session_not_a_show_per_decision() {
         .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
         .collect();
     assert!(shows.is_empty(), "{log:?}");
-    let lists = log
+    let lists: Vec<&String> = log
         .iter()
         .filter(|l| l.starts_with("decisions list"))
-        .count();
-    assert_eq!(lists, 1, "{log:?}");
+        .collect();
+    assert_eq!(lists.len(), 1, "{log:?}");
+    assert!(
+        lists[0].contains("--format v1") && lists[0].contains("--kind judgment"),
+        "{log:?}"
+    );
 }
 
 /// A decision the session's list doesn't carry still gets its reason, from
@@ -469,6 +473,32 @@ fn a_listed_judgment_without_a_reason_is_not_shown_again() {
         assert_eq!(d["reason"], json!(""), "{d}");
         assert_eq!(d["chosen"], json!(null), "{d}");
     }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 0, "{:?}", s.log());
+}
+
+/// A session's list that stalls while provisional decisions are listed is
+/// the failure: it is reported as the list's own timeout, and no
+/// `decisions show` is started in the time it ran out of.
+#[test]
+fn a_stalled_reasons_list_is_reported_as_the_list() {
+    let s = Standin::new();
+    three(&s);
+    s.write("sleep", "decisions list\n");
+    let out = s.cmd(&["provisional", "--in", "manager"]).output().unwrap();
+    assert!(!out.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("koto_timeout"), "{text}");
+    assert!(text.contains("koto decisions list"), "{text}");
+    assert!(!text.contains("decisions show"), "{text}");
     let shows = s
         .log()
         .iter()

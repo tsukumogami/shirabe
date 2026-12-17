@@ -59,10 +59,10 @@ must have; the reads past those degrade the listing instead, as the
 
 ## When a read is slow
 
-On a large koto store some reads take longer than 10 seconds: a single
-question's `koto decisions show` scans the store until koto's aimed index
-(tsukumogami/koto#841) is released and backfilled. The commands a person
-waits on keep that from losing a question or an answer.
+On a large koto store some reads take longer than 10 seconds, and shirabe
+can't see why from outside: koto may be sweeping a store whose aimed index
+isn't built, or doing other work before the read. The commands a person
+waits on keep a slow read from losing a question or an answer.
 
 **The bounds.** Each koto call is held to 10 seconds. The reads before
 `answer`'s and `settle`'s write share one budget of 20 seconds, session
@@ -83,9 +83,10 @@ the store, a person waits at most about 30 seconds for `answer` or `settle`
 about 45 at the default cap.
 
 **Widening the combined read's cap.** On a large store the combined read
-can take well past 25 seconds: koto reads the store's buckets one after
-another, and where the aimed-index marker is missing it sweeps every session.
-Every `pending` and `render --person owner` then stops at the cap. Set
+can take well past 25 seconds, and every `pending` and `render --person
+owner` then stops at the cap. shirabe can't tell why koto was slow, so the
+message names the whole command: running it by hand shows how long koto
+takes and anything it prints. Set
 `SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
 give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
 combined read's cap; every other bound above stays as it is. Anything else

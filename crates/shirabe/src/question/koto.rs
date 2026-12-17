@@ -273,14 +273,16 @@ fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
 
 /// The combined read stopped at its cap: the wall time it ran against the
 /// cap, what that means for the owner, and how to widen the cap.
+/// The command is printed whole, since the message asks the reader to run
+/// it by hand.
 fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
     Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
         error: format!(
-            "`{}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
-            command_line(args),
+            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            args.join(" "),
             wall.as_secs_f64(),
             cap.as_secs(),
             cap.as_secs()

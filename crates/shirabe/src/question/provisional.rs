@@ -56,19 +56,24 @@ fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
 
 /// The recorded reasons of the judgments in `session`, by id, from one
 /// `koto decisions list` of the session. A list koto refuses yields none, and
-/// each judgment's reason is then read on its own.
-fn reasons_in(session: &str) -> BTreeMap<String, String> {
-    let Ok(listed) = koto::run(&[
+/// each judgment's reason is then read on its own. A list stopped for time
+/// is the error: the time it ran out of is the time a `decisions show`
+/// would have needed, so the error names the list rather than a show that
+/// never started.
+fn reasons_in(session: &str) -> Result<BTreeMap<String, String>, koto::Refused> {
+    let listed = match koto::run(&[
         "decisions",
         "list",
         "--format=v1",
         "--kind=judgment",
         "--",
         session,
-    ]) else {
-        return BTreeMap::new();
+    ]) {
+        Ok(listed) => listed,
+        Err(r) if r.timed_out() => return Err(r),
+        Err(_) => return Ok(BTreeMap::new()),
     };
-    listed
+    Ok(listed
         .get("decisions")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
@@ -85,7 +90,7 @@ fn reasons_in(session: &str) -> BTreeMap<String, String> {
                 .unwrap_or("");
             Some((id.to_string(), reason.to_string()))
         })
-        .collect()
+        .collect())
 }
 
 /// One listed decision, from an element of `koto decisions attempts` and the
@@ -184,11 +189,13 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let reasons: BTreeMap<String, BTreeMap<String, String>> = sessions
+    let mut reasons: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (session, read) in sessions
         .iter()
-        .cloned()
         .zip(koto::pooled(&sessions, koto::READ_POOL, |s| reasons_in(s)))
-        .collect();
+    {
+        reasons.insert(session.clone(), read?);
+    }
     let mut rows: Vec<(String, String, Value)> = Vec::new();
     for a in provisional {
         if let Some((time, e)) = element(a, now, &reasons)? {
