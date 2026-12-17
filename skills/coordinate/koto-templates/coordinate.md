@@ -5802,9 +5802,10 @@ reaches a person, the question they see asks for the outcome they want (go on
 past that state, or stop the run), never for an engine command to run: write
 nothing in the report that asks a person to run `koto` themselves. When the
 answer is to go on, message the session that owns the wedged run with the
-answer, the state to move past and who gave it; you never move another
-session's run yourself. Say in the next report up which step was skipped and
-on whose word.
+answer, the state to move past and who gave it: that session moves its own run
+past the state, citing the answer, since a run is moved only by the session
+that opened it. You never move another session's run yourself. Say in the next
+report up which step was skipped and on whose word.
 
 A force push is never a need: `surface_check` refuses `reserved-step
 force-push <pull request>` whatever the grant says. The force push a session
