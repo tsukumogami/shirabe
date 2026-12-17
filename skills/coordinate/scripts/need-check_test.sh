@@ -377,8 +377,8 @@ HELD_TD=$(jq -c '.steps.teardown = {verdict: "permit", why: "the own-worker tear
 printf '%s' "$HELD_TD" > "$T/held-td.json"
 VERDICT_OK='topic feat-2
 instance ws+feat-2-1a2b3c4d /srv/ws/ws+feat-2-1a2b3c4d
-job 0a1b2c3d 0a1b2c3d-0000-4000-8000-000000000001
-transcript /home/u/.claude/projects/p/0a1b2c3d-0000-4000-8000-000000000001.jsonl
+job 0a1b2c3d worker-d-session
+transcript /srv/claude/projects/p/worker-d-session.jsonl
 pr acme/widgets#12 1111111111111111111111111111111111111111
 handoff https://github.com/acme/widgets/pull/12#issuecomment-9001
 dispatch d-77
