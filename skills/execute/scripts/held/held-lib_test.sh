@@ -30,6 +30,11 @@
 #     or let go (withdrawn), its three lines compared literally; a pending/
 #     entry counts only when the caller recovers it; behind (5) on a branch
 #     the record holds that origin refuses; never a force or `+` refspec
+#   hl_contents_commit, over a stubbed gh: one PUT to the contents API with
+#     the blob read (or given) and the branch, never a force or ref write;
+#     a stale blob (409) is moved (3), another failure 2; a path, branch,
+#     repository or message that fails its check is refused before any call
+#   a plan entry with no nodes yet is written and reads back
 # and, when koto is on PATH (in the guard's scratch store), the same write,
 # read and list through the real koto, a write in a second shell included.
 #
@@ -200,6 +205,9 @@ GOT=$(hl hl_read "$ID" plan/acme/widgets/7.json)
 refuse_entry "a plan node with an extra field" plan/acme/widgets/7.json '{"repo":"acme/widgets","number":7,"nodes":[{"repo":"acme/api","number":4,"head":"feat/a","url":"u"}]}'
 refuse_entry "a plan node with a bad head" plan/acme/widgets/7.json '{"repo":"acme/widgets","number":7,"nodes":[{"repo":"acme/api","number":4,"head":"feat x"}]}'
 refuse_entry "plan nodes that aren't a list" plan/acme/widgets/7.json '{"repo":"acme/widgets","number":7,"nodes":{}}'
+write plan/acme/widgets/8.json '{"repo":"acme/widgets","number":8,"nodes":[]}'
+GOT=$(hl hl_read "$ID" plan/acme/widgets/8.json); RC=$?
+eq "a plan entry with no nodes yet is written and reads back" '0 {"nodes":[],"number":8,"repo":"acme/widgets"}' "$RC $GOT"
 
 # --- two writers, one replace -------------------------------------------------------
 
@@ -344,6 +352,65 @@ case "$(sed -n 2p <<<"$OUT")" in "next=fetch origin's docs/topic"*) ok "  ... an
 eq "  ... origin's branch unchanged" "$BEFORE" "$(rsha docs/topic)"
 HITS=$(grep -nE 'push.*(--force|-f |\+refs|\+HEAD)' "$LIB" || true)
 eq "held-lib.sh: no push forces or takes a + refspec" "" "$HITS"
+
+# --- hl_contents_commit --------------------------------------------------------------
+
+CBIN="$WORK/cbin"
+mkdir -p "$CBIN"
+export CLOG="$WORK/contents.log"
+cat >"$CBIN/gh" <<'STUB'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >>"$CLOG"
+case "$*" in
+    "api --method GET repos/acme/roadmaps/contents/docs/ROADMAP-x.md?ref=docs/milestone-3 --jq .sha")
+        printf '%s\n' "${CT_BLOB:-1111111111111111111111111111111111111111}" ;;
+    "api --method PUT repos/acme/roadmaps/contents/docs/ROADMAP-x.md "*)
+        case "${CT_PUT:-ok}" in
+            ok) printf '2222222222222222222222222222222222222222\n' ;;
+            conflict) echo 'gh: is at 3333 but expected 1111 (HTTP 409)' >&2; exit 1 ;;
+            *) echo 'gh: server error (HTTP 500)' >&2; exit 1 ;;
+        esac ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "$CBIN/gh"
+hc() { PATH="$CBIN:$PATH" bash -c 'set -uo pipefail; PROG=held-lib-test; . "$0"; "$@"' "$LIB" hl_contents_commit "$@"; }
+printf 'line one\n' >"$WORK/edit.md"
+EXPECT_B64=$(base64 <"$WORK/edit.md" | tr -d '\n\r ')
+
+: >"$CLOG"
+OUT=$(hc acme/roadmaps docs/milestone-3 docs/ROADMAP-x.md "$WORK/edit.md" "docs: mark Milestone 3 done" 2>/dev/null); RC=$?
+eq "contents commit: committed, the commit's sha printed" "0 commit=2222222222222222222222222222222222222222" "$RC $OUT"
+eq "  ... the blob read first, then one PUT" 2 "$(wc -l <"$CLOG" | tr -d ' ')"
+PUT=$(sed -n 2p "$CLOG")
+case "$PUT" in *"sha=1111111111111111111111111111111111111111"*"branch=docs/milestone-3"*) ok "  ... the PUT carries the blob read and the branch" ;; *) bad "  ... the PUT carries the blob read and the branch" "$PUT" ;; esac
+case "$PUT" in *"content=$EXPECT_B64 "*) ok "  ... and the file's bytes, base64" ;; *) bad "  ... and the file's bytes, base64" "$PUT" ;; esac
+case "$PUT" in *force*|*git/refs*) bad "  ... no force and no ref write" "$PUT" ;; *) ok "  ... no force and no ref write" ;; esac
+
+: >"$CLOG"
+OUT=$(hc acme/roadmaps docs/milestone-3 docs/ROADMAP-x.md "$WORK/edit.md" "docs: mark Milestone 3 done" \
+    4444444444444444444444444444444444444444 2>/dev/null); RC=$?
+eq "contents commit: a given blob is used, with no read" "0 1" "$RC $(wc -l <"$CLOG" | tr -d ' ')"
+case "$(cat "$CLOG")" in *"sha=4444444444444444444444444444444444444444"*) ok "  ... the PUT carries the given blob" ;; *) bad "  ... the PUT carries the given blob" "$(cat "$CLOG")" ;; esac
+
+OUT=$(CT_PUT=conflict hc acme/roadmaps docs/milestone-3 docs/ROADMAP-x.md "$WORK/edit.md" "docs: m" 2>/dev/null); RC=$?
+eq "contents commit: a stale blob is moved (3)" "3 moved=docs/milestone-3" "$RC $OUT"
+OUT=$(CT_PUT=fail hc acme/roadmaps docs/milestone-3 docs/ROADMAP-x.md "$WORK/edit.md" "docs: m" 2>/dev/null); RC=$?
+eq "contents commit: another failure is 2, nothing printed" "2 " "$RC $OUT"
+OUT=$(CT_BLOB=nope hc acme/roadmaps docs/milestone-3 docs/ROADMAP-x.md "$WORK/edit.md" "docs: m" 2>/dev/null); RC=$?
+eq "contents commit: a blob read as no sha is 2" 2 "$RC"
+
+: >"$CLOG"
+for args in "acme/roadmaps docs/milestone-3 ../etc/passwd" "acme/roadmaps session/../x docs/ROADMAP-x.md" \
+    "acme docs/milestone-3 docs/ROADMAP-x.md"; do
+    # shellcheck disable=SC2086
+    hc $args "$WORK/edit.md" "docs: m" >/dev/null 2>&1; RC=$?
+    eq "contents commit: refused before any call: $args" 1 "$RC"
+done
+hc acme/roadmaps docs/milestone-3 docs/ROADMAP-x.md "$WORK/edit.md" "two
+lines" >/dev/null 2>&1; RC=$?
+eq "contents commit: a message of two lines is refused" 1 "$RC"
+eq "  ... and no refused call reached gh" 0 "$(wc -l <"$CLOG" | tr -d ' ')"
 
 # --- the real koto -------------------------------------------------------------------
 

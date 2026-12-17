@@ -97,11 +97,20 @@
 #   held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [recover]]
 #                           held_push with the commit taken from <source>,
 #                           HEAD or a local refs/heads/<branch>
+#   hl_contents_commit <owner/repo> <branch> <path> <file> <message> [<blob>]
+#                           one commit of <file> as <path> on <branch> through
+#                           GitHub's contents API, given the file's current
+#                           blob so it can't overwrite another change. Exits:
+#                           0 committed (commit=<sha>); 3 the branch moved
+#                           under it (moved=<branch>); 1 a refused argument;
+#                           2 a read or the write failed. Details at the
+#                           function.
 #
 # koto is `${KOTO_BIN:-koto}`. Callers set PROG and `set -uo pipefail`
 # themselves; messages go to stderr prefixed with PROG.
 #
-# Requires: bash 3.2+, jq, koto; git for the branch functions.
+# Requires: bash 3.2+, jq, koto; git for the branch functions; gh and base64
+# for hl_contents_commit.
 
 HL_RE_OWNER='^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$'
 HL_RE_REPO='^[A-Za-z0-9._-]{1,100}$'
@@ -253,6 +262,9 @@ hl_check_entry() {
         held) hl_valid_branch "$(printf '%s' "$json" | jq -r '.branch')" || return 1 ;;
         plan)
             local h
+            # A plan with no nodes yet gives the loop one empty line, which
+            # names no head.
+            [ "$(printf '%s' "$json" | jq '.nodes | length')" -gt 0 ] || return 0
             while IFS= read -r h; do
                 hl_valid_branch "$h" || return 1
             done <<EOF
@@ -579,4 +591,62 @@ held_push_from() {
     fi
     hl_say "the push of HEAD to origin's $target failed"
     return 4
+}
+
+# ---- a commit through the contents API ----------------------------------------
+#
+# The git data API writer in held-open.sh makes a branch and its start commit
+# in a repository the session has no clone of. This is its companion for a
+# later edit on that branch: one file, one commit, through
+# `PUT repos/<repo>/contents/<path>`. The PUT carries the blob sha the edit
+# was made against, so GitHub refuses it when the file changed on the branch
+# meanwhile; nothing is forced and no ref is written.
+
+HL_RE_PATH='^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+HL_RE_BLOB='^[0-9a-f]{40}$'
+
+# hl_contents_commit <owner/repo> <branch> <path> <file> <message> [<blob>]
+# -- commit <file>'s bytes as <path> on <branch>. <blob> is the sha of the
+# copy the edit was made from; without it the file's blob on the branch is
+# read first (`GET repos/<repo>/contents/<path>?ref=<branch>`). <message> is
+# one line.
+#
+#   0  committed: commit=<sha> on stdout
+#   3  the branch moved under the edit: GitHub refused the blob as stale
+#      (409 or 422). moved=<branch> on stdout; nothing was written. Read the
+#      file again and redo the edit.
+#   1  an argument fails its check (nothing was called)
+#   2  a read failed, or the write failed for another reason
+hl_contents_commit() {
+    local slug="${1-}" branch="${2-}" path="${3-}" file="${4-}" msg="${5-}" blob="${6-}" err out rc=0
+    hl_valid_slug "$slug" || { hl_say "the repository is not owner/repo"; return 1; }
+    hl_valid_branch "$branch" || { hl_say "the branch is not one the record can hold"; return 1; }
+    [[ $path =~ $HL_RE_PATH ]] || { hl_say "the path is not a repository path"; return 1; }
+    case "/$path/" in */../*|*/./*) hl_say "the path is not a repository path"; return 1 ;; esac
+    [ -f "$file" ] || { hl_say "the file to commit is not a file"; return 1; }
+    case "$msg" in ''|*$'\n'*|*$'\r'*) hl_say "the commit message is not one line"; return 1 ;; esac
+    [ -z "$blob" ] || [[ $blob =~ $HL_RE_BLOB ]] || { hl_say "the blob is not a sha"; return 1; }
+    if [ -z "$blob" ]; then
+        blob=$(gh api --method GET "repos/$slug/contents/$path?ref=$branch" --jq .sha </dev/null 2>/dev/null) \
+            || { hl_say "the blob of $path on $branch can't be read"; return 2; }
+        [[ $blob =~ $HL_RE_BLOB ]] || { hl_say "the blob of $path on $branch read as no sha"; return 2; }
+    fi
+    err=$(mktemp "${TMPDIR:-/tmp}/held-contents.XXXXXX") || { hl_say "no temporary file for the contents write"; return 2; }
+    out=$(gh api --method PUT "repos/$slug/contents/$path" -f "message=$msg" \
+        -f "content=$(base64 <"$file" | tr -d '\n\r ')" -f "sha=$blob" -f "branch=$branch" \
+        --jq .commit.sha </dev/null 2>"$err") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if grep -Eq 'HTTP (409|422)' "$err"; then
+            rm -f "$err"
+            printf 'moved=%s\n' "$branch"
+            return 3
+        fi
+        rm -f "$err"
+        hl_say "the contents write to $path on $branch failed"
+        return 2
+    fi
+    rm -f "$err"
+    [[ $out =~ $HL_RE_BLOB ]] || { hl_say "the contents write named no commit"; return 2; }
+    printf 'commit=%s\n' "$out"
+    return 0
 }
