@@ -81,3 +81,20 @@ working on its own mints one; a coordinator passes its own to every session it
 dispatches as `--fleet=<id>` on the invocation line. The id is local state: it
 names the koto session that holds the fleet's record (`fleet-<id>`), and it
 never appears in a pull request, issue, comment or branch name.
+
+## A plan across repositories
+
+For a coordinated plan, the held pull request is the plan's coordination pull
+request: the draft the fleet took when it picked the work up. Setup checks
+that the run's coordination pull request is the one the record holds, and
+stops with a `next=` line naming the recorded one when it isn't. Each node
+pull request, on its `impl/<topic>-<node>` branch in its own repository, is
+added to the record's plan entry for the held pull request, and it closes
+nothing; only the held pull request closes the unit's issue. The held pull
+request stays a draft while any node pull request is open. Once every node
+pull request has merged, it's marked ready and merges last.
+
+A roadmap milestone held the same way gets its done edit on its held pull
+request: `--confirm` commits the milestone's Status line to that branch,
+touching nothing outside the milestone's section, and marks it ready. The
+milestone's issue is closed only after that pull request merges.
