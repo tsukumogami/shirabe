@@ -49,9 +49,14 @@ command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 
 # The PATH and the real shirabe before the coordinated helpers put their stubs
-# first: /scope's publish runs against its own stubs.
+# first: /scope's publish runs against its own stubs. check-skill sets
+# SHIRABE_BIN to the branch's build; without it, whatever shirabe is on PATH.
 BASE_PATH="$PATH"
-REAL_SHIRABE=$(command -v shirabe 2>/dev/null || true)
+if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
+    REAL_SHIRABE="$SHIRABE_BIN"
+else
+    REAL_SHIRABE=$(command -v shirabe 2>/dev/null || true)
+fi
 
 # shellcheck source=../coord-test-helpers.sh
 . "$SCRIPT_DIR/coord-test-helpers.sh"
