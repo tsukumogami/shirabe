@@ -97,6 +97,15 @@ impl AdvisoryReport {
     }
 }
 
+/// Whether a notice-level code outside the draft-tolerable set still gets an
+/// advisory note. Such a code never moves the verdict in either posture, so it
+/// is noted in every branch of [`explain`], after the draft-tolerable notes.
+/// `L12` (a Planned DESIGN no PLAN names) is the one: the notice alone says
+/// what is wrong, the note says the two ways to clear it.
+fn is_hinted_notice(code: &str) -> bool {
+    code == "L12"
+}
+
 /// A fixed, code-keyed remedy phrase for a draft-tolerable finding. The
 /// phrase names what the finding needs before the chain is review-ready.
 /// Returns a generic phrase for any unrecognised draft-tolerable code so
@@ -109,6 +118,7 @@ fn remedy_for(code: &str) -> &'static str {
         "L06" => "tick every outline acceptance criterion before ready",
         "L07" => "move the design to its canonical location before ready",
         "L11" => "write the decision and rationale, then move the design to Proposed with `shirabe transition` before ready",
+        "L12" => "write the PLAN with `/plan`, or move the design to Current with `shirabe transition` if its PLAN was already carried out",
         _ => "resolve this finding before ready",
     }
 }
@@ -149,7 +159,7 @@ pub fn explain(
         .iter()
         .any(|e| effective_severity(&e.code, posture) == Severity::Error);
 
-    let (summary, notes) = match posture {
+    let (summary, mut notes) = match posture {
         ReviewPosture::Draft if !has_error && !draft_tolerable.is_empty() => {
             // In-flight pass: tolerated findings are notices now but block at
             // ready. Name each by code + remedy.
@@ -209,6 +219,16 @@ pub fn explain(
             Vec::new(),
         ),
     };
+
+    notes.extend(
+        findings
+            .iter()
+            .filter(|e| is_hinted_notice(&e.code))
+            .map(|e| AdvisoryNote {
+                code: sanitize(&e.code),
+                remedy: sanitize(remedy_for(&e.code)),
+            }),
+    );
 
     AdvisoryReport {
         summary: sanitize(&summary),
@@ -321,6 +341,35 @@ mod tests {
     }
 
     // --- no draft-tolerable findings: posture-only phrasing ---
+
+    /// L12 is a notice in both postures, never draft-tolerable, yet it still
+    /// gets a note naming the two ways to clear it, in every branch.
+    #[test]
+    fn l12_gets_a_note_in_every_posture() {
+        for posture in [ReviewPosture::Draft, ReviewPosture::Ready] {
+            let r = explain(&[err("L12")], posture, PrPosture::NoPr);
+            assert_eq!(r.notes.len(), 1, "{:?}: {:?}", posture, r);
+            assert_eq!(r.notes[0].code, "L12");
+            assert!(r.notes[0].remedy.contains("/plan"));
+            assert!(r.notes[0].remedy.contains("Current"));
+        }
+        // Beside a draft-tolerable finding, the L12 note follows its note.
+        let r = explain(
+            &[err("L12"), err("L02")],
+            ReviewPosture::Draft,
+            PrPosture::Draft,
+        );
+        let codes: Vec<&str> = r.notes.iter().map(|n| n.code.as_str()).collect();
+        assert_eq!(codes, ["L02", "L12"]);
+        // And at ready, where L02 is an error, the note is still there.
+        let r = explain(
+            &[err("L12"), err("L02")],
+            ReviewPosture::Ready,
+            PrPosture::Ready,
+        );
+        let codes: Vec<&str> = r.notes.iter().map(|n| n.code.as_str()).collect();
+        assert_eq!(codes, ["L02", "L12"]);
+    }
 
     #[test]
     fn clean_draft_run_has_no_notes() {

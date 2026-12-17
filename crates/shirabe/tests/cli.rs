@@ -419,7 +419,23 @@ fn unknown_check_code_message_names_the_legality_range() {
         .arg(&doc)
         .assert()
         .failure()
-        .stderr(contains("R6-R11"));
+        .stderr(contains("R6-R11"))
+        .stderr(contains("lifecycle codes L01-L12"));
+}
+
+/// L12 is a lifecycle code, so naming it to `--check` is refused like any
+/// other L-code, and the message gives the lifecycle range it falls in.
+#[test]
+fn check_l12_is_refused_as_a_lifecycle_code() {
+    let doc = make_brief("check-l12", BRIEF_NAMING_A_DESIGN);
+    shirabe()
+        .arg("validate")
+        .arg("--check")
+        .arg("L12")
+        .arg(&doc)
+        .assert()
+        .code(1)
+        .stderr(contains("L01-L12"));
 }
 
 /// The stdout marker of a `--format json` run: the versioned envelope tag. A

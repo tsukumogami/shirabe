@@ -108,6 +108,11 @@ pub enum PostureClass {
 /// merged BRIEFs and DESIGNs break them: at error level every repository's
 /// docs check would turn red on documents nobody is editing. As notices they still reach the JSON envelope with file and
 /// line, where a caller that wants to act on them selects them by code.
+///
+/// `L12` (a Planned DESIGN no PLAN names) is the one lifecycle code here, and
+/// it is not on the promotion path: the lifecycle check runs on every pull
+/// request, so at error level it would redden pull requests that never touched
+/// the design. It stays a notice in both postures.
 fn is_intrinsic_notice(code: &str) -> bool {
     matches!(
         code,
@@ -126,6 +131,7 @@ fn is_intrinsic_notice(code: &str) -> bool {
             | "FC25"
             | "FC26"
             | "FC-CONVENTIONS"
+            | "L12"
     )
 }
 
@@ -177,7 +183,7 @@ pub fn is_notice(err: &ValidationError, posture: ReviewPosture) -> bool {
 /// Reports whether `code` is a known per-file check code that the `--check`
 /// selector can address. The set is the codes the per-file validation pass
 /// can emit: `SCHEMA`, `FC01`-`FC26`, `FC-CONVENTIONS`, and `R6`-`R11`. The
-/// lifecycle codes (`L01`-`L11`) are produced by the `--lifecycle` traversal
+/// lifecycle codes (`L01`-`L12`) are produced by the `--lifecycle` traversal
 /// modes, not the per-file pass, so they are not selectable here.
 pub fn is_known_check_code(code: &str) -> bool {
     matches!(
@@ -714,6 +720,23 @@ mod tests {
             Severity::Error
         );
         assert!(!is_known_check_code("L11"));
+    }
+
+    /// L12 is a notice in both postures and, like every lifecycle code, not a
+    /// `--check` selection. It is not draft-tolerable: it never becomes an
+    /// error at ready.
+    #[test]
+    fn l12_is_an_intrinsic_notice_and_not_selectable() {
+        assert_eq!(posture_class("L12"), PostureClass::AlwaysEnforced);
+        assert_eq!(
+            effective_severity("L12", ReviewPosture::Draft),
+            Severity::Notice
+        );
+        assert_eq!(
+            effective_severity("L12", ReviewPosture::Ready),
+            Severity::Notice
+        );
+        assert!(!is_known_check_code("L12"));
     }
 
     /// FC20 is an error in both postures.
