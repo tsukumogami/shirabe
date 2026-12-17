@@ -316,6 +316,30 @@ pub fn record_undecided(session: &str, what: &str, ground: &str) -> Result<Strin
     Ok(format!("{session}:{id}"))
 }
 
+/// Reverse an attempt `record_undecided` wrote, `<session>:<id>`, when the
+/// question it was recorded for was not raised, so a refused raise leaves no
+/// attempt in effect and a retry doesn't pile them up. Returns koto's
+/// refusal, if any, for the caller to report beside its own failure.
+pub fn reverse_undecided(attempt: &str, why: &str) -> Result<(), Failure> {
+    let (session, id) = attempt.rsplit_once(':').unwrap_or((attempt, ""));
+    let mut args: Vec<String> = vec![
+        "decisions".into(),
+        "reverse".into(),
+        format!("--in={session}"),
+        format!("--reason={why}"),
+    ];
+    if let Some(m) = run_mode().as_koto() {
+        args.push(format!("--run-mode={m}"));
+    }
+    args.push("--by=session".into());
+    args.push("--".into());
+    args.push(session.to_string());
+    args.push(id.to_string());
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    koto::run(&argv)?;
+    Ok(())
+}
+
 pub fn run(i: &Input) -> Result<Value, Failure> {
     check_name("in", "--in", i.session)?;
     koto::check_version()?;

@@ -1139,7 +1139,10 @@ session's own undecided attempt (`what` is `review of provisional decision
 review), and the question cites both the judgment and that attempt, printed
 as `attempt`. koto 0.55.0 and later refuse a question to a person whose basis
 cites no undecided attempt of the raiser's own run (`attempt_required`); an
-older koto takes the attempt as one more judgment. While the review question
+older koto takes the attempt as one more judgment. When koto refuses the
+question, the attempt is reversed, so a retry leaves none behind; if koto
+refuses the reversal too, the error carries `attempt_left` naming it. While
+the review question
 is open, a second `--review` raises nothing, records no attempt and prints
 the same `identity` with `raised: false`. It is refused (exit 1, nothing
 written) when the entry isn't recorded, isn't a provisional judgment, isn't

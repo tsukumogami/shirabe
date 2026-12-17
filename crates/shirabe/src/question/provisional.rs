@@ -327,7 +327,7 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
         &format!("review of provisional decision {target}"),
         "reserved-step",
     )?;
-    let mut out = record_question_with(
+    let raised = record_question_with(
         in_,
         &content,
         &owner,
@@ -335,7 +335,25 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
         Some(&attempt),
         None,
         &[format!("--basis={target}")],
-    )?;
+    );
+    // A refused question (the limit on open needs, say) leaves the attempt
+    // behind with nothing citing it; reverse it so each retry doesn't add one.
+    // The question's own failure is what's reported, with the reversal's
+    // refusal beside it when koto refuses that too.
+    let mut out = match raised {
+        Ok(out) => out,
+        Err(mut f) => {
+            if let Err(r) =
+                super::attempt::reverse_undecided(&attempt, "the review question was not raised")
+            {
+                f.extra.insert(
+                    "attempt_left".into(),
+                    json!({"attempt": attempt, "reverse_error": r.message}),
+                );
+            }
+            return Err(f);
+        }
+    };
     if let Some(o) = out.as_object_mut() {
         o.insert("entry".into(), json!(target));
         o.insert("raised".into(), json!(true));

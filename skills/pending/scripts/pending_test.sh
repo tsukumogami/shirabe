@@ -823,6 +823,17 @@ if [ "${RA%%:*}" = manager ] \
 else
     fail "--review attempt [$RA]: $(koto decisions show manager "${R1##*/}" 2>&1 | jq -c '.decision.basis' 2>&1)"
 fi
+# A refused review reverses its attempt with exactly these flags; this koto
+# must take them and list the attempt reversed.
+RU=$(koto decisions record --kind=judgment --outcome=settled "--subject=what=review of provisional decision x" --subject=result=undecided "--reason=ground: reserved-step" --by=session -- manager 2>>"$T/stderr.log" | jq -r '.id // empty')
+koto decisions reverse --in=manager "--reason=the review question was not raised" --by=session -- manager "$RU" >"$T/rev.out" 2>>"$T/stderr.log"
+RC=$?
+if [ -n "$RU" ] && [ "$RC" -eq 0 ] && [ "$(jq -r '.decision.target.decision // empty' "$T/rev.out")" = "$RU" ] \
+    && [ "$(koto decisions attempts --at manager 2>>"$T/stderr.log" | jq -r --arg id "$RU" '.attempts[] | select(.session == "manager" and .id == $id) | .status')" = reversed ]; then
+    pass "koto takes the reversal a refused review makes of its attempt"
+else
+    fail "reverse of attempt [$RU]: exit $RC: $(cat "$T/rev.out")"
+fi
 q render "$R1" >"$T/rr.out" 2>>"$T/stderr.log"
 if [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/rr.out")" = '["Confirm","Overturn"]' ]; then
     pass "the review question offers Confirm, then Overturn"

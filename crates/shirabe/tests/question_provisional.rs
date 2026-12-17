@@ -252,6 +252,50 @@ fn review_raises_one_owner_question_with_confirm_and_overturn() {
 }
 
 #[test]
+fn a_refused_review_reverses_the_attempt_it_recorded() {
+    // koto refuses the question (the limit on open needs waiting on a
+    // person): the undecided attempt recorded for it is reversed, so a retry
+    // doesn't leave one more behind, and koto's refusal is what's reported.
+    let s = Standin::new();
+    three(&s);
+    s.write(
+        "fail",
+        "decisions record manager --kind escalate|invalid_decision|the run of 'manager' holds 20 open needs waiting on a person|recipient\n",
+    );
+    let out = s
+        .cmd(&[
+            "provisional",
+            "--review",
+            "worker:000000000003",
+            "--in",
+            "manager",
+        ])
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("invalid_decision"), "{j}");
+    let w = s.writes();
+    let attempt: Vec<&String> = w
+        .iter()
+        .filter(|l| l.starts_with("decisions record manager --kind judgment "))
+        .collect();
+    assert_eq!(attempt.len(), 1, "{w:?}");
+    let log = s.log();
+    let rev: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions reverse"))
+        .collect();
+    assert_eq!(rev.len(), 1, "{log:?}");
+    assert!(
+        rev[0].starts_with("decisions reverse manager 000000000001 --in manager "),
+        "{}",
+        rev[0]
+    );
+}
+
+#[test]
 fn a_second_review_returns_the_same_question_and_raises_nothing() {
     let s = Standin::new();
     let awaiting = provisional(
