@@ -88,7 +88,7 @@ Setting reader:
 - [ ] `scripts/held-setting.sh` with `SHIRABE_HELD_PR=on` prints `held=on` and exits 0.
 - [ ] With `SHIRABE_HELD_PR=off` it prints `held=off reason=off` and exits 0; with the key unset or empty it prints `held=off reason=unset` and exits 0.
 - [ ] With any other value (for example `yes`) it exits 2, prints no `held=` line, and prints `next=set SHIRABE_HELD_PR to on or off in the environment the session starts with (docs/guides/held-pull-request.md)`. The bad value isn't echoed.
-- [ ] `scripts/held-setting.sh` is the only script that reads `SHIRABE_HELD_PR`: `git grep -l SHIRABE_HELD_PR -- '*.sh'` lists only it and its test.
+- [ ] `scripts/held-setting.sh` is the only script that reads `SHIRABE_HELD_PR`: outside the tests, which set it for the scripts they run, `git grep -lE '\$\{?SHIRABE_HELD_PR' -- '*.sh' ':!*_test.sh'` lists only it.
 - [ ] `scope-open.sh`, `deliver-open.sh`, `execute-open.sh` and `work-on-open.sh` each call `held-setting.sh` once at entry. When it prints `reason=unset`, the script prints exactly one line, `Held pull requests are off: SHIRABE_HELD_PR isn't set in this session.`, and carries on with exit 0. With `held=on` or `reason=off` it prints no such line. With exit 2 the entry script stops with exit 2 and passes the `next=` line through unchanged. Each script's test covers all four cases.
 
 Fleet id:

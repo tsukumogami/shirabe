@@ -89,11 +89,12 @@ run maybe --entry
 run -unset-
 [ -z "$ERR" ] && ok "without --entry, unset prints nothing on stderr" || bad "without --entry, unset" "err=[$ERR]"
 
-# The one reader: no other shell script names the variable.
+# The one reader: no other shell script expands the variable. Tests set it
+# for the scripts they run, and a next= line may name it; neither reads it.
 if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    READERS=$(git -C "$ROOT" grep --untracked -l SHIRABE_HELD_PR -- '*.sh' | LC_ALL=C sort | tr '\n' ' ')
-    WANT='scripts/held-setting.sh scripts/held-setting_test.sh '
-    [ "$READERS" = "$WANT" ] && ok "held-setting.sh and its test are the only scripts naming SHIRABE_HELD_PR" \
+    READERS=$(git -C "$ROOT" grep --untracked -lE '\$\{?SHIRABE_HELD_PR' -- '*.sh' ':!*_test.sh' | LC_ALL=C sort | tr '\n' ' ')
+    WANT='scripts/held-setting.sh '
+    [ "$READERS" = "$WANT" ] && ok "held-setting.sh is the only script that reads SHIRABE_HELD_PR" \
         || bad "the one reader" "scripts naming it: [$READERS]"
 else
     echo "SKIP: not a git checkout; the one-reader check needs git grep"
