@@ -378,6 +378,65 @@ held_seed "fleet-$A" held/o/r/21.json '{"branch":"feature/21","issue":"o/r#5","n
 run held-check.sh --pr o/r#21 --fleet "$A"
 check "check: a failed read exits 2 with one next=" eval 'rc_is 2 && one_next'
 
+# --- held-take: the take at a skill's first step ---------------------------
+
+S=scope-export
+take() { # take <setting> <args...> -- held-take.sh from the clone
+    local setting="$1"; shift
+    RC=0
+    OUT=$(cd "$CASE/clone" && SHIRABE_HELD_PR="$setting" bash "$HERE/held-take.sh" --session "$S" "$@" 2>"$CASE/err") || RC=$?
+    ERR=$(cat "$CASE/err")
+    printf '%s\n%s\n' "$OUT" "$ERR" >>"$ALLOUT"
+}
+ctx() { cat "$KST/sessions/$S/ctx/$1" 2>/dev/null; }
+take_case() { # take_case <name> [<jq filter>] -- a clone on a session/ branch, the session holding the issue
+    new_case "$1" "${2:-.}"
+    new_repo
+    git -C "$CASE/clone" checkout -q -b session/0a1b2c3d
+    held_seed "$S" fleet_id "$A"
+    held_seed "$S" held_issue o/r#5
+}
+
+take_case take-off '.here = "o/r"'
+take off --topic export --repo o/r
+check "take: setting off reads off and runs nothing" eval 'rc_is 0 && [ "$OUT" = held=off ] && [ "$(ctx work/held_take)" = off ] && ! [ -s "$GH_DB.calls" ]'
+take "" --topic export --repo o/r
+check "take: setting unset reads off" eval 'rc_is 0 && [ "$OUT" = held=off ] && ! [ -s "$GH_DB.calls" ]'
+take_case take-noissue '.here = "o/r"'
+rm -f "$KST/sessions/$S/ctx/held_issue"
+take on --topic export --repo o/r
+check "take: no held issue reads off and runs nothing" eval 'rc_is 0 && [ "$OUT" = held=off ] && [ "$(ctx work/held_take)" = off ] && ! [ -s "$GH_DB.calls" ]'
+
+take_case take-free '.here = "o/r"'
+take on --topic export --repo o/r
+check "take: a free unit opens its held draft on docs/<topic>" eval 'rc_is 0 && has held=ready && has pr=o/r#20 && [ "$(ctx work/held_take)" = ready ] && [ "$(ctx work/held_pr)" = o/r#20 ]'
+check "take: the draft's head is docs/export, not the session branch" eval 'grep -q -- "--head docs/export" "$GH_DB.calls" && ! grep -q "session/" "$GH_DB.calls" && [ -n "$(git -C "$CASE/origin.git" rev-parse -q --verify docs/export)" ]'
+take on --topic export --repo o/r
+check "take: a second take reuses the held pull request and opens nothing" eval 'rc_is 0 && has held=ready && has pr=o/r#20 && [ "$(grep -c "^pr create" "$GH_DB.calls")" -eq 1 ]'
+
+take_case take-other ".here = \"o/r\" | .prs = [$(pr o/r 9 alice)]"
+take on --topic export --repo o/r
+check "take: another's claim is a bail naming it, nothing opened" eval 'rc_is 3 && has held=bail && grep -q "^pr=o/r#9 class=other" <<<"$OUT" && grep -q "^next=" <<<"$OUT" && [ "$(ctx work/held_take)" = bail ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ] && not_called "pr create"'
+take_case take-canttell ".here = \"o/r\" | .prs = [$(pr o/r 9 octo)]"
+take on --topic export --repo o/r
+check "take: a claim the fleet can't tell is its own is a bail saying so" eval 'rc_is 3 && has held=bail && grep -q "^next=the fleet can.t tell o/r#9 is its own" <<<"$OUT" && not_called "pr create"'
+
+take_case take-withdrew ".here = \"o/r\" | .race = [$(pr o/r 19 octo)]"
+take on --topic export --repo o/r
+check "take: a lower-numbered claim that appears as the draft opens makes it withdraw: a bail" eval 'rc_is 3 && has held=bail && has yielded_to=o/r#19 && [ "$(ctx work/held_take)" = bail ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ] && called "pr close 20 --repo o/r"'
+
+take_case take-cross-free '.here = "o/other"'
+take on --topic export --repo o/other
+check "take: an issue in another repository with no claim of this fleet's is a bail" eval 'rc_is 3 && has held=bail && grep -q "^next=take o/r#5 in o/r first" <<<"$OUT" && not_called "pr create" && [ "$(ctx work/held_take)" = bail ]'
+take_case take-cross-mine ".here = \"o/other\" | .prs = [$(pr o/r 7 octo)]"
+held_record "$A" o/r 7 feature/7
+take on --topic export --repo o/other
+check "take: an issue in another repository this fleet holds is ready, with nothing held here" eval 'rc_is 0 && has held=ready && [ "$(ctx work/held_take)" = ready ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ] && not_called "pr create"'
+
+take_case take-badissue '.here = "o/r"'
+take on --topic export --repo o/r --issue 'o/r#x'
+check "take: a malformed --issue is a usage error with no gh call" eval 'rc_is 64 && one_next && ! [ -s "$GH_DB.calls" ]'
+
 # --- across the suite -----------------------------------------------------
 
 WRITES=$(cat "$WORK"/cases/*/db.json.writes; for d in "$WORK"/cases/*/origin.git; do git -C "$d" log --all --format='commit-msg %s%n%b' 2>/dev/null; git -C "$d" for-each-ref --format='ref %(refname)' 2>/dev/null; done)
