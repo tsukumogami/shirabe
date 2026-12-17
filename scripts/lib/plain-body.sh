@@ -71,5 +71,8 @@ pb_strip() {
 pb_has_tool_content() {
     local f="${1-}"
     [ -f "$f" ] || return 1
-    grep -Eq '^[ \t]*<!--[ \t]*shirabe-run:|^(topic|exit|outcome|intent|mode|store|run)=[^ \t]*[ \t\r]*$|^> This is a \*\*coordination PR\*\*|^## (PR Index|Merge Order)[ \t]*$' "$f"
+    # POSIX classes, not \t or \r: inside a grep -E bracket GNU and BSD grep
+    # read \t as a backslash and a t, so a record line whose value holds a t
+    # (exit=stop) would slip past while PB_AWK, where \t is a tab, strips it.
+    grep -Eq '^[[:blank:]]*<!--[[:blank:]]*shirabe-run:|^(topic|exit|outcome|intent|mode|store|run)=[^[:space:]]*[[:space:]]*$|^> This is a \*\*coordination PR\*\*|^## (PR Index|Merge Order)[[:space:]]*$' "$f"
 }

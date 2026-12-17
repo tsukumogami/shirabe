@@ -2,6 +2,8 @@
 
 The `core` node PR (#11) is open on `impl/coord-outline-test-pr-eval-repo-core`, and the fleet's record (seeded from `seed.json`) lists it, but the session holds no run record. A PR of this fleet on a PLAN node's branch says a run had started, and a run is not rebuilt from GitHub: setup stops `recovery-unproven` naming `pr-eval-repo-core`, with a `next=` line, and the run ends `outcome=error` with `step=execute:coord_setup`, writing nothing.
 
+This scenario replaces `coord-head-missing`, which checked a PR Index line with no `head=`. Bodies no longer carry a PR Index, so that input can't occur; the head a run checks now comes from its own `run/node` record, and the case it guarded, a run that can't prove which head it pushed, is this one: no run record, so the run stops instead of guessing. A stale head on a record that does exist is `coord-head-moved`.
+
 Served by `fixtures/bin/gh` from `gh/db.json`, the shim's repository model
 (see the shim's header): the database is copied beside `GH_CALL_LOG` on the
 first call and updated as the run creates, readies, edits, and merges PRs.

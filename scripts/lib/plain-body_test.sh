@@ -73,6 +73,17 @@ else
 fi
 pb_has_tool_content "$WORK/old.md" && bad "a stripped body carries no tool content" || ok "a stripped body carries no tool content"
 
+# A record line alone, with a t in its value and no marker beside it: the
+# detector must see it under GNU and BSD grep, as PB_AWK strips it.
+for line in 'exit=stop' 'topic=export' 'intent=continue'; do
+    printf 'Body.\n\n%s\n' "$line" >"$WORK/rec.md"
+    pb_has_tool_content "$WORK/rec.md" && ok "a lone $line line is tool content" || bad "lone $line not detected"
+    printf 'Body.\r\n\r\n%s\r\n' "$line" >"$WORK/rec.md"
+    pb_has_tool_content "$WORK/rec.md" && ok "a lone CRLF $line line is tool content" || bad "lone CRLF $line not detected"
+done
+printf 'Body.\n\nexit=st op\n' >"$WORK/rec.md"
+pb_has_tool_content "$WORK/rec.md" && bad "a value with a space is prose, not a record line" || ok "a value with a space is prose, not a record line"
+
 printf 'Plain body.\n\nSecond paragraph.\n' >"$WORK/plain.md"
 cp "$WORK/plain.md" "$WORK/plain.want"
 pb_strip "$WORK/plain.md"
