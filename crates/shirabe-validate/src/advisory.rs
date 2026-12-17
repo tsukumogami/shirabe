@@ -106,8 +106,8 @@ fn is_hinted_notice(code: &str) -> bool {
     code == "L12"
 }
 
-/// A fixed, code-keyed remedy phrase for a draft-tolerable finding. The
-/// phrase names what the finding needs before the chain is review-ready.
+/// A fixed, code-keyed remedy phrase for a draft-tolerable finding or a
+/// hinted notice. The phrase names what the finding needs to clear.
 /// Returns a generic phrase for any unrecognised draft-tolerable code so
 /// new draft-tolerable codes degrade gracefully rather than panicking.
 fn remedy_for(code: &str) -> &'static str {
@@ -142,7 +142,11 @@ fn remedy_for(code: &str) -> &'static str {
 /// - **Ready failure on a draft-tolerable finding** (declared `Ready`, at
 ///   least one draft-tolerable finding resolved to an error): state that
 ///   reverting to draft would pass, and name what to fix to stay ready.
-/// - Otherwise: a posture-only summary with no notes.
+/// - Otherwise: a posture-only summary with no draft-tolerable notes.
+///
+/// After whichever branch ran, each hinted notice ([`is_hinted_notice`],
+/// today only `L12`) gets a note of its own, in finding order, so a run whose
+/// only finding is an `L12` notice still says how to clear it.
 pub fn explain(
     findings: &[ValidationError],
     posture: ReviewPosture,
