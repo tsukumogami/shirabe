@@ -9,6 +9,7 @@
 
 class	engine	**/*-open.sh
 class	engine	scripts/fleet-id.sh
+class	engine	scripts/held-setting.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
@@ -69,6 +70,12 @@ class	engine	skills/execute/scripts/ci-fix-tests.sh
 class	engine	skills/execute/scripts/drift-facts.sh
 class	engine	skills/execute/scripts/owned-pr.sh
 class	engine	skills/execute/scripts/held/held-own.sh
+class	engine	skills/execute/scripts/held/held-read.sh
+class	engine	skills/execute/scripts/held/held-open.sh
+class	engine	skills/execute/scripts/held/held-check.sh
+class	engine	skills/execute/scripts/held/held-withdraw.sh
+class	engine	skills/execute/scripts/held/held-release.sh
+class	engine	skills/execute/scripts/held/held-lib.sh
 class	engine	skills/execute/scripts/park-lib.sh
 class	engine	skills/execute/scripts/park.sh
 class	engine	skills/execute/scripts/parked-state.sh
