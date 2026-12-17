@@ -67,9 +67,14 @@ esac
 # Without --withhold the runner never reaches the harness. It runs the
 # skill's script cases only and lists every graded case as refused, before
 # its claude prerequisite check, so with no claude on PATH it still exits 0,
-# and nothing says "ablation" or "claude CLI not found".
+# and nothing says "ablation" or "claude CLI not found". The PATH leaves out
+# claude and keeps the tools the skill's script cases need (koto and jq): a
+# case that can't find them ends through suite_skip, which the runner counts
+# as not passed, so the exit 0 below holds only when those cases really ran.
 mkdir -p "$T/bin"
-ln -s "$(command -v python3)" "$T/bin/python3"
+for tool in python3 koto jq; do
+    command -v "$tool" > /dev/null && ln -s "$(command -v "$tool")" "$T/bin/$tool"
+done
 run env PATH="$T/bin:/usr/bin:/bin" "$RUNNER" --runs 1 work-on
 case "$RC:$OUT" in
     *ablation*) fail "without --withhold the harness is not reached (rc=$RC): $OUT" ;;
