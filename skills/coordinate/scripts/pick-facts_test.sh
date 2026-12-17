@@ -907,6 +907,35 @@ cissue 13 '{"assignees": ["coord", "bob"], "updatedAt": "2026-08-01T00:00:00Z"}'
 claims
 eq "held through a pull request at 168 hours is silent, at 167 not" "168:true 167:false" "$(facts | jq -r '[.units[0:2][] | "\(.age_hours):\(.silent)"] | join(" ")')"
 eq "a contested unit is never silent" "contested false" "$(cf M3 '"\(.claim) \(.silent)"' | tr -d '"')"
+# The Run section's silent-hours row sets the threshold in place of 168.
+SH_ROW='[{"key": "silent-hours", "value": "167", "set_by": "the human", "set": "2026-09-26T07:00Z"}]'
+seed "$(record_json roadmap plugin-system | jq -c --argjson r "$SH_ROW" '.run = ((.run // []) + $r)')"
+cissue 11 '{"assignees": ["bob"], "updatedAt": "2026-09-23T01:00:00Z"}'
+cissue 12 '{"assignees": ["bob"], "updatedAt": "2026-09-23T02:00:00Z"}'
+cissue 13
+claims
+eq "a silent-hours row of 167: silent at 167 hours, at 166 not" "167:true 166:false" "$(facts | jq -r '[.units[0:2][] | "\(.age_hours):\(.silent)"] | join(" ")')"
+PVO=$(bash "$HERE/progress-view.sh" "$KOTO_STORE/context/$S/coord/pick.json" 2>/dev/null | head -1)
+case "$PVO" in *"#11 by @bob, silent ("*) ok "  ... and the progress table names it silent" ;;
+    *) bad "  ... the progress table does not name #11 silent" "$PVO" ;; esac
+no_writes "  ... and the silent unit is left alone: no write"
+seed "$(record_json roadmap plugin-system | jq -c '.run = ((.run // []) + [{"key": "silent-hours", "value": "0", "set_by": "the human", "set": "2026-09-26T07:00Z"}])')"
+cissue 11 '{"assignees": ["bob"], "updatedAt": "2026-09-30T00:00:00Z"}'; cissue 12; cissue 13
+claims
+eq "a silent-hours row of 0: a held unit is silent at once" "true" "$(cf M1 .silent)"
+
+# The test setting SHIRABE_TEST_LOGIN stands in for the viewer's login.
+seed "$(record_json roadmap plugin-system)"
+cissue 11 '{"assignees": ["coord"]}'; cissue 12 '{"assignees": ["tester"]}'; cissue 13
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(claim_rm "")"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+reset_calls
+OUT=$(SHIRABE_TEST_LOGIN=tester UNIT_CLAIM_NOW=$CLAIM_NOW bash "$PF" --session "$S" 2>"$T/err"); RC=$?
+eq "under SHIRABE_TEST_LOGIN the viewer's own issue reads held by it" '{"claim":"held","holders":["coord"],"claim_via":"assignee","pr_open":false}' "$(cf M1)"
+eq "  ... and the test login's reads own" '{"claim":"own","holders":[],"claim_via":"assignee","pr_open":false}' "$(cf M2)"
+eq "  ... the facts' login is the test login" tester "$(facts | jq -r .login)"
+OUT=$(SHIRABE_TEST_LOGIN='not a login' UNIT_CLAIM_NOW=$CLAIM_NOW bash "$PF" --session "$S" 2>"$T/err"); RC=$?
+eq "a SHIRABE_TEST_LOGIN outside the login pattern stops the pick: exit 2" 2 "$RC"
 
 # A read that fails leaves its units unreadable, never free; the facts print.
 seed "$(record_json roadmap plugin-system)"

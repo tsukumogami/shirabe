@@ -152,8 +152,17 @@ fn assert_stopped_at_cap(e: &Value, cap: u64) {
     assert_eq!(e["code"], json!("koto_timeout"), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("koto decisions open"), "{msg}");
+    // The whole command, since the message asks for it to be run by hand.
+    assert!(
+        msg.contains("--at=anchor-harness-partial --format=v1`"),
+        "{msg}"
+    );
+    assert!(!msg.contains(" ...`"), "{msg}");
     assert!(msg.contains("seconds of wall time"), "{msg}");
     assert!(msg.contains(&format!("{cap}-second cap")), "{msg}");
+    // shirabe can't see why koto was slow, so it names no cause.
+    assert!(msg.contains("shirabe can't tell why"), "{msg}");
+    assert!(!msg.contains("aimed index"), "{msg}");
     assert!(
         msg.contains("the owner's answers can't be taken, until this read succeeds"),
         "{msg}"
