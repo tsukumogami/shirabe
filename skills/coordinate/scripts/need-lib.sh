@@ -6,8 +6,9 @@
 # A need is one line, one of:
 #   credential <name>                     a secret or login a person holds
 #   access <owner>/<repo>                 access to a repository
-#   reserved-step <step> <target>         a step the workspace reserves for a
-#                                         person:
+#   reserved-step <step> <target>         a step the session can't take: it
+#                                         goes to the session's escalation
+#                                         target, or to a person:
 #     merge|close <link>                  on a pull request or an issue (a
 #                                         github.com link, <owner>/<repo>#<n>
 #                                         or #<n>)
@@ -16,7 +17,15 @@
 #                                         (https://github.com/<o>/<r>/releases
 #                                         [/tag/<tag>]), since an undrafted
 #                                         release has no pull request (#2660)
-#     teardown <link>                     a worker's teardown
+#     teardown <link>                     a worker's teardown: the same links
+#                                         as merge, or a comment on a pull
+#                                         request or an issue
+#                                         (https://github.com/<o>/<r>/(pull|
+#                                         issues)/<n>#issuecomment-<n>), the
+#                                         worker's handoff when it has no
+#                                         branch or issue of its own;
+#                                         need-check.sh holds the comment's
+#                                         repository to the run's scope
 #     transition <session>                a forced `koto next <session> --to`,
 #                                         which the skill reserves for a person
 #     host <absolute path>                a change on a host path that worker
@@ -26,10 +35,26 @@
 # NSTEP and NTARGET (a reserved step's two words, else empty) and NCELL (the
 # cell worded for a person: `credential: <name>`, `access to <repo>`, `<step>
 # <target>, reserved for a person`) set; 1 with NERR saying why otherwise.
-# A merge, release or close may go to a dispatcher instead (need-check.sh,
-# progress-view.sh --dispatcher); teardown, transition and host never do.
+# A merge, release, close or teardown goes to the escalation target instead
+# when the grant lookup answered (need-check.sh): the dispatcher under a
+# bound answer (progress-view.sh --dispatcher), the person who started the
+# run when nothing dispatched it (progress-view.sh --root). When the lookup
+# didn't answer, a merge, release or close may go to the reports-to seat
+# (--reports-to) and a teardown stays a person's. transition and host are
+# always a person's.
 #
-# need_person_step <step>: 0 when the step is always a person's.
+# need_person_step <step>: 0 when the step is a person's unless the grant
+# lookup answered: teardown, transition and host.
+#
+# need_workspace_step <step>: 0 when the step is a person's whatever the
+# grant answers: transition and host.
+#
+# need_comment_link <target>: 0 when the target is a comment URL on a pull
+# request or an issue, with NCREPO set to its <owner>/<repo>; 1 otherwise.
+#
+# need_grant_for <step>: the grant entry that holds the step, printed:
+# merge-pr, close-issue, cut-release, or for teardown the own-worker teardown
+# rule (teardown has no named authority).
 #
 # need_key <need>: the question key a need is raised under, printed:
 # `need/<kind>-<first 32 hex of the sha256 of the need's words joined by one
@@ -43,9 +68,31 @@ NEED_RE_DOTS='(^|/)\.\.?(/|$)'
 NEED_RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
 NEED_RE_RELEASE_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases(/tag/([A-Za-z0-9][A-Za-z0-9_.+-]*))?$'
 NEED_RE_PATH='^/[A-Za-z0-9_.+/-]{0,255}$'
+NEED_RE_COMMENT_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(pull|issues)/[1-9][0-9]*#issuecomment-[1-9][0-9]*$'
 
 need_person_step() {
     case "$1" in teardown|transition|host) return 0 ;; *) return 1 ;; esac
+}
+
+need_workspace_step() {
+    case "$1" in transition|host) return 0 ;; *) return 1 ;; esac
+}
+
+need_comment_link() {
+    NCREPO=
+    [[ $1 =~ $NEED_RE_COMMENT_LINK ]] || return 1
+    NCREPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+    ! [[ $NCREPO =~ $NEED_RE_DOTS ]] || { NCREPO=; return 1; }
+}
+
+need_grant_for() {
+    case "$1" in
+        merge) echo merge-pr ;;
+        close) echo close-issue ;;
+        release) echo cut-release ;;
+        teardown) echo "the own-worker teardown rule" ;;
+        *) return 1 ;;
+    esac
 }
 
 need_parse() {
@@ -66,8 +113,11 @@ need_parse() {
             [ ${#w[@]} -eq 3 ] || { NERR="reserved-step takes a step and what it acts on"; return 1; }
             NSTEP=${w[1]} NTARGET=${w[2]}
             case "$NSTEP" in
-                merge|close|teardown)
+                merge|close)
                     [[ $NTARGET =~ $NEED_RE_LINK ]] || { NERR="reserved-step $NSTEP names a pull request or an issue"; return 1; } ;;
+                teardown)
+                    [[ $NTARGET =~ $NEED_RE_LINK ]] || need_comment_link "$NTARGET" \
+                        || { NERR="reserved-step teardown names a pull request or an issue, or a comment on one"; return 1; } ;;
                 release)
                     if ! [[ $NTARGET =~ $NEED_RE_LINK ]]; then
                         local rrepo= rtag=
