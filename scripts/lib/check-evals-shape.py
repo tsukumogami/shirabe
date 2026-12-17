@@ -387,7 +387,7 @@ def tier_ok(entry):
 
 
 def check_release_subset(path, evals):
-    """Each tier-2 behaviour has exactly one release scenario."""
+    """Each tier-2 behaviour has exactly one entry marked `release` (a grouping; nothing runs it)."""
     problems = []
     releases = {}
     for index, entry in enumerate(evals):
@@ -403,7 +403,7 @@ def check_release_subset(path, evals):
         if not tier2:
             if "behaviour" in entry or "release" in entry:
                 problems.append("%s: `behaviour` and `release` belong on tier-2 entries; "
-                                "every tier-1 scenario runs at release" % where)
+                                "they group tier-2 descriptions and run nothing" % where)
             continue
         if not (isinstance(behaviour, str) and SLUG.match(behaviour)):
             problems.append("%s: a tier-2 entry needs a kebab-case `behaviour` naming what it "
