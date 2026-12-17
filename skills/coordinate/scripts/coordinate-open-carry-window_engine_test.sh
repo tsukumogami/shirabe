@@ -28,7 +28,7 @@ set -uo pipefail
 unset KOTO_WRITE_WINDOW
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
-for b in koto jq git; do command -v "$b" >/dev/null 2>&1 || { echo "SKIP: $b not on PATH"; exit 0; }; done
+for b in koto jq git; do command -v "$b" >/dev/null 2>&1 || suite_skip "$b not on PATH"; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/coordinate-open-carry-window.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */coordinate-open-carry-window.*) rm -rf "$T" ;; esac'
@@ -49,7 +49,7 @@ mkdir "$T/repo" && cd "$T/repo" && git init -q && git remote add origin https://
 ln -s "$REPO_ROOT" "$T/plugin"
 sessions() { koto session list 2>/dev/null | jq -r '.[].id' | sort | tr '\n' ' '; }
 if ! koto_store_ready; then
-    echo "SKIP: this koto lacks the session store's features, so every start is refused before a carry"; exit 0
+    suite_skip "this koto lacks the session store's features, so every start is refused before a carry"
 fi
 # state_json and session_keys as testdata/test-lib.sh has them (session_seed
 # needs both); this suite doesn't source test-lib.sh, which puts the koto

@@ -101,7 +101,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-pass-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */teardown-pass-test.*) rm -rf "$T" ;; esac'

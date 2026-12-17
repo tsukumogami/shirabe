@@ -19,7 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/record-executed-report.sh"
 
 for bin in git jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH"
 done
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/executed-report-test.XXXXXX")" || exit 1

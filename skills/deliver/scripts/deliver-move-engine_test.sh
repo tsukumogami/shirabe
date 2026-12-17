@@ -55,19 +55,17 @@ TEMPLATE="$REPO_ROOT/skills/deliver/koto-templates/deliver.md"
 SS="$REPO_ROOT/scripts/skill-session.sh"
 
 for bin in koto jq git python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 # On CI a koto without either would let the move criterion pass untested, so
 # it fails there; a local run skips.
 if ! koto init --help 2>/dev/null | grep -q -- '--koto-leg'; then
     [ -z "${CI:-}" ] || { echo "FAIL: this koto predates --koto-leg -- the move cases cannot run on CI"; exit 1; }
-    echo "SKIP: this koto predates --koto-leg -- no case ran"
-    exit 0
+    suite_skip "this koto predates --koto-leg -- no case ran"
 fi
 if ! koto session import --help >/dev/null 2>&1; then
     [ -z "${CI:-}" ] || { echo "FAIL: this koto has no session import -- the move cases cannot run on CI"; exit 1; }
-    echo "SKIP: this koto has no session import -- no case ran"
-    exit 0
+    suite_skip "this koto has no session import -- no case ran"
 fi
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable

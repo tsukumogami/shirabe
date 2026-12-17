@@ -44,7 +44,7 @@ FAIL_COUNT=0
 pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq is not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq is not on PATH"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-undecided-test.XXXXXX") || exit 2
 T=$(cd -P "$T" && pwd -P) || exit 2
@@ -59,7 +59,7 @@ ktg_on_exit cleanup
 # A PATH holding only what check-undecided.sh runs, and no timeout(1).
 mkdir -p "$T/bin" "$T/out"
 for tool in jq mktemp grep sed rm awk; do
-    p=$(command -v "$tool") || { echo "SKIP: $tool is not on PATH"; exit 0; }
+    p=$(command -v "$tool") || suite_skip "$tool is not on PATH"
     ln -s "$p" "$T/bin/$tool"
 done
 cat > "$T/bin/sleep" <<EOF

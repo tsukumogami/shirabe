@@ -50,7 +50,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
-for b in koto jq git python3; do command -v "$b" >/dev/null 2>&1 || { echo "SKIP: $b not on PATH"; exit 0; }; done
+for b in koto jq git python3; do command -v "$b" >/dev/null 2>&1 || suite_skip "$b not on PATH"; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/coordinate-open-guidance.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */coordinate-open-guidance.*) rm -rf "$T" ;; esac'
@@ -72,7 +72,7 @@ export PATH="$T/bin:$PATH"
 koto_legacy_env_enable
 unset CLAUDE_CODE_SESSION_ID
 mkdir "$T/repo" && cd "$T/repo" && git init -q && git remote add origin https://github.com/acme/widgets.git
-if ! koto_store_ready; then echo "SKIP: this koto lacks the session store's features"; exit 0; fi
+if ! koto_store_ready; then suite_skip "this koto lacks the session store's features"; fi
 
 # state_json and session_keys as testdata/test-lib.sh has them (session_seed
 # needs both); this suite doesn't source test-lib.sh, which puts the koto

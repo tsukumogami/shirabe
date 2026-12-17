@@ -78,7 +78,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # SKIPs, so the floor job runs that one case rather than skipping the suite.
 . "$HERE/testdata/takeover-flags.sh"
 command -v flock >/dev/null 2>&1 || command -v perl >/dev/null 2>&1 \
-    || { echo "SKIP: neither flock nor perl is on PATH -- the lock case can't hold koto's append lock; no case ran"; exit 0; }
+    || suite_skip "neither flock nor perl is on PATH -- the lock case can't hold koto's append lock; no case ran"
 case "$(koto session dir probe)" in "$T"/*|"$KOTO_TEST_GUARD_DIR"/*) ;; *) echo "FAIL: the koto store is outside the scratch directory"; exit 1 ;; esac
 REAL_KOTO=$(command -v koto)
 mkdir -p "$T/tmp"

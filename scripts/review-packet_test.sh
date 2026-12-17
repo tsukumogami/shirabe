@@ -49,7 +49,7 @@ pass() { printf "${GREEN}PASS${NC}: %s\n" "$*"; PASS_COUNT=$((PASS_COUNT + 1)); 
 fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 [ -f "$PACKET_SH" ] || { echo "FAIL: review-packet.sh not found at $PACKET_SH" >&2; exit 1; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH, no case ran"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH, no case ran"
 
 ROOT=$(mktemp -d) || exit 1
 ktg_on_exit 'rm -rf "$ROOT"'

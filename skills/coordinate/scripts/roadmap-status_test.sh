@@ -84,7 +84,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # state-entry.sh posts on an item only when its repository opts in to
 # workflow content; acme/widgets does here, through the reader's stand-in.

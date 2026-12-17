@@ -77,7 +77,7 @@ finish() {
     exit $?
 }
 
-command -v koto > /dev/null 2>&1 || { echo "SKIP: koto not on PATH -- the engine cases did not run"; exit 0; }
+command -v koto > /dev/null 2>&1 || suite_skip "koto not on PATH -- the engine cases did not run"
 command -v jq > /dev/null 2>&1 || { fail "jq is not on PATH"; finish; }
 
 SHIRABE=""

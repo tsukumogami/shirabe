@@ -61,8 +61,8 @@ fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 [ -f "$RS" ] || { echo "FAIL: release-state.sh not found at $RS" >&2; exit 1; }
 [ -f "$SS" ] || { echo "FAIL: skill-session.sh not found at $SS" >&2; exit 1; }
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 
 REAL_JQ=$(command -v jq)
 REAL_GIT=$(command -v git)

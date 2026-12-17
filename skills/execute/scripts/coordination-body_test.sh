@@ -33,12 +33,13 @@
 # Exit codes: 0 all pass, 1 a failure
 
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
 TD="$SCRIPT_DIR/testdata"
 GATE_REFS="$REPO_ROOT/scripts/coordination-gate-refs.sh"
-command -v jq >/dev/null || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null || suite_skip "jq not on PATH"
 PROG=coordination-body-test
 # shellcheck source=../../../scripts/lib/coordination-body.sh
 . "$REPO_ROOT/scripts/lib/coordination-body.sh"

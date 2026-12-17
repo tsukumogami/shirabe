@@ -113,7 +113,7 @@ if ! command -v koto >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
     echo "SKIP: koto or jq not on PATH -- the compiled-template cases did not run"
     echo "passed: $PASS   failed: $FAIL"
     [ "$FAIL" -eq 0 ]
-    exit
+    exit $?
 fi
 
 OUT=$(koto template compile "$TEMPLATE" 2>/dev/null) || { bad "koto template compile passes" "$(koto template compile "$TEMPLATE" 2>&1 | tail -3)"; echo "passed: $PASS   failed: $FAIL"; exit 1; }

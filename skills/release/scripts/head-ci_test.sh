@@ -45,7 +45,7 @@ pass() { printf "${GREEN}PASS${NC}: %s\n" "$*"; PASS_COUNT=$((PASS_COUNT + 1)); 
 fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 [ -f "$HC" ] || { echo "FAIL: head-ci.sh not found at $HC" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/head-ci-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1

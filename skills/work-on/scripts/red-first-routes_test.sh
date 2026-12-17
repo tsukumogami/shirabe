@@ -70,9 +70,9 @@ FAIL_COUNT=0
 pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v jq  >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH -- engine cases did not run"; exit 0; }
+command -v jq  >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- engine cases did not run"
 [ -f "$TEMPLATE" ] || { echo "FAIL: template not found at $TEMPLATE" >&2; exit 1; }
 
 WORKDIR=$(mktemp -d) || exit 1

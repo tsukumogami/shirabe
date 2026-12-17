@@ -892,8 +892,8 @@ if ! command -v koto >/dev/null 2>&1 || ! koto init --help 2>/dev/null | grep -q
     echo "SKIP: no koto with --koto-leg on PATH -- the engine-backed cases did not run"
     echo "SKIP: the reason check's agreement with koto's value allowlist did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 
 k() { (cd "$FIXREPO" && koto "$@"); }

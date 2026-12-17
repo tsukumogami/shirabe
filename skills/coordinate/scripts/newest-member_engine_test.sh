@@ -30,8 +30,8 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH"; exit 0; }
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH"
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/takeover-flags.sh"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/newest-member.XXXXXX") || exit 1

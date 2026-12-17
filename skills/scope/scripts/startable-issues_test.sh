@@ -16,11 +16,12 @@
 # neither (no cargo, as on the docker floor), those cases print SKIP and the
 # plan/v1 cases still run.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/startable-issues.sh"
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/startable-test.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT

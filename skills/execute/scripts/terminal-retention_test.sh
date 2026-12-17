@@ -239,10 +239,9 @@ fi
 
 skip_engine_cases() {
     echo
-    echo "SKIP: $1 -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
     [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    suite_skip "$1 -- the engine-backed cases did not run"
 }
 
 command -v koto >/dev/null 2>&1 || skip_engine_cases "koto not on PATH"

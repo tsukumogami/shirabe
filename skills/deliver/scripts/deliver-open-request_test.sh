@@ -18,11 +18,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/deliver-open-request.sh"
 
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- no case ran"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- no case ran"
 done
 if ! koto request --help >/dev/null 2>&1; then
-    echo "SKIP: this koto has no request verbs -- no case ran"
-    exit 0
+    suite_skip "this koto has no request verbs -- no case ran"
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/deliver-open-request-test.XXXXXX") || exit 1

@@ -93,10 +93,10 @@ esac
 # wrapper's skip line with a version written into it as a statement of
 # shirabe's koto minimum.
 STAND_IN_FLOOR=0.1.2
-name="a local run of a --floor-only command on a newer koto skips it and exits 0"
+name="a local run of a --floor-only command on a newer koto skips it and exits 87"
 run newer "" "$STAND_IN_FLOOR" --floor-only touch "$T/ran"
 case "$RC:$OUT" in
-    0:"SKIP: this needs koto $STAND_IN_FLOOR exactly and the koto on PATH is 0.9.0; nothing ran")
+    87:"SUITE-SKIPPED: this needs koto $STAND_IN_FLOOR exactly and the koto on PATH is 0.9.0; nothing ran")
         if [ -e "$T/ran" ]; then fail "$name" "the command ran"; else pass "$name"; fi ;;
     *) fail "$name" "exit $RC: $OUT" ;;
 esac
@@ -112,6 +112,10 @@ if [ "$RC" = 0 ] && [ -e "$T/ran" ]; then pass "$name"; else fail "$name" "exit 
 name="the command's exit status is the script's"
 run floor true 0.1.2 sh -c 'exit 7'
 if [ "$RC" = 7 ]; then pass "$name"; else fail "$name" "exit $RC: $OUT"; fi
+
+name="a command that skips itself passes its 87 and its SUITE-SKIPPED: line up"
+run floor true 0.1.2 sh -c 'echo "SUITE-SKIPPED: no docker here"; exit 87'
+if [ "$RC" = 87 ] && [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "SUITE-SKIPPED: no docker here" ]; then pass "$name"; else fail "$name" "exit $RC: $OUT"; fi
 
 # With no KOTO_FLOOR_RELEASE the floor is the repository's own, read through
 # assert-koto-floor.sh --print-floor.

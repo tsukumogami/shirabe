@@ -24,9 +24,10 @@
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-merge_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 . "$HERE/testdata/board/helpers.sh"

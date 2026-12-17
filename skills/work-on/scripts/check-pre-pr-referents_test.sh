@@ -32,8 +32,8 @@ GREEN='\033[0;32m'; RED='\033[0;31m'; NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
 
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH -- no case ran"; exit 0; }
-command -v git  >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- no case ran"
+command -v git  >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 [ -x "$SUT" ] || { echo "FAIL: $SUT is not executable" >&2; exit 1; }
 
 WORKDIR=$(mktemp -d) || exit 1

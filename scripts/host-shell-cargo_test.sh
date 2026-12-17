@@ -22,6 +22,7 @@
 # stub cargo, it prints SKIP and exits 0.
 
 set -uo pipefail
+. "$(dirname "$0")/../scripts/lib/suite-skip.sh" || exit 1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -37,13 +38,11 @@ FLOOR_STUB_MARK='# Stub written by scripts/check-bash-floor.sh. See write_cargo_
 cargo_path=$(command -v cargo 2>/dev/null) || cargo_path=""
 if [ "$cargo_path" = "$FLOOR_STUB_CARGO" ] && [ -f "$cargo_path" ] \
     && grep -qxF "$FLOOR_STUB_MARK" "$cargo_path"; then
-    echo "SKIP: cargo is check-bash-floor.sh's docker stub, and the floor container has no Rust toolchain; the macOS floor runs these tests on the system backend"
-    exit 0
+    suite_skip "cargo is check-bash-floor.sh's docker stub, and the floor container has no Rust toolchain; the macOS floor runs these tests on the system backend"
 fi
 if [ -z "$cargo_path" ]; then
     if [ "${SHIRABE_BIN:-}" = /floor/shirabe ] && [ -d /floor/bin ]; then
-        echo "SKIP: no cargo in check-bash-floor.sh's docker container, which has no Rust toolchain"
-        exit 0
+        suite_skip "no cargo in check-bash-floor.sh's docker container, which has no Rust toolchain"
     fi
     echo "FAIL: cargo is not on PATH; this suite needs the Rust toolchain" >&2
     exit 1

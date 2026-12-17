@@ -83,7 +83,7 @@ results() {
 }
 
 for bin in koto jq git python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 if ! koto session import --help >/dev/null 2>&1; then
     # On CI a koto without the import would let the move criterion pass
@@ -92,8 +92,7 @@ if ! koto session import --help >/dev/null 2>&1; then
         echo "FAIL: this koto has no session import -- the move cases cannot run on CI"
         exit 1
     fi
-    echo "SKIP: this koto has no session import -- no case ran"
-    exit 0
+    suite_skip "this koto has no session import -- no case ran"
 fi
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -114,10 +113,8 @@ else
     if [[ $CT_WORK/plugin =~ $KOTO_ALLOW ]]; then
         PLUGIN_ROOT_VAR="$CT_WORK/plugin"
     else
-        echo "SKIP: neither this checkout's path nor a link under TMPDIR passes koto's --var allowlist,"
-        echo "      so execute-open.sh can name no PLUGIN_ROOT koto admits -- no case ran"
         [ -z "${CI:-}" ] || { echo "FAIL: a skip on CI would leave the move criterion untested"; exit 1; }
-        exit 0
+        suite_skip "neither this checkout's path nor a link under TMPDIR passes koto's --var allowlist, so execute-open.sh can name no PLUGIN_ROOT koto admits -- no case ran"
     fi
 fi
 export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_VAR"

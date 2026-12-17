@@ -59,12 +59,10 @@ fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 [ -f "$TEMPLATE" ] || { echo "FAIL: the store template not found at $TEMPLATE" >&2; exit 1; }
 
 command -v jq >/dev/null 2>&1 || {
-    echo "SKIP: jq not on PATH -- skill-session.sh needs it, no case ran"
-    exit 0
+    suite_skip "jq not on PATH -- skill-session.sh needs it, no case ran"
 }
 command -v git >/dev/null 2>&1 || {
-    echo "SKIP: git not on PATH -- the branch cases need it, no case ran"
-    exit 0
+    suite_skip "git not on PATH -- the branch cases need it, no case ran"
 }
 
 REAL_JQ=$(command -v jq)
@@ -1154,8 +1152,8 @@ if [ -z "$REAL_KOTO" ]; then
     echo
     echo "SKIP: koto not on PATH -- the engine-backed cases did not run"
     echo "skill-session_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 ln -s "$REAL_KOTO" "$TOOLS/koto"
 echo

@@ -11,8 +11,9 @@
 # none, unknown (exit 0, the reason on stderr) for a failed read or no host.
 # Usage: bash skills/coordinate/scripts/coordinate-report_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 S="$HERE/coordinate-report.sh"
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }

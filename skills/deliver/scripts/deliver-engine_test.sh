@@ -96,11 +96,10 @@ REPO_ROOT=$(cd "$HERE/../../.." && pwd)
 TEMPLATE="$REPO_ROOT/skills/deliver/koto-templates/deliver.md"
 
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 if ! koto init --help 2>/dev/null | grep -q -- '--koto-leg'; then
-    echo "SKIP: this koto predates --koto-leg -- no case ran"
-    exit 0
+    suite_skip "this koto predates --koto-leg -- no case ran"
 fi
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the

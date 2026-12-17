@@ -18,11 +18,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/deliver-absent.sh"
 
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- no case ran"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- no case ran"
 done
 if ! koto init --help 2>/dev/null | grep -q -- '--koto-leg'; then
-    echo "SKIP: this koto predates --koto-leg -- no case ran"
-    exit 0
+    suite_skip "this koto predates --koto-leg -- no case ran"
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/deliver-absent-test.XXXXXX") || exit 1

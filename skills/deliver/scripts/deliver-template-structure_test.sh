@@ -148,8 +148,8 @@ fi
 if ! command -v koto >/dev/null 2>&1; then
     echo "SKIP: koto not on PATH -- the template was not compiled, so its graph was not checked"
     echo "Results: $PASS passed, $FAIL failed"
-    [ "$FAIL" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL" -eq 0 ]
+    exit $?
 fi
 
 export HOME="$WORK/home"

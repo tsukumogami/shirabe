@@ -93,9 +93,9 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
 
-command -v jq > /dev/null || { echo "SKIP: jq is not on PATH -- no case ran"; exit 0; }
+command -v jq > /dev/null || suite_skip "jq is not on PATH -- no case ran"
 REAL_KOTO=$(command -v koto || true)
-[ -n "$REAL_KOTO" ] || { echo "SKIP: koto is not on PATH -- no case ran"; exit 0; }
+[ -n "$REAL_KOTO" ] || suite_skip "koto is not on PATH -- no case ran"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/scope-decide-first.XXXXXX") || { echo "FAIL: mktemp"; exit 1; }
 ktg_on_exit 'rm -rf "$WORK"'

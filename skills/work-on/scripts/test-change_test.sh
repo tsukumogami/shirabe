@@ -82,8 +82,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN=$(cd "$HERE/../../.." && pwd)
 SCRIPT="$HERE/test-change.sh"
 RULES="$HERE/../references/review-level-rules.tsv"
-command -v jq  >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
+command -v jq  >/dev/null 2>&1 || suite_skip "jq not on PATH"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }

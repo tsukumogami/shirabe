@@ -12,7 +12,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/check-recorded-intent.sh"
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH -- no case ran"; exit 0; }
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- no case ran"
 T="$(mktemp -d "${TMPDIR:-/tmp}/check-recorded-intent-test.XXXXXX")"
 ktg_on_exit 'rm -rf "$T"'
 export HOME="$T/home" KOTO_SESSIONS_BASE="$T/store"

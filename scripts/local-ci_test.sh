@@ -22,6 +22,7 @@
 # Bash 3.2: no associative arrays, no mapfile.
 
 set -uo pipefail
+. "$(dirname "$0")/../scripts/lib/suite-skip.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 RUNNER="$SCRIPT_DIR/local-ci.sh"
@@ -34,8 +35,7 @@ done
 # run: a rootless container's root, say. The suite then reports that and
 # passes; every other host runs it in full.
 if [ "$(id -u)" = 0 ]; then
-    echo "SKIP: local-ci_test.sh runs the runner, which refuses to run as root"
-    exit 0
+    suite_skip "local-ci_test.sh runs the runner, which refuses to run as root"
 fi
 
 PASS_COUNT=0

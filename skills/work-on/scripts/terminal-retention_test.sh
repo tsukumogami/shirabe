@@ -177,15 +177,15 @@ command -v koto >/dev/null 2>&1 || {
     echo
     echo "SKIP: koto not on PATH -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 }
 command -v jq >/dev/null 2>&1 || {
     echo
     echo "SKIP: jq not on PATH -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 }
 
 WORKDIR=$(mktemp -d) || exit 1

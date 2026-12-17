@@ -32,29 +32,28 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. The Claude job directory is a fixture
-# (DC_CLAUDE_HOME). Needs koto, jq and git; SKIPs (exit 0) without one, which
-# run-tests.sh --engine turns into a failure. On a koto without --supersede
-# (the floor koto) it runs no case and says so without SKIP, since no
+# (DC_CLAUDE_HOME). Needs koto, jq and git; skips itself (suite_skip, exit 87)
+# without one, which run-tests.sh --engine turns into a failure under CI. On a
+# koto without --supersede it runs no case and skips itself too, since no
 # takeover can run there; the engine job that runs it in full refuses such a
 # koto before any suite runs.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 if [ -z "${CI:-}" ]; then
-    echo "SKIP: the load suite raises this host's load average to 25 and runs on CI only (CI is unset here) -- no case ran"
-    exit 0
+    suite_skip "the load suite raises this host's load average to 25 and runs on CI only (CI is unset here) -- no case ran"
 fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 # The floor koto (CI's entry-floor job) can't take a run over at all, and
-# coordinate-outcome_engine_test.sh proves its koto-too-old refusal there;
-# a SKIP line would fail that job's run-tests.sh --engine. This exit can't
+# coordinate-outcome_engine_test.sh proves its koto-too-old refusal there,
+# so this suite skips itself; under CI the skip fails unless
+# scripts/ci/declared-skips.tsv declares it. This exit can't
 # pass the engine job that runs the load case in full: that job fails
 # before any suite on a koto whose init --help lacks --supersede
 # (check-skill-gate.yml, skill-gate-suites).
 . "$HERE/testdata/takeover-flags.sh"
 needs_takeover "the load case" || {
-    echo "coordinate-takeover-load engine: 0 passed, 0 failed (this koto has no init --supersede, so no takeover can run; the outcome suite proves the koto-too-old refusal on it)"
-    exit 0
+    suite_skip "this koto has no init --supersede, so no takeover can run; the outcome suite proves the koto-too-old refusal on it"
 }
 case "$(koto session dir probe)" in "$T"/*|"$KOTO_TEST_GUARD_DIR"/*) ;; *) echo "FAIL: the koto store is outside the scratch directory"; exit 1 ;; esac
 REAL_KOTO=$(command -v koto)

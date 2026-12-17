@@ -19,10 +19,11 @@
 #
 # Usage: bash scripts/lib/test-classify_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 # shellcheck source=test-classify.sh
 . "$HERE/test-classify.sh"
 RULES="$ROOT/skills/work-on/references/review-level-rules.tsv"

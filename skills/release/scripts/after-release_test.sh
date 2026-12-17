@@ -41,8 +41,8 @@ assert_lacks() {
 }
 
 [ -f "$AR" ] || { echo "FAIL: after-release.sh not found at $AR" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/after-release-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1

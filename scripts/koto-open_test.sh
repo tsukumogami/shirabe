@@ -45,12 +45,10 @@ fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 [ -f "$OPEN" ] || { echo "FAIL: koto-open.sh not found at $OPEN" >&2; exit 1; }
 
 command -v jq >/dev/null 2>&1 || {
-    echo "SKIP: jq not on PATH -- koto-open.sh needs it, no case ran"
-    exit 0
+    suite_skip "jq not on PATH -- koto-open.sh needs it, no case ran"
 }
 command -v git >/dev/null 2>&1 || {
-    echo "SKIP: git not on PATH -- the location cases need it, no case ran"
-    exit 0
+    suite_skip "git not on PATH -- the location cases need it, no case ran"
 }
 
 # The system tools the stub and the script need, without the developer's koto.
@@ -578,15 +576,15 @@ if [ -z "$REAL_KOTO" ]; then
     echo
     echo "SKIP: koto not on PATH -- the engine-backed cases did not run"
     echo "koto-open_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 if ! "$REAL_KOTO" init --help 2>/dev/null | grep -q -- '--vars-file'; then
     echo
     echo "SKIP: this koto predates --vars-file -- the engine-backed cases did not run"
     echo "koto-open_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 ln -s "$REAL_KOTO" "$TOOLS/koto"
 # Before any engine case writes a session: koto must resolve its store under

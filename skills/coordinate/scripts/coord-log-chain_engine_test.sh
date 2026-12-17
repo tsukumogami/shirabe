@@ -64,7 +64,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the chain cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the chain cases did not run"
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/coord-log-chain.XXXXXX") || exit 1

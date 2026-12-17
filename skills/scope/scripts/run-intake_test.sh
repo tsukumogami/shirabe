@@ -33,7 +33,7 @@ S="$HERE/run-intake.sh"
 TEMPLATE="$REPO/skills/scope/koto-templates/scope.md"
 
 for bin in git jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH"
 done
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/run-intake-test.XXXXXX")" || exit 1
@@ -271,7 +271,7 @@ if ! command -v koto >/dev/null 2>&1; then
     echo "SKIP: koto not on PATH -- the engine cases did not run"
     echo "passed: $PASS   failed: $FAIL"
     [ "$FAIL" -eq 0 ]
-    exit
+    exit $?
 fi
 
 PLUGIN_ROOT="$REPO"

@@ -26,7 +26,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/reconcile-report.sh"
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0

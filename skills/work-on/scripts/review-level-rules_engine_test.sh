@@ -50,8 +50,7 @@ fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 
 command -v jq >/dev/null 2>&1 || { echo "review-level-rules_engine_test: jq is required" >&2; exit 1; }
 if ! command -v "${KOTO_BIN:-koto}" >/dev/null 2>&1; then
-    echo "review-level-rules_engine_test: koto is not installed; skipped"
-    exit 0
+    suite_skip "koto is not installed"
 fi
 
 WORK=$(mktemp -d) || exit 1

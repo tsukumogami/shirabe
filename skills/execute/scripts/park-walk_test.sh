@@ -80,7 +80,7 @@ finish() {
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
 
 for tool in koto jq; do
-    command -v "$tool" > /dev/null || { echo "SKIP: $tool is not on PATH -- no case ran"; exit 0; }
+    command -v "$tool" > /dev/null || suite_skip "$tool is not on PATH -- no case ran"
 done
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
