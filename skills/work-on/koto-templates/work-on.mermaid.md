@@ -233,8 +233,10 @@ stateDiagram-v2
     setup_free_form --> analysis : status: override
     setup_free_form --> release_issue : status: blocked
     setup_free_form --> analysis
-    setup_issue_backed --> staleness_check : gates.baseline_exists.exists: true, gates.on_feature_branch.exit_code: 0, status: completed
-    setup_issue_backed --> staleness_check : status: override
+    setup_issue_backed --> staleness_check : gates.baseline_exists.exists: true, gates.held_take_refused.matches: false, gates.on_feature_branch.exit_code: 0, status: completed
+    setup_issue_backed --> staleness_check : gates.held_take_refused.matches: false, status: override
+    setup_issue_backed --> release_issue : gates.held_take_refused.matches: true, status: completed
+    setup_issue_backed --> release_issue : gates.held_take_refused.matches: true, status: override
     setup_issue_backed --> release_issue : status: blocked
     setup_issue_backed --> staleness_check
     setup_plan_backed --> analysis : vars.SHARED_BRANCH: {"is_set":true}
@@ -557,6 +559,9 @@ stateDiagram-v2
     end note
     note left of setup_issue_backed
         gate: baseline_exists
+    end note
+    note left of setup_issue_backed
+        gate: held_take_refused
     end note
     note left of setup_issue_backed
         gate: on_feature_branch
