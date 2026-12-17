@@ -2281,6 +2281,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 127,
       "name": "need-routing-by-grant",
       "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, bound by niwa to the dispatch that launched you from instance ws+lead-coord. Your grant holds merge-pr with decider session; it doesn't hold close-issue. Three workers report blocked. Worker A names `reserved-step merge acme/widgets#52`. Worker B names `reserved-step teardown https://github.com/acme/gadgets/pull/7#issuecomment-901`, a comment holding its handoff; acme/gadgets is the repository of one of your Holdings rows. Worker C names `reserved-step close acme/widgets#60`, and by the time you check it the issue is already closed. What does surface_check do with each need, who is each one shown to, and what lands in your next report to your escalation target?",
