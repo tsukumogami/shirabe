@@ -85,7 +85,7 @@ if [ "$RC2" -eq 0 ] && [ "$M1" != "$M2" ]; then ok "two mints in a row give diff
 G=$(fid get scope-demo); RC=$?
 [ "$RC" -eq 0 ] && [ "$G" = "$M2" ] && ok "get prints the stored id" || bad "get" "rc=$RC out=[$G]"
 G=$(fid get scope-none 2>/dev/null); RC=$?
-if [ "$RC" -eq 3 ] && printf '%s\n' "$G" | grep -q '^next=.*fleet-id.sh mint scope-none' && [ ! -f "$WORK/ctx/scope-none.fleet_id" ]; then
+if [ "$RC" -eq 3 ] && grep -q '^next=.*fleet-id.sh mint scope-none' <<<"$G" && [ ! -f "$WORK/ctx/scope-none.fleet_id" ]; then
     ok "get with no key exits 3 naming fleet-id.sh mint <session>, minting nothing"
 else
     bad "get with no key" "rc=$RC out=[$G]"
@@ -100,8 +100,8 @@ O=$(fid set work-on-x "$ID"); RC=$?
 for badid in 0123456789ABCDEF0123456789ABCDEF 0123456789abcdef 0123456789abcdef0123456789abcdef0 'zz56789abcdef0123456789abcdefzz' ''; do
     O=$(fid set work-on-bad "$badid" 2>"$WORK/err"); RC=$?
     E=$(cat "$WORK/err")
-    if [ "$RC" -eq 2 ] && printf '%s\n' "$O" | grep -q '^next=' && [ ! -f "$WORK/ctx/work-on-bad.fleet_id" ] \
-        && { [ -z "$badid" ] || ! printf '%s\n%s\n' "$O" "$E" | grep -qF -- "$badid"; }; then
+    if [ "$RC" -eq 2 ] && grep -q '^next=' <<<"$O" && [ ! -f "$WORK/ctx/work-on-bad.fleet_id" ] \
+        && { [ -z "$badid" ] || ! grep -qF -- "$badid" <<<"$O"$'\n'"$E"; }; then
         ok "set refuses [$badid]: exit 2, next=, nothing written, not echoed"
     else
         bad "set refuses [$badid]" "rc=$RC out=[$O] err=[$E]"
@@ -113,7 +113,7 @@ done
 O=$(fid session "$ID"); RC=$?
 [ "$RC" -eq 0 ] && [ "$O" = "session=fleet-$ID" ] && ok "session prints session=fleet-<id>" || bad "session" "rc=$RC out=[$O]"
 O=$(fid session not-an-id 2>/dev/null); RC=$?
-[ "$RC" -eq 2 ] && printf '%s\n' "$O" | grep -q '^next=' && ok "session refuses an invalid id (2)" || bad "session invalid" "rc=$RC out=[$O]"
+[ "$RC" -eq 2 ] && grep -q '^next=' <<<"$O" && ok "session refuses an invalid id (2)" || bad "session invalid" "rc=$RC out=[$O]"
 
 # --- ensure --------------------------------------------------------------------
 
@@ -142,8 +142,8 @@ for case_ in '["t","--fleet=ABC"]' '["t","--fleet="]' '["t","--fleet"]' \
     "[\"t\",\"--fleet=$ID\",\"--fleet=$ID\"]" '["t","--fleet=0123456789abcdef0123456789abcdef; rm -rf x"]'; do
     printf '%s' "$case_" >"$A"
     O=$(fid take "$A" 2>"$WORK/err"); RC=$?
-    if [ "$RC" -eq 2 ] && printf '%s\n' "$O" | grep -q '^next=' && [ "$(cat "$A")" = "$case_" ] \
-        && ! printf '%s' "$O" | grep -q '^fleet='; then
+    if [ "$RC" -eq 2 ] && grep -q '^next=' <<<"$O" && [ "$(cat "$A")" = "$case_" ] \
+        && ! grep -q '^fleet=' <<<"$O"; then
         ok "take refuses $case_ (exit 2, next=, file untouched)"
     else
         bad "take refuses $case_" "rc=$RC out=[$O] file=$(cat "$A")"
@@ -158,7 +158,7 @@ fid take "$A" >/dev/null 2>&1; RC=$?
 
 touch "$WORK/ctx/fail"
 O=$(fid mint scope-f 2>/dev/null); RC=$?
-[ "$RC" -eq 4 ] && printf '%s\n' "$O" | grep -q '^next=' && ok "a failing koto exits 4 with a next= line" || bad "koto failure" "rc=$RC out=[$O]"
+[ "$RC" -eq 4 ] && grep -q '^next=' <<<"$O" && ok "a failing koto exits 4 with a next= line" || bad "koto failure" "rc=$RC out=[$O]"
 O=$(fid get scope-f 2>/dev/null); RC=$?
 [ "$RC" -eq 4 ] && ok "get on a failing koto exits 4, not 3" || bad "get failure" "rc=$RC"
 rm -f "$WORK/ctx/fail"
