@@ -1093,8 +1093,8 @@ same_laddered_verdict "a result file that does not parse (undecided), laddered" 
 # The fixtures:
 #   faillike.sh        prints a FAIL line about a timeout and exits 1;
 #   sumslow.sh <kind>  writes a suite summary to $SHIRABE_SUITE_SUMMARY, with
-#                      no failed suite (clean) or one (failed), then sleeps
-#                      past its limit;
+#                      no failed suite (clean), one (failed) or one that
+#                      skipped itself (skipped), then sleeps past its limit;
 #   inner.sh <kind>    exits 1 after printing failure lines that all read as
 #                      a timeout (match), the same plus an assertion failure
 #                      (mixed), or no failure line at all (none).
@@ -1106,6 +1106,7 @@ add_outcome_fixtures() {
 case "$1" in
     clean) printf '{"passed":["s/a_test.sh"],"failed":[],"running":["s/b_test.sh"],"not_started":["s/c_test.sh"]}\n' ;;
     failed) printf '{"passed":["s/a_test.sh"],"failed":["s/x_test.sh"],"running":["s/b_test.sh"],"not_started":[]}\n' ;;
+    skipped) printf '{"passed":["s/a_test.sh"],"failed":[],"self_skipped":["s/k_test.sh"],"running":["s/b_test.sh"],"not_started":[]}\n' ;;
 esac > "$SHIRABE_SUITE_SUMMARY"
 sleep 30
 EOF
@@ -1147,6 +1148,18 @@ expect_rule "stopped at the limit, no failed suite" verification/timed-out
 expect_record "stopped at the limit, no failed suite" s-sumclean chk \
     '.timed_out == true and .outcome == "timed-out-limit"
      and .suites == {"passed": ["s/a_test.sh"], "failed": [], "running": ["s/b_test.sh"], "not_started": ["s/c_test.sh"]}'
+
+# check-skill.sh's summary lists the suites that skipped themselves under
+# self_skipped; the record keeps the list.
+mkrepo sumskipped "$(map '{"chk": {"run": ["bin/sumslow.sh", "skipped"], "timeout_secs": 3}}' '[]' '["chk"]')"
+add_outcome_fixtures
+change top.txt
+start s-sumskipped
+settle s-sumskipped
+expect_rc "stopped at the limit, a suite that skipped itself" 4
+expect_record "stopped at the limit, a suite that skipped itself" s-sumskipped chk \
+    '.timed_out == true and .outcome == "timed-out-limit"
+     and .suites.self_skipped == ["s/k_test.sh"] and .suites.failed == []'
 
 mkrepo sumfailed "$(map '{"chk": {"run": ["bin/sumslow.sh", "failed"], "timeout_secs": 3}}' '[]' '["chk"]')"
 add_outcome_fixtures

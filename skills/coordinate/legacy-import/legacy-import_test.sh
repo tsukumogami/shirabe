@@ -31,7 +31,7 @@ set -uo pipefail
 
 OWN=$(cd "$(dirname "$0")" && pwd)
 HERE=$(cd "$OWN/../scripts" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 export KOTO_FEATURES=1 RS_RETRY_PAUSE=0
 HS=abababababababababababababababababababababababababababababababab
