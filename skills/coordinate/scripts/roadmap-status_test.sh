@@ -80,7 +80,8 @@
 # commits nothing; a change outside MV1's section exits 3 with one next=; a
 # cross-repository head, or one held-read.sh doesn't read as mine, is 65;
 # once the held pull request merged it clears the verdict-owed row with no
-# pending row and syncs the issue; held off is unchanged.
+# pending row and syncs the issue; held off, or a milestone the record
+# doesn't hold, is unchanged.
 #
 # Every verdict and failure is a session entry (state-entry.sh --on none),
 # given as --entry N and posted on the pull request its edit opens, whose
@@ -1062,6 +1063,12 @@ held_confirm
 eq "--confirm closes the issue after the merge and prints the session" "0|closed acme/widgets#41 completed|$SR" "$rc|${OUT//$'\n'/|}"
 [ $rc = 0 ] || cat "$T/err"
 eq "  ... the verdict-owed row is cleared, no pull request opened" "none 0" "$(owed MV1) $(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held on: a milestone the record doesn't hold is unchanged =="
+held_seed "In progress"
+rm -f "$KOTO_STORE/context/fleet-$HF/held/acme/widgets/9.json"
+held_confirm
+eq "--confirm refuses with no pending row, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
 
 echo "== --confirm, held off: unchanged =="
 held_seed "In progress"

@@ -16,8 +16,11 @@
 #   setup                  record=new; the plan entry starts empty
 #   node pushes            nodes=1 then nodes=2; the plan entry lists both
 #                          node PRs on impl/t-<node>
-#   while a node is open   merge-refused:nodes-unmerged naming the open node;
-#                          the coordination PR stays a draft, no merge call
+#   while a node is open   with both open, then with one: merge-refused:
+#                          nodes-unmerged naming each open node, one next=;
+#                          the coordination PR stays a draft, no ready or
+#                          merge call; no open PR but the held one carries a
+#                          closing keyword
 #   both nodes merged      the coordination PR is marked ready, then merged,
 #                          after the node PRs; the record reads it merged
 #   what reaches GitHub    the node PRs' titles, bodies and head branches
@@ -25,7 +28,9 @@
 #                          store=, fleet id or session id, and no closing
 #                          keyword; each head is impl/t-<node>, with no
 #                          session/ prefix and no run of eight or more hex
-#                          characters
+#                          characters; no node PR's title, body or branch,
+#                          no node commit message and no line of the
+#                          committed PLAN names an issue
 #
 # Usage: held-plan-flow_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -115,10 +120,23 @@ WANT=$(jq -cn --arg a "impl/t-$NODE_A" --arg b "impl/t-$NODE_B" --argjson pa "$P
     || fail "plan entry: [$(plan_entry)] want nodes [$WANT]"
 
 # --- while a node is open ---------------------------------------------------------------
-jq --argjson n "$PR_A" '(.prs[] | select(.repo == "acme/repo-a" and .number == $n) | .state) = "MERGED"' "$(LIVE_DB)" > "$CASE/db" \
-    && mv "$CASE/db" "$(LIVE_DB)"
 ct_record_cascade pushed "$CT_HEAD"
 mkdir -p "$CASE/tmp"
+OUT=$(TMPDIR="$CASE/tmp" bash "$MERGE" --session "$S" --slug t --home-repo "$CT_REPO" --coord-branch "$CT_CB" --node coordination 2>"$CASE/stderr"); RC=$?
+if [ "$RC" -eq 0 ] && [ "$(head -1 <<<"$OUT")" = merge-refused:nodes-unmerged ] \
+    && [ "$(grep -c '^waiting=' <<<"$OUT")" = 2 ] && [ "$(grep -c '^next=' <<<"$OUT")" = 1 ] \
+    && [ "$(live_pr acme/repo-a 10 | jq -r .isDraft)" = true ] && ! ct_calls | grep -Eq '^pr (ready|merge) 10 '; then
+    pass "with both nodes open, the coordination merge is refused naming both, and the held PR stays a draft"
+else
+    fail "both open: rc=$RC out=[$OUT] $(tail -2 "$CASE/stderr")"
+fi
+OPEN_CLOSING=$(jq -r '.prs[] | select(.state == "OPEN") | select((.body // "") | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\b")) | "\(.repo)#\(.number)"' "$(LIVE_DB)")
+[ -z "$OPEN_CLOSING" ] || [ "$OPEN_CLOSING" = "acme/repo-a#10" ] \
+    && pass "no open pull request but the held one carries a closing keyword" \
+    || fail "open pull requests with a closing keyword: [$OPEN_CLOSING]"
+rm -f "$CASE/ctx/$S/merge_attempts"
+jq --argjson n "$PR_A" '(.prs[] | select(.repo == "acme/repo-a" and .number == $n) | .state) = "MERGED"' "$(LIVE_DB)" > "$CASE/db" \
+    && mv "$CASE/db" "$(LIVE_DB)"
 OUT=$(TMPDIR="$CASE/tmp" bash "$MERGE" --session "$S" --slug t --home-repo "$CT_REPO" --coord-branch "$CT_CB" --node coordination 2>"$CASE/stderr"); RC=$?
 if [ "$RC" -eq 0 ] && [ "$(head -1 <<<"$OUT")" = merge-refused:nodes-unmerged ] && grep -qx "waiting=acme/repo-b#$PR_B" <<<"$OUT" \
     && [ "$(live_pr acme/repo-a 10 | jq -r .isDraft)" = true ] && ! ct_calls | grep -q '^pr merge 10 '; then
@@ -166,7 +184,19 @@ for ref in "acme/repo-a $PR_A" "acme/repo-b $PR_B"; do
     else
         fail "${ref/ /#}: head [$head]"
     fi
+    if grep -Eq '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|/issues/[0-9]+' <<<"$text"; then
+        fail "${ref/ /#} names an issue in its title, body or branch: [$text]"
+    else
+        pass "${ref/ /#}: names no issue in its title, body or branch"
+    fi
 done
+# The node commits' messages and the committed PLAN name no issue either.
+MSGS=$(git -C "$REPO" log --format=%B "impl/t-$NODE_A"; git -C "$NREPO" log --format=%B "impl/t-$NODE_B")
+if grep -Eq '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|/issues/[0-9]+' <<<"$MSGS$(cat "$PLAN")"; then
+    fail "a node commit message or the PLAN names an issue: [$MSGS]"
+else
+    pass "no node commit message and no line of the committed PLAN names an issue"
+fi
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
