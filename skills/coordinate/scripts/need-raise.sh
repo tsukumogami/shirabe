@@ -95,7 +95,7 @@ case "$NK" in
                 CONTEXT="Coordinated work is held: the run $NTARGET can't go on, since its workflow refuses every next step it offers at $NSKIP."
                 PROBLEM="The way forward moves $NTARGET past $NSKIP, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call."
                 QUESTION="Should $NTARGET go on past $NSKIP, skipping that step, or stop?"
-                O1="Go on past $NSKIP|The coordinator moves $NTARGET past $NSKIP, records that the step was skipped and on whose word, and the run goes on."
+                O1="Go on past $NSKIP|The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word."
                 O2="Stop $NTARGET|$NTARGET stays where it is, and the coordinator reports it as stopped by your direction." ;;
             host)
                 CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
