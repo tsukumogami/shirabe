@@ -175,6 +175,37 @@ Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found
 `declare -A` by grep and missed a bash 4.3 nameref entirely. Run the suite.
 
+## A Suite That Skips Itself
+
+A suite that can't run here (koto, jq or a feature missing) says so through
+`suite_skip "<reason>"` from `scripts/lib/suite-skip.sh`, which
+`scripts/lib/koto-test-guard.sh` sources for you. It prints one
+`SUITE-SKIPPED: <reason>` line and exits 87, and every launcher
+(`scripts/run-suites.sh`, `skills/coordinate/scripts/run-tests.sh`,
+`scripts/check-skill.sh`, `scripts/check-bash-floor.sh`) reports the suite
+`self-skipped` instead of passed. Never end a suite with a SKIP print and
+`exit 0`: that reads as a pass with nothing tested. A case that can't run
+prints its own `SKIP:` line and the suite goes on, ending with its real
+result. A Python suite ends through `suite_skip.main()`
+(`scripts/lib/suite_skip.py`) in place of `unittest.main()`.
+
+Call `suite_skip` in the suite's own shell, never inside `( )`, `$( )` or a
+pipeline, where its exit would end only the subshell. In a chained list
+entry (`a && b`), a suite that can skip goes last, since nothing after it runs
+once it exits 87; two suites that can both skip get an entry each.
+
+With `CI` set and not empty, an undeclared skip fails the run. When CI is
+meant to skip a suite (a macOS floor leg with no koto installed, say), add a
+row to `scripts/ci/declared-skips.tsv`: the scope (the list's path, or
+`check-skill:<skill>`), the suite, the expected reason (what its
+`SUITE-SKIPPED:` reason starts with) and why the skip is expected. That row is
+your own route past a red skip, taken on your own judgment without waiting
+for the owner, and the row is the trace of the call; the failure message
+names the fields. A skip that is not expected gets fixed instead.
+
+`scripts/check-whole-suite-skip.sh` enforces all of this, and runs as the
+`check-whole-suite-skip` entry of `scripts/ci/static-checks.list`.
+
 ## Suites That Ask the Owner
 
 A skill that puts questions to the owner, such as `/pending`, is tested

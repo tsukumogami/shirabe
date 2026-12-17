@@ -295,6 +295,22 @@ For a local run, use `scripts/run-evals.sh <skill>`. It runs the skill's
 script cases on any host, macOS's bash 3.2 included, and refuses its graded
 ones.
 
+## Suites That Skip Themselves
+
+A suite that can't run skips itself only through `suite_skip "<reason>"`
+(`scripts/lib/suite-skip.sh`; a Python suite ends through `suite_skip.main()`
+in `scripts/lib/suite_skip.py`). It exits 87 after one `SUITE-SKIPPED:` line,
+and every launcher reports it `self-skipped`, not passed. Never end a suite
+with a SKIP print and `exit 0`. In a chained list entry the suite that can
+skip comes last.
+
+Under a non-empty `CI` an undeclared skip fails the run. When CI is meant to
+skip a suite, add a row to `scripts/ci/declared-skips.tsv` with the scope, the
+suite, the expected reason and why the skip is expected. Taking that route is
+your call: make it on your own judgment without waiting for the owner, and
+the row is its trace. `scripts/check-whole-suite-skip.sh` enforces the
+contract; `AGENTS.md` (A Suite That Skips Itself) has the detail.
+
 ## Directory Structure
 
 ```

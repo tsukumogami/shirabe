@@ -22,7 +22,7 @@
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. Every watch is armed on a session
 # this suite opened in that store, and each is waited for or killed before
-# the suite ends. Needs koto, jq and git; SKIPs (exit 0) without one, which
+# the suite ends. Needs koto, jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure. On a koto without --supersede
 # every case is left out.
 set -uo pipefail

@@ -30,7 +30,7 @@
 #
 # koto admits a --var value only inside ^[a-zA-Z0-9._/:@ \-]*$. When this
 # checkout's path falls outside it, the cases run a copy of scope.md with the
-# path written in for {{PLUGIN_ROOT}}. SKIPs (exit 0) without koto, jq, git or
+# path written in for {{PLUGIN_ROOT}}. skips itself (exit 87) without koto, jq, git or
 # shirabe; the CI job installs all four.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -46,7 +46,7 @@ PUBLISH="$HERE/publish-scoping-pr.sh"
 PRINT="$HERE/print-scope-exit.sh"
 
 for bin in koto jq git shirabe; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- no case ran"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- no case ran"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the

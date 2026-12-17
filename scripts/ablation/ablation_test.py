@@ -20,8 +20,10 @@ import unittest
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
+sys.path.append(os.path.join(HERE, "..", "lib"))
 import ablation  # noqa: E402
 import records  # noqa: E402
+import suite_skip  # noqa: E402
 
 CASE_FILE = os.path.join(HERE, "cases", "work-on-introspection-evidence.json")
 STUB = os.path.join(HERE, "testdata", "stub-agent")
@@ -805,4 +807,4 @@ class Summary(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    suite_skip.main()
