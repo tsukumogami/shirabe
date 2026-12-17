@@ -53,7 +53,10 @@ initial_state: write_set_record
 # script takes the shirabe binary from SHIRABE_BIN before PATH. Without the
 # name here a SHIRABE_BIN the caller set is dropped, and on a host whose
 # shirabe is reached only through it the gate can't read the PLAN.
-pass_env: [SHIRABE_BIN]
+# SHIRABE_HELD_PR is the held pull request setting (scripts/held-setting.sh):
+# the owned-PR gates run held/held-own.sh, which reads it, and without the
+# name here every gate would read the setting as off.
+pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR]
 
 variables:
   PLAN_DOC:
@@ -1004,8 +1007,8 @@ states:
     # at 0 and `updated`, and update_failed is accepted only while the body
     # gate fails.
     #
-    # gh reads GH_TOKEN, which is on koto's default pass-through list, so the
-    # template declares no pass_env.
+    # gh reads GH_TOKEN, which is on koto's default pass-through list, so
+    # pass_env needs no entry for it.
     gates:
       # Not overridable: an override can't make a PR exist, and every state
       # after this one reads the PR the lookup found.
@@ -1942,6 +1945,17 @@ states:
 ## orchestrator_setup
 
 Find the home PR this run owns, or create one. The PLAN slug is already available as `{{PLAN_SLUG}}` -- a declared, compile-time-validated template variable -- so do not re-derive it. The run's write set, the one repository it may write to, was recorded by `write_set_record` before this state; every lookup below takes it from there.
+
+**0. The held branch.** First, put the checkout on the branch of the pull request `/scope` held for this PLAN, when there is one:
+
+```bash
+REPO=$(koto context get {{SESSION_NAME}} repos)
+{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-branch.sh adopt \
+  --session {{SESSION_NAME}} --plan-slug {{PLAN_SLUG}} --repo "$REPO"
+echo "exit=$?"
+```
+
+It changes nothing (`adopted=none`) unless held pull requests are on and you are on a niwa `session/` branch whose PLAN `/scope` published as `docs/{{PLAN_SLUG}}` with this fleet's pull request on it. Then it switches to a local `docs/{{PLAN_SLUG}}` caught up with origin's (`adopted=docs/{{PLAN_SLUG}} pr=<url>`), and step 1 adopts that pull request, so the unit keeps its one pull request. Exit 0 either way goes on to step 1. Exit 3 (several pull requests there, or one this fleet can't tell is its own), exit 4 (your branch conflicts with origin's) and exit 2 (a read or a git step failed) stop here: submit `status: blocked` with its message and `next=` line as `detail`.
 
 **1. The current branch.** If you are on a branch other than the default branch and `impl/{{PLAN_SLUG}}`, check whether you own a PR on it:
 
