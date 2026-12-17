@@ -355,6 +355,17 @@ check "release: a held pull request is closed and released" eval 'rc_is 0 && [ "
 run held-release.sh --pr o/r#9 --fleet "$A"
 check "release: one not held is refused with no write" eval 'rc_is 3 && one_next && not_called "pr close 9"'
 
+new_case release-merged ".prs = [$(pr o/r 21 octo '.state = "MERGED"')]"
+held_record "$A" o/r 21 feature/21
+run held-release.sh --pr o/r#21 --fleet "$A"
+check "release: a pull request that already merged is marked merged, not closed" eval 'rc_is 0 && [ "$OUT" = state=merged ] && not_called "pr close" && [ "$(state_of "$A" o/r 21)" = merged ]'
+run held-release.sh --pr o/r#21 --fleet "$A"
+check "release: a re-run on a merged entry prints state=merged and reads nothing" eval 'rc_is 0 && [ "$OUT" = state=merged ] && [ "$(grep -c "pr view" "$GH_DB.calls")" -eq 1 ]'
+new_case release-closed ".prs = [$(pr o/r 21 octo '.state = "CLOSED"')]"
+held_record "$A" o/r 21 feature/21
+run held-release.sh --pr o/r#21 --fleet "$A"
+check "release: a pull request someone already closed is marked released, not closed again" eval 'rc_is 0 && [ "$OUT" = state=released ] && not_called "pr close" && [ "$(state_of "$A" o/r 21)" = released ]'
+
 new_case check-held ".prs = [$(pr o/r 21 octo)]"
 held_seed "fleet-$A" held/o/r/21.json '{"branch":"feature/21","issue":"o/r#5","number":21,"plan":null,"repo":"o/r","state":"held"}'
 run held-check.sh --pr o/r#21 --fleet "$A"
