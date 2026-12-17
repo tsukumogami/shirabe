@@ -1,0 +1,106 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-coordinator-teardown-question.md
+milestone: "The coordinator's teardown question"
+step_count: 8
+---
+
+# PLAN: The coordinator's teardown question
+
+## Status
+
+Active
+
+## Scope Summary
+
+The coordinate teardown asks niwa one question per retired unit and acts on the answer alone: removed, held with the
+items named, or could-not-check with the failed check named. No outcome goes to a person. The PLAN covers the five
+acceptance criteria of the work and folds in shirabe#1270 (a report-only unit retires on a handoff comment) and
+shirabe#2209 (`destroyed` accepted while the unit's row stands).
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 runs one finished unit through the new path in a scratch workspace with a stub niwa: archive,
+the one ask, the removed answer, the row retired. Later steps add one behaviour each on top: the held and live cases,
+the hand-removed session, the rerun, the held remedies, the retry and defect rules, the report-only unit and the row
+ordering, and the removal of the old routes. All tests run in a scratch workspace under the test's own directory and in
+hosted CI, which is the build of record.
+
+## Steps
+
+### Step 1: A finished, merged unit is removed by one ask and its row is retired
+
+**Goal**: A teardown pass over one finished worker in a scratch workspace runs the archive, asks the stub niwa's cleanup
+command once, reads a removed answer and retires the unit's row, without asking anyone.
+
+**Acceptance Criteria**:
+
+- [ ] The pass prints done and exits 0 for the finished unit, and the stub's call log shows exactly one cleanup call
+  for that instance and no destroy call.
+- [ ] The unit's archive directory exists once, with a MANIFEST that checks, and the unit's row is gone from the record.
+- [ ] Given unparseable or unknown-schema output from the stub, the pass treats the answer as could-not-check, leaves
+  the unit live and exits non-zero without a removal.
+- [ ] A test run touches nothing outside its own scratch root, and the stub fails the test if it is called with a path
+  outside it.
+
+**Check**: Run the new teardown pass test (`teardown-ask_test.sh`) in CI or locally and see it report one passing
+case for the removed answer and one for the unparseable answer.
+
+**Dependencies**: None
+
+**Files**: `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/teardown-pass.sh`
+
+### Step 2: Three workers in one pass end as removed, held naming the commit, and live
+
+**Goal**: One teardown pass in a scratch workspace over a finished-and-merged worker, a stopped worker with an
+unpushed commit, and a still-running worker removes the first without asking anyone, keeps the second and names its
+commit, and keeps the third as live.
+
+**Acceptance Criteria**:
+
+- [ ] The merged worker is removed and its row retired with no question raised to anyone.
+- [ ] The stopped worker's unit stays, and the record entry names the unpushed commit from niwa's held items.
+- [ ] The running worker's unit stays and is recorded as live, not as a defect.
+- [ ] No pass output or record entry routes any of the three to a person.
+
+**Check**: Run the three-worker scratch test and see three outcomes in the record: removed, held with the commit
+named, and live.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/koto-templates/coordinate.md`
+
+### Step 3: A worker whose Claude session was removed by hand is recorded as done
+
+Seal `job -` when no job is listed, and accept an already-gone agent entry from niwa, so the unit retires as done and not failed.
+
+### Step 4: A pass stopped after its archive finishes when run again, on any day
+
+Name the archive by topic and job id, reuse a whole one across UTC days while adding what changed, and rebuild a broken one beside the old.
+
+### Step 5: A held answer leads to release by proof, a push, or ending the unit's own worker
+
+Add the act state: `niwa release add` on a merged pull request, a push to the recorded URL, stop its own worker, then ask again once.
+
+### Step 6: A could-not-check answer is retried on later passes and a surviving refusal is recorded once as a defect
+
+Count consecutive could-not-check answers across passes, force or discard only on a judged-landed unit this coordinator dispatched, and write one defect entry per unit and cause.
+
+### Step 7: A report-only unit retires on its handoff comment and `destroyed` is refused while the row stands
+
+Fold in shirabe#1270 (handoff comment checks, no merged pull request needed for a report unit) and shirabe#2209 (gate the `destroyed` edge on the row being gone, clearing the pull request link first).
+
+### Step 8: The inventory, the surface and handed-over routes and the reserved teardown are gone
+
+Delete `teardown-inventory.sh` and its test, the teardown posture value and need kind, and update the teardown agent's charter, MAINTAINING and the coordinate designs.
+
+## Implementation Sequence
+
+The steps run in order. Steps 3 and 4 only need step 2 and can run beside each other. Step 5 needs step 4's archive. Step 7 needs
+step 6, and step 8 comes last because it removes what the earlier steps replaced. Step 3 onward are outlined here and detailed by the
+plan's owner after step 2 reaches its terminal. Before step 1 starts, a scratch run checks whether niwa places the
+coordinator's own cleanup call; if it answers caller-unplaced, step 1 uses the destroy command named in the design.
