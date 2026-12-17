@@ -111,7 +111,24 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 
 ### Step 4: A Planned DESIGN with no PLAN gets an L12 notice
 
-A lifecycle run on a tree with a Planned DESIGN that no PLAN names reports L12 naming `docs/plans/PLAN-<name>.md` as a notice in every posture, never an error: L12 joins the intrinsic-notice set, and a ready-posture run on that tree still exits 0.
+**Goal**: A lifecycle run over a tree that holds a DESIGN at status Planned which no PLAN names in its `upstream:` reports it, so a design whose PLAN never got written (or was carried out and deleted without moving the design on) stops passing in silence. `crates/shirabe-validate/src/lifecycle.rs` gains `check_planned_design_without_plan`, called from `emit_document_findings` beside `check_location` (L07) and `check_draft_design` (L11); a Design-format document at status Planned whose referrers in the inverse-upstream graph include no Plan-format document gets one finding, code `L12`, message `[L12] DESIGN at status 'Planned' but no PLAN names it as upstream; expected docs/plans/PLAN-<name>.md`, `<name>` being the design's file stem without the `DESIGN-` prefix. Both lifecycle modes build that graph from the whole root's index, so in chain-targeted mode a PLAN outside the target's chains still counts. L12 joins `is_intrinsic_notice` in `crates/shirabe-validate/src/validate.rs`, so it is a notice in every posture and never an error, and it is not added to `posture_class`'s draft-tolerable arm. It stays out of `is_known_check_code` and out of `applicable_checks` (step 3's per-format lists and its fixture-coverage test only cover selectable codes, so neither needs a change). The unknown `--check` code message in `run_validate` (`crates/shirabe/src/main.rs`) and the `--check` doc comment change their lifecycle range from `L01-L11` to `L01-L12`; the contract guide copies only the selectable part of that message, so it needs no edit. `crates/shirabe-validate/src/advisory.rs` gets an L12 hint beside L11's: write the PLAN with `/plan`, or move the design to Current if its PLAN was already carried out.
+
+**Acceptance Criteria**:
+
+- [ ] `shirabe validate --lifecycle <root> --mode ready` on a tree with a DESIGN at Planned and no PLAN naming it reports one L12 finding at notice severity naming `docs/plans/PLAN-<name>.md` and containing `no PLAN`, and exits 0
+- [ ] The same tree under `--mode draft` reports the same L12 notice and exits 0
+- [ ] `--lifecycle-chain` on that DESIGN reports the same L12 notice
+- [ ] No L12 when a PLAN anywhere under the root names the DESIGN in `upstream:`, when the DESIGN is at a pre-plan status (Draft, Proposed, Accepted), or when it is Current
+- [ ] `effective_severity("L12", ReviewPosture::Ready)` is `Severity::Notice`, and `is_known_check_code("L12")` is false
+- [ ] The unknown `--check` code message names `L01-L12`, and the existing test pinning that message is updated to match
+- [ ] The JSON envelope's advisory carries an L12 note when L12 fires
+- [ ] Existing lifecycle tests and goldens are unchanged apart from trees that hold a Planned DESIGN with no PLAN
+
+**Check**: Build a scratch root holding `docs/designs/DESIGN-foo.md` at status Planned and no PLAN, run `cargo run -p shirabe -- validate --lifecycle <root> --mode ready --format json; echo "exit=$?"`, and see `exit=0` and one finding with code `L12`, severity `notice`, naming `docs/plans/PLAN-foo.md`. Add `docs/plans/PLAN-foo.md` with `upstream: docs/designs/DESIGN-foo.md` and rerun to see no L12. Run `cargo test -p shirabe-validate`, `cargo test -p shirabe --test cli` and the lifecycle test files under `crates/shirabe/tests/` and see them pass.
+
+**Dependencies**: Step 1
+
+**Files**: `crates/shirabe-validate/src/lifecycle.rs`, `crates/shirabe-validate/src/validate.rs`, `crates/shirabe-validate/src/advisory.rs`, `crates/shirabe/src/main.rs`, `crates/shirabe/tests/cli.rs`, `crates/shirabe/tests/lifecycle_posture.rs`, `crates/shirabe/tests/lifecycle_advisory.rs`
 
 ### Step 5: FC07 says when it examined nothing, and exit 4 stops no step
 
