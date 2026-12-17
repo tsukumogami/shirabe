@@ -174,12 +174,16 @@ for pair in "fv2-worker $ID1" "manager-a $IDT" "manager-b $IDH"; do
 done
 row fv2-worker | grep -qF "| teardown https://github.com/acme/widgets/pull/12, reserved for a person |" \
     && ok "  ... and keeps its need's words" || bad "  ... and keeps its need's words" "$(row fv2-worker)"
-row plugin-cli | grep -qF "| blocked; not yet backed (no open need under $(. "$HERE/need-lib.sh"; need_key "credential NPM_TOKEN"); raise it with need-raise.sh) |" \
-    && ok "a row with no need behind it is printed, marked not yet backed" || bad "a row with no need behind it is marked" "$(row plugin-cli)"
-# Every person-bound row the table prints is backed or says it isn't.
+# A row no recorded need backs is left out of Blocked on you, and named on
+# stderr: the table never shows a person a block nothing records.
+row plugin-cli | grep -qF '| Blocked on you |' \
+    && bad "a row with no need behind it is left out of Blocked on you" "$(row plugin-cli)" || ok "a row with no need behind it is left out of Blocked on you"
+grep -qF "refused: plugin-cli: no recorded need under $(. "$HERE/need-lib.sh"; need_key "credential NPM_TOKEN")" "$T/view.err" \
+    && ok "  ... and named on stderr" || bad "  ... and named on stderr" "$(cat "$T/view.err")"
+# Every person-bound row the table prints is backed by a listed need.
 BLOCKED_ROWS=$(printf '%s\n' "$OUT" | grep -c '^| Blocked on you |')
-MARKED=$(printf '%s\n' "$OUT" | grep '^| Blocked on you |' | grep -c '| blocked; \(question `\|not yet backed (\)')
-eq "every Blocked on you row is backed by a listed need or says it isn't" "4 4" "$BLOCKED_ROWS $MARKED"
+MARKED=$(printf '%s\n' "$OUT" | grep '^| Blocked on you |' | grep -c '| blocked; question `')
+eq "every Blocked on you row is backed by a listed need" "3 3" "$BLOCKED_ROWS $MARKED"
 
 # A queue read that fails, or that runs past its deadline, never refuses the
 # table: its rows say why they couldn't be confirmed.

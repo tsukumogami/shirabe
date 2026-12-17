@@ -367,3 +367,142 @@ fn raise_still_refuses_a_provisional_attempt() {
     .code(1);
     assert!(s.writes().is_empty());
 }
+
+/// The reasons come from one `decisions list` of each session the
+/// decisions are in, not from one `decisions show` per decision: on a cloud
+/// store each koto call costs a round trip, and `pending` waits on this
+/// listing.
+#[test]
+fn the_reasons_come_from_one_list_per_session_not_a_show_per_decision() {
+    let s = Standin::new();
+    three(&s);
+    let judgment = |id: &str| {
+        json!({"id": id, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled", "reason": REASON,
+            "subject": {"what": "table name", "result": "provisional"},
+        }})
+    };
+    s.write(
+        "list/worker",
+        json!({"v": 1, "session": "worker", "decisions": [
+            judgment("000000000001"), judgment("000000000002"), judgment("000000000003"),
+        ]})
+        .to_string(),
+    );
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    let ds = j["decisions"].as_array().unwrap();
+    assert_eq!(ds.len(), 3, "{j}");
+    for d in ds {
+        assert_eq!(d["chosen"], json!("cache_entries"), "{d}");
+        assert_eq!(d["undo_reason"], json!("a rename touches one migration"));
+    }
+    let log = s.log();
+    let shows: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .collect();
+    assert!(shows.is_empty(), "{log:?}");
+    let lists: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions list"))
+        .collect();
+    assert_eq!(lists.len(), 1, "{log:?}");
+    assert!(
+        lists[0].contains("--format v1") && lists[0].contains("--kind judgment"),
+        "{log:?}"
+    );
+}
+
+/// A decision the session's list doesn't carry still gets its reason, from
+/// `decisions show`.
+#[test]
+fn a_reason_the_list_lacks_is_read_with_show() {
+    let s = Standin::new();
+    three(&s);
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    for d in j["decisions"].as_array().unwrap() {
+        assert_eq!(d["chosen"], json!("cache_entries"), "{d}");
+    }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 3, "{:?}", s.log());
+}
+
+/// A judgment the list carries without a reason has an empty one, as
+/// `decisions show` would give it, and isn't read again with show.
+#[test]
+fn a_listed_judgment_without_a_reason_is_not_shown_again() {
+    let s = Standin::new();
+    three(&s);
+    let judgment = |id: &str| {
+        json!({"id": id, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled",
+            "subject": {"what": "table name", "result": "provisional"},
+        }})
+    };
+    s.write(
+        "list/worker",
+        json!({"v": 1, "session": "worker", "decisions": [
+            judgment("000000000001"), judgment("000000000002"), judgment("000000000003"),
+        ]})
+        .to_string(),
+    );
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    for d in j["decisions"].as_array().unwrap() {
+        assert_eq!(d["reason"], json!(""), "{d}");
+        assert_eq!(d["chosen"], json!(null), "{d}");
+    }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 0, "{:?}", s.log());
+}
+
+/// A session's list that stalls while provisional decisions are listed is
+/// the failure: it is reported as the list's own timeout, and no
+/// `decisions show` is started in the time it ran out of.
+#[test]
+fn a_stalled_reasons_list_is_reported_as_the_list() {
+    let s = Standin::new();
+    three(&s);
+    s.write("sleep", "decisions list\n");
+    let out = s.cmd(&["provisional", "--in", "manager"]).output().unwrap();
+    assert!(!out.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("koto_timeout"), "{text}");
+    assert!(text.contains("koto decisions list"), "{text}");
+    assert!(!text.contains("decisions show"), "{text}");
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 0, "{:?}", s.log());
+}

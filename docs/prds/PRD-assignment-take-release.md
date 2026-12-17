@@ -141,9 +141,14 @@ the claim of its roadmap's issue: `own` when that issue is assigned to the
 session's login alone, `held` by its assignees when it is assigned to other
 accounts only, and `contested` when it is assigned to the session's login
 and another account. A closed or unassigned roadmap issue passes nothing
-down. The milestone's roadmap is the one whose file names its issue; the
-read takes it from there, and this is a reading rule only, with no GitHub
-write of its own. A milestone already claimed when its roadmap is taken,
+down. A manager's milestone's roadmap is the one whose file names its issue,
+and the manager's read takes it from there. A session that opens an issue for
+work on its own (`/work-on <issue>`) has no roadmap file in hand, so its read
+takes the roadmap issue from the issue's parent on GitHub: when the issue is a
+sub-issue of an issue in the same repository, that parent's claim passes down
+the same way, so a held roadmap holds its unclaimed milestones on that path
+too. A parent in another repository passes nothing down. Either way this is a
+reading rule only, with no GitHub write of its own. A milestone already claimed when its roadmap is taken,
 by an assignee or an open closing pull request, keeps its own claim. So a
 milestone held through its roadmap has no pull request of its own, and a
 milestone handed to someone or in work does; the manager's status tells the
@@ -194,7 +199,10 @@ these, and each removes the session's own login from the issue:
   hands the roadmap's close to a reviewer) unassigns the roadmap's issue;
 - a manager that drops a milestone from its own work (ends its dispatch and
   doesn't redispatch it, because the milestone is put on hold or given back)
-  unassigns that milestone's issue;
+  unassigns that milestone's issue. This holds for a milestone dropped before
+  its pull request opened too: its teardown names the milestone by its tag,
+  and the tag's issue (the one the roadmap names for it) is where its handoff
+  comment goes;
 - a `/work-on` run that ends at a blocked or abandoned terminal before any
   pull request exists for its issue unassigns that issue, but only when that
   run made the assignment itself. A run that found the issue already
@@ -202,7 +210,10 @@ these, and each removes the session's own login from the issue:
   took) leaves the assignment for the manager, as R10 says.
 
 A hand-back removes only the session's own login; any other assignee is left
-as it is.
+as it is. The handoff comment a manager writes on the issue says what the
+work found and what remains, in the repository's terms, and names nothing
+that identifies a tool, a set of sessions or a run: no worker topic, skill
+name, session or job id, and no coordinator.
 
 **R9. A unit that lands keeps its assignment.** When a milestone's work
 lands, a roadmap closes, or a `/work-on` run ends with a pull request open or
@@ -227,7 +238,10 @@ that nothing is free and names the held ones.
 
 **R12. Silence.** A milestone that reads `held` is named as silent in the
 manager's status once seven days (168 hours) or more have passed since its
-last activity. Its last activity is the latest of the issue's update time and
+last activity. The 168 hours are a default: a manager's record can set
+another threshold (a whole number of hours, 0 included), and its pick facts
+and status read that setting, so a walkthrough can show a silent claim
+without waiting a week. Its last activity is the latest of the issue's update time and
 the update time of each open pull request that references the issue, both as
 GitHub stamps them. A milestone held only through its roadmap is never named
 silent: it is waiting its turn in a roadmap someone holds, and nothing was
@@ -241,7 +255,9 @@ nothing.
 
 **R14. Nothing on GitHub names the tool.** The only GitHub writes this
 feature makes are adding and removing the session's own login as an
-assignee. It writes no comment, label, title, body text or marker.
+assignee. It writes no comment, label, title, body text or marker. Text the
+manager does write on an issue or pull request (a handoff comment) names no
+tool, set of sessions or run either, as R8 says.
 
 ### Non-functional
 
@@ -274,7 +290,10 @@ PRD's.
 
 Each criterion runs against a test repository with two accounts: the
 session's login and a second account. Failure cases use a `gh` stand-in that
-returns the named error.
+returns the named error. A walkthrough with one account may stand in for the
+second through a test setting (`SHIRABE_TEST_LOGIN`) that names the login the
+claim reads treat as the session's own; it is a test setting, not a feature,
+and writes still go out under the account the token belongs to.
 
 Reading:
 
@@ -296,6 +315,11 @@ Reading:
   session's login, `own` through the roadmap; with both, `contested`; with
   the roadmap's issue unassigned or closed, `free`. The read makes no GitHub
   write.
+- [ ] `/work-on <issue>` on an unassigned milestone that is a sub-issue of a
+  roadmap issue assigned to the second account declines, naming that account
+  and the roadmap issue; under a roadmap issue assigned to the session's
+  login it goes on; under a parent in another repository the parent is
+  ignored.
 - [ ] A milestone assigned to the session's login, or with an open closing
   pull request by a collaborator, reads the same with its roadmap's issue
   assigned to the second account as without it.
@@ -348,6 +372,12 @@ Handing back:
 - [ ] A manager that puts a dispatched milestone on hold leaves that
   milestone's issue unassigned; when the issue was also assigned to the
   second account, that account stays assigned.
+- [ ] A milestone dropped before its pull request opened, its teardown
+  naming it by its tag (`Milestone 1`), is handed back with a handoff comment
+  on the issue the roadmap names for that tag; a tag the pick doesn't list,
+  or whose issue is in another repository, is refused.
+- [ ] A handoff comment that names the worker's topic, its job, session or
+  dispatch id, or the manager's session is refused until it is edited.
 - [ ] A `/work-on` run that ends blocked before opening a pull request leaves
   its issue unassigned; a later `/work-on` on the issue takes it.
 - [ ] A `/work-on` run that ends with a pull request open, and a milestone
@@ -371,6 +401,9 @@ Silence:
 - [ ] Updating an open pull request that references a silent milestone's
   issue makes it read as held, not silent, on the next status.
 - [ ] A `contested` milestone is listed as contested and never as silent.
+- [ ] With the manager's silence threshold set to 2 hours, a milestone held
+  by the second account and untouched for 2 hours appears as silent; set to
+  0, a held milestone is silent at once.
 - [ ] After a status names a silent milestone, the issue's assignees,
   comments and labels are unchanged (the `gh` stand-in records no write).
 

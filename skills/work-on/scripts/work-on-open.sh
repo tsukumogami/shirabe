@@ -55,12 +55,16 @@
 # An issue-backed open (an ISSUE_NUMBER --var of digits, not
 # --continue-waiting) first reads the issue's claim with scripts/unit-claim.sh
 # read, on `<ISSUE_REPO>#<n>` when an ISSUE_REPO --var names the repository and
-# on the bare number otherwise (the current directory's repository). The read
-# is one gh call and writes nothing. When the issue reads:
+# on the bare number otherwise (the current directory's repository), with
+# --issue-parent, so a milestone's issue is read under its roadmap's: a
+# sub-issue whose parent issue is in its own repository and assigned to
+# another account reads held through that parent even while the milestone
+# itself has no assignee. The read is one gh call and writes nothing. When the
+# issue reads:
 #
 #   - held or contested (assigned to another account, or an open closing pull
-#     request a person has to judge): `refused=held`, `holder=<logins>`,
-#     `issue=` and `next=`, exit 2;
+#     request a person has to judge, on the issue or on its roadmap's issue):
+#     `refused=held`, `holder=<logins>`, `issue=` and `next=`, exit 2;
 #   - done (closed, or merged by a closing pull request): `refused=done`,
 #     `issue=` and `next=`, exit 2;
 #   - unreadable (a failed read, which is never taken as free):
@@ -515,7 +519,7 @@ if [ "$CONTINUE" -eq 0 ]; then
         CLAIM_ISSUE="$CLAIM_NUM"
         [ -z "$CLAIM_REPO" ] || CLAIM_ISSUE="$CLAIM_REPO#$CLAIM_NUM"
         CLAIM_RC=0
-        CLAIM_OUT=$(bash "$PLUGIN_DIR/scripts/unit-claim.sh" read --issue "$CLAIM_ISSUE" 2>/dev/null) || CLAIM_RC=$?
+        CLAIM_OUT=$(bash "$PLUGIN_DIR/scripts/unit-claim.sh" read --issue "$CLAIM_ISSUE" --issue-parent 2>/dev/null) || CLAIM_RC=$?
         claim_line() { sed -n "/^$1=/{s/^$1=//p;q;}" <<<"$CLAIM_OUT"; }
         case "$CLAIM_RC" in
             0) ;;
