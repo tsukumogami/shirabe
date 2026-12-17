@@ -93,11 +93,7 @@ fn at_the_successor_the_lanes_questions_are_placed_beside_it() {
     assert_eq!(w["relation"], json!("below"), "{w}");
     assert_eq!(group(&p, "passed_up")["items"], json!([l.worker_up]), "{p}");
     assert_eq!(group(&p, "below")["items"], json!([l.manager_up]), "{p}");
-    assert_eq!(
-        group(&p, "owner")["items"],
-        json!([l.manager_owner]),
-        "{p}"
-    );
+    assert_eq!(group(&p, "owner")["items"], json!([l.manager_owner]), "{p}");
 }
 
 #[test]
@@ -109,7 +105,11 @@ fn at_an_ancestor_the_lane_managers_question_names_the_successor() {
     assert_eq!(q["raised_by_now"], json!("mgr2"), "{q}");
     // mgr1's question to top is passed up to top; the worker's question to
     // its manager waits on mgr2, below top.
-    assert_eq!(group(&p, "passed_up")["items"], json!([l.manager_up]), "{p}");
+    assert_eq!(
+        group(&p, "passed_up")["items"],
+        json!([l.manager_up]),
+        "{p}"
+    );
     let w = element(&p, &l.worker_up);
     assert_eq!(w["waiting_on_now"], json!("session:mgr2"), "{w}");
     assert!(group(&p, "below")["items"]
@@ -163,7 +163,10 @@ fn the_new_fields_are_named_untrusted_and_made_safe_to_print() {
     let text = serde_json::to_string(&p).unwrap();
     assert!(!text.contains('\u{1b}'), "{text}");
     let e = element(&p, &q);
-    assert!(e["waiting_on_now"].as_str().unwrap().contains("\\<b\\>"), "{e}");
+    assert!(
+        e["waiting_on_now"].as_str().unwrap().contains("\\<b\\>"),
+        "{e}"
+    );
     for f in ["raised_by_now", "waiting_on_now"] {
         assert!(
             e["untrusted"].as_array().unwrap().contains(&json!(f)),
