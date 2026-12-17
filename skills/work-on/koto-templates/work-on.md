@@ -32,6 +32,12 @@ review_vocabulary:
   seats: [completeness, justification, intent, pragmatic, architect, maintainer,
           tester, reviewer, reverifier]
 
+# koto runs gates and actions in a cleared environment. issue-take.sh's read
+# and release (take_issue, release_issue) ask scripts/held-setting.sh whether
+# held pull requests are on, and that script reads SHIRABE_HELD_PR; without
+# the name here every run would read the setting as off.
+pass_env: [SHIRABE_HELD_PR]
+
 variables:
   ISSUE_NUMBER:
     description: GitHub issue number for issue-backed workflows
@@ -447,7 +453,9 @@ states:
   # declined (held, contested or done) stops with the holder and its next=
   # in failure_reason before anything exists, and unreadable holds for a
   # re-run. Free-form and plan-backed runs never come here: they assign
-  # nothing.
+  # nothing. With held pull requests on, the read also asks held-read.sh who
+  # holds the issue: another's open pull request, another account, or a
+  # silent claim is declined, naming it.
   take_issue:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" read "{{SESSION_NAME}}" "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"'

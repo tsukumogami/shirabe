@@ -25,6 +25,11 @@
 #   a run that found the issue its own and stops blocked: no removal
 #   a run with a pull request that stops blocked: no removal
 #   every case: issue edits name only the login, and nothing else is written
+#   held pull requests (held-read.sh and held-release.sh stand-ins): off, no
+#   held script runs; on, a free read goes on to the write, another's pull
+#   request, another account or a silent claim stops at take_issue naming
+#   it with no write, and a blocked run that holds a pull request closes it
+#   once its login is removed
 #
 # The engine cases skip, loudly, when koto is absent (the bash 3.2 floor leg
 # has no koto).
@@ -229,5 +234,76 @@ submit '{"status":"blocked","detail":"ci never settled"}'
 eq "with a pull request: done_blocked with no hold" done_blocked "$(state)"
 eq "  ... no --remove-assignee" 0 "$(log_has 'remove-assignee')"
 eq "  ... the login stays assigned" '["me"]' "$(jq -c '[.data.repository.issue.assignees.nodes[].login]' "$GHD/claim.json")"
+
+# Held pull requests. The plugin root gains held-setting.sh, and stand-ins
+# for held-read.sh and held-release.sh: read prints $HS/read.out, and both
+# log their arguments to $HS/calls. Every case above ran without the setting
+# script, which reads as off.
+HS="$T/held"
+mkdir -p "$HS" "$ROOT/skills/execute/scripts/held"
+cp "$REPO_ROOT/scripts/held-setting.sh" "$ROOT/scripts/"
+for s in held-read held-release; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n' "$s" "$HS" > "$ROOT/skills/execute/scripts/held/$s.sh"
+done
+printf 'cat "%s/read.out"\n' "$HS" >> "$ROOT/skills/execute/scripts/held/held-read.sh"
+printf 'echo state=released\n' >> "$ROOT/skills/execute/scripts/held/held-release.sh"
+# held_read <lines>: what the held-read stand-in prints next.
+held_read() { printf '%s\n' "$@" > "$HS/read.out"; : > "$HS/calls"; }
+held_calls() { grep -c -- "$1" "$HS/calls"; }
+
+echo "== held=off: no held script runs =="
+export SHIRABE_HELD_PR=off
+held_read holder=free
+open_run '{}'
+eq "held off: the run waits at take_issue_write as before" take_issue_write "$(state)"
+eq "  ... no held script ran" 0 "$(grep -c . "$HS/calls")"
+
+export SHIRABE_HELD_PR=on
+echo "== held=on: a free issue =="
+held_read holder=free
+open_run '{}'
+eq "held free: the run waits at take_issue_write" take_issue_write "$(state)"
+eq "  ... held-read ran once on the resolved issue" 1 "$(held_calls "^held-read --issue acme/widgets#42 --session $SESS$")"
+
+echo "== held=on: another fleet's pull request holds it =="
+held_read holder=other "pr=acme/widgets#7 class=cant-tell silent=no"
+open_run '{}'
+eq "held other: done_blocked at take_issue" done_blocked "$(state)"
+case "$(ctx failure_reason)" in *"held by acme/widgets#7"*"next: "*) pass "  ... failure_reason names the pull request and next=" ;;
+    *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
+eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
+
+echo "== held=on: assigned to another account =="
+held_read holder=assigned-elsewhere
+open_run '{}'
+eq "held assigned elsewhere: done_blocked" done_blocked "$(state)"
+case "$(ctx failure_reason)" in *"assigned to another account"*) pass "  ... failure_reason says so" ;;
+    *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
+eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
+
+echo "== held=on: a silent claim goes to a person =="
+held_read holder=other "pr=acme/widgets#7 class=other silent=yes"
+open_run '{}'
+eq "held silent: done_blocked" done_blocked "$(state)"
+case "$(ctx failure_reason)" in *"acme/widgets#7, which is silent; next: a person checks acme/widgets#7"*) pass "  ... failure_reason names it for a person" ;;
+    *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
+eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
+eq "  ... and nothing closed" 0 "$(held_calls '^held-release')"
+
+echo "== held=on: a run that holds a pull request stops blocked =="
+held_read holder=free
+open_run '{}'
+agent_runs work/take_write
+submit '{"write":"ran"}'
+printf 'acme/widgets#9' | k context add "$SESS" work/held_pr >/dev/null 2>&1
+submit '{"status":"blocked","detail":"cannot build"}'
+eq "held release: the run holds at release_issue" release_issue "$(state)"
+eq "  ... no held release while the login is assigned" 0 "$(held_calls '^held-release')"
+agent_runs work/release_write
+tick
+eq "held release: done_blocked once the login is gone" done_blocked "$(state)"
+eq "  ... held-release closed the held pull request once" 1 "$(held_calls "^held-release --pr acme/widgets#9 --session $SESS$")"
+only_own_writes "held release"
+unset SHIRABE_HELD_PR
 
 finish
