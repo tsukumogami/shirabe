@@ -1005,8 +1005,8 @@ if ! command -v koto >/dev/null 2>&1; then
     echo
     echo "SKIP: koto not on PATH -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 
 k() { (cd "$FIXREPO" && koto "$@"); }

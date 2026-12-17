@@ -273,14 +273,16 @@ fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
 
 /// The combined read stopped at its cap: the wall time it ran against the
 /// cap, what that means for the owner, and how to widen the cap.
+/// The command is printed whole, since the message asks the reader to run
+/// it by hand.
 fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
     Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
         error: format!(
-            "`{}` was stopped after {:.1} seconds of wall time, at its {}-second cap (koto's read of the store was slow; a missing aimed index makes it sweep every session). What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
-            command_line(args),
+            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            args.join(" "),
             wall.as_secs_f64(),
             cap.as_secs(),
             cap.as_secs()
@@ -860,6 +862,53 @@ pub fn cancelled(session: &str) -> Result<bool, Refused> {
             m.get("name").and_then(Value::as_str) == Some(session)
                 && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
         }))
+}
+
+/// The context key a `/coordinate` carry writes in the run it carried, naming
+/// the new run that now holds its record. The carry joins the new run to the
+/// old one only from the new run's side (`chain/parent`), and isn't a koto
+/// supersede, so `koto session chain` never reports it; this key is the one
+/// forward pointer.
+pub const CARRIED_BY: &str = "coord/carried-by";
+
+/// The run that carried `session`, from its [`CARRIED_BY`] key. `None` when
+/// the key is absent, empty, or the read fails: the caller then takes
+/// `session` as carried by nothing.
+pub fn carried_by(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, CARRIED_BY]).ok()?;
+    let name = String::from_utf8(raw).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The run `session`'s `coord/predecessor` key names. `None` when the key
+/// is absent, empty, names `session` itself, or the read fails.
+fn predecessor(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
+    let pred = String::from_utf8(raw).ok()?;
+    let pred = pred.trim();
+    (!pred.is_empty() && pred != session).then(|| pred.to_string())
+}
+
+/// The run `session` was carried into: the run its [`CARRIED_BY`] key
+/// names, counted only when that run's `coord/predecessor` names `session`
+/// back. A key left behind by a carry that didn't hold (or written by hand)
+/// then names no successor, and the raise and the pending listing, which
+/// reads the same pair from the other end ([`carried_from`]), agree on
+/// every carry. `None` when either key is absent or a read fails.
+pub fn carried_to(session: &str) -> Option<String> {
+    let to = carried_by(session)?;
+    (predecessor(&to).as_deref() == Some(session)).then_some(to)
+}
+
+/// The run `session` was carried from: the run its `coord/predecessor` key
+/// names, counted only when that run's [`CARRIED_BY`] names `session` back.
+/// `coord/predecessor` also names a run a takeover fenced or a brief started
+/// from, which never point forward, so the pair is what marks a carry. `None`
+/// when either key is absent or a read fails.
+pub fn carried_from(session: &str) -> Option<String> {
+    let pred = predecessor(session)?;
+    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
 }
 
 pub struct History {

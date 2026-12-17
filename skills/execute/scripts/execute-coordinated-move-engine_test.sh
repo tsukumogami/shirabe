@@ -56,7 +56,7 @@
 # koto's --var allowlist, execute-open.sh can't name a PLUGIN_ROOT koto admits,
 # and the suite SKIPs.
 #
-# Needs koto (with `session import`), jq, git and python3; SKIPs (exit 0)
+# Needs koto (with `session import`), jq, git and python3; skips itself (exit 87)
 # without one. With CI set, a koto without `session import` or a path koto
 # won't admit fails instead, so the move criterion never passes unexercised.
 # Usage: execute-coordinated-move-engine_test.sh
@@ -83,7 +83,7 @@ results() {
 }
 
 for bin in koto jq git python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 if ! koto session import --help >/dev/null 2>&1; then
     # On CI a koto without the import would let the move criterion pass
@@ -92,8 +92,7 @@ if ! koto session import --help >/dev/null 2>&1; then
         echo "FAIL: this koto has no session import -- the move cases cannot run on CI"
         exit 1
     fi
-    echo "SKIP: this koto has no session import -- no case ran"
-    exit 0
+    suite_skip "this koto has no session import -- no case ran"
 fi
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -114,10 +113,8 @@ else
     if [[ $CT_WORK/plugin =~ $KOTO_ALLOW ]]; then
         PLUGIN_ROOT_VAR="$CT_WORK/plugin"
     else
-        echo "SKIP: neither this checkout's path nor a link under TMPDIR passes koto's --var allowlist,"
-        echo "      so execute-open.sh can name no PLUGIN_ROOT koto admits -- no case ran"
         [ -z "${CI:-}" ] || { echo "FAIL: a skip on CI would leave the move criterion untested"; exit 1; }
-        exit 0
+        suite_skip "neither this checkout's path nor a link under TMPDIR passes koto's --var allowlist, so execute-open.sh can name no PLUGIN_ROOT koto admits -- no case ran"
     fi
 fi
 export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_VAR"
@@ -217,10 +214,7 @@ rr() {
 }
 rr_node() { rr "$1" push "$(jq -cn --arg k "run/node/$2" --arg r "$HOME_REPO" --argjson p "$3" --arg h "$CT_HEAD" '{($k): {repo: $r, pr: $p, head: $h}}')"; }
 render() { "$1" bash "$SCRIPT_DIR/coord-render.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" </dev/null 2>>"$CASE/render.err"; }
-# The host wrapper drops CLAUDE_CODE_SESSION_ID; an agent running coord-merge.sh
-# from its own shell carries it, and merge-exec.sh names it to niwa (the stub
-# coord-test-helpers.sh installs), so the merge call puts it back.
-merge() { "$1" env CLAUDE_CODE_SESSION_ID="$CLAUDE_CODE_SESSION_ID" bash "$SCRIPT_DIR/coord-merge.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --node "$2" </dev/null 2>>"$CASE/merge.err"; }
+merge() { "$1" bash "$SCRIPT_DIR/coord-merge.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --node "$2" </dev/null 2>>"$CASE/merge.err"; }
 # attempts <runner> -- the session's merge_attempts, empty when it holds none.
 attempts() {
     if "$1" koto context exists "$S" merge_attempts >/dev/null 2>&1; then

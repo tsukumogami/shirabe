@@ -4,6 +4,7 @@
 # Usage: bash skills/scope/scripts/check-upstream_test.sh
 # Exit 0 when every case holds. Needs bash and git; runs on the 3.2 floor.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/check-upstream.sh"
@@ -14,7 +15,7 @@ trap 'case "$T" in */check-upstream-test.*) rm -rf "$T" ;; esac' EXIT
 # one); stop git's discovery at it so "outside any work tree" means that.
 export GIT_CEILING_DIRECTORIES="$T"
 
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 
 PASS=0
 FAIL=0

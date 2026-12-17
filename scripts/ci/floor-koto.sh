@@ -24,19 +24,21 @@
 #
 # --floor-only is for a command that itself refuses any koto but the floor
 # (scripts/check-koto-release.sh): on another koto a local run says the
-# command was skipped and exits 0, as scripts/ci/pinned-koto.sh does, so a
-# local run of the whole list is not failed by the release the host has. A
+# command was skipped through suite_skip (scripts/lib/suite-skip.sh), as
+# scripts/ci/pinned-koto.sh does, so a local run of the whole list reports
+# the entry self-skipped rather than failed by the release the host has. A
 # hosted run is the same with or without the flag.
 #
 # Exit codes:
 #   the command's own, once it runs
-#   0 -- a local run of a --floor-only command without the floor: skipped,
-#        and said so
+#   87 -- a local run of a --floor-only command without the floor: skipped,
+#        with a SUITE-SKIPPED: line saying why
 #   1 -- a hosted run whose koto is not exactly the floor, or the floor can't
 #        be read
 #   2 -- usage
 
 set -uo pipefail
+. "$(dirname "$0")/../lib/suite-skip.sh" || exit 1
 
 floor_only=0
 if [ "${1:-}" = "--floor-only" ]; then
@@ -70,8 +72,7 @@ elif [ "${GITHUB_ACTIONS:-}" = true ]; then
     echo "floor-koto: koto on PATH is ${got:-absent}, expected exactly the floor, $floor; nothing ran" >&2
     exit 1
 elif [ "$floor_only" = 1 ]; then
-    echo "SKIP: this needs koto $floor exactly and the koto on PATH is ${got:-absent}; nothing ran"
-    exit 0
+    suite_skip "this needs koto $floor exactly and the koto on PATH is ${got:-absent}; nothing ran"
 else
     echo "floor-koto: koto on PATH is ${got:-absent}, not the floor, $floor; this is a local run, so the command runs on it and proves nothing about the floor"
 fi

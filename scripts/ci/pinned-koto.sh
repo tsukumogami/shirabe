@@ -20,16 +20,19 @@
 # binaries. Without it, a hosted run (GITHUB_ACTIONS=true) fails: a suite
 # that needs a pinned koto must not pass on another. A local run uses the
 # koto on PATH when it is exactly the release, and otherwise says the
-# command was skipped and exits 0, so a local run of the whole list is not
-# stopped by a release the host doesn't have.
+# command was skipped through suite_skip (scripts/lib/suite-skip.sh), so a
+# local run of the whole list reports the entry self-skipped rather than
+# being stopped by a release the host doesn't have.
 #
 # Exit codes:
 #   the command's own, once it runs
-#   0 -- a local run without the release: skipped, and said so
+#   87 -- a local run without the release: skipped, with a SUITE-SKIPPED:
+#         line saying why
 #   1 -- the pinned binary is missing or reports another version
 #   2 -- usage
 
 set -uo pipefail
+. "$(dirname "$0")/../lib/suite-skip.sh" || exit 1
 
 if [ $# -lt 3 ]; then
     echo "usage: pinned-koto.sh <key> <version> <command> [<argument>...]" >&2
@@ -69,8 +72,7 @@ elif [ "${GITHUB_ACTIONS:-}" = true ]; then
 else
     got=$(reported)
     if [ "$got" != "$want" ]; then
-        echo "SKIP: this needs koto $want exactly and the koto on PATH is ${got:-absent}; nothing ran"
-        exit 0
+        suite_skip "this needs koto $want exactly and the koto on PATH is ${got:-absent}; nothing ran"
     fi
 fi
 

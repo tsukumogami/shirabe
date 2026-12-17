@@ -971,27 +971,23 @@ pub fn check_roadmap_reserved_sections(doc: &Doc, spec: &FormatSpec) -> Vec<Vali
 static CROSS_REPO_ISSUE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$").unwrap());
 
-/// A repository a milestone's `**Issue:**` line may name, `<owner>/<repo>`,
-/// optionally followed by the recorded issue, `#<n>`. The owner is GitHub's
-/// login alphabet; `.` and `..` as the repository are refused separately
-/// ([`issue_value_ok`]).
+/// A recorded issue, `<owner>/<repo>#<n>`: the one shape a roadmap's
+/// frontmatter `issue:` and a milestone's `**Issue:**` line may hold. The
+/// owner is GitHub's login alphabet; `.` and `..` as the repository are
+/// refused separately ([`issue_value_ok`]).
 static ROADMAP_ISSUE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9_.-]+)(#[1-9][0-9]*)?$").unwrap()
+    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9_.-]+)#[1-9][0-9]*$").unwrap()
 });
 
-/// Whether `value` is a roadmap issue pointer of the allowed shape:
-/// `owner/repo` or `owner/repo#n` when `pointer_only` is false, and only
-/// `owner/repo#n` when it is true (the frontmatter `issue:`). A repository
-/// named `.` or `..` is no repository.
-fn issue_value_ok(value: &str, pointer_only: bool) -> bool {
+/// Whether `value` is a roadmap issue pointer, `owner/repo#n`. A bare
+/// `owner/repo` names no issue and is refused, and a repository named `.` or
+/// `..` is no repository.
+fn issue_value_ok(value: &str) -> bool {
     let Some(caps) = ROADMAP_ISSUE_RE.captures(value) else {
         return false;
     };
     let repo = caps.get(1).map_or("", |m| m.as_str());
-    if repo == "." || repo == ".." {
-        return false;
-    }
-    !pointer_only || caps.get(2).is_some()
+    repo != "." && repo != ".."
 }
 
 /// FC21 -- the milestone shape on a `roadmap/v2` or `roadmap/v3` roadmap.
@@ -1047,7 +1043,7 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
     // The roadmap's own issue, frontmatter `issue: owner/repo#n`, written
     // by roadmap-issues.sh ensure.
     if let Some(fv) = doc.fields.get("issue") {
-        if !issue_value_ok(fv.value.trim(), true) {
+        if !issue_value_ok(fv.value.trim()) {
             errs.push(finding(
                 fv.line,
                 format!(
@@ -1169,25 +1165,15 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
             ));
         }
         if let Some(value) = f.issue.as_deref() {
-            if !issue_value_ok(value, false) {
+            if !issue_value_ok(value) {
                 errs.push(finding(
                     f.issue_line,
                     format!(
-                        "{name} has '**Issue:** {value}' at line {}, which is neither owner/repo (where its issue lands) nor owner/repo#n (its recorded issue)",
+                        "{name} has '**Issue:** {value}' at line {}, which is not owner/repo#n, the milestone's recorded issue; leave the line out and roadmap-issues.sh ensure writes it -- see skills/roadmap/references/roadmap-format.md",
                         f.issue_line
                     ),
                 ));
             }
-        }
-        // The public fields are one line each, so a second one is a second
-        // value the published issue would have to choose between.
-        for (field, line) in &f.public_repeats {
-            errs.push(finding(
-                *line,
-                format!(
-                    "{name} repeats '**{field}:**' at line {line}; a milestone has at most one -- see skills/roadmap/references/roadmap-format.md"
-                ),
-            ));
         }
         if let Some(first) = features.iter().find(|g| g.tag == f.tag && g.id < f.id) {
             errs.push(finding(
