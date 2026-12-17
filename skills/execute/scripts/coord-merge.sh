@@ -48,6 +48,17 @@
 # coordination PR can gate over public and private nodes alike. A gate that
 # doesn't pass refuses the merge.
 #
+# With held pull requests on (scripts/held-setting.sh), the coordination PR is
+# the plan's held pull request, a draft while its node PRs land. Before
+# anything else, `held/held-plan.sh merge-ready` reads every node PR its plan
+# entry lists: one not merged, or none listed, refuses with
+# `merge-refused:nodes-unmerged`, one `waiting=<owner/repo#n>` line per node
+# still open and one `next=` line, records merge-refused, and makes no ready,
+# edit or merge call. Once all have merged, a draft is marked ready (`gh pr
+# ready`; a failure is `merge-refused:not-ready` with a `next=` line) just
+# before merge-exec.sh, and a merge the confirm read sees is marked in the
+# fleet's record (`held/held-mark.sh --state merged`). Off, none of this runs.
+#
 # Every merge passes a squash message: merge-message.sh builds it from the
 # pull request's live title and Part 1 (scripts/lib/squash-message.sh), and
 # merge-exec.sh hands it to `gh pr merge` as --subject and --body-file (a
@@ -82,7 +93,9 @@
 # before merge-exec.sh runs prints `merge-refused:awaiting:head-moved` (no
 # pushed head in the run record), `merge-refused:body-stale` or
 # `merge-refused:body-full` (the coordination body couldn't be brought up to
-# date), `merge-refused:merge-gate`, `merge-refused:squash-message`, or, for a
+# date), `merge-refused:merge-gate`, `merge-refused:squash-message`, with held
+# pull requests on `merge-refused:nodes-unmerged` (then its waiting= and
+# next= lines) or `merge-refused:not-ready` (then a next= line), or, for a
 # follow-up, `merge-refused:predecessor-unmerged` or
 # `merge-refused:follow-up-<base|author|closed>`; a follow-up already MERGED
 # prints `merged` and the render's lines.
@@ -179,6 +192,39 @@ render() {
 SCRATCH=""
 cleanup() { [ -n "$SCRATCH" ] && rm -rf "$SCRATCH"; return 0; }
 trap cleanup EXIT
+
+# Held pull requests (scripts/held-setting.sh): the coordination PR is the
+# plan's held pull request, a draft until it merges, and its plan entry in the
+# fleet's record lists the node PRs it waits on. Before anything else, every
+# one of them must read merged (held/held-plan.sh merge-ready).
+HELD=off
+if [ "$NODE" = coordination ]; then
+    HELD_LINE=$("$BASH" "$COORD_SELF_DIR/../../../scripts/held-setting.sh" </dev/null 2>/dev/null) || {
+        echo "$PROG: the held pull request setting can't be read; nothing was merged" >&2
+        printf 'next=set SHIRABE_HELD_PR to on or off in the session'"'"'s environment, then run /execute again\n'
+        exit 72
+    }
+    [ "$HELD_LINE" = held=on ] && HELD=on
+fi
+if [ "$HELD" = on ]; then
+    READY_OUT=$("$BASH" "$COORD_SELF_DIR/held/held-plan.sh" merge-ready --pr "$HOME_REPO#$C_NUM" --session "$SESSION" </dev/null)
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "$PROG: held-plan.sh merge-ready exited $rc for $HOME_REPO#$C_NUM; nothing was merged" >&2
+        sed -n '/^next=/p' <<<"$READY_OUT" | head -1
+        exit 72
+    fi
+    if ! grep -qx 'ready=yes' <<<"$READY_OUT"; then
+        printf 'merge-refused:nodes-unmerged\n'
+        sed -n '/^waiting=/p' <<<"$READY_OUT"
+        NEXT=$(sed -n '/^next=/p' <<<"$READY_OUT" | head -1)
+        [ -n "$NEXT" ] || NEXT="next=merge the waiting node pull requests first; the coordination pull request merges after all of them"
+        printf '%s\n' "$NEXT"
+        record_attempt merge-refused
+        exit 0
+    fi
+fi
+
 if [ "$NODE" = coordination ]; then
     # The body CI's merge-last gate reads, brought up to date first; a render
     # that couldn't post it refuses the merge (and has recorded why). The
@@ -367,6 +413,26 @@ case $? in
 esac
 [ -f "$MSG" ] || { echo "$PROG: merge-message.sh named no message file" >&2; exit 72; }
 
+# The held draft, marked ready only now that every node PR has merged.
+if [ "$HELD" = on ]; then
+    DRAFT=""
+    coord_gh_read DRAFT pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft || {
+        rm -f "$MSG"
+        echo "$PROG: could not read whether $REPO#$PR is a draft; nothing was merged" >&2
+        exit 72
+    }
+    if [ "$DRAFT" = true ]; then
+        gh pr ready "$PR" --repo "$REPO" </dev/null >&2 || {
+            rm -f "$MSG"
+            echo "$PROG: gh pr ready failed for $REPO#$PR; nothing was merged" >&2
+            printf 'merge-refused:not-ready\n'
+            printf 'next=mark %s#%s ready for review, then run /execute again\n' "$REPO" "$PR"
+            record_attempt merge-refused
+            exit 0
+        }
+    fi
+fi
+
 LINE1=$("$BASH" "$COORD_SELF_DIR/merge-exec.sh" "$REPO" "$PR" "$HEAD" "$MSG" </dev/null)
 rm -f "$MSG"
 printf '%s\n' "$LINE1"
@@ -378,6 +444,12 @@ case "$LINE1" in
         printf '%s\n' "$LINE2"
         if [ "$LINE2" != merged ]; then
             record_attempt merge-not-observed
+        elif [ "$HELD" = on ]; then
+            # The held pull request merged: the fleet's record says so. A
+            # record write that fails is caught by the next read's reconcile,
+            # so it changes no line and no exit.
+            "$BASH" "$COORD_SELF_DIR/held/held-mark.sh" --pr "$REPO#$PR" --state merged --session "$SESSION" \
+                </dev/null >&2 || echo "$PROG: $REPO#$PR merged, and the fleet's record could not be marked; the next read reconciles it" >&2
         elif [ "$NODE" != coordination ]; then
             # A node or follow-up seen merged: the body records its merged head.
             render
