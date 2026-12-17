@@ -636,11 +636,21 @@ states:
     # A resume that names a hop (a partial, a draft's Continue, a boundary's
     # Revise) goes through hop_select to that hop once setup is done; every
     # other run goes to discovery.
+    # held_take_refused: the take at the first step (held-take.sh) wrote bail
+    # or failed, so the unit isn't this run's to take and the run stops at
+    # bail before any hop. off, ready, or no key (a session from before the
+    # take) goes on. A publish with the setting on still finds no held pull
+    # request for a run that skipped the take, and stops there.
     gates:
       resume_hop_set:
         type: context-matches
         key: resume_hop
         pattern: '^(brief|prd|design|plan)$'
+        overridable: false
+      held_take_refused:
+        type: context-matches
+        key: work/held_take
+        pattern: '^(bail|failed)$'
         overridable: false
     accepts:
       setup_result:
@@ -655,10 +665,16 @@ states:
         when:
           setup_result: ready
           gates.resume_hop_set.matches: true
+          gates.held_take_refused.matches: false
       - target: discovery
         when:
           setup_result: ready
           gates.resume_hop_set.matches: false
+          gates.held_take_refused.matches: false
+      - target: bail
+        when:
+          setup_result: ready
+          gates.held_take_refused.matches: true
       - target: bail
         when:
           setup_result: blocked
@@ -2601,6 +2617,18 @@ or state file in this template means that key. The arguments were checked
 at `koto init` and in `intake`; the branch is settled as `{{BRANCH}}`. Submit
 `setup_result: ready`, or `blocked` with `detail`.
 
+**Take the unit.** Before submitting, run, from the worktree:
+
+`"{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-take.sh" --session "scope-{{TOPIC}}" --topic "{{TOPIC}}"`
+
+It records `work/held_take` in the session. With held pull requests off, or no
+issue handed to this run (`--issue=` at open), it prints `held=off` and does
+nothing else. Otherwise it takes the issue by its pull request: a free unit's
+draft is opened on the branch this run publishes, and a unit this fleet already
+holds is reused. Submit `ready` whatever it printed: when it printed
+`held=bail` or `held=failed`, koto routes the run to `bail` rather than to the
+chain, and the lines it printed are the reason.
+
 <!-- details -->
 
 A run resumed at a child partial, a draft's Continue or a boundary's Revise
@@ -3419,6 +3447,13 @@ on the tick that reaches the terminal.
 
 Read the R8 Bail Route section of
 `skills/scope/references/phases/phase-3-exit-finalization.md`.
+
+**A run that couldn't take its unit.** When setup's take printed `held=bail`
+or `held=failed` (the session's `work/held_take` reads `bail` or `failed`),
+the run reached here before any hop. Tell the author, or the caller that
+started this run, the take's lines as it printed them: the `holder=` and
+`pr=` lines name who holds the unit, and its `next=` line says what to do.
+Nothing was written for the chain, so submit `bail_ack: cancel`.
 
 The `child_intermediate_present` gate asks the four children's sessions with
 `skill-session.sh has-work`: a live `<child>-<topic>` on this branch holding a

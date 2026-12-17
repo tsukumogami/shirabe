@@ -934,6 +934,101 @@ case "$(line next)" in "fetch origin's docs/topic"*) ok "behind: the next= line 
 eq "behind: origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
 eq "behind: no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
 
+echo "== held mode: the session holds an issue in this repository =="
+# A held-check.sh stand-in: HELD_CHECK_RC (default 0) and its lines.
+cat >"$SHIM/held-check" <<'CHK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GHF/held-check.calls"
+case "${HELD_CHECK_RC:-0}" in
+    0) printf 'state=held\n' ;;
+    4) printf 'state=withdrawn\nyielded_to=acme/widgets#5\nnext=take another unit\n'; exit 4 ;;
+    *) printf 'next=check gh auth status\n'; exit 2 ;;
+esac
+CHK
+chmod +x "$SHIM/held-check"
+# held_setup <session> [mode] -- origin's docs/topic is main plus the take's
+# empty start commit, the fleet holds PR 7 on it as a draft whose body is the
+# take's, and the session holds acme/widgets#12. Sets SC, the start commit.
+held_setup() {
+    setup "${2:-single-pr}"
+    SC=$(git -C "$R" commit-tree "main^{tree}" -p main -m "chore: start work on #12")
+    git -C "$R" push -q origin "$SC:refs/heads/docs/topic"
+    jq '. + [{url: "https://github.com/acme/widgets/pull/7", number: 7, state: "OPEN", isCrossRepository: false,
+              author: {login: "me"}, baseRefName: "main", headRefName: "docs/topic", isDraft: true,
+              body: "Closes #12.\n\nThe description is written when there is work to show."}]' \
+        "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
+    held_entry 7
+    mkdir -p "$STORE/$1"
+    printf '%s' "$FLEET" >"$STORE/$1/fleet_id"
+    printf '%s' "acme/widgets#12" >"$STORE/$1/held_issue"
+}
+hrun() { HELD_CHECK_BIN="$SHIM/held-check" SHIRABE_HELD_PR=on run "$@"; }
+
+held_setup s-hm
+hrun --topic topic --exit full-run --intent continue --session s-hm
+eq "held: exit 0" "0" "$RC"
+eq "held: pr= is the held pull request" "https://github.com/acme/widgets/pull/7" "$(line pr)"
+eq "held: no pr create" "0" "$(calls create)"
+eq "held: one pr edit" "1" "$(calls edit)"
+eq "held: held-check ran on the pull request" "--pr acme/widgets#7 --session s-hm" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
+if git -C "$R" merge-base --is-ancestor "$SC" HEAD; then ok "held: HEAD was rebased onto the start commit"; else bad "held: HEAD was rebased onto the start commit" "$(git -C "$R" log --oneline)"; fi
+eq "held: origin's docs/topic is HEAD" "$(git -C "$R" rev-parse HEAD)" "$(remote_sha docs/topic)"
+HB=$(jq -r '.[0].body' "$GHF/prs.json")
+P1=$(awk '/^---$/ { exit } { print }' <<<"$HB")
+case "$P1" in *"Closes #12."*) ok "held: Part 1 keeps the closing line" ;; *) bad "held: Part 1 keeps the closing line" "$HB" ;; esac
+case "$HB" in *"The description is written when there is work to show."*) bad "held: the take's placeholder is replaced" "$HB" ;; *) ok "held: the take's placeholder is replaced" ;; esac
+eq "held: still a draft on a single-pr run" "true" "$(jq -r '.[0].isDraft' "$GHF/prs.json")"
+hrun --topic topic --exit full-run --intent continue --session s-hm
+eq "held: a re-run exits 0" "0" "$RC"
+eq "held: a re-run still creates nothing" "0" "$(calls create)"
+
+held_setup s-hm-multi multi-pr
+hrun --topic topic --exit full-run --intent continue --session s-hm-multi
+eq "held, multi-pr: exit 0" "0" "$RC"
+eq "held, multi-pr: one pr ready" "1" "$(calls ready)"
+eq "held, multi-pr: marked ready" "false" "$(jq -r '.[0].isDraft' "$GHF/prs.json")"
+eq "held, multi-pr: no pr create" "0" "$(calls create)"
+
+held_setup s-hm-none
+printf '[]' >"$GHF/prs.json"
+rm -f "$STORE/fleet-$FLEET/held/acme/widgets/7.json"
+hrun --topic topic --exit full-run --intent continue --session s-hm-none
+eq "held, none recorded: exit 11" "11" "$RC"
+case "$(line next)" in "take the unit again at /scope's setup"*) ok "held, none recorded: the next= line" ;; *) bad "held, none recorded: the next= line" "$OUT" ;; esac
+eq "held, none recorded: nothing pushed" "$SC" "$(remote_sha docs/topic)"
+eq "held, none recorded: no pr create" "0" "$(calls create)"
+
+held_setup s-hm-yield
+HELD_CHECK_RC=4 hrun --topic topic --exit full-run --intent continue --session s-hm-yield
+eq "held, withdrew: exit 11" "11" "$RC"
+eq "held, withdrew: yielded_to=" "acme/widgets#5" "$(line yielded_to)"
+eq "held, withdrew: nothing pushed" "$SC" "$(remote_sha docs/topic)"
+eq "held, withdrew: no pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+
+held_setup s-hm-conflict
+CC=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q -b clash main
+mkdir -p "$R/docs/plans"; printf 'other\n' >"$R/docs/plans/PLAN-topic.md"
+git -C "$R" add docs && git -C "$R" commit -q -m "docs: another plan"
+git -C "$R" push -q -f origin clash:refs/heads/docs/topic
+CLASH=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q docs/topic
+hrun --topic topic --exit full-run --intent continue --session s-hm-conflict
+eq "held, conflict: exit 10" "10" "$RC"
+case "$(line next)" in "rebase this branch onto origin's docs/topic"*) ok "held, conflict: the next= line" ;; *) bad "held, conflict: the next= line" "$OUT" ;; esac
+eq "held, conflict: origin unchanged" "$CLASH" "$(remote_sha docs/topic)"
+eq "held, conflict: HEAD unchanged" "$CC" "$(git -C "$R" rev-parse HEAD)"
+if [ -d "$R/.git/rebase-merge" ] || [ -d "$R/.git/rebase-apply" ]; then bad "held, conflict: the rebase is undone"; else ok "held, conflict: the rebase is undone"; fi
+
+# An issue in another repository, or the setting off: the ordinary publish.
+held_setup s-hm-cross
+printf '%s' "acme/other#3" >"$STORE/s-hm-cross/held_issue"
+hrun --topic topic --exit full-run --intent continue --session s-hm-cross
+eq "held issue elsewhere: no held-check" "" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
+held_setup s-hm-off
+HELD_CHECK_BIN="$SHIM/held-check" SHIRABE_HELD_PR=off run --topic topic --exit full-run --intent continue --session s-hm-off
+eq "setting off: no held-check" "" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
+
 echo "== usage =="
 setup single-pr
 run --topic Bad --exit full-run --intent continue

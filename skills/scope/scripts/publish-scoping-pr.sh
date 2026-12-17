@@ -57,6 +57,21 @@
 # decides: off matches by login and branch, on can't tell. --run-id is
 # accepted on --verify for one release and not read.
 #
+# Held mode. With the setting on and a session whose held_issue
+# (scripts/held-issue.sh) is in this repository, /scope's setup already took
+# the unit and opened its draft on <branch> (held-take.sh). Before the push:
+# the lookup runs, and finding none is scope:pr-create with a next= line and
+# nothing pushed or created; held-check.sh --pr re-reads the issue, and a
+# lower-numbered claim makes the pull request withdraw (state=withdrawn,
+# yielded_to= and next= on stdout, scope:pr-create, nothing pushed); origin's
+# <branch> is fetched and HEAD rebased onto it unless it already contains it
+# (a conflict is undone, scope:push with a next= line). Then the push as in
+# step 3, and step 4 always reuses: the body, whose Part 1 ends with
+# `Closes #<n>.`, is written with `gh pr edit --body-file`, a multi-pr
+# full-run is marked ready with `gh pr ready`, and `gh pr create` never runs.
+# --verify needs nothing of its own: the held pull request is the one owned
+# open PR on <branch>.
+#
 # Draft or ready (R9): a draft for a single-pr or coordinated full-run and for
 # the re-evaluation and abandonment-forced exits; ready for a multi-pr
 # full-run, which is meant to merge and land the Active PLAN.
@@ -142,6 +157,8 @@ PROG=publish-scoping-pr
 HERE=$(cd "$(dirname "$0")" && pwd)
 OWNED="$HERE/../../execute/scripts/held/held-own.sh"
 HELD_RECORD="$HERE/../../execute/scripts/held/held-record.sh"
+HELD_CHECK=${HELD_CHECK_BIN:-"$HERE/../../execute/scripts/held/held-check.sh"}
+HELD_ISSUE_SH="$HERE/../../../scripts/held-issue.sh"
 FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
 # held_branch_name, held_branch_check and held_push: the branch named from the
 # work, and the push that never forces.
@@ -395,6 +412,65 @@ if [ -n "$SESSION" ]; then
     esac
 fi
 
+# Held mode: the setting on, and the session holds an issue in this
+# repository. /scope's setup took the unit (held-take.sh), so its pull request
+# already exists on BRANCH: it is found, checked, caught up and pushed to, and
+# never created.
+HELD_N=""
+if [ -n "$SESSION" ] && [ "$(bash "$HERE/../../../scripts/held-setting.sh" </dev/null 2>/dev/null)" = held=on ]; then
+    IOUT=$(bash "$HELD_ISSUE_SH" get "${KOTO_TICK_SESSION:-$SESSION}" </dev/null 2>/dev/null)
+    case $? in
+        0) HELD_ISSUE=${IOUT#issue=}
+           [ "${HELD_ISSUE%%#*}" = "$REPO" ] && HELD_N=${HELD_ISSUE##*#} ;;
+        3) ;;
+        *) fail scope:push "the session's held issue cannot be read" ;;
+    esac
+fi
+
+lookup() {
+    URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state open --base "$DEFAULT" ${OWNED_RUN[@]+"${OWNED_RUN[@]}"} </dev/null)
+    LRC=$?
+}
+
+if [ -n "$HELD_N" ]; then
+    lookup
+    case "$LRC" in
+        0) ;;
+        3) fail scope:pr-create "several owned open PRs on $BRANCH (held-own.sh exit 3); refusing to pick one" ;;
+        5) sed -n '/^next=/p' <<<"$URL" >&2
+           fail scope:pr-create "a PR on $BRANCH this fleet can't tell is its own; a person closes or adopts it, and nothing was written" ;;
+        *) fail scope:pr-create "the owned-PR lookup failed (held-own.sh exit $LRC)" ;;
+    esac
+    if [ -z "$URL" ]; then
+        printf 'next=take the unit again at /scope'"'"'s setup, so its pull request on %s is in the fleet'"'"'s record, then publish again\n' "$BRANCH"
+        fail scope:pr-create "the held pull request on $BRANCH is not in the fleet's record; nothing was pushed or created"
+    fi
+    [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "held-own.sh printed a URL outside the pattern"
+    HELD_PR="$REPO#${URL##*/}"
+    # Still this unit's: a lower-numbered claim makes it withdraw before any push.
+    COUT=$(bash "$HELD_CHECK" --pr "$HELD_PR" --session "${KOTO_TICK_SESSION:-$SESSION}" </dev/null)
+    case $? in
+        0) ;;
+        4) sed -n -E '/^(state|yielded_to|next)=/p' <<<"$COUT"
+           fail scope:pr-create "$HELD_PR yielded the unit to a lower-numbered claim; nothing was pushed" ;;
+        *) sed -n '/^next=/p' <<<"$COUT"
+           fail scope:pr-create "the held pull request $HELD_PR could not be checked; nothing was pushed" ;;
+    esac
+    # Catch up with origin's branch (the start commit, or a push from another
+    # session of the fleet) before pushing; a conflict stops with nothing pushed.
+    if git fetch -q origin "refs/heads/$BRANCH" </dev/null; then
+        if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            if ! git rebase -q FETCH_HEAD </dev/null >&2; then
+                git rebase --abort >/dev/null 2>&1 || true
+                printf 'next=rebase this branch onto origin'"'"'s %s by hand, resolve the conflict, then publish again\n' "$BRANCH"
+                fail scope:push "this branch conflicts with origin's $BRANCH; the rebase was undone and nothing was pushed"
+            fi
+        fi
+    else
+        fail scope:push "origin's $BRANCH could not be fetched"
+    fi
+fi
+
 # 3. the push: held_push skips it when origin already holds HEAD (a re-run
 # after success), and never forces.
 PUSH_OUT=$(held_push "$BRANCH" "$REPO" "$FLEET_ID")
@@ -480,6 +556,8 @@ render_body() {
                 *) printf 'The scoping documents for %s, which was abandoned.\n\n' "$TOPIC" ;;
             esac
         fi
+        # A held pull request closes its issue, so Part 1 ends with the line.
+        [ -z "$HELD_N" ] || printf 'Closes #%s.\n\n' "$HELD_N"
         printf -- '---\n\n'
         if [ "$records" = 1 ]; then
             printf '## Artifact Chain\n\n'
@@ -591,19 +669,17 @@ keep_live() {
 BODY="$SCRATCH/body.md"
 render_body "$BODY"
 
-lookup() {
-    URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state open --base "$DEFAULT" ${OWNED_RUN[@]+"${OWNED_RUN[@]}"} </dev/null)
-    LRC=$?
-}
-
-lookup
-case "$LRC" in
-    0) ;;
-    3) fail scope:pr-create "several owned open PRs on $BRANCH (held-own.sh exit 3); refusing to pick one" ;;
-    5) sed -n '/^next=/p' <<<"$URL" >&2
-       fail scope:pr-create "a PR on $BRANCH this fleet can't tell is its own; a person closes or adopts it, and nothing was written" ;;
-    *) fail scope:pr-create "the owned-PR lookup failed (held-own.sh exit $LRC)" ;;
-esac
+# Held mode looked its pull request up before the push; any other run looks now.
+if [ -z "$HELD_N" ]; then
+    lookup
+    case "$LRC" in
+        0) ;;
+        3) fail scope:pr-create "several owned open PRs on $BRANCH (held-own.sh exit 3); refusing to pick one" ;;
+        5) sed -n '/^next=/p' <<<"$URL" >&2
+           fail scope:pr-create "a PR on $BRANCH this fleet can't tell is its own; a person closes or adopts it, and nothing was written" ;;
+        *) fail scope:pr-create "the owned-PR lookup failed (held-own.sh exit $LRC)" ;;
+    esac
+fi
 
 if [ -n "$URL" ]; then
     [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "held-own.sh printed a URL outside the pattern"
@@ -621,6 +697,11 @@ if [ -n "$URL" ]; then
         check_coord_body "$BODY"
         gh pr edit "$URL" --body-file "$BODY" </dev/null >&2 \
             || fail scope:pr-create "gh pr edit --body-file failed"
+    fi
+    # A held pull request opened as a draft; a multi-pr full-run is meant to
+    # merge, so it is marked ready.
+    if [ -n "$HELD_N" ] && [ "$DRAFT" -eq 0 ]; then
+        gh pr ready "$URL" </dev/null >&2 || fail scope:pr-create "gh pr ready failed"
     fi
 else
     DRAFT_FLAG=()
