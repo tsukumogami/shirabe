@@ -150,8 +150,8 @@ jq --argjson n "$PR_B" '(.prs[] | select(.repo == "acme/repo-b" and .number == $
     && mv "$CASE/db" "$(LIVE_DB)"
 rm -f "$CASE/ctx/$S/merge_attempts"
 OUT=$(TMPDIR="$CASE/tmp" bash "$MERGE" --session "$S" --slug t --home-repo "$CT_REPO" --coord-branch "$CT_CB" --node coordination 2>"$CASE/stderr"); RC=$?
-READY_AT=$(ct_calls | grep -n '^pr ready 10 ' | head -1 | cut -d: -f1)
-MERGE_AT=$(ct_calls | grep -n '^pr merge 10 ' | head -1 | cut -d: -f1)
+READY_AT=$(ct_calls | awk '/^pr ready 10 / && !n {print NR; n=1}')
+MERGE_AT=$(ct_calls | awk '/^pr merge 10 / && !n {print NR; n=1}')
 if [ "$RC" -eq 0 ] && grep -qx merged <<<"$OUT" && [ -n "$READY_AT" ] && [ -n "$MERGE_AT" ] && [ "$READY_AT" -lt "$MERGE_AT" ] \
     && [ "$(live_pr acme/repo-a 10 | jq -r .state)" = MERGED ]; then
     pass "both nodes merged: the held PR is marked ready, then merges last"

@@ -473,8 +473,8 @@ run_held_merge
 # marks it merged.
 held_coord_case held-ready
 run_held_merge
-READY_AT=$(ct_calls | grep -n '^pr ready 10 ' | head -1 | cut -d: -f1)
-MERGE_AT=$(ct_calls | grep -n '^pr merge 10 ' | head -1 | cut -d: -f1)
+READY_AT=$(ct_calls | awk '/^pr ready 10 / && !n {print NR; n=1}')
+MERGE_AT=$(ct_calls | awk '/^pr merge 10 / && !n {print NR; n=1}')
 if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$CT_HEAD
 merged" ] && [ -n "$READY_AT" ] && [ -n "$MERGE_AT" ] && [ "$READY_AT" -lt "$MERGE_AT" ]; then
     pass "held=on, every node merged: the held draft is marked ready, then merged"
