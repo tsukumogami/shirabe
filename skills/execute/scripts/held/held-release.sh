@@ -7,6 +7,14 @@
 # (state=merged, exit 0), one someone already closed is marked released, and
 # neither is closed again.
 #
+# Why it reads first: with held pull requests taken at a skill's first step,
+# /work-on records the pull request its setup opened (work/held_pr) and its
+# release_issue hand-back closes it when the run stops before its own pull
+# request. Between the take and the hand-back a person may have closed that
+# draft, or merged it. `gh pr close` fails on a merged one, and a release
+# that closed without reading would exit 2 on every retry and hold the
+# hand-back's gate for good.
+#
 # The assignment work's release step calls it with the setting on, after its
 # unassign. Only a pull request the record lists as held (or pending) by this
 # fleet is closed; anything else is refused before any GitHub call. A re-run
