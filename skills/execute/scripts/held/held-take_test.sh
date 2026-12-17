@@ -53,7 +53,7 @@ held_koto_stub "$BIN"
 export PATH="$HERE/testdata:$BIN:$PATH"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export GIT_CONFIG_NOSYSTEM=1 HELD_RETRY_DELAY=0
-FAKE_TOKEN=ghp_FAKEtoken0123456789FAKEtoken01234567
+FAKE_TOKEN="ghp_"'FAKEtoken0123456789FAKEtoken01234567'
 export GH_TOKEN=$FAKE_TOKEN
 
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
