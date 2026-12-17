@@ -920,27 +920,11 @@ states:
       - target: failure
         when:
           event: redispatch
-      # A discipline run that ends without a successor closes its rotation at
-      # rotation_end. One that kept a successor (dispatch-worker.sh
-      # --successor, from here) hands the rotation over still open: the
-      # successor takes the run over and continues it, writing the reasoning
-      # when the rotation ends. So the run ends at once, in the one tick
-      # after the dispatch, with no record write left for the successor's
-      # fence to refuse.
       - target: rotation_end
         when:
           event: end
           vars.DISCIPLINE:
             is_set: true
-          gates.successor_kept.exists: false
-      - target: done_succeeded
-        when:
-          event: end
-          vars.DISCIPLINE:
-            is_set: true
-          gates.successor_kept.exists: true
-        context_assignments:
-          outcome: handed_over
       - target: release_roadmap_stopped
         when:
           event: end
@@ -4351,7 +4335,9 @@ the newest session's name to whoever launched this session, and end your turn.
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
 `successor_input.json` to the run's context and run `dispatch-worker.sh
---session {{SESSION_NAME}} --successor`, needing no unit.
+--session {{SESSION_NAME}} --successor`, needing no unit. At discipline
+scope, tick nothing after that dispatch, `end` included: the successor takes
+this run over, which carries the lane to it, and then you are Taken over.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a
@@ -6603,9 +6589,9 @@ opens the next one rather than taking this run over, and the dispatch refuses
 (exit 14) until it is written. Once the dispatch keeps the successor's harness
 id, it submits `reasoning: written` itself and prints `ended=done_succeeded`:
 the run has ended, answering a caller's `coordinate` leg `handed_over`
-(`references/loop.md`, "Handing over"), and there is nothing left to submit. A
-hand-over from `wait` never comes here: the rotation goes on under the
-successor, and `end` ends the run at once.
+(`references/loop.md`, "Handing over"), and there is nothing left to submit.
+A hand-over from `wait` never comes here: the rotation goes on under the
+successor, which takes this run over, so after that dispatch tick nothing.
 
 ```bash
 "{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session "{{SESSION_NAME}}" --reasoning-file <reasoning.md>

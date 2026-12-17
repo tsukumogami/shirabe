@@ -997,6 +997,11 @@ elif ! L_TOP=$(lane_anchor lane-top) || [ -z "$L_TOP" ] || ! L_OLD=$(lane_anchor
     bad "15: the top and lane anchors open" "$(cat "$T/q.err")"
 elif KOTO_ANCHOR=$L_OLD to_reconciled anchorq "$(two_holdings anchorq)"; then
     QC_RUN=$S
+    # A lane manager has a dispatcher, and koto's origin then names no anchor
+    # (`via` is null): the opener reads the anchor from QC's held-by link.
+    (cd "$T/work" && koto session link --dispatched-by lane-reviewer "$QC_RUN") > /dev/null 2>&1
+    eq "15: QC has a dispatcher, so koto's origin names no anchor for it" "lane-reviewer null" \
+        "$( (cd "$T/work" && koto context list "$QC_RUN" --prefix koto/links/dispatched-by/) 2>/dev/null | jq -r '.[0] | ltrimstr("koto/links/dispatched-by/")') $( (cd "$T/work" && koto session origin "$QC_RUN") 2>/dev/null | jq -c '.via')"
     mkdir -p "$T/qw15"
     if L_W=$(lane_anchor lane-worker "$L_OLD") && [ -n "$L_W" ] \
         && KOTO_ANCHOR=$L_W q_session "$T/qw15" qw15 \
@@ -1015,6 +1020,10 @@ elif KOTO_ANCHOR=$L_OLD to_reconciled anchorq "$(two_holdings anchorq)"; then
             eq "15: the worker's question now waits on the new run, carried once from the old anchor" \
                 "true session:$QD_RUN 1 anchor:$L_OLD" \
                 "$( (cd "$T/work2" && koto decisions history "$QW15_Q") | jq -r '"\(.open) \(.addressee.kind):\(.addressee.name) \([.entries[] | select(.entry == "carried")] | length) \([.entries[] | select(.entry == "carried")][0].from)"')"
+            (cd "$T/work2" && "$SHIRABE_BIN" question pending --in "$QD_RUN") > "$T/qpending15.json" 2>"$T/q.err"
+            eq "15: shirabe question pending at the new run lists the lane's question once, waiting on it" \
+                "1 session:$QD_RUN" \
+                "$(jq -r --arg q "$QW15_Q" '[.questions[]? | select(.identity == $q)] | "\(length) \(.[0].waiting_on_now // .[0].waiting_on)"' "$T/qpending15.json")"
             opener anchorq "$T/work2"
             eq "15: the opener run again from the new run's session resumes, carrying nothing" "resumed " "$(line outcome) $(line questions_carried)"
         fi

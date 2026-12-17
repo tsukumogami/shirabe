@@ -1170,24 +1170,33 @@ successor_keep() {
     printf '%s: could not keep the successor %s in the run'"'"'s context: its close names no successor\n' "$PROG" "$TOPIC" >&2
 }
 
-# successor_confirm <name>: the launch confirmed. A rotation dispatched from
-# rotation_end (ROT_END) is ended here, in this run's own directory, with the
-# `reasoning: written` it still owes, before the successor's start can reach
-# it: that start opens the next rotation and cancels every other live run of
-# the scope, which would leave this one cancelled instead of handed over.
+# rot_end_finish: a rotation dispatching its successor from rotation_end
+# (ROT_END), its reasoning written, submits the `reasoning: written` it still
+# owes as soon as the launch is kept, run as the agent runs this script, from
+# the run's directory. The successor's start, which opens the next rotation,
+# waits up to a minute for this before it cancels a run still at
+# rotation_end (coordinate-open.sh, handing_over_ended); a tick that koto
+# refuses because that start already ended or cancelled the run is said on
+# stderr, and the hand-over stands.
+rot_end_finish() {
+    local out st
+    [ "${ROT_END:-0}" = 1 ] || return 0
+    out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>/dev/null)
+    st=$(printf '%s' "$out" | jq -r '.state // empty' 2>/dev/null)
+    if [ -n "$st" ]; then
+        printf 'ended=%s\n' "$st"
+    else
+        printf '%s: the successor is dispatched, but %s did not take reasoning: written (%s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done\n' \
+            "$PROG" "$SESSION" "$(printf '%s' "$out" | jq -r '.error.code // .error // "no answer"' 2>/dev/null | head -c 200)" >&2
+    fi
+}
+
+# successor_confirm <name>: the launch confirmed.
 successor_confirm() {
-    local st
     successor_keep
     successor_write dispatched "$1"
     printf 'session=%s\n' "$1"
-    if [ "${ROT_END:-0}" = 1 ]; then
-        st=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>/dev/null | jq -r '.state // empty' 2>/dev/null)
-        if [ -n "$st" ]; then
-            printf 'ended=%s\n' "$st"
-        else
-            printf '%s: the successor is dispatched, but %s did not take reasoning: written; submit it yourself\n' "$PROG" "$SESSION" >&2
-        fi
-    fi
+    rot_end_finish
     exit 0
 }
 
@@ -1231,8 +1240,15 @@ if [ "$SUCCESSOR" = 1 ]; then
             fi
             [ "$SRC" = 0 ] || die 6 "niwa list can't be read to settle the successor $TOPIC; the row stays $SSTATUS"
             if [ "$SSTATUS" = dispatched ]; then
-                # Confirmed already, or settled just now: nothing to write.
+                # Confirmed already, or settled just now: nothing to write. A
+                # re-run after a cut that came between the launch and the end
+                # of a rotation_end run ends it now (rot_end_finish).
                 printf 'session=%s\n' "$SLISTED"
+                if [ "$("$KOTO" status "$SESSION" </dev/null 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)" = rotation_end ] &&
+                    "$KOTO" context exists "$SESSION" coord/successor_id </dev/null >/dev/null 2>&1 &&
+                    bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1; then
+                    ROT_END=1 rot_end_finish
+                fi
                 exit 0
             fi
             # An unlisted dispatching row of this topic: launch it again under
@@ -1257,7 +1273,7 @@ if [ "$SUCCESSOR" = 1 ]; then
     [ -z "$OWRITE" ] || die 13 "a decision arrival is unrecorded ($OWED): record it with $OWRITE, then run the dispatch again"
     # A rotation at rotation_end writes its reasoning before its successor
     # exists: the write closes the rotation, so the successor opens the next
-    # one instead of taking this run over, and a fenced run takes no write.
+    # one instead of taking this run over, whose fence would refuse the write.
     ROT_END=0
     if [ "$("$KOTO" status "$SESSION" </dev/null 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)" = rotation_end ]; then
         ROT_END=1

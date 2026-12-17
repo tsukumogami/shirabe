@@ -787,17 +787,21 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
 
-Tick `end` as soon as the dispatch returns: the successor takes the run over
-as it starts, and a run it has fenced takes no more writes. A discipline
-rotation handed over from `wait` stays open under the successor, so its
-`end` goes straight to `done_succeeded` with no reasoning to write; the
-successor writes the reasoning when the rotation ends, and its start carries
-the ended run if the `end` came first. At `rotation_end` the reasoning comes
-before the dispatch, which refuses until it is written, and the dispatch ends
-the run itself (`ended=done_succeeded`), as that state says. An `end` that
-comes back `session_superseded`, or a tick that finds the run at a terminal
-state, means the successor already holds the run or the run has ended: the
-hand-over is done, so stop and write nothing more.
+The lane moves to the successor only through a takeover: koto reads the old
+anchor as the successor's once one of its runs is superseded by the
+successor's run, and the opener carries the questions waiting on the run only
+when it takes the run over. A run that ended before its successor started is
+carried instead, and its lane stays behind. So a discipline rotation handed
+over from `wait` ticks nothing after the dispatch, `end` included: the
+rotation stays open, the successor takes the run over as it starts, even once
+the rotation's end date has passed, and writes the reasoning when the
+rotation ends. At `rotation_end` the reasoning comes before the dispatch, which
+refuses until it is written and then ends the run itself
+(`ended=done_succeeded`); a successor that starts first waits up to a minute
+for that end before it cancels the run. An answer of `session_superseded`, or
+a tick that finds the run cancelled or at a terminal state, means the
+successor already holds the run or the run has ended: the hand-over is done,
+so stop and write nothing more.
 
 The successor holds the lane only when it holds the whole of this session's
 anchor. koto reads the anchor as taken over, and lists its workers' questions

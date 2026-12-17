@@ -82,7 +82,7 @@ GONE=$(jq -r '[(.states | keys[] | select(test("^(record_move|predecessor_(hando
                (.variables // {} | keys[] | select(. == "STORE"))] | .[]' "$J")
 [ -z "$GONE" ] && pass "no GitHub record state or STORE variable is declared" || fail "no GitHub record state or STORE variable is declared" "$GONE"
 jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdict.exit_code"] == 32) | .target] == ["rotation_end"])
-       and ([.states.wait.transitions[] | select(.when.event == "end" and .when["vars.DISCIPLINE"].is_set == true) | "\(.when["gates.successor_kept.exists"]):\(.target)"] == ["false:rotation_end", "true:done_succeeded"])
+       and ([.states.wait.transitions[] | select(.when.event == "end" and .when["vars.DISCIPLINE"].is_set == true) | .target] == ["rotation_end"])
        and ([.states.record_find.transitions[] | .when["gates.record_find_verdict.exit_code"] | select(. == 17 or . == 18 or . == 19)] == [])
        and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [range(7) | ["done", "closed"]] + [range(7) | ["done_succeeded", "handed_over"]])' "$J" >/dev/null \
     && pass "a rotation's end goes straight to rotation_end and a roadmap's close ends the run" \
@@ -987,14 +987,12 @@ CLOSE_OPEN=$(jq -r '[.states | to_entries[] | select(.key == "wait" or .key == "
 # wait's end edge with no successor kept stops the run through the release of
 # the roadmap issue (merged from main), and only the kept successor's twin
 # skips it: the run's successor holds the same login, so releasing the issue
-# would unassign the successor too (shirabe#2681 review). A discipline's end
-# with no successor kept goes to rotation_end; with one kept, the rotation
-# goes on under the successor and the run ends handed over at once.
+# would unassign the successor too (shirabe#2681 review).
 WEND=$(jq -r '[.states.wait.transitions[] | select(.when.event == "end" and (.when | has("gates.successor_kept.exists")))
     | "\(.when["gates.successor_kept.exists"]):\(.target):\(.context_assignments.outcome // "")"] | sort | join(" ")' "$J")
-[ "$WEND" = "false:release_roadmap_stopped:stopped false:rotation_end: true:done_succeeded:handed_over true:done_succeeded:handed_over" ] \
-    && pass "wait's end edge: successor_kept false goes to release_roadmap_stopped or rotation_end, true to done_succeeded" \
-    || fail "wait's end edge: successor_kept false goes to release_roadmap_stopped or rotation_end, true to done_succeeded" "$WEND"
+[ "$WEND" = "false:release_roadmap_stopped:stopped true:done_succeeded:handed_over" ] \
+    && pass "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" \
+    || fail "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" "$WEND"
 GK=$(jq -r '[.states | to_entries[] | .value.gates.successor_kept? // empty | "\(.type):\(.key)"] | unique | join(",")' "$J")
 [ "$GK" = "context-exists:coord/successor_id" ] && pass "successor_kept reads coord/successor_id" || fail "successor_kept reads coord/successor_id" "$GK"
 echo; echo "coordinate template structure: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

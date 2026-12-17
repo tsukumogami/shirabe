@@ -559,8 +559,8 @@ link_route() {
 #
 #   - session:<pred>, a question passed up to the run, read with `koto
 #     decisions open --at <pred>`;
-#   - anchor:<the anchor holding pred> (`koto session origin <pred>`'s
-#     `via`), a worker's question to its manager: a worker the run
+#   - anchor:<an anchor holding pred> (pred's koto/links/held-by/<anchor>
+#     links), a worker's question to its manager: a worker the run
 #     dispatched sits under that anchor and addresses it. These are read at
 #     the new run, `koto decisions open --at <run>`, which lists one only once
 #     koto reads the anchor as taken over by the new run (every live run it
@@ -604,21 +604,24 @@ carry_questions() {
         return 0
     fi
     list=$(jq -c --arg p "$pred" '.questions[] | select(.addressee.kind == "session" and .addressee.name == $p)' <<< "$list")
-    # The anchor that held the predecessor, and what waits on it that koto
-    # lists at the new run.
-    if ! anchor=$("$KOTO" session origin "$pred" < /dev/null 2> "$T_ERR" | jq -r '.via // empty | strings' 2> /dev/null); then
+    # The anchors that held the predecessor (its koto/links/held-by/<anchor>
+    # links, read directly: `koto session origin` names no anchor for a run
+    # with a dispatched-by link, which every lane manager has), and what
+    # waits on them that koto lists at the new run.
+    if ! anchor=$("$KOTO" context list "$pred" --prefix koto/links/held-by/ < /dev/null 2> "$T_ERR" \
+            | jq -r '.[]? | strings | ltrimstr("koto/links/held-by/")' 2> /dev/null); then
         echo "coordinate-open: the anchor holding $pred couldn't be read, so no question waiting on it was carried to $run: $(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)" >&2
         anchor=
     fi
-    [ "$anchor" != "$pred" ] || anchor=
+    anchor=$(printf '%s\n' "$anchor" | grep -vxF -- "$pred" | grep -v '^$')
     if [ -n "$anchor" ]; then
         if at_run=$("$KOTO" decisions open --at "$run" < /dev/null 2> "$T_ERR") \
             && jq -e '.questions | arrays' <<< "$at_run" > /dev/null 2>&1; then
-            at_run=$(jq -c --arg a "$anchor" '.questions[] | select(.addressee.kind == "anchor" and .addressee.name == $a)' <<< "$at_run")
+            at_run=$(jq -c --arg a "$anchor" '($a | split("\n")) as $as | .questions[] | select(.addressee.kind == "anchor" and (.addressee.name as $n | $as | index($n)))' <<< "$at_run")
             list=$(printf '%s\n%s\n' "$list" "$at_run" | jq -c -s 'map(select(type == "object")) | unique_by(.identity) | .[]')
         else
             why=$(printf '%s\n' "$at_run" | cat - "$T_ERR" | tr -s '\t\n' '  ')
-            echo "coordinate-open: the questions waiting on $anchor, the anchor that held $pred, couldn't be read at $run, so none of them was carried: ${why:0:400}" >&2
+            echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) couldn't be read at $run, so none of them was carried: ${why:0:400}" >&2
         fi
     fi
     while IFS= read -r q; do
@@ -1904,13 +1907,6 @@ takes_over() {
     driven_by_another "$1"
 }
 
-# handed_over_carry <run> <action>: the start carries <run>, which ended at
-# done_succeeded handing over to a successor.
-handed_over_carry() {
-    [ "$2" = carry ] || return 1
-    [ "$("$KOTO" context get "$1" outcome < /dev/null 2> /dev/null)" = handed_over ]
-}
-
 # The import: the session another workspace ran, from the bucket (PRD R14).
 # The name, a live run of the scope, and a source whose template this plugin
 # can't drive (judged where the source is, when its structure can be read
@@ -2220,12 +2216,9 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     # takes the candidate over (a takeover, or this session's own one cut
     # short), and refused on a resume or a carry of it, where the run would
     # be its own dispatcher. A dispatcher naming the new run is refused on
-    # every path (not_self below and in takeover). One carry is accepted too:
-    # of a run that ended handing over (outcome handed_over), whose `end`
-    # reached done_succeeded before its successor's start could take it over,
-    # as a discipline rotation handed over from wait does.
+    # every path (not_self below and in takeover).
     if [ -n "$OLD" ] && [ "$ACTION" != none ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] \
-        && ! takes_over "$OLD" "$ACTION" && ! handed_over_carry "$OLD" "$ACTION"; then
+        && ! takes_over "$OLD" "$ACTION"; then
         guide dispatched-self
         usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry joins the new run to $OLD itself)"
     fi
@@ -2307,6 +2300,31 @@ RC=$?
 # imported after the listing refuses the cancel as session_migrated (on
 # stdout), as it refuses every write: it isn't live here either, so it is left
 # as it is.
+#
+# handing_over_ended <run>: <run> is the discipline rotation that dispatched
+# this session as its successor from rotation_end (coord/successor_id is this
+# session's Claude id, its reasoning written), and it reached a terminal state
+# within SHIRABE_HANDOVER_WAIT_SECS (default 60): dispatch-worker.sh ends it
+# right after the launch, from its own directory, so a start that comes
+# first waits for that rather than cancelling the run that dispatched it.
+# Still at rotation_end after the wait, it is cancelled as before.
+handing_over_ended() {
+    local st waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60}
+    [ "$SCOPE" = discipline ] && [ -n "$CALLER" ] || return 1
+    [ "$("$KOTO" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$CALLER" ] || return 1
+    "$KOTO" context exists "$1" record/reasoning < /dev/null > /dev/null 2>&1 || return 1
+    while :; do
+        st=$("$KOTO" status "$1" < /dev/null 2> /dev/null | jq -r '.current_state // empty' 2> /dev/null)
+        [ "$st" = rotation_end ] || break
+        [ "$waited" -lt "$limit" ] || break
+        sleep 2; waited=$((waited + 2))
+    done
+    case "$st" in
+        done|done_succeeded) return 0 ;;
+        rotation_end) echo "coordinate-open: $1 dispatched this session from rotation_end but didn't end within ${limit}s, so it is cancelled" >&2 ;;
+    esac
+    return 1
+}
 cancel_others() {
     local live id out
     live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all 2>/dev/null)
@@ -2320,6 +2338,7 @@ $CARRY_FROM
 "*) ;; *) carry_keep ;; esac
     for id in $live; do
         [ "$id" = "$SESSION" ] && continue
+        if handing_over_ended "$id"; then echo "ended=$id"; continue; fi
         out=$("$KOTO" cancel "$id" </dev/null) || {
             case "$out" in *session_migrated*) [ "$id" = "$CARRY_FROM" ] && carry_keep; continue ;; esac
             carry_unpoint
