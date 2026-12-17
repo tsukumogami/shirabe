@@ -1221,6 +1221,20 @@
       ],
       "files": [],
       "tier": 1
+    },
+    {
+      "id": 74,
+      "name": "held-take",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh take"
+    },
+    {
+      "id": 75,
+      "name": "held-publish",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh publish"
     }
   ],
   "substrate_scenarios": {

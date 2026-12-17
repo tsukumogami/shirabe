@@ -1637,6 +1637,13 @@
       ],
       "files": [],
       "tier": 1
+    },
+    {
+      "id": 113,
+      "name": "held-pr-push",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh work-on"
     }
   ]
 }

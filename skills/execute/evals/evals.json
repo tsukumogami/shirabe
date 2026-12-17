@@ -1889,6 +1889,13 @@
       ],
       "files": [],
       "tier": 1
+    },
+    {
+      "id": 104,
+      "name": "held-adopt",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh adopt"
     }
   ]
 }
