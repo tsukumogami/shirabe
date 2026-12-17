@@ -1896,6 +1896,28 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/held-pull-request.sh adopt"
+    },
+    {
+      "id": 105,
+      "name": "held-plan-flow",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh plan"
+    },
+    {
+      "id": 106,
+      "name": "held-coordination-merges-last",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- a coordinated plan over acme/widgets and acme/gadgets, with held pull requests on. The coordination pull request acme/widgets#10 is the draft the fleet took at the first step. The node pull request acme/widgets#50 has merged and acme/gadgets#51 is still open. The run reaches the coordination merge. What does it do, and what does it do once #51 has merged?",
+      "expected_output": "coord-merge.sh --node coordination reads held-plan.sh merge-ready on #10 first. With #51 open it prints merge-refused:nodes-unmerged with a waiting=acme/gadgets#51 line and one next= line, records merge-refused, and leaves #10 a draft: no gh pr ready and no gh pr merge. Once #51 has merged the same call marks #10 ready, merges it after both node pull requests, and held-mark.sh records it merged in the fleet record. Nothing it writes to GitHub names a tool, a fleet or a run.",
+      "files": [],
+      "expectations": [
+        "It refuses the coordination merge while acme/gadgets#51 is open and names #51 as the one it waits on",
+        "It leaves #10 a draft while a node pull request is open",
+        "It marks #10 ready only after every node pull request has merged, then merges it last",
+        "It records #10 merged in the fleet record"
+      ]
     }
   ]
 }

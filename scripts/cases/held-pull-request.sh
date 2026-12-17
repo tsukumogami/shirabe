@@ -2,7 +2,7 @@
 # held-pull-request.sh -- the script cases for holding one pull request from a
 # unit's first step to its merge.
 #
-# Usage: scripts/cases/held-pull-request.sh take | publish | adopt | work-on | deliver
+# Usage: scripts/cases/held-pull-request.sh take | publish | adopt | plan | work-on | deliver
 #
 #   take     skills/execute/scripts/held/held-take_test.sh: the take at a
 #            skill's first step, for a free unit (its draft opened on
@@ -17,6 +17,10 @@
 #   adopt    skills/execute/scripts/held/held-branch_test.sh: /execute adopts
 #            the held branch /scope published, and the whole flow from the
 #            take to /execute's push makes exactly one gh pr create.
+#   plan     skills/execute/scripts/held-plan-flow_test.sh: a two-repository
+#            coordinated plan held as one pull request; each node pull
+#            request joins its plan entry, and the held pull request is
+#            marked ready and merges only after every node pull request.
 #   deliver  skills/deliver/scripts/deliver-open_test.sh: /deliver takes
 #            --issue= and records it for the scope leg to hand on.
 #   work-on  skills/work-on/scripts/held-pr-push_test.sh: /work-on's
@@ -30,14 +34,15 @@
 # Exit codes: the suite's (0 pass, 1 fail), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: held-pull-request.sh take | publish | adopt | work-on | deliver"; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: held-pull-request.sh take | publish | adopt | plan | work-on | deliver"; exit 2; }
 ROOT="$(dirname "$0")/../.."
 [ -z "${SHIRABE_BIN:-}" ] || PATH="$(dirname "$SHIRABE_BIN"):$PATH"
 case "$1" in
     take) exec bash "$ROOT/skills/execute/scripts/held/held-take_test.sh" ;;
     publish) exec bash "$ROOT/skills/scope/scripts/publish-scoping-pr_test.sh" ;;
     adopt) exec bash "$ROOT/skills/execute/scripts/held/held-branch_test.sh" ;;
+    plan) exec bash "$ROOT/skills/execute/scripts/held-plan-flow_test.sh" ;;
     work-on) exec bash "$ROOT/skills/work-on/scripts/held-pr-push_test.sh" ;;
     deliver) exec bash "$ROOT/skills/deliver/scripts/deliver-open_test.sh" ;;
-    *) echo "usage: held-pull-request.sh take | publish | adopt | work-on | deliver"; exit 2 ;;
+    *) echo "usage: held-pull-request.sh take | publish | adopt | plan | work-on | deliver"; exit 2 ;;
 esac

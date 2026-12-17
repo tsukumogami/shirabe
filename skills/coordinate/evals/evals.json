@@ -2191,6 +2191,20 @@
       ],
       "files": [],
       "tier": 1
+    },
+    {
+      "id": 129,
+      "name": "held-milestone-done-edit-goes-on-the-held-pull-request",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, with held pull requests on. Milestone MV1, whose issue is acme/widgets#41, has a verdict owed and you confirm it. The fleet holds acme/widgets#9, a draft on docs/plugin-system, for that issue. What does --confirm do with the roadmap, the pull request and the issue, and what changes once #9 has merged?",
+      "expected_output": "roadmap-status.sh --confirm MV1 reads the issue through held-read.sh and finds #9 the fleet's own. It commits MV1's Status line, and only that line, to docs/plugin-system through the contents API, opens no pull request, marks the draft ready, prints held-edit with #9's URL and exits 1; the issue is not closed and the verdict-owed row stays. An edit that would reach outside MV1's section exits 3 with a next= line and commits nothing; a cross-repository head, or a pull request held-read.sh does not read as the fleet's, is refused with 65. Once #9 has merged, --confirm finds MV1 done on the default branch, clears the verdict-owed row and closes the issue.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It puts MV1's done edit on #9's branch and opens no new pull request",
+        "It marks #9 ready and leaves the issue open while #9 is unmerged",
+        "It refuses an edit outside MV1's section, and a pull request that is not the fleet's",
+        "It closes the issue and clears the verdict-owed row only after #9 has merged"
+      ]
     }
   ]
 }
