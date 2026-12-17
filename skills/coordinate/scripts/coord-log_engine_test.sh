@@ -21,7 +21,7 @@
 # table's verdict as its exit status, and reads the table alone for a run with
 # no pair recorded or a pair for another structure.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, which CI asserts first.
+# Needs koto and jq; skips itself (exit 87) without koto, which CI asserts first.
 # Usage: bash skills/coordinate/scripts/coord-log_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

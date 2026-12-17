@@ -80,7 +80,7 @@
 #
 # Needs koto, jq, git and, for criterion 4, a shirabe with `question answer`
 # (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH; criterion
-# 4 fails without one); SKIPs (exit 0) without koto, which
+# 4 fails without one); skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/standing-provenance_engine_test.sh
 set -uo pipefail

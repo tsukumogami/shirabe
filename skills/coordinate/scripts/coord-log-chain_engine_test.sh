@@ -53,7 +53,7 @@
 # Each fixture's created_at values are rewritten to fixed times once koto has
 # written everything, so the starts read as distinct minutes.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, which CI asserts first.
+# Needs koto and jq; skips itself (exit 87) without koto, which CI asserts first.
 # On a koto without init --supersede (the entry floor among them) no run can
 # take another over: there it runs only the cases with no takeover in them and
 # prints a left-out line naming the cases of each block it leaves out

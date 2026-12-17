@@ -42,7 +42,7 @@
 #      before) reads the legacy record, its `store session` row included, as
 #      found: its find goes on to reconcile_pass and never to record_conflict.
 #
-# Needs koto, jq, git and python3; SKIPs (exit 0) without one, which
+# Needs koto, jq, git and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/session-fixture_engine_test.sh
 set -uo pipefail

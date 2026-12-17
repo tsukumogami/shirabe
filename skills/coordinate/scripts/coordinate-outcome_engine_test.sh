@@ -65,7 +65,7 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. The Claude job directory is a fixture
-# (DC_CLAUDE_HOME). Needs koto, jq, git and perl (or flock); SKIPs (exit 0)
+# (DC_CLAUDE_HOME). Needs koto, jq, git and perl (or flock); skips itself (exit 87)
 # without one, which run-tests.sh --engine turns into a failure. On a koto
 # without --supersede (the floor koto CI's entry-floor job installs) it opens
 # A and runs only case 5's koto-too-old refusal, against that koto.

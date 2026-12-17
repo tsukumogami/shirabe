@@ -22,7 +22,7 @@
 # and the directive doesn't name RECONCILE_SEAL.
 #
 # Needs koto and jq. The listing re-read's 30 seconds pass on a date
-# stand-in's clock, not the wall's. SKIPs (exit 0) without koto.
+# stand-in's clock, not the wall's. skips itself (exit 87) without koto.
 # Usage: bash skills/coordinate/scripts/reconcile-pass_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

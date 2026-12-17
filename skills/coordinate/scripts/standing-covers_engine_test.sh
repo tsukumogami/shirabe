@@ -30,7 +30,7 @@
 # Every koto call runs on a store under this suite's scratch directory
 # (scripts/lib/koto-test-guard.sh). Needs koto, jq, git and a shirabe with
 # `question withdraw` (SHIRABE_BIN, else the tree's target/release/shirabe,
-# else the one on PATH when the suite starts); SKIPs (exit 0) without koto,
+# else the one on PATH when the suite starts); skips itself (exit 87) without koto,
 # which run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/standing-covers_engine_test.sh
 set -uo pipefail

@@ -21,7 +21,7 @@
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME and KOTO_HOME,
 # every KOTO_SESSION_* name and KOTO_SESSIONS_BASE unset, and the store
-# asserted under the scratch directory. Needs koto and jq; SKIPs (exit 0)
+# asserted under the scratch directory. Needs koto and jq; skips itself (exit 87)
 # without one, which run-tests.sh --engine turns into a failure where it
 # requires the suite. On a koto without --supersede (the entry floor) no run
 # can be taken over: there it runs only the cases that need no takeover, the

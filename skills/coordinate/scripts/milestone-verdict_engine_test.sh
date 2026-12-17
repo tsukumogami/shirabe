@@ -35,7 +35,7 @@
 #      does; merge_confirm, a check that passes straight through, is rendered
 #      from the compiled template the same way.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/milestone-verdict_engine_test.sh
 set -uo pipefail

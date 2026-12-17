@@ -37,7 +37,7 @@
 #     (its merge row for #12 included) back byte for byte, with a `withdrawn`
 #     entry after the outcome's, idempotently and with no directed transition.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/off-path_engine_test.sh
 set -uo pipefail

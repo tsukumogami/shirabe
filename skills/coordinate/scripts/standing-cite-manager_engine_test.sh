@@ -53,7 +53,7 @@
 #
 # Needs koto, jq, git and, for criteria 1, 4 and 5, a shirabe with `question
 # answer` (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH);
-# SKIPs (exit 0) without koto, which run-tests.sh --engine turns into a
+# skips itself (exit 87) without koto, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/standing-cite-manager_engine_test.sh
 set -uo pipefail

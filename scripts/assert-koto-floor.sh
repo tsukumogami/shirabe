@@ -5,7 +5,7 @@
 # shirabe's CI gets koto through tsuku from the project manifest, which tracks
 # the newest koto 0.x rather than an exact release (an exact pin would make
 # `tsuku install` downgrade a newer koto a developer already has). Every suite
-# that drives a real koto session skips with exit 0 when koto is absent, so a
+# that drives a real koto session skips itself (exit 87) when koto is absent, so a
 # workflow that installs koto runs this right after the install: it prints
 # `koto version`, and fails the job when koto is missing or older than the
 # floor. Without it, a skip, or a stale koto left on a runner, would pass as

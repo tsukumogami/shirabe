@@ -19,9 +19,9 @@
 #
 #   engine-backed cases, which drive the real koto: the four outcomes and each
 #   refusal kind, the request leg recording a refusal, and a no-origin-record
-#   session. They skip with a message when koto is absent, like the other
-#   engine-backed suites; the CI job that runs this asserts koto is present
-#   first, so a skip there cannot pass as green.
+#   session. Without koto the suite skips itself through suite_skip (exit
+#   87), like the other engine-backed suites; the CI job that runs this
+#   asserts koto is present first, and an undeclared skip under CI fails.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 

@@ -24,7 +24,7 @@
 #        with a `note:` line, and the cases that record nothing still run.
 #
 # Every koto call runs on a store under this suite's scratch directory (the
-# guard in scripts/lib/koto-test-guard.sh). Needs koto and jq; SKIPs (exit 0)
+# guard in scripts/lib/koto-test-guard.sh). Needs koto and jq; skips itself (exit 87)
 # without koto.
 # Usage: bash skills/coordinate/scripts/review-round-audit_engine_test.sh
 set -uo pipefail

@@ -53,7 +53,7 @@
 # after the verdict makes the pass refuse. (teardown-pass_test.sh feeds the
 # pass verdict fields no seal would carry.)
 #
-# Needs koto, git and jq; SKIPs (exit 0) without koto.
+# Needs koto, git and jq; skips itself (exit 87) without koto.
 # Usage: bash skills/coordinate/scripts/teardown-pass_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

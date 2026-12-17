@@ -19,7 +19,7 @@
 #
 # Needs cargo and the toolchain rust-toolchain.toml pins. Exits non-zero when
 # cargo is missing or fails, when a test fails, or when no test passed. In check-bash-floor.sh's docker container, which has only a
-# stub cargo, it prints SKIP and exits 0.
+# stub cargo, it skips itself through suite_skip (exit 87).
 
 set -uo pipefail
 . "$(dirname "$0")/../scripts/lib/suite-skip.sh" || exit 1

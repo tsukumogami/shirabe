@@ -21,7 +21,7 @@
 #      it the same way (an older koto applies the file untrusted, so the case
 #      is not run there).
 #
-# Needs koto and python3; SKIPs (exit 0) without one, which
+# Needs koto and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/cloud-hosts_engine_test.sh
 set -uo pipefail

@@ -53,7 +53,7 @@
 # this checkout (still named deliver.md, so koto's template check is the real
 # one). CI runs with a clean TMPDIR and so runs the shipped template.
 #
-# Exit 0 when every case passed; SKIP (exit 0) when koto or jq is absent.
+# Exit 0 when every case passed; a self-skip (exit 87) when koto or jq is absent.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 

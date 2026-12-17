@@ -19,7 +19,7 @@
 # KOTO_SESSIONS_BASE and KOTO_HOME and sets HOME under its own directory, and
 # `koto session dir` must name a directory there before the first case.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, or with a koto that has no
+# Needs koto and jq; skips itself (exit 87) without koto, or with a koto that has no
 # `koto review record code-round`, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/review-round-telemetry_engine_test.sh

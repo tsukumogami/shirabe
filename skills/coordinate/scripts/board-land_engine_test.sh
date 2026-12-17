@@ -29,7 +29,7 @@
 # without a prediction leaves no VERIFIED capture (board-record.sh refuses);
 # and a `--to` anywhere in the run makes land-merge.sh refuse.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto.
+# Needs koto and jq; skips itself (exit 87) without koto.
 # Usage: bash skills/coordinate/scripts/board-land_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

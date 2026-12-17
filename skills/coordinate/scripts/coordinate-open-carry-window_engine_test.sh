@@ -20,7 +20,7 @@
 # the plugin whose template the compat table doesn't list, so each carries the
 # scope's live run, as a handover to a session whose plugin path differs does.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without one, which run-tests.sh
+# Needs koto, jq and git; skips itself (exit 87) without one, which run-tests.sh
 # --engine turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

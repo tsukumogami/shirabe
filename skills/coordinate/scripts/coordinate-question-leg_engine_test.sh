@@ -28,7 +28,7 @@
 #      finishes on its new leg.
 #
 # Needs koto, jq and git, and shirabe with the question ladder (SHIRABE_BIN,
-# as testdata/engine-questions.sh finds it); SKIPs (exit 0) without koto,
+# as testdata/engine-questions.sh finds it); skips itself (exit 87) without koto,
 # which run-tests.sh --engine turns into a failure, and fails without
 # shirabe.
 # Usage: bash skills/coordinate/scripts/coordinate-question-leg_engine_test.sh

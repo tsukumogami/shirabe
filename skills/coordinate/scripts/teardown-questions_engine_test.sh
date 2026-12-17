@@ -34,7 +34,7 @@
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
-#   target/release/shirabe, else PATH. SKIPs (exit 0) without koto, which
+#   target/release/shirabe, else PATH. skips itself (exit 87) without koto, which
 #   run-tests.sh --engine turns into a failure.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.

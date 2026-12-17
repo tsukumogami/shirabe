@@ -16,7 +16,7 @@
 # KOTO_SESSION_* name and KOTO_SESSIONS_BASE unset, and the store asserted
 # under the scratch directory (D19 sets two bases of its own there).
 #
-# Needs koto, jq and git; SKIPs (exit 0) without one, which run-tests.sh
+# Needs koto, jq and git; skips itself (exit 87) without one, which run-tests.sh
 # --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/driver-check_engine_test.sh
 set -uo pipefail

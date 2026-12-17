@@ -62,7 +62,7 @@
 # only the sections on the hand-off to that entry point; with it unset every
 # section runs. scripts/check-handoff.sh sets it for its routes check.
 #
-# Needs koto, git and jq; SKIPs (exit 0) without koto.
+# Needs koto, git and jq; skips itself (exit 87) without koto.
 # The superseded case is left out, and says so, on a koto that predates
 # bound_superseded (0.49.0); the floor koto runs the rest.
 # Usage: [HANDOFF_ROUTE=coordinate|deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-path_engine_test.sh

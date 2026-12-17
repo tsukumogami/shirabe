@@ -22,7 +22,7 @@
 # skipped with a message.
 # CI runs with a clean TMPDIR and so runs the shipped template unmodified.
 #
-# Exit 0 when every case that ran passed; SKIP (exit 0) when koto or jq is
+# Exit 0 when every case that ran passed; a self-skip (exit 87) when koto or jq is
 # absent. The CI job asserts koto is present first.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

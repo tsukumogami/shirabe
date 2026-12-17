@@ -56,7 +56,7 @@
 # koto's --var allowlist, execute-open.sh can't name a PLUGIN_ROOT koto admits,
 # and the suite SKIPs.
 #
-# Needs koto (with `session import`), jq, git and python3; SKIPs (exit 0)
+# Needs koto (with `session import`), jq, git and python3; skips itself (exit 87)
 # without one. With CI set, a koto without `session import` or a path koto
 # won't admit fails instead, so the move criterion never passes unexercised.
 # Usage: execute-coordinated-move-engine_test.sh

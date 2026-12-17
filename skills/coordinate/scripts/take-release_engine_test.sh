@@ -30,7 +30,7 @@
 #  10. across every case, the only GitHub writes are assignee edits of the
 #      session's own login.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/take-release_engine_test.sh
 set -uo pipefail

@@ -30,7 +30,7 @@
 #
 # koto admits a --var value only inside ^[a-zA-Z0-9._/:@ \-]*$. When this
 # checkout's path falls outside it, the cases run a copy of scope.md with the
-# path written in for {{PLUGIN_ROOT}}. SKIPs (exit 0) without koto, jq, git or
+# path written in for {{PLUGIN_ROOT}}. skips itself (exit 87) without koto, jq, git or
 # shirabe; the CI job installs all four.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

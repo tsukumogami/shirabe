@@ -103,7 +103,7 @@
 # B; with that run live, another import of the
 # scope is refused session-live before koto runs.
 #
-# Needs koto, jq, git and python3; SKIPs (exit 0) without one, which
+# Needs koto, jq, git and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

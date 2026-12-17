@@ -22,7 +22,7 @@
 # pull requests, and a malformed or missing value is refused (64) with
 # nothing printed; with none of them the block is as before.
 #
-# Needs koto and jq; SKIPs (exit 0) without one, which run-tests.sh --engine
+# Needs koto and jq; skips itself (exit 87) without one, which run-tests.sh --engine
 # turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

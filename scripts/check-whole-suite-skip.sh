@@ -242,7 +242,6 @@ LIST_AWK='
 {
     cmd = $0
     if (FILENAME ~ /\/ci\/[^\/]*\.list$/) {
-        n = 0
         for (k = 0; k < 4; k++) { i = index(cmd, "|"); if (i == 0) { cmd = ""; break } cmd = substr(cmd, i + 1) }
     }
     print "L" FNR
@@ -263,7 +262,7 @@ LIST_AWK='
 }'
 
 check_list() { # check_list <path to print> <file>
-    local shown=$1 file=$2 line="" steps=0 skipat=0 n tok rc=0 s
+    local shown=$1 file=$2 line="" steps=0 skipat=0 tok rc=0 s
     local -a skippers=()
     while IFS= read -r s || [ -n "$s" ]; do
         case "$s" in

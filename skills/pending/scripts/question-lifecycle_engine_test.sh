@@ -58,7 +58,7 @@
 #      adoption, and pending no longer lists it.
 #
 # Needs koto, jq, python3 and a built shirabe (SHIRABE_BIN, else
-# target/release/shirabe, else target/debug/shirabe); SKIPs (exit 0)
+# target/release/shirabe, else target/debug/shirabe); skips itself (exit 87)
 # without one.
 # Usage: bash skills/pending/scripts/question-lifecycle_engine_test.sh
 set -uo pipefail
