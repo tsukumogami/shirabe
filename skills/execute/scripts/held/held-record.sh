@@ -74,7 +74,7 @@ esac
 hl_valid_number "$NUM" || usage_error "--pr is not a pull request URL or number"
 if [ -n "$SESSION" ]; then
     [ -z "$FLEET" ] || usage_error "--fleet and --session name the fleet two ways; give one"
-    [[ $SESSION =~ $RE_SESSION ]] || usage_error "--session is not a koto session name"
+    [[ $SESSION =~ $RE_SESSION ]] || usage_error "--session is not a valid session name"
 else
     hl_valid_id "$FLEET" || usage_error "--session or --fleet is required"
 fi
@@ -97,5 +97,5 @@ KEY=$(hl_key_held "${REPO%%/*}" "${REPO#*/}" "$NUM") || usage_error "the pull re
 JSON=$(hl_held_json "$REPO" "$NUM" "$ISSUE" "$BRANCH" held) || usage_error "the entry can't be built"
 printf '%s' "$JSON" | hl_write "$FLEET" "$KEY" 2>/dev/null \
     || failed "could not write $KEY to the fleet record" \
-        "check that koto can write the fleet's record session, then run held-record.sh --repo $REPO --pr $NUM --branch $BRANCH again"
+        "check that the fleet's record session is writable, then run held-record.sh --repo $REPO --pr $NUM --branch $BRANCH again"
 printf 'recorded=%s\n' "$KEY"

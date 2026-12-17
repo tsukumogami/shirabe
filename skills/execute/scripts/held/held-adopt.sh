@@ -91,7 +91,7 @@ while [ $# -gt 0 ]; do
         *) usage_error "unexpected argument [$1]" ;;
     esac
 done
-[[ $SESSION =~ $RE_SESSION ]] || usage_error "--session is not a koto session name"
+[[ $SESSION =~ $RE_SESSION ]] || usage_error "--session is not a valid session name"
 if [ "$HERE_MODE" -eq 1 ]; then
     [ -z "$REPO$HEAD" ] || usage_error "--here reads the repository and the head from the checkout; give neither"
     ORIGIN=$(git remote get-url origin 2>/dev/null) || ORIGIN=""
@@ -108,7 +108,7 @@ hl_valid_branch "$HEAD" || usage_error "--head is not a branch name"
 OWNER="${REPO%%/*}"; NAME="${REPO#*/}"
 
 KOTO="${KOTO_BIN:-koto}"
-NEXT="check gh auth status and that koto can read session $SESSION, then run held-adopt.sh --repo $REPO --head $HEAD --session $SESSION again"
+NEXT="check gh auth status and that session $SESSION is readable, then run held-adopt.sh --repo $REPO --head $HEAD --session $SESSION again"
 failed() {
     echo "$PROG: $1" >&2
     printf 'next=%s\n' "$NEXT"

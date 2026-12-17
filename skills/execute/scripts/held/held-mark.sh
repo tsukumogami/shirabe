@@ -59,7 +59,7 @@ hl_valid_ref "$PR" || usage_error "--pr is not <owner/repo#n>"
 [ "$STATE" = merged ] || usage_error "--state must be merged"
 case "$SEEN" in *" --fleet "*) case "$SEEN" in *" --session "*) usage_error "--fleet and --session name the fleet two ways; give one" ;; esac ;; esac
 case "$SEEN" in *" --fleet "*) hl_valid_id "$FLEET" || usage_error "--fleet is not a fleet id" ;; esac
-case "$SEEN" in *" --session "*) [[ $SESSION =~ $RE_SESSION ]] || usage_error "--session is not a koto session name" ;; esac
+case "$SEEN" in *" --session "*) [[ $SESSION =~ $RE_SESSION ]] || usage_error "--session is not a valid session name" ;; esac
 
 SLUG="${PR%%#*}"; NUM="${PR#*#}"
 OWNER="${SLUG%%/*}"; REPO="${SLUG#*/}"
@@ -71,7 +71,7 @@ not_ours() {
 }
 failed() {
     echo "$PROG: $1" >&2
-    printf 'next=check that koto can read and write the fleet'"'"'s record session, then run held-mark.sh --pr %s --state merged again\n' "$PR"
+    printf 'next=check that the fleet'"'"'s record session is readable and writable, then run held-mark.sh --pr %s --state merged again\n' "$PR"
     exit 2
 }
 
