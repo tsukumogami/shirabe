@@ -9,8 +9,9 @@
 # (coord-log.sh evidence), never an argument. A need is one of the closed
 # kinds need-lib.sh reads: credential <name>, access <owner>/<repo>, or
 # reserved-step <merge|release|close|teardown> <link>, reserved-step
-# transition <session> (a forced `koto next --to`) or reserved-step host
-# <absolute path> (a host change teardown refused). need-lib.sh also parses
+# transition <session> <state> (a wedged run's way forward, naming the state
+# it skips) or reserved-step host <absolute path> (a host change teardown
+# refused). need-lib.sh also parses
 # reserved-step force-push <pull request>, and this script always refuses it
 # (below).
 # It is refused when it is none of these, when its argument is anything but
@@ -134,9 +135,11 @@
 # not-dispatched) is also put in the coordinator's next report to that
 # target: report-item.sh add, kind `need`, its message the cell, `--for` the
 # seat chosen here (`dispatcher <instance>`, `the dispatcher` or `the person
-# who started this run`). A forced
-# transition and a host change are the workspace's, not the grant's, and
-# stay reserved for a person whatever the grant answers.
+# who started this run`). A wedged run's
+# way forward (transition) is routed as a teardown is: no grant entry holds
+# it, so it is never refused as held, and its escalation target may take it.
+# A host change is the workspace's, not the grant's, and stays reserved for a
+# person whatever the grant answers.
 #
 # Verdicts (sealed to this visit): `accepted <kind> keyseal:<seq>:<sha256>`,
 # or `refused`. Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
@@ -329,7 +332,7 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         else
             SEAT="the dispatcher"
         fi
-        CELL="$2 $3, for $SEAT"
+        CELL="$(need_step_words), for $SEAT"
         # A step routed to the dispatcher is the dispatcher's to take, so no
         # person is asked and nothing is raised; routed_by stays empty for it.
         ADDRESSEE=dispatcher
@@ -337,11 +340,11 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         # Nothing dispatched this coordinator: its escalation target is the
         # person who started it, who is asked through the question queue.
         SEAT="the person who started this run"
-        CELL="$2 $3, for $SEAT" ADDRESSEE=root
+        CELL="$(need_step_words), for $SEAT" ADDRESSEE=root
     elif ! need_person_step "$2" && [ "$LOOKUP" != answered ]; then
         RT=$(reports_to_name) || RT=""
         if [[ $RT =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
-            CELL="$2 $3, for $RT (reports-to)" ADDRESSEE=reports-to
+            CELL="$(need_step_words), for $RT (reports-to)" ADDRESSEE=reports-to
         else
             # Still a person's, but say the grant was never read, so a
             # reservation can be told from a lookup that didn't run.
