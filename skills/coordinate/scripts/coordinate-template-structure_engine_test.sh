@@ -312,6 +312,17 @@ jq -e '.states.decision_next.gates.decision_input == {type: "context-exists", ke
 jq -e '.states.surface_check.accepts == null and (.states.wait.directive | contains("coord/need.json") and contains("--blocked"))' "$J" >/dev/null \
     && pass "wait's directive says to report an accepted need, since surface_check is passed through" \
     || fail "wait's directive says to report an accepted need, since surface_check is passed through"
+# The words surface_check routes a need by are the words the agent is told to
+# act on: a dropped need is reported by no one (wait and surface both say so),
+# a need for the person who started the run takes --root, and a teardown goes
+# to the dispatcher like a merge, close or release.
+jq -e '(.states.wait.directive | contains("`dropped`") and contains("message the worker to go on"))
+       and ((.states.surface.directive + (.states.surface.details // ""))
+            | contains("`dropped`") and contains("for the person who started this run") and contains("`--root`")
+              and test("a teardown\\s+goes there like a merge, close or release")
+              and (contains("Only a root coordinator") | not))' "$J" >/dev/null \
+    && pass "wait and surface word need routing as surface_check does: dropped, --root, a teardown to the dispatcher" \
+    || fail "wait and surface word need routing as surface_check does: dropped, --root, a teardown to the dispatcher"
 # The arms that reach decision_answer and decision_evidence need the fields
 # state-decision.sh reads: koto has no conditional required, so the arm does.
 jq -e '
