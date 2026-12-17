@@ -8,12 +8,16 @@ not just code review. These guidelines apply to any agent working on this repo.
 When adding or modifying a skill:
 
 1. **Write eval scenarios** in `skills/<name>/evals/evals.json`. A skill keeps
-   its graded scenarios, which describe its key behaviors and don't run: each
-   has a prompt (what a real user would say), expected output (what the skill
-   should produce), and assertions (objectively verifiable checks). It also
-   keeps a `grader: script` case, with `handoff` naming the target and `run`
-   the command, for each hand-off target the shape check derives from its koto
-   templates.
+   its description cases (`"grader": "description"`), which describe its key
+   behaviors and don't run: each has a prompt (what a real user would say),
+   expected output (what the skill should produce), and assertions
+   (objectively verifiable checks). It also keeps a `grader: script` case,
+   with `handoff` naming the target and `run` the command, for each hand-off
+   target the shape check derives from its koto templates. Every case
+   declares its `grader`, one of the two; the shape check refuses a case with
+   none or any other value. A description case never counts as coverage: a
+   skill with no script case is named by `scripts/check-evals-exist.sh` as
+   `warning: uncovered: <skill>`, which doesn't fail.
 
 2. **Pass the skill gate.** A pull request's definition of done for a skill
    change is `scripts/check-skill.sh --changed <skill-name>`: `shirabe
@@ -71,9 +75,11 @@ agent's account of what it did.
 ## Running Evals
 
 `scripts/run-evals.sh` runs script cases only, through
-`scripts/lib/script-cases.py`, which has no code path to a model. Every other
-case, a graded one or one with no or an unknown `grader`, is listed as
-refused, and no flag or environment variable changes that.
+`scripts/lib/script-cases.py`, which has no code path to a model. A
+description case is listed as `DESCRIBED` and never run or counted; one with
+no or an unknown `grader` is listed as refused, and no flag or environment
+variable changes that. A selection that runs no script case says so, as
+`no case ran: <skill>: <why>`, and exits 0.
 It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
 hand-off cases), and it runs on any host, macOS's `/bin/bash` 3.2 included.
 

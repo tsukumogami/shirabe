@@ -32,7 +32,9 @@
 #      any other exit is an infrastructure failure and writes no record.
 #   6. Prints "script cases: <P> of <N> passed", the totals over the saved
 #      summary, and "model-graded cases: not run": the two lines the release
-#      notes copy.
+#      notes copy. Then "uncovered skills: <a, b>", the skills whose summary
+#      entry is marked uncovered (no script case at all), in name order, or
+#      "uncovered skills: none". It is a warning, never a failure.
 #   7. With a non-empty last tag, downloads eval-pass-rates.json with gh into a
 #      mktemp -d directory from that release and from the older v* releases
 #      merged into HEAD, newest first, ten releases at most. A release or asset
@@ -257,8 +259,15 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     skills = json.load(fh)["skills"].values()
 print("%d of %d" % (sum(e["cases_passed"] for e in skills), sum(e["cases_run"] for e in skills)))
 ' "$SUMMARY" 2>/dev/null) || fail "could not read the saved summary $SUMMARY; $RETRY"
+UNCOVERED=$(python3 -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    skills = json.load(fh)["skills"]
+print(", ".join(sorted(n for n, e in skills.items() if e.get("uncovered") is True)) or "none")
+' "$SUMMARY" 2>/dev/null) || fail "could not read the saved summary $SUMMARY; $RETRY"
 echo "script cases: $TOTALS passed"
 echo "model-graded cases: not run"
+echo "uncovered skills: $UNCOVERED"
 
 # --- baseline -------------------------------------------------------------------
 

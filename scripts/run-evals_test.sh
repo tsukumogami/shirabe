@@ -286,12 +286,14 @@ git_in() { # git_in <dir> <git args...>
   shift
   git -C "$dir" -c user.email=test@example.invalid -c user.name=test "$@" >/dev/null
 }
-mkdir -p "$TREE/scripts/cases" "$TREE/skills/fx/evals" "$TREE/skills/two/evals" "$TREE/skills/deliver"
+mkdir -p "$TREE/scripts/cases" "$TREE/skills/fx/evals" "$TREE/skills/two/evals" "$TREE/skills/deliver" \
+  "$TREE/skills/desc/evals"
 cp "$RUNNER" "$REPO_ROOT/scripts/check-handoff.sh" "$TREE/scripts/"
 cp -R "$SCRIPT_DIR/lib" "$TREE/scripts/lib"
 echo "# deliver" > "$TREE/skills/deliver/SKILL.md"
 echo "# fx" > "$TREE/skills/fx/SKILL.md"
 echo "# two" > "$TREE/skills/two/SKILL.md"
+echo "# desc" > "$TREE/skills/desc/SKILL.md"
 
 case_script() { # case_script <path under the tree> <body>
   printf '#!/bin/sh\n%s\n' "$2" > "$TREE/$1"
@@ -342,6 +344,14 @@ cat > "$TREE/skills/two/evals/evals.json" <<'EOF'
 {"skill_name": "two", "evals": [
   {"id": 1, "name": "two-pass", "grader": "script", "handoff": "two", "run": "scripts/cases/pass.sh"},
   {"id": 2, "name": "two-fail", "grader": "script", "handoff": "two", "run": "scripts/cases/fail.sh"}
+]}
+EOF
+# desc: only description cases, one carrying a run that must never execute.
+cat > "$TREE/skills/desc/evals/evals.json" <<'EOF'
+{"skill_name": "desc", "evals": [
+  {"grader": "description", "id": 1, "name": "described-one", "prompt": "do it", "expectations": ["it is done"]},
+  {"grader": "description", "id": 2, "name": "described-two", "prompt": "do it", "expectations": ["it is done"],
+   "run": "scripts/cases/marker.sh described"}
 ]}
 EOF
 git_in "$TREE" init -q
@@ -490,6 +500,35 @@ else
   fail "summary two (rc=$RC): $(cat "$SUM2" 2>/dev/null) -- $OUT"
 fi
 
+SUM3="$T/summary-desc.json"
+run_tree desc --summary-out "$SUM3"
+if [ "$RC" -eq 0 ] && has "DESCRIBED 1 described-one" && has "DESCRIBED 2 described-two" \
+  && has "no case ran: desc: only description cases" \
+  && ! has "script cases:" && ! has "REFUSED" && [ ! -e "$TREE/ran-described" ] \
+  && [ "$(sfield "$SUM3" desc "e['cases_run'], e['cases'], e['refused'], e['uncovered']")" = "(0, [], [], True)" ]; then
+  pass "runner: a skill with only description cases says no case ran, naming it and why, runs nothing and exits 0"
+else
+  fail "description-only skill (rc=$RC): $OUT"
+fi
+
+run_tree --scenario described-two desc
+if [ "$RC" -eq 0 ] && has "DESCRIBED 2 described-two" && ! has "described-one" \
+  && has "no case ran: desc: the selection holds only description cases" \
+  && ! has "script cases:" && [ ! -e "$TREE/ran-described" ]; then
+  pass "runner: a --scenario selection of description cases says no case ran, naming the skill and why, and exits 0"
+else
+  fail "--scenario of description cases (rc=$RC): $OUT"
+fi
+
+run_tree --scenario graded-case,no-grader-case fx
+if [ "$RC" -eq 0 ] && has "REFUSED 3 graded-case" && has "REFUSED 4 no-grader-case" \
+  && has "no case ran: fx: no script case in the selection (0 description, 2 refused)" \
+  && [ ! -e "$TREE/ran-graded" ] && [ ! -e "$TREE/ran-nograder" ]; then
+  pass "runner: a selection of refused cases says no case ran, naming the skill and why, and exits 0"
+else
+  fail "--scenario of refused cases (rc=$RC): $OUT"
+fi
+
 run_tree --scenario pass-case --runs 3 --release-subset --no-baseline fx
 if [ "$RC" -eq 0 ] && has "PASS 1 pass-case" && has "script cases: 1 of 1 passed" && ! has "REFUSED"; then
   pass "options: --scenario narrows to the named case; --runs, --release-subset and --no-baseline are ignored"
@@ -498,8 +537,9 @@ else
 fi
 
 run_tree
-if [ "$RC" -eq 1 ] && has "== fx" && has "== two" && has "script cases: 3 of 16 passed"; then
-  pass "default: no skill name runs every skill's script cases, as --all"
+if [ "$RC" -eq 1 ] && has "== fx" && has "== two" && has "script cases: 3 of 16 passed" \
+  && has "warning: uncovered: desc" && ! has "warning: uncovered: fx" && ! has "no case ran:"; then
+  pass "default: no skill name runs every skill's script cases, as --all, and warns that desc is uncovered"
 else
   fail "default run (rc=$RC): $OUT"
 fi
@@ -785,14 +825,14 @@ else
   refused_all=yes
   i=1
   while [ "$i" -le 33 ]; do
-    case "$OUT" in *"REFUSED $i "*": graded cases don't run"*) ;; *) refused_all="no ($i)" ;; esac
+    case "$OUT" in *"DESCRIBED $i "*) ;; *) refused_all="no ($i)" ;; esac
     i=$((i + 1))
   done
   if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
     && has "script cases: 2 of 2 passed" && [ "$refused_all" = yes ] && record_empty; then
-    pass "deliver on /bin/bash: cases 34 and 35 pass, cases 1 to 33 are refused as graded, 2 of 2 passed, exit 0, no claude call"
+    pass "deliver on /bin/bash: cases 34 and 35 pass, cases 1 to 33 are listed as descriptions, 2 of 2 passed, exit 0, no claude call"
   else
-    fail "deliver (rc=$RC, refused all: $refused_all): $OUT"
+    fail "deliver (rc=$RC, described all: $refused_all): $OUT"
   fi
 
   run_real "$FIXTURES/bin:$PATH" ANTHROPIC_API_KEY=sk-test ANTHROPIC_AUTH_TOKEN=tok-test \
@@ -1114,14 +1154,14 @@ else
   refused_all=yes
   i=1
   while [ "$i" -le 33 ]; do
-    case "$OUT" in *"REFUSED $i "*": graded cases don't run"*) ;; *) refused_all="no ($i)" ;; esac
+    case "$OUT" in *"DESCRIBED $i "*) ;; *) refused_all="no ($i)" ;; esac
     i=$((i + 1))
   done
   if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
     && has "script cases: 2 of 2 passed" && [ "$refused_all" = yes ] && record_empty; then
-    pass "dispatch: SKILL=deliver on this tree passes cases 34 and 35, refuses 1 to 33, 2 of 2 passed, exit 0"
+    pass "dispatch: SKILL=deliver on this tree passes cases 34 and 35, lists 1 to 33 as descriptions, 2 of 2 passed, exit 0"
   else
-    fail "dispatch SKILL=deliver (rc=$RC, refused all: $refused_all): $OUT"
+    fail "dispatch SKILL=deliver (rc=$RC, described all: $refused_all): $OUT"
   fi
 fi
 

@@ -1321,10 +1321,18 @@ fi
 #
 # report_script_cases <rc>: one failure per failing case, named
 # `script case: <skill> <id> <name>` with its reason under it, read from the
-# runner's `== <skill>` headers and FAIL lines in $LOG. Anything else but a
-# pass fails closed, with the runner's output.
+# runner's `== <skill>` headers and FAIL lines in $LOG. When no case touches
+# the skill, the runner's own `no case ran: <skill>: <why>` line is shown as it
+# is and the check passes: it says so rather than reporting 0 of 0. Anything
+# else but a pass fails closed, with the runner's output.
 report_script_cases() {
-    local rc="$1" total line failed
+    local rc="$1" total line failed none
+    none=$(grep -x "no case ran: $SKILL: .*" "$LOG" | tail -n 1)
+    if [ "$rc" = 0 ] && [ -n "$none" ] \
+        && grep -qx "script cases: no case touches $SKILL" "$LOG"; then
+        printf '%s\n' "$none"
+        return
+    fi
     total=$(sed -n 's/^script cases: \([0-9][0-9]* of [0-9][0-9]* passed\)$/\1/p' "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$total" ]; then
         echo "ok: script cases ($total)"

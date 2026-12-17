@@ -241,8 +241,10 @@ done
 # A run selects a skill, --all, or nothing (which means --all), and every one
 # of them goes to scripts/lib/script-cases.py here, before the koto probe, the
 # claude prerequisite and anything below that needs bash 4 or a model. That
-# runner runs the `"grader": "script"` cases and refuses every other case,
-# whatever the environment holds: no flag, variable, ANTHROPIC_* or
+# runner runs the `"grader": "script"` cases, lists the `"grader":
+# "description"` ones without running them (a selection with nothing to run
+# prints `no case ran: <skill>: <why>` and exits 0) and refuses every other
+# case, whatever the environment holds: no flag, variable, ANTHROPIC_* or
 # CLAUDE_CODE_USE_* setting reaches the graded path below. --summary-out goes
 # through, --scenario filters the skill's cases by name, and --runs,
 # --release-subset and --no-baseline are accepted and ignored: a script case

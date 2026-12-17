@@ -113,7 +113,7 @@ new_tree() {
         > "$ROOT/skills/demo/SKILL.md"
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
 {"skill_name": "demo", "evals": [
-  {"id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
+  {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
 ]}
 EOF
     : > "$SHIRABE_LOG"
@@ -204,23 +204,23 @@ run_check
 expect "invalid JSON fails, naming the file" 1 "skills/demo/evals/evals.json: invalid JSON"
 
 new_tree
-write_evals '{"evals": [{"prompt": "p", "expectations": ["e"]}]}'
+write_evals '{"evals": [{"grader": "description", "prompt": "p", "expectations": ["e"]}]}'
 run_check
 expect "missing name fails, naming the eval" 1 "eval #1: missing or empty \`name\`"
 
 new_tree
-write_evals '{"evals": [{"name": "noprompt", "prompt": "  ", "expectations": ["e"]}]}'
+write_evals '{"evals": [{"grader": "description", "name": "noprompt", "prompt": "  ", "expectations": ["e"]}]}'
 run_check
 expect "empty prompt fails, naming the eval" 1 "eval 'noprompt' (#1): missing or empty \`prompt\`"
 
 new_tree
-write_evals '{"evals": [{"name": "ok", "prompt": "p", "expectations": ["e"]}, {"name": "bare", "prompt": "p", "expectations": [], "assertions": []}]}'
+write_evals '{"evals": [{"grader": "description", "name": "ok", "prompt": "p", "expectations": ["e"]}, {"grader": "description", "name": "bare", "prompt": "p", "expectations": [], "assertions": []}]}'
 run_check
 expect "an eval with neither list non-empty fails, naming it" 1 \
     "eval 'bare' (#2): needs a non-empty \`expectations\` or \`assertions\` list"
 
 new_tree
-write_evals '{"evals": [{"name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
+write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
 run_check
 expect "assertions is accepted in place of expectations" 0
 
@@ -355,7 +355,7 @@ new_tree
 mkdir -p "$ROOT/skills/demo/scripts" "$ROOT/skills/demo/koto-templates"
 printf 'exit 1\n' > "$ROOT/skills/demo/scripts/a_test.sh"
 printf 'STUB-BAD\n' > "$ROOT/skills/demo/koto-templates/t.md"
-write_evals '{"evals": [{"name": "n", "prompt": "p"}]}'
+write_evals '{"evals": [{"grader": "description", "name": "n", "prompt": "p"}]}'
 run_check
 expect "every failure is reported, not only the first" 1 \
     "koto template compile: skills/demo/koto-templates/t.md" \
@@ -1209,11 +1209,18 @@ expect_listed "  ... and one that names no commit is ignored for the merge-base"
 
 # -- Script cases (check 6) -------------------------------------------------------
 # The trees new_tree builds hold no script case and no git repository, and
-# the check passes them having run none.
+# the check passes them having run none, showing the runner's line that says
+# so rather than a count of nothing.
 new_tree
 run_check
 expect "a tree with no script cases passes the script-case check" 0 \
-    "ok: script cases (0 of 0 passed)" "check-skill: demo passed"
+    "no case ran: demo: no script case of its own and none hands off to it" \
+    "check-skill: demo passed"
+if out_has "ok: script cases (0 of 0 passed)"; then
+    fail "  ... and prints no 0 of 0 count"
+else
+    pass "  ... and prints no 0 of 0 count"
+fi
 
 new_tree
 rm "$ROOT/skills/demo/evals/evals.json"
@@ -1221,7 +1228,7 @@ printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\
     > "$ROOT/skills/demo/SKILL.md"
 run_check
 expect "a skill with no evals.json has no script cases of its own" 0 \
-    "ok: script cases (0 of 0 passed)"
+    "no case ran: demo: no script case of its own and none hands off to it"
 
 new_tree
 rm "$ROOT/scripts/lib/script-cases.py"
@@ -1272,7 +1279,7 @@ case_repo() {
     done
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
 {"skill_name": "demo", "evals": [
-  {"id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]},
+  {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]},
   {"id": 2, "name": "own-check", "grader": "script", "handoff": "caller", "run": "scripts/cases/ok.sh"}
 ]}
 EOF
@@ -1467,8 +1474,9 @@ fi
 case_repo
 RUNNER="$ROOT/scripts/lib/script-cases.py"
 OUT=$(python3 "$RUNNER" demo --summary-out "$WORK/one.json" 2>&1); RC=$?
-expect "script-cases.py <skill> lists graded cases as refused and runs the rest" 0 \
-    "REFUSED 1 first: graded cases don't run" "PASS 2 own-check" "script cases: 1 of 1 passed"
+expect "script-cases.py <skill> lists description cases and runs the rest" 0 \
+    "DESCRIBED 1 first" "PASS 2 own-check" "script cases: 1 of 1 passed" \
+    "described: 1 description case listed; graded cases don't run"
 if python3 - "$WORK/one.json" <<'EOF'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -1476,7 +1484,8 @@ d = s["skills"]["demo"]
 assert s["schema"] == "script-cases-summary/v1"
 assert list(s["skills"]) == ["demo"]
 assert d["cases_run"] == 1 and d["cases_passed"] == 1 and d["pass_rate"] == 1.0
-assert d["refused"] == [{"id": 1, "name": "first"}]
+assert d["refused"] == []
+assert d["uncovered"] is False
 assert d["cases"] == [{"id": 2, "name": "own-check", "verdict": "pass"}]
 EOF
 then
@@ -2039,7 +2048,7 @@ fi
 
 slice_tree
 run_part checks ""
-expect "checks part: every step but 4 runs" 0 "ok: eval shape" "ok: script cases" "check-skill: demo passed"
+expect "checks part: every step but 4 runs" 0 "ok: eval shape" "no case ran: demo:" "check-skill: demo passed"
 if [ -s "$SLICE_MARKS" ] || out_has "started bash"; then
     fail "  ... but a suite ran: $(cat "$SLICE_MARKS")"
 elif ! grep -q '^call' "$SHIRABE_LOG"; then

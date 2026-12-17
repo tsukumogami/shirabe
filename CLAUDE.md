@@ -268,9 +268,10 @@ a skill's koto loop, not after.
 ## Skill Evals
 
 Whenever a skill is created or updated, create or update its scenarios in
-`skills/<name>/evals/evals.json`. A skill keeps two kinds. Its model-graded
-scenarios describe its behaviour and don't run: no path runs a model-graded
-scenario, not the pull request, the release or a schedule. Its `grader: script`
+`skills/<name>/evals/evals.json`. A skill keeps two kinds, and every case
+declares which with its `grader`. Its `grader: description` cases describe its
+behaviour and don't run: no path runs one, not the pull request, the release
+or a schedule, and none counts as coverage. Its `grader: script`
 cases run a command and need no model. A skill whose koto templates hand off
 to another skill needs a `grader: script` case per hand-off target, which the
 shape check derives from the templates and requires.

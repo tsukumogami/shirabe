@@ -9,6 +9,10 @@ skill. It checks the file the eval harness reads without running it:
   - the file parses as JSON and is an object with an `evals` list;
   - no two entries share an `id`: an id names one scenario, so a repeat is
     refused, naming both entries. Entries without an `id` aren't compared;
+  - every entry declares its `grader`: `"script"` for a case
+    scripts/lib/script-cases.py runs, or `"description"` for a case that
+    describes a behaviour in prose and never runs. A missing grader, or any
+    other value, is refused, naming the entry;
   - every entry under `evals` has a non-empty `name` and a non-empty `prompt`;
   - every entry has at least one of `expectations` or `assertions` as a
     non-empty list. Both shapes are in use across the suites;
@@ -83,6 +87,7 @@ HANDOFF_SCRIPT = "scripts/check-handoff.sh"
 TEMPLATED = re.compile(r"\{\{[A-Za-z_][A-Za-z0-9_]*\}\}")
 LEG_FLAG = re.compile(r"--koto-leg=[^\s`'\":]+:([A-Za-z0-9][A-Za-z0-9._-]*|\{\{[A-Za-z_][A-Za-z0-9_]*\}\})")
 DECLARED_NOTE = "declared for the templated leg"
+GRADERS = ("script", "description")
 
 
 def load_script_cases():
@@ -322,6 +327,13 @@ def check(path, skill_md):
                 problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                                 % (where, json.dumps(entry.get("tier"))))
             continue
+        if "grader" not in entry:
+            problems.append("%s: no `grader`; declare `\"grader\": \"description\"` for a case "
+                            "that describes a behaviour, or `\"grader\": \"script\"` for one "
+                            "that runs" % where)
+        elif entry["grader"] not in GRADERS:
+            problems.append("%s: `grader` is %s; it is \"script\" or \"description\""
+                            % (where, json.dumps(entry["grader"])))
         if not non_empty_string(entry.get("prompt")):
             problems.append("%s: missing or empty `prompt`" % where)
         if not tier_ok(entry):

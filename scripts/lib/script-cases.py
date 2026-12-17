@@ -7,10 +7,12 @@ Usage:
   scripts/lib/script-cases.py --for <skill> [--list]
 
 Reads skills/<skill>/evals/evals.json (or every skill's, with --all) and runs
-each case that carries `"grader": "script"`. Every other case, one with no
-`grader`, a grader this runner doesn't know, or a model-graded one, is listed
-as refused ("graded cases don't run") and its `run` is never executed. This
-runner has no code path to `claude` or any model.
+each case that carries `"grader": "script"`. A case that carries
+`"grader": "description"` describes a behaviour in prose and never runs: it is
+listed as described and counted nowhere, not as run, passed, failed or
+refused. Every other case, one with no `grader` or a grader this runner
+doesn't know, is listed as refused ("graded cases don't run") and its `run`
+is never executed. This runner has no code path to `claude` or any model.
 
 --for <skill> selects by hand-off instead: <skill>'s own script cases, then
 every other skill's script cases whose `handoff` is <skill>, skill by skill
@@ -74,8 +76,30 @@ Output, one line per case, then the total over the script cases run:
   PASS 34 handoff-execute-contract
   FAIL 35 other-case: exited 1
       <reason lines>
-  REFUSED 1 some-graded-case: graded cases don't run
+  DESCRIBED 2 some-described-behaviour
+  REFUSED 1 some-unknown-grader-case: graded cases don't run
+  described: N description cases listed; graded cases don't run
   script cases: P of N passed
+
+The `described:` line follows a skill's cases when any of them is a
+description. A REFUSED line is printed only for a case with no or an unknown
+grader; a script case its containment rules refuse is a FAIL with the rule
+named.
+
+A <skill> selection, with or without --scenario, that runs no script case
+prints one line in place of the total, and exits 0:
+
+  no case ran: <skill>: <why>
+
+where <why> says the selection held only description cases, that it held
+no script case (counting its descriptions and refusals), or that no case
+matched it. A skill whose evals.json holds no script case at all is
+uncovered; --all prints `warning: uncovered: <skill>` for each such skill
+after its cases, and keeps its total line. --for prints, when nothing is
+selected,
+
+  no case ran: <skill>: no script case of its own and none hands off to it
+  script cases: no case touches <skill>
 
 Summary (--summary-out <file>), schema script-cases-summary/v1:
 
@@ -83,6 +107,7 @@ Summary (--summary-out <file>), schema script-cases-summary/v1:
    "skills": {"<name>": {"cases_run", "cases_passed", "pass_rate",
                          "assertions": {"passed", "graded"},
                          "scenario_set": "sha256:<hex>",
+                         "uncovered": true|false,
                          "cases": [{"id", "name", "verdict", "reason"?}],
                          "refused": [{"id", "name"}]}}}
 
@@ -90,6 +115,8 @@ One assertion is one script case: `graded` is the number of script cases run
 and `passed` the number that passed. pass_rate is null when no script case
 ran. scenario_set is the SHA-256 of the script cases' ids and run commands,
 one "<id><TAB><run>" line per case in file order, joined with newlines.
+uncovered is true when the skill's evals.json holds no script case, whatever
+the selection; descriptions appear in neither `cases` nor `refused`.
 
 Standard library only.
 
@@ -127,6 +154,7 @@ ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HANDOFF = "scripts/check-handoff.sh"
 CASES_DIR = "scripts/cases/"
 GRADED_REFUSAL = "graded cases don't run"
+DESCRIPTION = "description"
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -501,6 +529,10 @@ def is_script_case(case):
     return isinstance(case, dict) and case.get("grader") == "script"
 
 
+def is_description(case):
+    return isinstance(case, dict) and case.get("grader") == DESCRIPTION
+
+
 def select_for(skill):
     """--for <skill>: [(skill name, [script case, ...]), ...], own cases first.
 
@@ -549,6 +581,10 @@ def run_for(skill, listing):
             return 2
     if selected:
         resolve_shirabe()
+    if not selected:
+        print("no case ran: %s: no script case of its own and none hands off to it" % skill)
+        print("script cases: no case touches %s" % skill)
+        return 0
     passed = run = 0
     for name, cases in selected:
         print("== %s" % name)
@@ -569,16 +605,24 @@ def run_skill(skill, evals, index, scenario):
         if scenario is not None and name not in scenario:
             continue
         selected.append((position, case))
-    script_cases = [c for _, c in selected if isinstance(c, dict) and c.get("grader") == "script"]
+    script_cases = [c for _, c in selected if is_script_case(c)]
     entry = {"cases_run": 0, "cases_passed": 0, "pass_rate": None,
              "assertions": {"passed": 0, "graded": 0},
-             "scenario_set": scenario_set(script_cases), "cases": [], "refused": []}
+             "scenario_set": scenario_set(script_cases),
+             "uncovered": not any(is_script_case(c) for c in evals),
+             "cases": [], "refused": []}
+    described = 0
     for position, case in selected:
         if not isinstance(case, dict):
             print("REFUSED #%d ?: not a JSON object; %s" % (position + 1, GRADED_REFUSAL))
             entry["refused"].append({"id": None, "name": None})
             continue
         cid, name = case.get("id"), case.get("name")
+        if is_description(case):
+            # Prose about a behaviour, never run and never counted.
+            print("DESCRIBED %s %s" % (label(cid), label(name)))
+            described += 1
+            continue
         if case.get("grader") != "script":
             print("REFUSED %s %s: %s" % (label(cid), label(name), GRADED_REFUSAL))
             entry["refused"].append({"id": cid, "name": name})
@@ -588,11 +632,28 @@ def run_skill(skill, evals, index, scenario):
         if result["verdict"] == "pass":
             entry["cases_passed"] += 1
         entry["cases"].append(result)
+    if described:
+        print("described: %d description case%s listed; %s"
+              % (described, "" if described == 1 else "s", GRADED_REFUSAL))
     run = entry["cases_run"]
     entry["assertions"] = {"passed": entry["cases_passed"], "graded": run}
     if run:
         entry["pass_rate"] = entry["cases_passed"] / run
+    else:
+        entry["no_case_why"] = no_case_why(selected, described, scenario is not None)
     return entry
+
+
+def no_case_why(selected, described, narrowed):
+    """Why a selection ran no script case, for the `no case ran:` line."""
+    if not selected:
+        return "no case matched the selection"
+    if described == len(selected):
+        return ("the selection holds only description cases" if narrowed
+                else "only description cases")
+    refused = len(selected) - described
+    return ("no script case in the selection (%d description, %d refused)"
+            % (described, refused))
 
 
 def parse(argv):
@@ -704,15 +765,23 @@ def main(argv):
         resolve_shirabe()
     summary = {"schema": SCHEMA, "skills": {}}
     passed = run = 0
+    why = None
     for skill, evals in loaded:
         if target == "--all":
             print("== %s" % skill)
         entry = run_skill(skill, evals, index, scenario)
+        why = entry.pop("no_case_why", None)
+        if target == "--all" and entry["uncovered"]:
+            print("warning: uncovered: %s" % skill)
         summary["skills"][skill] = entry
         passed += entry["cases_passed"]
         run += entry["cases_run"]
         sys.stdout.flush()
-    print("script cases: %d of %d passed" % (passed, run))
+    if target != "--all" and run == 0:
+        # Advisory, not a failure: the selection had nothing to run.
+        print("no case ran: %s: %s" % (target, why))
+    else:
+        print("script cases: %d of %d passed" % (passed, run))
     rc = 0 if passed == run else 1
     if summary_path is not None:
         try:
