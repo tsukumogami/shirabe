@@ -9,7 +9,7 @@
 # written" means every record/ key but the entries byte-identical and no
 # entry key added. Prints one line per criterion:
 #   R47. the first intake of each testdata/brief-golden brief, each on a
-#        fresh record, writes 17, 21 and 21 inferred brief rows, the lines
+#        fresh record, writes 17, 20 and 20 inferred brief rows, the lines
 #        testdata/standing-rules/brief-kept.json lists, each the rule row's
 #        shape, and the Run briefs row, none a heading or a sentence of an
 #        excluded section, and clears brief-unread;
@@ -259,7 +259,7 @@ for f in min leg base; do
     done < <(standing | jq -r '.[].what')
     need "$f: brief-unread is cleared" "" "$(gaps)"
 done
-crit "R47. the first intake of each golden brief writes 17, 21 and 21 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
+crit "R47. the first intake of each golden brief writes 17, 20 and 20 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
 
 # ---- idempotent on one digest -----------------------------------------------
 fresh

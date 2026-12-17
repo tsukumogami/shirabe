@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # roadmap-private-pointer-pr.sh -- the script case for /roadmap's pointer pull
-# request on a private roadmap with a milestone in a public repository.
+# request on a private roadmap whose milestone line names another repository.
 #
 # Usage: scripts/cases/roadmap-private-pointer-pr.sh
 #
 # Runs skills/roadmap/scripts/roadmap-issues_test.sh, whose "the pointer pull
 # request on the private roadmap" section runs roadmap-issues.sh ensure
-# without --no-pr on the private fixture (M2 published to acme/pub) in a git
-# fixture repository, against the suite's gh stand-in, and checks that the
-# pull request's title, body and commit message name neither acme/pub nor
-# M2's public issue. It needs bash, jq, git and perl.
+# without --no-pr on the private fixture (M2's line names acme/pub) in a git
+# fixture repository, against the suite's gh stand-in. M2's issue lands in
+# the roadmap's own repository, and the section checks that the pull
+# request's title, body and commit message name neither acme/pub nor M2's
+# issue. It needs bash, jq and git.
 #
 # scripts/lib/script-cases.py runs it from the repository root in a closed
 # environment.

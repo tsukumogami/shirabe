@@ -1296,6 +1296,29 @@ if ! grep -q -- '--sealed' <<<"$g_code" && grep -q 'capture --session "$SESSION"
     ok "the reader takes no sealed token and reads the capture from the log itself"
 else bad "the reader takes no sealed token and reads the capture from the log itself"; fi
 
+echo "== the grant-first notice, once (shirabe#2789) =="
+# The run's first start report says once that the grant-first rule is in
+# force; a later visit's report, with the first still held, doesn't.
+new_case grant-first
+record "[]"
+pass
+case "$LINE" in "reconciled "*" sealed:7:"*) ok "the first visit seals its report" ;; *) bad "the first visit seals its report" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+MD=$(ctx reconcile/report.md)
+grep -q '^Grant-first rule in force: ' <<< "$MD"; check "the first start report carries the grant-first notice" $? "$MD"
+eq "  ... after the Scope line" "Grant-first rule in force:" \
+    "$(awk '/^Scope: / { getline; print $1, $2, $3, $4; exit }' <<< "$MD")"
+jq -e '.grant_first_notice | type == "string"' >/dev/null <<< "$(ctx reconcile/report.json)"; check "  ... and its sealed JSON holds the line" $?
+pass
+grep -q '^Grant-first rule in force: ' <<< "$(ctx reconcile/report.md)"; check "  ... the same visit's sealed report, said again, still holds it" $?
+echo 8 > "$CASE/visit"
+pass
+case "$LINE" in "reconciled "*" sealed:8:"*) ok "the next visit seals its own report" ;; *) bad "the next visit seals its own report" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+MD=$(ctx reconcile/report.md)
+grep -q 'Grant-first rule in force' <<< "$MD" && bad "the second start report carries no notice" "$MD" \
+    || ok "the second start report carries no notice"
+jq -e 'has("grant_first_notice") | not' >/dev/null <<< "$(ctx reconcile/report.json)"; check "  ... and its JSON has no key" $?
+get --check; check "  ... and the reader accepts it" $?
+
 echo "== a leg this host's store doesn't hold (PRD R15) =="
 new_case legs
 record "[$(hold legged "$PR12" '{"return_path": "leg req_1:deliver"}'),$(hold watched "" '{"return_path": "leg req_2:deliver", "branch": ""}')]"

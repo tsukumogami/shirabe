@@ -22,7 +22,8 @@
 # --dispatched-by is usage with nothing opened. A carried run (the recycled
 # coordinator) holds one dispatched-by link, its route, and is joined to the
 # run it carried through chain/parent and coord/predecessor, which koto's
-# hierarchy counts, writing nothing in the earlier run; a carry given no
+# hierarchy counts, writing one key in the earlier run, coord/carried-by
+# naming the new run (shirabe#2803); a carry given no
 # dispatcher takes the earlier run's route; a failed route link warns after
 # session=; two failed links record both dispatchers under one warning line,
 # and a later link to one that works takes away only its own line, the key
@@ -41,8 +42,12 @@
 # lines on stdout; a
 # carry whose source is written while it runs is failed=carry, the source
 # live and the new run cancelled with the record/meta it got withdrawn; a
-# carry that lands cancels the source after it, the new run holding the
-# source's written time; and after that run is cancelled and can't be read,
+# carry whose cancel of the source fails is failed=cancel, the source live
+# and holding no coord/carried-by, while one whose source was cancelled before
+# a later run's cancel failed keeps the key; a carry that lands cancels the source
+# after it, the new run holding the source's written time and the source
+# naming it in coord/carried-by; and after that run is cancelled and can't
+# be read,
 # the second start is refused, and the next once it reads carries it. On a
 # koto without the session store's features the only case is the start's
 # refusal, store-unsupported, opening no session.
@@ -303,7 +308,8 @@ eq "  ... holding one dispatched-by link, its route to the dispatcher" \
 eq "  ... written by one link call" "session link $SN --dispatched-by coord-parent" "$(tr '\n' '|' < "$T/links" | sed 's/|$//')"
 eq "  ... joined to the run it carried through chain/parent" "$SC" "$(koto context get "$SN" chain/parent)"
 eq "  ... and coord/predecessor" "$SC" "$(koto context get "$SN" coord/predecessor)"
-koto context exists "$SC" "koto/links/dispatched-by/$SN"; eq "  ... and nothing written in the earlier run" 1 $?
+koto context exists "$SC" "koto/links/dispatched-by/$SN"; eq "  ... and no link written in the earlier run" 1 $?
+eq "  ... which names the new run as its carrier, coord/carried-by" "$SN" "$(koto context get "$SC" coord/carried-by)"
 koto context exists "$SC" chain/parent; eq "  ... no join either" 1 $?
 eq "  ... koto's session origin names the dispatcher, not the carried run" "coord-parent" \
     "$(koto session origin "$SN" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
@@ -375,6 +381,8 @@ if [ "\$BE_ARM" = touch ] && [ "\$1 \$2" = "context add" ] && [ "\$3" != "\$BE_S
         && "$REAL_KOTO" context add "\$BE_SRC" record/meta --from-file "$T/touched-meta" > /dev/null
     exit 0
 fi
+# BE_ARM=cancel: the cancel of the source fails, after the carry landed.
+if [ "\$BE_ARM" = cancel ] && [ "\$1" = cancel ] && [ "\$2" = "\$BE_SRC" ]; then echo "koto: the cancel failed" >&2; exit 1; fi
 if [ "\$1 \$2" = "context add" ] && [ "\$3" != "\$BE_SRC" ] && [ "\$BE_ARM" = write ]; then
     case "\$4" in record/*|legs/*) : > "$T/be-armed" ;; esac
 fi
@@ -478,6 +486,7 @@ eq "  ... and cancels the source after it" "carried=$BS|cancelled=$BS" "$(grep -
 eq "  ... once the new run's record/meta holds the source's written time" "$(koto context get "$BS" record/meta | jq -r .written)" \
     "$(koto context get "$NB" record/meta | jq -r .written)"
 eq "  ... leaving the new run the scope's live one" "$NB" "$(live_bound)"
+eq "  ... the source naming it as its carrier, coord/carried-by" "$NB" "$(koto context get "$BS" coord/carried-by)"
 
 # The issue's second start: the run holding the record was cancelled and can't
 # be read from here. The start refuses rather than open an empty run.
@@ -494,6 +503,54 @@ sleep 1
 open_be none bound "$NB"
 grep -qx "carried=$NB" "$T/out" && pass "once it can be read, the next start carries the cancelled run" \
     || fail "once it can be read, the next start carries the cancelled run" "$(cat "$T/out" "$T/err")"
+
+# A carry whose cancel of the source fails, once its forward pointer is
+# written, takes the pointer back: the source is left as it was. A live run
+# of a scope of its own, opened from this plugin, is carried by a start from
+# the copy, as the cases above carry theirs.
+RMF='["docs/roadmaps/ROADMAP-cancelfail.md"]'
+sleep 1
+OUT=$(open_ "$RMF"); NC=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
+session_seed "$NC" "$(jq -nc '{scope: {kind: "roadmap", name: "cancelfail"}, holdings: [], deferrals: [], side_effects: [], reversals: []}')"
+printf '{"source":"session"}' | koto context add "$NC" coord/source.json
+sleep 1
+with_role "$RMF" > "$T/args.json"
+BE_SRC=$NC BE_ARM=cancel BE_KIND=bound PATH="$T/beshim:$PATH" bash "$T/plugin3/skills/coordinate/scripts/coordinate-open.sh" \
+    --plugin-root "$T/plugin3" "$T/args.json" > "$T/out" 2> "$T/err"; rc=$?
+eq "a carry whose cancel of the source fails is failed=cancel, exit 1" "1 carried=$NC failed=cancel" \
+    "$rc $(grep '^carried=' "$T/out") $(grep '^failed=' "$T/out")"
+eq "  ... the source still uncancelled" 0 "$(cancelled "$NC")"
+koto context exists "$NC" coord/carried-by; eq "  ... holding no coord/carried-by" 1 $?
+# The pointer was written (koto keeps the write in the key's history) and
+# then removed, with nothing said about either.
+eq "  ... the pointer written once, then taken back" "1 0" \
+    "$(koto context history "$NC" coord/carried-by 2> /dev/null | jq length) $(grep -c "coord/carried-by" "$T/err")"
+
+# Once the source's own cancel has landed, a later cancel that fails leaves
+# the pointer standing: the new run holds the record, and the next start
+# resumes it rather than carry again. A second live run of the scope, newer
+# than the source so it is cancelled after it, refuses its cancel.
+RMA='["docs/roadmaps/ROADMAP-cancelafter.md"]'
+sleep 1
+OUT=$(open_ "$RMA"); NA=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
+session_seed "$NA" "$(jq -nc '{scope: {kind: "roadmap", name: "cancelafter"}, holdings: [], deferrals: [], side_effects: [], reversals: []}')"
+printf '{"source":"session"}' | koto context add "$NA" coord/source.json
+printf -- '---\nname: stray\nversion: "1.0"\ninitial_state: work\nstates:\n  work:\n    transitions:\n      - target: end\n  end:\n    terminal: true\n---\n## work\nw\n## end\ne\n' > "$T/stray.md"
+STRAY=coordinate-roadmap-cancelafter-29991231T235959Z
+koto init "$STRAY" --template "$T/stray.md" > /dev/null
+sleep 1
+with_role "$RMA" > "$T/args.json"
+BE_SRC=$STRAY BE_ARM=cancel BE_KIND=bound PATH="$T/beshim:$PATH" bash "$T/plugin3/skills/coordinate/scripts/coordinate-open.sh" \
+    --plugin-root "$T/plugin3" "$T/args.json" > "$T/out" 2> "$T/err"; rc=$?
+# A failed open prints no session= line: the new run is the scope's live run
+# that isn't the stray.
+NA2=$(bash "$T/plugin/skills/coordinate/scripts/coord-log.sh" live-session --scope-slug roadmap-cancelafter --all 2> /dev/null | grep -vx "$STRAY")
+eq "a carry whose source is cancelled and a later run's cancel fails is failed=cancel, exit 1" \
+    "1 carried=$NA cancelled=$NA failed=cancel" \
+    "$rc $(grep '^carried=' "$T/out") $(grep '^cancelled=' "$T/out") $(grep '^failed=' "$T/out")"
+eq "  ... the source keeping coord/carried-by, naming the new run" "$NA2" \
+    "$(koto context get "$NA" coord/carried-by 2> /dev/null)"
+[ -n "$NA2" ] && pass "  ... the new run live" || fail "  ... the new run live" "no live run besides $STRAY"
 
 # --- the run's role -------------------------------------------------------------
 # docs/designs/DESIGN-coordinator-named-roles.md, Decision 1; PRD R2, R5, R9.

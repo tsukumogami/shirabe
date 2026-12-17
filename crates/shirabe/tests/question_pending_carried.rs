@@ -1,0 +1,232 @@
+//! `shirabe question pending` at a run a `/coordinate` carry opened, against
+//! the koto stand-in (shirabe#2803). koto's combined read covers only the
+//! position's own tree, and a worker the carried run dispatched sits in the
+//! carried run's tree, so the listing also reads the tree of each run the
+//! position was carried from: the run its `coord/predecessor` names, when
+//! that run's `coord/carried-by` names the position back. The same case
+//! against the real koto runs in
+//! skills/coordinate/scripts/question-ladder_engine_test.sh.
+
+mod question_support;
+
+use question_support::*;
+use serde_json::{json, Value};
+
+fn element(identity: &str, session: &str, addressee: &str) -> Value {
+    item(identity, session, "this-host", addressee)
+}
+
+/// `to` carried `from`: the keys coordinate-open.sh writes on both runs.
+fn carried(s: &Standin, from: &str, to: &str) {
+    s.write(&format!("context/{to}/coord/predecessor"), from);
+    s.write(&format!("context/{from}/coord/carried-by"), to);
+}
+
+/// A stand-in serving a worker's question, raised below `under` and waiting
+/// on `waits_on`, in `under`'s tree only; every other position's tree is
+/// empty.
+fn worker_question(under: &str, waits_on: &str) -> (Standin, String) {
+    let s = Standin::new();
+    s.fleet_koto();
+    let q = s.serve("worker", "000000000001", &stored_of(&good()), "");
+    s.fleet(None, &[], &[]);
+    s.fleet(Some(under), &[element(&q, "worker", waits_on)], &[]);
+    (s, q)
+}
+
+fn pending(s: &Standin, at: &str) -> Value {
+    let out = s
+        .cmd(&["pending", "--in", at])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    json(&out.stdout)
+}
+
+fn listed(p: &Value, q: &str) -> usize {
+    p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["identity"] == json!(q))
+        .count()
+}
+
+/// Whether the listing made koto's combined read from `position`.
+fn read_tree_of(s: &Standin, position: &str) -> bool {
+    s.log()
+        .iter()
+        .any(|l| l.starts_with("decisions open") && l.contains(&format!(" --at {position} ")))
+}
+
+#[test]
+fn the_run_that_carried_a_coordinator_lists_its_workers_question() {
+    let (s, q) = worker_question("manager", "session:manager2");
+    carried(&s, "manager", "manager2");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &q), 1, "{p}");
+}
+
+#[test]
+fn a_chain_of_carries_is_read_back_to_the_first_run() {
+    let (s, q) = worker_question("manager", "session:manager3");
+    carried(&s, "manager", "manager2");
+    carried(&s, "manager2", "manager3");
+    let p = pending(&s, "manager3");
+    assert_eq!(listed(&p, &q), 1, "{p}");
+}
+
+#[test]
+fn a_predecessor_that_does_not_name_the_run_back_is_not_read() {
+    // A later run whose coord/predecessor names an earlier one it didn't
+    // carry (a run started from a brief naming it): the earlier tree isn't
+    // read, so nothing from it is listed.
+    let (s, q) = worker_question("manager", "session:manager2");
+    s.write("context/manager2/coord/predecessor", "manager");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &q), 0, "{p}");
+    assert!(!read_tree_of(&s, "manager"), "{:?}", s.log());
+    // Nor when the earlier run names some other run as its carrier.
+    let (s, q) = worker_question("manager", "session:manager2");
+    s.write("context/manager2/coord/predecessor", "manager");
+    s.write("context/manager/coord/carried-by", "manager9");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &q), 0, "{p}");
+    assert!(!read_tree_of(&s, "manager"), "{:?}", s.log());
+}
+
+#[test]
+fn a_carry_key_read_that_fails_drops_only_that_earlier_tree() {
+    // The listing still succeeds and lists what the run's own tree holds.
+    let s = Standin::new();
+    s.fleet_koto();
+    let own = s.serve("crew", "000000000001", &stored_of(&good()), "");
+    let below = s.serve("worker", "000000000001", &stored_of(&good()), "");
+    s.fleet(None, &[], &[]);
+    s.fleet(
+        Some("manager2"),
+        &[element(&own, "crew", "session:manager2")],
+        &[],
+    );
+    s.fleet(
+        Some("manager"),
+        &[element(&below, "worker", "session:manager2")],
+        &[],
+    );
+    carried(&s, "manager", "manager2");
+    s.write("fail", "context get|io_error|disk read failed\n");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &own), 1, "{p}");
+    assert_eq!(listed(&p, &below), 0, "{p}");
+}
+
+#[test]
+fn a_run_nothing_carried_costs_one_key_read() {
+    let (s, _) = worker_question("manager", "session:manager");
+    let _ = pending(&s, "manager");
+    let reads: Vec<String> = s
+        .log()
+        .into_iter()
+        .filter(|l| l.starts_with("context "))
+        .collect();
+    assert_eq!(
+        reads,
+        vec!["context get manager coord/predecessor".to_string()]
+    );
+}
+
+#[test]
+fn a_cycle_of_carry_keys_ends_the_collection() {
+    // manager2 and manager each name the other as both predecessor and
+    // carrier: manager is read once, and the listing ends.
+    let (s, q) = worker_question("manager", "session:manager2");
+    carried(&s, "manager", "manager2");
+    carried(&s, "manager2", "manager");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &q), 1, "{p}");
+    let reads = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open") && l.contains(" --at manager "))
+        .count();
+    assert_eq!(reads, 1, "{:?}", s.log());
+}
+
+#[test]
+fn a_long_chain_of_carries_names_the_runs_it_did_not_read() {
+    let (s, _) = worker_question("m0", "session:m5");
+    for i in 0..5 {
+        carried(&s, &format!("m{i}"), &format!("m{}", i + 1));
+    }
+    let p = pending(&s, "m5");
+    assert!(
+        p["tree_unread"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["part"] == json!("earlier runs of m5 from m1 back, past the nearest 3")),
+        "{p}"
+    );
+    assert!(!read_tree_of(&s, "m1"), "{:?}", s.log());
+}
+
+/// `new` superseded `old` through koto's fence, as `koto session chain`
+/// prints it from either member.
+fn superseded(s: &Standin, old: &str, new: &str) {
+    let chain = json!({"v": 1, "store": "local", "stretches": [{"complete": true, "stop": null, "members": [
+        {"name": old, "joined_by": null, "newest": false},
+        {"name": new, "joined_by": "supersede", "newest": true}
+    ]}]})
+    .to_string();
+    s.write(&format!("chain/{old}"), &chain);
+    s.write(&format!("chain/{new}"), &chain);
+}
+
+#[test]
+fn a_takeover_of_a_carried_run_reads_the_nearest_three_and_names_the_rest() {
+    // boss2 took over boss through koto's fence; boss was carried from c1,
+    // c1 from c0, c0 from cz. The nearest three earlier runs are boss, c1
+    // and c0, nearest first; cz is left out and named. A worker's question
+    // sits in each tree: the three read are listed, cz's is not.
+    let s = Standin::new();
+    s.fleet_koto();
+    s.fleet(None, &[], &[]);
+    let mut q = Vec::new();
+    for (i, run) in ["boss", "c1", "c0", "cz"].iter().enumerate() {
+        let w = format!("worker{i}");
+        let id = s.serve(&w, "000000000001", &stored_of(&good()), "");
+        s.fleet(Some(run), &[element(&id, &w, "session:boss2")], &[]);
+        q.push(id);
+    }
+    superseded(&s, "boss", "boss2");
+    carried(&s, "c1", "boss");
+    carried(&s, "c0", "c1");
+    carried(&s, "cz", "c0");
+    let p = pending(&s, "boss2");
+    for id in &q[..3] {
+        assert_eq!(listed(&p, id), 1, "{p}");
+    }
+    assert_eq!(listed(&p, &q[3]), 0, "{p}");
+    let reads: Vec<String> = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open"))
+        .filter_map(|l| {
+            l.split(" --at ")
+                .nth(1)?
+                .split(' ')
+                .next()
+                .map(str::to_string)
+        })
+        .collect();
+    assert_eq!(reads, ["boss2", "boss", "c1", "c0"], "{:?}", s.log());
+    assert!(
+        p["tree_unread"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["part"] == json!("earlier runs of boss2 from cz back, past the nearest 3")),
+        "{p}"
+    );
+}

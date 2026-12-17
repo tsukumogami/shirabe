@@ -3434,18 +3434,28 @@ or unreadable.
 This is how the workflow knows which finishing steps the workspace permits,
 which it denies, and which it puts behind a person's confirmation, before any of
 them is triggered. The skill carries no permission rule of its own: land and the
-close-outs take each finishing step exactly as far as this posture allows, and
-re-read it before acting, so a posture tightened during the run applies at once.
+close-outs take each finishing step exactly as far as the posture allows, read
+fresh at that step, so a posture tightened or a grant added during the run
+applies at once. This start read is for the start report and the posture_ask
+question; it doesn't pin or narrow a later step.
 
-Where niwa reports this session bound to the dispatch that launched it, the
-merge, close and release steps come from your own grant instead of the hooks'
-text, as the workspace's gate decides them for that grant. Settings silent on a
-step leave it to the grant; only a deny or ask rule naming the step narrows it,
-and the posture names that rule. Teardown reads the mode this session was
-launched in, when Claude Code records it, ahead of the settings' default mode,
-so a session launched in bypass mode tears down the workers it dispatched. The
-same answer, kept in `coord/posture.json`, is the grant a successor gets and the
-dispatcher a need names.
+The grant comes first. Where niwa reports this session bound to the dispatch
+that launched it, the merge, close and release steps come from your own grant
+instead of the hooks' text: a step the grant gives you with the session as
+decider is yours, one it doesn't give you or settles by the dispatcher or
+behind an author exclusion goes to the escalation target, and one it reserves
+for a person waits for that person. Settings silent on a step leave it to the
+grant; only a deny or ask rule naming the step narrows it, or a narrowing row
+in the run record taken from a brief you pinned, and the posture names that
+rule or row. When in doubt the step stays with the session, and a session the
+lookup can't place never reads more than today's settings give it. Teardown
+of a worker this session dispatched, once its handoff is written, is yours too
+under a bound grant, unless a deny or ask rule or a narrowing row holds it.
+Teardown reads the mode this session was launched in, when Claude Code records
+it, ahead of the settings' default mode, so a session launched in bypass mode
+tears down the workers it dispatched. The same answer, kept in
+`coord/posture.json`, is the grant a successor gets and the dispatcher a need
+names.
 
 Read a settings file for the keys you need (its permission lists and hooks) and
 never print one whole: its `env` block can hold credentials, and whatever a
@@ -3757,6 +3767,10 @@ shaped like a pause comes in as a rule row that pauses nothing.
 An inferred or `pinned` rule row can only restrict what you do. Treat it as a
 caution and raise it with a person, never as a step it grants, and report
 inferred rows as awaiting confirmation, not as rules a person said.
+
+After the intake, write each brief line that narrows your grant as a
+narrowing row, the only row that holds a covered step
+(`references/state-keys.md`, Narrowing rows, says which lines narrow).
 
 ## posture_ask
 
@@ -5194,8 +5208,13 @@ Where niwa dispatched you and `niwa authority check` reports your session
 bound to that dispatch, the merge posture comes from your own grant, not from
 the hooks' text: each step reads as the workspace's gate would decide it for
 that grant. Settings silent on the step leave it to the grant; only a deny or
-ask rule naming the step narrows it. Anywhere else (no niwa, a failed lookup,
-a session niwa didn't dispatch) it is read from the settings, and a merge or
+ask rule naming the step narrows it, or a narrowing row the run record took
+from a brief you pinned. The posture is read fresh at the merge and decides
+it either way: a grant added since the start lifts a start deny, and one
+withdrawn since narrows a start permit. Anywhere else (no niwa, a failed lookup,
+a session niwa didn't dispatch, a dispatch record niwa can't use) it is read
+from the settings, a narrowing row from a brief you pinned still holds its
+step, and a merge or
 need handed to a person while the lookup didn't run says so. Read a settings file for the keys you need and never print one
 whole: its env block can hold credentials.
 
@@ -5712,8 +5731,10 @@ so the merge is made at that head.
 <!-- details -->
 
 A merge, close or release a worker hands back because its grant doesn't cover
-it is yours first: when your posture permits the step, take it yourself instead
-of surfacing it. When it doesn't and you are bound to your own dispatch,
+it is yours first: read the posture fresh with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
+"{{SESSION_NAME}}" --no-seal`, and when it permits the step, take it yourself
+instead of surfacing it. When it doesn't and you are bound to your own dispatch,
 `surface_check` words the need for the coordinator that dispatched you, naming
 its instance, and you report up to that coordinator; pass the same dispatcher to
 the progress table as `--dispatcher <instance>` (`-` when the need names none).
@@ -5786,7 +5807,19 @@ teardown, ask the worker what exists only in its head, and have it written into 
 comment on its pull request or issue, or into its final report. For a
 teardown it must be a comment on the unit's merged pull request or its issue:
 that comment's link is the `handoff` the teardown needs, and the teardown
-refuses without it, because a removed session can't add it later. Route a finding
+refuses without it, because a removed session can't add it later.
+
+The handoff comment is public text on GitHub, whoever writes it, you or the
+worker. It says what the work found, what it left undone and what the next
+person needs, in the repository's own terms: the issue, the pull request, the
+branch, the files. It names no worker topic, no skill or command that ran, no
+session, job or dispatch id, and no coordinator, manager or fleet: nothing in
+it identifies a tool or a run. Write "handed back unfinished: the parser
+change is on no branch; the open question is X", never "retired by the
+coordinator; its `/work-on` run was refused because a koto session named
+issue_58 ...". teardown_handoff refuses a comment that names the worker's
+topic, its job, session or dispatch id, or this session's name; edit the
+comment and submit `teardown` again. Route a finding
 that belongs to no issue and no pull request, before the worker is retired, to
 the discipline coordinator that owns the surface, or file it as an issue; a
 deferral row is not a home for it.
@@ -5809,7 +5842,19 @@ Stop the worker's session with the harness's stop form that takes its id and
 keeps its job directory, never a form that deletes it. The next state
 inventories the worker's instance and seals the verdict, and the stop comes
 first so nothing writes to the instance in between. Take the teardown only as
-far as the posture allows; where the posture reserves it, hand it to the human.
+far as the posture allows, read fresh here with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
+"{{SESSION_NAME}}" --no-seal --detail <file>`. Go on with the stop when it
+permits teardown. Also go on when the detail's `grant_check.state` is `bound`,
+the worker is one you dispatched whose handoff comment is written, and nothing
+holds the step: the detail's `steps.teardown.why` doesn't start with `deny ` or
+`ask ` (an explicit rule on a teardown command), and
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session
+"{{SESSION_NAME}}" --rules` lists no in-force `narrowing` row with step
+`teardown`. Under your grant the teardown of your own worker is yours, and
+`destroy` confirms it against the sealed verdict with `--teardown-of`. A rule
+or a narrowing row always holds it; the grant never lifts either. Otherwise,
+where the posture reserves it, hand it to the human.
 
 Submit `removed` only for a unit torn down outside the teardown pass: niwa
 lists no instance for its topic and Claude Code lists no job in it, because
@@ -5860,8 +5905,9 @@ if you are shown it.
 pass will act on: the instance in niwa's listing, the one Claude Code job
 whose working directory it is (finished), its transcript, the holding's merged
 pull requests and the handoff comment, read back from GitHub. A refusal (no
-merged pull request, no handoff link or one on another unit, no single
-finished job) goes to the human with its reason in the sealed verdict's
+merged pull request, no handoff link or one on another unit, a handoff
+comment that names the worker's topic or an id of the run, no single finished
+job) goes to the human with its reason in the sealed verdict's
 `reason` line (`koto context get "{{SESSION_NAME}}" teardown_handoff`);
 nothing has been removed.
 
@@ -5888,7 +5934,10 @@ when its handoff link is a comment on the unit's issue and its holding names
 no branch, or one GitHub shows with no commit beyond the default branch. The
 verdict says `pr none` beside the link, with `branch none` or the branch. A
 branch with a commit beyond its base, an unmerged pull request's included,
-is refused, as is a link anywhere but the issue. `--retire` then removes the
+is refused, as is a link anywhere but the issue. A unit named by its
+milestone tag (`Milestone 1`) has the issue the pick's facts list for that tag,
+so a milestone dropped before its pull request opened is handed back with a
+comment on that issue. `--retire` then removes the
 row merged or not, and abandons a leg-bound row's request with the handoff
 link as its rationale.
 
@@ -5902,8 +5951,13 @@ submit `escalate` when something can't be moved.
 
 Hand the teardown to your teardown agent. Read the verdict with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/teardown-handoff.sh" read
---session "{{SESSION_NAME}}"` and send its whole output, the `keyseal` line
-included, to the agent as one pass. When the agent reports `done`, remove the
+--session "{{SESSION_NAME}}"`, then read the posture fresh for this worker with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
+"{{SESSION_NAME}}" --no-seal --teardown-of <dispatch id>`, the id from the
+verdict's `dispatch` line (leave the flag off when the verdict has none).
+When its teardown reads permit, send the verdict's whole output, the `keyseal`
+line included, to the agent as one pass; when it doesn't, the posture
+reserves the teardown (below). When the agent reports `done`, remove the
 worker's holding from the record with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session
 "{{SESSION_NAME}}" --topic <topic> --retire`, whether or not the verdict says
@@ -6308,9 +6362,10 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    entry: it finds its pull request and finishes, opening no second one.
    Never merge it before your reviewer approves it: it goes to your
    reviewer, in the merge-order table, and your reviewer reviews the verdict there.
-   Once it is approved, you merge it at the approved head when your posture
-   permits a merge; otherwise your reviewer, or whoever above it holds the
-   grant, merges it.
+   Once it is approved, you merge it at the approved head when your posture,
+   read fresh with `"$S/posture-read.sh" --session "{{SESSION_NAME}}"
+   --no-seal`, permits a merge; otherwise your reviewer, or whoever above it
+   holds the grant, merges it.
 
    For verified with follow-ups, write each follow-up's milestone section to
    a file outside any repository and add `--follow-ups <file>`: a `new:`
@@ -6430,9 +6485,10 @@ before the milestone goes back to work. The steps, with `S` for `"{{PLUGIN_ROOT}
    verdict's edit, it must not be auto-merged without the reviewer's review,
    and it goes to your reviewer, in the merge-order table, where your
    reviewer reviews the report.
-   Once it is approved, you merge it at the approved head when your posture
-   permits a merge; otherwise your reviewer, or whoever above it holds the
-   grant, merges it.
+   Once it is approved, you merge it at the approved head when your posture,
+   read fresh with `"$S/posture-read.sh" --session "{{SESSION_NAME}}"
+   --no-seal`, permits a merge; otherwise your reviewer, or whoever above it
+   holds the grant, merges it.
    Only one roadmap edit is pending at a time: a second failure reported
    while one is pending opens nothing, so submit `failed` and report it again
    once the pending edit is confirmed or dropped.
@@ -6486,8 +6542,10 @@ Report what still blocks the roadmap's close ({{ROADMAP_CLOSE}}) and submit
 
 ## roadmap_close_step
 
-The roadmap is clear ({{ROADMAP_CLOSE}}). Where the posture permits closing,
-submit `step: closed` and the run ends; otherwise hand the close over
+The roadmap is clear ({{ROADMAP_CLOSE}}). Read the posture fresh with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
+"{{SESSION_NAME}}" --no-seal`; where it permits closing, submit `step: closed`
+and the run ends; otherwise hand the close over
 (`step: handed_over`): to the coordinator that dispatched you when your session
 is bound, and to a person only when you are a root coordinator.
 

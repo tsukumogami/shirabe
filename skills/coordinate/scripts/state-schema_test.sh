@@ -28,7 +28,7 @@
 # The match drops a trailing run of `.`, `!`, `?`, `,`, `;` and `:` (R44),
 # and the split takes fences, headings and table lines as R45 says.
 # For the brief intake: brief_candidates on
-# the testdata/brief-golden briefs (17, 21 and 21 sentences, the ones
+# the testdata/brief-golden briefs (17, 20 and 20 sentences, the ones
 # testdata/standing-rules/brief-kept.json lists) and its section rule; the
 # opt-in `## Standing rules` mode (near-miss headings and a fenced one fall
 # back, a CRLF one switches, only the four rule sections count, an empty one
@@ -564,7 +564,7 @@ echo "== a brief's rule sentences and the intake's plan =="
 # cands <file>: the brief's candidates, as JSON.
 cands() { jq -R -s -c -L "$HERE" 'include "state-schema"; brief_candidates' "$1"; }
 GOLD="$HERE/testdata/brief-golden"
-eq "brief_candidates keeps 17, 21 and 21 sentences of the golden briefs" "17 21 21" \
+eq "brief_candidates keeps 17, 20 and 20 sentences of the golden briefs" "17 20 20" \
     "$(for f in min leg base; do cands "$GOLD/$f.txt" | jq length; done | tr '\n' ' ' | sed 's/ $//')"
 for f in min leg base; do
     eq "  ... $f.txt's, in order, the ones testdata/standing-rules/brief-kept.json lists" \

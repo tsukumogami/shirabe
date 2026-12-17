@@ -126,6 +126,25 @@ expect "an owed-answer Work row is carried with its question" \
     '.owed_answers == [{identity: "raiser-a/000000000003", row: {item: "raiser-a/000000000003", kind: "owed-answer", who: "coordinate-holder-a", next: "nothing to do: your answer (yes) is kept", updated: "2026-09-26T11:00Z"}}]'
 expect "a Standing answer is carried with the question it cites, and marked owed when a row retries it" \
     '[.answers[] | {identity, owed}] == [{identity: "raiser-a/000000000003", owed: true}, {identity: "raiser-a/000000000004", owed: false}]'
+expect "a record with no inferred rule row gives no inferred_review key" 'has("inferred_review") | not'
+# The inferred rule rows no person has reviewed, for the start report: an
+# inferred row with no Reviewed mark is listed (a blank Rule kind reads
+# standing); a confirmed or changed one, a rule row with another Source and a
+# narrowing row are not.
+SROW() { jq -nc --arg s "$1" --arg w "$2" --arg src "$3" --arg k "${4-}" --arg r "${5-}" \
+    '{standing: $s, kind: "rule", on: "", until: "", what: $w, owner: "", relayed_by: "", set: "2026-09-26T10:00Z", source: $src}
+     + (if $k != "" then {rule_kind: $k} else {} end) + (if $r != "" then {reviewed: $r} else {} end)'; }
+DG=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+run_at "$(roadmap_vars plugin-system)" "$(printf '%s' "$ROADMAP" | jq -c --arg dg "$DG" '.run = [{key: "briefs", value: "worker \($dg)", set_by: "coord", set: "2026-09-26T10:00Z"}]')"
+printf '[%s,%s,%s,%s,%s]' "$(SROW s1 "Keep one lane per feature." "inferred brief worker $DG")" \
+    "$(SROW s2 "Rebase before the cut." "inferred brief worker $DG" snapshot)" \
+    "$(SROW s3 "Cite the design." "inferred brief worker $DG" standing confirmed)" \
+    "$(SROW s4 "Pin it." "inferred brief worker $DG" one-time changed)" \
+    "$(jq -nc --arg dg "$DG" '{standing: "s5", kind: "narrowing", on: "merge", until: "", what: "Keep merges for the dispatcher.", owner: "", relayed_by: "", set: "2026-09-26T10:00Z", source: "pinned worker \($dg)"}')" \
+    | koto context add "$S" record/standing
+read_rec --session "$S"
+expect "the unreviewed inferred rule rows are listed for the start report, a reviewed one and a narrowing row not" \
+    '.inferred_review == [{standing: "s1", what: "Keep one lane per feature.", rule_kind: "standing"}, {standing: "s2", what: "Rebase before the cut.", rule_kind: "snapshot"}]'
 jq -nc '{source_workspace: "ws-old", source_session: "coordinate-roadmap-plugin-system-20260901T000000Z", template_hash: "abc123"}' \
     | koto context add "$S" record/host
 read_rec --session "$S"

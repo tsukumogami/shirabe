@@ -26,8 +26,8 @@
 # under a new topic whose brief names the old branch and pushed head, the
 # stranded row retired after, and the stranded topic itself refused;
 # a roadmap unit pick lists with an explicit null issue refused, exit 1, with
-# nothing written, naming roadmap-issues.sh ensure, and a paired unit's issue
-# reaching its brief;
+# nothing written, naming roadmap-issues.sh ensure, and a paired unit's brief
+# naming no milestone issue;
 # --releg-imported re-attaching an imported worker, finishing after a crash at
 # each step with one binding, and refusing each case the design names with
 # nothing left half-done; and every exit code of holding-recorded.sh. Each
@@ -1119,7 +1119,7 @@ if section "deliver" "a unit that records no issue"; then
 # lists it as unpaired) is refused, exit 1, with nothing written, naming the
 # ensure command that pairs it. Only key presence refuses: a unit with no
 # issue key, or one pick didn't list, goes on as before. A paired unit's
-# issue reaches the brief.
+# brief names no milestone issue, and any issue the caller gave is dropped.
 PICK_PAIRED=$(printf '%s' "$PICK_ROADMAP" | jq -c '.units[0].issue = "acme/widgets#11" | .units[1].issue = null | .unpaired = ["Feature 2"]')
 reset "$INPUT_DELIVER"
 printf '%s' "$PICK_PAIRED" >"$ST/ctx/coord/pick.json"
@@ -1137,9 +1137,18 @@ reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 1: the manifest"
 printf '%s' "$PICK_PAIRED" >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "unpaired: a paired unit is dispatched" 0 "$?"
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
-has "unpaired: ... and its brief names the issue's work command" "$B" '`/work-on acme/widgets#11`'
-has "unpaired: ... and the Closes line its pull request carries" "$B" '`Closes acme/widgets#11`'
+for s in 'acme/widgets#11' '#11' '/work-on acme/widgets#11' 'Closes' 'Fixes' 'Resolves' 'Part of'; do
+    lacks "paired: ... and its brief lacks $s" "$B" "$s"
+done
+has "paired: ... and keeps the general /work-on guidance" "$B" '/work-on'
 eq  "unpaired: ... and its holding stays tag-keyed" "Feature 1: the manifest" "$(row unit)"
+# A caller-supplied issue is dropped from the brief input too.
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 1: the manifest" | .issue = "acme/widgets#11"')"
+printf '%s' "$PICK_PAIRED" >"$ST/ctx/coord/pick.json"
+run >/dev/null 2>&1; eq "paired: a caller-supplied issue still dispatches" 0 "$?"
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+lacks "paired: ... and its brief names no issue" "$B" 'acme/widgets#11'
+lacks "paired: ... and no Closes line" "$B" 'Closes'
 reset "$INPUT_DELIVER"
 run >/dev/null 2>&1; eq "unpaired: a unit with no issue key (the facts before issues) is dispatched" 0 "$?"
 lacks "unpaired: ... and its brief names no issue" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "This unit's issue is"

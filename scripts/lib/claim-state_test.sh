@@ -121,6 +121,22 @@ eq "held through the roadmap is never silent, at 720 hours" "false" \
     "$(pick '{"parent":{"state":"OPEN","assignees":["someone-else"]}}' '.silent' $((NOW + 3600 * 552)))"
 eq "own is never silent" "false" "$(pick '{"assignees":["me"]}' '.silent')"
 
+echo "== the silence threshold =="
+cs_set_silent_hours 2; eq "cs_set_silent_hours 2 returns 0" 0 $?
+eq "at a threshold of 2, held through an assignee at 2 hours is silent" "true" "$(pick '{"assignees":["someone-else"]}' '.silent' $((NOW - 3600 * 166)))"
+eq "  ... at 1 hour not" "false" "$(pick '{"assignees":["someone-else"]}' '.silent' $((NOW - 3600 * 167)))"
+cs_set_silent_hours 168
+for v in -1 1.5 x 1000000 ""; do
+    ( cs_set_silent_hours "$v" ) && bad "cs_set_silent_hours accepts [$v]" || ok "cs_set_silent_hours refuses [$v]"
+done
+eq "the default stays 168: held at 167 hours is not silent" "false" "$(pick '{"assignees":["someone-else"]}' '.silent' "$H167")"
+
+echo "== SHIRABE_TEST_LOGIN (a test setting) =="
+eq "unset: returns 1, prints nothing" "1|" "$( ( unset SHIRABE_TEST_LOGIN; o=$(cs_test_login); echo "$?|$o" ) )"
+eq "empty: returns 1" "1|" "$( ( SHIRABE_TEST_LOGIN=; o=$(cs_test_login); echo "$?|$o" ) )"
+eq "a login: returns 0 and prints it" "0|tester" "$( ( SHIRABE_TEST_LOGIN=tester; o=$(cs_test_login); echo "$?|$o" ) )"
+eq "outside the login pattern: returns 2" "2|" "$( ( SHIRABE_TEST_LOGIN='a b'; o=$(cs_test_login); echo "$?|$o" ) )"
+
 echo "== the login pattern and the scrubber =="
 for l in someone-else me dependabot[bot] A1; do
     [[ "$l" =~ $RE_LOGIN ]] && ok "RE_LOGIN accepts $l" || bad "RE_LOGIN refuses $l"

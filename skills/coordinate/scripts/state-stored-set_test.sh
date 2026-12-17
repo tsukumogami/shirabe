@@ -215,6 +215,11 @@ bash "$RS" "${W[@]}" --run parked-bound 4 --by "the human" >/dev/null 2>"$T/err"
 eq "  ... one parked-bound row, the new one" "4 1" "$(live | jq -r '[.run[] | select(.key == "parked-bound")] | "\(.[0].value) \(length)"')"
 bash "$RS" "${W[@]}" --run parked-bound 0 --by x >/dev/null 2>"$T/err"; eq "a parked bound that isn't a number from 1 to 99 is refused" 65 $?
 bash "$RS" "${W[@]}" --run parked-bound 4 --inferred "" --by x >/dev/null 2>"$T/err"; eq "--inferred with --run parked-bound still takes a sentence" 64 $?
+# The silence threshold is a Run row too; the pick reads it over 168.
+bash "$RS" "${W[@]}" --run silent-hours 2 --by "the human" >/dev/null 2>"$T/err"; eq "a silence threshold is set" 0 $?
+bash "$RS" "${W[@]}" --run silent-hours 0 --by "the human" >/dev/null 2>"$T/err"; eq "a silence threshold of 0 is set" 0 $?
+eq "  ... one silent-hours row, the new one" "0 1" "$(live | jq -r '[.run[] | select(.key == "silent-hours")] | "\(.[0].value) \(length)"')"
+bash "$RS" "${W[@]}" --run silent-hours 1.5 --by x >/dev/null 2>"$T/err"; eq "a silence threshold that isn't a whole number is refused" 65 $?
 
 echo "== a unit parked on a decision, and a follow-up =="
 # Entry 4 is open, entry 5 settled; Feature 3 is held by worker-f3.

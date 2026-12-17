@@ -33,8 +33,8 @@
 # PR-body checks, and a Part 1 the message builder refuses.
 #
 # Covers: each token; a head that moved before or during the re-read; the
-# posture's narrowing both ways (a start deny isn't widened by a permit now,
-# a start permit is narrowed by a deny now); an unread posture that becomes
+# posture read fresh deciding both ways (a start deny is lifted by a permit
+# now, a start permit is narrowed by a deny now); an unread posture that becomes
 # permit only when posture_ask's latest evidence reads merge: permitted and a
 # Reversals row from the human about the posture, dated at or after it, is in
 # the record (Reversals prose alone never widens it); a missing,
@@ -151,9 +151,11 @@ echo '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not se
 token >/dev/null
 eq "a permitted merge says nothing about the lookup" none "$(landpl)"
 
-echo "== the posture only narrows =="
+echo "== the fresh read decides =="
 scenario "readable merge:deny close:permit teardown:permit release:permit" "$PERMIT"
-eq "a start deny isn't widened by a permit now" "deny 12 $H" "$(token)"
+eq "a start deny is lifted by a permit now (a grant added since)" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "readable merge:deny close:permit teardown:permit release:permit"
+eq "a start permit is narrowed by a deny now (a grant withdrawn since)" "deny 12 $H" "$(token)"
 scenario "readable merge:confirm close:permit teardown:permit release:permit" "unread merge:unread close:permit teardown:permit release:permit"
 eq "a start confirm stays confirm when the re-read is unread" "confirm 12 $H" "$(token)"
 scenario "$PERMIT" "unread merge:unread close:unread teardown:unread release:unread"
