@@ -141,7 +141,9 @@ case "${1-}" in
         while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done
         n="$(printf '%s' "$name" | tr 'A-Z-' 'a-z_' | cut -c1-40)-1a2b3c4d"
         jq -c --arg n "$n" '. + [{name: "x", path: "/p", session_name: $n}]' "$NS/sessions.json" > "$NS/s.tmp" && mv "$NS/s.tmp" "$NS/sessions.json"
-        printf 'Dispatched session 0\n  instance: /p\n  session name: %s\n' "$n"
+        # NS_HID, when a case sets it, is the harness id niwa names, which
+        # the dispatch keeps as coord/successor_id; else a `0` it keeps none of.
+        printf 'Dispatched session %s\n  instance: /p\n  session name: %s\n' "${NS_HID:-0}" "$n"
         ;;
     *) exit 64 ;;
 esac
@@ -973,6 +975,61 @@ if mrun arrival raising; then
     else
         bad "16 arrival: the park is written and the run reaches wait" "$(cat "$T/w.err" "$T/tick.err" "$T/q.err")"
     fi
+fi
+
+# ---- 17. a discipline hand-over ends the predecessor cleanly -------------------------------
+# From wait: the rotation goes on under the successor, so the predecessor's
+# end, in the one tick after the dispatch, lands at done_succeeded with no
+# reasoning to write; the successor's start then carries the ended run. At
+# rotation_end: --successor refuses until the reasoning is written, which
+# closes the rotation, and the confirmed dispatch then submits the run's
+# `reasoning: written` itself, so the run is at done_succeeded before the
+# successor's start, which opens the next rotation with nothing to fence or
+# cancel.
+ns_reset
+if drun ci-mid director open; then
+    D=$S
+    NS_HID=5f0c1d2e-0000-4000-8000-000000000017 successor ci-mid-successor-1
+    eq "17 wait: --successor exits 0, keeping the successor's harness id" "0 yes" \
+        "$SRC $( (cd "$WD" && koto context get "$D" coord/successor_id) > /dev/null 2>&1 && echo yes)"
+    OUT17=$(tick --with-data '{"event":"end"}')
+    eq "17 wait: end lands at done_succeeded, handed over" "done_succeeded handed_over" \
+        "$(jq -r '.state // empty' <<< "$OUT17") $(cd "$WD" && koto context get "$D" outcome 2>/dev/null)"
+    eq "17 wait: ... with no reasoning written" 1 "$(cd "$WD" && bash "$PS/state-stored-set.sh" --session "$D" --reasoning-check > /dev/null 2>&1; echo $?)"
+    # The predecessor ended first, so the successor's start, its brief naming
+    # it in --dispatched-by, carries the rotation rather than taking it over.
+    opener_from ci-mid-successor-1 "$B_ID" --dispatched-by "$D"
+    SB=$(line session)
+    eq "17 wait: the successor's start carries the ended run" "0 $D" "$ORC $(line carried)"
+    eq "17 wait: ... joined to it" "$D" "$( (cd "$T/work2" && koto context get "$SB" coord/predecessor) 2>/dev/null)"
+fi
+ns_reset
+if drun ci-late director open; then
+    D=$S
+    eq "17 rotation_end: end with no successor goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
+    NS_HID=$B_ID successor ci-late-successor-1
+    eq "17 rotation_end: --successor before the reasoning is refused, 14, launching nothing" "14 0" \
+        "$SRC $(grep -c 'niwa dispatch' "$NS/calls.log")"
+    printf 'The deploy job flakes on Mondays; watch it.\n' > "$T/why17.txt"
+    write_as_agent state-stored-set.sh --reasoning-file "$T/why17.txt"
+    eq "17 rotation_end: the reasoning is written before the dispatch" 0 $?
+    NS_HID=$B_ID successor ci-late-successor-1
+    eq "17 rotation_end: --successor then exits 0, ending the run itself" "0 done_succeeded" \
+        "$SRC $(printf '%s\n' "$SO" | sed -n 's/^ended=//p')"
+    eq "17 rotation_end: ... handed over" "done_succeeded handed_over" \
+        "$(now_at) $(cd "$WD" && koto context get "$D" outcome 2>/dev/null)"
+    # The predecessor's own reasoning: written, its next step, finds the run
+    # ended: the hand-over is done.
+    eq "17 rotation_end: the predecessor's own tick finds the run already ended" terminal_state \
+        "$(tick --with-data '{"reasoning":"written"}' | jq -r '.error.code // .state // empty')"
+    # The successor's start finds the rotation closed: it opens the next one,
+    # joined to the predecessor, with nothing to take over or cancel.
+    opener_from ci-late-successor-1 "$B_ID" --dispatched-by "$D"
+    SB=$(line session)
+    eq "17 rotation_end: the successor opens the next rotation, taking over and cancelling nothing" "0  " \
+        "$ORC $(line predecessor) $(line cancelled)"
+    eq "17 rotation_end: ... joined to the predecessor" "$D" \
+        "$( (cd "$T/work2" && koto context get "$SB" coord/predecessor) 2>/dev/null)"
 fi
 
 echo; echo "successor-handover engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

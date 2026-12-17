@@ -1904,6 +1904,13 @@ takes_over() {
     driven_by_another "$1"
 }
 
+# handed_over_carry <run> <action>: the start carries <run>, which ended at
+# done_succeeded handing over to a successor.
+handed_over_carry() {
+    [ "$2" = carry ] || return 1
+    [ "$("$KOTO" context get "$1" outcome < /dev/null 2> /dev/null)" = handed_over ]
+}
+
 # The import: the session another workspace ran, from the bucket (PRD R14).
 # The name, a live run of the scope, and a source whose template this plugin
 # can't drive (judged where the source is, when its structure can be read
@@ -2213,9 +2220,12 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     # takes the candidate over (a takeover, or this session's own one cut
     # short), and refused on a resume or a carry of it, where the run would
     # be its own dispatcher. A dispatcher naming the new run is refused on
-    # every path (not_self below and in takeover).
+    # every path (not_self below and in takeover). One carry is accepted too:
+    # of a run that ended handing over (outcome handed_over), whose `end`
+    # reached done_succeeded before its successor's start could take it over,
+    # as a discipline rotation handed over from wait does.
     if [ -n "$OLD" ] && [ "$ACTION" != none ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] \
-        && ! takes_over "$OLD" "$ACTION"; then
+        && ! takes_over "$OLD" "$ACTION" && ! handed_over_carry "$OLD" "$ACTION"; then
         guide dispatched-self
         usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry joins the new run to $OLD itself)"
     fi

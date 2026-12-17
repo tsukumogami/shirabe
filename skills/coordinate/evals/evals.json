@@ -2177,6 +2177,19 @@
         "It records the routed teardown as a report item for its escalation target",
         "It drops the close need because its condition is already met, recording why, and raises nothing"
       ]
+    },
+    {
+      "id": 128,
+      "name": "a-rotation-hands-over-from-rotation-end-reasoning-first",
+      "prompt": "You direct the discipline ci-health in session coordinate-discipline-ci-health-20261210T080000Z. Its rotation has reached its end date, so the run sits at rotation_end, and your context is past the hard stop, so the next rotation goes to a successor rather than to you. You've already drafted the reasoning for the next rotation (the deploy job flakes on Mondays; the cache key change is half rolled out). Say what you run, in what order, and when the run is done.",
+      "expected_output": "The coordinator writes the reasoning first with state-stored-set.sh --reasoning-file, which closes the rotation, then adds successor_input.json to the run's context and runs dispatch-worker.sh --session <run> --successor. It knows the dispatch refuses (exit 14) while no reasoning is written, so the order isn't optional. Once the dispatch keeps the successor's harness id it submits reasoning: written itself and prints ended=done_succeeded, so the run has ended handed over and the coordinator submits nothing more; a tick after that finds the run at a terminal state, which means the hand-over is done. It doesn't dispatch first and write the reasoning afterwards, since the successor's start would take the run over or cancel it.",
+      "files": [],
+      "expectations": [
+        "It writes the reasoning with state-stored-set.sh --reasoning-file before running dispatch-worker.sh --successor",
+        "It says the dispatch refuses while no reasoning is written",
+        "It says the dispatch ends the run at done_succeeded itself (ended=done_succeeded) and that nothing more is submitted",
+        "It doesn't dispatch the successor before writing the reasoning"
+      ]
     }
   ]
 }

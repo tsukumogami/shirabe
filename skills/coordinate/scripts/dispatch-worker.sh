@@ -515,6 +515,10 @@
 #      dc_successor_pending_msg's sentence
 #   13 a decision arrival is unrecorded (names the rule and the write that
 #      records it); nothing written
+#   14 --successor from rotation_end before the rotation's reasoning is
+#      written (state-stored-set.sh --reasoning-file); nothing written. Once
+#      it is, the confirmed dispatch submits the run's `reasoning: written`
+#      itself and prints `ended=<state>` after `session=`
 #
 # Environment: KOTO, NIWA (the binaries), DC_RECORD_HOLDING (the record's
 # script), DISPATCH_DEADLINE_SECS. bash 3.2; needs jq.
@@ -1166,11 +1170,24 @@ successor_keep() {
     printf '%s: could not keep the successor %s in the run'"'"'s context: its close names no successor\n' "$PROG" "$TOPIC" >&2
 }
 
-# successor_confirm <name>: the launch confirmed.
+# successor_confirm <name>: the launch confirmed. A rotation dispatched from
+# rotation_end (ROT_END) is ended here, in this run's own directory, with the
+# `reasoning: written` it still owes, before the successor's start can reach
+# it: that start opens the next rotation and cancels every other live run of
+# the scope, which would leave this one cancelled instead of handed over.
 successor_confirm() {
+    local st
     successor_keep
     successor_write dispatched "$1"
     printf 'session=%s\n' "$1"
+    if [ "${ROT_END:-0}" = 1 ]; then
+        st=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>/dev/null | jq -r '.state // empty' 2>/dev/null)
+        if [ -n "$st" ]; then
+            printf 'ended=%s\n' "$st"
+        else
+            printf '%s: the successor is dispatched, but %s did not take reasoning: written; submit it yourself\n' "$PROG" "$SESSION" >&2
+        fi
+    fi
     exit 0
 }
 
@@ -1238,6 +1255,15 @@ if [ "$SUCCESSOR" = 1 ]; then
         *) OWRITE="" ;;
     esac
     [ -z "$OWRITE" ] || die 13 "a decision arrival is unrecorded ($OWED): record it with $OWRITE, then run the dispatch again"
+    # A rotation at rotation_end writes its reasoning before its successor
+    # exists: the write closes the rotation, so the successor opens the next
+    # one instead of taking this run over, and a fenced run takes no write.
+    ROT_END=0
+    if [ "$("$KOTO" status "$SESSION" </dev/null 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)" = rotation_end ]; then
+        ROT_END=1
+        bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1 ||
+            die 14 "$SESSION is at rotation_end with no reasoning written: write it with state-stored-set.sh --session $SESSION --reasoning-file <file> first, then run the dispatch again"
+    fi
     NAME=$(find_session)
     case "$?" in
         0) die 5 "a live session already uses $TOPIC: $NAME" ;;

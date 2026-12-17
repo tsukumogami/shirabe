@@ -341,7 +341,8 @@ stateDiagram-v2
     wait --> pick_facts : event: resume
     wait --> reconcile_pass : event: moved
     wait --> failure : event: redispatch
-    wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
+    wait --> rotation_end : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":true}
+    wait --> done_succeeded : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":true}
     wait --> release_roadmap_stopped : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
     wait --> checks_facts : event: checks
     wait --> done_succeeded : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
