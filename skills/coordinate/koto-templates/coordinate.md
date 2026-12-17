@@ -4335,9 +4335,7 @@ the newest session's name to whoever launched this session, and end your turn.
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
 `successor_input.json` to the run's context and run `dispatch-worker.sh
---session {{SESSION_NAME}} --successor`, needing no unit. At discipline
-scope, tick nothing after that dispatch, `end` included: the successor takes
-this run over, which carries the lane to it, and then you are Taken over.
+--session {{SESSION_NAME}} --successor`, needing no unit.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a

@@ -1170,6 +1170,13 @@ successor_keep() {
     printf '%s: could not keep the successor %s in the run'"'"'s context: its close names no successor\n' "$PROG" "$TOPIC" >&2
 }
 
+# run_state: the run's current state, or nothing when koto can't say (its
+# stderr kept in $WORK/status.err; a run at no readable state is not at
+# rotation_end).
+run_state() {
+    "$KOTO" status "$SESSION" </dev/null 2>"$WORK/status.err" | jq -r '.current_state // empty'
+}
+
 # rot_end_finish: a rotation dispatching its successor from rotation_end
 # (ROT_END), its reasoning written, submits the `reasoning: written` it still
 # owes as soon as the launch is kept, run as the agent runs this script, from
@@ -1179,15 +1186,17 @@ successor_keep() {
 # refuses because that start already ended or cancelled the run is said on
 # stderr, and the hand-over stands.
 rot_end_finish() {
-    local out st
+    local out st why
     [ "${ROT_END:-0}" = 1 ] || return 0
-    out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>/dev/null)
-    st=$(printf '%s' "$out" | jq -r '.state // empty' 2>/dev/null)
+    out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>"$WORK/rot-end.err")
+    st=$(jq -r '.state // empty' <<< "$out")
     if [ -n "$st" ]; then
         printf 'ended=%s\n' "$st"
     else
+        why=$(jq -r '.error.code // .error // empty' <<< "$out")
+        [ -n "$why" ] || why=$(head -1 "$WORK/rot-end.err")
         printf '%s: the successor is dispatched, but %s did not take reasoning: written (%s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done\n' \
-            "$PROG" "$SESSION" "$(printf '%s' "$out" | jq -r '.error.code // .error // "no answer"' 2>/dev/null | head -c 200)" >&2
+            "$PROG" "$SESSION" "${why:0:200}" >&2
     fi
 }
 
@@ -1244,8 +1253,7 @@ if [ "$SUCCESSOR" = 1 ]; then
                 # re-run after a cut that came between the launch and the end
                 # of a rotation_end run ends it now (rot_end_finish).
                 printf 'session=%s\n' "$SLISTED"
-                if [ "$("$KOTO" status "$SESSION" </dev/null 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)" = rotation_end ] &&
-                    "$KOTO" context exists "$SESSION" coord/successor_id </dev/null >/dev/null 2>&1 &&
+                if [ "$(run_state)" = rotation_end ] &&
                     bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1; then
                     ROT_END=1 rot_end_finish
                 fi
@@ -1275,7 +1283,7 @@ if [ "$SUCCESSOR" = 1 ]; then
     # exists: the write closes the rotation, so the successor opens the next
     # one instead of taking this run over, whose fence would refuse the write.
     ROT_END=0
-    if [ "$("$KOTO" status "$SESSION" </dev/null 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)" = rotation_end ]; then
+    if [ "$(run_state)" = rotation_end ]; then
         ROT_END=1
         bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1 ||
             die 14 "$SESSION is at rotation_end with no reasoning written: write it with state-stored-set.sh --session $SESSION --reasoning-file <file> first, then run the dispatch again"
