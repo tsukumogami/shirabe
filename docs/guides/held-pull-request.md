@@ -8,6 +8,14 @@ It's off unless you turn it on, and nothing in this release changes behaviour
 yet: what lands first is the setting's reader, the fleet id every session
 carries, and the record later releases read and write.
 
+## When to turn it on
+
+Leave it off unless you have a specific reason. Turn it on only when two or
+more fleets share one GitHub login and can't message each other directly: for
+example, fleets running under different Claude accounts, or on machines that
+can't reach each other. Fleets that can message each other already coordinate
+who takes what, so most setups never need this setting.
+
 ## Turning it on
 
 Set the variable in the environment your agent session starts with. Either of

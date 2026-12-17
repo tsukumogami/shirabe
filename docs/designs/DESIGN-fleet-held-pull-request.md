@@ -208,6 +208,13 @@ variable whichever way it arrived, and `docs/guides/held-pull-request.md` names
 both. The dot-niwa declaration only carries an overlay value into every clone,
 so it can follow later.
 
+The setting stays off by default, and most setups never need it. It's meant
+for one narrow case: two or more fleets that share one GitHub login and can't
+message each other directly, such as fleets under different Claude accounts or
+on machines that can't reach each other. Fleets that can message each other
+settle who takes what without it. The guide says this first, before it says
+how to turn the setting on.
+
 When the personal layer is missing, or niwa can't reach its source and applies
 a cached copy without the key, the key is absent from the session and the
 setting reads as off. `held-setting.sh` prints `held=off reason=unset` in that

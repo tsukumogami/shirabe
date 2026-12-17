@@ -146,7 +146,11 @@ without finishing.
   hold it. The first release reads it from the session's environment, which a
   contributor sets locally per clone; carrying a personal overlay value into
   every clone and machine needs the workspace configuration to declare the
-  key, and lands after it.
+  key, and lands after it. The setting is off by default, and most setups
+  never need it. The documentation tells a contributor to turn it on only
+  when two or more fleets share one GitHub login and can't message each other
+  directly, for example fleets under different Claude accounts or on machines
+  that can't reach each other.
 - **R2.** The accepted values are `on` and `off`. Unset or empty means `off`.
   Any other value stops the step that reads it, with a message naming the
   accepted values and where the setting is declared; it is never read as on or
