@@ -44,13 +44,16 @@
 # its ends are trimmed and it is cut to 500 characters; one left empty is
 # still a usage error. Its step is one of force-push, merge, close, release
 # and teardown, the steps a workspace hook stops, and its target is a link:
-# a pull request, issue, comment or release link on github.com,
-# owner/repo#n, or #n.
+# a pull request, issue, comment or release link on github.com, a comment
+# carrying any anchor GitHub gives one, owner/repo#n, or #n.
 #
 # --message-file PATH reads the message from a regular file instead (its
 # first 64 KiB; final line breaks dropped), so text a hook or a worker wrote
 # never has to be pasted into a shell argument. It takes the place of
-# --message, never both.
+# --message, never both. The file must not be a link, and its directory,
+# resolved, must be ${TMPDIR:-/tmp} or under it, where the template has the
+# coordinator write it: any other path is a usage error that names TMPDIR,
+# so the flag can't be pointed at a file that was never written for it.
 #
 # A second hook stop with the same kind, step, target and for keeps the first
 # item and its message: the report carries the stop as it was first recorded.
@@ -87,12 +90,32 @@ done
 one_line() {
     jq -en --arg v "$1" '$v | length > 0 and length <= 500 and (test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not)' > /dev/null 2>&1
 }
+# under_tmpdir <path>: 0 when the path is not a link and its directory,
+# every link in it resolved (pwd -P), is ${TMPDIR:-/tmp} or under it, read
+# the same way. A .. that climbs out resolves out, so it is refused too.
+under_tmpdir() {
+    local base dir
+    [ ! -L "$1" ] || return 1
+    base=$(cd "${TMPDIR:-/tmp}" 2> /dev/null && pwd -P) || return 1
+    dir=$(cd "$(dirname "$1")" 2> /dev/null && pwd -P) || return 1
+    [ -n "$base" ] || return 1
+    case "$dir/" in "${base%/}/"*) return 0 ;; esac
+    return 1
+}
 # A hook stop's target: a link on github.com to a pull request, an issue, a
-# comment on either, or a release; owner/repo#n; or #n.
-RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/((pull|issues)/[1-9][0-9]*(#issuecomment-[1-9][0-9]*)?|releases/tag/[A-Za-z0-9_.+-]+)|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
+# comment on either, or a release; owner/repo#n; or #n. A comment link takes
+# any anchor GitHub gives a comment: #issuecomment-<n> and, on a pull
+# request, #discussion_r<n> (a review comment), #pullrequestreview-<n> (a
+# review) and /files#r<n> or /changes#r<n> (a review comment on the files
+# view); a discussion's #discussioncomment-<n>; a commit's #commitcomment-<n>.
+RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/((pull|issues)/[1-9][0-9]*(#issuecomment-[1-9][0-9]*)?|pull/[1-9][0-9]*(#discussion_r[1-9][0-9]*|#pullrequestreview-[1-9][0-9]*|/(files|changes)#r[1-9][0-9]*)|discussions/[1-9][0-9]*(#discussioncomment-[1-9][0-9]*)?|commit/[0-9a-f]{7,40}#commitcomment-[1-9][0-9]*|releases/tag/[A-Za-z0-9_.+-]+)|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
 if [ "$MODE" = add ]; then
     if [ -n "$MSG_FILE" ]; then
         [ -f "$MSG_FILE" ] && [ -r "$MSG_FILE" ] || usage
+        under_tmpdir "$MSG_FILE" || {
+            echo "$PROG: --message-file must be a regular file, not a link, under TMPDIR (${TMPDIR:-/tmp}), where the message is written for it" >&2
+            exit 64
+        }
         MESSAGE=$(head -c 65536 "$MSG_FILE") || usage
     fi
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage

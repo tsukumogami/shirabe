@@ -141,14 +141,14 @@ mkdir -p "$T/tmpd" "$T/outside"
 printf 'stopped by a hook\n' > "$T/tmpd/msg"
 printf 'not for a report\n' > "$T/outside/msg"
 ln -s "$T/outside/msg" "$T/tmpd/link"
-tadd() { TMPDIR="$T/tmpd" bash "$RI" add --session "$S" "$@" 2>"$T/err"; }
+tadd() { TMPDIR="$T/tmpd" bash "$RI" add --session "$S" "$@" 2>"$T/terr"; }
 eq "a --message-file under TMPDIR is read" "added stopped by a hook" \
     "$(tadd --kind hook-stop --step merge --target "#7" --message-file "$T/tmpd/msg") $(list | jq -r '.[0].message')"
 for mf in "$T/outside/msg" "$T/tmpd/link" "$T/tmpd/../outside/msg"; do
     tadd --kind hook-stop --step merge --target "#8" --message-file "$mf" > /dev/null
     eq "a --message-file outside TMPDIR is refused: [${mf#"$T"/}]" "64 1" "$? $(list | jq length)"
 done
-grep -q 'TMPDIR' "$T/err" && ok "  ... and the refusal names TMPDIR" || bad "  ... and the refusal names TMPDIR" "$(cat "$T/err")"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... and the refusal names TMPDIR" || bad "  ... and the refusal names TMPDIR" "$(cat "$T/terr")"
 
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
