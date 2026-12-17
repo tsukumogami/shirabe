@@ -1,11 +1,15 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The coordinate teardown rebuilds niwa's answer to "may this instance go" from its own inventory, then runs niwa's
   destroy and Claude Code's session removal and reads their words, and its template routes any refusal to a person.
   niwa now answers a removal as removed, held or could-not-check in structured output. The teardown has to ask that
   one question and act on the answer, without a second set of keep rules and without a reserved step for a person.
+decision: |
+  The coordinator asks niwa cleanup once per retired unit and acts on the removed, held or could-not-check answer alone. Teardown becomes archive, ask and confirm, with a bounded act step for held answers, a force step for judged-landed own units, and a recorded defect for any surviving refusal. No outcome reaches a person.
+rationale: |
+  One question replaces a second copy of niwa's keep rules and makes every interruption rerunnable. cleanup fits a dispatcher removing its own finished session and reports an already-gone Claude session, with destroy as the named fallback. A defect record replaces the person route.
 upstream: docs/prds/PRD-coordinator-teardown-question.md
 ---
 
@@ -13,7 +17,7 @@ upstream: docs/prds/PRD-coordinator-teardown-question.md
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -82,8 +86,10 @@ data.
 
 One risk is unverified: whether niwa places the coordinator's own call, or its teardown agent's, as a dispatched
 caller. If it answers `caller-unplaced`, the first plan issue switches the command to `niwa destroy --json`, which has
-no caller rule and the same answer vocabulary, with `--force` taking the place of `--discard-unpushed`. Nothing else
-in the design changes, because every other part reads the answer, not the command.
+no caller rule and the same answer vocabulary. It is not a drop-in: destroy leaves the Claude Code session to a separate
+`claude rm` that the pass already runs and tolerates as already gone, and its `--force` overrides more than
+`--discard-unpushed` does (uncommitted work and stashes too). The fallback therefore uses `--force` only where the
+judgment entry names every held item as landed or not needed, and otherwise records a defect.
 
 #### Alternatives Considered
 
@@ -109,14 +115,17 @@ day takes a second archive. The pass also needs the Claude Code job to exist, be
 `teardown-pass.sh` keeps its read-and-verify steps, the archive and the cost capture, and ends before any removal in a
 new subcommand `archive`. The archive is named `<topic>-<job id>` under a stable per-unit directory, and the UTC date is
 written into the README, not the name. `archive` first looks for a directory for that topic and job, and when one
-exists and passes the whole check (every MANIFEST file at its recorded size, MANIFEST.sha256 matching) it returns
-done without copying. A directory that fails the check is moved to `<name>.partial-<n>` and rebuilt. A rerun on any
+exists and passes the whole check (every MANIFEST file at its recorded size, MANIFEST.sha256 matching) it copies only what changed since
+the manifest (a transcript that grew, a koto session that gained a key) into the same directory and updates the
+manifest, so a reuse on a later day still captures what the first pass missed (R8). Copies never follow symlinks: a
+link inside the instance is recorded in the manifest as a link and its target is not read. A directory that fails the check is moved to `<name>.partial-<n>` and rebuilt. A rerun on any
 day therefore reuses the whole archive, and `confirm` reads one directory (R8, R9).
 
-When no Claude Code job runs in the instance and the instance's work is finished, the verdict seals `job -` with the
-instance still present, which the removed mode already supports for a missing job. The archive then keeps the project
-directories and koto sessions that survive, and the ask goes ahead (R10). A job missing with the instance holding
-work is a held answer from niwa, which R4 handles, so a missing job never marks a unit done by itself.
+When no Claude Code job runs in the instance, the verdict seals `job -` with the instance still present, which the
+removed mode already supports for a missing job. This is a statement of fact, not a keep rule: the ask goes ahead
+either way and niwa alone decides whether the instance may go (R10, R13). The job id is recorded in the archive's
+README on the first pass, so a rerun after the job vanished finds the same directory by topic and the recorded id.
+A missing job with work in the instance is a held answer from niwa, which R4 handles.
 
 A new `teardown-ask.sh` runs the one niwa command, writes the parsed answer into the record as an `entry` and a
 context key, and exits with a code the template's gate reads. `teardown-pass.sh confirm` stays, and now also accepts
@@ -145,22 +154,30 @@ state, which tells the coordinator what each named item calls for and carries th
   are on no remote branch.
 - Committed unpushed work with no merged pull request: push the branch from the worker's instance with the hardened
   git invocation the inventory used (hooks, fsmonitor, transports and the clone's URL rewrites off), then ask again.
-  Uncommitted work is committed on the unit's branch first with the same invocation.
+  Uncommitted work is committed first with the same invocation, adding only tracked files and files the unit's own
+record lists, never a blanket add, and refusing any path that matches a secret-file name pattern. The push goes to the
+URL the coordinator recorded for the repository when it dispatched the unit, taken from the record and passed
+explicitly, never to the clone's configured remote.
 - A live session of a retired unit: `niwa stop` on that session, then ask again.
-- A stash, another command's use, a gate's refusal or any other item: no remedy exists. The coordinator asks once more
-  in the same pass.
+- A stash the coordinator created, or any other item it caused: it removes or resolves that item through a fixed
+  command form, then asks again. An item it didn't cause (another command's use, a gate's refusal) has no remedy
+  here and leaves the unit to the force step or the defect below.
 
 After `teardown_act` the template returns to `teardown_ask` once. A second held answer after every remedy means R7: if
 the coordinator can judge the held work landed or not needed from a merged pull request, a handoff comment or the
 unit's cancellation, it records that judgment and the reason as an entry and asks with `--discard-unpushed`, which is
-R6. If it can't, it records the defect. A held answer for a unit not dispatched by this coordinator is never forced:
+R6. The archive must already hold the unpushed commits (a bundle of them is written at archive time), so a discard
+loses nothing the record can't restore. If it can't, it records the defect. The forced ask has its own state, `teardown_force`, which exits 0 removed, 12 defect (niwa refused the forced ask, or
+items remain that the flag can't clear, such as a live session) and 13 refused-for-lineage. A held answer for a unit not dispatched by this coordinator is never forced:
 `teardown-ask.sh` reads the instance's dispatch id from `niwa list --json` and refuses a force or discard unless the
 unit's row and that lineage agree, which is the `Dispatched by this coordinator` test.
 
 Could-not-check goes to `record` with the unit left live and a retry count in the record, and a later pass asks again.
 Two answers in one pass count once, any other answer resets the count, and the third consecutive one is a defect.
 
-A defect is an `entry` of kind `teardown-defect` through the helper `unit-cost.sh` uses, naming the unit, niwa's last
+A defect is written once per unit and cause: the entry carries a stable key of unit and niwa's reason, and a later pass
+that finds the same defect already recorded appends nothing and does not re-ask a unit whose defect row stands unless
+niwa's reason changed. Retired-unit reruns therefore end instead of looping. A defect is an `entry` of kind `teardown-defect` through the helper `unit-cost.sh` uses, naming the unit, niwa's last
 answer and reason as quoted data, and the remedies tried. The template then goes to `record`. It asks nothing and
 raises no question.
 
@@ -190,8 +207,9 @@ shirabe#1270 asks for a report-only unit to retire on a handoff comment. shirabe
 The holding row gains a result kind, `pr` (the default) or `report`. `teardown-handoff.sh --seal` for a `pr` unit
 behaves as today: a merged pull request of the unit's branch and a handoff comment. For a `report` unit it requires
 the handoff comment alone, checks that it exists, is in the holding's repository, was posted by the coordinator's own
-login (`gh api user`) and after the holding's opening time, and refuses when the holding's branch names a branch with
-commits beyond its base, so a unit that should have produced a pull request can't leave as a report (R11).
+login (`gh api user`) and after the holding's opening time, and refuses when the unit's record expects a pull request, which is the PRD's own test for AC6, so a unit that should have
+produced one can't leave as a report (R11). The comment text is checked for the same identifying strings the pull-
+request handoff already refuses, plus the instance path and any token-shaped string.
 
 `destroy`'s `destroyed` evidence is accepted only while `state-holding.sh --topic <t> --check-row` says the row is gone.
 The step order becomes: the unit's cleanup is confirmed, the row's pull request cell is cleared if the unit merged,
@@ -288,8 +306,8 @@ Every test builds a scratch workspace under its own temporary directory, and set
 session store, Claude home and the archive root there. `niwa` is a stub first on `PATH` that replays documents
 captured from niwa's documented shapes (`niwa.cleanup/v1`, and `niwa.refusal/v1` with the three answers and a loss
 list), logs each call, and fails the test on any path outside the scratch root. One test per acceptance criterion
-drives the template with the engine test harness, and a single smoke test runs the three-worker case against the
-installed niwa when one is present, and reports itself skipped otherwise.
+drives the template with the engine test harness, and the three-worker case runs through the stub. The tests run in the repository's existing hosted CI job for
+coordinate script tests, which is the build of record (R15). No test calls a real niwa.
 
 ## Implementation Approach
 
@@ -326,6 +344,7 @@ report-only unit and an interrupted teardown all retire. No teardown outcome ask
 a recorded defect that the next reader can find. Negative: the coordinator now depends on niwa's answer words and on
 one caller rule that is unverified, which step 1 checks first and which has a named fallback. Pushing from a worker's
 clone runs git in an untrusted repository; the hardened form limits it and the release path avoids it where a merged
-pull request exists. Removing the posture teardown dimension changes the posture file's shape, so the reader must
-accept and ignore an old teardown field for coordinators that wrote one. A defect that nobody reads is as good as a
+pull request exists. Removing the posture teardown dimension changes the posture file's shape and overrides an owner who set the teardown
+to reserved: that is the intended outcome of the decision that the owner never decides a removal, and the reader
+accepts and ignores an old teardown field. The change is named in the release notes. A defect that nobody reads is as good as a
 refusal nobody reads, so the record's progress view lists open defects.
