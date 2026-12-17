@@ -36,7 +36,7 @@ NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
 [ -x "$SCRIPT" ] || { echo "FAIL: $SCRIPT is missing or not executable" >&2; exit 1; }
 
 WORKDIR=$(mktemp -d) || exit 1

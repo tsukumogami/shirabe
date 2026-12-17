@@ -80,8 +80,7 @@ done
 case "$(yq --version 2>&1)" in
     *mikefarah/yq*' version v4.'* | *mikefarah/yq*' version 4.'*) ;;
     *)
-        echo "SKIP: mikefarah yq v4 not on PATH -- no twin can be inferred, so the placement cases cannot run"
-        exit 0
+        suite_skip "mikefarah yq v4 not on PATH -- no twin can be inferred, so the placement cases cannot run"
         ;;
 esac
 

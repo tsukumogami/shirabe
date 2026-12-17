@@ -39,8 +39,8 @@ pass() { printf "${GREEN}PASS${NC}: %s\n" "$*"; PASS_COUNT=$((PASS_COUNT + 1)); 
 fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 [ -f "$RG" ] || { echo "FAIL: release-grant.sh not found at $RG" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/release-grant-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1

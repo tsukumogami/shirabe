@@ -53,7 +53,7 @@
 # this checkout (still named deliver.md, so koto's template check is the real
 # one). CI runs with a clean TMPDIR and so runs the shipped template.
 #
-# Exit 0 when every case passed; SKIP (exit 0) when koto or jq is absent.
+# Exit 0 when every case passed; a self-skip (exit 87) when koto or jq is absent.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
@@ -64,12 +64,11 @@ KOTO_OPEN="$REPO/scripts/koto-open.sh"
 TEMPLATE="$REPO/skills/deliver/koto-templates/deliver.md"
 
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- no case ran"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- no case ran"
 done
 REAL_KOTO=$(command -v koto)
 if ! "$REAL_KOTO" init --help 2>/dev/null | grep -q -- '--vars-file'; then
-    echo "SKIP: this koto predates --vars-file -- no case ran"
-    exit 0
+    suite_skip "this koto predates --vars-file -- no case ran"
 fi
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/deliver-open-test.XXXXXX")" || exit 1

@@ -39,7 +39,7 @@
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
-#   target/release/shirabe, else PATH. SKIPs (exit 0) without koto, which
+#   target/release/shirabe, else PATH. skips itself (exit 87) without koto, which
 #   run-tests.sh --engine turns into a failure.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -63,7 +63,7 @@ finish() {
     exit $?
 }
 
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH -- the engine cases did not run"; exit 0; }
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- the engine cases did not run"
 command -v jq >/dev/null 2>&1 || { fail "jq is not on PATH"; finish; }
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
