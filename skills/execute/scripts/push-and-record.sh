@@ -30,6 +30,13 @@
 # name, and never with a force option. --set-upstream keeps what the old
 # `git push -u` gave a later bare `git push`.
 #
+# On the held branch -- the session's held_branch, recorded by
+# held/held-branch.sh when /execute adopted the pull request /scope held -- the
+# push is held-lib.sh held_push instead, to the same refs/heads/<branch>: it
+# pushes only when the fleet's record holds that branch, and never forces. A
+# refusal (another holder, or origin has commits HEAD lacks) exits 68 with its
+# result= and next= lines on stderr.
+#
 # Refused before any push:
 #   a detached HEAD (there is no branch to push);
 #   a branch name outside ^[A-Za-z0-9._/-]+$, or holding `..`, or starting
@@ -110,7 +117,34 @@ else
     case "$BRANCH" in main|master) refuse_default ;; esac
 fi
 
-if ! git push --set-upstream "$REMOTE" "HEAD:refs/heads/$BRANCH" </dev/null >&2; then
+# The held branch (held/held-branch.sh recorded held_branch and held_repo at
+# orchestrator_setup): the push goes through held-lib.sh held_push, which
+# pushes only to a branch the fleet's record holds and never forces. Any other
+# branch takes the plain push.
+HELD_BRANCH=""
+koto context exists "$SESSION" held_branch >/dev/null
+case $? in
+    0) HELD_BRANCH=$(koto context get "$SESSION" held_branch) \
+           || { echo "$PROG: could not read held_branch in session [$SESSION]; nothing was pushed" >&2; exit 68; } ;;
+    1) ;;
+    *) echo "$PROG: could not read session [$SESSION]; nothing was pushed" >&2; exit 68 ;;
+esac
+if [ -n "$HELD_BRANCH" ] && [ "$HELD_BRANCH" = "$BRANCH" ] && [ "$REMOTE" = origin ]; then
+    PROG_SAVED=$PROG
+    HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    # shellcheck source=held/held-lib.sh
+    . "$HERE/held/held-lib.sh"
+    PROG=$PROG_SAVED
+    HELD_REPO=$(koto context get "$SESSION" held_repo) \
+        || { echo "$PROG: could not read held_repo in session [$SESSION]; nothing was pushed" >&2; exit 68; }
+    FLEET=$(bash "$HERE/../../../scripts/fleet-id.sh" get "$SESSION" </dev/null | sed -n 's/^fleet_id=//p')
+    if ! held_push "$BRANCH" "$HELD_REPO" "$FLEET" >&2; then
+        echo "$PROG: the push to the held branch $BRANCH was refused or failed; expected_head was not recorded" >&2
+        exit 68
+    fi
+    git branch -q --set-upstream-to="$REMOTE/$BRANCH" </dev/null >&2 \
+        || echo "$PROG: pushed, but the upstream of $BRANCH was not set" >&2
+elif ! git push --set-upstream "$REMOTE" "HEAD:refs/heads/$BRANCH" </dev/null >&2; then
     echo "$PROG: the push failed; expected_head was not recorded" >&2
     exit 68
 fi

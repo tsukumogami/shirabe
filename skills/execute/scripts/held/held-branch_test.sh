@@ -122,6 +122,7 @@ adopt on
 check "adopt: a held pull request moves the checkout onto docs/<slug>" eval 'rc_is 0 && [ "$OUT" = "adopted=docs/export pr=https://github.com/o/r/pull/20" ] && [ "$(branch)" = docs/export ]'
 check "adopt: the branch is caught up with origin's" eval 'git -C "$CASE/clone" merge-base --is-ancestor "$SC" HEAD'
 check "adopt: the session/ branch is untouched" eval '[ "$(git -C "$CASE/clone" rev-parse session/0a1b2c3d)" = "$BEFORE" ]'
+check "adopt: the session records the held branch and its repository" eval '[ "$(cat "$KST/sessions/$EX/ctx/held_branch")" = docs/export ] && [ "$(cat "$KST/sessions/$EX/ctx/held_repo")" = o/r ]'
 check "adopt: nothing was written to GitHub" eval '! grep -qE "^pr (create|edit|close|ready)" "$GH_DB.calls"'
 
 new_case diverged
@@ -175,6 +176,15 @@ printf 'impl\n' >"$CASE/clone/impl.txt"
 git -C "$CASE/clone" add impl.txt && git -C "$CASE/clone" commit -q -m "feat: implement export"
 in_clone on bash "$HERE/../push-and-record.sh" "$EX"
 check "flow: /execute's push lands on docs/export" eval 'rc_is 0 && [ "$(git -C "$CASE/origin.git" rev-parse docs/export)" = "$(git -C "$CASE/clone" rev-parse HEAD)" ]'
+# The push goes through held_push: under another fleet's id the record doesn't
+# hold the branch, so it is refused and nothing is pushed.
+BEFORE=$(git -C "$CASE/origin.git" rev-parse docs/export)
+held_seed "$EX" fleet_id bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+printf 'more\n' >>"$CASE/clone/impl.txt"
+git -C "$CASE/clone" commit -q -am "fix: more"
+in_clone on bash "$HERE/../push-and-record.sh" "$EX"
+check "flow: a branch the record doesn't hold is refused, nothing pushed" eval 'rc_is 68 && grep -q "result=contested" <<<"$ERR" && [ "$(git -C "$CASE/origin.git" rev-parse docs/export)" = "$BEFORE" ]'
+held_seed "$EX" fleet_id "$A"
 check "flow: exactly one gh pr create, from the take to the push" eval '[ "$(creates)" = 1 ]'
 check "flow: the pull request still closes the issue" eval 'jq -e ".prs[] | select(.number == 20) | .body | test(\"Closes #5[.]\")" "$GH_DB" >/dev/null'
 check "flow: no session/ branch on origin and none in a gh call" eval '[ -z "$(git -C "$CASE/origin.git" for-each-ref refs/heads/session)" ] && ! grep -q "session/" "$GH_DB.calls"'

@@ -26,6 +26,8 @@
 #      is in it, else rebased onto it. A rebase that conflicts is undone, the
 #      checkout is put back on its session/ branch, and the script exits 4.
 #      The session/ branch itself is never moved or deleted.
+#   5. The session records held_branch and held_repo; push-and-record.sh
+#      reads them and pushes to that branch through held_push.
 #
 # Usage:
 #   held-branch.sh adopt --session <name> --plan-slug <slug> --repo <owner/repo>
@@ -113,5 +115,10 @@ else
         fail "this branch conflicts with origin's $HELD; nothing was pushed" 4 "rebase $LOCAL onto origin's $HELD by hand, resolve the conflict, then run /execute again"
     fi
 fi
+# 5. the session remembers the held branch, so push-and-record.sh pushes to
+# it through held_push.
+printf '%s' "$HELD" | hl_koto context add "$SESSION" held_branch >/dev/null \
+    && printf '%s' "$REPO" | hl_koto context add "$SESSION" held_repo >/dev/null \
+    || fail "could not record the held branch in session $SESSION" 2 "check that koto can write session $SESSION, then run /execute again"
 printf 'adopted=%s pr=%s\n' "$HELD" "$URL"
 exit 0
