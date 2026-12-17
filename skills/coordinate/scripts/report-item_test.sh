@@ -76,6 +76,51 @@ WIDE=$(i=0; while [ $i -lt 300 ]; do printf '\303\251'; i=$((i + 1)); done)
 eq "LC_ALL=C: 300 two-byte characters are within 500 characters" "added 300" \
     "$(LC_ALL=C bash "$RI" add --session "$S" --kind need --step merge --target x --message "$WIDE" 2>"$T/err") $(list | jq -r '.[0].message | length')"
 
+# A hook stop: a step the session took that a workspace hook stopped, for the
+# escalation target to take, with the hook's own message. A hook's message
+# is often several lines, so it is made one line rather than refused.
+fresh_run "director at director-a"
+HOOKMSG="$(printf 'Blocked by push-guard:\nforce pushes need the owner\t(see docs)\033[0m')"
+eq "a hook stop is added" "added" \
+    "$(add --kind hook-stop --step force-push --target https://github.com/acme/widgets/pull/12 --message "$HOOKMSG")"
+eq "  ... with the hook's message on one line, its control characters spaces" \
+    '{"kind":"hook-stop","step":"force-push","target":"https://github.com/acme/widgets/pull/12","message":"Blocked by push-guard: force pushes need the owner (see docs) [0m","for":"coordinator director"}' \
+    "$(list | jq -c '.[0] | del(.at)')"
+LONGMSG="$(printf 'line\n%0600d' 0)"
+add --kind hook-stop --step merge --target "acme/widgets#12" --message "$LONGMSG" > /dev/null
+eq "  ... and a long one cut to 500 characters" "500" "$(list | jq -r '.[1].message | length')"
+eq "a hook stop for the seat --for names" "added the dispatcher" \
+    "$(add --kind hook-stop --step teardown --target "#40" --message "claude rm refused" --for "the dispatcher") $(list | jq -r '.[2].for')"
+for st in merge close release teardown force-push; do
+    fresh_run
+    eq "a hook stop on $st is added" "added" "$(add --kind hook-stop --step "$st" --target "#7" --message "stopped")"
+done
+# The same hook stop again keeps the first item and its message: the check
+# that runs again doesn't add it twice, and the report carries the first stop.
+eq "the same hook stop again is kept once, with its first message" "exists stopped" \
+    "$(add --kind hook-stop --step force-push --target "#7" --message "stopped again") $(list | jq -r '.[0].message')"
+
+# --message-file: the hook's message read from a file, so a coordinator never
+# pastes it into a shell argument. Shell syntax in it is stored as text.
+fresh_run
+printf '%s\n' 'refused: $(touch '"$T"'/ran) `id` "quoted" \back' 'second line' > "$T/hookmsg"
+eq "a hook stop from --message-file is added" "added" \
+    "$(add --kind hook-stop --step force-push --target https://github.com/acme/widgets/pull/12 --message-file "$T/hookmsg")"
+eq "  ... its text stored as text, on one line" \
+    'refused: $(touch '"$T"'/ran) `id` "quoted" \back second line' "$(list | jq -r '.[0].message')"
+[ ! -e "$T/ran" ] && ok "  ... and nothing in it ran" || bad "  ... and nothing in it ran" "$T/ran exists"
+printf 'merge acme/widgets#12, for the dispatcher\n' > "$T/needmsg"
+eq "a need's one-line message from a file, its final line break dropped" "added merge acme/widgets#12, for the dispatcher" \
+    "$(add --kind need --step merge --target acme/widgets#12 --message-file "$T/needmsg") $(list | jq -r '.[1].message')"
+
+# A hook stop's target is a link: a pull request, issue, comment or release
+# link on github.com, owner/repo#n, or #n.
+fresh_run
+for tg in "https://github.com/acme/widgets/pull/12" "https://github.com/acme/widgets/issues/9#issuecomment-123" \
+    "https://github.com/acme/widgets/releases/tag/v1.2.0" "acme/widgets#12" "#12"; do
+    eq "a hook stop's target may be [$tg]" "added" "$(add --kind hook-stop --step merge --target "$tg" --message "stopped" --for "seat $tg")"
+done
+
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
     local what=$1; shift
@@ -96,6 +141,20 @@ usage_is "list takes no item" list --session "$S" --kind need
 usage_is "list takes no seat" list --session "$S" --for "the dispatcher"
 usage_is "an empty --for" add --session "$S" --kind need --step merge --target x --message y --for ""
 usage_is "a --for over two lines" add --session "$S" --kind need --step merge --target x --message y --for "$(printf 'a\nb')"
+usage_is "a hook stop on a step no hook stops for the session" add --session "$S" --kind hook-stop --step deploy --target "#7" --message y
+usage_is "a hook stop with no message" add --session "$S" --kind hook-stop --step merge --target "#7" --message ""
+usage_is "a hook stop whose message is only control characters" add --session "$S" --kind hook-stop --step merge --target "#7" --message "$(printf '\n\t\n')"
+usage_is "a hook stop's target over two lines" add --session "$S" --kind hook-stop --step merge --target "$(printf 'a\nb')" --message y
+for tg in x 'main' 'https://evil.example/acme/widgets/pull/12' 'acme/widgets#12; rm -rf /' '$(id)' '#0' 'https://github.com/acme/widgets/pull/12 x'; do
+    usage_is "a hook stop's target that isn't a link: [$tg]" add --session "$S" --kind hook-stop --step merge --target "$tg" --message y
+done
+printf 'stopped\n' > "$T/okmsg"
+usage_is "--message and --message-file together" add --session "$S" --kind hook-stop --step merge --target "#7" --message y --message-file "$T/okmsg"
+usage_is "a --message-file that doesn't exist" add --session "$S" --kind hook-stop --step merge --target "#7" --message-file "$T/nope"
+usage_is "a --message-file that is a directory" add --session "$S" --kind hook-stop --step merge --target "#7" --message-file "$T"
+printf 'line one\nline two\n' > "$T/twolines"
+usage_is "a need's --message-file over two lines" add --session "$S" --kind need --step merge --target x --message-file "$T/twolines"
+usage_is "list takes no --message-file" list --session "$S" --message-file "$T/okmsg"
 printf 'not json' | koto context add "$S" coord/report-items.json
 bash "$RI" list --session "$S" > /dev/null 2>&1
 eq "a stored key that isn't an array is a read failure" "2" "$?"

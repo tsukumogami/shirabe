@@ -26,6 +26,15 @@
 #                                         branch or issue of its own;
 #                                         need-check.sh holds the comment's
 #                                         repository to the run's scope
+#     force-push <link>                   a force push to a pull request's
+#                                         branch (a github.com pull request
+#                                         link, <owner>/<repo>#<n> or #<n>).
+#                                         It parses so need-check.sh can say
+#                                         why it is never a need: a lease
+#                                         force push to the pull request's own
+#                                         non-default branch is the session's
+#                                         own step, and need-check.sh always
+#                                         refuses it
 #     transition <session>                a forced `koto next <session> --to`,
 #                                         which the skill reserves for a person
 #     host <absolute path>                a change on a host path that worker
@@ -66,6 +75,7 @@ NEED_RE_SESSION='^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$'
 NEED_RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 NEED_RE_DOTS='(^|/)\.\.?(/|$)'
 NEED_RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
+NEED_RE_PR_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
 NEED_RE_RELEASE_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases(/tag/([A-Za-z0-9][A-Za-z0-9_.+-]*))?$'
 NEED_RE_PATH='^/[A-Za-z0-9_.+/-]{0,255}$'
 NEED_RE_COMMENT_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(pull|issues)/[1-9][0-9]*#issuecomment-[1-9][0-9]*$'
@@ -115,6 +125,8 @@ need_parse() {
             case "$NSTEP" in
                 merge|close)
                     [[ $NTARGET =~ $NEED_RE_LINK ]] || { NERR="reserved-step $NSTEP names a pull request or an issue"; return 1; } ;;
+                force-push)
+                    [[ $NTARGET =~ $NEED_RE_PR_LINK ]] || { NERR="reserved-step force-push names a pull request"; return 1; } ;;
                 teardown)
                     [[ $NTARGET =~ $NEED_RE_LINK ]] || need_comment_link "$NTARGET" \
                         || { NERR="reserved-step teardown names a pull request or an issue, or a comment on one"; return 1; } ;;
@@ -132,7 +144,7 @@ need_parse() {
                 host)
                     [[ $NTARGET =~ $NEED_RE_PATH ]] && ! [[ $NTARGET =~ $NEED_RE_DOTS ]] \
                         || { NERR="reserved-step host names one absolute path, with no . or .. part"; return 1; } ;;
-                *) NERR="reserved-step is merge, release, close, teardown, transition or host"; return 1 ;;
+                *) NERR="reserved-step is merge, release, close, teardown, force-push, transition or host"; return 1 ;;
             esac
             NARG="$NSTEP $NTARGET" NCELL="$NSTEP $NTARGET, reserved for a person" ;;
         *) NERR="a need is credential <name>, access <owner/repo> or reserved-step <step> <target>; a decision is raised as an entry, never as a need"; return 1 ;;
