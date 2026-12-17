@@ -57,9 +57,12 @@ ktg_on_exit 'rm -rf "$WORK"'
 BIN="$WORK/bin"
 mkdir -p "$BIN"
 
-# koto stub: logs "<args>|<stdin>" per call.
+# koto stub: logs "<args>|<stdin>" per call. push-and-record.sh asks whether
+# the session holds a branch; these sessions don't, so that probe answers
+# absent and stays out of the log, keeping the plain push under test.
 cat > "$BIN/koto" <<'STUB'
 #!/usr/bin/env bash
+[ "$1 $2 $4" = "context exists held_branch" ] && exit 1
 data=""
 [ -t 0 ] || data=$(cat)
 printf '%s|%s\n' "$*" "$data" >> "${KOTO_LOG:?}"

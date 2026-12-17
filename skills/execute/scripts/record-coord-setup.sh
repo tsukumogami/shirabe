@@ -173,6 +173,9 @@ COORD_SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 6
 . "$COORD_SELF_DIR/coord-common.sh"
 # shellcheck source=../../../scripts/lib/coordination-body.sh
 . "$COORD_SELF_DIR/../../../scripts/lib/coordination-body.sh" || exit 64
+# shellcheck source=held/held-lib.sh
+. "$COORD_SELF_DIR/held/held-lib.sh" || exit 64
+HELD_PLAN="$COORD_SELF_DIR/held/held-plan.sh"
 
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_STORE='^(github|session)?$'
@@ -456,6 +459,125 @@ case $? in
     *) echo "$PROG: could not read the run record in session $SESSION" >&2; exit 70 ;;
 esac
 
+# Held pull requests (scripts/held-setting.sh prints held=on). The
+# coordination PR is the plan's held pull request: the fleet's record must
+# hold it, and its plan entry lists the node PRs (held/held-plan.sh). Off,
+# nothing below runs.
+HELD=off; FLEET_ID=""
+HELD_LINE=$(bash "$COORD_SELF_DIR/../../../scripts/held-setting.sh" </dev/null 2>/dev/null) || {
+    echo "$PROG: the held pull request setting can't be read; set SHIRABE_HELD_PR to on or off" >&2
+    exit 70
+}
+case "$HELD_LINE" in held=on) HELD=on ;; esac
+if [ "$HELD" = on ]; then
+    rc=0
+    FLEET_ID=$(hl_resolve_fleet "" "$SESSION") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "$PROG: the fleet id of session $SESSION can't be read" >&2; exit 70; }
+fi
+
+# held_recorded -- REC_HELD, the owner/repo#n of the PR the fleet's record
+# holds on home_repo's coordination branch (state held, or merged once its
+# merge landed), or empty.
+held_recorded() {
+    local list
+    REC_HELD=""
+    [ -n "$FLEET_ID" ] || return 0
+    list=$(hl_list_held "$FLEET_ID" "${HOME_REPO%%/*}" "${HOME_REPO#*/}") || {
+        echo "$PROG: the fleet's record can't be listed" >&2
+        exit 70
+    }
+    REC_HELD=$(printf '%s' "$list" | jq -r --arg b "$CB" \
+        'select(.branch == $b and (.state == "held" or .state == "merged")) | "\(.repo)#\(.number)"' | tail -1)
+}
+# held_mismatch_next -- the next= line of a held coordination-pr-mismatch:
+# the PR the record holds for this plan, or that it holds none.
+held_mismatch_next() {
+    held_recorded
+    if [ -n "$REC_HELD" ]; then
+        printf 'next=run again with --coordination-pr naming %s, the pull request the record holds for this plan on %s\n' "$REC_HELD" "$CB"
+    else
+        printf 'next=the record holds no pull request for this plan on %s; /scope opens it, or a person adopts it by hand\n' "$CB"
+    fi
+}
+# held_check <number> -- with the setting on, #<number> in home_repo must be
+# a held/ entry in state held (merged, once its merge landed) whose plan, when
+# its entry names one, is itself. Otherwise it stops
+# coordination-pr-mismatch after one next= line naming the PR the record
+# holds. PLAN_ENTRY is set when the record has no plan entry for it yet,
+# which the write phase creates.
+held_check() {
+    [ "$HELD" = on ] || return 0
+    local ref="$HOME_REPO#$1" key entry rc=0 state="" plan=""
+    if [ -z "$FLEET_ID" ]; then
+        printf 'next=run /execute from a session that has a fleet id; with held pull requests on, the coordination pull request is checked against the fleet'"'"'s record\n'
+        stop coordination-pr-mismatch "session $SESSION has no fleet id, so $ref can't be checked against a record"
+    fi
+    key=$(hl_key_held "${HOME_REPO%%/*}" "${HOME_REPO#*/}" "$1") || {
+        echo "$PROG: $ref can't be keyed in the fleet's record" >&2
+        exit 66
+    }
+    entry=$(hl_read "$FLEET_ID" "$key") || rc=$?
+    case "$rc" in
+        0) state=$(printf '%s' "$entry" | jq -r '.state'); plan=$(printf '%s' "$entry" | jq -r '.plan // ""') ;;
+        1) ;;
+        *) echo "$PROG: could not read $ref in the fleet's record" >&2; exit 70 ;;
+    esac
+    case "$state" in
+        held|merged) ;;
+        *)
+            held_mismatch_next
+            stop coordination-pr-mismatch "$ref is not a pull request the fleet's record holds for this plan${state:+ (its entry reads $state)}"
+            ;;
+    esac
+    if [ -n "$plan" ] && [ "$plan" != "$ref" ]; then
+        printf 'next=run again with --coordination-pr naming %s, the pull request the record names as this plan'"'"'s\n' "$plan"
+        stop coordination-pr-mismatch "the record's entry for $ref names $plan as the plan's held pull request"
+    fi
+}
+
+# held_recover -- with the setting on, rebuild a started run whose record is
+# gone from the fleet's plan entry for the coordination PR (held-plan.sh
+# list): every PR node with an owned PR on impl/<slug>-<node> must be listed
+# there with that head, and its PR read live, OPEN or MERGED, for the head
+# the run record holds. Sets RECOVER_DOC (run/setup, each node's run/node,
+# and run/recovered with source `record`) and returns 0; returns 1, with one
+# stderr line, when the entry doesn't account for every owned node, which
+# then stops recovery-unproven as before. Reads only.
+held_recover() {
+    local list n r line m view st sha nodes='{}' merged
+    list=$(bash "$HELD_PLAN" list --pr "$HOME_REPO#$C_NUM" --fleet "$FLEET_ID" </dev/null 2>/dev/null) || {
+        echo "$PROG: the fleet's plan entry for $HOME_REPO#$C_NUM can't be read" >&2
+        exit 70
+    }
+    while IFS=$'\t' read -r n r; do
+        [ -n "$n" ] || continue
+        case ", $OWNED_NODES, " in *", $n, "*) ;; *) continue ;; esac
+        line=$(printf '%s\n' "$list" | awk -v r="$r" -v h="impl/$SLUG-$n" \
+            '{ split($1, a, "="); split($2, b, "="); ref = a[2]; i = index(ref, "#")
+               if (tolower(substr(ref, 1, i - 1)) == tolower(r) && b[2] == h) print substr(ref, i + 1) }' | tail -1)
+        m="$line"
+        [[ $m =~ ^[1-9][0-9]*$ ]] || {
+            echo "$PROG: the fleet's plan entry lists no PR for $n on $r impl/$SLUG-$n; the run is not rebuilt from it" >&2
+            return 1
+        }
+        view=""
+        coord_gh_read view pr view "$m" --repo "$r" --json state,headRefOid || exit 72
+        st=$(printf '%s' "$view" | jq -r '.state // ""')
+        sha=$(printf '%s' "$view" | jq -r '.headRefOid // ""')
+        case "$st" in OPEN|MERGED) ;; *) echo "$PROG: $r#$m reads $st; the run is not rebuilt from the plan entry" >&2; return 1 ;; esac
+        [[ $sha =~ $RE_COORD_SHA ]] || { echo "$PROG: $r#$m's head read as no sha" >&2; exit 72; }
+        merged=false
+        [ "$st" = MERGED ] && merged=true
+        nodes=$(printf '%s' "$nodes" | jq -c --arg k "run/node/$n" --arg r "$r" --argjson p "$m" --arg h "$sha" --argjson mg "$merged" \
+            '.[$k] = ({repo: $r, pr: $p, head: $h, deferrals: [], reruns: []} + (if $mg then {merged_head: $h} else {} end))') || exit 70
+    done <<<"$PR_NODES"
+    RECOVER_DOC=$(jq -cn --arg store "$STORE" --argjson c "$C_NUM" --arg repos "$REPOS" --argjson nodes "$NODES" \
+        --argjson lines "$RUN_LINES" --argjson nd "$nodes" --arg url "$C_URL" \
+        '{"run/setup": {store: $store, coordination_pr: $c, repos: ($repos | split(",")), mode: "coordinated",
+          nodes: $nodes, run_lines: $lines}, "run/recovered": {pr: $url, source: "record"}} + $nd') || exit 70
+    return 0
+}
+
 RUN_LINES='{}'; NODES='[]'; LOGIN=""
 # VIEW: the run record as it will stand once this invocation's own writes
 # land (the held one, or a new run's), which a
@@ -486,8 +608,10 @@ if [ "$START_KIND" = existing ]; then
         coord_valid_repo_list "$REPOS" || { echo "$PROG: run/setup's repos [$REPOS] are not a list of owner/repo" >&2; exit 70; }
     fi
     if [ -n "$CPR" ] && ! cpr_matches "$C_NUM"; then
+        [ "$HELD" = off ] || held_mismatch_next
         stop coordination-pr-mismatch "the run recorded #$C_NUM in $HOME_REPO as its coordination PR, not $CPR"
     fi
+    held_check "$C_NUM"
     # No lookup: the recorded number, read once for its state.
     C_VIEW=""
     coord_gh_read C_VIEW pr view "$C_NUM" --repo "$HOME_REPO" --json state,url || {
@@ -530,6 +654,7 @@ else
                                 stop coordination-pr-closed "the handed coordination PR $CPR is closed unmerged"
                             fi
                         fi
+                        [ "$HELD" = off ] || held_mismatch_next
                         stop coordination-pr-mismatch "$CPR is not the one coordination PR this run owns on $HOME_REPO $CB ($C_WHY)"
                     fi
                     stop coordination-pr-missing "no coordination PR this run owns on $HOME_REPO $CB ($C_WHY); /scope opens it"
@@ -538,8 +663,10 @@ else
             ;;
     esac
     if [ -n "$CPR" ] && ! cpr_matches "$C_NUM"; then
+        [ "$HELD" = off ] || held_mismatch_next
         stop coordination-pr-mismatch "$CPR differs from the coordination PR the lookup found, $C_URL"
     fi
+    held_check "$C_NUM"
     case "$(printf '%s' "$C_JSON" | jq -r '.state // ""')" in
         OPEN|MERGED) ;;
         CLOSED) stop coordination-pr-closed "the coordination PR $C_URL is closed unmerged" ;;
@@ -588,10 +715,18 @@ else
     else
         # A started run whose record is gone is not rebuilt from GitHub: the
         # body carries no record, and a PR the fleet's record doesn't list is
-        # one it can't tell is its own.
+        # one it can't tell is its own. The fleet's plan entry can rebuild it.
         if [ "$PLAN_PRESENT" -eq 0 ]; then
             stop recovery-plan-gone "the PLAN [$PLAN] was deleted by the cascade; only the coordination merge is left: merge $C_URL by hand, or import the run's session"
         fi
+        # With held pull requests on, the plan entry is the record of the
+        # node PRs: a run whose every owned node PR it lists is rebuilt from
+        # it, never from a body.
+        if [ "$HELD" = on ] && [ -z "$CANT_TELL" ] && held_recover; then
+            START_KIND=recovered
+        fi
+    fi
+    if [ "$START_KIND" != recovered ] && [ "$STARTED" -eq 1 ] && [ "$STORE" != session ]; then
         printf 'next=import the run'"'"'s session (skill-session.sh import execute %s --from <workspace>), or close or adopt the PRs on the node branches by hand, then run /execute again\n' "$SLUG"
         stop recovery-unproven "this session holds no run record, and PRs on the node branches of ${OWNED_NODES}${OWNED_NODES:+${CANT_TELL:+, }}${CANT_TELL} say a run had started; a run is not rebuilt from GitHub"
     fi
