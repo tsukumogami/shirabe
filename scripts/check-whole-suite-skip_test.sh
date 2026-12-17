@@ -42,8 +42,10 @@ put() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "${2//<NL>/$NL}" > "$R/$1";
 refused() {
     local out rc
     out=$(bash "$CHECK" --root "$R" "$R/$2" 2>&1); rc=$?
-    if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF -- "$3"; then ok "$1"
-    else bad "$1" "rc=$rc, wanted 1 and \"$3\": $out"; fi
+    case "$rc:$out" in
+        1:*"$3"*) ok "$1" ;;
+        *) bad "$1" "rc=$rc, wanted 1 and \"$3\": $out" ;;
+    esac
 }
 # passed <name> <path under R>: the check exits 0 on the path, quietly.
 passed() {
