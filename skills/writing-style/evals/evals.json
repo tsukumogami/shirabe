@@ -2,6 +2,7 @@
   "skill_name": "writing-style",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "revise-draft-direct",
       "prompt": "Revise this draft for me:\n\nThe platform leverages a comprehensive suite of tools to facilitate seamless integration across robust enterprise environments. It's worth noting that this innovative approach fosters transformative outcomes. Additionally, the system showcases meticulous attention to detail, underscoring its pivotal role in the landscape of modern development.",
@@ -27,6 +28,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "word-avoidance-organizing-verbs",
       "prompt": "Clean up this text:\n\nThis crucial tool utilizes holistic strategies to navigate the intricate realm of deployment. It serves as a testament to the team's resilience, garnering invaluable insights along the journey.",
@@ -49,6 +51,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "phrase-pattern-detection",
       "prompt": "Improve this paragraph:\n\nGreat question! In today's rapidly evolving tech landscape, let's delve into why this matters. At its core, experts argue that containerization is transformative. As previously mentioned, this provides valuable insights into deployment practices. In conclusion, I hope this helps!",
@@ -68,6 +71,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "structural-tells-em-dash-contractions",
       "prompt": "Make this sound more human:\n\nThe system -- which was designed to handle multiple workloads -- provides a unified interface. It does not require any manual configuration. We would not recommend running it without monitoring. The architecture -- built on microservices -- is not limited to a single cloud provider. It has the ability to scale horizontally.",
@@ -83,6 +87,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "formatting-tells-title-case-bold",
       "prompt": "Revise this section, including the formatting:\n\n## Key Benefits And Features\n\nThe tool provides **robust** error handling, **seamless** integration, and **comprehensive** logging. Every component is **meticulously** tested.\n\n## How It Enhances Your Workflow\n\nThe **innovative** plugin system **facilitates** extension development.",
@@ -104,6 +109,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "burstiness-and-specifics",
       "prompt": "Rewrite this to sound like a human wrote it:\n\nThe migration process involves several important steps. First, the team needs to evaluate the existing infrastructure. Then, the team needs to plan the migration strategy. After that, the team needs to execute the migration. Finally, the team needs to verify the results. This process is important for ensuring a successful outcome.",
@@ -119,6 +125,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "over-formality-substitutions",
       "prompt": "Simplify this:\n\nIn order to deploy the service, prior to initiating the build, due to the fact that the CI pipeline requires authentication, with respect to credentials management, at this point in time we store secrets in Vault. Subsequent to the build completing, the artifact is pushed.",
@@ -135,6 +142,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "proactive-prose-generation",
       "prompt": "Write a short summary of what a CI pipeline does for a README.",
@@ -150,6 +158,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "rule-source-is-authoritative",
       "prompt": "What words does the writing-style skill ban, and where is that list defined?",
@@ -160,6 +169,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "rule-propagation-without-a-second-edit",
       "prompt": "A new banned term was just added to skills/writing-style/rules.yaml. What else has to change for the writing-style skill and `shirabe validate` to both honor it?",
@@ -170,6 +180,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "honors-repo-vocabulary-declaration",
       "prompt": "I'm drafting a design doc in a repo whose CLAUDE.md declares `## Prose Vocabulary: tier, journey`. Is it a problem that my draft says 'Tier 3 decisions' and has a User Journeys section?",
@@ -180,6 +191,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "focuses-on-what-the-validator-cannot-catch",
       "prompt": "Review this paragraph:\n\nThe system is designed to handle the needs of the platform. Its components work together in a way that supports the goals of the project. Each part has a role, and the roles fit together. This gives us a foundation we can build on.",

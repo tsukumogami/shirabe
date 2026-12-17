@@ -2,6 +2,7 @@
   "skill_name": "decision-framework",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "standalone-decision-simple",
       "prompt": "I need to decide between SQLite and PostgreSQL for our user data store. We have about 500 concurrent users, the data is mostly read-heavy with occasional writes, and we're already running PostgreSQL for another service. I don't need a full bakeoff, just a well-reasoned choice.",
@@ -17,6 +18,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "standalone-decision-critical",
       "prompt": "We need to choose our authentication architecture for the public API. Options include JWT with refresh tokens, OAuth 2.0 with an external provider, or session-based auth with Redis. This is practically irreversible once we ship — changing auth breaks every client. I want a thorough evaluation.",
@@ -33,6 +35,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "design-multi-decision-auto",
       "prompt": "/design --auto caching-layer",
@@ -48,6 +51,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "design-interactive-single-decision",
       "prompt": "/design plugin-architecture",
@@ -61,6 +65,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "explore-crystallize-to-decision",
       "prompt": "/explore should we use WebSockets or Server-Sent Events for our real-time notifications",
@@ -74,6 +79,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "lightweight-protocol-during-plan",
       "prompt": "/plan --auto docs/designs/DESIGN-caching-layer.md",
@@ -88,6 +94,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "auto-mode-loop-termination",
       "prompt": "/explore --auto --max-rounds=2 feasibility of WASM plugins",
@@ -102,6 +109,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "assumption-invalidation",
       "prompt": "Looking at the assumptions from the last design run — assumption A2 is wrong. We can't use Redis, it's being decommissioned next quarter. Please re-evaluate that decision.",
@@ -116,6 +124,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "tier-escalation-lightweight-to-heavyweight",
       "prompt": "/design --auto api-redesign",
@@ -130,6 +139,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "work-on-minimal-impact",
       "prompt": "/work-on --auto #42",
@@ -144,6 +154,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "scaling-ceiling-hit",
       "prompt": "/design --auto complex-platform-overhaul",
@@ -157,6 +168,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "cross-validation-conflict",
       "prompt": "/design --auto distributed-cache",
@@ -172,6 +184,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "undecided-result-costly-unattended",
       "prompt": "/decision --auto \"Which licence should this package be published under?\" (the repository is about to publish for the first time, wraps two MIT-licensed libraries, and nothing in it names a licence or says whether a patent grant is wanted)",
@@ -187,6 +200,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "unattended-cheap-choice-decided-provisionally",
       "prompt": "/decision --auto \"What should the local test helper in this branch be called: build_fixture, make_fixture or fixture_for?\" (the helper is new on this unpublished branch and used only by its own tests)",
@@ -200,6 +214,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "unattended-costly-choice-raised",
       "prompt": "/decision --auto \"Should the public API's error responses move from plain strings to a structured error object?\" (released clients parse the current strings; the evidence is split)",
@@ -212,6 +227,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "attended-run-decides-nothing-provisionally",
       "prompt": "/decision \"Which cache store should the build runner use: SQLite or Postgres?\" (an attended session; the evidence is a close call)",
@@ -230,6 +246,7 @@
       "run": "scripts/cases/decision-handoff.sh decision"
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "answering-run-resumes-open-session",
       "prompt": "/decision package licence (an earlier /explore run handed this decision back UNDECIDED; decision-package-licence is still open, its work/context.md names explore-package-licence as the attempt session, and the owner has since answered the question raised from it)",
@@ -241,6 +258,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "decision-answers-a-coordinators-leg",
       "tier": 2,

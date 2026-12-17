@@ -3,6 +3,7 @@
   "description": "Eval baseline for /charter, the first parent skill in the shirabe parent-skill pattern. Scenarios 1-6 (baseline-*) are the canonical shared eval baseline per Design Decision 4 in docs/designs/DESIGN-shirabe-progression-authoring.md; future parent skills (/scope, /work-on) copy-and-adapt these scenarios verbatim into their own evals.json until a future eval-format $ref mechanism mechanically retrofits the baseline. Scenarios 7-11 (us-*) cover /charter-specific PRD User Stories US-1, US-2, US-3a, US-3b, and US-4. Baseline scenarios use the 'baseline-' name prefix and appear first in the evals array; user-story scenarios use the 'us-' name prefix and follow.",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "baseline-slug-derivation",
       "prompt": "/charter the plugin cache invalidation work",
@@ -17,6 +18,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "baseline-malformed-state",
       "prompt": "/charter test-topic",
@@ -30,6 +32,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "baseline-child-internals-isolation",
       "prompt": "/charter test-topic",
@@ -44,6 +47,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "baseline-visibility-default",
       "prompt": "/charter test-topic",
@@ -58,6 +62,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "baseline-team-lead-discipline-loop-ordering",
       "prompt": "/charter test-topic",
@@ -72,6 +77,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "baseline-default-option-wording",
       "prompt": "/charter test-topic",
@@ -87,6 +93,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "us-1-cold-standalone-full-run",
       "prompt": "/charter test-topic",
@@ -108,6 +115,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "us-2-re-evaluation",
       "prompt": "/charter test-topic",
@@ -128,6 +136,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "us-3a-rejection-sub-shape",
       "prompt": "/charter test-topic",
@@ -146,6 +155,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "us-3b-abandonment-forced",
       "prompt": "/charter test-topic",
@@ -163,6 +173,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "us-4-manual-fallback-reviewer-redirect",
       "prompt": "/charter test-topic",
@@ -180,6 +191,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "r7-roadmap-declined-non-actionable",
       "prompt": "/charter test-topic",
@@ -194,6 +206,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "r7-informed-prompt-headed-for-execution",
       "prompt": "/charter test-topic",
@@ -208,6 +221,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "r7-negative-reading-still-invokes-roadmap",
       "prompt": "/charter test-topic",
@@ -222,6 +236,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "r7-roadmap-auto-mode-no-prompt",
       "prompt": "/charter test-topic --auto",
@@ -234,6 +249,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "ac10d-chain-proposal-triad",
       "prompt": "/charter test-topic",
@@ -247,6 +263,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "upstream-flag-consumed",
       "prompt": "/charter payment-retries --upstream docs/visions/VISION-platform.md",
@@ -265,6 +282,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "upstream-flag-bare-rejected",
       "prompt": "/charter payment-retries --upstream",
@@ -277,6 +295,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "upstream-flag-private-in-public-repo",
       "prompt": "/charter payment-retries --upstream tsukumogami/vision:docs/visions/VISION-platform.md",
@@ -290,6 +309,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 20,
       "name": "pre-authoring-notice-cold-start",
       "prompt": "/charter payment-retries",
@@ -303,6 +323,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 21,
       "name": "pre-authoring-notice-suppressed",
       "prompt": "/charter payment-retries --upstream docs/visions/VISION-platform.md",
@@ -315,6 +336,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 22,
       "name": "stale-validator-no-envelope-is-a-tool-error",
       "prompt": "/charter payment-retries",
@@ -328,6 +350,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 23,
       "name": "explore-handoff-enters-phase-1",
       "prompt": "/charter payment-retries",
@@ -344,6 +367,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 24,
       "name": "auto-undecided-matter-not-defaulted",
       "prompt": "/charter some-topic --auto -- a choice comes up that the evidence does not settle. Does the run take the recommended option?",

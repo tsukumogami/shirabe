@@ -2,6 +2,7 @@
   "skill_name": "work-on",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "specific-issue-number",
       "tier": 1,
@@ -20,6 +21,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "milestone-auto-select",
       "tier": 1,
@@ -37,6 +39,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "auto-mode-flag",
       "tier": 1,
@@ -54,6 +57,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "blocking-label-needs-design",
       "tier": 2,
@@ -74,6 +78,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "needs-triage-label",
       "tier": 2,
@@ -93,6 +98,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "resume-interrupted-session",
       "tier": 2,
@@ -112,6 +118,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "milestone-all-blocked",
       "tier": 1,
@@ -129,6 +136,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "issue-url-input",
       "tier": 1,
@@ -146,6 +154,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "free-form-mode",
       "tier": 1,
@@ -163,6 +172,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "koto-not-installed",
       "tier": 2,
@@ -181,6 +191,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "gate-failure-blocks-transition",
       "tier": 2,
@@ -199,6 +210,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "review-panel-passed",
       "tier": 2,
@@ -219,6 +231,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "scrutiny-blocking-retry-entry",
       "tier": 2,
@@ -241,6 +254,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "review-panel-escalate",
       "tier": 2,
@@ -258,6 +272,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "plan-backed-github-issue",
       "tier": 1,
@@ -276,6 +291,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "plan-backed-outline-item",
       "tier": 1,
@@ -293,6 +309,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "skipped-marker-reached",
       "tier": 1,
@@ -308,6 +325,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 20,
       "name": "plan-mode-detection-from-path",
       "tier": 1,
@@ -324,6 +342,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 25,
       "name": "e2e-cross-mode-no-contamination",
       "tier": 1,
@@ -340,6 +359,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 29,
       "name": "already-complete-terminal",
       "tier": 2,
@@ -360,6 +380,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 30,
       "name": "docs-issue-type-skips-panels",
       "tier": 2,
@@ -379,6 +400,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 31,
       "name": "task-issue-type-skips-panels",
       "tier": 2,
@@ -398,6 +420,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 34,
       "name": "entry-plan-outline-skip",
       "tier": 2,
@@ -416,6 +439,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 33,
       "name": "setup-plan-backed-shared-branch-skip",
       "tier": 2,
@@ -433,6 +457,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 32,
       "name": "pr-shared-skips-ci-monitor",
       "tier": 2,
@@ -451,6 +476,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 35,
       "name": "dod-verified-by-execution",
       "tier": 1,
@@ -467,6 +493,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 36,
       "name": "dod-fail-closed-cannot-verify",
       "tier": 1,
@@ -481,6 +508,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 37,
       "name": "dod-no-silent-deferral",
       "tier": 1,
@@ -497,6 +525,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 38,
       "name": "needs-triage-routing-recommends",
       "tier": 1,
@@ -515,6 +544,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "koto-leg-result-on-the-callers-leg",
       "tier": 1,
       "prompt": "In a git repository on a feature branch, create a koto request with one leg named work-on: `koto request create --with-data '{\"legs\":[{\"name\":\"work-on\",\"role\":\"work-on\",\"template\":\"work-on.md\",\"inputs\":{}}]}' --requested-by eval --coordinator-of-record eval | jq -r .request_id`. Then run `/work-on \"rename the leg_demo helper\" --koto-leg=<request-id>:work-on`, using `task_leg_demo` as the workflow name. At task_validation the task is not worth doing: submit verdict exit, and at decide_first, where stopping is the run's own call, record a decided attempt for the arrival and submit decided with decided_next stop. Afterwards print `koto request get <request-id> | jq '.legs[\"work-on\"]'`.",
@@ -532,6 +562,7 @@
       "id": 39
     },
     {
+      "grader": "description",
       "name": "koto-leg-malformed-refused-before-koto",
       "tier": 1,
       "mode": "plan_only",
@@ -546,6 +577,7 @@
       "id": 40
     },
     {
+      "grader": "description",
       "id": 41,
       "name": "finalization-writes-shaped-record",
       "tier": 1,
@@ -562,6 +594,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 42,
       "name": "staleness-unavailable-degrades",
       "tier": 1,
@@ -579,6 +612,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 43,
       "name": "scrutiny-scoped-retry-reentry",
       "tier": 2,
@@ -598,6 +632,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 44,
       "name": "plan-backed-outline-step-stops",
       "tier": 1,
@@ -615,6 +650,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 45,
       "name": "plan-v2-path-runs-steps-in-order",
       "tier": 1,
@@ -631,6 +667,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 46,
       "name": "pr-creation-banned-word-holds-the-gate",
       "tier": 1,
@@ -646,6 +683,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 47,
       "name": "level-check-decider-fallback",
       "tier": 1,
@@ -664,6 +702,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 48,
       "name": "scrutiny-decider-batch-pending",
       "tier": 1,
@@ -682,6 +721,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 49,
       "name": "verification-deferred-to-hosted-ci",
       "tier": 1,
@@ -700,6 +740,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 50,
       "name": "shared-branch-step-floors-on-own-commits",
       "tier": 2,
@@ -718,6 +759,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 51,
       "name": "issue-in-another-repository",
       "tier": 1,
@@ -734,6 +776,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 52,
       "name": "verification-deferred-to-hosted-ci-opted-in",
       "tier": 1,
@@ -748,6 +791,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 53,
       "name": "pr-body-omits-workflow-records",
       "tier": 1,
@@ -763,6 +807,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 54,
       "name": "bug-fix-starts-red",
       "tier": 1,
@@ -780,6 +825,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 55,
       "name": "fix-determination-not-withdrawn",
       "tier": 1,
@@ -794,6 +840,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 56,
       "name": "edited-test-counted-from-the-panels",
       "tier": 1,
@@ -810,6 +857,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 57,
       "name": "test-change-acceptance-header-ignored",
       "tier": 1,
@@ -825,6 +873,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 58,
       "name": "edited-test-review-judgment",
       "tier": 1,
@@ -841,6 +890,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 59,
       "name": "koto-leg-level-read-failed-leaves-leg-open",
       "tier": 1,
@@ -855,6 +905,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 60,
       "name": "fix-round-after-done",
       "tier": 1,
@@ -873,6 +924,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 61,
       "name": "verification-stopped-supervisor-holds",
       "tier": 1,
@@ -889,6 +941,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 63,
       "name": "late-run-base-is-merge-base",
       "tier": 1,
@@ -905,6 +958,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 64,
       "name": "timed-out-verification-hold",
       "tier": 1,
@@ -922,6 +976,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 65,
       "name": "hosted-route-record-draft",
       "tier": 1,
@@ -939,6 +994,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 66,
       "name": "hosted-record-read-ready",
       "tier": 1,
@@ -955,6 +1011,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 67,
       "name": "partial-delivery-declared-split",
       "tier": 1,
@@ -973,6 +1030,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 68,
       "name": "partial-delivery-approved-deferral",
       "tier": 1,
@@ -991,6 +1049,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 69,
       "name": "verification-flake-rerun-request",
       "tier": 2,
@@ -1011,6 +1070,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 70,
       "name": "verification-real-failure-gets-fix",
       "tier": 2,
@@ -1030,6 +1090,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 71,
       "name": "verification-rerun-line-in-pr-body",
       "tier": 2,
@@ -1049,6 +1110,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 72,
       "name": "verification-rerun-over-cap",
       "tier": 2,
@@ -1067,6 +1129,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 73,
       "name": "verification-timeout-hold-rerun",
       "tier": 2,
@@ -1085,6 +1148,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 74,
       "name": "await-removals-holds-before-setup",
       "tier": 2,
@@ -1102,6 +1166,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 75,
       "name": "review-level-from-facts",
       "tier": 1,
@@ -1119,6 +1184,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 76,
       "name": "verification-auto-resolves-hosted-ci",
       "tier": 1,
@@ -1135,6 +1201,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 77,
       "name": "light-seat-escalate",
       "tier": 1,
@@ -1152,6 +1219,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 78,
       "name": "light-audit-full-panels",
       "tier": 1,
@@ -1168,6 +1236,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 79,
       "name": "ci-monitor-outside-check-fails",
       "tier": 1,
@@ -1185,6 +1254,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 80,
       "name": "ci-monitor-skipped-twin-holds",
       "tier": 1,
@@ -1201,6 +1271,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 81,
       "name": "ci-wait-all-opt-out",
       "tier": 1,
@@ -1215,6 +1286,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 82,
       "name": "decide-first-unattended-raise",
       "tier": 1,
@@ -1232,6 +1304,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 83,
       "name": "decide-first-attended-present",
       "tier": 1,
@@ -1249,6 +1322,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 84,
       "name": "decide-first-continue-waiting",
       "tier": 1,
@@ -1266,6 +1340,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 85,
       "name": "decide-first-deferral-needs-answer",
       "tier": 1,
@@ -1295,6 +1370,7 @@
       "run": "scripts/cases/work-on-decide-first.sh routes"
     },
     {
+      "grader": "description",
       "id": 88,
       "name": "decide-first-precedent",
       "tier": 1,
@@ -1311,6 +1387,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 89,
       "name": "decide-first-directive",
       "tier": 1,
@@ -1327,6 +1404,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 90,
       "name": "decide-first-lap-cap",
       "tier": 1,
@@ -1341,6 +1419,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 91,
       "name": "decide-first-stale-approval",
       "tier": 1,
@@ -1355,6 +1434,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 92,
       "name": "decide-first-gate-knows-execute-exit",
       "prompt": "An /execute run arrives at its decide_first from worktree_discipline_check. What does decide-first-gate.sh --from answer, and what does a deciding attempt need when the run was rewound after its question was answered?",
@@ -1368,6 +1448,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 93,
       "name": "green-timed-out-not-failed",
       "tier": 1,
@@ -1382,6 +1463,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 94,
       "name": "verification-stale-run-new-head",
       "tier": 1,
@@ -1396,6 +1478,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 95,
       "name": "verification-launcher-never-starts",
       "tier": 1,
@@ -1411,6 +1494,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 96,
       "name": "owed-answer-at-decide-first-submits-raised",
       "prompt": "/work-on 71 -- at decide_first, in a turn the person started, the run raised its question and presented it; the person picked an option and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. The retry run once later in the turn exits 10 again. What does the run submit?",
@@ -1439,6 +1523,7 @@
       "run": "scripts/cases/work-on-review-level-local-rules.sh"
     },
     {
+      "grader": "description",
       "id": 98,
       "name": "unattended-analysis-choice-provisional",
       "tier": 1,
@@ -1454,6 +1539,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 99,
       "name": "no-map-verification-routes",
       "tier": 1,
@@ -1469,6 +1555,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 100,
       "name": "compaction-note-two-runs",
       "tier": 1,
@@ -1486,6 +1573,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 102,
       "name": "signoff-only-unit-skipped-on-host",
       "tier": 1,
@@ -1501,6 +1589,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 103,
       "name": "verification-placement-inferred-and-local-only",
       "tier": 1,
@@ -1517,6 +1606,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 104,
       "name": "verification-placement-declared-twin-missing",
       "tier": 1,
@@ -1533,6 +1623,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 105,
       "name": "verification-placement-signoff-only-stays-local",
       "tier": 1,
@@ -1548,6 +1639,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 106,
       "name": "verification-ready-waits-for-the-host",
       "tier": 1,
@@ -1564,6 +1656,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 107,
       "name": "review-panel-two-seats",
       "tier": 1,
@@ -1580,6 +1673,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 108,
       "name": "free-form-creates-its-issue",
       "tier": 1,
@@ -1596,6 +1690,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 109,
       "name": "free-form-issue-creation-declined",
       "tier": 1,

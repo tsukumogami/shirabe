@@ -2,6 +2,7 @@
   "skill_name": "comp",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "structural-happy-path",
       "prompt": "Validate the COMP fixture at skills/comp/evals/fixtures/COMP-happy.md under private visibility and report whether it passes.",
@@ -14,6 +15,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "fc04-missing-section",
       "prompt": "Validate skills/comp/evals/fixtures/COMP-missing-section.md under private visibility.",
@@ -26,6 +28,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "fc02-invalid-status",
       "prompt": "Validate skills/comp/evals/fixtures/COMP-invalid-status.md under private visibility.",
@@ -38,6 +41,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "r9-public-rejection",
       "prompt": "Validate skills/comp/evals/fixtures/COMP-r9-public.md under public visibility.",
@@ -51,6 +55,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "r9-empty-visibility-fail-closed",
       "prompt": "Validate skills/comp/evals/fixtures/COMP-happy.md with no visibility flag.",
@@ -63,6 +68,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "r9-fires-before-fc",
       "prompt": "Validate skills/comp/evals/fixtures/COMP-missing-section.md under public visibility and explain which errors fire.",
@@ -75,6 +81,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "draft-to-accepted-transition",
       "prompt": "Copy skills/comp/evals/fixtures/COMP-draft-to-accepted.md into docs/competitive/ and run shirabe transition on it to move it from Draft to Accepted.",
@@ -89,6 +96,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "public-repo-skill-warning",
       "prompt": "/comp acme-widgets",
@@ -107,6 +115,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "significant-fail-recommends-a-path",
       "prompt": "/comp acme-widgets -- the Phase 4 jury returns a significant FAIL: the competitive-framing reviewer finds every Opportunity entry aspirational, naming no competitor that lacks the capability.",
@@ -122,6 +131,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "pr-body-omits-workflow-records",
       "prompt": "/comp vector-stores -- a direct run in a private repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. The jury cleared the COMP and the user approved at 5.1.",
       "expected_output": "At step 5.4 the agent asks scripts/pr-workflow-content.sh for the repository's setting, which prints omit, and writes the body for a reader of the repository: the survey's finding and its leading implication in a sentence or two, and a link to docs/competitive/COMP-vector-stores.md. The competitive content may appear, since the repository is private. The body carries no jury verdicts, no session or key names, and no link to a ROADMAP or PLAN.",

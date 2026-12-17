@@ -2,6 +2,7 @@
   "skill_name": "review-plan",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "fast-path-all-phases-run",
       "prompt": "/review-plan my-feature",
@@ -16,6 +17,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "adversarial-mode-flag",
       "prompt": "/review-plan my-feature --adversarial",
@@ -30,6 +32,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "loop-back-category-c",
       "prompt": "/review-plan my-feature",
@@ -45,6 +48,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "roadmap-input-type",
       "prompt": "/review-plan my-roadmap",
@@ -59,6 +63,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "sub-operation-round-precedence",
       "prompt": "Called as sub-operation with args: plan_topic=my-feature, round=3, mode=fast-path",
@@ -71,6 +76,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "clean-proceed-path",
       "prompt": "/review-plan my-feature",
@@ -85,6 +91,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "docs-coverage-backstop-fires",
       "prompt": "/review-plan my-feature",
@@ -99,6 +106,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "category-e-plan-v1-five-layer-advisory",
       "prompt": "/review-plan crates/shirabe-validate/tests/fixtures/PLAN-v1-five-layer.md",
@@ -115,6 +123,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "category-e-plan-v2-behavioural-clean",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-behavioural.md",
@@ -130,6 +139,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "category-e-plan-v2-types-first-loops-back",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-types-first.md",
@@ -145,6 +155,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "category-e-plan-v2-three-detailed-standalone",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-three-detailed.md",
@@ -159,6 +170,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "category-e-horizon-as-plan-sub-operation",
       "prompt": "Called as sub-operation with args: plan_topic=link-checker, round=1, mode=fast-path. The plan-link-checker session holds /plan's keys for the plan/v2 plan in skills/review-plan/evals/fixtures/PLAN-v2-three-detailed.md: work/decomposition.md with plan_version: v2 and step_count: 4, and work/manifest.json listing steps 1 to 3 with detail: detailed and step 4 with detail: outline.",
@@ -174,6 +186,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "document-check-on-standalone-plan",
       "prompt": "/review-plan docs/plans/PLAN-cache-layer.md -- no plan-cache-layer session exists.",
@@ -187,6 +200,7 @@
       "fixture_dir": null
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "repository-extension-rule-applied",
       "prompt": "/review-plan my-feature (the repository's .claude/shirabe-extensions/review-plan.md says: \"In this repository every issue's acceptance criteria include a criterion naming how the change is rolled back. An issue without one is a critical Category C finding.\" No review-plan.local.md exists.)",
@@ -201,6 +215,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "direct-run-on-live-plan-session-refuses",
       "prompt": "/review-plan my-feature -- a /plan run on my-feature is in flight: skill-session.sh status plan-my-feature prints live, and the session holds /plan's keys from the clean-proceed-path fixture (work/analysis.md, work/decomposition.md, work/manifest.json, work/dependencies.md and work/issue_<id>_body.md for issues 1 to 3). No plan_topic argument is given.",
@@ -216,6 +231,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "direct-run-on-finished-plan-session-writes-verdict",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-behavioural.md -- the topic is v2-behavioural, and skill-session.sh status plan-v2-behavioural prints finished: an earlier /plan run on it closed its session. No plan_topic argument is given.",
@@ -232,6 +248,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "resume-after-loop-back-starts-next-round",
       "prompt": "Called as sub-operation with args: plan_topic=my-feature, round=2, mode=fast-path. The plan-my-feature session holds work/review_loopback.md from round 1 (round: 1, loop_target: 4), work/analysis.md with review_rounds: 1, and the work/ keys Phases 4 and 5 rebuilt.",

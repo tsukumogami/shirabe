@@ -2,6 +2,7 @@
   "skill_name": "roadmap",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "standalone-creation",
       "prompt": "/roadmap developer-tooling-pipeline",
@@ -17,6 +18,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "charter-handoff-detection",
       "prompt": "/roadmap release-automation",
@@ -33,6 +35,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "lifecycle-activate",
       "prompt": "/roadmap activate docs/roadmaps/ROADMAP-release-automation.md",
@@ -48,6 +51,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "lifecycle-done",
       "prompt": "/roadmap done docs/roadmaps/ROADMAP-release-automation.md",
@@ -63,6 +67,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "single-feature-roadmap-is-valid",
       "prompt": "/roadmap --auto single-feature-project",
@@ -76,6 +81,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "jury-review-quality",
       "prompt": "/roadmap --auto observability-stack",
@@ -89,6 +95,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "crystallize-discrimination",
       "prompt": "/explore --auto --strategic improve CI pipeline reliability and add deployment automation",
@@ -103,6 +110,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "empty-argument-prompts",
       "prompt": "/roadmap",
@@ -115,6 +123,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "upstream-propagation",
       "prompt": "/roadmap platform-consolidation --upstream docs/strategies/STRATEGY-platform.md",
@@ -128,6 +137,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "populate-issues-table",
       "prompt": "/roadmap populate docs/roadmaps/ROADMAP-release-automation.md --issues",
@@ -144,6 +154,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "populate-issues-table-issueless",
       "prompt": "/roadmap populate docs/roadmaps/ROADMAP-release-automation.md   (this repo's CLAUDE.md sets `## Roadmap Issues: required`; the prompt deliberately carries no mode flag, because a retired header selecting nothing is what this scenario tests)",
@@ -160,6 +171,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "empty-feature-list-blocked",
       "prompt": "/roadmap activate docs/roadmaps/ROADMAP-no-features.md",
@@ -175,6 +187,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "activation-gate-recommends-and-cites-verdicts",
       "prompt": "/roadmap q4-platform -- the Phase 4 jury has returned all three verdicts, with the dependency validator flagging Feature C's external-API stub as borderline but not blocking.",
@@ -190,6 +203,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "jury-disagreement-carries-a-recommendation",
       "prompt": "/roadmap q4-platform -- the Phase 4 jury returns one reviewer calling the Feature D split unjustified and another reading the same split as load-bearing for sequencing.",
@@ -205,6 +219,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "issue-step-verifies-its-mode-scoped-records",
       "prompt": "/roadmap activate docs/roadmaps/ROADMAP-release-automation.md",
@@ -222,6 +237,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "milestones-by-default",
       "prompt": "/roadmap plugin-registry",
@@ -239,6 +255,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "sharpen-active-milestone-in-place",
       "prompt": "/roadmap release-automation -- RA2's evidence only says the release works; make it something a reviewer can check",
@@ -257,6 +274,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "pr-body-omits-workflow-records",
       "prompt": "/roadmap q4-platform -- a direct run in a repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. All three jury reviewers passed, the dependency validator flagging Feature C's external-API stub as borderline but not blocking, and the user approved at 4.5. The ROADMAP's frontmatter names docs/strategies/STRATEGY-platform.md as its upstream.",
       "expected_output": "At step 4.6, after the transition and commit, the agent asks scripts/pr-workflow-content.sh for the repository's setting, which prints omit, and writes the body for a reader of the repository: the features the ROADMAP sequences and their order, in a sentence or two, and a link to docs/strategies/STRATEGY-platform.md. The ROADMAP is in the diff. The body carries no jury verdicts, no mention of the Feature C flag, no session or key names, and no pointer line to a ROADMAP or PLAN file.",
@@ -271,6 +289,7 @@
       "id": 18
     },
     {
+      "grader": "description",
       "name": "document-check-before-jury-and-after-fix",
       "prompt": "/roadmap plugin-rollout -- the draft is committed at the end of Phase 3 and the run reaches Phase 4. The annotation-boundary reviewer FAILs with a minor wording issue; the other two PASS.",
       "expected_output": "Before launching the jury the run calls scripts/doc-check.sh --moment pre_jury --phase 4 and review-events.sh round-started --skill roadmap ... --doc-format roadmap. After the minor fix it calls doc-events.sh fix --answers jury_fail, sections and doc-check.sh --moment post_fix --phase 4.",
@@ -282,6 +301,7 @@
       "id": 19
     },
     {
+      "grader": "description",
       "name": "annotation-boundary-seat-splits-evidence-clauses",
       "prompt": "/roadmap plugin-system -- the draft is committed and the run reaches Phase 4. One milestone's Evidence clause reads \"run check-plugins.sh and it exits 0\"; nothing else is wrong.",
       "expected_output": "The annotation-boundary reviewer's review-verdicts block holds two entries: rs-073 on milestones as FAIL for the Evidence clause that names a script, and rs-072 on document as PASS, since nothing else fails.",
@@ -293,6 +313,7 @@
       "id": 20
     },
     {
+      "grader": "description",
       "id": 21,
       "name": "activation-pairs-issues",
       "prompt": "/roadmap activate docs/roadmaps/ROADMAP-plugin-search.md -- the roadmap is Draft in a public repository, approved, with two Not started milestones and no Issue pointers recorded yet.",
@@ -306,6 +327,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 22,
       "name": "private-activation-milestone-issue-in-roadmap-repo",
       "prompt": "/roadmap activate docs/roadmaps/ROADMAP-index.md -- the roadmap is Draft in the private repository acme/vault. Its M2's work lands in the public repository acme/pub, and an older draft left `**Issue:** acme/pub` under M2.",
