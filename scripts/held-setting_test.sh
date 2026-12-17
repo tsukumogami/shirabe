@@ -89,10 +89,23 @@ run maybe --entry
 run -unset-
 [ -z "$ERR" ] && ok "without --entry, unset prints nothing on stderr" || bad "without --entry, unset" "err=[$ERR]"
 
-# The one reader: no other shell script expands the variable. Tests set it
+# The one reader: no other shell script reads the variable. Tests set it
 # for the scripts they run, and a next= line may name it; neither reads it.
+# A read is an expansion, a printenv or env lookup, an awk ENVIRON lookup,
+# or a name handed to indirect expansion; the pattern covers each shape.
+READ_RE='\$\{?SHIRABE_HELD_PR|printenv[[:space:]]+SHIRABE_HELD_PR|env[[:space:]]*\|.*SHIRABE_HELD_PR|ENVIRON\[.SHIRABE_HELD_PR|=[[:space:]]*["'\'']?SHIRABE_HELD_PR["'\'']?[[:space:]]*;?[[:space:]]*.*\$\{!'
+MISSED=
+for shape in 'v=$SHIRABE_HELD_PR' 'v=${SHIRABE_HELD_PR:-}' 'v=$(printenv SHIRABE_HELD_PR)' \
+    'v=$(env | grep SHIRABE_HELD_PR)' "awk 'BEGIN{print ENVIRON[\"SHIRABE_HELD_PR\"]}'" \
+    'n=SHIRABE_HELD_PR; v=${!n}'; do
+    grep -qE "$READ_RE" <<<"$shape" || MISSED="$MISSED [$shape]"
+done
+[ -z "$MISSED" ] && ok "the one-reader pattern matches every read shape" || bad "the one-reader pattern" "missed:$MISSED"
+grep -qE "$READ_RE" <<<'next=set SHIRABE_HELD_PR to on or off' \
+    && bad "the one-reader pattern" "matched a next= line that only names the variable" \
+    || ok "the one-reader pattern does not match a line that only names the variable"
 if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    READERS=$(git -C "$ROOT" grep --untracked -lE '\$\{?SHIRABE_HELD_PR' -- '*.sh' ':!*_test.sh' | LC_ALL=C sort | tr '\n' ' ')
+    READERS=$(git -C "$ROOT" grep --untracked -lE "$READ_RE" -- '*.sh' ':!*_test.sh' | LC_ALL=C sort | tr '\n' ' ')
     WANT='scripts/held-setting.sh '
     [ "$READERS" = "$WANT" ] && ok "held-setting.sh is the only script that reads SHIRABE_HELD_PR" \
         || bad "the one reader" "scripts naming it: [$READERS]"
