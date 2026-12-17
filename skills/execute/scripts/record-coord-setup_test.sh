@@ -52,6 +52,18 @@
 #                                  coordination-pr-closed; a --coordination-pr
 #                                  other than the recorded one: mismatch
 #   empty optional values          the same as leaving the flags out
+#   held pull requests on          the held coordination PR starts a new run
+#                                  and its plan entry is created empty, then
+#                                  kept; released, the lookup misses it; an
+#                                  entry naming another plan, a handed PR
+#                                  other than the held one, or a recorded PR
+#                                  the record no longer holds stops
+#                                  coordination-pr-mismatch after a next=
+#                                  line naming the held PR; off, the record
+#                                  is untouched; a started run with no record
+#                                  is rebuilt from the plan entry (source
+#                                  record) when it lists every owned node PR,
+#                                  else recovery-unproven
 #   two repositories               repos sorted and comma-joined
 #   isolated in one worktree       a linked worktree of repo-a with a node in
 #                                  repo-b stops worktree-isolated before any
@@ -101,6 +113,8 @@ command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
 
 # shellcheck source=coord-test-helpers.sh
 . "$SCRIPT_DIR/coord-test-helpers.sh"
+# Held pull requests read as off unless a case turns them on.
+export SHIRABE_HELD_PR=off
 
 S=execute-t
 URL10="https://github.com/acme/repo-a/pull/10"
@@ -458,6 +472,134 @@ run_setup
 [ "$RC" -eq 0 ] && grep -qx "plan_abs=$ABS0" <<<"$OUT" \
     && pass "and with the PLAN's directory gone too, plan_abs is still the same path" \
     || fail "plan dir gone: rc=$RC out=[$OUT] stderr=[$(tail -1 "$CASE/stderr")]"
+
+# --- held pull requests on: the coordination PR is the plan's held PR --------------
+
+# The fleet's record, in the case's koto store (session fleet-<id>), keyed as
+# held-lib.sh keys it.
+FLEET_CTX() { printf '%s' "$CASE/ctx/fleet-$CT_FLEET"; }
+# held_entry <n> <branch> [state] [plan] -- acme/repo-a#<n> held by the fleet.
+held_entry() {
+    mkdir -p "$(FLEET_CTX)/held/acme/repo-a"
+    jq -nc --argjson n "$1" --arg b "$2" --arg s "${3:-held}" --arg p "${4:-}" \
+        '{branch: $b, issue: null, number: $n, plan: (if $p == "" then null else $p end), repo: "acme/repo-a", state: $s}' \
+        > "$(FLEET_CTX)/held/acme/repo-a/$1.json"
+}
+# plan_entry <n> <nodes-json> -- the plan entry for acme/repo-a#<n>.
+plan_entry() {
+    mkdir -p "$(FLEET_CTX)/plan/acme/repo-a"
+    jq -nc --argjson n "$1" --argjson nodes "$2" '{repo: "acme/repo-a", number: $n, nodes: $nodes}' \
+        > "$(FLEET_CTX)/plan/acme/repo-a/$1.json"
+}
+# held_stopped <label> <code> -- exit 71, stop=<code> after a next= line,
+# nothing written in the run's session.
+held_stopped() {
+    if [ "$RC" -eq 71 ] && [ "$(tail -1 <<<"$OUT")" = "stop=$2" ] && grep -q '^next=' <<<"$OUT" && [ -z "$(written)" ]; then
+        pass "$1: next= then stop=$2, nothing written"
+    else
+        fail "$1: rc=$RC out=[$OUT] written=[$(written | tr '\n' ' ')] stderr=[$(tail -1 "$CASE/stderr")]"
+    fi
+}
+
+# #10 held on the coordination branch: a new run, and its plan entry created
+# empty in the fleet's record.
+setup_case held-new
+held_entry 10 "$CT_CB"
+SHIRABE_HELD_PR=on run_setup
+[ "$RC" -eq 0 ] && grep -qx record=new <<<"$OUT" \
+    && [ "$(jq -c . "$(FLEET_CTX)/plan/acme/repo-a/10.json" 2>/dev/null)" = '{"nodes":[],"number":10,"repo":"acme/repo-a"}' ] \
+    && pass "held=on: the held coordination PR starts a new run and its plan entry is created empty" \
+    || fail "held-new: rc=$RC out=[$OUT] plan=[$(cat "$(FLEET_CTX)/plan/acme/repo-a/10.json" 2>/dev/null)] stderr=[$(tail -1 "$CASE/stderr")]"
+plan_entry 10 '[{"repo":"acme/repo-a","number":11,"head":"impl/t-pr-repo-a-core"}]'
+SHIRABE_HELD_PR=on run_setup
+[ "$RC" -eq 0 ] && grep -qx record=existing <<<"$OUT" \
+    && [ "$(jq -c '.nodes | length' "$(FLEET_CTX)/plan/acme/repo-a/10.json")" = 1 ] \
+    && pass "held=on: a later invocation keeps the plan entry as it is" \
+    || fail "held-new later: rc=$RC out=[$OUT] plan=[$(cat "$(FLEET_CTX)/plan/acme/repo-a/10.json")]"
+no_remote_write "held=on, a new run"
+
+# The record released the coordination PR: the ownership lookup no longer
+# finds it (coordination-pr-missing), and no plan entry is written.
+setup_case held-released
+held_entry 10 "$CT_CB" released
+SHIRABE_HELD_PR=on run_setup
+stopped "held=on, the coordination PR's entry reads released" coordination-pr-missing
+[ ! -e "$(FLEET_CTX)/plan" ] && pass "held=on, released: no plan entry written" || fail "held-released wrote a plan entry"
+
+# The record holds it, but names another plan's held PR:
+# coordination-pr-mismatch.
+setup_case held-other-plan
+held_entry 10 "$CT_CB" held "acme/repo-a#14"
+SHIRABE_HELD_PR=on run_setup
+held_stopped "held=on, the entry names another plan's held PR" coordination-pr-mismatch
+grep -q 'acme/repo-a#14' <<<"$OUT" && pass "held=on, another plan: the next= line names it" \
+    || fail "held-other-plan next: [$OUT]"
+
+# A handed --coordination-pr other than the held one: the next= line names
+# the PR the record holds for the plan.
+setup_case held-handed-differs
+held_entry 10 "$CT_CB"
+ct_pr "$CT_REPO" 14 docs/other
+ct_write_db
+SHIRABE_HELD_PR=on run_setup --coordination-pr "https://github.com/acme/repo-a/pull/14"
+held_stopped "held=on, a handed PR other than the held one" coordination-pr-mismatch
+grep -q 'next=.*acme/repo-a#10' <<<"$OUT" && pass "held=on, handed differs: the next= line names acme/repo-a#10" \
+    || fail "held-handed-differs next: [$OUT]"
+
+# A later invocation whose recorded coordination PR the fleet's record no
+# longer holds stops the same way.
+setup_case held-later
+held_entry 10 "$CT_CB"
+SHIRABE_HELD_PR=on run_setup
+held_entry 10 "$CT_CB" withdrawn
+SHIRABE_HELD_PR=on run_setup
+[ "$RC" -eq 71 ] && [ "$(tail -1 <<<"$OUT")" = stop=coordination-pr-mismatch ] \
+    && pass "held=on, later: a recorded coordination PR the record no longer holds stops mismatch" \
+    || fail "held-later: rc=$RC out=[$OUT]"
+
+# held=off: the record is not read, so a coordination PR it doesn't hold is
+# recorded as before, and no plan entry is written.
+setup_case held-off
+SHIRABE_HELD_PR=off run_setup
+[ "$RC" -eq 0 ] && grep -qx record=new <<<"$OUT" && [ ! -e "$(FLEET_CTX)" ] \
+    && pass "held=off: nothing of the fleet's record is read or written" || fail "held-off: rc=$RC out=[$OUT]"
+
+# A started run with no record: rebuilt from the plan entry when it lists
+# every owned node PR on its node branch, with each head read live.
+setup_case held-recover
+held_entry 10 "$CT_CB"
+held_entry 11 "$BR_CORE"
+held_entry 12 "$BR_CLI"
+node_prs "$PLAIN_BODY" "$PLAIN_BODY"
+ct_write_db
+db_edit '(.prs[] | select(.number == 12) | .state) = "MERGED"'
+plan_entry 10 "$(jq -nc --arg a "$BR_CORE" --arg b "$BR_CLI" \
+    '[{repo: "acme/repo-a", number: 11, head: $a}, {repo: "acme/repo-a", number: 12, head: $b}]')"
+SHIRABE_HELD_PR=on run_setup
+if [ "$RC" -eq 0 ] && grep -qx record=recovered <<<"$OUT" \
+    && [ "$(val run/recovered | jq -c .)" = "{\"pr\":\"$URL10\",\"source\":\"record\"}" ] \
+    && [ "$(val "run/node/$CT_CORE" | jq -c '[.pr, .head, has("merged_head")]')" = "[11,\"$CT_HEAD\",false]" ] \
+    && [ "$(val "run/node/$CT_CLI" | jq -c '[.pr, .merged_head]')" = "[12,\"$CT_HEAD\"]" ] \
+    && [ "$(setup_val .coordination_pr)" = 10 ]; then
+    pass "held=on, a started run with no record is rebuilt from the plan entry (source record, merged node marked)"
+else
+    fail "held-recover: rc=$RC out=[$OUT] written=[$(written | tr '\n' ' ')] stderr=[$(tail -2 "$CASE/stderr")]"
+fi
+no_remote_write "held=on, recovered from the plan entry"
+
+# One owned node PR the plan entry doesn't list: not rebuilt.
+setup_case held-recover-short
+held_entry 10 "$CT_CB"
+held_entry 11 "$BR_CORE"
+held_entry 12 "$BR_CLI"
+node_prs "$PLAIN_BODY" "$PLAIN_BODY"
+ct_write_db
+plan_entry 10 "$(jq -nc --arg a "$BR_CORE" '[{repo: "acme/repo-a", number: 11, head: $a}]')"
+SHIRABE_HELD_PR=on run_setup
+[ "$RC" -eq 71 ] && grep -qx stop=recovery-unproven <<<"$OUT" && [ -z "$(written)" ] \
+    && grep -q "lists no PR for $CT_CLI" "$CASE/stderr" \
+    && pass "held=on, a plan entry missing an owned node PR stops recovery-unproven, nothing written" \
+    || fail "held-recover-short: rc=$RC out=[$OUT] stderr=[$(cat "$CASE/stderr")]"
 
 # --- the write set -------------------------------------------------------------------
 

@@ -742,6 +742,7 @@ case "$START_KIND" in
                 repos: ($repos | split(",")), mode: "coordinated", nodes: $nodes, run_lines: $lines}}') || exit 70
         VIEW="$DOC"
         ;;
+    recovered) VIEW="$RECOVER_DOC" ;;
     *) echo "$PROG: no start was decided" >&2; exit 70 ;;
 esac
 
@@ -831,7 +832,17 @@ rr_write() {
 case "$START_KIND" in
     existing) ;;
     new) rr_write setup "$DOC" ;;
+    recovered) rr_write recover "$RECOVER_DOC" ;;
 esac
+# With held pull requests on, the coordination PR's plan entry in the
+# fleet's record, which node-push.sh adds each node PR to: created empty when
+# the record holds none, kept as it is otherwise.
+if [ "$HELD" = on ]; then
+    "$BASH" "$HELD_PLAN" ensure --pr "$HOME_REPO#$C_NUM" --fleet "$FLEET_ID" </dev/null >/dev/null || {
+        echo "$PROG: the fleet's plan entry for $HOME_REPO#$C_NUM could not be written" >&2
+        exit 70
+    }
+fi
 # The follow-up, once the record it joins exists.
 [ -n "$FU_DOC" ] && rr_write follow-up "$FU_DOC"
 
