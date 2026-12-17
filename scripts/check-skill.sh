@@ -1268,6 +1268,7 @@ report_ready() {
             declared) echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason") (declared)" ;;
             skipfail)
                 echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason")"
+                suite_run_route_line check-skill "check-skill:$SKILL" "${suites[$NEXT]}"
                 fail "bash ${suites[$NEXT]} skipped itself under CI, and no row of scripts/ci/declared-skips.tsv declares it for check-skill:$SKILL"
                 ;;
             *)

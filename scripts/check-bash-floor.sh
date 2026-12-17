@@ -403,6 +403,7 @@ harness_verdict() {
         fail)
             HV_RESULT=self-skipped
             echo "check-bash-floor: $suite: $script skipped itself, CI is set, and no row of scripts/ci/declared-skips.tsv declares it${scope:+ for $scope}"
+            suite_run_route_line "check-bash-floor: $suite" "$scope" "$script"
             echo "::error title=bash 3.2 floor: $suite: $script::$script skipped itself under CI with no declaration: ${why//%/%25}"
             ;;
         *)

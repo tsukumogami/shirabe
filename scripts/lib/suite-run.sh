@@ -967,7 +967,7 @@ suite_run_declarations_load() {
         esac
         case "$scope" in
             check-skill:*)
-                if ! printf '%s\n' "${scope#check-skill:}" | grep -Eqx '[a-z0-9][a-z0-9-]*'; then
+                if ! grep -Eqx '[a-z0-9][a-z0-9-]*' <<<"${scope#check-skill:}"; then
                     echo "$label: $f: check-skill:<skill> names no skill" >&2
                     bad=1
                     continue
@@ -1028,7 +1028,7 @@ suite_run_stale_lines() {
     [ -n "$1" ] || return 0
     while IFS='	' read -r scope suite reason; do
         [ -n "$scope" ] && [ "$scope" = "$1" ] || continue
-        if printf '%s\n' "$2" | grep -Fqx -- "$suite"; then
+        if grep -Fqx -- "$suite" <<<"$2"; then
             printf 'stale declaration: %s %s\n' "$(suite_run_clean "$scope")" "$(suite_run_clean "$suite")"
         fi
     done <<EOF
@@ -1055,6 +1055,19 @@ suite_run_skip_decide() {
     return 0
 }
 
+# suite_run_route_line <label> <scope> <suite id>: the way past an undeclared
+# skip under CI, printed under its failure line. With a scope, a row of the
+# declarations naming the scope, the suite, the expected reason and why; with
+# none (several suites in one nested run), an entry of the suite's own, since
+# no row can declare a skip that has no scope.
+suite_run_route_line() {
+    if [ -n "$2" ]; then
+        echo "$1: if CI is expected to skip it, add a row to $SUITE_RUN_DECLARATIONS, four tab-separated fields: the scope ($2), the suite ($3), the expected reason (the start of its SUITE-SKIPPED: reason) and why CI is expected to skip it"
+    else
+        echo "$1: this run has no scope, so no row of $SUITE_RUN_DECLARATIONS can declare it; if CI is expected to skip it, give the suite a list entry or a run of its own and declare it there"
+    fi
+}
+
 # suite_run_skip_policy <scope> [<id prefix>]: see the header.
 suite_run_skip_policy() {
     local scope=$1 prefix=${2:-} label i=0 name why ran="" rc
@@ -1076,6 +1089,7 @@ suite_run_skip_policy() {
                     fail)
                         SR_SKIP_FAIL[$i]=1
                         echo "$label: $name skipped itself, CI is set, and no row of $SUITE_RUN_DECLARATIONS declares it${scope:+ for $scope}"
+                        suite_run_route_line "$label" "$scope" "$prefix$name"
                         echo "::error title=$(_sr_title "$name")::$name skipped itself under CI with no declaration: ${why//%/%25}"
                         ;;
                     *)

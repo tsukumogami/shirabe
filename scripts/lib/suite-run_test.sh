@@ -955,6 +955,11 @@ if [ $RC -eq 1 ] && [ "$(result sk)" = self-skipped ] \
 else
     bad "with CI=true an undeclared self-skip fails the run" "exit $RC; $(cat "$T/out")"
 fi
+route=$(grep '^run-suites: if CI is expected to skip it, add a row to ' "$T/out")
+case "$route" in
+    *"scripts/ci/declared-skips.tsv"*"the scope (scripts/ci/t.list)"*"the suite (sk)"*"the expected reason"*"SUITE-SKIPPED:"*"why CI is expected to skip it") ok "the failure names the way past it: a row of declared-skips.tsv with its scope, suite, expected reason and why" ;;
+    *) bad "the failure names the way past it: a row of declared-skips.tsv with its scope, suite, expected reason and why" "$(cat "$T/out")" ;;
+esac
 decl '# a comment\n\nscripts/ci/t.list\tsk\tno jq\tthe image has no jq\n'
 run_list CI=true
 if [ $RC -eq 0 ] && [ "$(result sk)" = "self-skipped (declared)" ] && ! grep -q '^::error' "$T/out"; then
@@ -1040,7 +1045,8 @@ for ci in "" true; do
 done
 env CI=true bash "$RUNNER" "$T/suites/sk.sh" "$T/suites/ok.sh" >"$T/out" 2>&1
 RC=$?
-if [ $RC -eq 1 ] && grep -q '^::error title=.*sk.sh::' "$T/out"; then
+if [ $RC -eq 1 ] && grep -q '^::error title=.*sk.sh::' "$T/out" \
+    && grep -q 'this run has no scope, so no row of scripts/ci/declared-skips.tsv can declare it' "$T/out"; then
     ok "several named suites apply the CI rule themselves: with CI=true an undeclared skip fails"
 else
     bad "several named suites apply the CI rule themselves: with CI=true an undeclared skip fails" "exit $RC; $(cat "$T/out")"
@@ -1051,6 +1057,47 @@ if [ $RC -eq 0 ]; then
     ok "  ... and with CI empty it is reported, not failed"
 else
     bad "  ... and with CI empty it is reported, not failed" "exit $RC; $(cat "$T/out")"
+fi
+
+echo "== a Python suite that skips itself: suite_skip.py =="
+if command -v python3 >/dev/null 2>&1; then
+    py_code=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.append(sys.argv[1]); import suite_skip; print(suite_skip.SUITE_SKIP_CODE)' "$HERE")
+    sh_code=$(bash -c '. "$1"; echo "$SUITE_SKIP_CODE"' _ "$HERE/suite-skip.sh")
+    if [ -n "$py_code" ] && [ "$py_code" = "$sh_code" ]; then
+        ok "suite_skip.py's SUITE_SKIP_CODE equals suite-skip.sh's ($sh_code)"
+    else
+        bad "suite_skip.py's SUITE_SKIP_CODE equals suite-skip.sh's" "python $py_code, bash $sh_code"
+    fi
+    # py_suite <name> <test body>: a unittest suite ending through the shim.
+    py_suite() {
+        printf 'import sys, unittest\nsys.path.append(sys.argv.pop(1))\nimport suite_skip\n%b\nsuite_skip.main()\n' "$2" > "$T/$1.py"
+    }
+    py_suite allskip '@unittest.skipUnless(False, "no tool here")\nclass T(unittest.TestCase):\n    def test_a(self): pass\n    def test_b(self): pass\n'
+    PYTHONDONTWRITEBYTECODE=1 python3 "$T/allskip.py" "$HERE" >"$T/out" 2>&1
+    RC=$?
+    if [ $RC -eq 87 ] && grep -qx 'SUITE-SKIPPED: no tool here (all 2 tests skipped)' "$T/out"; then
+        ok "a Python suite whose every test skipped exits 87 with one SUITE-SKIPPED: line"
+    else
+        bad "a Python suite whose every test skipped exits 87 with one SUITE-SKIPPED: line" "exit $RC; $(cat "$T/out")"
+    fi
+    py_suite mixed 'class T(unittest.TestCase):\n    def test_a(self): pass\n    @unittest.skip("not here")\n    def test_b(self): pass\n'
+    PYTHONDONTWRITEBYTECODE=1 python3 "$T/mixed.py" "$HERE" >"$T/out" 2>&1
+    RC=$?
+    if [ $RC -eq 0 ] && ! grep -q 'SUITE-SKIPPED' "$T/out"; then
+        ok "a Python suite with a test that ran exits 0 with no SUITE-SKIPPED: line"
+    else
+        bad "a Python suite with a test that ran exits 0 with no SUITE-SKIPPED: line" "exit $RC; $(cat "$T/out")"
+    fi
+    py_suite failing 'class T(unittest.TestCase):\n    def test_a(self): self.fail("no")\n    @unittest.skip("not here")\n    def test_b(self): pass\n'
+    PYTHONDONTWRITEBYTECODE=1 python3 "$T/failing.py" "$HERE" >"$T/out" 2>&1
+    RC=$?
+    if [ $RC -eq 1 ] && ! grep -q 'SUITE-SKIPPED' "$T/out"; then
+        ok "a Python suite with a failing test exits 1"
+    else
+        bad "a Python suite with a failing test exits 1" "exit $RC; $(cat "$T/out")"
+    fi
+else
+    echo "SKIP: the suite_skip.py cases need python3"
 fi
 
 echo "== the positional form =="
