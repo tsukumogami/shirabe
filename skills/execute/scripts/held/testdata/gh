@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# A gh stand-in for the held/ read-and-take suites. Not shipped behaviour: a
+# test puts this directory first on PATH. Modelled on
+# skills/coordinate/scripts/testdata/gh, narrowed to the calls held-read.sh,
+# held-open.sh, held-check.sh, held-withdraw.sh and held-release.sh make.
+#
+# It serves the JSON file $GH_DB, appends every call's arguments to
+# "$GH_DB.calls", and applies writes to the DB so a later read sees them:
+#
+#   {"login": "octo", "now": "2026-01-01T00:00:00Z", "here": "o/r" | null,
+#    "next_pr": 20,
+#    "repos": {"o/r": {"default_branch": "main"}},
+#    "issues": {"o/r#5": {"title": "...", "assignees": ["octo"],
+#                         "parent": "o/r#1" | null}},
+#    "prs": [{"repo", "number", "state": "OPEN|MERGED|CLOSED", "author",
+#             "baseRefName", "headRefName", "head_repo" (default: repo),
+#             "closes": ["o/r#5"], "updatedAt", "createdAt", "title", "body",
+#             "isDraft"}],
+#    "branches": {"o/r": {"main": "<sha>"}},
+#    "commits": {"<sha>": {"tree": "<sha>"}},
+#    "race": [<pr>, ...]   added to prs when the next pr create runs
+#    "fail": [{"match": "<substring of the call>", "rc": 1, "stderr": "...",
+#              "stdout": "...", "once": true}]}
+#
+# Served: api graphql (held-read.sh's one query), api user, api repos/R,
+# api repos/R/git/ref/heads/B, api repos/R/git/commits/SHA, api -X POST
+# repos/R/git/commits and repos/R/git/refs (422 `Reference already exists`
+# when the branch is in "branches"), repo view, issue view, pr list|view|
+# create|close. A trailing --jq is applied the way gh does. Every pr create
+# also appends its title and body, and every POST its fields, to
+# "$GH_DB.writes". Anything else exits 9.
+set -uo pipefail
+DB=${GH_DB:?}
+printf '%s\n' "$*" >>"$DB.calls"
+
+for i in $(jq -r '.fail // [] | keys[]' "$DB"); do
+    m=$(jq -r ".fail[$i].match" "$DB")
+    case "$*" in
+        *"$m"*)
+            out=$(jq -r ".fail[$i].stdout // empty" "$DB")
+            err=$(jq -r ".fail[$i].stderr // empty" "$DB")
+            rc=$(jq -r ".fail[$i].rc // 1" "$DB")
+            if [ "$(jq -r ".fail[$i].once // false" "$DB")" = true ]; then
+                jq ".fail |= (del(.[$i]))" "$DB" >"$DB.tmp" && mv "$DB.tmp" "$DB"
+            fi
+            [ -z "$out" ] || printf '%s\n' "$out"
+            [ -z "$err" ] || printf '%s\n' "$err" >&2
+            exit "$rc"
+            ;;
+    esac
+done
+
+JQ="" METHOD=GET POS=() F=()
+REPO="" HEAD="" BASE="" TITLE="" BODYFILE="" STATE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --jq|-q) JQ=$2; shift 2 ;;
+        -X|--method) METHOD=$2; shift 2 ;;
+        -f|-F|--raw-field|--field) F+=("$2"); shift 2 ;;
+        --repo|-R) REPO=$2; shift 2 ;;
+        --head) HEAD=$2; shift 2 ;;
+        --base) BASE=$2; shift 2 ;;
+        --title) TITLE=$2; shift 2 ;;
+        --body-file) BODYFILE=$2; shift 2 ;;
+        --state) STATE=$2; shift 2 ;;
+        --json|--limit) shift 2 ;;
+        --draft) shift ;;
+        *) POS+=("$1"); shift ;;
+    esac
+done
+
+field() { # field <name>: the value of a -f/-F name=value
+    local kv
+    for kv in ${F[@]+"${F[@]}"}; do
+        case "$kv" in "$1="*) printf '%s' "${kv#*=}"; return 0 ;; esac
+    done
+    return 1
+}
+emit() { if [ -n "$JQ" ]; then jq -r "$JQ"; else cat; fi; }
+put() { jq "$@" "$DB" >"$DB.tmp" && mv "$DB.tmp" "$DB"; }
+
+case "${POS[0]-} ${POS[1]-}" in
+    "api graphql")
+        key="$(field owner)/$(field name)#$(field number)"
+        jq -c --arg k "$key" '
+            . as $db
+            | def node: {number, state, updatedAt: (.updatedAt // $db.now), baseRefName,
+                         author: {login: .author},
+                         repository: {nameWithOwner: .repo, owner: {login: (.repo | split("/")[0])},
+                                      defaultBranchRef: {name: ($db.repos[.repo].default_branch // "main")}},
+                         headRepository: (if .head_repo == null then {nameWithOwner: .repo}
+                                          elif .head_repo == "" then null else {nameWithOwner: .head_repo} end)};
+              def closing($i): [$db.prs[] | select((.closes // []) | index($i))] | map(node)
+                               | {totalCount: length, nodes: .};
+            ($db.issues[$k]) as $i
+            | {data: {viewer: {login: $db.login},
+                      repository: {issue: (if $i == null then null else
+                        {assignees: {totalCount: ($i.assignees // [] | length), nodes: [($i.assignees // [])[] | {login: .}]},
+                         closedByPullRequestsReferences: closing($k),
+                         parent: (if ($i.parent // null) == null then null else
+                            {repository: {nameWithOwner: ($i.parent | split("#")[0])},
+                             closedByPullRequestsReferences: closing($i.parent)} end)} end)}}}' "$DB" | emit
+        ;;
+    "api user") jq -c '{login}' "$DB" | emit ;;
+    "api repos/"*)
+        path=${POS[1]#repos/}
+        case "$METHOD:$path" in
+            GET:*/*/git/ref/heads/*)
+                r=$(cut -d/ -f1-2 <<<"$path"); b=${path#*/git/ref/heads/}
+                jq -ce --arg r "$r" --arg b "$b" '.branches[$r][$b] // empty | {object: {sha: .}}' "$DB" | emit
+                ;;
+            GET:*/*/git/commits/*)
+                sha=${path##*/}
+                jq -ce --arg s "$sha" '.commits[$s] // empty | {sha: $s, tree: {sha: .tree}}' "$DB" | emit
+                ;;
+            POST:*/*/git/commits)
+                n=$(jq '.commits | length' "$DB")
+                sha=$(printf 'c%039d' "$n" | tr c f)
+                put --arg s "$sha" --arg t "$(field tree)" '.commits[$s] = {tree: $t}'
+                printf 'commit message=%s tree=%s parents=%s fields=%s\n' "$(field message)" "$(field tree)" "$(field 'parents[]')" "${F[*]}" >>"$DB.writes"
+                jq -nc --arg s "$sha" '{sha: $s}' | emit
+                ;;
+            POST:*/*/git/refs)
+                r=$(cut -d/ -f1-2 <<<"$path"); ref=$(field ref); b=${ref#refs/heads/}
+                printf 'ref %s\n' "$ref" >>"$DB.writes"
+                if [ "$(jq -r --arg r "$r" --arg b "$b" '.branches[$r][$b] // empty' "$DB")" != "" ]; then
+                    echo '{"message":"Reference already exists","status":"422"}'
+                    echo 'gh: Reference already exists (HTTP 422)' >&2
+                    exit 1
+                fi
+                put --arg r "$r" --arg b "$b" --arg s "$(field sha)" '.branches[$r][$b] = $s'
+                jq -nc --arg ref "$ref" --arg s "$(field sha)" '{ref: $ref, object: {sha: $s}}' | emit
+                ;;
+            GET:*/*)
+                jq -ce --arg r "$path" '.repos[$r] // empty | {default_branch}' "$DB" | emit || exit 1
+                ;;
+            *) echo "gh stub: unserved api $METHOD $path" >&2; exit 9 ;;
+        esac
+        ;;
+    "repo view")
+        jq -ce '.here // empty | {nameWithOwner: .}' "$DB" | emit || { echo "none of the git remotes point to a known host" >&2; exit 1; }
+        ;;
+    "issue view")
+        jq -ce --arg k "$REPO#${POS[2]}" '.issues[$k] // empty | {title}' "$DB" | emit || exit 1
+        ;;
+    "pr list")
+        st=$(tr 'a-z' 'A-Z' <<<"${STATE:-open}")
+        jq -c --arg r "$REPO" --arg h "$HEAD" --arg st "$st" '[.prs[] | select(.repo == $r and .headRefName == $h and ($st == "ALL" or .state == $st))
+            | {number, url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, author: {login: .author},
+               createdAt: (.createdAt // "2026-01-01T00:00:00Z"), isCrossRepository: ((.head_repo // .repo) != .repo), headRefName}]' "$DB" | emit
+        ;;
+    "pr view")
+        jq -ce --arg r "$REPO" --argjson n "${POS[2]}" '.prs[] | select(.repo == $r and .number == $n)
+            | {url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state}' "$DB" | emit || exit 1
+        ;;
+    "pr create")
+        body=$(cat "$BODYFILE")
+        { printf 'pr-title %s\n' "$TITLE"; printf 'pr-body %s\n' "$body"; } >>"$DB.writes"
+        put '.prs += (.race // []) | .race = []'
+        n=$(jq '.next_pr' "$DB")
+        closes=$(sed -n 's/^Closes #\([0-9][0-9]*\)\.$/\1/p' <<<"$body")
+        put --arg r "$REPO" --argjson n "$n" --arg h "$HEAD" --arg b "$BASE" --arg t "$TITLE" --arg body "$body" --arg c "$closes" '
+            .prs += [{repo: $r, number: $n, state: "OPEN", author: .login, baseRefName: $b, headRefName: $h,
+                      closes: (if $c == "" then [] else [$r + "#" + $c] end), updatedAt: .now,
+                      createdAt: .now, title: $t, body: $body, isDraft: true}] | .next_pr = $n + 1'
+        printf 'https://github.com/%s/pull/%s\n' "$REPO" "$n"
+        ;;
+    "pr close")
+        put --arg r "$REPO" --argjson n "${POS[2]}" '.prs |= map(if .repo == $r and .number == $n then .state = "CLOSED" else . end)'
+        ;;
+    *) echo "gh stub: unserved call: ${POS[*]-}" >&2; exit 9 ;;
+esac
+exit 0

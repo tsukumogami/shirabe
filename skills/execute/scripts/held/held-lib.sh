@@ -67,6 +67,11 @@
 #                           first use.
 #   hl_read <id> <key>      print the entry; rc 1 when absent, rc 2 when a
 #                           read failed or the entry isn't its key's shape
+#   hl_remove <id> <key>    drop one entry; rc 0 removed or absent, rc 1 a
+#                           refused key, rc 2 a koto call failed
+#   hl_set_state <id> <owner/repo> <number> <state>
+#                           rewrite a held/ entry's state; rc 1 no such entry
+#                           or a refused state, rc 2 a koto call failed
 #   hl_list_held <id> <owner> <repo>
 #                           print the repository's held/ entries, one compact
 #                           JSON object per line, sorted by number; nothing
@@ -89,6 +94,9 @@
 #                           refused branch or argument; 2 a read failed; 4
 #                           the push failed otherwise. Details at the
 #                           function.
+#   held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [recover]]
+#                           held_push with the commit taken from <source>,
+#                           HEAD or a local refs/heads/<branch>
 #
 # koto is `${KOTO_BIN:-koto}`. Callers set PROG and `set -uo pipefail`
 # themselves; messages go to stderr prefixed with PROG.
@@ -307,6 +315,60 @@ hl_read() {
     printf '%s' "$json" | jq -cS .
 }
 
+# hl_remove <id> <key> -- drop one entry (a pending/ entry once its pull
+# request is recorded). rc 0 removed or already absent, rc 1 a refused key,
+# rc 2 a koto call failed.
+hl_remove() {
+    local id="${1-}" key="${2-}" s rc=0
+    s=$(hl_session "$id") || { hl_say "the fleet id is not 32 lowercase hexadecimal characters"; return 1; }
+    hl_key_kind "$key" >/dev/null || { hl_say "the key is not in the fleet record's layout"; return 1; }
+    hl_koto context exists "$s" "$key" </dev/null >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *) hl_koto status "$s" </dev/null >/dev/null 2>&1 || return 0
+           hl_say "could not check $key in the fleet record"; return 2 ;;
+    esac
+    hl_koto context remove "$s" "$key" </dev/null >/dev/null 2>&1 \
+        || { hl_say "could not remove $key from the fleet record"; return 2; }
+    return 0
+}
+
+# hl_resolve_fleet <fleet-id|""> <session|""> -- print the fleet id a caller
+# named: the id itself, or the fleet_id of the session (scripts/fleet-id.sh
+# get), or nothing when neither names one (no record). rc 1 for an id or
+# session name that fails its grammar, rc 2 when the session's fleet_id
+# can't be read.
+hl_resolve_fleet() {
+    local id="${1-}" s="${2-}" out rc=0
+    if [ -n "$id" ]; then
+        hl_valid_id "$id" || return 1
+        printf '%s\n' "$id"
+        return 0
+    fi
+    [ -n "$s" ] || return 0
+    [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+    out=$(bash "$HL_DIR/../../../../scripts/fleet-id.sh" get "$s" </dev/null 2>/dev/null) || rc=$?
+    case "$rc" in
+        0) id="${out#fleet_id=}"; hl_valid_id "$id" || return 2; printf '%s\n' "$id" ;;
+        3) ;;
+        *) return 2 ;;
+    esac
+    return 0
+}
+
+# hl_set_state <id> <owner/repo> <number> <state> -- rewrite a held/ entry's
+# state, keeping its other fields. rc 1 when there is no such entry or the
+# state is refused, rc 2 when a koto call failed.
+hl_set_state() {
+    local id="${1-}" slug="${2-}" n="${3-}" state="${4-}" key entry rc=0
+    hl_valid_slug "$slug" && hl_valid_state "$state" || return 1
+    key=$(hl_key_held "${slug%%/*}" "${slug#*/}" "$n") || return 1
+    entry=$(hl_read "$id" "$key") || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    printf '%s' "$entry" | jq -c --arg s "$state" '.state = $s' | hl_write "$id" "$key"
+}
+
 hl_list_held() {
     local id="${1-}" owner="${2-}" repo="${3-}" s out keys key entry rc
     s=$(hl_session "$id") || { hl_say "the fleet id is not 32 lowercase hexadecimal characters"; return 1; }
@@ -461,14 +523,27 @@ hl_contested() {
 #   2  a read failed (git rev-parse, git ls-remote, the record, the setting)
 #   4  the push failed for another reason
 held_push() {
-    local target="${1-}" slug="${2-}" id="${3-}" recover="${4-}" oid remote hold=0
+    held_push_from HEAD "$@"
+}
+
+# held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [recover]]
+# -- held_push with the commit taken from <source> (HEAD or a local
+# refs/heads/<branch>) instead of HEAD: held-open.sh pushes a branch it built
+# without checking it out. Exits and output as held_push.
+held_push_from() {
+    local src="${1-}" target="${2-}" slug="${3-}" id="${4-}" recover="${5-}" oid remote hold=0
+    case "$src" in
+        HEAD) ;;
+        refs/heads/*) hl_valid_branch "${src#refs/heads/}" || { hl_say "the source is not HEAD or a local branch"; return 1; } ;;
+        *) hl_say "the source is not HEAD or a local branch"; return 1 ;;
+    esac
     held_branch_check "$target" || return 1
     hl_valid_branch "$target" || { hl_say "the branch $target is not one the record can hold"; return 1; }
     if [ -n "$slug$id" ]; then
         hl_valid_slug "$slug" || { hl_say "the repository is not owner/repo"; return 1; }
         [ -z "$id" ] || hl_valid_id "$id" || { hl_say "the fleet id is not 32 lowercase hexadecimal characters"; return 1; }
     fi
-    oid=$(git rev-parse HEAD) || { hl_say "git rev-parse HEAD failed"; return 2; }
+    oid=$(git rev-parse --verify -q "$src^{commit}") || { hl_say "git rev-parse $src failed"; return 2; }
     remote=$(git ls-remote origin "refs/heads/$target" </dev/null) \
         || { hl_say "git ls-remote origin failed"; return 2; }
     remote=$(printf '%s\n' "$remote" | awk 'NR == 1 { print $1 }')
@@ -484,7 +559,7 @@ held_push() {
             return 0
         fi
     fi
-    if git push -q origin "HEAD:refs/heads/$target" </dev/null >&2; then
+    if git push -q origin "$src:refs/heads/$target" </dev/null >&2; then
         printf 'result=pushed\n'
         return 0
     fi

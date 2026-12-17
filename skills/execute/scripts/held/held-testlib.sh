@@ -5,9 +5,10 @@
 #       Write a file-backed `koto` into <bin-dir>. Sessions are directories
 #       under $KST/sessions (the caller exports KST); a context key is a file
 #       under the session's ctx/. It answers status, init, context add (from
-#       stdin), exists, get and list --prefix, the calls held-lib.sh,
+#       stdin), exists, get, remove and list --prefix, the calls held-lib.sh,
 #       fleet-id.sh and the scripts under test make. Every init and add is
-#       logged to $KST/ops as `init <session>` or `add <session> <key>`.
+#       logged to $KST/ops as `init <session>` or `add <session> <key>`, and
+#       every remove as `remove <session> <key>`.
 #
 #   held_seed <session> <key> <value>
 #       Store a context key directly, as a session that already holds it.
@@ -36,6 +37,10 @@ case "$1 ${2-}" in
         mv -f "$tmp" "$d/$3/ctx/$4"
         echo "add $3 $4" >>"$KST/ops" ;;
     "context exists") [ -f "$d/$3/ctx/$4" ] ;;
+    "context remove")
+        [ -f "$d/$3/ctx/$4" ] || exit 1
+        rm -f "$d/$3/ctx/$4"
+        echo "remove $3 $4" >>"$KST/ops" ;;
     "context get") [ -f "$d/$3/ctx/$4" ] || exit 3; cat "$d/$3/ctx/$4" ;;
     "context list")
         p=""; [ "${4-}" = --prefix ] && p="$5"
