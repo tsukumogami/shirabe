@@ -13,7 +13,10 @@
 #   {kind, step, target, message, for, at}
 #
 #   kind     what put the item there, one lowercase word with hyphens (`need`
-#            for a reserved-step need need-check.sh routed up)
+#            for a reserved-step need need-check.sh routed up; `hook-stop`
+#            for a step the session took itself that a workspace hook
+#            stopped, such as its own lease force push, carrying the hook's
+#            message so the escalation target sees why)
 #   step     the step the item is about (merge, close, release, teardown, ...),
 #            the same shape
 #   target   what the step acts on (a pull request, issue or comment link),
@@ -35,7 +38,13 @@
 # that is empty, holds a control or format character (a line break or a
 # bidi override among them), or is over 500 characters is a usage error;
 # characters are counted as Unicode code points by jq, so the check reads
-# the same under any locale. Nothing here reads a token or an account name.
+# the same under any locale. A hook-stop item is the one exception for the
+# message: a hook's message is often several lines, so its control, format
+# and separator characters and its whitespace runs each become one space,
+# its ends are trimmed and it is cut to 500 characters; one left empty is
+# still a usage error. Its step is one of force-push, merge, close, release
+# and teardown, the steps a workspace hook stops. Nothing here reads a token
+# or an account name.
 #
 # Exit codes: 0 done; 2 a read or write failed; 64 usage.
 set -uo pipefail
@@ -69,6 +78,14 @@ one_line() {
 }
 if [ "$MODE" = add ]; then
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage
+    if [ "$KIND" = hook-stop ]; then
+        case "$STEP" in force-push|merge|close|release|teardown) ;; *) usage ;; esac
+        # A hook's message as one line: each run of control, format or
+        # separator characters and whitespace becomes one space, the ends
+        # are trimmed, and it is cut to 500 code points.
+        MESSAGE=$(jq -rn --arg v "$MESSAGE" \
+            '$v | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\s]+"; " ") | sub("^ +"; "") | sub(" +$"; "") | .[0:500] | sub(" +$"; "")') || usage
+    fi
     one_line "$ON" && one_line "$MESSAGE" || usage
     [ "$FOR_GIVEN" = 0 ] || one_line "$FOR" || usage
 else

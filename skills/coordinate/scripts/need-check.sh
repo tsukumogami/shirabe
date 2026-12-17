@@ -10,7 +10,9 @@
 # kinds need-lib.sh reads: credential <name>, access <owner>/<repo>, or
 # reserved-step <merge|release|close|teardown> <link>, reserved-step
 # transition <session> (a forced `koto next --to`) or reserved-step host
-# <absolute path> (a host change teardown refused).
+# <absolute path> (a host change teardown refused). need-lib.sh also parses
+# reserved-step force-push <pull request>, and this script always refuses it
+# (below).
 # It is refused when it is none of these, when its argument is anything but
 # what the kind takes, or when its argument matches the decision phrasing
 # list (phrasing-lib.sh): a choice goes to decision_raise, never into a need.
@@ -34,6 +36,18 @@
 # stored need names it as `question`. A raise that fails doesn't refuse the
 # need: it is stored with `unbacked` saying why, and the table marks the row.
 #
+# A force push is never a need: `reserved-step force-push <pull request>` is
+# refused whatever the grant answers, niwa absent included. A force push
+# with a lease (--force-with-lease naming the commit the branch is expected
+# at) to the pull request's own branch, when that branch isn't its
+# repository's default branch, is the session's own step: the session whose
+# branch it is pushes it. When a workspace hook stops that push, the stop
+# goes in the next report to the escalation target as a report item
+# (report-item.sh add --kind hook-stop --step force-push), with the hook's
+# message, never to a person as a need. A force push without a lease, or to
+# a default branch, is no step this run takes, and wasn't a need before
+# either (an unknown step was refused).
+#
 # A need's condition is checked again at the moment it would be shown: for a
 # raised need, need-raise.sh's own check before it raises; for a routed one,
 # `shirabe question recheck --need` here (SHIRABE_BIN when set), bounded by
@@ -53,11 +67,41 @@
 # no grant is known and nothing is refused on it. Its grant_check is niwa's
 # `niwa authority check` answer.
 #
+# A teardown is read for the worker it tears down. Its need names a link;
+# the teardown verdict sealed for this session (teardown-handoff.sh read;
+# NEED_CHECK_HANDOFF_READ names another reader, for tests), bounded by
+# NEED_TEARDOWN_SECONDS (4), names the worker it is ready for. When that
+# verdict reads ready, names a well-formed `dispatch <id>`, and the need's
+# link is the verdict's `handoff` comment or one of its `pr` lines (as a
+# github.com pull request link, <owner>/<repo>#<n>, or #<n> in the run's host
+# repository), the fresh read is made with `--teardown-of <id>`, and
+# posture-read.sh's own-worker teardown rule decides it: under a bound answer
+# a teardown of a worker this session dispatched, its handoff written, reads
+# `permit` from the grant and is refused below like a held merge. Any other
+# case (no verdict, a refusal, another worker's link, a read that fails or
+# runs past its bound) makes the fresh read without the flag, so the
+# teardown is routed as before and never refused on it.
+#
+# The time budget. koto runs this script as surface_check's default action,
+# under its 30-second limit for an ordinary action, and kills it there,
+# leaving no verdict. So the reads that can run long share one budget,
+# NEED_CHECK_BUDGET_SECONDS (24), counted from the script's start: the
+# teardown verdict read, the fresh posture read, the raise (need-raise.sh,
+# NEED_RAISE_SECONDS, 10) and the recheck. Each is bounded by its own
+# seconds or by what the budget has left after keeping the recheck's
+# seconds and 2 more for the writes that follow, whichever is less (the
+# recheck and the raise keep only the 2). One with no second left isn't
+# run, and counts as one that failed: a fresh read that doesn't run leaves
+# the sealed posture, which never refuses; a verdict read that doesn't run
+# leaves the teardown routed; a raise that doesn't run leaves the need
+# unbacked; a recheck that doesn't run drops nothing.
+#
 #   bound            A step the grant holds is the session's own: its verdict
 #                    in the fresh read's detail is `permit` with source
 #                    `grant` (the grant entry merge-pr, close-issue or
 #                    cut-release, or for a teardown the own-worker teardown
-#                    rule). Such a need is refused, its reason naming the
+#                    rule, read for its worker as above). Such a need is
+#                    refused, its reason naming the
 #                    grant, and nothing is shown to a person: the
 #                    coordinator takes the step. Any
 #                    other step goes to the escalation target, the
@@ -144,21 +188,75 @@ in_scope() {
         exit 1
     )
 }
+# The time budget (the header's). BUDGET_START is the script's start;
+# within <own seconds> <seconds to keep> prints the bound for the next read:
+# its own seconds, or what the budget has left after keeping the given
+# seconds for what comes later, whichever is less; 0 when nothing is left.
+BUDGET_START=$SECONDS
+BUDGET=${NEED_CHECK_BUDGET_SECONDS:-24}
+RECHECK_S=${NEED_RECHECK_SECONDS:-8}
+for v in "$BUDGET" "$RECHECK_S" "${NEED_POSTURE_SECONDS:-15}" "${NEED_TEARDOWN_SECONDS:-4}" "${NEED_RAISE_SECONDS:-10}"; do
+    [[ $v =~ ^[0-9]{1,4}$ ]] || { echo "$PROG: a time bound is a whole number of seconds: [$v]" >&2; exit 64; }
+done
+within() {
+    local left=$((BUDGET - (SECONDS - BUDGET_START) - $2))
+    [ "$left" -gt 0 ] || left=0
+    if [ "$1" -lt "$left" ]; then echo "$1"; else echo "$left"; fi
+}
 # recheck: is the need's condition met now? 0 with what the check found on
-# stdout when it is; 1 when it isn't, or the check failed, timed out or named
-# nothing.
+# stdout when it is; 1 when it isn't, or the check failed, timed out, named
+# nothing or had no time left to run.
 recheck() {
-    dc_with_deadline "${NEED_RECHECK_SECONDS:-8}" dc_tree "${SHIRABE_BIN:-shirabe}" question recheck --need "$NEED" \
+    local b
+    b=$(within "$RECHECK_S" 2)
+    [ "$b" -gt 0 ] || { echo "$PROG: no time left in the budget to recheck the need's condition" >&2; return 1; }
+    dc_with_deadline "$b" dc_tree "${SHIRABE_BIN:-shirabe}" question recheck --need "$NEED" \
         < /dev/null > "$T/recheck.json" 2> /dev/null
     [ "$(jq -r '.result // empty' "$T/recheck.json" 2> /dev/null)" = met ] || return 1
     jq -j '.said // empty | tostring | gsub("[[:cntrl:]]+"; " ")' "$T/recheck.json" 2> /dev/null | head -c 300
 }
-# posture: the grant's detail into $T/posture.json, read fresh (FRESH=1),
+# teardown_of <link>: the dispatch id of the worker the teardown verdict
+# sealed for this session is ready for, printed, when <link> is that
+# verdict's handoff comment or one of its merged pull requests; 1 otherwise
+# (no verdict, a refusal, another worker's link, a read that failed or ran
+# out of time). Keeps the fresh read's seconds and the recheck's in the
+# budget.
+teardown_of() {
+    local b v id host n r
+    b=$(within "${NEED_TEARDOWN_SECONDS:-4}" $((RECHECK_S + 2 + 2)))
+    [ "$b" -gt 0 ] || return 1
+    dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_HANDOFF_READ:-$HERE/teardown-handoff.sh}" read --session "$SESSION" \
+        < /dev/null > "$T/verdict.txt" 2> /dev/null || return 1
+    v=$(cat "$T/verdict.txt")
+    id=$(sed -n 's/^dispatch //p' <<< "$v" | head -1)
+    # `-` (no id) and `invalid` (an id that wasn't one) are the verdict's
+    # placeholders, never a worker.
+    [ "$id" != invalid ] && [[ $id =~ $DC_RE_DISPATCH_ID ]] || return 1
+    # The handoff comment, exactly.
+    if grep -qxF "handoff $1" <<< "$v"; then printf '%s\n' "$id"; return 0; fi
+    # A merged pull request, as a link, as owner/repo#n, or as #n in the host.
+    case "$1" in
+        https://github.com/*/pull/*) r=${1#https://github.com/}; n=${r##*/pull/}; r=${r%/pull/*} ;;
+        '#'*)
+            host=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" 2> /dev/null | jq -r '.HOST_REPO // ""') || return 1
+            [ -n "$host" ] || return 1
+            r=$host n=${1#\#} ;;
+        */*'#'*) r=${1%%#*} n=${1#*#} ;;
+        *) return 1 ;;
+    esac
+    [[ $r =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
+    awk -v p="$r#$n" '$1 == "pr" && $2 == p { f = 1 } END { exit !f }' <<< "$v" || return 1
+    printf '%s\n' "$id"
+}
+# posture [<dispatch id>]: the grant's detail into $T/posture.json, read fresh
+# (FRESH=1), for the worker the id names when one is given (--teardown-of),
 # else the sealed coord/posture.json (FRESH=0); empty when neither reads.
 FRESH=0
 posture() {
-    if dc_with_deadline "${NEED_POSTURE_SECONDS:-15}" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
-            --session "$SESSION" --no-seal --detail "$T/fresh.json" < /dev/null > /dev/null 2> "$T/fresh.err" \
+    local b
+    b=$(within "${NEED_POSTURE_SECONDS:-15}" $((RECHECK_S + 2)))
+    if [ "$b" -gt 0 ] && dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
+            --session "$SESSION" --no-seal --detail "$T/fresh.json" ${1:+--teardown-of "$1"} < /dev/null > /dev/null 2> "$T/fresh.err" \
         && jq -e '(.grant_check | type) == "object" and (.steps | type) == "object"' "$T/fresh.json" > /dev/null 2>&1; then
         cp "$T/fresh.json" "$T/posture.json"
         FRESH=1
@@ -189,9 +287,15 @@ if [ "$KIND" = reserved-step ] && need_comment_link "$NTARGET"; then
         *) refuse "$NTARGET is a comment in $NCREPO, and the run's scope couldn't be read to show it is in scope" ;;
     esac
 fi
+# A force push is never a need (the header's), whatever the grant answers.
+if [ "$KIND" = reserved-step ] && [ "$NSTEP" = force-push ]; then
+    refuse "force-push $NTARGET is this session's own step, never a need: a force push with a lease (--force-with-lease naming the commit the branch is expected at) to the pull request's own branch, when it isn't the repository's default branch, is pushed by the session whose branch it is. When a workspace hook stops that push, put it in the next report to the escalation target with report-item.sh add --kind hook-stop --step force-push --target $NTARGET --message <the hook's message>. A force push without a lease, or to a default branch, is not a step this run takes"
+fi
 if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     set -- "$KIND" "$NSTEP" "$NTARGET"
-    posture
+    TD_ID=
+    [ "$NSTEP" != teardown ] || TD_ID=$(teardown_of "$NTARGET") || TD_ID=
+    posture "$TD_ID"
     GC=$(jq -c '.grant_check | objects' "$T/posture.json") || GC=""
     STATE=$(printf '%s' "$GC" | jq -r '.state // "" | strings')
     LOOKUP=$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')
@@ -250,7 +354,15 @@ fi
 # routed.
 QUESTION= UNBACKED= DROPPED=
 if [ -z "$ADDRESSEE" ] || [ "$ADDRESSEE" = root ]; then
-    RAISED=$(bash "$HERE/need-raise.sh" --session "$SESSION" --need "$NEED" --cell "$CELL" 2> "$T/raise.err")
+    # Bounded by the budget (the header's): a raise cut short is unbacked,
+    # and raising it again later reuses its question.
+    RB=$(within "${NEED_RAISE_SECONDS:-10}" 2)
+    if [ "$RB" -gt 0 ]; then
+        RAISED=$(dc_with_deadline "$RB" dc_tree bash "$HERE/need-raise.sh" --session "$SESSION" --need "$NEED" --cell "$CELL" \
+            < /dev/null 2> "$T/raise.err")
+    else
+        RAISED=''; echo "no time left in the budget to raise it" > "$T/raise.err"
+    fi
     case "$RAISED" in
         "raised "*|"reused "*) QUESTION=${RAISED#* } ;;
         "met "*) DROPPED="condition met: ${RAISED#met }" ;;
