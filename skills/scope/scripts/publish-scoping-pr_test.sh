@@ -28,6 +28,14 @@ for bin in git jq; do
     command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH"; exit 0; }
 done
 
+# The script and these cases call `shirabe` by name. check-skill.sh exports
+# SHIRABE_BIN as the branch's build; without this, an older installed shirabe
+# earlier on PATH judges the body with a validator the branch has changed.
+if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ] && [ "$(basename "$SHIRABE_BIN")" = shirabe ]; then
+    PATH="$(cd "$(dirname "$SHIRABE_BIN")" && pwd):$PATH"
+    export PATH
+fi
+
 T="$(mktemp -d "${TMPDIR:-/tmp}/publish-test.XXXXXX")" || exit 1
 T="$(cd -P "$T" && pwd -P)" || exit 1
 ktg_on_exit 'case "$T" in */publish-test.*) rm -rf "$T" ;; esac'
