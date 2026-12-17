@@ -165,8 +165,8 @@ vision.
   under the lifecycle root is at Planned and no PLAN under the same root names it
   in any entry of its `upstream:`, the lifecycle check reports a finding on the
   DESIGN whose message contains `no PLAN` and the PLAN path the DESIGN's name
-  implies (`docs/plans/PLAN-<name>.md`). It's an error in ready posture and a
-  notice in draft posture. Pre-plan states (a PRD at Accepted or In Progress whose
+  implies (`docs/plans/PLAN-<name>.md`). It's a notice in every posture, never an
+  error, so it changes no exit code. Pre-plan states (a PRD at Accepted or In Progress whose
   DESIGN is Proposed or Accepted) produce no new finding.
 - **R8. FC07 says when it examined nothing.** When a roadmap or plan has
   status-class assignments in its dependency diagram and FC07 examined none of
@@ -176,15 +176,19 @@ vision.
   status-class assignments, gets no such notice.
 - **R9. The reusable workflow keeps the distinction.** The reusable validate-docs
   workflow in this repository turns exit 2 into an error annotation titled
-  `Document violations`, exit 3 into one titled `Unreadable input`, and exit 4
-  into one titled `Document not checked`, and fails the step for each. The logic
+  `Document violations` and exit 3 into one titled `Unreadable input`, and fails
+  the step for each. Exit 4 becomes a notice annotation titled `Document not
+  checked` and the step passes. The logic
   that maps codes to annotations can run outside GitHub Actions, so a test can
   drive it. It still skips the validator, and passes, when a pull request changes
   no document.
 - **R10. The contract guide matches the behaviour.** The multi-consumer CLI
   contract guide lists codes 0 to 4 with the meanings and precedence in R6; tells
   each of its three consumers (CI, the workflow skills, local pre-commit hooks)
-  what to do with exit 3 and exit 4; states R1 and R2 in its per-check selection
+  what to do with exit 3 and exit 4; gives the workflow skills a route past exit
+  3 and exit 4 that an agent takes on its own judgment, with no person's approval
+  needed: it proceeds and names the exit code and the reason in the pull request
+  body or its report; states R1 and R2 in its per-check selection
   section; and lists the selectable check codes the binary accepts today.
 - **R11. The lifecycle workflow claims only what it checks.** The lifecycle
   workflow's comments state that once the PLAN is deleted the check flags a
@@ -204,12 +208,18 @@ vision.
 - **R14. Callers are told.** The pull request that ships this names, as behaviour
   changes for callers, this closed list: no inputs (0 to 4); a missing path without
   a `.md` extension (0 to 3); a subset run on a schema-less document (0 to 4); a
-  Planned DESIGN with no PLAN in ready posture (0 to 2); a missing or unreadable
-  path or a directory (1 to 3); and the new error annotations in the reusable
-  workflow.
+  missing or unreadable path or a directory (1 to 3); the new L12 notice; and, in
+  the reusable workflow, the new error annotations for exit 2 and 3 and a
+  schema-less document's exit 4 now passing the step with a notice.
 - **R15. In-repo callers keep working.** Every script and workflow in this
   repository that calls `shirabe validate` behaves as before on its existing
-  tests, or is updated in the same change.
+  tests, or is updated in the same change. A skill script that may call it with
+  an empty file list treats exit 4 as advisory, so R5 fails no run that passes
+  today.
+- **R16. No new wall.** No exit code this PRD adds stops a skill step or a
+  workflow step with no way on. Exit 4 is advisory wherever a skill or workflow
+  acts on it, and wherever a skill acts on exit 3 the agent has the route R10
+  names.
 
 ## Acceptance Criteria
 
@@ -241,9 +251,9 @@ vision.
   standard error and the JSON envelope carries that message with `inputs.given`
   equal to 0.
 - [ ] A tree holding a PRD at In Progress and a DESIGN at Planned that names it,
-  with no PLAN, checked with `--lifecycle . --mode ready`, exits 2 with a finding
+  with no PLAN, checked with `--lifecycle . --mode ready`, exits 0 with a notice
   on the DESIGN containing `no PLAN` and `docs/plans/PLAN-<name>.md`; with
-  `--mode draft` the same finding is a notice and the run exits 0.
+  `--mode draft` the same notice appears and the run exits 0.
 - [ ] No such finding appears for the same tree with a PLAN naming the DESIGN in
   its `upstream:`, for a PRD at Accepted with a DESIGN at Accepted, or for a PRD
   at In Progress with a DESIGN at Proposed.
@@ -253,12 +263,14 @@ vision.
   issue-keyed roadmap whose classes all match, and a roadmap with no class
   assignments, produce no such notice.
 - [ ] A test drives the reusable workflow's code-to-annotation logic with exit
-  codes 2, 3 and 4 and asserts the titles `Document violations`, `Unreadable
-  input` and `Document not checked` and a failing result for each; with an empty
+  codes 2 and 3 and asserts the titles `Document violations` and `Unreadable
+  input` and a failing result for each, and with exit 4 asserts a notice titled
+  `Document not checked` and a passing result; with an empty
   changed-document set it asserts the validator isn't called and the step passes.
 - [ ] The contract guide's exit table lists codes 0 to 4 with the R6 meanings and
   the precedence `3, 1, 2, 4, 0`; it names CI, the workflow skills and pre-commit
-  hooks with an instruction for exit 3 and exit 4; its per-check section says
+  hooks with an instruction for exit 3 and exit 4, and gives the workflow skills
+  a route past both that needs no person's approval; its per-check section says
   schema routing can't be deselected; its list of selectable codes matches the
   binary's unknown-code message.
 - [ ] The lifecycle workflow's comments contain a sentence saying the check
@@ -292,8 +304,9 @@ vision.
 
 - Callers that pin the reusable workflow at `@main` get the new exit codes and
   annotations the moment this merges, with no opt-in window. A pull request that
-  touches a schema-less document still fails, now with an annotation that says
-  why.
+  touches a schema-less document no longer fails the step: it passes with a
+  notice that says the document wasn't checked, so a reader has to look at the
+  annotations to see it.
 - Unparseable frontmatter on an artifact file stays a tool error (exit 1). It's
   arguably a document defect, but moving it isn't needed to separate the cases
   this PRD targets.
@@ -302,6 +315,15 @@ vision.
   applicable checks left out by `--check` are listed.
 ## Decisions and Trade-offs
 
+- **A check reports truthfully without adding a gate an agent can't get past.**
+  This is a maintainer decision made during implementation. The exit codes stay
+  truthful, but no new non-zero code is wired into a step that stops an agent
+  with no way on. So the reusable workflow fails only on exit 2 and 3, which
+  block no merge because no check is required; exit 4 is a notice there and in
+  every skill script that acts on it; L12 is a notice in every posture, since
+  the lifecycle check runs on every pull request and an error would newly redden
+  unrelated ones; and the contract guide gives the workflow skills a route past
+  exit 3 and 4 that an agent takes on its own judgment and leaves a trace of.
 - **Exit-code vocabulary: reuse the reserved 3, keep 4 for "not checked".** The
   alternatives were folding "not checked" into violations (2), which loses the
   distinction #388 asks for, or a flag that remaps exit 4, which leaves the default

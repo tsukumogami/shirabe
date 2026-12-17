@@ -15,9 +15,11 @@ decision: |
   the `skipped` list, a new `inputs` tally and a `checks_not_run` list are all
   read from those dispositions. The filter only decides what is reported, and the
   SCHEMA and IO findings pass through it. No inputs exits 4 with a message, an
-  unreadable or non-regular path exits 3, a new draft-tolerable L12 flags a
-  Planned DESIGN no PLAN names, FC07 says when it examined nothing, and a tested
-  script maps the reusable workflow's exit codes to fixed error annotations.
+  unreadable or non-regular path exits 3, a new L12 notice flags a Planned
+  DESIGN no PLAN names, FC07 says when it examined nothing, and a tested script
+  maps the reusable workflow's exit codes to fixed annotations, failing the step
+  on 2 and 3 and passing it with a notice on 4. No new code is a wall: the
+  contract guide gives the workflow skills a route past exit 3 and 4.
 rationale: |
   Deciding what happened to an input before deciding what to show is what makes
   the outcome, the counts and the skipped list agree, and it fixes the subset,
@@ -111,15 +113,15 @@ The requirements this design answers, stated in full:
   keep their codes (R6).
 - The lifecycle check reports a DESIGN at Planned that no PLAN under the same
   root names in its `upstream:`, with a message containing `no PLAN` and the
-  implied path `docs/plans/PLAN-<name>.md`; an error in ready posture and a
-  notice in draft; nothing for pre-plan states (R7).
+  implied path `docs/plans/PLAN-<name>.md`; a notice in every posture, never
+  an error; nothing for pre-plan states (R7).
 - FC07 emits one notice per file containing `examined 0` and `issue-keyed` when
   the diagram has status-class assignments and FC07 examined none, in a full
   run and under `--check FC07`; nothing when it examined one or there are no
   assignments (R8).
-- The reusable workflow annotates exit 2 as `Document violations`, exit 3 as
-  `Unreadable input` and exit 4 as `Document not checked`, fails the step for
-  each, does it in logic a test can drive outside GitHub Actions, and still
+- The reusable workflow annotates exit 2 as `Document violations` and exit 3
+  as `Unreadable input` and fails the step for each, gives exit 4 a notice
+  titled `Document not checked` and passes the step, does it in logic a test can drive outside GitHub Actions, and still
   skips the validator when no document changed (R9).
 - The CLI contract guide and the lifecycle workflow's comments state the new
   behaviour and no more (R10, R11).
@@ -249,7 +251,7 @@ Key assumptions:
 - Chain-targeted mode runs `emit_document_findings` over its own scope, so it
   reports the new code for the documents it covers.
 
-#### Chosen: a new draft-tolerable code, L12, emitted beside L11
+#### Chosen: a new notice-only code, L12, emitted beside L11
 
 `check_planned_design_without_plan(doc, idx, inv)` runs from
 `emit_document_findings`, next to `check_location` (L07) and
@@ -257,9 +259,10 @@ Key assumptions:
 Design and status Planned whose referrers in `inv` include no document of format
 Plan gets one L12 finding: `DESIGN at status 'Planned' but no PLAN names it as
 upstream; expected docs/plans/PLAN-<name>.md`, where `<name>` is the design's
-file stem without the `DESIGN-` prefix. L12 joins the draft-tolerable arm of
-`posture_class`, so draft posture makes it a notice and ready posture an error,
-gets an entry in `advisory.rs` beside L11, and stays out of the `--check`
+file stem without the `DESIGN-` prefix. L12 joins the intrinsic-notice set
+(`is_intrinsic_notice`), so it is a notice in every posture and changes no exit
+code: the lifecycle check runs on every pull request, and an error would newly
+redden pull requests that never touched the design. It gets an entry in `advisory.rs` beside L11, and stays out of the `--check`
 registry like every other L-code.
 
 #### Alternatives Considered
@@ -324,10 +327,11 @@ failing `git diff` makes the script fail with its own error annotation rather
 than look like an empty change set. With no paths left, it prints the existing
 `::notice::No doc files changed in this PR` and exits 0 without calling the
 validator. Otherwise it runs `shirabe validate <flags> -- "${files[@]}"`, so no
-file name can be read as a flag, and maps every non-zero exit to an error
-annotation with a fixed title: 2 `Document violations`, 3 `Unreadable input`,
-4 `Document not checked`, and 1 or any other code `Validator could not run`. It
-exits with the validator's code. `scripts/validate-docs-run_test.sh` builds a
+file name can be read as a flag, and maps each non-zero exit to an annotation
+with a fixed title: error annotations for 2 `Document violations`, 3
+`Unreadable input`, and 1 or any other code `Validator could not run`, each
+exiting with the validator's code; and a notice titled `Document not checked`
+for 4, after which the script exits 0. `scripts/validate-docs-run_test.sh` builds a
 throwaway git repository in its own temporary directory, puts a stub `shirabe`
 on PATH that records its arguments and exits a chosen code, and asserts the
 title and exit for each code, that the stub isn't called when no document
@@ -355,15 +359,24 @@ exit 3, which also wires the `Io` variant that was reserved and never emitted.
 
 The lifecycle finding (Decision 3) and the FC07 notice (Decision 4) apply the
 same principle inside two checks: each says out loud the case it used to pass
-in silence, through the existing severity machinery (draft-tolerable for L12,
-intrinsic notice for FC07), so neither needs a new posture rule. The workflow
+in silence, through the existing severity machinery (intrinsic notice for both), so neither needs a new posture rule. The workflow
 script (Decision 5) carries the distinction to the checks UI without touching
 the CLI's annotation bytes.
 
 Every newly non-zero case is one the PRD lists for the pull request: no inputs
 (0 to 4), a missing non-Markdown path (0 to 3), a subset run on a schema-less
-document (0 to 4), a Planned DESIGN with no PLAN in ready posture (0 to 2), and a
-missing or unreadable path or a directory (1 to 3).
+document (0 to 4), and a missing or unreadable path or a directory (1 to 3). L12
+adds a notice and changes no exit code.
+
+A maintainer decision taken during implementation bounds all of this: a check
+reports truthfully without adding a gate an agent can't get past. The codes
+stay truthful, but none is wired into a step that stops an agent with no way on.
+The reusable workflow fails only on 2 and 3, and no check is required, so a red
+there blocks no merge; exit 4 is advisory in the workflow and in every skill
+script that may call the validator with an empty file list; and the contract
+guide gives the workflow skills a route past exit 3 and 4: the agent proceeds on
+its own judgment and names the exit code and the reason in the pull request body
+or its report, with no person's approval needed.
 
 ## Solution Architecture
 
@@ -391,7 +404,7 @@ mode.
   `IO` and `SCHEMA` findings through unconditionally. Annotation output gains no
   tally line.
 - **`crates/shirabe-validate/src/validate.rs`.** Adds `applicable_checks` and
-  `L12` to the draft-tolerable arm of `posture_class`. L12 stays out of
+  `L12` to the intrinsic-notice set. L12 stays out of
   `is_known_check_code`; the unknown-code message, which already names the
   lifecycle codes as not selectable, changes its range from `L01-L11` to
   `L01-L12`. The guide copies only the selectable part of that message.
@@ -425,7 +438,8 @@ mode.
   PRD is Done or the DESIGN is Current.
 - **`docs/guides/multi-consumer-cli-contract.md`.** The exit table gets codes 0
   to 4 and the precedence; each consumer (CI, the workflow skills, pre-commit
-  hooks) gets an instruction for exit 3 and exit 4; the per-check section says
+  hooks) gets an instruction for exit 3 and exit 4, and the workflow skills get
+  the route past both described in Decision Outcome; the per-check section says
   SCHEMA can't be deselected and lists the selectable codes from the binary's
   unknown-code message.
 - **`crates/shirabe/tests/cli.rs`.** `no_files_exits_zero_with_no_output`
@@ -569,16 +583,17 @@ predates this work. Nothing here needs escalating.
 - The outcome, `skipped`, `inputs` and `checks_not_run` come from one per-input
   record, so they can't disagree.
 - A finalising pull request that deletes the PLAN but leaves its DESIGN at
-  Planned no longer passes in ready posture.
+  Planned no longer passes in silence: it gets an L12 notice.
 
 ### Negative
 
 - Five cases change exit code, and callers pinned to `@main` get them at once.
 - The per-format list of applicable checks is a second place to update when a
   check is added.
-- Ready-posture lifecycle runs on trees with a Planned DESIGN and no PLAN start
-  failing; none exist in this repository today, but other repositories may have
-  some.
+- L12 is a notice, so a Planned DESIGN with no PLAN still doesn't fail any run;
+  someone has to read the annotation.
+- A schema-less document's exit 4 no longer fails the reusable workflow's step,
+  so that case is also visible only as a notice.
 - FC07 still doesn't check feature-keyed roadmaps; it only says so.
 
 ### Mitigations
@@ -586,7 +601,6 @@ predates this work. Nothing here needs escalating.
 - The pull request names each changed exit code, and the contract guide tells
   each consumer what to do with exits 3 and 4.
 - The fixture-coverage unit test fails when a format emits a code its list lacks.
-- L12 is draft-tolerable, so draft pull requests see it as a notice first, and
-  its advisory names the two ways to clear it.
+- L12's advisory names the two ways to clear it.
 - The FC07 notice names the reason, so a roadmap author knows the check didn't
   run rather than believing it passed.
