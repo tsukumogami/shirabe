@@ -901,7 +901,8 @@ Refusals:
 - exit 2 on an identity not in `<raiser session id>/<decision id>` form;
 - exit 4 when koto refuses: `decision_not_found` for an identity koto doesn't
   hold, a session that is neither the question's addressee nor its raiser,
-  and the limit of twenty open questions waiting on a person. A pass-up to
+  and the limit of twenty open needs waiting on a person (koto before 0.55.0
+  words it "open questions"). A pass-up to
   `person:owner` when the raiser's run already holds twenty is refused by
   koto with code `invalid_decision` on field `to`, and its message names the
   limit; shirabe passes the code, field and message through unchanged and
@@ -1132,12 +1133,18 @@ listing tells it. The judgment itself still reads `provisional` in koto.
 the session `--in` names, which must hold the decision at or below it. The
 question quotes the decision's `what` and recorded reason, offers `Confirm`
 first and `Overturn`, and is labelled `provisional review <identity>`; the
-rest of its text is fixed. While the review question is open, a second
-`--review` raises nothing and prints the same `identity` with `raised: false`.
-It is refused (exit 1, nothing written) when the entry isn't recorded, isn't a
-provisional judgment, isn't at or below the session, or is already reviewed.
-koto refuses it (exit 4) when the run already holds twenty open questions
-waiting on a person.
+rest of its text is fixed. Before raising it, the command records the
+session's own undecided attempt (`what` is `review of provisional decision
+<session>:<id>`, the ground `reserved-step`, since no session settles a
+review), and the question cites both the judgment and that attempt, printed
+as `attempt`. koto 0.55.0 and later refuse a question to a person whose basis
+cites no undecided attempt of the raiser's own run (`attempt_required`); an
+older koto takes the attempt as one more judgment. While the review question
+is open, a second `--review` raises nothing, records no attempt and prints
+the same `identity` with `raised: false`. It is refused (exit 1, nothing
+written) when the entry isn't recorded, isn't a provisional judgment, isn't
+at or below the session, or is already reviewed. koto refuses it (exit 4)
+when the run already holds twenty open needs waiting on a person.
 
 Only a person reviews a decision, and koto enforces it: the review question
 waits on `person:owner`, and koto refuses a session's answer or settle of a

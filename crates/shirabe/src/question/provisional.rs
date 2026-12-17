@@ -18,7 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
-use super::{content, epoch_seconds, koto, ladder, now_seconds, record_question, Failure, OWNER};
+use super::{
+    content, epoch_seconds, koto, ladder, now_seconds, record_question_with, Failure, OWNER,
+};
 
 /// The review question's two options, in order, with their reasons.
 pub const REVIEW_OPTIONS: [(&str, &str); 2] = [
@@ -316,9 +318,25 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
     let bytes = serde_json::to_vec(&input).expect("JSON serializes");
     let content = content::parse_input(&bytes)?;
     let owner = format!("person:{OWNER}");
-    let mut out = record_question(in_, &content, &owner, false, Some(target), None)?;
+    // The question cites the judgment, which makes it the judgment's review,
+    // and this session's own undecided attempt, which koto 0.55.0 and later
+    // require of a question reaching a person. No session settles a review,
+    // so the attempt's ground is a step reserved to the owner.
+    let attempt = super::attempt::record_undecided(
+        in_,
+        &format!("review of provisional decision {target}"),
+        "reserved-step",
+    )?;
+    let mut out = record_question_with(
+        in_,
+        &content,
+        &owner,
+        false,
+        Some(&attempt),
+        None,
+        &[format!("--basis={target}")],
+    )?;
     if let Some(o) = out.as_object_mut() {
-        o.remove("attempt");
         o.insert("entry".into(), json!(target));
         o.insert("raised".into(), json!(true));
     }

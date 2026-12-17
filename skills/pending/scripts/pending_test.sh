@@ -813,6 +813,16 @@ if [ "$RC" -eq 0 ] && [ -n "$R1" ] && [ "$(jq -r .raised "$T/rv1.out")" = true ]
 else
     fail "--review: exit $RC: $(cat "$T/rv1.out" "$T/rv.err" "$T/rv2.out")"
 fi
+# The review cites the reviewing session's own undecided attempt, which koto
+# 0.55.0 and later require of a question to a person, and the judgment.
+RA=$(jq -r '.attempt // empty' "$T/rv1.out")
+if [ "${RA%%:*}" = manager ] \
+    && [ "$(koto decisions show manager "${RA#manager:}" 2>>"$T/stderr.log" | jq -r '"\(.decision.kind) \(.decision.subject.result)"')" = "judgment undecided" ] \
+    && [ "$(koto decisions show manager "${R1##*/}" 2>>"$T/stderr.log" | jq -r '[.decision.basis[]? | "\(.session // .session_name):\(.id)"] | sort | join(" ")' | grep -c "${RA#manager:}")" = 1 ]; then
+    pass "--review cites an undecided attempt of the reviewing session"
+else
+    fail "--review attempt [$RA]: $(koto decisions show manager "${R1##*/}" 2>&1 | jq -c '.decision.basis' 2>&1)"
+fi
 q render "$R1" >"$T/rr.out" 2>>"$T/stderr.log"
 if [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/rr.out")" = '["Confirm","Overturn"]' ]; then
     pass "the review question offers Confirm, then Overturn"
@@ -962,7 +972,15 @@ LPKT="sha256:$( (sha256sum 2>/dev/null || shasum -a 256) < "$T/legacy.bytes" | c
 LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=question=q \
     "--subject=text=How should the walkthrough get its package?" --subject=recipient=person:owner \
     "--subject=label=legacy need" --subject=need=reserved-step "--subject=packet=$LPKT" --by=session -- solo 2>>"$T/stderr.log" | jq -r '.id // empty')
-QL=$(koto decisions content write "--file=$T/legacy.bytes" -- solo "$LID" 2>>"$T/stderr.log" | jq -r '.question // empty')
+koto decisions content write "--file=$T/legacy.bytes" -- solo "$LID" >"$T/legacy.out" 2>>"$T/stderr.log"
+QL=$(jq -r '.question // empty' "$T/legacy.out" 2>>"$T/stderr.log")
+# koto 0.55.0 and later store no need without options (ask_incomplete on
+# options), so one can't be made here: the escalate is withdrawn and the
+# check is left out. A store an older koto wrote still holds them.
+if [ -z "$QL" ] && [ "$(jq -r '.code // .error.code // empty' "$T/legacy.out" 2>>"$T/stderr.log")" = ask_incomplete ]; then
+    koto decisions answer --in solo --outcome withdrawn --reason "koto refused the legacy content" --by session solo "$LID" >/dev/null 2>>"$T/stderr.log"
+    echo "left out: a need stored with no options (this koto refuses to store one; ask_incomplete)"
+else
 q render --need "$QL" >"$T/nl.out" 2>"$T/nl.err"
 RC=$?
 q pending --in solo >"$T/pnl.out" 2>>"$T/stderr.log"
@@ -973,6 +991,7 @@ if [ -n "$QL" ] && [ "$RC" -eq 5 ] && [ "$(jq -r .error.code "$T/nl.out")" = nee
     pass "a need stored with no options is never put to the person (render exit 5), and pending lists it for the raiser to raise again"
 else
     fail "legacy need [$QL]: render exit $RC, unanswerable [$UNA]: $(cat "$T/nl.out" "$T/nl.err")"
+fi
 fi
 # After: the owner picks one of the need's own options. koto checks the
 # prompt against the options stored with the need and records the pick,

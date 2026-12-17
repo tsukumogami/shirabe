@@ -208,17 +208,30 @@ fn review_raises_one_owner_question_with_confirm_and_overturn() {
         .iter()
         .filter(|l| l.starts_with("decisions record"))
         .collect();
-    assert_eq!(rec.len(), 1, "{w:?}");
+    // First the reviewing session's own undecided attempt, which koto 0.55.0
+    // and later require of a question reaching a person, then the question,
+    // citing both the judgment it reviews and that attempt.
+    assert_eq!(rec.len(), 2, "{w:?}");
     assert!(
-        rec[0].starts_with("decisions record manager "),
+        rec[0].starts_with("decisions record manager --kind judgment ")
+            && rec[0].contains("--subject result=undecided")
+            && rec[0].contains("--subject what=review of provisional decision worker:000000000003"),
         "{}",
         rec[0]
     );
-    assert!(rec[0].contains("--basis worker:000000000003"), "{}", rec[0]);
+    let attempt = j["attempt"].as_str().unwrap();
+    assert!(attempt.starts_with("manager:"), "{j}");
     assert!(
-        rec[0].contains("--subject recipient=person:owner"),
+        rec[1].starts_with("decisions record manager --kind escalate "),
         "{}",
-        rec[0]
+        rec[1]
+    );
+    assert!(rec[1].contains("--basis worker:000000000003"), "{}", rec[1]);
+    assert!(rec[1].contains(&format!("--basis {attempt}")), "{}", rec[1]);
+    assert!(
+        rec[1].contains("--subject recipient=person:owner"),
+        "{}",
+        rec[1]
     );
     let stored: Value = serde_json::from_slice(
         &std::fs::read(s.data.join("content").join(identity.replace('/', "_"))).unwrap(),
