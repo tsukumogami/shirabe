@@ -88,7 +88,7 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 
 ### Step 3: A subset run lists the checks it left out
 
-**Goal**: Someone who runs `shirabe validate --check <codes>` can see which checks that apply to their documents the run skipped, instead of reading a narrow run as a full one. `crates/shirabe-validate/src/validate.rs` gains `applicable_checks(format: Option<&FormatSpec>) -> Vec<&'static str>`, the selectable codes a format's structural pass and the prose family can emit (Markdown with no artifact prefix gets the prose family only), with a unit test that runs each format's fixtures through `validate_file` and fails when an emitted selectable code is missing from that format's list. Step 2 left `RunSummary { inputs, message }` in `crates/shirabe-validate/src/report.rs`, passed as `Option<&RunSummary>` to `render_json_with_advisory` and `render_human_with_advisory`, with `inputs` then `message` appended after every existing JSON key and the human `Inputs:` line printed last; this step adds `checks_not_run` to `RunSummary`, computed in `run_validate` (`crates/shirabe/src/main.rs`) as the sorted union of `applicable_checks` over the inputs it validated, minus the selected codes, and empty when `--check` isn't given. `docs/guides/multi-consumer-cli-contract.md` gets the per-file exit codes 0 to 4 with the precedence 3, 1, 2, 4, 0, an instruction per consumer (CI, the workflow skills, pre-commit hooks) for exit 3 and exit 4, a note that `--check` can't deselect SCHEMA or IO, and the selectable codes copied from the binary's unknown-code message. The comment above `validates_structure` in `skills/scope/scripts/hop-complete.sh` still says a run that deselects SCHEMA stays clean; correct it to say SCHEMA always surfaces. The doc comment on `ValidateOutcome::Incomplete` in `crates/shirabe/src/main.rs` still describes only a skipped document; extend it to say a run given no files also lands there.
+**Goal**: Someone who runs `shirabe validate --check <codes>` can see which checks that apply to their documents the run skipped, instead of reading a narrow run as a full one. `crates/shirabe-validate/src/validate.rs` gains `applicable_checks(format: Option<&FormatSpec>) -> Vec<&'static str>`, the selectable codes a format's structural pass and the prose family can emit (Markdown with no artifact prefix gets the prose family only), with a unit test that runs each format's fixtures through `validate_file` and fails when an emitted selectable code is missing from that format's list. Step 2 left `RunSummary { inputs, message }` in `crates/shirabe-validate/src/report.rs`, passed as `Option<&RunSummary>` to `render_json_with_advisory` and `render_human_with_advisory`, with `inputs` then `message` appended after every existing JSON key and the human `Inputs:` line printed last; this step adds `checks_not_run` to `RunSummary`, computed in `run_validate` (`crates/shirabe/src/main.rs`) as the sorted union of `applicable_checks` over the inputs it validated, minus the selected codes, and empty when `--check` isn't given. `docs/guides/multi-consumer-cli-contract.md` gets the per-file exit codes 0 to 4 with the precedence 3, 1, 2, 4, 0, an instruction per consumer (CI, the workflow skills, pre-commit hooks) for exit 3 and exit 4, a route past exit 3 and exit 4 for the workflow skills that an agent takes on its own judgment with no person's approval (it proceeds and names the exit code and the reason in the pull request body or its report), a note that `--check` can't deselect SCHEMA or IO, and the selectable codes copied from the binary's unknown-code message. The comment above `validates_structure` in `skills/scope/scripts/hop-complete.sh` still says a run that deselects SCHEMA stays clean; correct it to say SCHEMA always surfaces. The doc comment on `ValidateOutcome::Incomplete` in `crates/shirabe/src/main.rs` still describes only a skipped document; extend it to say a run given no files also lands there.
 
 **Acceptance Criteria**:
 
@@ -99,7 +99,7 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 - [ ] A `--check` run whose inputs are only unreadable or not applicable has an empty `checks_not_run`
 - [ ] In JSON, `checks_not_run` sits after `advisory` and before `inputs`, every existing key keeps its order, and the envelope stays valid JSON with and without `skipped`, `advisory` and `message`
 - [ ] A unit test fails when a format's fixtures emit a selectable code that format's `applicable_checks` list doesn't include
-- [ ] The contract guide states exit codes 0 to 4 for the per-file run with the precedence 3, 1, 2, 4, 0, says what CI, the workflow skills and pre-commit hooks do on exit 3 and exit 4, says SCHEMA and IO can't be deselected, and lists the selectable codes exactly as the binary's unknown-code message does
+- [ ] The contract guide states exit codes 0 to 4 for the per-file run with the precedence 3, 1, 2, 4, 0, says what CI, the workflow skills and pre-commit hooks do on exit 3 and exit 4, gives the workflow skills that route past both, says SCHEMA and IO can't be deselected, and lists the selectable codes exactly as the binary's unknown-code message does
 - [ ] The `ValidateOutcome::Incomplete` doc comment names both the skipped-document and the no-files cases
 - [ ] The `hop-complete.sh` comment no longer claims a deselected SCHEMA stays clean, and `bash skills/scope/scripts/hop-complete_test.sh` still passes
 
@@ -109,13 +109,13 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 
 **Files**: `crates/shirabe-validate/src/validate.rs`, `crates/shirabe-validate/src/report.rs`, `crates/shirabe/src/main.rs`, `crates/shirabe/tests/cli.rs`, `docs/guides/multi-consumer-cli-contract.md`, `skills/scope/scripts/hop-complete.sh`
 
-### Step 4: A Planned DESIGN with no PLAN gets L12 in ready lifecycle mode
+### Step 4: A Planned DESIGN with no PLAN gets an L12 notice
 
-A ready-posture lifecycle run on a tree with a Planned DESIGN that no PLAN names reports L12 naming `docs/plans/PLAN-<name>.md`, and draft posture shows it as a notice.
+A lifecycle run on a tree with a Planned DESIGN that no PLAN names reports L12 naming `docs/plans/PLAN-<name>.md` as a notice in every posture, never an error: L12 joins the intrinsic-notice set, and a ready-posture run on that tree still exits 0.
 
-### Step 5: FC07 says when it examined nothing
+### Step 5: FC07 says when it examined nothing, and exit 4 stops no step
 
-FC07 prints `examined 0 of <N> status-class assignments` on feature-keyed roadmap and plan diagrams, and the lifecycle.yml comments describe what the gate checks.
+FC07 prints `examined 0 of <N> status-class assignments` on feature-keyed roadmap and plan diagrams, and the lifecycle.yml comments describe what the gate checks. `scripts/validate-docs-run.sh` turns exit 4 into a notice titled `Document not checked` and exits 0, while 2 and 3 still fail the step, with its test updated to match. Every skill script that may call `shirabe validate` with an empty file list treats exit 4 as advisory, with a test per script that changes.
 
 ## Implementation Sequence
 
