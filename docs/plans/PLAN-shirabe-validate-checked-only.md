@@ -132,7 +132,23 @@ Step 2 adds the subset-skip, no-input and tally behaviour on that record; steps
 
 ### Step 5: FC07 says when it examined nothing, and exit 4 stops no step
 
-FC07 prints `examined 0 of <N> status-class assignments` on feature-keyed roadmap and plan diagrams, and the lifecycle.yml comments describe what the gate checks. `scripts/validate-docs-run.sh` turns exit 4 into a notice titled `Document not checked` and exits 0, while 2 and 3 still fail the step, with its test updated to match. Every skill script that may call `shirabe validate` with an empty file list treats exit 4 as advisory, with a test per script that changes.
+**Goal**: A feature-keyed roadmap or plan diagram no longer passes FC07 in silence, and an exit 4 (a run that checked nothing, or skipped a schema-less document) is advisory everywhere it reaches CI or a skill script. `class_vs_status_pass` in `crates/shirabe-validate/src/checks.rs` counts the diagram's status-class assignments and the issue-keyed (`^I[0-9]+$`) nodes it compared; when there is at least one assignment and none was compared, it emits one FC07 finding at line 1: `FC07 skipped: examined 0 of <N> status-class assignments; no node is issue-keyed (I<number>)`. FC07 stays in `is_intrinsic_notice`, so the finding is a notice, and because its code is FC07 it survives `--check FC07`. `scripts/validate-docs-run.sh` turns exit 4 into `::notice title=Document not checked::...` and exits 0, while 2 (`Document violations`), 3 (`Unreadable input`) and 1/other (`Validator could not run`) keep their error annotations and exit codes; today 4 is still mapped to an error annotation and exit 4 (step 1's `case`). The comments in `.github/workflows/lifecycle.yml` say that once the PLAN is deleted the check flags a DESIGN still at Planned (L12, a notice, from step 4) and doesn't verify that the PRD is Done or the DESIGN is Current; no workflow logic changes. Skill scripts that call per-file `shirabe validate` and may pass it an empty file list treat exit 4 as advisory. A survey at step 4's head found: `skills/work-on/scripts/check-branch-output.sh` already accepts 0, 2 and 4 and returns early on an empty list; `scripts/check-skill.sh` returns early on an empty list but fails on any non-zero exit, 4 included; `skills/scope/scripts/hop-complete.sh` routes on the envelope verdict (`incomplete` is accepted); `scripts/lib/doc-validate.sh` (`dv_validate`) and `skills/design/scripts/draft-probe.sh` pass one named file. Change only the scripts where exit 4 can still stop a step, with a test per script that changes.
+
+**Acceptance Criteria**:
+
+- [ ] A roadmap whose Mermaid diagram assigns status classes only to feature-named nodes (`F1`, `F2`) gets one FC07 notice containing `examined 0 of <N>` and `issue-keyed`, in a full run and under `--check FC07`, and the run's exit code is unchanged by it
+- [ ] The same holds for a plan diagram with status classes and no `I<number>` node
+- [ ] No FC07 skipped notice when at least one issue-keyed node was compared, or when the diagram has no status-class assignment
+- [ ] `scripts/validate-docs-run.sh` prints a notice titled `Document not checked` and exits 0 when the validator exits 4; exits 2 and 3 still print their error titles and exit with the validator's code; `scripts/validate-docs-run_test.sh` asserts each
+- [ ] `.github/workflows/lifecycle.yml`'s comments describe the L12 notice and what the check does not verify; no step logic changes
+- [ ] Every skill script that may call per-file `shirabe validate` with an empty file list treats exit 4 as advisory, and each script that changes has a test for exit 4
+- [ ] Existing FC07 tests and goldens, and the validate-docs-run test cases for codes other than 4, are unchanged
+
+**Check**: Run `cargo run -p shirabe -- validate --format json <roadmap with feature-keyed diagram>` and `... --check FC07 ...` and see one FC07 finding at severity `notice` containing `examined 0 of`; run the same on a diagram with one `I1` node and see none. Run `bash scripts/validate-docs-run_test.sh` and see the exit-4 case print `title=Document not checked` at notice level and exit 0, with every case passing. Run `cargo test -p shirabe-validate`, `cargo test -p shirabe --test cli`, and the `_test.sh` of each skill script that changed, and see them pass.
+
+**Dependencies**: Step 1
+
+**Files**: `crates/shirabe-validate/src/checks.rs`, `crates/shirabe/tests/cli.rs` (or the FC07 tests beside `class_vs_status_pass`), `scripts/validate-docs-run.sh`, `scripts/validate-docs-run_test.sh`, `.github/workflows/lifecycle.yml`, and any skill script (with its `_test.sh`) where exit 4 can still stop a step, `scripts/check-skill.sh` the likeliest
 
 ## Implementation Sequence
 
