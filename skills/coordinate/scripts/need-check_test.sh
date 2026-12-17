@@ -485,6 +485,11 @@ for link in "https://github.com/acme/widgets/pull/12" "acme/widgets#12" "#12"; d
     eq "a force push need ($link) is refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
     grep -q "refused: force-push $link is this session's own step" "$T/err" \
         && ok "  ... as the session's own step" || bad "  ... as the session's own step" "$(cat "$T/err")"
+    grep -q -- "--message-file <a file holding the hook's message, written with the Write tool>" "$T/err" \
+        && ok "  ... passing the hook's message as a file, never as a shell argument" \
+        || bad "  ... passing the hook's message as a file, never as a shell argument" "$(cat "$T/err")"
+    grep -q "a branch this session created and pushed, in the pull request's own repository, not protected, with --force-with-lease naming the commit this session last pushed" "$T/err" \
+        && ok "  ... naming the force push the session takes" || bad "  ... naming the force push the session takes" "$(cat "$T/err")"
     grep -q "report-item.sh add --kind hook-stop --step force-push" "$T/err" \
         && ok "  ... naming the report item a hook stop becomes" || bad "  ... naming the report item a hook stop becomes" "$(cat "$T/err")"
     eq "  ... nothing raised, no report item, no stored need" "0 [] absent" \
