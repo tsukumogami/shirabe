@@ -38,6 +38,9 @@ check() { # check <name> <condition...>
 has() { grep -qxF -- "$1" <<<"$OUT"; }
 rc_is() { [ "$RC" = "$1" ]; }
 creates() { grep -c '^pr create' "$GH_DB.calls" | tr -d ' '; }
+# closers: the numbers of the open pull requests whose closing links name
+# o/r#5, as the issue's own closing references would list them.
+closers() { jq -r '[.prs[] | select(.state == "OPEN" and ((.closes // []) | index("o/r#5"))) | .number] | join(" ")' "$GH_DB"; }
 
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
@@ -162,12 +165,12 @@ held_seed "$SC_S" held_issue o/r#5
 # The stand-in koto refuses to remove an absent key; the publish clears this one first.
 held_seed "$SC_S" publish_step none
 in_clone on bash "$HERE/held-take.sh" --session "$SC_S" --topic export --repo o/r
-check "flow: /scope's setup takes the unit" eval 'rc_is 0 && has held=ready && has pr=o/r#20'
+check "flow: /scope's setup takes the unit" eval 'rc_is 0 && has held=ready && has pr=o/r#20 && [ "$(closers)" = 20 ]'
 mkdir -p "$CASE/clone/docs/plans"
 printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: export\n' >"$CASE/clone/docs/plans/PLAN-export.md"
 git -C "$CASE/clone" add docs && git -C "$CASE/clone" commit -q -m "docs: scope export"
 in_clone on bash "$ROOT/skills/scope/scripts/publish-scoping-pr.sh" --topic export --exit full-run --intent continue --session "$SC_S"
-check "flow: /scope's publish pushes to the held pull request" eval 'rc_is 0 && has pr=https://github.com/o/r/pull/20'
+check "flow: /scope's publish pushes to the held pull request" eval 'rc_is 0 && has pr=https://github.com/o/r/pull/20 && [ "$(closers)" = 20 ]'
 in_clone on bash "$HERE/held-branch.sh" adopt --session "$EX" --plan-slug export --repo o/r
 check "flow: /execute's setup moves onto the held branch" eval 'rc_is 0 && [ "$(branch)" = docs/export ]'
 in_clone on bash "$HERE/../adopt-or-create-pr.sh" --session "$EX" --repo o/r --head docs/export
@@ -175,7 +178,7 @@ check "flow: /execute adopts the held pull request" eval 'rc_is 0'
 printf 'impl\n' >"$CASE/clone/impl.txt"
 git -C "$CASE/clone" add impl.txt && git -C "$CASE/clone" commit -q -m "feat: implement export"
 in_clone on bash "$HERE/../push-and-record.sh" "$EX"
-check "flow: /execute's push lands on docs/export" eval 'rc_is 0 && [ "$(git -C "$CASE/origin.git" rev-parse docs/export)" = "$(git -C "$CASE/clone" rev-parse HEAD)" ]'
+check "flow: /execute's push lands on docs/export" eval 'rc_is 0 && [ "$(git -C "$CASE/origin.git" rev-parse docs/export)" = "$(git -C "$CASE/clone" rev-parse HEAD)" ] && [ "$(closers)" = 20 ]'
 # The push goes through held_push: under another fleet's id the record doesn't
 # hold the branch, so it is refused and nothing is pushed.
 BEFORE=$(git -C "$CASE/origin.git" rev-parse docs/export)

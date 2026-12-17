@@ -181,7 +181,10 @@ case "${POS[0]-} ${POS[1]-}" in
         if [ "${POS[1]}" = edit ]; then
             body=$(cat "$BODYFILE")
             printf 'pr-body %s\n' "$body" >>"$DB.writes"
-            put --arg r "$r" --argjson n "$n" --arg body "$body" '.prs |= map(if .repo == $r and .number == $n then .body = $body else . end)'
+            # The closing links follow the body, as GitHub's do.
+            closes=$(sed -En 's/^(Closes|Fixes|Resolves) #([0-9]+)\.?$/\2/p' <<<"$body" | sed -n 1p)
+            put --arg r "$r" --argjson n "$n" --arg body "$body" --arg c "$closes" '.prs |= map(if .repo == $r and .number == $n
+                then .body = $body | .closes = (if $c == "" then [] else [$r + "#" + $c] end) else . end)'
         else
             put --arg r "$r" --argjson n "$n" '.prs |= map(if .repo == $r and .number == $n then .isDraft = false else . end)'
         fi
