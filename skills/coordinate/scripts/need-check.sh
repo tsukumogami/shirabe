@@ -37,16 +37,16 @@
 # need: it is stored with `unbacked` saying why, and the table marks the row.
 #
 # A force push is never a need: `reserved-step force-push <pull request>` is
-# refused whatever the grant answers, niwa absent included. A force push
-# with a lease (--force-with-lease naming the commit the branch is expected
-# at) to the pull request's own branch, when that branch isn't its
-# repository's default branch, is the session's own step: the session whose
-# branch it is pushes it. When a workspace hook stops that push, the stop
-# goes in the next report to the escalation target as a report item
-# (report-item.sh add --kind hook-stop --step force-push), with the hook's
-# message, never to a person as a need. A force push without a lease, or to
-# a default branch, is no step this run takes, and wasn't a need before
-# either (an unknown step was refused).
+# refused whatever the grant answers, niwa absent included. The force push a
+# session takes is to a pull request's branch that the session created and
+# pushed, in the pull request's own repository (not a fork's), not
+# protected, with --force-with-lease naming the commit the session last
+# pushed there; the session whose branch it is pushes it. When a workspace
+# hook stops that push, the stop goes in the next report to the escalation
+# target as a report item (report-item.sh add --kind hook-stop --step
+# force-push --message-file), with the hook's message read from a file,
+# never to a person as a need. Any other force push is no step this run
+# takes, and wasn't a need before either (an unknown step was refused).
 #
 # A need's condition is checked again at the moment it would be shown: for a
 # raised need, need-raise.sh's own check before it raises; for a routed one,
@@ -74,7 +74,8 @@
 # verdict reads ready, names a well-formed `dispatch <id>`, and the need's
 # link is the verdict's `handoff` comment or one of its `pr` lines (as a
 # github.com pull request link, <owner>/<repo>#<n>, or #<n> in the run's host
-# repository), the fresh read is made with `--teardown-of <id>`, and
+# repository, read from `coord-log.sh vars` under the same bound;
+# NEED_CHECK_COORD_LOG names another reader, for tests), the fresh read is made with `--teardown-of <id>`, and
 # posture-read.sh's own-worker teardown rule decides it: under a bound answer
 # a teardown of a worker this session dispatched, its handoff written, reads
 # `permit` from the grant and is refused below like a held merge. Any other
@@ -245,7 +246,13 @@ teardown_of() {
     case "$1" in
         https://github.com/*/pull/*) r=${1#https://github.com/}; n=${r##*/pull/}; r=${r%/pull/*} ;;
         '#'*)
-            host=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" 2> /dev/null | jq -r '.HOST_REPO // ""') || return 1
+            # The host repository, from the run's variables, under the
+            # same bound and reserve as the verdict read above.
+            b=$(within "${NEED_TEARDOWN_SECONDS:-4}" $((RECHECK_S + WRITES_S + FRESH_FLOOR)))
+            [ "$b" -gt 0 ] || return 1
+            dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_COORD_LOG:-$HERE/coord-log.sh}" vars --session "$SESSION" \
+                < /dev/null > "$T/vars.json" 2> /dev/null || return 1
+            host=$(jq -r '.HOST_REPO // ""' "$T/vars.json" 2> /dev/null) || return 1
             [ -n "$host" ] || return 1
             r=$host n=${1#\#} ;;
         */*'#'*) r=${1%%#*} n=${1#*#} ;;
@@ -296,7 +303,7 @@ if [ "$KIND" = reserved-step ] && need_comment_link "$NTARGET"; then
 fi
 # A force push is never a need (the header's), whatever the grant answers.
 if [ "$KIND" = reserved-step ] && [ "$NSTEP" = force-push ]; then
-    refuse "force-push $NTARGET is this session's own step, never a need: a force push with a lease (--force-with-lease naming the commit the branch is expected at) to the pull request's own branch, when it isn't the repository's default branch, is pushed by the session whose branch it is. When a workspace hook stops that push, put it in the next report to the escalation target with report-item.sh add --kind hook-stop --step force-push --target $NTARGET --message <the hook's message>. A force push without a lease, or to a default branch, is not a step this run takes"
+    refuse "force-push $NTARGET is this session's own step, never a need: the force push it takes is to the pull request's branch when that is a branch this session created and pushed, in the pull request's own repository, not protected, with --force-with-lease naming the commit this session last pushed. When a workspace hook stops that push, put it in the next report to the escalation target with report-item.sh add --kind hook-stop --step force-push --target $NTARGET --message-file <a file holding the hook's message, written with the Write tool>. Any other force push is not a step this run takes"
 fi
 if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     set -- "$KIND" "$NSTEP" "$NTARGET"

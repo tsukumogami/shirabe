@@ -3,7 +3,7 @@
 # next report: a step it can't take that goes up rather than to a person.
 #
 # Usage:
-#   report-item.sh add --session S --kind K --step STEP --target TARGET --message TEXT [--for SEAT]
+#   report-item.sh add --session S --kind K --step STEP --target TARGET (--message TEXT | --message-file PATH) [--for SEAT]
 #   report-item.sh list --session S
 #   report-item.sh clear --session S
 #
@@ -43,8 +43,18 @@
 # and separator characters and its whitespace runs each become one space,
 # its ends are trimmed and it is cut to 500 characters; one left empty is
 # still a usage error. Its step is one of force-push, merge, close, release
-# and teardown, the steps a workspace hook stops. Nothing here reads a token
-# or an account name.
+# and teardown, the steps a workspace hook stops, and its target is a link:
+# a pull request, issue, comment or release link on github.com,
+# owner/repo#n, or #n.
+#
+# --message-file PATH reads the message from a regular file instead (its
+# first 64 KiB; final line breaks dropped), so text a hook or a worker wrote
+# never has to be pasted into a shell argument. It takes the place of
+# --message, never both.
+#
+# A second hook stop with the same kind, step, target and for keeps the first
+# item and its message: the report carries the stop as it was first recorded.
+# Nothing here reads a token or an account name.
 #
 # Exit codes: 0 done; 2 a read or write failed; 64 usage.
 set -uo pipefail
@@ -53,7 +63,7 @@ PROG=report-item
 HERE=$(cd "$(dirname "$0")" && pwd)
 KEY=coord/report-items.json
 # ON holds --target: lib_escalation_target sets TARGET.
-MODE= SESSION= KIND= STEP= ON= MESSAGE= FOR= FOR_GIVEN=0
+MODE= SESSION= KIND= STEP= ON= MESSAGE= FOR= FOR_GIVEN=0 MSG_GIVEN=0 MSG_FILE=
 usage() { sed -n '/^# Usage:/,/^# The items live/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 [ $# -ge 1 ] || usage
 case "$1" in add|list|clear) MODE=$1; shift ;; *) usage ;; esac
@@ -63,7 +73,8 @@ while [ $# -gt 0 ]; do
         --kind) [ $# -ge 2 ] || usage; KIND=$2; shift 2 ;;
         --step) [ $# -ge 2 ] || usage; STEP=$2; shift 2 ;;
         --target) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
-        --message) [ $# -ge 2 ] || usage; MESSAGE=$2; shift 2 ;;
+        --message) [ $# -ge 2 ] && [ "$MSG_GIVEN" = 0 ] || usage; MESSAGE=$2; MSG_GIVEN=1; shift 2 ;;
+        --message-file) [ $# -ge 2 ] && [ "$MSG_GIVEN" = 0 ] || usage; MSG_FILE=$2; MSG_GIVEN=1; shift 2 ;;
         --for) [ $# -ge 2 ] || usage; FOR=$2; FOR_GIVEN=1; shift 2 ;;
         *) usage ;;
     esac
@@ -76,10 +87,18 @@ done
 one_line() {
     jq -en --arg v "$1" '$v | length > 0 and length <= 500 and (test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not)' > /dev/null 2>&1
 }
+# A hook stop's target: a link on github.com to a pull request, an issue, a
+# comment on either, or a release; owner/repo#n; or #n.
+RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/((pull|issues)/[1-9][0-9]*(#issuecomment-[1-9][0-9]*)?|releases/tag/[A-Za-z0-9_.+-]+)|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
 if [ "$MODE" = add ]; then
+    if [ -n "$MSG_FILE" ]; then
+        [ -f "$MSG_FILE" ] && [ -r "$MSG_FILE" ] || usage
+        MESSAGE=$(head -c 65536 "$MSG_FILE") || usage
+    fi
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage
     if [ "$KIND" = hook-stop ]; then
         case "$STEP" in force-push|merge|close|release|teardown) ;; *) usage ;; esac
+        [[ $ON =~ $RE_LINK ]] || usage
         # A hook's message as one line: each run of control, format or
         # separator characters and whitespace becomes one space, the ends
         # are trimmed, and it is cut to 500 code points.
@@ -89,7 +108,7 @@ if [ "$MODE" = add ]; then
     one_line "$ON" && one_line "$MESSAGE" || usage
     [ "$FOR_GIVEN" = 0 ] || one_line "$FOR" || usage
 else
-    [ -z "$KIND$STEP$ON$MESSAGE" ] && [ "$FOR_GIVEN" = 0 ] || usage
+    [ -z "$KIND$STEP$ON$MESSAGE" ] && [ "$FOR_GIVEN" = 0 ] && [ "$MSG_GIVEN" = 0 ] || usage
 fi
 
 . "$HERE/state-common.sh"
