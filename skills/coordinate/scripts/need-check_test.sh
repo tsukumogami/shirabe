@@ -401,6 +401,22 @@ for link in "https://github.com/acme/widgets/pull/12#issuecomment-9001" "https:/
     eq "  ... the fresh read was asked about worker d-77" 1 "$(asked_for d-77)"
     eq "  ... nothing raised, no report item" "0 []" "$(raised) $(items)"
 done
+# #n names a pull request in the host repository, read from the run's
+# variables under the same budget as every other read: a read that runs long
+# is cut, and the teardown is routed, never refused on it.
+cat > "$T/coordlog-slow" <<'EOS'
+#!/usr/bin/env bash
+sleep 20
+printf '%s\n' '{"HOST_REPO":"acme/widgets"}'
+EOS
+chmod +x "$T/coordlog-slow"
+export NEED_CHECK_COORD_LOG="$T/coordlog-slow" NEED_CHECK_BUDGET_SECONDS=8 NEED_RECHECK_SECONDS=2
+t0=$(date +%s); tdcheck "reserved-step teardown #12"
+el=$(( $(date +%s) - t0 ))
+[ "$el" -le 10 ] && ok "a host-repository read that runs long is cut to the budget: ${el}s" \
+    || bad "a host-repository read that runs long is cut to the budget" "took ${el}s"
+eq "  ... and the teardown is routed, not refused" "0 teardown #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+unset NEED_CHECK_COORD_LOG NEED_CHECK_BUDGET_SECONDS NEED_RECHECK_SECONDS
 tdcheck "reserved-step teardown https://github.com/acme/widgets/pull/99"
 eq "bound, a link the verdict doesn't name: routed to the dispatcher, not refused" \
     "0 teardown https://github.com/acme/widgets/pull/99, for dispatcher ws+lead-coord" "$RC $(cell)"
@@ -436,6 +452,7 @@ printf '%s' '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIW
 fresh "$(cat "$T/absent-td.json")"; export TEARDOWN_DETAIL="$T/absent-td.json"
 : > "$SHIRABE_LOG"; checkr - - "reserved-step teardown acme/widgets#12"
 eq "niwa absent, the verdict's own worker: a person's, as before" "0 teardown acme/widgets#12, reserved for a person" "$RC $(cell)"
+eq "  ... the stored need byte for byte" '{"kind":"reserved-step","argument":"teardown acme/widgets#12","cell":"teardown acme/widgets#12, reserved for a person","question":"coord-sid/000000000007"}' "$(koto context get "$S" coord/need.json)"
 unset HANDOFF_VERDICT TEARDOWN_DETAIL FRESH_DETAIL
 
 echo "== the checks share one time budget inside koto's action limit =="
@@ -495,6 +512,7 @@ eq "niwa absent, a reports-to row: the stored need is today's" \
     "$(koto context get "$S" coord/need.json)"
 checkr - "director at director-a" "reserved-step teardown #12"
 eq "niwa absent: a teardown stays a person's" "teardown #12, reserved for a person []" "$(cell) $(items)"
+eq "  ... the stored need byte for byte" '{"kind":"reserved-step","argument":"teardown #12","cell":"teardown #12, reserved for a person","question":"coord-sid/000000000007"}' "$(koto context get "$S" coord/need.json)"
 unset FRESH_DETAIL
 
 tokens_ok need-check
