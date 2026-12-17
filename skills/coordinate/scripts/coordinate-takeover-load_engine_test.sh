@@ -44,10 +44,12 @@ if [ -z "${CI:-}" ]; then
 fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
-# The floor koto (CI's entry-floor job) can't take a run over at all, and
+# A koto without init --supersede can't take a run over at all, and
 # coordinate-outcome_engine_test.sh proves its koto-too-old refusal there,
 # so this suite skips itself; under CI the skip fails unless
-# scripts/ci/declared-skips.tsv declares it. This exit can't
+# scripts/ci/declared-skips.tsv declares it. The entry floor (0.49.0) has the
+# flags, so CI's entry-floor job runs this suite and no row declares the skip
+# (the note in declared-skips.tsv says why). This exit can't
 # pass the engine job that runs the load case in full: that job fails
 # before any suite on a koto whose init --help lacks --supersede
 # (check-skill-gate.yml, skill-gate-suites).
