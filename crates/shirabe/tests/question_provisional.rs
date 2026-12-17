@@ -438,3 +438,41 @@ fn a_reason_the_list_lacks_is_read_with_show() {
         .count();
     assert_eq!(shows, 3, "{:?}", s.log());
 }
+
+/// A judgment the list carries without a reason has an empty one, as
+/// `decisions show` would give it, and isn't read again with show.
+#[test]
+fn a_listed_judgment_without_a_reason_is_not_shown_again() {
+    let s = Standin::new();
+    three(&s);
+    let judgment = |id: &str| {
+        json!({"id": id, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled",
+            "subject": {"what": "table name", "result": "provisional"},
+        }})
+    };
+    s.write(
+        "list/worker",
+        json!({"v": 1, "session": "worker", "decisions": [
+            judgment("000000000001"), judgment("000000000002"), judgment("000000000003"),
+        ]})
+        .to_string(),
+    );
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    for d in j["decisions"].as_array().unwrap() {
+        assert_eq!(d["reason"], json!(""), "{d}");
+        assert_eq!(d["chosen"], json!(null), "{d}");
+    }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 0, "{:?}", s.log());
+}

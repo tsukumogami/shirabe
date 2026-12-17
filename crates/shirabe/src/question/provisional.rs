@@ -77,7 +77,12 @@ fn reasons_in(session: &str) -> BTreeMap<String, String> {
         .filter(|d| d.pointer("/decision/kind").and_then(Value::as_str) == Some("judgment"))
         .filter_map(|d| {
             let id = d.get("id").and_then(Value::as_str)?;
-            let reason = d.pointer("/decision/reason").and_then(Value::as_str)?;
+            // A judgment recorded without a reason reads as an empty one,
+            // as `decisions show` gives it.
+            let reason = d
+                .pointer("/decision/reason")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             Some((id.to_string(), reason.to_string()))
         })
         .collect()
