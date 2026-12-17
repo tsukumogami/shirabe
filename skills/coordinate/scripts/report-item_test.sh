@@ -76,6 +76,26 @@ WIDE=$(i=0; while [ $i -lt 300 ]; do printf '\303\251'; i=$((i + 1)); done)
 eq "LC_ALL=C: 300 two-byte characters are within 500 characters" "added 300" \
     "$(LC_ALL=C bash "$RI" add --session "$S" --kind need --step merge --target x --message "$WIDE" 2>"$T/err") $(list | jq -r '.[0].message | length')"
 
+# A hook stop: a step the session took that a workspace hook stopped, for the
+# escalation target to take, with the hook's own message. A hook's message
+# is often several lines, so it is made one line rather than refused.
+fresh_run "director at director-a"
+HOOKMSG="$(printf 'Blocked by push-guard:\nforce pushes need the owner\t(see docs)\033[0m')"
+eq "a hook stop is added" "added" \
+    "$(add --kind hook-stop --step force-push --target https://github.com/acme/widgets/pull/12 --message "$HOOKMSG")"
+eq "  ... with the hook's message on one line, its control characters spaces" \
+    '{"kind":"hook-stop","step":"force-push","target":"https://github.com/acme/widgets/pull/12","message":"Blocked by push-guard: force pushes need the owner (see docs) [0m","for":"coordinator director"}' \
+    "$(list | jq -c '.[0] | del(.at)')"
+LONGMSG="$(printf 'line\n%0600d' 0)"
+add --kind hook-stop --step merge --target "acme/widgets#12" --message "$LONGMSG" > /dev/null
+eq "  ... and a long one cut to 500 characters" "500" "$(list | jq -r '.[1].message | length')"
+eq "a hook stop for the seat --for names" "added the dispatcher" \
+    "$(add --kind hook-stop --step teardown --target "#40" --message "claude rm refused" --for "the dispatcher") $(list | jq -r '.[2].for')"
+for st in merge close release teardown force-push; do
+    fresh_run
+    eq "a hook stop on $st is added" "added" "$(add --kind hook-stop --step "$st" --target "#7" --message "stopped")"
+done
+
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
     local what=$1; shift
@@ -96,6 +116,10 @@ usage_is "list takes no item" list --session "$S" --kind need
 usage_is "list takes no seat" list --session "$S" --for "the dispatcher"
 usage_is "an empty --for" add --session "$S" --kind need --step merge --target x --message y --for ""
 usage_is "a --for over two lines" add --session "$S" --kind need --step merge --target x --message y --for "$(printf 'a\nb')"
+usage_is "a hook stop on a step no hook stops for the session" add --session "$S" --kind hook-stop --step deploy --target x --message y
+usage_is "a hook stop with no message" add --session "$S" --kind hook-stop --step merge --target x --message ""
+usage_is "a hook stop whose message is only control characters" add --session "$S" --kind hook-stop --step merge --target x --message "$(printf '\n\t\n')"
+usage_is "a hook stop's target over two lines" add --session "$S" --kind hook-stop --step merge --target "$(printf 'a\nb')" --message y
 printf 'not json' | koto context add "$S" coord/report-items.json
 bash "$RI" list --session "$S" > /dev/null 2>&1
 eq "a stored key that isn't an array is a read failure" "2" "$?"
