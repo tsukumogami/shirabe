@@ -52,10 +52,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$SESSION" ] || usage
 
-if ! "$KOTO_CMD" context exists "$SESSION" work/held_pr >/dev/null 2>&1; then
-    echo "held=none"
-    exit 0
-fi
+"$KOTO_CMD" context exists "$SESSION" work/held_pr >/dev/null
+case $? in
+    0) ;;
+    1) echo "held=none"; exit 0 ;;
+    *) say "could not read session $SESSION"; echo "next=tick again once koto can be read"; exit 2 ;;
+esac
 PR=$("$KOTO_CMD" context get "$SESSION" work/held_pr) || { say "could not read work/held_pr"; echo "next=tick again once koto can be read"; exit 2; }
 if ! [[ $PR =~ ^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)#([1-9][0-9]*)$ ]]; then
     say "work/held_pr is not owner/repo#n"
