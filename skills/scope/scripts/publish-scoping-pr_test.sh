@@ -79,7 +79,22 @@ case "$2" in
     *) exit 2 ;;
 esac
 KOTO
-chmod +x "$SHIM/gh" "$SHIM/koto"
+# git: the real git, every call's arguments appended to $GITLOG when set.
+# GIT_HIDE_ONCE names a file; while it exists, the next `ls-remote origin
+# refs/heads/docs/topic` answers empty (and removes it), so a branch that
+# appears on origin between the script's read and its push can be staged.
+REAL_GIT=$(command -v git)
+export REAL_GIT
+cat >"$SHIM/git" <<'GIT'
+#!/usr/bin/env bash
+[ -z "${GITLOG:-}" ] || printf '%s\n' "$*" >>"$GITLOG"
+if [ "$1" = ls-remote ] && [ "${3-}" = refs/heads/docs/topic ] && [ -n "${GIT_HIDE_ONCE:-}" ] && [ -f "$GIT_HIDE_ONCE" ]; then
+    rm -f "$GIT_HIDE_ONCE"
+    exit 0
+fi
+exec "$REAL_GIT" "$@"
+GIT
+chmod +x "$SHIM/gh" "$SHIM/koto" "$SHIM/git"
 
 N=0
 R=""; O=""; GHF=""
@@ -833,6 +848,91 @@ for x in full-run re-evaluation abandonment-forced; do
     fi
     eq "$x over an old-shape body: published_intent recorded" "continue" "$(cat "$STORE/s-old-$x/published_intent" 2>/dev/null)"
 done
+
+echo "== a session/ branch is pushed as docs/<topic>, the setting on or off =="
+for setting in off on; do
+    setup single-pr session/2618d079
+    : >"$T/git.log"
+    SHIRABE_HELD_PR=$setting GITLOG="$T/git.log" run --topic topic --exit full-run --intent continue --session "s-wt-$setting"
+    eq "session/, held $setting: exit 0" "0" "$RC"
+    eq "session/, held $setting: the local branch is left as niwa made it" "session/2618d079" "$(git -C "$R" symbolic-ref --short HEAD)"
+    eq "session/, held $setting: origin's docs/topic is HEAD" "$(git -C "$R" rev-parse HEAD)" "$(remote_sha docs/topic)"
+    eq "session/, held $setting: no session/ branch on origin" "" "$(git -C "$R" ls-remote origin 'refs/heads/session/*')"
+    eq "session/, held $setting: the pushed refspec" "push -q origin HEAD:refs/heads/docs/topic" "$(grep '^push' "$T/git.log")"
+    HITS=$(grep '^push' "$T/git.log" | grep 'session/'; grep 'session/' "$GHF/calls")
+    eq "session/, held $setting: session/ is in no git push and no gh argument" "" "$HITS"
+    if grep -q '^pr create .*--head docs/topic ' "$GHF/calls"; then
+        ok "session/, held $setting: gh pr create --head docs/topic"
+    else
+        bad "session/, held $setting: gh pr create --head docs/topic" "$(cat "$GHF/calls")"
+    fi
+    eq "session/, held $setting: the record holds docs/topic" "docs/topic" \
+        "$(jq -r .branch "$STORE/fleet-$FLEET/held/acme/widgets/100.json" 2>/dev/null)"
+    : >"$T/git.log"
+    SHIRABE_HELD_PR=$setting GITLOG="$T/git.log" run --topic topic --verify --session "s-wt-$setting"
+    eq "session/, held $setting: --verify passes" "0" "$RC"
+    eq "session/, held $setting: --verify reads origin's docs/topic" "ls-remote origin refs/heads/docs/topic" "$(grep '^ls-remote origin refs/heads/' "$T/git.log")"
+    eq "session/, held $setting: --verify names the PR" "https://github.com/acme/widgets/pull/100" "$(line pr)"
+done
+
+echo "== a local branch the check refuses stops before any push =="
+setup single-pr docs/topic-deadbeef12
+: >"$T/git.log"
+GITLOG="$T/git.log" run --topic topic --exit full-run --intent continue --session s-hex
+eq "a hexadecimal run: scope:push" "scope:push" "$(line step)"
+eq "a hexadecimal run: exit 10" "10" "$RC"
+eq "a hexadecimal run: the next= line names the work-named branch" "docs/topic" "$(line next)"
+eq "a hexadecimal run: nothing pushed" "" "$(grep '^push' "$T/git.log")"
+eq "a hexadecimal run: no gh write" "0" "$(( $(calls create) + $(calls edit) ))"
+
+CONTESTED_NEXT="origin's docs/topic is a branch this fleet can't tell is its own; a person deletes or adopts it by hand, and the fleet takes another unit"
+echo "== contested: origin already has the branch and the record doesn't hold it =="
+setup single-pr
+git -C "$R" push -q origin HEAD~1:refs/heads/docs/topic
+BEFORE=$(remote_sha docs/topic)
+: >"$T/git.log"
+SHIRABE_HELD_PR=on GITLOG="$T/git.log" run --topic topic --exit full-run --intent continue --session s-contest-a
+eq "contested (exists): exit 12" "12" "$RC"
+eq "contested (exists): step=scope:push" "scope:push" "$(line step)"
+eq "contested (exists): result=contested" "contested" "$(line result)"
+eq "contested (exists): contested=docs/topic" "docs/topic" "$(line contested)"
+eq "contested (exists): the next= line" "$CONTESTED_NEXT" "$(line next)"
+eq "contested (exists): origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
+eq "contested (exists): no git push" "" "$(grep '^push' "$T/git.log")"
+eq "contested (exists): no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+eq "contested (exists): publish_step recorded" "scope:push" "$(cat "$STORE/s-contest-a/publish_step" 2>/dev/null)"
+
+echo "== contested: origin rejects the push on a branch the record doesn't hold =="
+setup single-pr
+git -C "$R" checkout -q -b other main
+printf 'other\n' >"$R/other.md"; git -C "$R" add other.md; git -C "$R" commit -q -m other
+git -C "$R" push -q origin other:refs/heads/docs/topic
+git -C "$R" checkout -q docs/topic
+BEFORE=$(remote_sha docs/topic)
+: >"$T/git.log"; : >"$T/hide-once"
+SHIRABE_HELD_PR=on GITLOG="$T/git.log" GIT_HIDE_ONCE="$T/hide-once" run --topic topic --exit full-run --intent continue --session s-contest-b
+eq "contested (rejected): exit 12" "12" "$RC"
+eq "contested (rejected): contested=docs/topic" "docs/topic" "$(line contested)"
+eq "contested (rejected): the next= line" "$CONTESTED_NEXT" "$(line next)"
+eq "contested (rejected): one push, refused" "1" "$(grep -c '^push' "$T/git.log" | tr -d ' ')"
+eq "contested (rejected): origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
+eq "contested (rejected): no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+
+echo "== behind: origin rejects the push on a branch the record holds =="
+setup single-pr
+git -C "$R" checkout -q -b other main
+printf 'other\n' >"$R/other.md"; git -C "$R" add other.md; git -C "$R" commit -q -m other
+git -C "$R" push -q origin other:refs/heads/docs/topic
+git -C "$R" checkout -q docs/topic
+BEFORE=$(remote_sha docs/topic)
+mkdir -p "$STORE/s-behind"; printf '%s' "$FLEET" >"$STORE/s-behind/fleet_id"
+held_entry 7
+SHIRABE_HELD_PR=on run --topic topic --exit full-run --intent continue --session s-behind
+eq "behind: exit 10" "10" "$RC"
+eq "behind: result=behind" "behind" "$(line result)"
+case "$(line next)" in "fetch origin's docs/topic"*) ok "behind: the next= line says to fetch and rebase" ;; *) bad "behind: the next= line says to fetch and rebase" "$OUT" ;; esac
+eq "behind: origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
+eq "behind: no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
 
 echo "== usage =="
 setup single-pr

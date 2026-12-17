@@ -233,6 +233,7 @@ grep -q '^roadmap populate ROADMAP-plugin-system.md$' "$T/shirabe.calls" && ok "
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" > "$T/body8"
 grep -qxF -- '- Milestone 1, Loader: Completed; Delivered: #12' "$T/body8" && ok "  ... its body names the milestone on a line" || bad "  ... its body names the milestone on a line" "$(cat "$T/body8")"
 eq "  ... and has one separator" 1 "$(grep -cx -- '---' "$T/body8")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 eq "  ... the record holds one pending edit, Action roadmap-status" \
     "1|roadmap-status|Milestone 1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads Milestone 1 Completed" \
     "$(live | jq -r '"\(.side_effects | length)|\(.side_effects[0].action)|\(.side_effects[0].target)|\(.side_effects[0].how_to_confirm)"')"

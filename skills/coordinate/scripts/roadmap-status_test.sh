@@ -147,6 +147,7 @@ PRB=$(jq -r '.prs[] | select(.number == 8) | .headRefName' "$GH_DB")
 case "$PRB" in coordinate/roadmap-status-feature-2-[0-9]*) ok "  ... from a new coordinate/roadmap-status branch" ;; *) bad "  ... from a new coordinate/roadmap-status branch" "$PRB" ;; esac
 eq "  ... against the default branch, not a draft" "main false" "$(jq -r '.prs[] | select(.number == 8) | "\(.baseRefName) \(.isDraft)"' "$GH_DB")"
 eq "  ... titled for the feature" "docs(roadmap): record Feature 2, the registry, as done" "$(jq -r '.prs[] | select(.number == 8) | .title' "$GH_DB")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" | grep -qx -- '---' && ok "  ... its body has a Part 1 and a single separator" || bad "  ... its body has a Part 1 and a single separator"
 diff <(roadmap_text "In progress") <(on_branch "$PRB") > "$T/d"
 eq "only Feature 2's Needs and Status lines change, and a Delivered line is added" \
@@ -402,6 +403,7 @@ eq "  ... setting Done, dropping Needs, adding the new work to Delivered and a P
     "$(printf '%s\n' '21d20' '< **Needs:** `needs-design` -- the list layout' '23,24c22,23' '< **Status:** In progress' '< **Delivered:** acme/widgets#3' '---' '> **Status:** Done' '> **Delivered:** acme/widgets#3, acme/widgets#12' '52a52' "> - $TODAY: MV1 -- verified, checked by coordinate-plugins ($URL1, $HASH)")" "$(cat "$T/d")"
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" | grep -qxF '> Verdict: MV1 -- verified' && ok "  ... its body carries the entry" || bad "  ... its body carries the entry" "$(jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB")"
 eq "  ... titled for the milestone" "docs(roadmap): record MV1, the plugin list, as done on its verdict" "$(jq -r '.prs[] | select(.number == 8) | .title' "$GH_DB")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 grep -qE 'pr merge|/merges|pulls/[0-9]+/merge' "$GH_DB.calls" && bad "  ... never merged" "$(calls)" || ok "  ... never merged"
 eq "  ... a milestone-done row" "milestone-done|MV1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads MV1 Done (entry $N1)" \
     "$(live | jq -r '.side_effects[0] | "\(.action)|\(.target)|\(.how_to_confirm)"')"
@@ -725,6 +727,7 @@ eq "  ... setting MV1 In progress and adding the reopen Progress line, and nothi
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" | grep -qxF '> What was seen: the removed manifest was listed as installed' \
     && ok "  ... its body carries the entry" || bad "  ... its body carries the entry" "$(jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB")"
 eq "  ... titled for the reopen" "docs(roadmap): reopen MV1, the plugin list, on a reported failure" "$(jq -r '.prs[] | select(.number == 8) | .title' "$GH_DB")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 grep -qE 'pr merge|/merges|pulls/[0-9]+/merge' "$GH_DB.calls" && bad "  ... never merged" "$(calls)" || ok "  ... never merged"
 eq "  ... a milestone-reopen row" "milestone-reopen|MV1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads MV1 In progress (entry $NF)" \
     "$(live | jq -r '.side_effects[0] | "\(.action)|\(.target)|\(.how_to_confirm)"')"

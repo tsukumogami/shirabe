@@ -15,10 +15,24 @@
 #   1. validate --topic against the slug pattern; read the mode from the PLAN's
 #      frontmatter (never from evidence) -- required on a full-run exit
 #   2. refuse a detached HEAD, a branch failing `git check-ref-format --branch`,
-#      a missing `origin`, and the remote's default branch (or main/master)
+#      a missing `origin`, and the remote's default branch (or main/master);
+#      name the branch to push from the work (held-lib.sh held_branch_name,
+#      then held_branch_check): a niwa worktree's local `session/<hex>`
+#      branch is pushed as `docs/<topic>`, with the setting on or off, and
+#      the local branch stays as niwa made it. Any other name the check
+#      refuses stops here with held-lib.sh's next= line on stdout
 #                                                            -> scope:push
-#   3. push with `git push origin HEAD:refs/heads/<branch>` -- never a force
-#      option, never a `+` refspec                           -> scope:push
+#   3. push with held-lib.sh held_push, `git push origin
+#      HEAD:refs/heads/<branch>` -- never a force option, never a `+`
+#      refspec. A branch origin already has that the fleet's record doesn't
+#      hold (with the setting on, or a record entry the fleet let go), or a
+#      push origin rejects on such a branch, is contested: result=contested,
+#      contested=<branch> and a next= line on stdout, exit 12, nothing
+#      written to the branch. A rejected push on a branch the record holds is
+#      behind: result=behind and a next= line, exit 10       -> scope:push
+#
+# From step 2 on, <branch> is the pushed name: the PR lookup, `gh pr create
+# --head`, the record write and --verify all use it, never `session/`.
 #   4. look the PR up through skills/execute/scripts/held/held-own.sh, with
 #      --state open, --base <default>, and --session when given:
 #        one survivor   reused; with --session, its body is rewritten with
@@ -114,8 +128,9 @@
 #   verify:   pr=<url> on success
 #
 # Exit codes:
-#   publish:  0 published; 10 scope:push; 11 scope:pr-create; 64 usage;
-#             66 a koto context call failed
+#   publish:  0 published; 10 scope:push; 11 scope:pr-create; 12 scope:push,
+#             contested (the branch is one this fleet can't tell is its own);
+#             64 usage; 66 a koto context call failed
 #   verify:   0 verified; 1 not verified; 2 could not read (published_intent
 #             included); 64 usage
 #
@@ -127,6 +142,10 @@ PROG=publish-scoping-pr
 HERE=$(cd "$(dirname "$0")" && pwd)
 OWNED="$HERE/../../execute/scripts/held/held-own.sh"
 HELD_RECORD="$HERE/../../execute/scripts/held/held-record.sh"
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+# held_branch_name, held_branch_check and held_push: the branch named from the
+# work, and the push that never forces.
+. "$HERE/../../execute/scripts/held/held-lib.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
@@ -263,7 +282,10 @@ if [ "$VERIFY" -eq 1 ]; then
     not_verified() { printf '%s: not verified: %s\n' "$PROG" "$1" >&2; exit 1; }
     unreadable()   { printf '%s: cannot verify: %s\n' "$PROG" "$1" >&2; exit 2; }
 
-    BRANCH=$(git symbolic-ref --quiet --short HEAD) || not_verified "HEAD is detached"
+    LOCAL=$(git symbolic-ref --quiet --short HEAD) || not_verified "HEAD is detached"
+    # The branch the publish pushed: docs/<topic> from a session/ branch.
+    BRANCH=$(held_branch_name "$TOPIC" "$LOCAL") || unreadable "the pushed branch cannot be named"
+    BRANCH=${BRANCH#branch=}
     git remote get-url origin >/dev/null || not_verified "no origin remote"
     HEAD_SHA=$(git rev-parse HEAD) || unreadable "git rev-parse HEAD failed"
     REMOTE=$(git ls-remote origin "refs/heads/$BRANCH") || unreadable "git ls-remote origin failed"
@@ -307,10 +329,11 @@ ctx() { # ctx add|remove <key> [value]
     exit 66
 }
 
-fail() { # fail <step> <message>
+fail() { # fail <step> <message> [<exit>]
     printf '%s: %s\n' "$PROG" "$2" >&2
     ctx add publish_step "$1"
     printf 'step=%s\n' "$1"
+    [ -z "${3:-}" ] || exit "$3"
     case "$1" in
         scope:push) exit 10 ;;
         *) exit 11 ;;
@@ -346,17 +369,45 @@ DEFAULT=$(default_branch)
 case "$BRANCH" in
     "$DEFAULT"|main|master) fail scope:push "[$BRANCH] is the default branch; /scope never pushes to it" ;;
 esac
+# The branch pushed, named from the work: a session/ branch maps to
+# docs/<topic>, then the name is checked. BRANCH is the pushed name from here
+# on; the local branch is never renamed.
+BRANCH=$(held_branch_name "$TOPIC" "$BRANCH") || fail scope:push "the branch to push cannot be named"
+BRANCH=${BRANCH#branch=}
+if ! CHECK=$(held_branch_check "$BRANCH" "$TOPIC"); then
+    sed -n '/^next=/p' <<<"$CHECK"
+    fail scope:push "[$BRANCH] is not named from the work: it holds a session id or a long hexadecimal run"
+fi
+case "$BRANCH" in
+    "$DEFAULT"|main|master) fail scope:push "[$BRANCH] is the default branch; /scope never pushes to it" ;;
+esac
 
-# 3. the push, skipped when origin already holds HEAD (a re-run after success)
-HEAD_SHA=$(git rev-parse HEAD) || fail scope:push "git rev-parse HEAD failed"
-REMOTE_SHA=$(git ls-remote origin "refs/heads/$BRANCH" | awk 'NR == 1 { print $1 }')
-if [ "$REMOTE_SHA" != "$HEAD_SHA" ]; then
-    git push -q origin "HEAD:refs/heads/$BRANCH" </dev/null >&2 \
-        || fail scope:push "the push of HEAD to origin's $BRANCH failed"
+REPO=$(repo_name) || fail scope:push "the repository name cannot be read"
+# The fleet whose record says which branches it holds; none for a hand run or
+# a session without one.
+FLEET_ID=""
+if [ -n "$SESSION" ]; then
+    FOUT=$(bash "$FLEET_ID_SH" get "${KOTO_TICK_SESSION:-$SESSION}" </dev/null 2>/dev/null)
+    case $? in
+        0) FLEET_ID=${FOUT#fleet_id=} ;;
+        3) ;;
+        *) fail scope:push "the session's fleet id cannot be read" ;;
+    esac
 fi
 
+# 3. the push: held_push skips it when origin already holds HEAD (a re-run
+# after success), and never forces.
+PUSH_OUT=$(held_push "$BRANCH" "$REPO" "$FLEET_ID")
+case $? in
+    0) ;;
+    3) sed -n -E '/^(result|contested|next)=/p' <<<"$PUSH_OUT"
+       fail scope:push "origin's $BRANCH is a branch this fleet can't tell is its own; nothing was pushed" 12 ;;
+    5) sed -n -E '/^(result|next)=/p' <<<"$PUSH_OUT"
+       fail scope:push "origin's $BRANCH has commits HEAD lacks; nothing was forced" ;;
+    *) fail scope:push "the push of HEAD to origin's $BRANCH failed" ;;
+esac
+
 # 4. the PR
-REPO=$(repo_name) || fail scope:pr-create "the repository name cannot be read"
 
 DRAFT=1
 [ "$EXIT" = full-run ] && [ "$MODE" = multi-pr ] && DRAFT=0

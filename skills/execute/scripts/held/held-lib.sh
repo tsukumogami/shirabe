@@ -72,11 +72,28 @@
 #                           JSON object per line, sorted by number; nothing
 #                           when there are none; rc 1 for an invalid input,
 #                           rc 2 when a read failed
+#   held_branch_name <topic> <current-branch>
+#                           print branch=<name>: the current branch when it is
+#                           named from the work, docs/<topic> for a session/
+#                           branch; rc 0
+#   held_branch_check <name> [<topic>]
+#                           rc 0 for a work-named branch; rc 2 and a next=
+#                           line naming one to use for a session/ name, a run
+#                           of eight or more hexadecimal characters, or a name
+#                           git check-ref-format --branch refuses
+#   held_push <target-branch> [<owner/repo> <fleet-id|""> [recover]]
+#                           push HEAD to origin's <target-branch>, never
+#                           forcing. Exits: 0 pushed (result=pushed); 3
+#                           contested (result=contested, contested=<branch>,
+#                           next=); 5 behind (result=behind, next=); 1 a
+#                           refused branch or argument; 2 a read failed; 4
+#                           the push failed otherwise. Details at the
+#                           function.
 #
 # koto is `${KOTO_BIN:-koto}`. Callers set PROG and `set -uo pipefail`
 # themselves; messages go to stderr prefixed with PROG.
 #
-# Requires: bash 3.2+, jq, koto.
+# Requires: bash 3.2+, jq, koto; git for the branch functions.
 
 HL_RE_OWNER='^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$'
 HL_RE_REPO='^[A-Za-z0-9._-]{1,100}$'
@@ -318,4 +335,173 @@ $keys
 EOF
     } | jq -sc 'sort_by(.number) | .[]'
     return "${PIPESTATUS[0]}"
+}
+
+# ---- branch names and the push ------------------------------------------------
+#
+# Every branch the toolkit pushes is named from the work: docs/<topic> for
+# scoping, impl/<topic> and impl/<topic>-<node> for a plan, /work-on's
+# feature/, fix/ and chore/ branches. A caller maps first (held_branch_name)
+# and checks second (held_branch_check), so a refusal only fires on a name
+# that is still bad after the mapping. held_push pushes HEAD to that name and
+# never forces.
+
+HL_RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
+HL_RE_HEXRUN='[0-9a-fA-F]{8,}'
+HL_SETTING="$HL_DIR/../../../../scripts/held-setting.sh"
+
+# held_branch_name <topic> <current-branch> -- print branch=<name>: the
+# current branch unchanged when it is named from the work, and docs/<topic>
+# when it is a session/ branch (a niwa worktree's own, which stays as niwa
+# made it locally). rc 1, printing nothing, for an invalid topic or an empty
+# branch.
+held_branch_name() {
+    local topic="${1-}" current="${2-}"
+    [[ $topic =~ $HL_RE_TOPIC ]] && [ -n "$current" ] || return 1
+    case "$current" in
+        session/*) printf 'branch=docs/%s\n' "$topic" ;;
+        *) printf 'branch=%s\n' "$current" ;;
+    esac
+}
+
+# held_branch_bad <name> -- rc 0 when the name may not be pushed: a session/
+# name, any run of eight or more hexadecimal characters, a leading `-`, or a
+# name git check-ref-format --branch refuses.
+held_branch_bad() {
+    local name="${1-}"
+    [ -n "$name" ] || return 0
+    case "$name" in session/*|-*) return 0 ;; esac
+    [[ $name =~ $HL_RE_HEXRUN ]] && return 0
+    git check-ref-format --branch "$name" >/dev/null 2>&1 || return 0
+    return 1
+}
+
+# held_branch_check <name> [<topic>] -- rc 0 for a name built from the work.
+# Otherwise rc 2 and one next= line naming a work-named branch to use:
+# docs/<topic> when the topic is given, else the name with its session/
+# prefix and hexadecimal runs taken out, else the literal docs/<topic>.
+held_branch_check() {
+    local name="${1-}" topic="${2-}" sug=""
+    held_branch_bad "$name" || return 0
+    if [[ $topic =~ $HL_RE_TOPIC ]]; then
+        sug="docs/$topic"
+    else
+        sug=$(printf '%s' "${name#session/}" | sed -E -e 's/[0-9a-fA-F]{8,}//g' -e 's/-+/-/g' \
+            -e 's#/-#/#g' -e 's#-/#/#g' -e 's#^-##' -e 's#-$##' -e 's#//+#/#g' -e 's#^/##' -e 's#/$##')
+        case "$name" in session/*) [ -z "$sug" ] || sug="docs/$sug" ;; esac
+        case "$sug" in */*) ;; *) sug="" ;; esac
+        if [ -z "$sug" ] || held_branch_bad "$sug"; then
+            sug='docs/<topic>'
+        fi
+    fi
+    printf 'next=%s\n' "$sug"
+    return 2
+}
+
+# hl_holds_branch <owner/repo> <fleet-id|""> <branch> [recover] -- rc 0 when
+# the fleet holds the branch: its record has a held/ entry for the repository
+# naming that branch in state held or pending (held-adopt.sh's entries count),
+# or, with recover, a pending/ entry for it that existed before this call. An
+# entry only in state withdrawn, released or merged is the fleet's no longer:
+# rc 1. A branch the record doesn't name, or no record at all, is decided by
+# the setting as held-own.sh decides a pull request: off keeps today's
+# behaviour (rc 0), on can't tell (rc 1). rc 2 when a read failed.
+hl_holds_branch() {
+    local slug="${1-}" id="${2-}" branch="${3-}" recover="${4-}" owner repo s list states rc setting
+    owner="${slug%%/*}" repo="${slug#*/}"
+    if [ -n "$id" ]; then
+        s=$(hl_session "$id") || return 2
+        if hl_koto status "$s" </dev/null >/dev/null 2>&1; then
+            list=$(hl_list_held "$id" "$owner" "$repo") || return 2
+            states=$(printf '%s' "$list" | jq -r --arg b "$branch" 'select(.branch == $b) | .state') || return 2
+            if [ -n "$states" ]; then
+                grep -Eqx 'held|pending' <<<"$states" && return 0
+                return 1
+            fi
+            if [ "$recover" = recover ]; then
+                rc=0
+                hl_read "$id" "$(hl_key_pending "$owner" "$repo" "$branch")" >/dev/null || rc=$?
+                case "$rc" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+            fi
+        fi
+    fi
+    setting=$(bash "$HL_SETTING" </dev/null 2>/dev/null) || return 2
+    case "$setting" in
+        held=on) return 1 ;;
+        held=off*) return 0 ;;
+        *) return 2 ;;
+    esac
+}
+
+# hl_contested <branch> -- the contested result: fixed strings over the
+# checked branch name.
+hl_contested() {
+    printf 'result=contested\ncontested=%s\n' "$1"
+    printf "next=origin's %s is a branch this fleet can't tell is its own; a person deletes or adopts it by hand, and the fleet takes another unit\n" "$1"
+}
+
+# held_push <target-branch> [<owner/repo> <fleet-id|""> [recover]] -- push
+# HEAD to origin's refs/heads/<target-branch> with a plain refspec: never a
+# force option and never a `+` refspec. The repository and fleet id name the
+# record hl_holds_branch reads; recover counts a pending/ entry that existed
+# before the call (one a caller is recovering, never one it just wrote).
+#
+#   0  pushed, or origin already holds HEAD on a branch the fleet holds:
+#      result=pushed
+#   3  contested: origin already has the branch and the fleet doesn't hold
+#      it, or origin refused the push because the branch exists with other
+#      history and the fleet doesn't hold it. Prints result=contested,
+#      contested=<branch> and one next= line; nothing is written to the
+#      branch.
+#   5  behind: origin refused the push on a branch the fleet holds. Prints
+#      result=behind and one next= line saying to fetch the branch and rebase
+#      onto it; nothing is forced.
+#   1  the target fails the branch check (its next= line printed) or an
+#      argument fails its grammar
+#   2  a read failed (git rev-parse, git ls-remote, the record, the setting)
+#   4  the push failed for another reason
+held_push() {
+    local target="${1-}" slug="${2-}" id="${3-}" recover="${4-}" oid remote hold=0
+    held_branch_check "$target" || return 1
+    hl_valid_branch "$target" || { hl_say "the branch $target is not one the record can hold"; return 1; }
+    if [ -n "$slug$id" ]; then
+        hl_valid_slug "$slug" || { hl_say "the repository is not owner/repo"; return 1; }
+        [ -z "$id" ] || hl_valid_id "$id" || { hl_say "the fleet id is not 32 lowercase hexadecimal characters"; return 1; }
+    fi
+    oid=$(git rev-parse HEAD) || { hl_say "git rev-parse HEAD failed"; return 2; }
+    remote=$(git ls-remote origin "refs/heads/$target" </dev/null) \
+        || { hl_say "git ls-remote origin failed"; return 2; }
+    remote=$(printf '%s\n' "$remote" | awk 'NR == 1 { print $1 }')
+    if [ -n "$remote" ]; then
+        hl_holds_branch "$slug" "$id" "$target" "$recover" || hold=$?
+        case "$hold" in
+            0) ;;
+            1) hl_contested "$target"; return 3 ;;
+            *) hl_say "whether the fleet holds $target can't be read"; return 2 ;;
+        esac
+        if [ "$remote" = "$oid" ]; then
+            printf 'result=pushed\n'
+            return 0
+        fi
+    fi
+    if git push -q origin "HEAD:refs/heads/$target" </dev/null >&2; then
+        printf 'result=pushed\n'
+        return 0
+    fi
+    remote=$(git ls-remote origin "refs/heads/$target" </dev/null) \
+        || { hl_say "the push to $target failed, and git ls-remote origin failed after it"; return 2; }
+    remote=$(printf '%s\n' "$remote" | awk 'NR == 1 { print $1 }')
+    if [ -n "$remote" ] && [ "$remote" != "$oid" ]; then
+        hold=0
+        hl_holds_branch "$slug" "$id" "$target" "$recover" || hold=$?
+        case "$hold" in
+            0) printf 'result=behind\n'
+               printf "next=fetch origin's %s, the branch the fleet holds, rebase onto it and push again; nothing was forced\n" "$target"
+               return 5 ;;
+            1) hl_contested "$target"; return 3 ;;
+            *) hl_say "whether the fleet holds $target can't be read"; return 2 ;;
+        esac
+    fi
+    hl_say "the push of HEAD to origin's $target failed"
+    return 4
 }

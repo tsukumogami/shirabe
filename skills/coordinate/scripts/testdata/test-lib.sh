@@ -50,6 +50,16 @@ db() { # db <jq program> [jq args...]: edit the DB
 }
 calls() { cat "$GH_DB.calls"; }
 reset_calls() { : > "$GH_DB.calls"; }
+# plain_body <label> <number>: pull request <number>'s body names no tool, no
+# coordinator, no opener and no entry number or eight-hex entry hash. The
+# Progress lines and How to confirm text belong to the roadmap, not the body.
+plain_body() {
+    local hits
+    hits=$(jq -r --argjson n "$2" '.prs[] | select(.number == $n) | .body' "$GH_DB" \
+        | grep -nE -i -e 'coordinator' -e 'opened by' -e '\bentry [0-9]+' -e '\b[0-9a-f]{8}\b' \
+            -e 'shirabe' -e 'koto' -e 'niwa' || true)
+    eq "$1" "" "$hits"
+}
 
 holding() { # holding <worker> [jq object to merge]
     local extra=${2-}

@@ -20,6 +20,16 @@
 #   hl_read: absent is rc 1, a malformed stored entry rc 2
 #   no gh or git call carries the fleet id (stand-ins log every argument and
 #     stdin)
+#   held_branch_name maps session/<hex> to docs/<topic> and leaves a
+#     work-named branch alone; held_branch_check accepts docs/, impl/,
+#     feature/, fix/ and chore/ names and refuses (rc 2, next=) a session/
+#     name, a run of eight or more hexadecimal characters and a name git
+#     check-ref-format refuses
+#   held_push, against a real git origin: pushes a new branch; contested (3)
+#     on a branch origin has that the record doesn't hold (the setting on)
+#     or let go (withdrawn), its three lines compared literally; a pending/
+#     entry counts only when the caller recovers it; behind (5) on a branch
+#     the record holds that origin refuses; never a force or `+` refspec
 # and, when koto is on PATH (in the guard's scratch store), the same write,
 # read and list through the real koto, a write in a second shell included.
 #
@@ -233,6 +243,107 @@ eq "listing an invalid repository is rc 1" 1 "$RC"
 # --- the fleet id stays off GitHub ---------------------------------------------------
 
 grep -qF -- "$ID" "$LOG" && bad "no gh or git call carried the fleet id" "$(cat "$LOG")" || ok "no gh or git call carried the fleet id"
+
+# --- branch names ----------------------------------------------------------------------
+
+# The branch functions run the real git (check-ref-format, the push), with the
+# koto stub still first on PATH for the record.
+BIN2="$WORK/bin2"
+mkdir -p "$BIN2"
+cp "$BIN/koto" "$BIN2/koto"
+export GIT_CEILING_DIRECTORIES="$WORK"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+CWD="$WORK"
+hlg() { (cd "$CWD" && PATH="$BIN2:$PATH" bash -c 'set -uo pipefail; PROG=held-lib-test; . "$0"; "$@"' "$LIB" "$@"); }
+check() { # check <name> [<topic>] -- "<rc> <output>"
+    local out rc
+    out=$(hlg held_branch_check "$@" 2>/dev/null); rc=$?
+    printf '%s %s' "$rc" "$out"
+}
+
+eq "map: a session/ branch becomes docs/<topic>" "branch=docs/topic" "$(hlg held_branch_name topic session/2618d079)"
+eq "  ... and the mapped name is accepted" "0 " "$(check docs/topic)"
+eq "check: session/2618d079 itself is refused, naming docs/<topic>" "2 next=docs/topic" "$(check session/2618d079 topic)"
+eq "map: a work-named branch is left as it is" "branch=feature/12-add-x" "$(hlg held_branch_name topic feature/12-add-x)"
+eq "check: docs/topic-deadbeef12 is refused, its hex run taken out" "2 next=docs/topic" "$(check docs/topic-deadbeef12)"
+eq "check: impl/a1b2c3d4e5 is refused, naming docs/<topic>" "2 next=docs/plugins" "$(check impl/a1b2c3d4e5 plugins)"
+eq "check: impl/a1b2c3d4e5 with no topic names the placeholder" "2 next=docs/<topic>" "$(check impl/a1b2c3d4e5)"
+eq "check: an upper-case hex run of eight is refused" "2 next=docs/topic" "$(check fix/DEADBEEF topic)"
+eq "check: a name git check-ref-format refuses" "2 next=docs/topic" "$(check 'docs/a..b' topic)"
+for b in docs/topic impl/topic impl/topic-node feature/12-add-x fix/3-y chore/z docs/abcdef1; do
+    eq "check: $b is accepted" "0 " "$(check "$b")"
+done
+hlg held_branch_name Bad session/x >/dev/null 2>&1; RC=$?
+eq "map: an invalid topic is rc 1" 1 "$RC"
+
+# --- the push -------------------------------------------------------------------------
+
+PID=22222222222222222222222222222222
+ORIGIN="$WORK/origin.git"
+CWD="$WORK/clone"
+git init -q --bare -b main "$ORIGIN"
+git init -q -b main "$CWD"
+printf 'one\n' >"$CWD/a.md"
+git -C "$CWD" add a.md && git -C "$CWD" commit -q -m one
+git -C "$CWD" remote add origin "$ORIGIN"
+git -C "$CWD" push -q origin main
+git -C "$CWD" checkout -q -b docs/topic
+printf 'two\n' >>"$CWD/a.md"; git -C "$CWD" commit -q -am two
+rsha() { git -C "$CWD" ls-remote origin "refs/heads/$1" | awk '{print $1}'; }
+push() { # push <args...> -- sets OUT and RC
+    OUT=$(hlg held_push "$@" 2>/dev/null); RC=$?
+}
+held_rec() { # held_rec <number> <branch> <state>
+    printf '%s' "$(hl hl_held_json acme/gizmo "$1" '' "$2" "$3")" | hl hl_write "$PID" "held/acme/gizmo/$1.json" 2>/dev/null
+}
+CONTESTED="result=contested
+contested=docs/topic
+next=origin's docs/topic is a branch this fleet can't tell is its own; a person deletes or adopts it by hand, and the fleet takes another unit"
+
+push session/2618d079
+eq "push: a session/ target is refused before any push" "1 next=docs/<topic>" "$RC $OUT"
+eq "  ... nothing on origin" "" "$(rsha session/2618d079)"
+SHIRABE_HELD_PR=off push docs/topic acme/gizmo "$PID"
+eq "push: a new branch is pushed" "0 result=pushed" "$RC $OUT"
+eq "  ... origin holds HEAD" "$(git -C "$CWD" rev-parse HEAD)" "$(rsha docs/topic)"
+printf 'three\n' >>"$CWD/a.md"; git -C "$CWD" commit -q -am three
+SHIRABE_HELD_PR=on push docs/topic acme/gizmo "$PID"
+eq "push: held on, origin has a branch the record doesn't hold: contested (3)" 3 "$RC"
+eq "  ... the contested lines, literally" "$CONTESTED" "$OUT"
+eq "  ... origin's branch unchanged" "$(git -C "$CWD" rev-parse HEAD~1)" "$(rsha docs/topic)"
+SHIRABE_HELD_PR=off push docs/topic acme/gizmo "$PID"
+eq "push: held off, a branch the record doesn't name: today's push" "0 result=pushed" "$RC $OUT"
+held_rec 9 docs/topic withdrawn
+printf 'four\n' >>"$CWD/a.md"; git -C "$CWD" commit -q -am four
+SHIRABE_HELD_PR=off push docs/topic acme/gizmo "$PID"
+eq "push: a branch the record let go (withdrawn) is contested, the setting off too" 3 "$RC"
+mkdir -p "$KST/sessions/fleet-$PID/ctx/pending/acme/gizmo/docs"
+printf '%s' "$(hl hl_pending_json acme/gizmo docs/topic '' 2026-12-01T00:00:00Z)" >"$KST/sessions/fleet-$PID/ctx/pending/acme/gizmo/docs/topic.json"
+rm -f "$KST/sessions/fleet-$PID/ctx/held/acme/gizmo/9.json"
+SHIRABE_HELD_PR=on push docs/topic acme/gizmo "$PID"
+eq "push: a pending/ entry doesn't count unless the caller recovers it" 3 "$RC"
+SHIRABE_HELD_PR=on push docs/topic acme/gizmo "$PID" recover
+eq "push: a pending/ entry being recovered counts as held" "0 result=pushed" "$RC $OUT"
+rm -f "$KST/sessions/fleet-$PID/ctx/pending/acme/gizmo/docs/topic.json"
+held_rec 9 docs/topic held
+printf 'five\n' >>"$CWD/a.md"; git -C "$CWD" commit -q -am five
+SHIRABE_HELD_PR=on push docs/topic acme/gizmo "$PID"
+eq "push: held on, a branch the record holds: pushed" "0 result=pushed" "$RC $OUT"
+eq "  ... origin holds HEAD" "$(git -C "$CWD" rev-parse HEAD)" "$(rsha docs/topic)"
+git -C "$CWD" checkout -q -b other main
+printf 'other\n' >"$CWD/o.md"; git -C "$CWD" add o.md && git -C "$CWD" commit -q -m other
+git -C "$CWD" checkout -q docs/topic
+# Someone replaced origin's branch with other history.
+git -C "$CWD" push -q origin :refs/heads/docs/topic
+git -C "$CWD" push -q origin other:refs/heads/docs/topic
+BEFORE=$(rsha docs/topic)
+SHIRABE_HELD_PR=on push docs/topic acme/gizmo "$PID"
+eq "push: origin refuses a branch the record holds: behind (5)" 5 "$RC"
+eq "  ... result=behind first" "result=behind" "$(sed -n 1p <<<"$OUT")"
+case "$(sed -n 2p <<<"$OUT")" in "next=fetch origin's docs/topic"*) ok "  ... and a next= line to fetch and rebase" ;; *) bad "  ... and a next= line to fetch and rebase" "$OUT" ;; esac
+eq "  ... origin's branch unchanged" "$BEFORE" "$(rsha docs/topic)"
+HITS=$(grep -nE 'push.*(--force|-f |\+refs|\+HEAD)' "$LIB" || true)
+eq "held-lib.sh: no push forces or takes a + refspec" "" "$HITS"
 
 # --- the real koto -------------------------------------------------------------------
 
