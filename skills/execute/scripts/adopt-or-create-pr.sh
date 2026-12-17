@@ -6,15 +6,17 @@
 # The agent runs this script from orchestrator_setup's directive; it is never a
 # default action, because `gh pr create`'s success is itself the externally
 # visible event (references/default-action-conversion.md). What it records, it
-# records from owned-pr.sh's output only: the home PR's URL as the koto context
-# key `home_pr`, and `waiting` as `<url>:human`. No transition and no agent
-# evidence ever writes `home_pr`.
+# records from held/held-own.sh's output only: the home PR's URL as the koto
+# context key `home_pr`, and `waiting` as `<url>:human`. No transition and no
+# agent evidence ever writes `home_pr`.
 #
-# Every lookup carries this run's identity (`run-id.sh get <session>`), so a
-# PR another run opened on the same branch is never adopted, and a PR this
-# script opens carries the run's marker line (`run-id.sh stamp`). An unmarked
-# PR -- a /scope PR, or one opened before markers existed -- is still adopted
-# on the login-and-branch match.
+# Every lookup goes through held/held-own.sh with --session, so ownership is
+# the fleet's record: a PR this script opens is written to the record right
+# after `gh pr create` (held/held-record.sh), with the setting on or off, and
+# its body is plain -- a line naming the work and nothing that names a tool,
+# a fleet or a run. With the setting off, a PR the record doesn't list (a
+# /scope PR from before the record) is still adopted on the login-and-branch
+# match.
 #
 # Usage:
 #   adopt-or-create-pr.sh --session <koto-session> --repo <owner/repo>
@@ -31,16 +33,12 @@
 #                where the file is a line naming the work ("Implements
 #                <path>." only when scripts/pr-workflow-content.sh prints
 #                include for the repository, since the PLAN is deleted when
-#                the work completes) and this run's marker line; then
-#                resolve again, and record what the lookup finds.
-#   --take-over  passed to owned-pr.sh: when the one PR on the branch carries
-#                another run's marker, restamp it as this run's and adopt it.
-#                Needs --plan-slug, and --head must be exactly
-#                impl/<plan-slug>: any other branch is a usage error, so a
-#                takeover can never reach another PLAN's (or another node's)
-#                PR.
-#                Only /execute's re-entry passes it, after exit 6 said so;
-#                see orchestrator_setup in koto-templates/execute.md.
+#                the work completes); then write the new PR to the fleet's
+#                record, resolve again, and record what the lookup finds.
+#   --take-over  accepted for one release and no longer acted on: no PR is
+#                restamped. A PR the fleet can't tell is its own (exit 6) is
+#                closed or adopted by a person. It still needs --plan-slug
+#                and --head impl/<plan-slug>.
 #   --plan-slug  ^[a-z0-9-]+$            (required with --create)
 #   --plan-doc   ^[A-Za-z0-9._/+-]+\.md$, no `..` segment   (required with --create)
 #
@@ -49,21 +47,22 @@
 # Exit codes, mapped to /execute's steps (orchestrator_setup in execute.md):
 #   0   one owned PR: recorded, and its URL is on stdout
 #   2   a lookup read failed                     -> execute:status-read
-#   3   several owned PRs, or an ambiguous       -> execute:pr-adopt
-#       lookup (owned-pr.sh 3 or 4); or, after
-#       --create, the lookup still finds none or
-#       several
+#   3   several owned PRs (held-own.sh 3); or,   -> execute:pr-adopt
+#       after --create, the lookup still finds
+#       none or several
 #   4   no owned PR and no --create: nothing     -> the caller's create path
 #       recorded (the current-branch check, and
 #       the pre-push check on impl/<slug>)
-#   5   gh pr create failed; nothing recorded    -> orchestrator_setup blocked
-#   6   the one PR on the branch was opened by   -> re-entry: --take-over;
-#       another run (owned-pr.sh 5); nothing        otherwise execute:pr-adopt
-#       recorded, nothing created
+#   5   gh pr create failed, or the new PR       -> orchestrator_setup blocked
+#       could not be written to the record
+#   6   a PR on the branch the fleet can't tell  -> execute:pr-adopt; a person
+#       is its own (held-own.sh 5); nothing         closes it or adopts it
+#       recorded, nothing created; its next=
+#       line is relayed on stderr
 #   64  usage error; no gh or koto call made
 #   70  the koto context write failed
 #
-# Requires: bash 3.2+, jq (through owned-pr.sh), gh, koto, od (run-id.sh).
+# Requires: bash 3.2+, jq (through held-own.sh), gh, koto.
 set -uo pipefail
 
 PROG=adopt-or-create-pr
@@ -141,21 +140,15 @@ if [ "$TAKE_OVER" -eq 1 ]; then
 fi
 
 SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
-OWNED="$SELF_DIR/owned-pr.sh"
-
-RUN_ID=$("$BASH" "$SELF_DIR/run-id.sh" get "$SESSION" </dev/null) \
-    || { echo "$PROG: could not read this run's identity (run-id.sh get $SESSION)" >&2; exit 70; }
+OWN="$SELF_DIR/held/held-own.sh"
 
 lookup() {
-    local take=""
-    [ "$TAKE_OVER" -eq 1 ] && take="--take-over"
-    # shellcheck disable=SC2086
-    URL=$("$BASH" "$OWNED" --repo "$REPO" --head "$HEAD" --state open --run-id "$RUN_ID" $take </dev/null)
+    URL=$("$BASH" "$OWN" --repo "$REPO" --head "$HEAD" --state open --session "$SESSION" </dev/null)
     LOOKUP_RC=$?
 }
 
 record() {
-    [[ $URL =~ $RE_URL ]] || { echo "$PROG: owned-pr.sh printed [$URL], not a PR URL" >&2; exit 2; }
+    [[ $URL =~ $RE_URL ]] || { echo "$PROG: held-own.sh printed [$URL], not a PR URL" >&2; exit 2; }
     printf '%s' "$URL" | koto context add "$SESSION" home_pr >/dev/null \
         || { echo "$PROG: could not record home_pr" >&2; exit 70; }
     printf '%s' "$URL:human" | koto context add "$SESSION" waiting >/dev/null \
@@ -168,8 +161,9 @@ lookup
 case "$LOOKUP_RC" in
     0) [ -n "$URL" ] && record ;;
     2) exit 2 ;;
-    3|4) exit 3 ;;
-    5) echo "$PROG: the PR on $REPO head $HEAD belongs to another run; nothing recorded" >&2
+    3) exit 3 ;;
+    5) echo "$PROG: a PR on $REPO head $HEAD is one this fleet can't tell is its own; nothing recorded" >&2
+       sed -n '/^next=/p' <<<"$URL" >&2
        # The takeover decision is the agent's next step, so the rule for it is
        # released into this command's output now (references/rule-registry.md,
        # "Delivering a rule when it applies"). It's a copy: execute.md keeps the
@@ -178,7 +172,7 @@ case "$LOOKUP_RC" in
        # `|| true` keeps exit 6 even if a broken copy of the reader can't run.
        "$SELF_DIR/../../../scripts/rule-registry.sh" release execute/pr-takeover-needs-signal </dev/null >&2 || true
        exit 6 ;;
-    *) echo "$PROG: owned-pr.sh exited $LOOKUP_RC" >&2; exit 2 ;;
+    *) echo "$PROG: held-own.sh exited $LOOKUP_RC" >&2; exit 2 ;;
 esac
 
 # Zero owned PRs on the branch.
@@ -199,13 +193,16 @@ if [ "$CONTENT" = include ]; then
 else
     printf 'Draft of the %s work; its description is written when the work is done.\n' "$SLUG" > "$BODY_FILE"
 fi
-"$BASH" "$SELF_DIR/run-id.sh" stamp "$RUN_ID" "$BODY_FILE" </dev/null \
-    || { echo "$PROG: could not stamp the new PR's body; nothing created" >&2; exit 5; }
-if ! gh pr create --draft --repo "$REPO" --head "$HEAD" \
-        --title "impl: $SLUG" --body-file "$BODY_FILE" </dev/null >&2; then
+if ! CREATED=$(gh pr create --draft --repo "$REPO" --head "$HEAD" \
+        --title "impl: $SLUG" --body-file "$BODY_FILE" </dev/null); then
     echo "$PROG: gh pr create failed; nothing recorded" >&2
     exit 5
 fi
+CREATED_URL=$(grep -E "$RE_URL" <<<"$CREATED" | tail -n 1)
+[ -n "$CREATED_URL" ] || { echo "$PROG: gh pr create printed no PR URL; nothing recorded" >&2; exit 5; }
+"$BASH" "$SELF_DIR/held/held-record.sh" --repo "$REPO" --pr "$CREATED_URL" --branch "$HEAD" \
+    --session "$SESSION" </dev/null >&2 \
+    || { echo "$PROG: the new PR $CREATED_URL could not be written to the fleet's record" >&2; exit 5; }
 
 lookup
 case "$LOOKUP_RC" in

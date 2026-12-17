@@ -1,0 +1,68 @@
+# plain-body.sh -- take the toolkit's own content out of a pull request body.
+#
+# Sourced, never run. A body the toolkit writes is plain: a description a
+# person would write, and nothing that names a tool, a fleet or a run. Bodies
+# written before that carried such content, and every writer that rewrites a
+# body it owns passes the new body through pb_strip first, so the content
+# goes on that writer's next rewrite:
+#
+#   - a run marker line, `<!-- shirabe-run: ... -->`, in any spacing;
+#   - a record line, `<key>=<value>` alone on its line, for the keys topic,
+#     exit, outcome, intent, mode, store and run;
+#   - the coordination declaration, the quoted block that opens
+#     `> This is a **coordination PR**`, up to the end of that quote;
+#   - the `## PR Index` and `## Merge Order` sections, from the heading to the
+#     next `## ` heading or the end of the body.
+#
+# Trailing blank lines are dropped, and a run of blank lines the removal left
+# is closed up to one. Nothing else in the body changes.
+#
+# Functions:
+#   pb_strip <file>   rewrite <file> in place; rc 0, or 1 when it can't be
+#                     read or written (the file is left as it was)
+#   pb_has_tool_content <file>
+#                     rc 0 when <file> carries any of the content above
+#
+# Requires: bash 3.2+, awk.
+
+PB_AWK='
+function tool_line(l) {
+    if (l ~ /^[ \t]*<!--[ \t]*shirabe-run:/) return 1
+    if (l ~ /^(topic|exit|outcome|intent|mode|store|run)=[^ \t]*[ \t\r]*$/) return 1
+    return 0
+}
+{
+    sub(/\r$/, "", $0)
+    if (inquote) {
+        if ($0 ~ /^>/) next
+        inquote = 0
+    }
+    if ($0 ~ /^> This is a \*\*coordination PR\*\*/) { inquote = 1; next }
+    if ($0 ~ /^## /) {
+        insection = ($0 ~ /^## (PR Index|Merge Order)[ \t]*$/)
+        if (insection) next
+    }
+    if (insection) next
+    if (tool_line($0)) { found = 1; next }
+    if ($0 ~ /^[ \t]*$/) { blank++; next }
+    if (n > 0 && blank > 0) out[++n] = ""
+    blank = 0
+    out[++n] = $0
+}
+END { for (i = 1; i <= n; i++) print out[i] }
+'
+
+pb_strip() {
+    local f="${1-}" tmp
+    [ -f "$f" ] && [ -r "$f" ] || return 1
+    tmp="$f.plain.$$"
+    awk "$PB_AWK" "$f" >"$tmp" 2>/dev/null && mv -f "$tmp" "$f" && return 0
+    rm -f "$tmp"
+    return 1
+}
+
+pb_has_tool_content() {
+    local f="${1-}"
+    [ -f "$f" ] || return 1
+    grep -Eq '^[ \t]*<!--[ \t]*shirabe-run:|^(topic|exit|outcome|intent|mode|store|run)=[^ \t]*[ \t\r]*$|^> This is a \*\*coordination PR\*\*|^## (PR Index|Merge Order)[ \t]*$' "$f"
+}

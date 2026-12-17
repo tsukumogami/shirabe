@@ -998,6 +998,16 @@ case "$OUT" in
         FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
         bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
             || echo "$PROG: could not record a fleet id in $SESSION; run fleet-id.sh ensure $SESSION to record one" >&2
+        # A resumed run adopts, once, a pull request it opened before the
+        # fleet record existed (held/held-adopt.sh, which reads its old run
+        # marker). A new session has no such pull request. Best effort: a
+        # failure leaves held_adopted unrecorded and the next entry retries.
+        case "${OUT%%$'\n'*}" in
+            opened=attached|opened=replaced)
+                bash "$SELF_DIR/held/held-adopt.sh" --here --session "$SESSION" </dev/null >/dev/null 2>&1 \
+                    || echo "$PROG: could not check for a pull request this run opened before the fleet record; the next open retries" >&2
+                ;;
+        esac
         printf 'session=%s\n' "$SESSION"
         ;;
     refused=*) bash "$PRINT_EXIT" --refused ;;

@@ -589,6 +589,15 @@ if [ "$RC" -eq 0 ]; then
     FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
     bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
         || printf 'deliver-open: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$SESSION" "$SESSION" >&2
+    # A resumed run adopts, once, a pull request it opened before the fleet
+    # record existed (held-adopt.sh reads its old run marker). Best effort:
+    # a failure leaves held_adopted unrecorded and the next entry retries.
+    case "$ACCEPTED" in
+        opened=replaced|opened=attached)
+            bash "$PLUGIN_ROOT/skills/execute/scripts/held/held-adopt.sh" --here --session "$SESSION" </dev/null >/dev/null 2>&1 \
+                || printf 'deliver-open: could not check for a pull request this run opened before the fleet record; the next open retries\n' >&2
+            ;;
+    esac
     [ -n "$MOVED" ] && printf '%s\n' "$MOVED"
     [ -n "$REMOVED" ] && printf '%s\n' "$REMOVED"
     printf 'session=%s\n' "$SESSION"
