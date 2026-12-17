@@ -39,6 +39,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
 TEMPLATE="$REPO/skills/scope/koto-templates/scope.md"
 STUB="$HERE/testdata/gh-stateful-stub.sh"
+# The held pull request setting off: the login match decides ownership.
+export SHIRABE_HELD_PR=off
 FIXTURES="$HERE/testdata"
 PUBLISH="$HERE/publish-scoping-pr.sh"
 PRINT="$HERE/print-scope-exit.sh"
@@ -109,7 +111,7 @@ repo() {
 
 seed_pr() { # seed_pr <url> <state> <cross> <head> <intent>
     jq --arg u "$1" --arg s "$2" --argjson c "$3" --arg h "$4" --arg i "$5" \
-       '. + [{url: $u, state: $s, isCrossRepository: $c, author: {login: "me"},
+       '. + [{url: $u, number: ($u | split("/") | last | tonumber), state: $s, isCrossRepository: $c, author: {login: "me"},
               baseRefName: "main", headRefName: $h, body: ("intent=" + $i + "\n"), isDraft: true}]' \
        "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
 }
@@ -137,6 +139,9 @@ open() {
     # The run identity scope-open.sh mints at the session's birth; the
     # record scripts only read it.
     printf '00112233445566778899aabbccddeeff' | k context add "scope-$topic" run_id >/dev/null 2>&1
+    # The fleet the session belongs to (fleet-id.sh): held-own.sh reads its
+    # record, empty here, so with the held setting off the login match decides.
+    printf '00112233445566778899aabbccddeeff' | k context add "scope-$topic" fleet_id >/dev/null 2>&1
 }
 tick() { k next "scope-$1" --no-cleanup ${2:+--with-data "$2"} 2>/dev/null; }
 state_of() { k status "scope-$1" 2>/dev/null | jq -r '.current_state'; }
@@ -217,7 +222,8 @@ eq "republish: done_republished" "done_republished" "$(state_of rp)"
 eq "republish: outcome scoped" "scoped" "$(result rp outcome)"
 eq "republish: the reused PR" "https://github.com/acme/widgets/pull/7" "$(result rp pr)"
 eq "republish: no pr create" "0" "$(grep -c '^pr create' "$GHF/calls" | tr -d ' ')"
-eq "republish: the body now records intent=continue" "1" "$(jq -r '.[0].body' "$GHF/prs.json" | grep -c '^intent=continue$')"
+eq "republish: the body carries no intent= line" "0" "$(jq -r '.[0].body' "$GHF/prs.json" | grep -c '^intent=')"
+eq "republish: the session records published_intent=continue" "continue" "$(k context get scope-rp published_intent 2>/dev/null)"
 
 echo "== a full-run exit, with and without intent =="
 
