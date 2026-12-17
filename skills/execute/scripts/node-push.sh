@@ -201,6 +201,10 @@
 #      coordination mode `run/cascade` {verdict:
 #      pushed, head} (`run-record.sh cascade`). A refused or failed write is
 #      exit 70, and nothing is rendered;
+#   5b'. node mode, with held pull requests on (scripts/held-setting.sh):
+#      add the node PR to the coordination PR's plan entry in the fleet's
+#      record (`held/held-plan.sh add`), which the coordination merge waits
+#      on, and print its `nodes=<count>` line; a failed write is exit 70;
 #   5c. node mode: pin the node worktree's build-output base
 #      (`build-output-pin.sh --id <node-id> --fetch`, run/cleanup/<node-id>,
 #      written once); it prints only to stderr and changes no exit code;
@@ -210,7 +214,8 @@
 #      `gh pr edit --body-file` only when it differs from the live one.
 #
 # Output: `pr=<url>` and `head=<sha>` on stdout (the order mode prints only
-# `pr=<coordination PR url>`), then coord-render.sh's
+# `pr=<coordination PR url>`), with held pull requests on a node push's
+# `nodes=<count>` line before them, then coord-render.sh's
 # `body=<posted|unchanged|stale|full>` line (its `observed=` lines go to
 # stderr). Diagnostics on stderr.
 #
@@ -943,6 +948,23 @@ fi
 if ! "$BASH" "$COORD_SELF_DIR/run-record.sh" "$RR_VERB" --session "$SESSION" --json "$WORK/record.json" </dev/null >&2; then
     echo "$PROG: the run record write failed; the push happened, and the coordination PR's body was not rendered" >&2
     exit 70
+fi
+
+# 5b'. With held pull requests on, the node PR in the coordination PR's plan
+# entry in the fleet's record (held/held-plan.sh), which the coordination
+# merge waits on: added once, kept on every later push. Its nodes= line goes
+# to stdout; a write that fails is a record write failure.
+if [ "$MODE" = node ]; then
+    HELD_LINE=$("$BASH" "$COORD_SELF_DIR/../../../scripts/held-setting.sh" </dev/null 2>/dev/null) || HELD_LINE=""
+    if [ "$HELD_LINE" = held=on ]; then
+        PLAN_OUT=$("$BASH" "$COORD_SELF_DIR/held/held-plan.sh" add --pr "$HOME_REPO#$C_NUM" --node "$REPO#$PR_NUM" \
+            --head "$BRANCH" --session "$SESSION" </dev/null) || {
+            echo "$PROG: $PR_URL could not be added to the fleet's plan entry for $HOME_REPO#$C_NUM; the push happened" >&2
+            sed -n '/^next=/p' <<<"$PLAN_OUT" >&2
+            exit 70
+        }
+        sed -n '/^nodes=/p' <<<"$PLAN_OUT"
+    fi
 fi
 
 # 5c. The node worktree's build-output pin (run/cleanup/<node>), on every push:

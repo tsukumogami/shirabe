@@ -43,6 +43,10 @@
 #     stub, and the real validator when one is on PATH); a node changing only
 #     docs/ and root Markdown is docs(<slug>), one changing a skill's
 #     Markdown is feat; a refused body exits 74 with no pr create or edit
+#   held=on, the plan entry                      the node PR is added to the
+#     coordination PR's plan entry once (nodes=1, on a later push too); off,
+#     no entry and no nodes= line; an entry write that fails exits 70 with no
+#     body rendered
 #   a second push                                the owned PR is adopted (no
 #     second pr create) and the node's line is not duplicated; the plain
 #     body names no head, so it is left unchanged
@@ -853,6 +857,41 @@ if [ "$RC" -eq 0 ] && [ "$(ct_calls | grep -c '^pr create')" -eq 1 ]; then
 else
     fail "record second push: rc=$RC creates=$(ct_calls | grep -c '^pr create') $(tail -2 "$CASE/stderr")"
 fi
+
+# held=on: the node PR joins the coordination PR's plan entry (#10's), once,
+# and the push prints its nodes= line. held=off writes no plan entry.
+PLAN_ENTRY() { printf '%s' "$CASE/ctx/fleet-$CT_FLEET/plan/$CT_REPO/10.json"; }
+np_case plan-entry
+ct_write_db
+fresh_repo plan-entry
+SHIRABE_HELD_PR=on push_node
+if [ "$RC" -eq 0 ] && grep -qx nodes=1 <<<"$OUT" \
+    && [ "$(jq -c '.nodes' "$(PLAN_ENTRY)" 2>/dev/null)" = "[{\"head\":\"impl/t-$CT_CORE\",\"number\":50,\"repo\":\"$CT_REPO\"}]" ]; then
+    pass "held=on: the new node PR is added to the coordination PR's plan entry, nodes=1 printed"
+else
+    fail "plan-entry: rc=$RC out=[$OUT] entry=[$(cat "$(PLAN_ENTRY)" 2>/dev/null)] $(tail -2 "$CASE/stderr")"
+fi
+(cd "$WT" && git commit -q --allow-empty -m "fix: more")
+SHIRABE_HELD_PR=on push_node
+[ "$RC" -eq 0 ] && grep -qx nodes=1 <<<"$OUT" && [ "$(jq '.nodes | length' "$(PLAN_ENTRY)")" = 1 ] \
+    && pass "held=on: a later push keeps one plan entry node" || fail "plan-entry again: rc=$RC out=[$OUT]"
+
+np_case plan-entry-off
+ct_write_db
+fresh_repo plan-entry-off
+SHIRABE_HELD_PR=off push_node
+[ "$RC" -eq 0 ] && [ ! -e "$(PLAN_ENTRY)" ] && ! grep -q '^nodes=' <<<"$OUT" \
+    && pass "held=off: no plan entry is written and no nodes= line printed" || fail "plan-entry-off: rc=$RC out=[$OUT]"
+
+np_case plan-entry-fails
+ct_write_db
+fresh_repo plan-entry-fails
+export KOTO_FAIL_ADD="plan/$CT_REPO/10.json"
+SHIRABE_HELD_PR=on push_node
+unset KOTO_FAIL_ADD
+[ "$RC" -eq 70 ] && ! ct_calls | grep -q '^pr edit' \
+    && pass "held=on: a plan entry write that fails exits 70 before the body is rendered" \
+    || fail "plan-entry-fails: rc=$RC $(tail -2 "$CASE/stderr")"
 
 np_case cant-tell
 ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE" 'body="x"'
