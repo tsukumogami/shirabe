@@ -287,7 +287,9 @@ every case other skills keep on their hand-offs to it. CI runs every suite.
 The shape check still holds the tier-2 rule: each tier-2 scenario names the
 behaviour it exercises in `"behaviour"`, and exactly one scenario per
 behaviour carries `"release": true`, so a new tier-2 scenario either joins a
-behaviour or starts one and marks itself `release`.
+behaviour or starts one and marks itself `release`. Those keys only group the
+descriptions: no runner reads them, and marking a description `release` does
+not make it run at release or anywhere else.
 
 `/shirabe:release` runs the eval check declared in
 `.claude/shirabe-extensions/release.md`, which runs every skill's

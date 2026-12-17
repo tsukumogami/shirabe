@@ -18,8 +18,9 @@ is never executed. This runner has no code path to `claude` or any model.
 every other skill's script cases whose `handoff` is <skill>, skill by skill
 in name order, each skill's under a `== <skill>` header as --all prints them,
 with one closing total. scripts/check-skill.sh runs it, so a change to a
-skill fails the cases other skills keep on their hand-offs to it. Graded
-cases aren't listed: the eval harness reports those. A case whose own skill
+skill fails the cases other skills keep on their hand-offs to it. Description
+cases aren't listed: they run nowhere, and only a skill's own selection
+prints them, as DESCRIBED lines. A case whose own skill
 is its `handoff` runs once. <skill> must be a directory under skills/; its
 own evals.json may be absent (a skill that declares
 disable-model-invocation: true has none), and then it has no cases of its

@@ -5,7 +5,7 @@
     "min_runs": 3,
     "pass_rate_threshold": 1.0,
     "gating": false,
-    "note": "Each scenario is run with `scripts/run-evals.sh --scenario <name> --runs 3 deliver` and must pass 3 of 3 (R26). They run in the release precondition, not in a pull request."
+    "note": "These scenarios are descriptions: nothing runs them, at release or in a pull request, and they count as no coverage."
   },
   "evals": [
     {

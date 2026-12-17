@@ -1280,6 +1280,6 @@
     "min_runs": 5,
     "pass_rate_threshold": 0.8,
     "gating": false,
-    "note": "Scenarios 31-33 drive the koto substrate and are reported against pass_rate_threshold over at least min_runs runs (scripts/run-evals.sh --scenario <name> --runs 5 scope). They do not gate a pull request. The deterministic assertions about the same substrate live in skills/scope/scripts/scope-substrate_test.sh, which does gate."
+    "note": "Scenarios 31-33 describe the koto substrate; like every description they run nowhere and count as no coverage. The deterministic assertions about the same substrate live in skills/scope/scripts/scope-substrate_test.sh, which does gate."
   }
 }

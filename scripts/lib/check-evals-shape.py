@@ -26,14 +26,14 @@ skill. It checks the file the eval harness reads without running it:
     directory, so both refuse a case with the same rule text;
   - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`
     has <from> the skill whose file holds it and <to> its `handoff`;
-  - `tier`, when present, is 1 or 2; every reader takes tier-2 as any tier
-    other than 1, so no other value is let through;
+  - `tier`, when present, is 1 or 2, so the field holds one of two values;
   - every tier-2 entry (`tier` other than 1) names the behaviour it exercises
     in `behaviour`, a kebab-case slug, and each behaviour has exactly one entry
-    with `"release": true`: the scenario the release eval check runs for it
-    (scripts/run-evals.sh --release-subset). The scheduled runs rotate through
-    the rest (scripts/scheduled-evals.py). `release` is only ever `true`, and
-    a tier-1 entry carries neither key: every tier-1 scenario runs at release.
+    with `"release": true`. `release` is only ever `true`, and a tier-1 entry
+    carries neither key. These keys group the descriptions by behaviour and
+    select nothing: no runner reads `tier`, `behaviour` or `release`, and a
+    description runs nowhere, at release or on a schedule, whatever it
+    carries. Only `grader: script` cases run.
 
 Hand-off targets. The skill's koto templates, every
 skills/<name>/koto-templates/*.md but *.mermaid.md, are read as text (no koto
@@ -337,9 +337,8 @@ def check(path, skill_md):
         if not non_empty_string(entry.get("prompt")):
             problems.append("%s: missing or empty `prompt`" % where)
         if not tier_ok(entry):
-            # Every reader takes tier-2 as `tier` other than 1 (scripts/run-evals.sh,
-            # scripts/scheduled-evals.py, the release subset below), so a tier of
-            # 3 or "2" would be read as tier-2 by some and not others: refuse it.
+            # The tier-2 rule below takes tier-2 as `tier` other than 1, so a
+            # tier of 3 or "2" would pass as tier-2 unnoticed: refuse it.
             problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                             % (where, json.dumps(entry.get("tier"))))
         if not (non_empty_list(entry.get("expectations"))
