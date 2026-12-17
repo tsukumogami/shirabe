@@ -145,7 +145,7 @@ FLEET=$(hl_resolve_fleet "$FLEET" "$SESSION") || RC=$?
 [ -n "$FLEET" ] || fail "no fleet is named, so nothing can record the pull request" 2 "run fleet-id.sh ensure <session>, then pass --session <session>"
 
 NEXT_RETRY="check gh auth status and the network, then run held-open.sh --issue $ISSUE --branch $TARGET again"
-NEXT_RECORD="check that koto can write the fleet's record session, then run held-open.sh --issue $ISSUE --branch $TARGET again"
+NEXT_RECORD="check that the session store can write the fleet's record session, then run held-open.sh --issue $ISSUE --branch $TARGET again"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/held-open.XXXXXX") || fail "no scratch directory" 2 "check TMPDIR, then run held-open.sh again"
 trap 'rm -rf "$T"' EXIT

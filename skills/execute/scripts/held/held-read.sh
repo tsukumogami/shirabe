@@ -119,7 +119,7 @@ FLEET=$(hl_resolve_fleet "$FLEET" "$SESSION") || RC=$?
 case "$RC" in
     0) ;;
     1) fail "the fleet id or session name is not usable" "pass --fleet <32 lowercase hexadecimal characters> or --session <koto session name>" ;;
-    *) fail "the session's fleet id can't be read" "check that koto can read the session, then run held-read.sh --issue $ISSUE again" ;;
+    *) fail "the session's fleet id can't be read" "check that the session store can read the session, then run held-read.sh --issue $ISSUE again" ;;
 esac
 
 NEXT_RETRY="check gh auth status and the network, then run held-read.sh --issue $ISSUE again"
@@ -181,7 +181,7 @@ if [ -n "$FLEET" ]; then
         [ -n "$r" ] || continue
         hl_valid_slug "$r" || continue
         LIST=$(hl_list_held "$FLEET" "${r%%/*}" "${r#*/}") \
-            || fail "could not read the fleet record" "check that koto can read the fleet's record session, then run held-read.sh --issue $ISSUE again"
+            || fail "could not read the fleet record" "check that the session store can read the fleet's record session, then run held-read.sh --issue $ISSUE again"
         [ -z "$LIST" ] || RECORD="$RECORD$(printf '%s\n' "$LIST" | jq -r '"\(.repo)#\(.number) \(.state)"')
 "
     done <<EOF
@@ -201,7 +201,7 @@ if [ -n "$FLEET" ] && [ -n "$RECORD" ]; then
     while IFS=' ' read -r r n st; do
         [ -n "${r-}" ] || continue
         hl_set_state "$FLEET" "$r" "$n" "$st" \
-            || fail "could not reconcile $r#$n in the fleet record" "check that koto can write the fleet's record session, then run held-read.sh --issue $ISSUE again"
+            || fail "could not reconcile $r#$n in the fleet record" "check that the session store can write the fleet's record session, then run held-read.sh --issue $ISSUE again"
     done <<EOF
 $FIX
 EOF

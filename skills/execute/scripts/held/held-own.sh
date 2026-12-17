@@ -172,7 +172,7 @@ if [ -n "$SESSION" ]; then
         0) FLEET="${OUT#fleet_id=}"
            [[ $FLEET =~ $RE_ID ]] || read_error "the fleet id of session $SESSION is unusable" "run fleet-id.sh get $SESSION and check it" ;;
         3) FLEET="" ;;
-        *) read_error "could not read the fleet id of session $SESSION" "check that koto can read session $SESSION, then run held-own.sh again" ;;
+        *) read_error "could not read the fleet id of session $SESSION" "check that the session store can read session $SESSION, then run held-own.sh again" ;;
     esac
 fi
 
@@ -187,7 +187,7 @@ if [ -n "$FLEET" ]; then
     case "$LRC" in
         0) ;;
         1) usage_error "[$REPO] is not a repository the fleet record can name" ;;
-        *) read_error "could not read the fleet record" "check that koto can read the fleet's record session, then run held-own.sh again" ;;
+        *) read_error "could not read the fleet record" "check that the session store can read the fleet's record session, then run held-own.sh again" ;;
     esac
     if [ -n "$LIST" ]; then
         RECORD=$(printf '%s\n' "$LIST" | jq -r --arg head "$HEAD" \

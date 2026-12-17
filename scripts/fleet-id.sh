@@ -97,10 +97,10 @@ stored() {
     case "$rc" in
         0) ;;
         1) return 0 ;;
-        *) koto_failed "could not check fleet_id in session $1 (koto exit $rc)" "check that koto can read session $1, then run fleet-id.sh get $1 again" ;;
+        *) koto_failed "could not check fleet_id in session $1 (koto exit $rc)" "check that the session store can read session $1, then run fleet-id.sh get $1 again" ;;
     esac
     v=$("$KOTO_CMD" context get "$1" fleet_id </dev/null 2>/dev/null) \
-        || koto_failed "could not read fleet_id from session $1" "check that koto can read session $1, then run fleet-id.sh get $1 again"
+        || koto_failed "could not read fleet_id from session $1" "check that the session store can read session $1, then run fleet-id.sh get $1 again"
     [[ $v =~ $RE_ID ]] \
         || koto_failed "session $1 holds an unusable fleet_id" "record the fleet's id with fleet-id.sh set $1 <id>, or a new one with fleet-id.sh mint $1"
     printf '%s' "$v"

@@ -85,7 +85,7 @@ entry() {
     case "$rc" in
         0) ;;
         1) fail "the record doesn't hold $PR" 3 "$PR is not this fleet's; take another unit" ;;
-        *) fail "the record can't be read" 2 "check that koto can read the fleet's record session, then run held-check.sh --pr $PR again" ;;
+        *) fail "the record can't be read" 2 "check that the session store can read the fleet's record session, then run held-check.sh --pr $PR again" ;;
     esac
 }
 entry

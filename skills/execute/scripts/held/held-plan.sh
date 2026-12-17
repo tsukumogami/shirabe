@@ -118,7 +118,7 @@ check_ref --pr "$PR"
 
 RC=0
 ID=$(hl_resolve_fleet "$FLEET" "$SESSION") || RC=$?
-[ "$RC" -eq 0 ] || fail "the session's fleet id can't be read" "check that koto can read the session, then run held-plan.sh $CMD again"
+[ "$RC" -eq 0 ] || fail "the session's fleet id can't be read" "check that the session store can read the session, then run held-plan.sh $CMD again"
 [ -n "$ID" ] || fail "no fleet is named, so there is no record to hold the plan" "pass --fleet <id>, or --session naming a session that has a fleet id"
 
 SLUG="${PR%%#*}"; NUM="${PR#*#}"

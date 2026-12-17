@@ -84,7 +84,7 @@ ENTRY=$(hl_read "$FLEET" "$KEY") || RC=$?
 case "$RC" in
     0) ;;
     1) fail "the record doesn't hold $PR" 3 "$PR is not this fleet's to close; a person decides what happens to it" ;;
-    *) fail "the record can't be read" 2 "check that koto can read the fleet's record session, then run held-release.sh --pr $PR again" ;;
+    *) fail "the record can't be read" 2 "check that the session store can read the fleet's record session, then run held-release.sh --pr $PR again" ;;
 esac
 STATE=$(printf '%s' "$ENTRY" | jq -r '.state')
 case "$STATE" in

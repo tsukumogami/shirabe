@@ -119,6 +119,6 @@ fi
 # it through held_push.
 printf '%s' "$HELD" | hl_koto context add "$SESSION" held_branch >/dev/null \
     && printf '%s' "$REPO" | hl_koto context add "$SESSION" held_repo >/dev/null \
-    || fail "could not record the held branch in session $SESSION" 2 "check that koto can write session $SESSION, then run /execute again"
+    || fail "could not record the held branch in session $SESSION" 2 "check that the session store can write session $SESSION, then run /execute again"
 printf 'adopted=%s pr=%s\n' "$HELD" "$URL"
 exit 0

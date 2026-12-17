@@ -75,7 +75,7 @@ ENTRY=$(hl_read "$FLEET" "$KEY") || RC=$?
 case "$RC" in
     0) ;;
     1) fail "the record doesn't list $PR" 3 "$PR is not this fleet's to close; a person decides whether it yields to $TO" ;;
-    *) fail "the record can't be read" 2 "check that koto can read the fleet's record session, then run held-withdraw.sh --pr $PR --to $TO again" ;;
+    *) fail "the record can't be read" 2 "check that the session store can read the fleet's record session, then run held-withdraw.sh --pr $PR --to $TO again" ;;
 esac
 STATE=$(printf '%s' "$ENTRY" | jq -r '.state')
 case "$STATE" in
@@ -85,7 +85,7 @@ esac
 
 if [ "$STATE" != withdrawn ]; then
     hl_set_state "$FLEET" "$SLUG" "$N" withdrawn \
-        || fail "could not mark $PR withdrawn in the record" 2 "check that koto can write the fleet's record session, then run held-withdraw.sh --pr $PR --to $TO again"
+        || fail "could not mark $PR withdrawn in the record" 2 "check that the session store can write the fleet's record session, then run held-withdraw.sh --pr $PR --to $TO again"
 fi
 
 if ! gh pr close "$N" --repo "$SLUG" </dev/null >&2; then

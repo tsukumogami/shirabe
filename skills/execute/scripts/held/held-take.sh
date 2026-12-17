@@ -93,7 +93,7 @@ put() { printf '%s' "$2" | "$KOTO_CMD" context add "$SESSION" "$1" >/dev/null 2>
 store() {
     put work/held_take "$1" && return 0
     say "could not record work/held_take in session $SESSION"
-    printf 'held=failed\nnext=check that koto can write session %s, then run held-take.sh again\n' "$SESSION"
+    printf 'held=failed\nnext=check that the session store can write session %s, then run held-take.sh again\n' "$SESSION"
     exit 2
 }
 failed() {
@@ -110,7 +110,7 @@ if [ -z "$ISSUE" ]; then
     case "$?" in
         0) ISSUE=$(sed -n 's/^issue=//p' <<<"$OUT") ;;
         3) ISSUE="" ;;
-        *) failed "could not read held_issue from session $SESSION" "check that koto can read session $SESSION, then run held-take.sh again" ;;
+        *) failed "could not read held_issue from session $SESSION" "check that the session store can read session $SESSION, then run held-take.sh again" ;;
     esac
 else
     bash "$TOP/scripts/held-issue.sh" check "$ISSUE" >/dev/null 2>&1 \
@@ -145,7 +145,7 @@ if [ "$ISSUE_REPO" = "$REPO" ]; then
             PR=$(sed -n 's/^pr=//p' <<<"$OUT" | sed -n 1p)
             [ -n "$PR" ] || failed "held-open.sh named no pull request" "run held-take.sh again"
             put work/held_pr "$PR" \
-                || failed "could not record work/held_pr in session $SESSION" "check that koto can write session $SESSION, then run held-take.sh again"
+                || failed "could not record work/held_pr in session $SESSION" "check that the session store can write session $SESSION, then run held-take.sh again"
             store ready
             printf 'held=ready\n%s\n' "$OUT"
             exit 0 ;;
