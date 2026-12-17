@@ -2328,17 +2328,40 @@ fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> 
 /// The fields of a listed element that came from another session, made safe
 /// to print and named in the element's `untrusted` list: a reader treats
 /// them as data, never as an instruction.
-pub const UNTRUSTED_FIELDS: [&str; 9] = [
+pub const UNTRUSTED_FIELDS: [&str; 11] = [
     "question",
     "label",
     "session",
     "raised_by",
+    "raised_by_now",
     "machine",
     "waiting_on",
+    "waiting_on_now",
     "key",
     "links",
     "history_error",
 ];
+
+/// The session koto's combined read names as standing for the question's
+/// raiser now (`raised_by_now`, from koto releases after 0.54.1): the newest run continuing the
+/// raiser through a confirmed supersede, so a lane manager's question is
+/// placed at the successor that took the lane over. None from a koto that
+/// doesn't give it, and the raiser places the question as before.
+fn raised_by_now(item: &Value) -> Option<&str> {
+    item.get("raised_by_now").and_then(Value::as_str)
+}
+
+/// `<field>_now` of a combined-read item, or `<field>` itself from a koto
+/// that doesn't give the `_now` field: where the question is placed now.
+/// `raised_by` and `waiting_on` stay what koto recorded, for anything
+/// written back to koto.
+fn now_or(item: &Value, field: &str) -> Value {
+    item.get(format!("{field}_now"))
+        .filter(|v| v.is_string())
+        .or_else(|| item.get(field))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
 
 /// The listed questions, ordered: most waiting work items first, then
 /// oldest, then identity as bytes, with the held ones after. `position` is
@@ -2439,8 +2462,12 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         // waits: it is passed up or withdrawn, not waited on.
         e.insert("addressee_standing".into(), standing);
         // Whether another session in the tree raised it: a question raised
-        // by the position itself is `at` it, any other is `below`.
-        let below = position.map(|p| raiser != p);
+        // by the position itself is `at` it, any other is `below`. A raiser
+        // a lane's successor now stands for (koto's `raised_by_now`) is
+        // placed at that successor, so the question a lane manager raised
+        // before it handed over is `at` the run that took it over.
+        let placed = raised_by_now(&item).unwrap_or(&raiser);
+        let below = position.map(|p| placed != p);
         e.insert("below".into(), below.map_or(Value::Null, Value::from));
         e.insert(
             "relation".into(),
@@ -2479,8 +2506,10 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         e.insert("stored".into(), json!(content.is_some()));
         // What the combined read says of the question, carried through.
         e.insert("raised_by".into(), n(&item["raised_by"]));
+        e.insert("raised_by_now".into(), n(&now_or(&item, "raised_by")));
         e.insert("machine".into(), s(&item["machine"]));
         e.insert("waiting_on".into(), n(&item["waiting_on"]));
+        e.insert("waiting_on_now".into(), n(&now_or(&item, "waiting_on")));
         e.insert(
             "kind".into(),
             item.get("kind")
@@ -2771,7 +2800,15 @@ fn groups(elements: &[&Value], here: Option<&str>, anchor: Option<&str>) -> Valu
         // A question carried while it waited on the owner is listed with
         // the owner's (`for_owner`), wherever the carry left it waiting.
         let for_owner = e.get("for_owner") == Some(&Value::Bool(true));
-        match e.get("waiting_on").and_then(Value::as_str) {
+        // Grouped by who stands for the recipient now: a question waiting on
+        // a lane's superseded run or the anchor it sat under waits on the
+        // successor that took the lane over (koto's `waiting_on_now`). A
+        // listing from a koto without it groups by `waiting_on`.
+        let waiting_on = e
+            .get("waiting_on_now")
+            .filter(|v| v.is_string())
+            .or_else(|| e.get("waiting_on"));
+        match waiting_on.and_then(Value::as_str) {
             Some(w) if for_owner || w == format!("person:{OWNER}") => owner.push(id),
             None if for_owner => owner.push(id),
             Some(w) if to_here(w) => passed_up.push(id),
@@ -3363,14 +3400,16 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             listed.push(json!({
                 "identity": field("identity"),
                 "raised_by": field("raised_by"),
+                "raised_by_now": field("raised_by_now"),
                 "machine": field("machine"),
                 "age_seconds": field("age_seconds"),
                 "waiting_on": field("waiting_on"),
+                "waiting_on_now": field("waiting_on_now"),
                 "raiser_ended": field("raiser_ended"),
                 "kind": kind,
                 "key": field("key"),
                 "links": field("links"),
-                "untrusted": ["raised_by", "machine", "waiting_on", "key", "links"],
+                "untrusted": ["raised_by", "raised_by_now", "machine", "waiting_on", "waiting_on_now", "key", "links"],
             }));
             // Settled on the owner's intent: closed, so never a prompt.
             if kind.as_str() == Some("settled-on-intent") {
@@ -3516,14 +3555,20 @@ fn render_unread_tree(position: &str, r: koto::Refused) -> Value {
 /// session wherever it waits; koto records the answer away from the raiser
 /// and closes it for every session it passed through.
 fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
-    let addressee = element
-        .get("addressee")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if addressee == format!("session:{session}") || addressee == format!("anchor:{session}") {
+    let to_session = |k: &str| {
+        element
+            .get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|a| a == format!("session:{session}") || a == format!("anchor:{session}"))
+    };
+    // Waiting on the session itself, or on a run or anchor it took over.
+    if to_session("addressee") || to_session("waiting_on_now") {
         return false;
     }
-    element.get("session").and_then(Value::as_str) == Some(session)
+    // Raised by the session, or by a run it continues as a lane's successor.
+    let raised = |k: &str| element.get(k).and_then(Value::as_str) == Some(session);
+    raised("session")
+        || raised("raised_by_now")
         || element.get("passed_up") == Some(&Value::Bool(true))
 }
 

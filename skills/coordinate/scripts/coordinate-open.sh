@@ -81,8 +81,9 @@
 # arms `wait-watch.sh --session <new>`, whose slices are koto request
 # watches, from the printed `session=` before the first tick; no script can
 # start a watch whose wake reaches the agent. Once the new run holds its
-# route, each open question waiting on the old run (a worker's question
-# passed up to it) is carried to the new
+# route, each open question waiting on the old run (a question passed up to
+# it, or a worker's question to the anchor that held it, once koto reads that
+# anchor as taken over) is carried to the new
 # run with one koto `carried` event (carry_questions, below), so
 # /shirabe:pending lists it once, waiting on the new run, with its original
 # raiser and age, and nothing raises it again; a question the old run raised
@@ -548,34 +549,53 @@ link_route() {
     dl_link "$KOTO" "$run" "$to" || true
 }
 # carry_questions <run> <predecessor>: a takeover's questions. Each open
-# question waiting on the predecessor (`koto decisions open --at <pred>`,
-# addressee session:<pred>) is carried to the new run with one koto
+# question waiting on the predecessor is carried to the new run with one koto
 # `carried` event:
 #
 #   koto decisions carry --in <raiser> --to session:<run>
 #       --reason "the run <pred> was replaced by <run>" --by=session -- <raiser> <id>
 #
-# so it waits on the new run, keeps its raiser and its raise time (its age),
-# and is never raised a second time. The event is recorded in the raiser's own
-# session, since koto judges a carry's writer on read and counts only the
-# raiser, a session continuing it, or one on its dispatcher chain: the new run
-# continues the predecessor, not the raiser, and the predecessor is fenced. A
-# write koto stores without counting (`counts` false) moved nothing and is a
-# failure too. A question already waiting on the new run (a re-run after a
-# crash) is skipped. A question the predecessor raised waits on its own
-# holder (the person or the run's route), not on the predecessor, so it isn't
-# carried: the new run continues its raiser and acts on its answer as the
-# predecessor would have. Runs after link_route, since koto refuses a
-# destination outside the raiser's fleet tree and the route is what places
-# the new run in it. Prints questions_carried=<n>, and questions_left=<ids>
-# (comma-separated) when any question couldn't be carried, each with koto's
-# reason on stderr. A carry that fails never fails the start: the fence is
-# taken and the new run holds the record, so the question stays where it was,
-# waiting on the predecessor, and the same carry can be written by hand. A
-# read of the predecessor's questions that fails says so on stderr and
-# carries nothing.
+# Waiting on the predecessor means either of two addressees:
+#
+#   - session:<pred>, a question passed up to the run, read with `koto
+#     decisions open --at <pred>`;
+#   - anchor:<the anchor holding pred> (`koto session origin <pred>`'s
+#     `via`), a worker's question to its manager: a worker the run
+#     dispatched sits under that anchor and addresses it. These are read at
+#     the new run, `koto decisions open --at <run>`, which lists one only once
+#     koto reads the anchor as taken over by the new run (every live run it
+#     held handed to <run>, or the anchor closed; koto after 0.54.1). So a
+#     question is never carried away from an anchor still holding a live run
+#     of its own, and an older koto, which lists none, carries none.
+#
+# koto's read at the new run already lists both beside it; the carry is what
+# lets the new run act on one. koto lets a run answer or pass up a question
+# addressed to a run it continues, but not yet one addressed to the anchor
+# its predecessor sat under, while a carry written in the raiser's session
+# counts. The carried question waits on the new run, keeps its raiser and its
+# raise time (its age), and is never raised a second time. The event is
+# recorded in the raiser's own session, since koto judges a carry's writer on
+# read and counts only the raiser, a session continuing it, or one on its
+# dispatcher chain: the new run continues the predecessor, not the raiser,
+# and the predecessor is fenced. A write koto stores without counting
+# (`counts` false) moved nothing and is a failure too. A question already
+# waiting on the new run (a re-run after a crash) isn't listed again. A
+# question the predecessor raised waits on its own holder (the person or the
+# run's route), not on the predecessor, so it isn't carried: the new run
+# continues its raiser and acts on its answer as the predecessor would have,
+# and koto's combined read names the new run as its raiser now
+# (`raised_by_now`). Runs after link_route, since koto refuses a destination
+# outside the raiser's fleet tree and the route is what places the new run in
+# it. Prints questions_carried=<n>, and questions_left=<ids> (comma-separated)
+# when any question couldn't be carried, each with koto's reason on stderr. A
+# carry that fails never fails the start: the fence is taken and the new run
+# holds the record, so the question stays where it was, waiting on the
+# predecessor or its anchor, and the same carry can be written by hand. A read
+# of the predecessor's questions that fails says so on stderr and carries
+# nothing; a read of its anchor, or of the anchor's questions at the new run,
+# that fails says so and carries only the run's.
 carry_questions() {
-    local run=$1 pred=$2 out list q id did raiser n=0 left="" why
+    local run=$1 pred=$2 out list q id did raiser n=0 left="" why anchor at_run
     if ! list=$("$KOTO" decisions open --at "$pred" < /dev/null 2> "$T_ERR") \
         || ! jq -e '.questions | arrays' <<< "$list" > /dev/null 2>&1; then
         why=$(printf '%s\n' "$list" | cat - "$T_ERR" | tr -s '\t\n' '  ')
@@ -584,6 +604,23 @@ carry_questions() {
         return 0
     fi
     list=$(jq -c --arg p "$pred" '.questions[] | select(.addressee.kind == "session" and .addressee.name == $p)' <<< "$list")
+    # The anchor that held the predecessor, and what waits on it that koto
+    # lists at the new run.
+    if ! anchor=$("$KOTO" session origin "$pred" < /dev/null 2> "$T_ERR" | jq -r '.via // empty | strings' 2> /dev/null); then
+        echo "coordinate-open: the anchor holding $pred couldn't be read, so no question waiting on it was carried to $run: $(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)" >&2
+        anchor=
+    fi
+    [ "$anchor" != "$pred" ] || anchor=
+    if [ -n "$anchor" ]; then
+        if at_run=$("$KOTO" decisions open --at "$run" < /dev/null 2> "$T_ERR") \
+            && jq -e '.questions | arrays' <<< "$at_run" > /dev/null 2>&1; then
+            at_run=$(jq -c --arg a "$anchor" '.questions[] | select(.addressee.kind == "anchor" and .addressee.name == $a)' <<< "$at_run")
+            list=$(printf '%s\n%s\n' "$list" "$at_run" | jq -c -s 'map(select(type == "object")) | unique_by(.identity) | .[]')
+        else
+            why=$(printf '%s\n' "$at_run" | cat - "$T_ERR" | tr -s '\t\n' '  ')
+            echo "coordinate-open: the questions waiting on $anchor, the anchor that held $pred, couldn't be read at $run, so none of them was carried: ${why:0:400}" >&2
+        fi
+    fi
     while IFS= read -r q; do
         [ -n "$q" ] || continue
         id=$(jq -r .identity <<< "$q") did=$(jq -r .id <<< "$q") raiser=$(jq -r .session <<< "$q")
@@ -600,7 +637,7 @@ carry_questions() {
             why=${why% }
             why="koto refused it: ${why:0:400}"
         fi
-        echo "coordinate-open: the question $id, raised by $raiser, still waits on $pred, not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
+        echo "coordinate-open: the question $id, raised by $raiser, still waits on $(jq -r '"\(.addressee.kind):\(.addressee.name)"' <<< "$q"), not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
         left="$left${left:+,}$id"
     done <<< "$list"
     printf 'questions_carried=%s\n' "$n"
