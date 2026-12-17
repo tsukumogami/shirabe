@@ -1136,3 +1136,186 @@ fn mixed_inputs_resolve_by_precedence() {
     );
     assert_eq!(code(&[clean.as_os_str()]), 0, "clean alone");
 }
+
+// --- Checks a subset run left out ---
+
+/// A golden-corpus DESIGN that validates clean, copied into a fresh scratch
+/// directory.
+fn valid_design(tag: &str) -> std::path::PathBuf {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/golden/corpus/synthetic/DESIGN-stress-deep-nesting.md");
+    let path = scratch_dir(tag).join("DESIGN-valid.md");
+    std::fs::copy(golden, &path).unwrap();
+    path
+}
+
+/// The top-level keys of a JSON envelope in the order printed.
+fn top_level_keys(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix("  \""))
+        .filter_map(|l| l.split('"').next())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn subset_run_names_the_design_checks_it_left_out() {
+    let doc = valid_design("not-run-json");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--check", "FC01", "--format", "json"])
+        .arg(&doc)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let codes: Vec<&str> = envelope["checks_not_run"]
+        .as_array()
+        .expect("checks_not_run array")
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    let mut sorted = codes.clone();
+    sorted.sort_unstable();
+    assert_eq!(codes, sorted, "sorted");
+    assert!(codes.contains(&"FC03"), "{codes:?}");
+    assert!(!codes.contains(&"FC01"), "{codes:?}");
+    for not_design in [
+        "FC05", "FC11", "FC14", "FC16", "FC21", "FC22", "R7", "R8", "R9",
+    ] {
+        assert!(!codes.contains(&not_design), "{not_design} in {codes:?}");
+    }
+    assert_eq!(
+        top_level_keys(&text),
+        vec![
+            "schema_version",
+            "summary",
+            "findings",
+            "advisory",
+            "checks_not_run",
+            "inputs"
+        ]
+    );
+}
+
+#[test]
+fn subset_run_prints_not_run_above_the_tally_in_human_format_only() {
+    let doc = valid_design("not-run-human");
+    let json = validate_json(&["--check".as_ref(), "FC01".as_ref(), doc.as_os_str()]).1;
+    let expected: Vec<&str> = json["checks_not_run"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+
+    let human = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--check", "FC01", "--format", "human"])
+        .arg(&doc)
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(0));
+    let stdout = String::from_utf8(human.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+    let n = lines.len();
+    assert!(lines[n - 1].starts_with("Inputs:"), "{stdout}");
+    assert_eq!(
+        lines[n - 2],
+        format!("Not run (not selected): {}", expected.join(", ")),
+        "{stdout}"
+    );
+
+    let annotate = |check: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"));
+        cmd.arg("validate");
+        if check {
+            cmd.args(["--check", "FC01"]);
+        }
+        let out = cmd.arg(&doc).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let subset = annotate(true);
+    assert!(!subset.contains("Not run"), "{subset}");
+    // The selected check found nothing, so the subset prints no finding
+    // line; every line it does print is one the full run prints too.
+    let full = annotate(false);
+    for line in subset.lines() {
+        assert!(full.lines().any(|l| l == line), "{line}");
+    }
+}
+
+#[test]
+fn run_without_check_has_no_not_run_output() {
+    let doc = valid_design("not-run-absent");
+    let (code, envelope) = validate_json(&[doc.as_os_str()]);
+    assert_eq!(code, 0);
+    assert!(envelope.get("checks_not_run").is_none());
+    shirabe()
+        .args(["validate", "--format", "human"])
+        .arg(&doc)
+        .assert()
+        .code(0)
+        .stdout(contains("Not run").not());
+}
+
+#[test]
+fn subset_run_that_validated_nothing_has_an_empty_not_run_list() {
+    let dir = scratch_dir("not-run-empty");
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "plain text\n").unwrap();
+    let missing = dir.join("missing.md");
+    let (code, envelope) = validate_json(&[
+        "--check".as_ref(),
+        "FC01".as_ref(),
+        notes.as_os_str(),
+        missing.as_os_str(),
+    ]);
+    assert_eq!(code, 3);
+    assert_eq!(envelope["checks_not_run"], serde_json::json!([]));
+
+    // With a schema-less document in `skipped` and the no-files message the
+    // envelope still parses and keeps its order.
+    let design = scratch_file(
+        "not-run-skipped",
+        "DESIGN-no-schema.md",
+        DESIGN_WITHOUT_SCHEMA,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--check", "FC01", "--format", "json"])
+        .arg(&design)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    serde_json::from_str::<serde_json::Value>(&text).unwrap();
+    assert_eq!(
+        top_level_keys(&text),
+        vec![
+            "schema_version",
+            "summary",
+            "findings",
+            "skipped",
+            "advisory",
+            "checks_not_run",
+            "inputs"
+        ]
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .args(["validate", "--check", "FC01", "--format", "json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["checks_not_run"], serde_json::json!([]));
+    assert_eq!(
+        top_level_keys(&text),
+        vec![
+            "schema_version",
+            "summary",
+            "findings",
+            "advisory",
+            "checks_not_run",
+            "inputs",
+            "message"
+        ]
+    );
+}

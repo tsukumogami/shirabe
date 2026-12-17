@@ -104,12 +104,18 @@ pub struct InputTally {
 }
 
 /// What a per-file run adds to its envelope beyond the findings: the input
-/// tally and, for a run that had nothing to check, a message saying so. The
-/// lifecycle, merge-gate and PR-body modes pass none.
+/// tally, for a run that had nothing to check a message saying so, and for a
+/// `--check` run the checks it left out. The lifecycle, merge-gate and
+/// PR-body modes pass none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunSummary {
     pub inputs: InputTally,
     pub message: Option<String>,
+    /// The checks that apply to the validated inputs and that `--check`
+    /// didn't select, sorted. `None` for a run without `--check`, which
+    /// left nothing out; `Some` and empty for a `--check` run that selected
+    /// every applicable check or validated nothing.
+    pub checks_not_run: Option<Vec<String>>,
 }
 
 /// The human count line for a tally, with no trailing newline.
@@ -144,9 +150,9 @@ pub fn render_json(findings: &[ValidationError], outcome: &str, posture: ReviewP
 /// are still passed through [`json_string`] here so the envelope stays
 /// well-formed JSON regardless.
 ///
-/// A `summary` appends an `inputs` object and, when its message is set, a
-/// `message` string, after every other key. Without one the envelope is
-/// unchanged.
+/// A `summary` appends, after every other key, a `checks_not_run` array when
+/// the run had `--check`, then an `inputs` object and, when its message is
+/// set, a `message` string. Without one the envelope is unchanged.
 pub fn render_json_with_advisory(
     findings: &[ValidationError],
     outcome: &str,
@@ -264,6 +270,10 @@ pub fn render_json_with_advisory(
     }
 
     if let Some(sum) = summary {
+        if let Some(codes) = &sum.checks_not_run {
+            let list: Vec<String> = codes.iter().map(|c| json_string(c)).collect();
+            out.push_str(&format!("  \"checks_not_run\": [{}],\n", list.join(", ")));
+        }
         let t = &sum.inputs;
         let inputs_trailer = if sum.message.is_some() { "," } else { "" };
         out.push_str("  \"inputs\": {\n");
@@ -308,7 +318,9 @@ pub fn render_human(findings: &[ValidationError], outcome: &str, posture: Review
 /// `advisory::explain`, so appending them verbatim cannot leak control or
 /// escape bytes into a terminal or CI log.
 ///
-/// A `summary` ends the output with its `Inputs:` count line. A run whose
+/// A `summary` ends the output with its `Inputs:` count line, preceded by a
+/// `Not run (not selected):` line when `--check` left applicable checks
+/// out. A run whose
 /// summary carries a message (nothing was given to check) prints no "All
 /// checks passed." line: the caller prints the message on stderr.
 pub fn render_human_with_advisory(
@@ -356,10 +368,16 @@ pub fn render_human_with_advisory(
     out
 }
 
-/// Append the `Inputs:` count line, the last line of a per-file run's human
+/// Append the `Not run (not selected):` line, when the run left checks out,
+/// and the `Inputs:` count line, the last line of a per-file run's human
 /// output. No-op without a summary.
 fn append_human_tally(out: &mut String, summary: Option<&RunSummary>) {
     if let Some(sum) = summary {
+        if let Some(codes) = sum.checks_not_run.as_ref().filter(|c| !c.is_empty()) {
+            out.push_str("Not run (not selected): ");
+            out.push_str(&codes.join(", "));
+            out.push('\n');
+        }
         out.push_str(&tally_line(&sum.inputs));
         out.push('\n');
     }
@@ -579,7 +597,62 @@ mod tests {
                 unreadable: u,
             },
             message: None,
+            checks_not_run: None,
         }
+    }
+
+    #[test]
+    fn json_puts_checks_not_run_after_advisory_and_before_inputs() {
+        let adv = AdvisoryReport {
+            summary: "s".to_string(),
+            notes: Vec::new(),
+        };
+        let mut sum = tally(1, 1, 0, 0, 0);
+        sum.checks_not_run = Some(vec!["FC02".to_string(), "FC03".to_string()]);
+        let out =
+            render_json_with_advisory(&[], "clean", ReviewPosture::Draft, Some(&adv), Some(&sum));
+        let v: serde_json::Value = serde_json::from_str(&out).expect("well-formed JSON");
+        assert_eq!(v["checks_not_run"], serde_json::json!(["FC02", "FC03"]));
+        let pos = |k: &str| out.find(&format!("\"{k}\":")).unwrap();
+        assert!(pos("advisory") < pos("checks_not_run"));
+        assert!(pos("checks_not_run") < pos("inputs"));
+
+        // Valid without advisory, with skipped and with message too, and an
+        // empty list still renders as an array.
+        sum.checks_not_run = Some(Vec::new());
+        sum.message = Some("m".to_string());
+        let out = render_json_with_advisory(
+            &[err("b.md", 1, "SCHEMA", "schema field missing, skipping")],
+            "incomplete",
+            ReviewPosture::Draft,
+            None,
+            Some(&sum),
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).expect("well-formed JSON");
+        assert_eq!(v["checks_not_run"], serde_json::json!([]));
+        let pos = |k: &str| out.find(&format!("\"{k}\":")).unwrap();
+        assert!(pos("skipped") < pos("checks_not_run"));
+        assert!(pos("inputs") < out.rfind("\"message\":").unwrap());
+    }
+
+    #[test]
+    fn json_without_check_has_no_checks_not_run() {
+        let sum = tally(1, 1, 0, 0, 0);
+        let out = render_json_with_advisory(&[], "clean", ReviewPosture::Draft, None, Some(&sum));
+        assert!(!out.contains("checks_not_run"));
+    }
+
+    #[test]
+    fn human_prints_not_run_just_before_the_tally_line() {
+        let mut sum = tally(1, 1, 0, 0, 0);
+        sum.checks_not_run = Some(vec!["FC02".to_string(), "FC03".to_string()]);
+        let out = render_human_with_advisory(&[], "clean", ReviewPosture::Draft, None, Some(&sum));
+        assert!(out.ends_with(
+            "Not run (not selected): FC02, FC03\nInputs: 1 given, 1 validated, 0 not applicable, 0 not checked, 0 unreadable\n"
+        ));
+        sum.checks_not_run = Some(Vec::new());
+        let out = render_human_with_advisory(&[], "clean", ReviewPosture::Draft, None, Some(&sum));
+        assert!(!out.contains("Not run"));
     }
 
     #[test]

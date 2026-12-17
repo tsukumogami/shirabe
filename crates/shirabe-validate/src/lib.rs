@@ -87,7 +87,7 @@ pub use transition::{
 };
 pub use upstream::{field_entries, is_cross_repo_reference, upstream_entries, UpstreamEntry};
 pub use validate::{
-    effective_severity, is_known_check_code, is_notice, posture_class, validate_file, PostureClass,
-    ReviewPosture, Severity,
+    applicable_checks, effective_severity, is_known_check_code, is_notice, posture_class,
+    validate_file, PostureClass, ReviewPosture, Severity,
 };
 pub use visibility::resolve_doc_visibility;

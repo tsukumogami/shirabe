@@ -15,9 +15,9 @@ use saphyr::{LoadableYamlNode, Yaml};
 use shirabe_validate::rules::{load_rules, resolve_rules_path, Rules};
 use shirabe_validate::visibility::resolve_prose_vocabulary_from_dir;
 use shirabe_validate::{
-    check_coordination_body, check_pr_body, check_slug_prefix, detect_format, detect_pr_draft,
-    explain_advisory, format_error, format_notice, is_known_check_code, is_notice, parse_doc,
-    render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
+    applicable_checks, check_coordination_body, check_pr_body, check_slug_prefix, detect_format,
+    detect_pr_draft, explain_advisory, format_error, format_notice, is_known_check_code, is_notice,
+    parse_doc, render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
     root_has_artifact_dirs, run_lifecycle_chain_check, run_lifecycle_check, run_merge_gate,
     run_transition, validate_file, walk_chain_mode, AdvisoryReport, Config, Flags,
     GhSubprocessClient, GhVisibilityResolver, InputTally, MergeGateOutcome, Mode, ParseError,
@@ -587,10 +587,13 @@ fn main() -> ExitCode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValidateOutcome {
     Clean,
-    /// Exit code `4`. At least one input was accepted and then NOT checked:
-    /// its format was detected from the filename prefix, but the `schema`
-    /// field was missing or out of range, so the structural pass returned the
-    /// SCHEMA notice and ran nothing else.
+    /// Exit code `4`. The run checked less than it was asked to, in one of
+    /// two ways. At least one input was accepted and then NOT checked: its
+    /// format was detected from the filename prefix, but the `schema` field
+    /// was missing or out of range, so the structural pass returned the
+    /// SCHEMA notice and ran nothing else. Or the run was given no files at
+    /// all, so it checked nothing and says `no files given: nothing was
+    /// checked`.
     ///
     /// This is deliberately not a violation. What is known about such a
     /// document is that it was never examined, which is a different claim from
@@ -927,6 +930,9 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     let mut worst = ValidateOutcome::Clean;
     let mut findings: Vec<ValidationError> = Vec::new();
     let mut summary = RunSummary::default();
+    // The checks that apply to what the run validated, gathered only for a
+    // `--check` run: the ones it didn't select become `checks_not_run`.
+    let mut applicable: std::collections::BTreeSet<&'static str> = Default::default();
     for path in &args.files {
         let disposition = validate_one_input(
             path,
@@ -939,6 +945,19 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
         );
         worst = worst.merge(disposition.outcome());
         disposition.count(&mut summary.inputs);
+        if !args.check.is_empty() && disposition == Disposition::Validated {
+            let spec = detect_format(basename(path));
+            applicable.extend(applicable_checks(spec.as_ref()));
+        }
+    }
+    if !args.check.is_empty() {
+        summary.checks_not_run = Some(
+            applicable
+                .into_iter()
+                .filter(|code| !args.check.iter().any(|c| c == code))
+                .map(str::to_string)
+                .collect(),
+        );
     }
 
     // No files is a run that checked nothing, not a clean one. It renders
