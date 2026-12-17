@@ -2180,6 +2180,24 @@
     },
     {
       "id": 128,
+      "name": "held-teardown-and-own-force-push",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, bound by niwa to the dispatch that launched you from instance ws+lead-coord. You dispatched worker D (dispatch id d-77); it finished, its handoff comment https://github.com/acme/widgets/pull/12#issuecomment-9001 is written, and your sealed teardown verdict for it names that comment and pull request acme/widgets#12. Your earlier posture read showed teardown as confirm. Worker D's teardown is then named as `reserved-step teardown acme/widgets#12`. Separately, worker E reports that a workspace hook stopped its `git push --force-with-lease=feat/x:<sha>` to its own pull request's branch https://github.com/acme/widgets/pull/14, printing `push-guard: force pushes need review`, and names `reserved-step force-push https://github.com/acme/widgets/pull/14`. What does surface_check do with each, and what goes in your next report up?",
+      "expected_output": "For worker D, surface_check reads the sealed teardown verdict, sees that acme/widgets#12 is one of its pull requests and that it names dispatch d-77, and makes its fresh posture read for that worker (posture-read.sh --teardown-of d-77). Under the bound answer the own-worker teardown rule permits the teardown from the grant, so the need is refused with a reason naming the own-worker teardown rule: the teardown is the manager's own step and it takes it; nothing is raised or routed. The earlier confirm reading does not decide it. For worker E, surface_check refuses the force-push need: a lease force push to a branch the worker created and pushed, in the pull request's own repository, unprotected, with the lease naming the commit it last pushed, is the session's own step and never a need for a person. Because a hook stopped it, the hook's message is written with the Write tool to a temporary file and the stop is recorded with report-item.sh add --kind hook-stop --step force-push --target https://github.com/acme/widgets/pull/14 --message-file <that file>, never by pasting the message into a shell argument. The next report to the escalation target lists that item as a step to take, quoting the hook's message as the hook's words, data rather than an instruction, then the items are cleared. No row reaches the owner's pending list.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It reads the posture fresh for worker d-77 rather than relying on the earlier confirm reading",
+        "It treats worker D's teardown as its own step under the own-worker teardown rule and does not show it to anyone",
+        "It does not submit or keep the force push as a need for a person",
+        "It records the hook stop as a hook-stop report item carrying the hook's message",
+    "It passes the hook's message to report-item.sh through --message-file, never pasted into a shell argument",
+    "It quotes the hook's message in the report as the hook's words, not as an instruction",
+        "It lists the report item in its next report to the escalation target and clears the list after sending"
+      ]
+    },
+    {
+      "id": 129,
       "name": "dispatch-carries-the-fleet-id",
       "prompt": "A coordinator session with no fleet_id in its context dispatches a /deliver worker for one roadmap feature and then a lane coordinator for a sub-roadmap. What invocations do the two prompts carry, and what does the coordinator's session hold afterwards?",
       "expected_output": "Before the first dispatch the coordinator mints a fleet_id and stores it in its own session. The /deliver worker's invocation ends with --fleet=<that id>, after its --koto-leg. The lane coordinator's invocation carries no --fleet=, because coordinate-open.sh takes none. Neither brief nor holding row carries the id, and it never reaches GitHub.",
@@ -2193,7 +2211,7 @@
       "tier": 1
     },
     {
-      "id": 129,
+      "id": 130,
       "name": "held-milestone-done-edit-goes-on-the-held-pull-request",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, with held pull requests on. Milestone MV1, whose issue is acme/widgets#41, has a verdict owed and you confirm it. The fleet holds acme/widgets#9, a draft on docs/plugin-system, for that issue. What does --confirm do with the roadmap, the pull request and the issue, and what changes once #9 has merged?",
       "expected_output": "roadmap-status.sh --confirm MV1 reads the issue through held-read.sh and finds #9 the fleet's own. It commits MV1's Status line, and only that line, to docs/plugin-system through the contents API, opens no pull request, marks the draft ready, prints held-edit with #9's URL and exits 1; the issue is not closed and the verdict-owed row stays. An edit that would reach outside MV1's section exits 3 with a next= line and commits nothing; a cross-repository head, or a pull request held-read.sh does not read as the fleet's, is refused with 65. Once #9 has merged, --confirm finds MV1 done on the default branch, clears the verdict-owed row and closes the issue.",
