@@ -140,11 +140,20 @@ eq "  ... and the person is shown its options" '["I tore it down","Keep it","Do 
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/new.json" 2> /dev/null)"
 
 # --- the two cases of #2633 ---------------------------------------------------
-TO="reserved-step transition manager-a"
+TO="reserved-step transition manager-a review"
 HOST="reserved-step host /srv/ws/instance-3"
 RT=$(raise --need "$TO"); IDT=${RT#raised }
 RH=$(raise --need "$HOST"); IDH=${RH#raised }
-eq "a forced --to on a manager's stuck run and a host change teardown refused are raised" "raised raised" "${RT%% *} ${RH%% *}"
+eq "a wedged run's way forward and a host change teardown refused are raised" "raised raised" "${RT%% *} ${RH%% *}"
+# A wedged run's question asks the owner for an outcome, naming the state
+# the way forward skips, and never asks them to run an engine command.
+"$SHIRABE" question render --need "$IDT" > "$T/wedged.json" 2> /dev/null
+eq "  ... the wedged run's options are outcomes" '["Go on past review","Stop manager-a","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/wedged.json" 2> /dev/null)"
+jq -e '[.prompts[0].questions[0].question, (.prompts[0].questions[0].options[].description)] | join(" ")
+        | contains("review") and contains("skip") and (test("koto|--to|`") | not)' "$T/wedged.json" > /dev/null \
+    && ok "  ... its question names the state it skips and no engine command" \
+    || bad "  ... its question names the state it skips and no engine command" "$(jq -c '.prompts[0].questions[0] | {question, options}' "$T/wedged.json")"
 pending > "$T/pending.json"
 for id in "$ID1" "$ID3" "$IDT" "$IDH"; do
     jq -e --arg id "$id" '[.needs[] | select(.identity == $id)] | length == 1' "$T/pending.json" > /dev/null \

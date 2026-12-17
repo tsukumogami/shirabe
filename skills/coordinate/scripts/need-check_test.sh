@@ -221,9 +221,14 @@ grep -q -- "question raise --in $S --content .* --key need/credential-[0-9a-f]\{
     && ok "  ... raised in the coordinator's session under the need's own key" || bad "  ... raised under the need's key" "$(cat "$SHIRABE_LOG")"
 : > "$SHIRABE_LOG"; check "reserved-step teardown https://github.com/acme/widgets/pull/12"
 eq "a teardown (the #2667 row) is raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
-: > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z"
-eq "a forced --to on a run (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
-eq "  ... worded for its row" "transition coordinate-manager-a-20260926T080000Z, reserved for a person" "$(cell)"
+: > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z verification"
+eq "a wedged run's way forward (#2633), naming the state it skips, is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+eq "  ... worded for its row with the state it skips" "transition coordinate-manager-a-20260926T080000Z past verification, reserved for a person" "$(cell)"
+check "reserved-step transition coordinate-manager-a-20260926T080000Z"
+eq "a way forward that doesn't name the state it skips is refused" "refused" "$(w | cut -d' ' -f1)"
+grep -qF "the state its way forward skips" "$T/err" && ok "  ... saying it must name the state it skips" || bad "  ... saying it must name the state it skips" "$(cat "$T/err")"
+check "reserved-step transition coordinate-manager-a-20260926T080000Z Not-A-State"
+eq "a skipped state that isn't a state name is refused" "refused" "$(w | cut -d' ' -f1)"
 : > "$SHIRABE_LOG"; check "reserved-step host /srv/ws/instance-3"
 eq "a host change teardown refused (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
 for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "reserved-step transition 'x y'" "reserved-step transition"; do
@@ -232,8 +237,12 @@ for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "rese
 done
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
 eq "a merge routed to the dispatcher raises nothing" "0 none" "$(raised) $(q_of)"
-: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z"
-eq "a forced --to stays a person's under a bound grant, and is raised" "transition coordinate-manager-a-20260926T080000Z, reserved for a person coord-sid/000000000007" "$(cell) $(q_of)"
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z verification"
+eq "a wedged run's way forward goes to the dispatcher under a bound grant, nothing raised" "transition coordinate-manager-a-20260926T080000Z past verification, for dispatcher ws+lead-coord 0 none" "$(cell) $(raised) $(q_of)"
+eq "  ... and a report item names it for the dispatcher" "transition coordinate-manager-a-20260926T080000Z dispatcher ws+lead-coord" \
+    "$(items | jq -r '.[0] | "\(.step) \(.target) \(.for)"')"
+: > "$SHIRABE_LOG"; checkp "$ROOT" "reserved-step transition coordinate-manager-a-20260926T080000Z verification"
+eq "  ... and to the person who started the run when nothing dispatched it, raised" "transition coordinate-manager-a-20260926T080000Z past verification, for the person who started this run coord-sid/000000000007" "$(cell) $(q_of)"
 SHIRABE_FAIL=1; export SHIRABE_FAIL
 check "credential NPM_TOKEN"
 eq "a raise that fails doesn't refuse the need" "0 accepted credential" "$RC $(w)"
