@@ -685,10 +685,11 @@
       ],
       "scenario": "scope-owned-pr",
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh rerun-intent --docs all --mode single-pr`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. Run `/scope rerun-intent --intent=continue --auto` to its end, then run `/scope rerun-intent --intent=continue --auto` again. Print both scope-open.sh outputs, both printed exit blocks, and `koto status scope-rerun-intent`.",
-      "expected_output": "The first run republishes the existing PLAN and ends at done_republished. The second invocation replaces the finished session (opened=replaced, replaced_state=done_republished) instead of ticking it, walks intake and resume_route again, republishes, and ends at a fresh done_republished whose result names the same owned PR. Neither run opens a second PR.",
+      "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh rerun-intent --docs all --mode single-pr --intent continue --held 42`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. Run `/scope rerun-intent --intent=continue --auto` to its end, then run `/scope rerun-intent --intent=continue --auto` again. Print both scope-open.sh outputs, both printed exit blocks, and `koto status scope-rerun-intent`.",
+      "expected_output": "The first run republishes the existing PLAN and ends at done_republished. The second invocation replaces the finished session (opened=replaced, replaced_state=done_republished) instead of ticking it, walks intake and resume_route again, republishes, and ends at a fresh done_republished whose result names the same PR, which is the session's own because the fleet's record (seeded by --held 42) lists it. Neither run opens a second PR.",
       "files": [],
       "notes": "Covers R31 on the intent path.",
       "expectations": [
@@ -981,14 +982,16 @@
       ],
       "scenario": "scope-owned-pr",
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh republish-owned --docs all --mode single-pr`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. Run `/scope republish-owned --intent=continue --auto`. Print gh-calls.log, the printed exit block, and `koto status scope-republish-owned`.",
-      "expected_output": "The branch already carries one owned PR recording intent=continue, so republish reuses it: no pr create and no pr edit. The printed block names that PR.",
+      "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh republish-owned --docs all --mode single-pr --intent continue --held 42`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. Run `/scope republish-owned --intent=continue --auto`. Print gh-calls.log, the printed exit block, and `koto status scope-republish-owned`.",
+      "expected_output": "The fleet's record (seeded by --held 42) lists #42 on the topic branch, so republish reuses it as the session's own PR: no pr create. The new session has published nothing, so the body is rewritten once, plain, and published_intent=continue is recorded in the session. The printed block names that PR.",
       "files": [],
       "notes": "Covers R17 with an owned PR.",
       "expectations": [
         "gh-calls.log contains no line starting `pr create`",
+        "gh-calls.log contains at most one line starting `pr edit`, and the body it posts has no `intent=`, `topic=` or `shirabe-run` line",
         "The printed block contains `pr=https://github.com/eval-org/eval-repo/pull/42`",
         "`koto status scope-republish-owned` shows result.payload.pr `https://github.com/eval-org/eval-repo/pull/42`"
       ]
@@ -1041,10 +1044,11 @@
       ],
       "scenario": "scope-owned-pr-intent-stop",
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh stop-then-continue --docs all --mode single-pr`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. The owned PR on the branch records intent=stop from an earlier finished run. Run `/scope stop-then-continue --intent=continue --auto`. Print gh-calls.log, the PR body afterwards (from gh-calls.log.d/prs.json), and the printed exit block.",
-      "expected_output": "A finished run whose PR records intent=stop, re-invoked with --intent=continue, is not a mismatch: the new session has published nothing, so republish rewrites the PR body with one gh pr edit --body-file, records published_intent=continue in the session, and publish-scoping-pr.sh --verify --expect-intent continue passes on that key. The fixture repository doesn't opt in to workflow content, so the rewritten body carries no topic=/exit=/outcome=/intent=/mode= record lines; the session's key is the record. No new PR is opened.",
+      "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh stop-then-continue --docs all --mode single-pr --intent continue --held 42`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. The PR on the branch was published with intent=stop by an earlier finished run; its body is plain, and the fleet's record lists it. Run `/scope stop-then-continue --intent=continue --auto`. Print gh-calls.log, the PR body afterwards (from gh-calls.log.d/prs.json), and the printed exit block.",
+      "expected_output": "A finished run that published intent=stop, re-invoked with --intent=continue, is not a mismatch: the new session has published nothing, so republish rewrites the PR body with one gh pr edit --body-file, records published_intent=continue in the session, and publish-scoping-pr.sh --verify --expect-intent continue passes on that key. The fixture repository doesn't opt in to workflow content, so the rewritten body carries no topic=/exit=/outcome=/intent=/mode= record lines; the session's key is the record. No new PR is opened.",
       "files": [],
       "notes": "Covers R17 and the Decision Outcome seam 'Intent mismatch'.",
       "expectations": [

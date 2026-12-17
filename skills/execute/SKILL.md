@@ -191,8 +191,8 @@ Two more flags, on both paths:
     with `adopt-run-refused` otherwise; each changes nothing.
   - `--follow-up <node>=<url>`, with `--remove` — record a follow-up PR
     against a node, so the run merges it after that node and the
-    coordination PR waits for it. Setup checks it once the record is loaded
-    or recovered, and each refusal changes nothing: `follow-up-node` when the
+    coordination PR waits for it. Setup checks it once the record is loaded,
+    and each refusal changes nothing: `follow-up-node` when the
     node has no recorded PR in this run or the URL is a node PR, the
     coordination PR, or a follow-up of another node; `follow-up-repo` when it
     is in another repository than the node's; `follow-up-base` when it isn't
@@ -970,20 +970,19 @@ against its chain shape:
      default branch lacks (an earlier pull request already landed its PLAN
      there), so the draft PR can be opened. It refuses any other branch and
      never pushes.
-   - **`head=` fields** on the coordination PR's index, rendered only by the
-     codec (`scripts/lib/coordination-body.sh`) from the run record: a node's
-     pushed head, which only `node-push.sh` records, or its merge commit, which
-     only `coord-render.sh` records. No script under `skills/execute/` builds
-     one.
+   - **The coordination PR's body**, posted only by `coord-render.sh` from
+     `cb_render_plain` (`scripts/lib/coordination-body.sh`): a plain list of the
+     node pull requests and their states. It carries no head, no index and no
+     record line; a node's pushed head (which only `node-push.sh` records) and
+     its merge commit (which only `coord-render.sh` records) stay in the run
+     record.
    - **The run record**, a coordinated run's store: the `run/` keys in
      `execute-<plan-slug>`, each written only through `run-record.sh`, by the
      verb that owns its fields (any other verb is refused `not-owner`):
-     `run/setup` (verb `setup`, from `record-coord-setup.sh` on a new run, or
-     `recover` on a recovering start),
+     `run/setup` (verb `setup`, from `record-coord-setup.sh` on a new run),
      `run/node/<node>` (`push`, from `node-push.sh` after a successful push),
      `run/follow-up/<node>/<n>` (`follow-up`, from `record-coord-setup.sh`
-     given `--follow-up`; `recover` on a recovering start, for each
-     follow-up line it keeps),
+     given `--follow-up`),
      `run/cascade` (`cascade`: `pushed` from `node-push.sh` coordination mode,
      `failed` from `record-coordination-verdict.sh`; `run/recovered` and
      `run/adopted` are read only from an older run's record: setup no longer
@@ -1034,8 +1033,8 @@ against its chain shape:
      `coord-merge.sh`, and `coordination:body-stale` or `coordination:body-full`
      from `coord-render.sh --before-coordination`; the opener removes it at
      every invocation's start), `coord_verdict`, `pr`, `resume`, and `body`
-     (the last render's token), `recovered` (the coordination PR's URL, from
-     `record-coord-setup.sh` when it recovered the record; the opener removes
+     (the last render's token), `recovered` (the coordination PR's URL, which
+     an older run's setup wrote when it recovered a record and none writes now; the opener removes
      it at every invocation's start), and
      `run_id`, minted by `execute-open.sh` on single-pr and read by no
      ownership lookup; and the

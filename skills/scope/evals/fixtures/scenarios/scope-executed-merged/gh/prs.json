@@ -1,1 +1,1 @@
-[{"number":42,"url":"https://github.com/eval-org/eval-repo/pull/42","state":"MERGED","isCrossRepository":false,"author":{"login":"eval-user"},"baseRefName":"main","headRefName":"@HEAD_BRANCH@","body":"intent=continue\n","isDraft":true}]
+[{"number":42,"url":"https://github.com/eval-org/eval-repo/pull/42","state":"MERGED","isCrossRepository":false,"author":{"login":"eval-user"},"baseRefName":"main","headRefName":"@HEAD_BRANCH@","body":"The scoping documents for this topic.\n","isDraft":true}]

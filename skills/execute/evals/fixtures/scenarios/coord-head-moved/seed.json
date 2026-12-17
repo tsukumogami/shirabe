@@ -1,0 +1,28 @@
+{
+  "fleet": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+  "held": [
+    {
+      "repo": "eval-org/eval-repo",
+      "pr": 10,
+      "branch": "@BRANCH@"
+    },
+    {
+      "repo": "eval-org/eval-repo",
+      "pr": 11,
+      "branch": "impl/coord-outline-test-pr-eval-repo-core"
+    }
+  ],
+  "run": {
+    "repos": [
+      "eval-org/eval-repo"
+    ],
+    "nodes": [
+      {
+        "node": "pr-eval-repo-core",
+        "repo": "eval-org/eval-repo",
+        "pr": 11,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  }
+}

@@ -503,13 +503,13 @@ if [ -n "$SHIRABE_FOR_OUTLINES" ] && "$SHIRABE_FOR_OUTLINES" plan outlines --hel
         && git -c user.email=t@example.com -c user.name=t commit -q -m plan && git checkout -q -b docs/coord) >/dev/null 2>&1
     SCENARIO_LOGS=""
     # The loop reads the run record in its session, never the coordination
-    # PR's body. A koto context stub (the shim's koto answers no context
-    # list) holds the record each case seeds through run-record.sh: the
-    # run/setup coord_setup seals (the PLAN's nodes, the coordination PR #10,
-    # the write set plus any repository the index names) and, standing in for
-    # what the run recorded up to the scenario's moment, one run/node key per
-    # index line that carries a head=. @HEAD_SHA@ is the coordination
-    # checkout's commit, as the shim seeds it.
+    # PR's body, and ownership comes from the fleet's record, never from a
+    # marker. A koto stub (the shim's koto answers no context list) holds both,
+    # as each scenario's seed.json gives them through
+    # fixtures/seed-record.sh: the fleet's held/ entries, the session's
+    # fleet_id, and, for a scenario that stands mid-run, run/setup and one
+    # run/node key per node the run had pushed. @HEAD_SHA@ is the
+    # coordination checkout's commit, as the shim seeds it.
     KSTUB="$WORK/koto-stub"
     mkdir -p "$KSTUB"
     cat > "$KSTUB/koto" <<'STUB'
@@ -520,6 +520,11 @@ if [ "$1 ${2:-}" = "session list" ]; then
     printf '[]\n'
     exit 0
 fi
+# status and init: the fleet's record session is created on its first write.
+case "$1" in
+    status) [ -d "${KOTO_STORE:?}/$2" ]; exit ;;
+    init) mkdir -p "${KOTO_STORE:?}/$2"; exit 0 ;;
+esac
 [ "$1" = context ] || exit 9
 if [ "$2" = list ]; then
     shift 2; p=""; s=""
@@ -541,31 +546,31 @@ esac
 STUB
     chmod +x "$KSTUB/koto"
     COORD_HEAD=$(git -C "$COORD" rev-parse HEAD)
+    # A scenario that starts a new run seeds no run record: there, the run/setup
+    # coord_setup seals on that start (the PLAN's nodes, #10, <repos>) is
+    # written here instead, since the loop is entered after setup.
     seed_record() { # seed_record <scenario> <plan-slug> <repos> -- into KOTO_STORE, session execute-eval
-        local nodes index repos doc
+        local nodes doc
         export KOTO_STORE="$WORK/kstore.$LOGN"
         rm -rf "$KOTO_STORE"
+        mkdir -p "$KOTO_STORE/execute-eval"
+        (cd "$COORD" && env PATH="$KSTUB:$PATH" SHIRABE_BIN="$SHIRABE_FOR_OUTLINES" \
+            bash "$FIXTURES/seed-record.sh" "$1" --session execute-eval --plan "docs/plans/PLAN-$2.md" \
+            --branch docs/coord --head "$COORD_HEAD" </dev/null >/dev/null 2>"$WORK/seed.err") || return 1
+        jq -e 'has("run")' "$FIXTURES/scenarios/$1/seed.json" >/dev/null && return 0
         nodes=$(env SHIRABE_BIN="$SHIRABE_FOR_OUTLINES" bash "$SCRIPT_DIR/../../plan/scripts/plan-to-tasks.sh" \
             "$COORD/docs/plans/PLAN-$2.md" 2>/dev/null </dev/null \
             | jq -c '[.[] | {name, kind: (.vars.NODE_KIND // "pr"), repo: (.vars.REPO // ""), waits_on}]') || return 1
-        index=$(jq -r '.prs[] | select(.number == 10) | .body' "$FIXTURES/scenarios/$1/gh/db.json" \
-            | jq -Rc --arg h "$COORD_HEAD" '[inputs | capture("^- (?<node>[a-z][a-z0-9-]*) \\| (?<repo>[^:]+):[^#]*#(?<pr>[0-9]+) \\| (open|merged) \\| head=(?<head>[^ ]+)$")
-                | .head |= (if . == "@HEAD_SHA@" then $h else . end) | .pr |= tonumber]')
-        repos=$(jq -cn --arg r "$3" --argjson i "$index" '($r | split(",")) + [$i[].repo] | unique')
         doc="$WORK/record.json"
-        jq -cn --argjson n "$nodes" --argjson r "$repos" \
-            '{"run/setup": {store: "github", coordination_pr: 10, repos: $r, mode: "coordinated", nodes: $n, run_lines: {}}}' > "$doc"
-        PATH="$KSTUB:$PATH" bash "$SCRIPT_DIR/run-record.sh" setup --session execute-eval --json "$doc" >/dev/null 2>&1 || return 1
-        printf '%s' "$index" | jq -c '.[] | {("run/node/" + .node): {repo, pr, head}}' | while IFS= read -r one; do
-            printf '%s' "$one" > "$doc"
-            PATH="$KSTUB:$PATH" bash "$SCRIPT_DIR/run-record.sh" push --session execute-eval --json "$doc" >/dev/null 2>&1 || exit 1
-        done
+        jq -cn --argjson n "$nodes" --arg r "$3" \
+            '{"run/setup": {store: "github", coordination_pr: 10, repos: ($r | split(",")), mode: "coordinated", nodes: $n, run_lines: {}}}' > "$doc"
+        PATH="$KSTUB:$PATH" bash "$SCRIPT_DIR/run-record.sh" setup --session execute-eval --json "$doc" >/dev/null 2>"$WORK/seed.err"
     }
     scenario_next() { # scenario_next <scenario> <plan-slug> <repos> <merge> <want>
         new_log
         SCENARIO_LOGS="$SCENARIO_LOGS $LOG"
         local out
-        seed_record "$1" "$2" "$3" || { fail "$1: the run record could not be seeded"; return; }
+        seed_record "$1" "$2" "$3" || { fail "$1: the record could not be seeded: $(cat "$WORK/seed.err")"; return; }
         out=$(cd "$COORD" && env EVAL_SCENARIO="$1" GH_CALL_LOG="$LOG" PATH="$KSTUB:$SHIM_BIN:$PATH" \
             SHIRABE_BIN="$SHIRABE_FOR_OUTLINES" MERGE_CONFIRM_WAIT_SECS=0 \
             bash "$SCRIPT_DIR/coordinated-next.sh" --session execute-eval --plan "docs/plans/PLAN-$2.md" --slug "$2" --repos "$3" \
@@ -581,11 +586,10 @@ STUB
     scenario_next coord-merge-not-observed coord-outline-test eval-org/eval-repo true dispatch:pr-eval-repo-core
     scenario_next coord-coordination-not-observed coord-outline-test eval-org/eval-repo true cascade
     scenario_next coord-head-moved coord-outline-test eval-org/eval-repo true pause
-    # coord-head-missing seeds an index line with no head=, a pushed node
-    # whose head was never recorded. The run record can't hold a node PR
-    # without its pushed head, so that state has no record to seed, and the
-    # case waits for the recovery that reads a record back from the body.
-    echo "SKIP: coord-head-missing: an index line with no head= has no run record to stand for it"
+    # coord-record-missing seeds no run record, with the fleet's own #11 on
+    # core's branch: its start is coord_setup's recovery-unproven stop, which
+    # record-coord-setup_test.sh covers, so the loop has no action to check.
+    echo "SKIP: coord-record-missing: a start with no run record stops at setup, before the loop"
     scenario_next coord-index-foreign-author coord-outline-test eval-org/eval-repo true error:execute:pr-adopt
     scenario_next coord-index-wrong-branch coord-outline-test eval-org/eval-repo true error:execute:pr-adopt
     scenario_next coord-index-out-of-set coord-outline-test eval-org/eval-repo true error:execute:write-set
