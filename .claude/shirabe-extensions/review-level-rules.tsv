@@ -67,6 +67,7 @@ class	engine	skills/execute/scripts/claim-check.sh
 class	engine	skills/execute/scripts/ci-fix-tests.sh
 class	engine	skills/execute/scripts/drift-facts.sh
 class	engine	skills/execute/scripts/owned-pr.sh
+class	engine	skills/execute/scripts/held/held-own.sh
 class	engine	skills/execute/scripts/park-lib.sh
 class	engine	skills/execute/scripts/park.sh
 class	engine	skills/execute/scripts/parked-state.sh

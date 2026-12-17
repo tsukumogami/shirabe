@@ -61,6 +61,9 @@ on:
       # decide_first's gates and arrival run /work-on's decide-first-gate.sh.
       - 'skills/work-on/scripts/decide-first-gate.sh'
       - 'skills/execute/scripts/owned-pr.sh'
+      - 'skills/execute/scripts/held/**'
+      - 'scripts/held-setting.sh'
+      - 'scripts/fleet-id.sh'
       - 'skills/execute/scripts/run-id.sh'
       - 'skills/plan/scripts/plan-to-tasks.sh'
       # The startable and publish suites run /execute's hostile-title step
@@ -135,6 +138,9 @@ on:
       - 'skills/plan/scripts/resolve-split-mode.sh'
       - 'skills/work-on/scripts/decide-first-gate.sh'
       - 'skills/execute/scripts/owned-pr.sh'
+      - 'skills/execute/scripts/held/**'
+      - 'scripts/held-setting.sh'
+      - 'scripts/fleet-id.sh'
       - 'skills/execute/scripts/run-id.sh'
       - 'skills/plan/scripts/plan-to-tasks.sh'
       - 'skills/execute/scripts/testdata/PLAN-v2-hostile.md'
