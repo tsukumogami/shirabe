@@ -7,9 +7,9 @@ problem: |
   niwa now answers a removal as removed, held or could-not-check in structured output. The teardown has to ask that
   one question and act on the answer, without a second set of keep rules and without a reserved step for a person.
 decision: |
-  The coordinator asks niwa cleanup once per retired unit and acts on the removed, held or could-not-check answer alone. Teardown becomes archive, ask and confirm, with a bounded act step for held answers, a force step for judged-landed own units, and a recorded defect for any surviving refusal. No outcome reaches a person.
+  The coordinator asks niwa cleanup once per retired unit and acts on the removed, held or could-not-check answer alone. Teardown becomes archive, ask and confirm, with a bounded act step for held answers, a discard step for own units whose every held item is accounted for, and a recorded defect for any surviving refusal. No outcome reaches a person.
 rationale: |
-  One question replaces a second copy of niwa's keep rules and makes every interruption rerunnable. cleanup fits a dispatcher removing its own finished session and reports an already-gone Claude session, with destroy as the named fallback. A defect record replaces the person route.
+  One question replaces a second copy of niwa's keep rules and makes every interruption rerunnable. cleanup fits a dispatcher removing its own finished session and reports an already-gone Claude session, measured as placing a dispatched coordinator, and counts a partial removal that leaves only the session record for reap as removed. A defect record replaces the person route.
 upstream: docs/prds/PRD-coordinator-teardown-question.md
 ---
 
@@ -84,18 +84,25 @@ The coordinator reads three fields and nothing else: `schema` (`niwa.cleanup/v1`
 answer word is treated as could-not-check (R2). The one place niwa's words are shown is the defect entry, as quoted
 data.
 
-One risk is unverified: whether niwa places the coordinator's own call, or its teardown agent's, as a dispatched
-caller. If it answers `caller-unplaced`, the first plan issue switches the command to `niwa destroy --json`, which has
-no caller rule and the same answer vocabulary. It is not a drop-in: destroy leaves the Claude Code session to a separate
-`claude rm` that the pass already runs and tolerates as already gone, and its `--force` overrides more than
-`--discard-unpushed` does (uncommitted work and stashes too). The fallback therefore uses `--force` only where the
-judgment entry names every held item as landed or not needed, and otherwise records a defect.
+The caller rule was measured before the command was made final. cleanup checks the caller's place before any
+target-specific check, and a dispatched session that named its own running session got `session-running`, not
+`caller-unplaced`, so niwa placed it as a dispatched caller. The coordinator's own call, and its teardown agent's, which
+runs in the coordinator's session, are placed the same way when the coordinator was itself dispatched. A coordinator
+niwa can't place gets `caller-unplaced` or `unbound-session`, and the pass records that as a defect naming the reason,
+like any other refusal that survives its remedies. `niwa destroy --json` stays only as the alternative below, not as a
+fallback the pass switches to.
+
+A partial removal counts as removed. When cleanup removes the instance but the workspace's on-reap command fails or
+times out, niwa answers with a `niwa.refusal/v1` document whose `reason` is `cleanup-incomplete`, whose instance record
+reads `removed` or `already-gone`, and whose session record reads `failed` because it was kept for a later reap. The
+pass reads that shape as removed and leaves the session record to `niwa reap`. Any other `cleanup-incomplete`, where
+the instance record isn't removed or already gone, is held or could-not-check by its `removal_answer`.
 
 #### Alternatives Considered
 
 **`niwa destroy --json`**: works for any caller and is the command today's pass already uses. Rejected as the first
 choice because its refusal text ends at a person ("`--force <name>` at a terminal") and force is its only discard, so
-the dispatcher authority isn't expressed. It stays as the named fallback.
+the dispatcher authority isn't expressed.
 
 **`niwa retire --json`**: writes a mark and lets the next reap pass finish the removal. Rejected because the pass that
 finishes it is another command's, with `niwa reap` ordering outside this design, and the coordinator would not get a
@@ -163,10 +170,14 @@ explicitly, never to the clone's configured remote.
   command form, then asks again. An item it didn't cause (another command's use, a gate's refusal) has no remedy
   here and leaves the unit to the force step or the defect below.
 
-After `teardown_act` the template returns to `teardown_ask` once. A second held answer after every remedy means R7: if
-the coordinator can judge the held work landed or not needed from a merged pull request, a handoff comment or the
-unit's cancellation, it records that judgment and the reason as an entry and asks with `--discard-unpushed`, which is
-R6. The archive must already hold the unpushed commits (a bundle of them is written at archive time), so a discard
+After `teardown_act` the template returns to `teardown_ask` once. A second held answer after every remedy means R7:
+the coordinator discards only work it can account for. For each item niwa names, it must give one of two reasons: the
+item's pull request merged with the same content (the merged diff carries the item's changes), or the item is scratch
+the worker made (an untracked file or a stash under the instance that no record entry, pull request or handoff names as
+a deliverable). When every held item has such a reason, it records the accounting, item by item, as an entry and asks
+with `--discard-unpushed`, which is R6. When any item has none, the unit stays kept, nothing is discarded, and the
+coordinator writes the unaccounted items as a finding in its report up, not as a question and not as a reserved step.
+Unaccounted work is never discarded. The archive must already hold the unpushed commits (a bundle of them is written at archive time), so a discard
 loses nothing the record can't restore. If it can't, it records the defect. The forced ask has its own state, `teardown_force`, which exits 0 removed, 12 defect (niwa refused the forced ask, or
 items remain that the flag can't clear, such as a live session) and 13 refused-for-lineage. A held answer for a unit not dispatched by this coordinator is never forced:
 `teardown-ask.sh` reads the instance's dispatch id from `niwa list --json` and refuses a force or discard unless the
@@ -311,8 +322,8 @@ coordinate script tests, which is the build of record (R15). No test calls a rea
 
 ## Implementation Approach
 
-1. Verify the caller rule: run the one cleanup call from a scratch workspace as a dispatched session and as the
-   teardown agent, and record the result. If it answers `caller-unplaced`, switch Decision 1 to `niwa destroy`.
+1. The caller rule was verified before this step list was final (Decision 1): a dispatched session is placed. A
+   coordinator niwa can't place is a recorded defect.
 2. Land `teardown-ask.sh`, the stub niwa and the answer parser with their tests, behind the existing template so
    nothing routes to them yet.
 3. Split `archive` out of the pass with the stable name and the reuse check, and the no-job mode in the handoff seal.
@@ -342,7 +353,7 @@ Defect entries quote niwa's text after the same control-character cleaning and l
 Positive: one niwa question replaces a 685-line inventory and a destroy-then-remove sequence. A hand-removed session, a
 report-only unit and an interrupted teardown all retire. No teardown outcome asks a person anything, and a failure is
 a recorded defect that the next reader can find. Negative: the coordinator now depends on niwa's answer words and on
-one caller rule that is unverified, which step 1 checks first and which has a named fallback. Pushing from a worker's
+cleanup's caller rule, which places a dispatched coordinator; an undispatched one gets a recorded defect. Pushing from a worker's
 clone runs git in an untrusted repository; the hardened form limits it and the release path avoids it where a merged
 pull request exists. Removing the posture teardown dimension changes the posture file's shape and overrides an owner who set the teardown
 to reserved: that is the intended outcome of the decision that the owner never decides a removal, and the reader

@@ -44,6 +44,9 @@ command once, reads a removed answer and retires the unit's row, without asking 
 - [ ] The unit's archive directory exists once, with a MANIFEST that checks, and the unit's row is gone from the record.
 - [ ] Given unparseable or unknown-schema output from the stub, the pass treats the answer as could-not-check, leaves
   the unit live and exits non-zero without a removal.
+- [ ] Given a `cleanup-incomplete` refusal whose instance record reads removed and whose only failed record is the
+  session record kept for a later reap, the pass reads removed, retires the row and leaves the record to reap; given a
+  `cleanup-incomplete` whose instance record failed, it does not.
 - [ ] A test run touches nothing outside its own scratch root, and the stub fails the test if it is called with a path
   outside it.
 
@@ -88,7 +91,7 @@ Add the act state: `niwa release add` on a merged pull request, a push to the re
 
 ### Step 6: A could-not-check answer is retried on later passes and a surviving refusal is recorded once as a defect
 
-Count consecutive could-not-check answers across passes, force or discard only on a judged-landed unit this coordinator dispatched, and write one defect entry per unit and cause.
+Count consecutive could-not-check answers across passes, discard only on a unit this coordinator dispatched whose every held item is accounted for (merged with the same content, or the worker's scratch), keep any unit with unaccounted work and write it as a finding in the report up, and write one defect entry per unit and cause.
 
 ### Step 7: A report-only unit retires on its handoff comment and `destroyed` is refused while the row stands
 
@@ -102,5 +105,5 @@ Delete `teardown-inventory.sh` and its test, the teardown posture value and need
 
 The steps run in order. Steps 3 and 4 only need step 2 and can run beside each other. Step 5 needs step 4's archive. Step 7 needs
 step 6, and step 8 comes last because it removes what the earlier steps replaced. Step 3 onward are outlined here and detailed by the
-plan's owner after step 2 reaches its terminal. Before step 1 starts, a scratch run checks whether niwa places the
-coordinator's own cleanup call; if it answers caller-unplaced, step 1 uses the destroy command named in the design.
+plan's owner after step 2 reaches its terminal. The caller rule was measured before step 1: niwa places a dispatched session's
+cleanup call, so step 1 uses cleanup.

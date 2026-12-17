@@ -119,13 +119,14 @@ person about an instance the coordinator dispatched and can settle itself.
 - **R5.** On could-not-check, the coordinator treats the instance as not known to hold work, takes no remedy, and
   asks again on a later pass. Two answers in one pass count as one. After three could-not-check answers for one
   instance on three consecutive passes, R7 applies; an answer of another kind resets the count.
-- **R6.** When an instance it dispatched is still held after R4's actions, the coordinator may remove it by force or
-  by discarding unpushed work before it records a defect, but only after it has judged that the held work landed
-  or isn't needed. The judgment cites the merged pull request, the handoff comment or the unit's cancellation, and
-  is recorded in the unit's record before the removal. It never forces or discards for an instance it didn't
-  dispatch.
-- **R7.** When an instance is still held after R4's actions and the second ask, with R6's forced removal either
-  not judged safe or refused, or after R5's three answers, the coordinator records a defect and carries on. No teardown outcome creates a
+- **R6.** When an instance it dispatched is still held after R4's actions, the coordinator may remove it by
+  discarding unpushed work, but only when it can account for every held item niwa names: the item's pull request
+  merged with the same content, or the item is scratch the worker made. The accounting names each item and its
+  reason and is recorded in the unit's record before the removal. Work it can't account for stays kept: nothing is
+  discarded, and the coordinator writes the unaccounted items as a finding in its report up, never as a question or
+  a reserved step. It never forces or discards for an instance it didn't dispatch.
+- **R7.** When an instance is still held after R4's actions and the second ask, with R6's discard refused by niwa
+  or leaving items the flag can't clear, or after R5's three answers, the coordinator records a defect and carries on. No teardown outcome creates a
   question for a person, a pending request for the owner, or a step that waits on a person.
 - **R8.** The coordinator takes the archive before it asks niwa to remove, checks it whole, and doesn't ask niwa to
   remove when the archive is missing or isn't whole.
