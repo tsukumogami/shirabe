@@ -154,6 +154,7 @@ Downstream deliverables:
 **Acceptance Criteria**:
 Migration:
 
+- [ ] The suite migration is mechanical: in each migrated suite only the skip signal changes (the old print-and-exit becomes `suite_skip "<reason>"`, plus the source line it needs), with no reformatting, no timing or timeout change, and no environment change.
 - [ ] No `*_test.sh`, `*_engine_test.sh` or testdata library in the tree ends a whole suite with a `SKIP`/`skipped` print followed by `exit 0` or a bare `exit`; each such site calls `suite_skip "<reason>"` instead (`git grep` for the old pattern returns only per-case skips and allowlisted runner-test fixtures).
 - [ ] Every file that calls `suite_skip` sources `scripts/lib/suite-skip.sh`, directly or through `scripts/lib/koto-test-guard.sh` (which sources it); files that don't source `koto-test-guard.sh` gain an explicit source line.
 - [ ] No `suite_skip` call sits inside `( )`, `$( )` or a pipeline.
