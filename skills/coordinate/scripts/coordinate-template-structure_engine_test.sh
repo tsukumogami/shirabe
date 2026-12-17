@@ -270,10 +270,16 @@ MISSING=$(for e in $EDGES; do
     jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null || echo "$e"
 done)
 [ -z "$MISSING" ] && pass "every decision state and edge the design names exists" || fail "every decision state and edge the design names exists" "$MISSING"
-for e in report_facts\>classify_report report_facts\>wait failure\>wait surface\>wait; do
+for e in report_facts\>classify_report report_facts\>wait failure\>wait; do
     jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null \
         && fail "the edge the design replaced is gone: $e" || pass "the edge the design replaced is gone: $e"
 done
+# A need never goes from surface to wait without surface_check: the one
+# surface>wait edge is own_step, a step the session's grant holds and took,
+# which raises nothing.
+jq -e '[.states.surface.transitions[] | select(.target == "wait") | .when] == [{surfaced: "own_step"}]' "$J" >/dev/null \
+    && pass "the edge the design replaced is gone: surface>wait, but for a step taken as the session's own" \
+    || fail "the edge the design replaced is gone: surface>wait, but for a step taken as the session's own"
 # pick's two routes (shirabe#549, #550): a unit waiting on a person goes to
 # decision_raise with the unit it parks and never to a dispatch, and a unit
 # scoped alone is a dispatch like any other, its topic passed on.
