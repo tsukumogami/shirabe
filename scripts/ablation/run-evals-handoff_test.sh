@@ -9,6 +9,7 @@
 # Exit codes: 0 all cases pass; 1 a case failed.
 
 set -uo pipefail
+. "$(dirname "$0")/../lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RUNNER="$(cd "$SCRIPT_DIR/.." && pwd)/run-evals.sh"
@@ -21,7 +22,7 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 T=$(mktemp -d) || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 
 run() {
     RC=0

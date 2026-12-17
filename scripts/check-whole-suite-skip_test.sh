@@ -19,12 +19,13 @@
 #
 # Usage: bash scripts/check-whole-suite-skip_test.sh
 set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 CHECK="$HERE/check-whole-suite-skip.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-whole-suite-skip-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
-trap 'case "$T" in */check-whole-suite-skip-test.*) rm -rf "$T" ;; esac' EXIT
+ktg_on_exit 'case "$T" in */check-whole-suite-skip-test.*) rm -rf "$T" ;; esac'
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
