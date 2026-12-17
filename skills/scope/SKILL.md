@@ -175,32 +175,27 @@ or open. Without intent, an Active PLAN is refused with a redirect to
 `/work-on` (`multi-pr`).
 
 **Owned-PR lookup.** Every PR lookup `/scope` makes goes through
-`${CLAUDE_PLUGIN_ROOT}/skills/execute/scripts/owned-pr.sh`, the one
+`${CLAUDE_PLUGIN_ROOT}/skills/execute/scripts/held/held-own.sh`, the one
 shared ownership filter, called unchanged; `/scope` has no lookup of
 its own. Its results map to `/scope`'s steps in one place:
 
-| `owned-pr.sh` | Publish (`publish-scoping-pr.sh`) | `executed_report` |
+| `held-own.sh` | Publish (`publish-scoping-pr.sh`) | `executed_report` |
 |---------------|-----------------------------------|-------------------|
 | one URL (exit 0) | reuse it | report it |
 | none (empty, exit 0), a foreign-only branch included | create the PR | `scope:pr-create` |
 | several (exit 3), or ambiguous (exit 4) | `scope:pr-create` | `scope:pr-create` |
-| another run's PR (exit 5) | `scope:pr-create` | `scope:pr-create` |
+| a PR the fleet can't tell is its own (exit 5) | `scope:pr-create`, with its `next=` | `scope:pr-create` |
 | read failure (exit 2) | `scope:pr-create` | `scope:pr-create` |
 
-Every lookup carries the session's run identity (`owned-pr.sh --run-id`, the
-`run_id` that `scope-open.sh` mints through `skills/execute/scripts/run-id.sh`), so a PR
-another run marked as its own is never reused, edited, or reported here.
-`/scope` stamps no marker on the PR it opens: its PR is matched on the
-login-and-branch fallback, which is what lets `/execute` adopt it. A rewrite
-of the body keeps whatever marker the live PR carries. That is a known
-limitation, not a guarantee: two runs sharing a login and a topic name can
-still reach the same scoping PR, so unique topic names remain the only
-separation on this path until the `/scope` and `/execute` legs of one workflow
-share one identity (see `/execute`'s **Owned-PR lookup**). A rewrite of a
-coordination PR that `/execute` has rendered also keeps its `store=` and `run=`
-lines, its PR Index and its Merge Order; on the re-evaluation and
-abandonment-forced exits the publish leaves that PR as it is and stops at
-`scope:pr-create`.
+Every lookup names the session (`held-own.sh --session`), whose fleet id
+points at the fleet's record, so a PR the fleet didn't open or adopt is never
+reused, edited, or reported here. The PR `/scope` opens is written to the
+record right after `gh pr create`, which is what lets `/execute` adopt it in
+the same fleet. With the held pull request setting off and no record entry for
+the branch, the login-and-branch match decides, as before. The body carries no
+marker and no record lines; a rewrite of a body an older run wrote (a run
+marker, `store=` and `run=` lines, a PR Index or a Merge Order) drops them and
+writes it plain.
 
 ## Request Leg Flag
 
@@ -576,12 +571,11 @@ The run makes two others, and no more:
   with `gh pr close` (see Coordination Intent).
 
 Every PR lookup
-goes through the ownership filter in `skills/execute/scripts/owned-pr.sh`
-(same repository, the authenticated author, the default base, the topic
-branch), so a fork's or another author's PR on the same branch name is never
-edited or reported. The body is a fixed template over the slug, exit, outcome,
-`intent=`, mode, `docs/` artifact paths and work-item IDs, with no free-text
-field. A failed publish writes `publish_error:` into key
+goes through the ownership filter in `skills/execute/scripts/held/held-own.sh`
+(same repository, the default base, the topic branch, and the fleet's record),
+so a fork's PR, or one the fleet didn't open, on the same branch name is never
+edited or reported. The body is a fixed template over the `docs/` artifact
+paths and work-item IDs, with no free-text field and no record lines. A failed publish writes `publish_error:` into key
 `work/state.md`, which is already in this set.
 
 **Out-of-repo ephemera**, by the workflow session: the koto session store

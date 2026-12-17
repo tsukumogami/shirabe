@@ -8,7 +8,7 @@
 # hosted-ci) and each child's verification_deferral, and checks the owned PR's
 # body with /work-on's check-pr-output.sh --deferral-record. This file checks:
 #
-#   1. No engine, through a koto stub, a gh stub and an owned-pr.sh stand-in
+#   1. No engine, through a koto stub, a gh stub and a held-own.sh stand-in
 #      (check-pr-output.sh's CHECK_PR_OUTPUT_OWNED_PR seam), with the real
 #      check-pr-output.sh:
 #        - a run with no deferral passes (0) and reads nothing from GitHub;
@@ -24,7 +24,7 @@
 #          reads over many children, are cut off at the child reads' share
 #          with 2 and the hung koto call killed, --list too; with the default
 #          limits a hung read answers at 8 s, far inside koto's 30 s; a hung
-#          owned-PR lookup gets check-pr-output.sh's own 2 inside what is
+#          held-own lookup gets check-pr-output.sh's own 2 inside what is
 #          left, and a hung body read is cut off at the total; slow reads
 #          inside the share still get the check's answer; bad time seams are
 #          a usage error;
@@ -128,9 +128,9 @@ printf '%s\n' "$*" >> "$STUB/gh.calls"
 [ ! -f "$STUB/gh.hang" ] || exec sleep 60
 jq -Rsc '{body: .}' "$STUB/body.md"
 EOF
-# owned-pr.sh stand-in: one URL, or $STUB/owned.rc's exit; with
+# held-own.sh stand-in: one URL, or $STUB/owned.rc's exit; with
 # $STUB/owned.hang it sleeps instead.
-cat > "$BIN/owned-pr.sh" <<'EOF'
+cat > "$BIN/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 STUB="${SDR_STUB:?}"
 printf '%s\n' "$*" >> "$STUB/owned.calls"
@@ -138,7 +138,7 @@ printf '%s\n' "$*" >> "$STUB/owned.calls"
 if [ -f "$STUB/owned.rc" ]; then exit "$(cat "$STUB/owned.rc")"; fi
 echo https://github.com/acme/widgets/pull/12
 EOF
-chmod +x "$BIN/koto" "$BIN/gh" "$BIN/owned-pr.sh"
+chmod +x "$BIN/koto" "$BIN/gh" "$BIN/held-own.sh"
 
 REASON="host is in a measurement window until 02:40Z"
 REASON2="runner pool is down until Monday"
@@ -173,7 +173,7 @@ RC=0
 # run_stub <verification> <reason>: the gate under the stubs.
 run_stub() {
     # shellcheck disable=SC2086 # OWNED_ARGS is a word list
-    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" \
+    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" \
         "$GATE" --session execute-x --verification "$1" --reason "$2" -- $OWNED_ARGS) \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?
@@ -189,7 +189,7 @@ children execute-x.o-a execute-x.o-b
 run_stub local ""
 expect "no deferral anywhere: passes" 0
 [ "$(count gh.calls)" = 0 ] && [ "$(count owned.calls)" = 0 ] \
-    && pass "no deferral anywhere: no owned-PR lookup and no gh call" \
+    && pass "no deferral anywhere: no held-own lookup and no gh call" \
     || fail "no deferral: gh calls $(count gh.calls), owned calls $(count owned.calls)"
 
 reset_stub
@@ -217,8 +217,8 @@ body "$REASON"
 run_stub hosted-ci "$REASON"
 expect "the run deferred, the body records its reason: passes" 0
 grep -q -- '--repo acme/widgets' "$STUB/owned.calls" \
-    && pass "the owned-PR lookup gets the arguments after --" \
-    || fail "owned-pr.sh got [$(cat "$STUB/owned.calls")]"
+    && pass "the held-own lookup gets the arguments after --" \
+    || fail "held-own.sh got [$(cat "$STUB/owned.calls")]"
 
 reset_stub
 children execute-x.o-a execute-x.o-b
@@ -289,7 +289,7 @@ expect "a deferral, and no single owned PR" 2
 reset_stub
 (PATH="$BIN:$PATH" SDR_STUB="$STUB" "$GATE" --session execute-x --verification local) >/dev/null 2>"$WORKDIR/err"
 RC=$?
-expect "no owned-pr.sh arguments: usage" 2
+expect "no held-own.sh arguments: usage" 2
 (PATH="$BIN:$PATH" SDR_STUB="$STUB" "$GATE" --verification local -- --repo a/b) >/dev/null 2>"$WORKDIR/err"
 RC=$?
 expect "no --session: usage" 2
@@ -308,7 +308,7 @@ run_child() {
     shift 2
     for c in "$@"; do args+=(--child "$c"); done
     # shellcheck disable=SC2086 # OWNED_ARGS is a word list
-    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" \
+    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" \
         "$GATE" --session execute-x --verification "$v" --reason "$r" "${args[@]}" -- $OWNED_ARGS) \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?
@@ -411,7 +411,7 @@ run_recorded() {
     local r args=()
     for r in "$@"; do args+=(--recorded "$r"); done
     # shellcheck disable=SC2086 # OWNED_ARGS is a word list
-    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" \
+    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" \
         "$GATE" --session execute-x --verification "" "${args[@]}" --body -- $OWNED_ARGS) \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?
@@ -449,7 +449,7 @@ run_public() { # run_public <public wording> <reason>...
     shift
     for r in "$@"; do args+=(--recorded "$r"); done
     # shellcheck disable=SC2086 # OWNED_ARGS is a word list
-    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" \
+    (PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" \
         "$GATE" --session execute-x --verification "" "${args[@]}" --public-reason "$p" --body -- $OWNED_ARGS) \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?
@@ -566,7 +566,7 @@ else
     fail "default limits: hung child read took ${ELAPSED}s, stderr [$(cat "$WORKDIR/err")]"
 fi
 
-# The PR check gets what is left of the total. owned-pr.sh's own limit is
+# The PR check gets what is left of the total. held-own.sh's own limit is
 # cut to fit (here 10 - 5 = 5 s, less any whole second the reads took), and
 # check-pr-output.sh answers 2 itself.
 reset_stub
@@ -575,11 +575,11 @@ child_deferred execute-x.o-a "$REASON"
 body "$REASON"
 : > "$STUB/owned.hang"
 timed 10 1 run_stub local ""
-expect "a hung owned-PR lookup after the child reads" 2
-if [ "$ELAPSED" -le 8 ] && grep -qE "owned-pr.sh did not answer within [1-5]s" "$WORKDIR/err"; then
-    pass "a hung owned-PR lookup: check-pr-output.sh's limit is cut to what's left, answered in ${ELAPSED}s"
+expect "a hung held-own lookup after the child reads" 2
+if [ "$ELAPSED" -le 8 ] && grep -qE "held-own.sh did not answer within [1-5]s" "$WORKDIR/err"; then
+    pass "a hung held-own lookup: check-pr-output.sh's limit is cut to what's left, answered in ${ELAPSED}s"
 else
-    fail "a hung owned-PR lookup: took ${ELAPSED}s, stderr [$(cat "$WORKDIR/err")]"
+    fail "a hung held-own lookup: took ${ELAPSED}s, stderr [$(cat "$WORKDIR/err")]"
 fi
 
 # A hung read of the body, which check-pr-output.sh doesn't bound, is cut
@@ -703,11 +703,11 @@ else
 fi
 
 # run_engine <session> <verification> <reason>: the gate over the real koto,
-# with the gh and owned-pr.sh stand-ins (only the stub koto is left off PATH).
+# with the gh and held-own.sh stand-ins (only the stub koto is left off PATH).
 run_engine() {
     rm -f "$BIN/koto"
     # shellcheck disable=SC2086
-    (cd "$REPO" && PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" \
+    (cd "$REPO" && PATH="$BIN:$PATH" SDR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" \
         "$GATE" --session "$1" --verification "$2" --reason "$3" -- $OWNED_ARGS) \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?

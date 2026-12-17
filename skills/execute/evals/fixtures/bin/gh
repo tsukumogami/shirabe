@@ -396,7 +396,7 @@ fi
 # key, and only from it; a scenario without one falls through to the older
 # per-command arms below, which answer exactly as they always have. The keys:
 #
-#   pr-list          gh pr list ...            (the ownership fields owned-pr.sh reads)
+#   pr-list          gh pr list ...            (the ownership fields held-own.sh reads)
 #   pr-view          gh pr view ...            (the verdict snapshot; --jq applied)
 #   pr-view-state    gh pr view ... --json state   (the confirm read)
 #   pr-checks        gh pr checks ...          (--jq applied)

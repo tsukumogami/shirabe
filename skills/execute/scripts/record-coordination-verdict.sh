@@ -44,10 +44,9 @@
 #   1. clear coord_verdict, pr, waiting, resume, reason, step, and body, so an action
 #      that fails or times out part-way leaves nothing from an earlier entry
 #      for the gates or the result map to read as current;
-#   2. read and check the recorded coord_setup values and this run's identity
-#      (`run-id.sh get <session>`), then run coordination-verdict.sh with
-#      --session and --run-id, so its lookups never adopt a PR another run
-#      opened;
+#   2. read and check the recorded coord_setup values, then run
+#      coordination-verdict.sh with --session, so its lookups name the
+#      session and the fleet's record decides which PR is the run's;
 #   3. check every field against its closed pattern: coord_verdict
 #      ^(merged|ready|paused|dirty|error)$; pr a PR URL; waiting comma-joined
 #      <url>:<human|predecessor>; resume `/execute <plan>[ --merge]`; reason
@@ -175,13 +174,8 @@ LOOP_LINE=$(ctx_get loop_line)
 [[ $CB =~ $RE_BRANCH ]] || usage_error "the recorded coord_branch [$CB] is missing or invalid"
 [ -z "$ATTEMPTS" ] || [[ $ATTEMPTS =~ $RE_ATTEMPTS ]] || ATTEMPTS=""
 [ -z "$LOOP_LINE" ] || [[ $LOOP_LINE =~ $RE_LOOP_LINE ]] || LOOP_LINE=""
-RUN_ID=$("$BASH" "$SELF_DIR/run-id.sh" get "$SESSION" </dev/null) || {
-    echo "$PROG: could not read this run's identity in session $SESSION" >&2
-    exit 70
-}
-
 set -- --session "$SESSION" --plan "$PLAN" --slug "$SLUG" --repos "$REPOS" --home-repo "$HOME_REPO" \
-    --coord-branch "$CB" --merge "$MERGE" --run-id "$RUN_ID"
+    --coord-branch "$CB" --merge "$MERGE"
 [ -n "$ATTEMPTS" ] && set -- "$@" --attempts "$ATTEMPTS"
 [ -n "$LOOP_LINE" ] && set -- "$@" --loop-line "$LOOP_LINE"
 

@@ -41,11 +41,11 @@
 #      for the gates to read as current;
 #   2. read expected_head from context; anything but a 40-character sha is
 #      passed on as `none`, which makes merge-verdict.sh's row 8 fire;
-#   3. resolve the PR with `owned-pr.sh --state all` (so a PR that already
-#      merged is still found) on --repo and --head-branch, carrying this run's
-#      identity (`run-id.sh get <session>`), so a PR another run opened on the
-#      branch is never the one a verdict is computed on. Several owned PRs, an
-#      ambiguous lookup, another run's PR, or none, record step
+#   3. resolve the PR with `held/held-own.sh --state all` (so a PR that
+#      already merged is still found) on --repo and --head-branch, naming this
+#      session (--session), so the fleet's record decides which PR on the
+#      branch is the run's. Several owned PRs, a PR the fleet can't tell is
+#      its own, or none, record step
 #      `execute:pr-adopt`; a failed read records
 #      `execute:status-read`; each with the matching `error:execute:<step>`
 #      verdict;
@@ -63,9 +63,7 @@
 # Confirm mode (--confirm): clear confirm_verdict, re-resolve the PR the same
 # way (never from agent evidence), run `merge-verdict.sh --confirm` on it, and
 # write confirm_verdict only when the line matches
-# ^(merged|not-merged:merge-not-observed)$. Nothing else is read or written,
-# except that both modes read the session's run identity through run-id.sh,
-# which only reads it: a session with no `run_id` exits 70.
+# ^(merged|not-merged:merge-not-observed)$. Nothing else is read or written.
 #
 # Exit codes:
 #   0   recorded (in verdict mode this includes the lookup failures of step 3,
@@ -80,7 +78,7 @@
 # Environment: EXECUTE_CI_WAIT_LIMIT_SECS and MERGE_CONFIRM_WAIT_SECS reach
 # merge-verdict.sh unchanged.
 #
-# Requires: bash 3.2+, jq (through owned-pr.sh), gh, koto.
+# Requires: bash 3.2+, jq (through held-own.sh), gh, koto.
 set -uo pipefail
 
 PROG=record-merge-verdict
@@ -158,7 +156,7 @@ SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || {
     echo "$PROG: cannot locate this script's directory" >&2
     exit 1
 }
-OWNED="$SELF_DIR/owned-pr.sh"
+OWN="$SELF_DIR/held/held-own.sh"
 VERDICT_SCRIPT="$SELF_DIR/merge-verdict.sh"
 
 ctx_clear() {
@@ -191,11 +189,7 @@ fi
 
 # Resolve the owned PR. Run by this interpreter from this directory, never from
 # PATH.
-RUN_ID=$("$BASH" "$SELF_DIR/run-id.sh" get "$SESSION" </dev/null) || {
-    echo "$PROG: could not read this run's identity in session $SESSION" >&2
-    exit 70
-}
-URL=$("$BASH" "$OWNED" --repo "$REPO" --head "$BRANCH" --state all --run-id "$RUN_ID" </dev/null)
+URL=$("$BASH" "$OWN" --repo "$REPO" --head "$BRANCH" --state all --session "$SESSION" </dev/null)
 LOOKUP_RC=$?
 
 lookup_failed() { # lookup_failed <step>
@@ -212,14 +206,14 @@ lookup_failed() { # lookup_failed <step>
 case "$LOOKUP_RC" in
     0) [ -n "$URL" ] || lookup_failed pr-adopt ;;
     2) lookup_failed status-read ;;
-    3|4|5) lookup_failed pr-adopt ;;
+    3|5) lookup_failed pr-adopt ;;
     *)
-        echo "$PROG: owned-pr.sh exited $LOOKUP_RC" >&2
+        echo "$PROG: held-own.sh exited $LOOKUP_RC" >&2
         exit 1
         ;;
 esac
 if ! [[ $URL =~ $RE_URL ]]; then
-    echo "$PROG: owned-pr.sh printed [$URL], not one pull request URL" >&2
+    echo "$PROG: held-own.sh printed [$URL], not one pull request URL" >&2
     exit 1
 fi
 PR_NUMBER=${URL##*/}

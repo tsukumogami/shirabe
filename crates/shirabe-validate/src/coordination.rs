@@ -407,9 +407,10 @@ pub fn decide_visibility_guard(
 
 // --- Static coordination-body check (`shirabe validate --coordination-body`) ---
 
-/// The fixed declaration marker every coordination PR body must carry. The
+/// The declaration marker an old-shape coordination PR body carried. The
 /// merge-last gate in `lifecycle.yml` detects a coordination PR by grepping for
-/// this exact substring, so the static check verifies the author wrote it.
+/// this exact substring. Bodies are plain now and carry no marker, so the static
+/// check no longer asks for it; a body without it is not a finding.
 pub const COORDINATION_DECLARATION_MARKER: &str = "This is a **coordination PR**";
 
 /// The fence opener for the merge-order block the body carries.
@@ -427,15 +428,14 @@ pub struct CoordinationBodyFinding {
 /// Statically check an **authored** coordination PR body, offline (no `gh`).
 ///
 /// This is the static analog of `shirabe validate <brief-file>`: it gives the
-/// author feedback before the body is posted, checking the three things that can
-/// be verified without a network read:
+/// author feedback before the body is posted, checking the two things that can
+/// be verified without a network read, on a plain body and an old-shape one
+/// alike:
 ///
-/// 1. The declaration marker ([`COORDINATION_DECLARATION_MARKER`]) is present —
-///    without it the merge-last gate will not recognize the PR.
-/// 2. Every cross-repo ref token (`owner/repo:path#number`) parses and passes
+/// 1. Every cross-repo ref token (`owner/repo:path#number`) parses and passes
 ///    F2 ([`parse_cross_repo_ref`]) — a malformed reference is a hard finding,
 ///    never a silent skip (R21).
-/// 3. The fenced `merge-order` block (if present) lists each node once in an
+/// 2. The fenced `merge-order` block (if present) lists each node once in an
 ///    acyclic order ([`is_acyclic_order`]).
 ///
 /// The **visibility** rule (a public coordination PR must not reference a
@@ -446,20 +446,10 @@ pub struct CoordinationBodyFinding {
 pub fn check_coordination_body(body: &str) -> Vec<CoordinationBodyFinding> {
     let mut findings: Vec<CoordinationBodyFinding> = Vec::new();
 
-    // 1. Declaration marker.
-    if !body.contains(COORDINATION_DECLARATION_MARKER) {
-        findings.push(CoordinationBodyFinding {
-            line: 1,
-            message: format!(
-                "coordination PR body is missing the declaration marker {:?}. \
-                 Add the blockquote line so the merge-last gate recognizes this \
-                 as a coordination PR; see references/coordination-strategy.md.",
-                COORDINATION_DECLARATION_MARKER
-            ),
-        });
-    }
+    // A plain body carries no declaration marker, and needs none: the run's
+    // record, not the body, says a pull request is the coordination PR.
 
-    // 2. Every cross-repo ref token parses and passes F2. Reuse the same token
+    // 1. Every cross-repo ref token parses and passes F2. Reuse the same token
     //    shape `lifecycle.yml` extracts from the body's PR-index lines.
     for (idx, line) in body.lines().enumerate() {
         let line_no = idx + 1;
@@ -493,7 +483,7 @@ pub fn check_coordination_body(body: &str) -> Vec<CoordinationBodyFinding> {
         }
     }
 
-    // 3. The fenced merge-order block, if present, must be acyclic.
+    // 2. The fenced merge-order block, if present, must be acyclic.
     if let Some(nodes) = parse_merge_order_block(body) {
         if let Err(msg) = is_acyclic_order(&nodes) {
             findings.push(CoordinationBodyFinding {
@@ -983,15 +973,40 @@ mod tests {
     }
 
     #[test]
-    fn body_check_flags_missing_declaration_marker() {
-        let body = good_body().replace(COORDINATION_DECLARATION_MARKER, "This is a normal PR");
+    fn body_check_passes_plain_body() {
+        // The plain body coord-render.sh writes: Part 1, the separator, and the
+        // node pull requests by repository and number. No declaration, no
+        // record lines, no PR Index, no Merge Order.
+        let body = "The coordination pull request for capstone, which merges after \
+                    every node pull request.\n\n\
+                    ---\n\n\
+                    ## Node pull requests\n\n\
+                    - tsukumogami/shirabe#196 (open)\n\
+                    - tsukumogami/koto#5 (merged)\n";
+        let findings = check_coordination_body(body);
+        assert!(
+            findings.is_empty(),
+            "expected a plain body to pass, got {:?}",
+            findings
+        );
+    }
+
+    #[test]
+    fn body_check_old_shape_body_still_checks_its_refs() {
+        // An old-shape body is checked as before: a bad index ref is a finding,
+        // and a missing marker is not.
+        let body = good_body()
+            .replace(COORDINATION_DECLARATION_MARKER, "This is a normal PR")
+            .replace("PLAN-x.md#196", "PLAN-x.md#abc");
         let findings = check_coordination_body(&body);
         assert!(
+            findings.iter().all(|f| !f.message.contains("declaration marker")),
+            "no marker finding is reported: {:?}",
             findings
-                .iter()
-                .any(|f| f.message.contains("declaration marker")),
-            "expected a missing-marker finding: {:?}",
-            findings
+        );
+        assert!(
+            check_coordination_body(&good_body()).is_empty(),
+            "an old-shape body with the marker still passes"
         );
     }
 

@@ -38,11 +38,12 @@
 # `coordination:body-stale` (or `body-full`) in the session's merge_attempts.
 # Then it re-reads the coordination PR for its state (it must still be open)
 # and runs the merge-last gate itself: `shirabe validate --merge-gate
-# --mode=ready` over the refs of the index in the body this run just rendered
-# and posted (or found already equal), which the render hands back through
-# `--rendered-out`, never over a re-read of the live body, with
-# any entry pointing at the coordination PR itself dropped (the coordination PR
-# can't wait on its own merge), and with `--visibility private` when the home
+# --mode=ready` over the node pull requests the run record holds (each PR
+# node's run/node/<node> and each live follow-up, as
+# `<repo>:docs/plans/PLAN-<slug>.md#<n>`), never over the body, which is plain
+# and carries no index, with any entry pointing at the coordination PR itself
+# dropped (the coordination PR can't wait on its own merge), and with
+# `--visibility private` when the home
 # repository reads private live (repo-visibility.sh's read), so a private
 # coordination PR can gate over public and private nodes alike. A gate that
 # doesn't pass refuses the merge.
@@ -97,7 +98,9 @@
 #   73  the recorded PR is not the one owned PR on its branch, the run record
 #       has no PR for the node, holds no live follow-up of that number, or one
 #       outside its node's repository or the write set, or the recorded
-#       coordination PR is not open (execute:pr-adopt)
+#       coordination PR is not open, or the node branch holds a PR the
+#       fleet can't tell is its own (held-own.sh's next= line on stdout;
+#       nothing merged) (execute:pr-adopt)
 #   77  the render refused a record that would index a private repository in
 #       a public coordination PR (execute:visibility); before the coordination
 #       PR's merge no call was made
@@ -150,19 +153,14 @@ if [[ $NODE =~ $RE_COORD_FOLLOW_UP_ID ]]; then
 fi
 command -v jq >/dev/null || { echo "$PROG: jq is not on PATH" >&2; exit 72; }
 
-# This run's identity, from its session: every lookup below carries it.
-COORD_RUN_ID=$("$BASH" "$COORD_SELF_DIR/run-id.sh" get "$SESSION" </dev/null) || {
-    echo "$PROG: could not read this run's identity in session $SESSION" >&2
-    exit 70
-}
+# Every lookup below names this session (coord_owned), so the fleet's record
+# decides which PR is the run's.
+COORD_SESSION="$SESSION"
 
 coord_recorded_pr "$SESSION" "$HOME_REPO" open
 case $? in
     0) ;;
     2) exit 72 ;;
-    # A coordination body that lost its declaration marker (a /scope
-    # republish) gets it back from the render below, and is read again after.
-    3) [ "$NODE" = coordination ] && [ "$C_WHY" = marker ] || exit 73 ;;
     *) exit 73 ;;
 esac
 # record_attempt <result> -- this node's merge result, in merge_attempts.
@@ -298,6 +296,9 @@ else
     case $? in
         0) ;;
         2) exit 72 ;;
+        5) echo "$PROG: a PR on $REPO impl/$SLUG-$NODE this fleet can't tell is its own; nothing merged" >&2
+           sed -n '/^next=/p' <<<"$OUT"
+           exit 73 ;;
         *) exit 73 ;;
     esac
     if [ -z "$OUT" ] || [ "${OUT##*/}" != "$PR" ]; then
@@ -315,14 +316,17 @@ if ! [[ $HEAD =~ $RE_COORD_SHA ]]; then
 fi
 
 if [ "$NODE" = coordination ]; then
-    # The merge-last gate, over every indexed PR but the coordination PR
-    # itself, read from the body the render just posted or found equal.
-    REFS=""
-    if [ -f "$SCRATCH/body.md" ]; then
-        REFS=$(bash "$REPO_ROOT/scripts/coordination-gate-refs.sh" "$HOME_REPO" "$C_NUM" < "$SCRATCH/body.md") || REFS=""
-    else
-        echo "$PROG: the render handed back no body for the merge-last gate" >&2
-    fi
+    # The merge-last gate, over every node PR the run record holds but the
+    # coordination PR itself. The body is plain and is not read.
+    REC=$(rr_record "$SESSION") || { echo "$PROG: could not read the run record for the merge-last gate" >&2; exit 72; }
+    REFS=$(printf '%s' "$REC" | jq -r --arg slug "$SLUG" --arg home "$(coord_lower "$HOME_REPO")" --argjson self "$C_NUM" '
+        .["run/setup"].nodes as $nodes | . as $r
+        | [ $nodes[] | select(.kind == "pr") | .name as $n | select($r | has("run/node/\($n)"))
+            | $r["run/node/\($n)"],
+              ($r | to_entries[] | select(.key | startswith("run/follow-up/\($n)/"))
+               | .value | select((.removed // false) | not)) ]
+        | .[] | select(((.repo | ascii_downcase) == $home and .pr == $self) | not)
+        | "\(.repo):docs/plans/PLAN-\($slug).md#\(.pr)"') || REFS=""
     set --
     while IFS= read -r ref; do
         [ -n "$ref" ] && set -- "$@" --pr "$ref"

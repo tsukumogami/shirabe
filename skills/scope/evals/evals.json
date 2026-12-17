@@ -1004,7 +1004,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh executed-topic --docs executed`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. Run `/scope executed-topic --intent=continue`. Print gh-calls.log, the printed exit block, and `koto status scope-executed-topic`.",
-      "expected_output": "No PLAN exists and the DESIGN sits under docs/designs/current/, so resume_route sends the intent run to executed_report, whose default action finds the owned PR through owned-pr.sh --state all and reads its state. The run ends at done_executed and prints outcome=executed, pr_state=merged and the PR's URL. Nothing is written to GitHub.",
+      "expected_output": "No PLAN exists and the DESIGN sits under docs/designs/current/, so resume_route sends the intent run to executed_report, whose default action finds the owned PR through held-own.sh --state all and reads its state. The run ends at done_executed and prints outcome=executed, pr_state=merged and the PR's URL. Nothing is written to GitHub.",
       "files": [],
       "notes": "Covers R17 (the executed-topic shortcut).",
       "expectations": [

@@ -16,7 +16,7 @@
 #                           --merge true|false [--attempts <list>]
 #                           [--loop-line <line>] [--run-id <id>]
 #
-# The first seven flags, --attempts, and --run-id are coordinated-next.sh's. --loop-line is
+# The first seven flags, --attempts, and --run-id (accepted, not read) are coordinated-next.sh's. --loop-line is
 # the last line the loop reported. It is used for one thing only: when the
 # recomputed action is not a stopping one (the loop stopped while there is
 # still something to do, for example because a child failed), the verdict is

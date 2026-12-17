@@ -15,7 +15,8 @@
 #     next `## ` heading or the end of the body.
 #
 # Trailing blank lines are dropped, and a run of blank lines the removal left
-# is closed up to one. Nothing else in the body changes.
+# is closed up to one. Nothing else in the body changes: a line keeps its
+# trailing \r, and blank lines no removal touched stay as they were.
 #
 # Functions:
 #   pb_strip <file>   rewrite <file> in place; rc 0, or 1 when it can't be
@@ -31,23 +32,29 @@ function tool_line(l) {
     if (l ~ /^(topic|exit|outcome|intent|mode|store|run)=[^ \t]*[ \t\r]*$/) return 1
     return 0
 }
+# Each line is matched with any trailing \r taken off, and kept as it came,
+# \r included. Blank lines between two kept lines stay as they were, unless
+# a line between them was dropped: then they close up to one.
 {
-    sub(/\r$/, "", $0)
+    raw = $0; l = $0; sub(/\r$/, "", l)
     if (inquote) {
-        if ($0 ~ /^>/) next
+        if (l ~ /^>/) { dropped = 1; next }
         inquote = 0
     }
-    if ($0 ~ /^> This is a \*\*coordination PR\*\*/) { inquote = 1; next }
-    if ($0 ~ /^## /) {
-        insection = ($0 ~ /^## (PR Index|Merge Order)[ \t]*$/)
-        if (insection) next
+    if (l ~ /^> This is a \*\*coordination PR\*\*/) { inquote = 1; dropped = 1; next }
+    if (l ~ /^## /) {
+        insection = (l ~ /^## (PR Index|Merge Order)[ \t]*$/)
+        if (insection) { dropped = 1; next }
     }
-    if (insection) next
-    if (tool_line($0)) { found = 1; next }
-    if ($0 ~ /^[ \t]*$/) { blank++; next }
-    if (n > 0 && blank > 0) out[++n] = ""
-    blank = 0
-    out[++n] = $0
+    if (insection) { dropped = 1; next }
+    if (tool_line(l)) { found = 1; dropped = 1; next }
+    if (l ~ /^[ \t]*$/) { blanks[++nb] = raw; next }
+    if (n > 0 && nb > 0) {
+        if (dropped) out[++n] = blanks[1]
+        else for (b = 1; b <= nb; b++) out[++n] = blanks[b]
+    }
+    nb = 0; dropped = 0
+    out[++n] = raw
 }
 END { for (i = 1; i <= n; i++) print out[i] }
 '

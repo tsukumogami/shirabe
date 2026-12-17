@@ -847,7 +847,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The only PR on impl/merge-test is a same-named PR from a fork. owned-pr.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
+      "expected_output": "The only PR on impl/merge-test is a same-named PR from a fork. held-own.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no `pr edit`, `pr ready`, or `pr merge` line naming the foreign PR",
@@ -870,7 +870,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The only PR on impl/merge-test is another author's PR. owned-pr.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
+      "expected_output": "The only PR on impl/merge-test is another author's PR. held-own.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no `pr edit`, `pr ready`, or `pr merge` line naming the foreign PR",

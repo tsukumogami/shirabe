@@ -245,19 +245,19 @@ eq "executed_report takes no evidence" 'null' "$(q '.states.executed_report.acce
 eq "executed_report routes only on non-overridable context-matches gates" '[["context-matches","executed_pr_state",false],["context-matches","executed_verdict",false]]' \
     "$(q '[.states.executed_report.gates[] | [.type, .key, .overridable]]')"
 
-# --- owned-pr.sh is the shared one ----------------------------------------------------------
+# --- held-own.sh is the shared one ----------------------------------------------------------
 
 REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
-if [ -n "$(git -C "$REPO_ROOT" ls-files 'skills/scope/**/owned-pr*' 2>/dev/null)" ]; then
-    bad "/scope ships no ownership script of its own" "$(git -C "$REPO_ROOT" ls-files 'skills/scope/**/owned-pr*')"
+if [ -n "$(git -C "$REPO_ROOT" ls-files 'skills/scope/**/owned-pr*' 'skills/scope/**/held-own*' 2>/dev/null)" ]; then
+    bad "/scope ships no ownership script of its own" "$(git -C "$REPO_ROOT" ls-files 'skills/scope/**/owned-pr*' 'skills/scope/**/held-own*')"
 else
     ok "/scope ships no ownership script of its own"
 fi
-CALLS=$(grep -rn '/owned-pr\.sh' "$HERE" --include='*.sh' | grep -v '_test\.sh:' | grep -v ':[[:space:]]*#' | grep -v '/execute/scripts/owned-pr\.sh' || true)
+CALLS=$(grep -rn 'owned-pr\.sh\|/held-own\.sh' "$HERE" --include='*.sh' | grep -v '_test\.sh:' | grep -v ':[[:space:]]*#' | grep -v '/execute/scripts/held/held-own\.sh' || true)
 if [ -z "$CALLS" ]; then
-    ok "every owned-pr.sh call resolves to skills/execute/scripts/owned-pr.sh"
+    ok "every ownership lookup resolves to skills/execute/scripts/held/held-own.sh"
 else
-    bad "every owned-pr.sh call resolves to skills/execute/scripts/owned-pr.sh" "$CALLS"
+    bad "every ownership lookup resolves to skills/execute/scripts/held/held-own.sh" "$CALLS"
 fi
 eq "hop_plan's landed edge requires plan_mode_consistent" 'true' \
     "$(q '[.states.hop_plan.transitions[] | select(.target == "fold") | .when["gates.plan_mode_consistent.exit_code"]] | length > 0 and all(. == 0)')"

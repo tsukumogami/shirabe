@@ -10,18 +10,18 @@
 # state routes on non-overridable context-matches gates over those keys.
 #
 # The PR is always found here, through the shared ownership filter
-# skills/execute/scripts/owned-pr.sh (same repository, the authenticated
-# author, the expected base, the head branch), and never taken from a leg: the
+# skills/execute/scripts/held/held-own.sh (same repository, the expected
+# base, the head branch, and the fleet's record), and never taken from a leg: the
 # PR it finds is written both as `checked_pr` and as the result key `pr`. A
 # lookup that fails leaves both empty. The scoped re-check also reads /scope's
 # own result, which scope_run copied from the scope leg, and refuses unless the
 # PR it names is the one found here, so a leg's copy is checked, never trusted.
 #
-# Every lookup carries this run's identity (`run-id.sh get <session>`, stored
-# as the session's `run_id`), so a PR another run opened on the topic branch
-# is never the one a verdict is written for. The topic branch's PR is /scope's,
-# which carries no run marker, so it is matched on the login-and-branch
-# fallback; the identity is what rejects a marked PR from any other run.
+# Every lookup names this session (held-own.sh --session), so its fleet's
+# record decides which PR on the topic branch is the fleet's: /scope's
+# publish writes the PR it opens to the record. With the setting that turns
+# held pull requests off, a PR the record doesn't list is still matched on
+# the login-and-branch fallback.
 #
 # The head branch is the checked-out branch: the topic branch /scope
 # published. On a /deliver run /execute adopts that branch's PR for a
@@ -39,24 +39,24 @@
 #             docs/plans/PLAN-<topic>.md tracked by git and unchanged against
 #             HEAD; skills/scope/scripts/publish-scoping-pr.sh --verify (the
 #             branch pushed at HEAD, one owned open PR; no intent is read off
-#             the PR's body, which a person may edit); and owned-pr.sh --state
+#             the PR's body, which a person may edit); and held-own.sh --state
 #             open finding that same PR, which must also be the one /scope's
 #             result names.
 #   executed  executed_verdict (merged|open|fail), checked_pr, pr, pr_state
 #             merged or open needs: no PLAN on disk or at HEAD,
-#             docs/designs/current/DESIGN-<topic>.md present, and owned-pr.sh
+#             docs/designs/current/DESIGN-<topic>.md present, and held-own.sh
 #             --state all finding one PR whose state `gh pr view` reads as
 #             MERGED or OPEN.
 #   merged    merged_verdict (merged|not-merged), checked_pr, pr
-#             owned-pr.sh --state all (a merged PR drops out of an open-only
+#             held-own.sh --state all (a merged PR drops out of an open-only
 #             lookup) finds the PR, then skills/execute/scripts/merge-verdict.sh
 #             --confirm reads it live. The PR's URL is written whichever the
 #             verdict; `merged` only when the confirm read printed `merged`.
 #
-# owned-pr.sh's codes map to a failing verdict (`fail`, or `not-merged` for
+# held-own.sh's codes map to a failing verdict (`fail`, or `not-merged` for
 # `merged`) with no checked_pr or pr written: zero survivors (empty output,
-# exit 0), several (exit 3), an ambiguous lookup (exit 4), another run's PR
-# (exit 5), and a failed read (exit 2 or anything else).
+# exit 0), several (exit 3), a PR the fleet can't tell is its own (exit 5),
+# and a failed read (exit 2 or anything else).
 #
 # Usage:
 #   deliver-probe.sh scoped|executed|merged --topic <slug> [--session <name>]
@@ -70,9 +70,8 @@
 # Exit codes:
 #   0   a verdict was written (any verdict)
 #   64  usage error; nothing read or written
-#   66  a `koto context` call failed (including reading run_id, which
-#       deliver-open.sh minted, and the scoped mode's read of /scope's
-#       result; an absent key is not a failure)
+#   66  a `koto context` call failed (including the scoped mode's read of
+#       /scope's result; an absent key is not a failure)
 #
 # Environment:
 #   MERGE_CONFIRM_WAIT_SECS  the confirm window merge-verdict.sh waits for a
@@ -81,7 +80,7 @@
 #                            confirmed and a default action has 30 seconds.
 #
 # Read-only on GitHub and the working tree: its gh calls are `gh repo view`,
-# owned-pr.sh's reads, `gh pr view`, and merge-verdict.sh --confirm's state
+# held-own.sh's reads, `gh pr view`, and merge-verdict.sh --confirm's state
 # read; its git calls read refs and the index. It writes only this run's own
 # context keys. bash 3.2.
 set -uo pipefail
@@ -89,7 +88,7 @@ set -uo pipefail
 PROG=deliver-probe
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN=$(cd "$HERE/../../.." && pwd)
-OWNED="$PLUGIN/skills/execute/scripts/owned-pr.sh"
+OWN="$PLUGIN/skills/execute/scripts/held/held-own.sh"
 VERDICT="$PLUGIN/skills/execute/scripts/merge-verdict.sh"
 PUBLISH="$PLUGIN/skills/scope/scripts/publish-scoping-pr.sh"
 
@@ -178,11 +177,6 @@ case "$MODE" in
 esac
 for k in $KEYS; do ctx_remove "$k"; done
 
-RUN_ID=$(bash "$PLUGIN/skills/execute/scripts/run-id.sh" get "$SESSION" </dev/null) || {
-    printf '%s: could not read this run'"'"'s identity (run_id)\n' "$PROG" >&2
-    exit 66
-}
-
 # verdict <value> [<url>] [<state>] -- write the PR keys (when given), then the
 # verdict last, and exit 0.
 verdict() {
@@ -232,20 +226,19 @@ URL=""
 lookup() {
     local rc
     if [ -n "${2:-}" ]; then
-        URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state "$1" --base "$2" --run-id "$RUN_ID" </dev/null)
+        URL=$(bash "$OWN" --repo "$REPO" --head "$BRANCH" --state "$1" --base "$2" --session "$SESSION" </dev/null)
     else
-        URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state "$1" --run-id "$RUN_ID" </dev/null)
+        URL=$(bash "$OWN" --repo "$REPO" --head "$BRANCH" --state "$1" --session "$SESSION" </dev/null)
     fi
     rc=$?
     case "$rc" in
         0) ;;
-        3) failing "several owned PRs on $BRANCH (owned-pr.sh exit 3)" ;;
-        4) failing "an ambiguous owned-PR lookup on $BRANCH (owned-pr.sh exit 4)" ;;
-        5) failing "the PR on $BRANCH was opened by another run (owned-pr.sh exit 5)" ;;
-        *) failing "the owned-PR lookup on $BRANCH failed (owned-pr.sh exit $rc)" ;;
+        3) failing "several owned PRs on $BRANCH (held-own.sh exit 3)" ;;
+        5) failing "a PR on $BRANCH this fleet can't tell is its own (held-own.sh exit 5)" ;;
+        *) failing "the owned-PR lookup on $BRANCH failed (held-own.sh exit $rc)" ;;
     esac
     [ -n "$URL" ] || failing "no owned PR on $BRANCH"
-    [[ "$URL" =~ $RE_PR_URL ]] || failing "owned-pr.sh printed a URL outside the pattern"
+    [[ "$URL" =~ $RE_PR_URL ]] || failing "held-own.sh printed a URL outside the pattern"
 }
 
 PLAN="docs/plans/PLAN-$TOPIC.md"
@@ -260,7 +253,7 @@ scoped)
     git ls-files --error-unmatch -- "$PLAN" >/dev/null || failing "$PLAN is not tracked by git"
     git cat-file -e "HEAD:$PLAN" || failing "$PLAN is not in HEAD's tree"
     git diff --quiet HEAD -- "$PLAN" || failing "$PLAN differs from HEAD"
-    VERIFIED=$(bash "$PUBLISH" --topic "$TOPIC" --verify --run-id "$RUN_ID" </dev/null) \
+    VERIFIED=$(bash "$PUBLISH" --topic "$TOPIC" --verify --session "$SESSION" </dev/null) \
         || failing "the scoping PR did not verify (publish-scoping-pr.sh --verify)"
     VERIFIED=$(printf '%s\n' "$VERIFIED" | sed -n 's/^pr=//p' | sed -n 1p)
     DEFAULT=$(default_branch)

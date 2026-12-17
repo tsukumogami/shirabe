@@ -18,7 +18,7 @@
 #
 # Usage: shared-rerun-record.sh --session <execute session>
 #            [--child <session>]... [--child-dir <dir>] [--recorded <line>]...
-#            [--list | --lines | -- <owned-pr.sh arguments>]
+#            [--list | --lines | -- <held-own.sh arguments>]
 #
 # The children whose re-runs the PR must carry: each child with a
 # `verification_attempts` context key holding at least one line (the ledger
@@ -36,7 +36,7 @@
 # cloud backend a session answers only in the directory it was opened in. The
 # check-pr-output.sh run that follows reads the same sessions' ledgers again,
 # so it runs from that directory too; it reads the owned PR through
-# owned-pr.sh's --repo and the URL it answers, which don't depend on the
+# held-own.sh's --repo and the URL it answers, which don't depend on the
 # directory. It is one directory for every --child in the call. Without it
 # every read runs here. It needs --child.
 #
@@ -82,7 +82,7 @@
 #     one polled job that must end LOOP_SECS (8) after the start. A run that
 #     doesn't fit, or a koto that hangs, is exit 2, tick again;
 #   - check-pr-output.sh then runs polled until TOTAL_SECS, and its own limit
-#     on owned-pr.sh is cut from 20 seconds to what is left less 5, the 5 for
+#     on held-own.sh is cut from 20 seconds to what is left less 5, the 5 for
 #     its own ledger reads and the gh read of the body after them.
 # Each job is killed when its time is up. --list is bounded by LOOP_SECS
 # alone; --lines, whose check-pr-output.sh --print reads the ledgers again,

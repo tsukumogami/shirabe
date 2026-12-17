@@ -886,11 +886,11 @@ leg, since one leg answers one session.
   PR's state, not by when the cancel happened, and close-cancel cancels whole
   runs, so a Linux job of a floor workflow counts too; a failed one still
   blocks. A repo without that script gets a quiet 1. `/execute`'s
-  `owned_ci_passing` runs the same script with `--owned <owned-pr.sh arguments>`,
+  `owned_ci_passing` runs the same script with `--owned <held-own.sh arguments>`,
   which judges the PR that run owns instead of the current branch's, so the
   rule has one copy. `scripts/ci-cancel-after-merge_test.sh` is its harness, and
   `skills/execute/scripts/owned-ci-cancel_test.sh` covers `--owned`.
-- `scripts/ci-none-declared.sh <session-name> [--owned <owned-pr.sh arguments>]`
+- `scripts/ci-none-declared.sh <session-name> [--owned <held-own.sh arguments>]`
   — run by koto, never by the agent, as `ci_passing`'s and `owned_ci_passing`'s
   last fallback. Both gates read a pull request with no checks as not green; this
   passes one only when the repository's default branch carries
@@ -928,7 +928,7 @@ leg, since one leg answers one session.
   and send their `gh api` reads to that URL's host (`--hostname`), so a pull
   request on a host other than gh's default is read from its own. The one
   exception is `ci-none-declared.sh --owned`, whose declaration read comes
-  before the lookup and stays on gh's default host, the one owned-pr.sh
+  before the lookup and stays on gh's default host, the one held-own.sh
   searches. `scripts/pr-url_test.sh` is its harness.
 - `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
   — run by koto itself, never by the agent: `analysis` runs `--base` on entry

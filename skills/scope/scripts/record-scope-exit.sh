@@ -22,7 +22,7 @@
 # part way never leaves an earlier run's `ok` for the exit_recorded gate.
 # That keeps the action to four `koto context` calls on resume, seven on exit
 # with intent none, and nine on exit with intent continue or stop, where
-# run-id.sh adds an exists and a get to read the run's identity: well inside
+# held-own.sh reads the session's fleet id and the fleet's record: well inside
 # koto's 30 s action limit on a cloud-backed session.
 #
 #   plan_path            docs/plans/PLAN-<topic>.md when that file exists
@@ -42,18 +42,18 @@
 #                        when it is none (no gh call is made then)
 #   exit_record          --stage exit only: ok | error, written last. error
 #                        means the PR lookup could not name exactly one owned
-#                        PR (owned-pr.sh zero, several, ambiguous, another
-#                        run's, or a read failure),
+#                        PR (held-own.sh zero, several, can't tell, or a
+#                        read failure),
 #                        which the cleanup states route to done_error with
 #                        scope:pr-create.
 #
 # Keys are written even when empty, so a terminal result lists in `missing`
 # only a value that genuinely failed to resolve.
 #
-# The lookup carries this run's identity (`run-id.sh get <session>`, minted by
-# scope-open.sh), so a PR another run marked is never recorded as this topic's;
-# /scope's own PR carries no marker and matches on the login-and-branch
-# fallback.
+# The lookup names this session (held-own.sh --session), so the fleet's record
+# decides which PR is this topic's: the publish step writes the PR it opens
+# there. With held pull requests off, a PR the record doesn't list matches on
+# the login-and-branch fallback.
 #
 # Usage:
 #   record-scope-exit.sh --session <name> --topic <slug>
@@ -65,8 +65,7 @@ set -uo pipefail
 
 PROG=record-scope-exit
 HERE=$(cd "$(dirname "$0")" && pwd)
-OWNED="$HERE/../../execute/scripts/owned-pr.sh"
-RUNID="$HERE/../../execute/scripts/run-id.sh"
+OWN="$HERE/../../execute/scripts/held/held-own.sh"
 STARTABLE="$HERE/startable-issues.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
@@ -189,15 +188,17 @@ BRANCH=$(git symbolic-ref --quiet --short HEAD) || record_error "HEAD is not on 
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner </dev/null) || REPO=""
 [[ "$REPO" =~ $RE_REPO ]] || record_error "could not read the repository name"
 
-RUN_ID=$(bash "$RUNID" get "$SESSION" </dev/null) || {
-    printf '%s: could not read this run'"'"'s identity\n' "$PROG" >&2
-    exit 66
-}
-URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state open --run-id "$RUN_ID" </dev/null)
+URL=$(bash "$OWN" --repo "$REPO" --head "$BRANCH" --state open --session "$SESSION" </dev/null)
 RC=$?
-[ "$RC" -eq 0 ] || record_error "owned-pr.sh exited $RC"
+if [ "$RC" -eq 5 ]; then
+    # A PR on the branch the fleet can't tell is its own: relay held-own.sh's
+    # next= line, and record no URL.
+    sed -n '/^next=/p' <<<"$URL" >&2
+    record_error "a PR on $BRANCH this fleet can't tell is its own"
+fi
+[ "$RC" -eq 0 ] || record_error "held-own.sh exited $RC"
 [ -n "$URL" ] || record_error "no owned open PR on $BRANCH"
-[[ "$URL" =~ $RE_PR_URL ]] || record_error "owned-pr.sh printed a URL outside the pattern"
+[[ "$URL" =~ $RE_PR_URL ]] || record_error "held-own.sh printed a URL outside the pattern"
 
 ctx_add pr "$URL"
 ctx_add exit_record ok

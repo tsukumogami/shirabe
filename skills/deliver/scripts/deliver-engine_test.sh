@@ -8,7 +8,7 @@
 # single state whose evidence becomes its terminal result, so a case can make
 # a child promote any payload it needs. They attach to this run's legs with
 # `koto init --koto-leg`, exactly as /scope and /execute do. The re-checks run for real
-# (deliver-probe.sh, owned-pr.sh, publish-scoping-pr.sh --verify,
+# (deliver-probe.sh, held-own.sh, publish-scoping-pr.sh --verify,
 # merge-verdict.sh --confirm) against real git with a local bare origin and
 # the gh stand-in in testdata/gh.
 #

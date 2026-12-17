@@ -9,8 +9,8 @@
 #
 #   a `koto` stub whose context store is a directory, so reads, clears, and
 #   writes are observable and no workflow engine is needed;
-#   a `gh` stub serving per-case fixtures for owned-pr.sh's reads;
-#   for most cases, a COPY of the script beside the real owned-pr.sh and a
+#   a `gh` stub serving per-case fixtures for held-own.sh's reads;
+#   for most cases, a COPY of the script beside the real held-own.sh and a
 #   stub merge-verdict.sh that prints a chosen line and logs its arguments.
 #   The script runs its siblings from its own directory, never from PATH, so a
 #   copy is how a case controls the verdict without a test hook in the script.
@@ -26,7 +26,7 @@
 #   a condition outside the closed set              nothing written
 #   comma-joined --repo, missing --head-branch, each invalid argument
 #                                                   usage exit, nothing written
-#   owned-pr.sh zero / several / read failure       pr-adopt / pr-adopt / status-read
+#   held-own.sh zero / several / read failure       pr-adopt / pr-adopt / status-read
 #   --confirm: merged, not observed, stale key, an ungrammatical line
 #   never reads the `repos` key; makes no GitHub write
 #
@@ -102,12 +102,13 @@ exit "$rc"
 STUB
 chmod +x "$BIN/gh"
 
-# A copy of the script beside the real owned-pr.sh and a stub merge-verdict.sh.
+# A copy of the script beside a held/held-own.sh that runs the real one (from
+# its own place, so it finds its library and the setting) and a stub
+# merge-verdict.sh.
 STUBDIR="$WORK/scripts"
-mkdir -p "$STUBDIR"
+mkdir -p "$STUBDIR/held"
 cp "$RECORD" "$STUBDIR/record-merge-verdict.sh"
-cp "$SCRIPT_DIR/owned-pr.sh" "$STUBDIR/owned-pr.sh"
-cp "$SCRIPT_DIR/run-id.sh" "$STUBDIR/run-id.sh"
+printf '#!/usr/bin/env bash\nexec bash "%s/held/held-own.sh" "$@"\n' "$SCRIPT_DIR" > "$STUBDIR/held/held-own.sh"
 cat > "$STUBDIR/merge-verdict.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${VERDICT_ARGS_LOG:?}"
@@ -121,11 +122,9 @@ new_case() {
     CASE="$WORK/cases/$1"
     rm -rf "$CASE"; mkdir -p "$CASE/ctx/$S"
     : > "$CASE/calls.log"; : > "$CASE/gh.log"; : > "$CASE/verdict-args.log"
-    # The run's identity, as execute-open.sh leaves it; the script only reads it.
-    printf '%s' 00112233445566778899aabbccddeeff > "$CASE/ctx/$S/run_id"
     echo '{"login":"octo"}' > "$CASE/user.out"
     echo '{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' > "$CASE/repo.out"
-    jq -nc --arg url "$URL" '[{url: $url, state: "OPEN", isCrossRepository: false,
+    jq -nc --arg url "$URL" '[{number: ($url | split("/") | last | tonumber), url: $url, state: "OPEN", isCrossRepository: false,
         author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"}]' > "$CASE/list.out"
     # merge-verdict.sh's reads, for the end-to-end case: a PR mergeable by squash.
     jq -n --arg head "$HEAD" '{
@@ -158,10 +157,9 @@ run_script() {
 run_real() { run_script "$RECORD" "$@"; }
 run_stub() { run_script "$STUBDIR/record-merge-verdict.sh" "$@"; }
 
-# The run's identity (run_id, minted on first use by run-id.sh) is not a
-# verdict key; every other write counts.
+# Every context write counts.
 nothing_written_after_clear() {
-    ! grep '^context add' "$CASE/calls.log" | grep -qv " run_id$"
+    ! grep -q '^context add' "$CASE/calls.log"
 }
 
 # --- a normal write, end to end -----------------------------------------------
@@ -308,7 +306,7 @@ else
 fi
 
 new_case lookup-foreign
-jq -nc --arg url "$URL" '[{url: $url, state: "OPEN", isCrossRepository: true,
+jq -nc --arg url "$URL" '[{number: ($url | split("/") | last | tonumber), url: $url, state: "OPEN", isCrossRepository: true,
     author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"}]' > "$CASE/list.out"
 VERDICT_LINE=merged run_stub
 if [ "$(ctx step)" = "execute:pr-adopt" ] && ! has home_pr; then
@@ -318,7 +316,7 @@ else
 fi
 
 new_case lookup-several
-jq -nc '[1,2] | map({url: ("https://github.com/o/r/pull/" + tostring), state: "OPEN", isCrossRepository: false,
+jq -nc '[1,2] | map({number: ., url: ("https://github.com/o/r/pull/" + tostring), state: "OPEN", isCrossRepository: false,
     author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"})' > "$CASE/list.out"
 VERDICT_LINE=merged run_stub
 if [ "$(ctx step)" = "execute:pr-adopt" ] && [ "$(ctx merge_verdict)" = "error:execute:pr-adopt" ]; then
@@ -327,43 +325,14 @@ else
     fail "several: step [$(ctx step)]"
 fi
 
-MINE=0123456789abcdef0123456789abcdef
-OTHER=fedcba9876543210fedcba9876543210
-
-new_case lookup-foreign-run
-ctx_set run_id "$MINE"
-jq -nc --arg url "$URL" --arg o "$OTHER" '[{url: $url, state: "OPEN", isCrossRepository: false,
-    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic",
-    body: ("x\n<!-- shirabe-run: " + $o + " -->")}]' > "$CASE/list.out"
-VERDICT_LINE=merged run_stub
+new_case lookup-cant-tell
+jq -nc --arg url "$URL" '[{number: ($url | split("/") | last | tonumber), url: $url, state: "OPEN", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"}]' > "$CASE/list.out"
+SHIRABE_HELD_PR=on VERDICT_LINE=merged run_stub
 if [ "$(ctx step)" = "execute:pr-adopt" ] && ! has home_pr && [ ! -s "$CASE/verdict-args.log" ]; then
-    pass "another run's PR on the branch: execute:pr-adopt, no verdict computed on it"
+    pass "held on, a PR the fleet's record doesn't list (exit 5): execute:pr-adopt, no verdict computed on it"
 else
-    fail "foreign run: step [$(ctx step)], home_pr [$(ctx home_pr)], verdict args [$(cat "$CASE/verdict-args.log")]"
-fi
-
-new_case lookup-own-run
-ctx_set run_id "$MINE"
-jq -nc --arg url "$URL" --arg o "$MINE" '[{url: $url, state: "OPEN", isCrossRepository: false,
-    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic",
-    body: ("x\n<!-- shirabe-run: " + $o + " -->")}]' > "$CASE/list.out"
-VERDICT_LINE=merged run_stub
-if [ "$(ctx home_pr)" = "$URL" ] && [ "$(ctx merge_verdict)" = merged ]; then
-    pass "the PR this run opened: its verdict is recorded"
-else
-    fail "own run: home_pr [$(ctx home_pr)], verdict [$(ctx merge_verdict)]"
-fi
-
-new_case lookup-ambiguous
-ctx_set run_id "$MINE"
-jq -nc --arg o "$MINE" '[1,2] | map({url: ("https://github.com/o/r/pull/" + tostring), state: "OPEN",
-    isCrossRepository: false, author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"})
-    | .[0].body = ("<!-- shirabe-run: " + $o + " -->")' > "$CASE/list.out"
-VERDICT_LINE=merged run_stub
-if [ "$(ctx step)" = "execute:pr-adopt" ] && [ "$RC" -eq 0 ]; then
-    pass "an ambiguous lookup (a marked and an unmarked PR): execute:pr-adopt"
-else
-    fail "ambiguous: exit $RC, step [$(ctx step)]"
+    fail "can't tell: step [$(ctx step)], home_pr [$(ctx home_pr)], verdict args [$(cat "$CASE/verdict-args.log")]"
 fi
 
 new_case lookup-read-fails
@@ -376,7 +345,7 @@ else
 fi
 
 new_case merged-pr-found
-jq -nc --arg url "$URL" '[{url: $url, state: "MERGED", isCrossRepository: false,
+jq -nc --arg url "$URL" '[{number: ($url | split("/") | last | tonumber), url: $url, state: "MERGED", isCrossRepository: false,
     author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"}]' > "$CASE/list.out"
 VERDICT_LINE=merged run_stub
 if [ "$(ctx home_pr)" = "$URL" ] && [ "$(ctx merge_verdict)" = merged ] && grep -q -- '--state all' "$CASE/gh.log"; then

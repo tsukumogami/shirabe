@@ -414,8 +414,8 @@ struct ValidateArgs {
     upstream: Vec<String>,
 
     /// The static coordination-body check mode. Reads an authored coordination
-    /// PR body FILE and checks it **offline** (no `gh`): the declaration marker
-    /// is present, every `owner/repo:path#number` cross-repo ref parses and
+    /// PR body FILE and checks it **offline** (no `gh`): a plain body passes,
+    /// every `owner/repo:path#number` cross-repo ref parses and
     /// passes F2, and the fenced merge-order block is acyclic. This is the
     /// static analog of `shirabe validate <brief-file>` — authoring feedback
     /// before the body is posted. The visibility rule and live merge state need
@@ -1059,7 +1059,7 @@ fn run_merge_gate_mode(args: &ValidateArgs, posture: ReviewPosture) -> ExitCode 
 /// the author what to fix and why before the body is posted.
 ///
 /// The pure check logic lives in `shirabe_validate::check_coordination_body`
-/// (declaration marker present, every cross-repo ref passes F2, the merge-order
+/// (every cross-repo ref passes F2, the merge-order
 /// block is acyclic); this fn owns the CLI shell — reading the file, rendering
 /// findings per `--format`, and the exit code. The mode is posture-independent:
 /// any finding is a violation (exit 2). An unreadable file is a tool error

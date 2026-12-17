@@ -213,6 +213,20 @@ else
     fail "head-moved: out=[$OUT] merges=$(merges) attempts=[$(attempts)]"
 fi
 
+# held=on, and the node's PR is by the login but not in the fleet's record:
+# the fleet can't tell it is its own, so nothing is merged or written, and
+# held-own.sh's next= line is relayed.
+node_case cant-tell
+export SHIRABE_HELD_PR=on
+run_merge "$CT_CORE"
+unset SHIRABE_HELD_PR
+if [ "$RC" -eq 73 ] && [ "$(merges)" -eq 0 ] && ! ct_calls | grep -q '^pr edit' && [ -z "$(attempts)" ] \
+    && grep -q '^next=' <<<"$OUT"; then
+    pass "held=on, a node PR the fleet can't tell is its own: 73, next= relayed, no merge, no edit, no attempt"
+else
+    fail "cant-tell: rc=$RC out=[$OUT] merges=$(merges) attempts=[$(attempts)] $(tail -2 "$CASE/stderr")"
+fi
+
 # --- the squash message -----------------------------------------------------------------
 
 msg_refused() { # msg_refused <label> <pr key=json>

@@ -1104,25 +1104,18 @@ out=$(run_next "$PLANDIR" --merge true)
 expect "a recorded PR authored by someone else" "error:execute:pr-adopt" "$out"
 wrote_nothing "the foreign-author case"
 
-MINE=0123456789abcdef0123456789abcdef
-OTHER=fedcba9876543210fedcba9876543210
-ct_case foreign-run
+# Held pull requests on, and the session names no fleet: a recorded node PR
+# by this login is one the fleet can't tell is its own (held-own.sh exit 5).
+ct_case cant-tell
 ct_record_setup
 ct_record_node "$CT_CORE" "$CT_REPO" 11 "$CT_HEAD"
-ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE" "body=\"x\\n<!-- shirabe-run: $OTHER -->\""
+ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE"
 ct_write_db
-out=$(run_next "$PLANDIR" --merge true --run-id "$MINE")
-expect "--run-id: a recorded PR another run opened" "error:execute:pr-adopt" "$out"
-wrote_nothing "the foreign-run case"
-
-ct_case own-run
-ct_record_setup
-ct_record_node "$CT_CORE" "$CT_REPO" 11 "$CT_HEAD"
-ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE" "body=\"x\\n<!-- shirabe-run: $MINE -->\""
-ct_write_db
-out_own=$(run_next "$PLANDIR" --merge true --run-id "$MINE")
-out_hand=$(run_next "$PLANDIR" --merge true)
-expect "--run-id: the run's own marked node PR reads as it does by hand" "$out_hand" "$out_own"
+out=$(SHIRABE_HELD_PR=on run_next "$PLANDIR" --merge true)
+expect "held on: a recorded node PR the fleet can't tell is its own" "error:execute:pr-adopt" "$out"
+wrote_nothing "the can't-tell case"
+grep -q '^next=' "$CASE/stderr" && pass "held on, can't tell: held-own.sh's next= line is relayed on stderr" \
+    || fail "held on, can't tell: no next= on stderr: [$(cat "$CASE/stderr")]"
 
 ct_case bad-run-id
 ct_write_db

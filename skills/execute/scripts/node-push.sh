@@ -60,11 +60,11 @@
 # coordination_pr), read by number with no lookup, and the node and
 # coordination modes write the run record there.
 #
-# --run-id is this run's identity (`run-id.sh get <session>`, ^[0-9a-f]{32}$).
-# The node branch's lookups carry it, so a PR another run opened is never
-# adopted, and a node PR this script opens carries the run's marker line
-# (`run-id.sh stamp`). Omitted only on a hand run: the lookups then match by
-# login and branch alone, and a new node PR carries no marker.
+# --run-id is accepted for one release and no longer read. The node branch's
+# lookups name --session (held/held-own.sh), so the fleet's record decides
+# which PR is the run's, and a node PR this script opens is written to that
+# record right after `gh pr create` (held/held-record.sh), with a plain body
+# that carries no marker.
 #
 # The expected head of every coordinated PR is recorded here and nowhere else:
 # no other script, template, or directive writes a node's or the cascade's
@@ -156,10 +156,11 @@
 #      in node mode, for a node whose
 #      repository is not the coordination PR's, refuse a worktree that
 #      shares the coordination checkout's git directory or origin URL;
-#   3. before any push, read the coordination PR the run record names (open,
-#      carrying the `This is a **coordination PR**` marker; a session with no
-#      run record is 73) and, in node mode, check the node branch's PR: another run's
-#      PR there, or several, stops with 73 and nothing pushed, and the
+#   3. before any push, read the coordination PR the run record names (open;
+#      a session with no run record is 73) and, in node mode, check the node
+#      branch's PR: a PR there the fleet can't tell is its own, or several,
+#      stops with 73 and nothing pushed (the can't-tell case prints
+#      held-own.sh's next= line on stdout), and the
 #      run's own PR there whose body doesn't record the node's deferral
 #      stops with 80, and one whose body lacks a re-run line of the node's
 #      with 82, nothing pushed. Before those
@@ -179,8 +180,9 @@
 #      with --body-file: the node's description (each work item's goal from
 #      the PLAN), one top-level `---`, then the fixed fields (the node id,
 #      the work-item ids, the coordination PR's link, and the `## Verification`
-#      section when the node carries a deferral or a re-run) and the run's marker
-#      line last. The type is `docs` when every file the node changes against
+#      section when the node carries a deferral or a re-run), and nothing
+#      that names a tool, a fleet or a run. The new PR is written to the
+#      fleet's record (held/held-record.sh) right after the create. The type is `docs` when every file the node changes against
 #      the default branch is under docs/ or a Markdown file at the repository
 #      root, `feat` otherwise. The link is left out when the node's
 #      repository is public and the coordination PR's is private, so a public
@@ -227,15 +229,16 @@
 #   72  a GitHub read failed, or the run record could not be read (the
 #       caller's execute:status-read)
 #   73  no single owned PR where one must be adopted: the recorded
-#       coordination PR is not open, has lost its marker, or the session has
+#       coordination PR is not open, or the session has
 #       no run record; or the node's recorded PR is not the one owned PR on
-#       its branch; or the node branch's PR is another run's, or one of
+#       its branch; or the node branch's PR is one the fleet can't tell is
+#       its own, or one of
 #       several (checked before the push, so nothing is pushed then) (the
 #       caller's execute:pr-adopt)
 #   74  node mode: shirabe validate --pr-body refused a new node PR's body or
 #       title, and no PR was created
-#   75  node mode: gh pr create failed, or the new node PR's body could not
-#       be stamped with the run's marker
+#   75  node mode: gh pr create failed, or the new node PR could not be
+#       written to the fleet's record
 #   76  node mode: plan-to-tasks.sh could not read the PLAN, the PLAN is not
 #       coordinated (a node without NODE_KIND pr or gate), the PLAN has no
 #       node named --node, or a work item's goal could not be read from it;
@@ -691,6 +694,10 @@ if [ "$MODE" = node ]; then
     case $? in
         0) ;;
         2) exit 72 ;;
+        5) # A PR the fleet can't tell is its own: relay held-own.sh's next=.
+           echo "$PROG: a PR on $REPO $BRANCH this fleet can't tell is its own; nothing pushed" >&2
+           sed -n '/^next=/p' <<<"$OWNED_NOW"
+           exit 73 ;;
         *) echo "$PROG: no single PR this run owns on $REPO $BRANCH; nothing pushed" >&2; exit 73 ;;
     esac
     # A node PR already open that carries a deferred work item gets no push
@@ -699,8 +706,7 @@ if [ "$MODE" = node ]; then
     # the record whatever the repository's PR Workflow Content setting. The
     # node's public wording, when it has one, stands in for the reasons'
     # lines.
-    OWNED_ARGS=(--repo "$REPO" --head "$BRANCH" --state open)
-    [ -n "$COORD_RUN_ID" ] && OWNED_ARGS+=(--run-id "$COORD_RUN_ID")
+    OWNED_ARGS=(--repo "$REPO" --head "$BRANCH" --state open --session "$SESSION")
     if [ -n "$DEFERRAL" ] && [ -n "$OWNED_NOW" ]; then
         CHECK_ARGS=("${DEFERRAL_ARGS[@]}")
         [ -z "$PUBLIC" ] || CHECK_ARGS+=(--public-reason "$PUBLIC")
@@ -838,8 +844,8 @@ if [ "$MODE" = node ]; then
         BASE=$(printf '%s' "$REPO_JSON" | jq -r 'if type == "object" then (.default_branch // "") else "" end')
         coord_valid_branch "$BASE" || { echo "$PROG: the default branch of $REPO is unusable [$BASE]" >&2; exit 72; }
         # The body is the two-part shape a squash merge expects: the node's
-        # description, one top-level `---`, then the fixed fields and the
-        # run's marker line, which the stamp appends last.
+        # description, one top-level `---`, then the fixed fields. It is
+        # plain: no marker and no record line.
         # A public node PR links its coordination PR only when that PR is
         # public too: a link from a public PR into a private repository is a
         # public-to-private reference.
@@ -875,12 +881,6 @@ if [ "$MODE" = node ]; then
                 printf '%s\n' "$RERUNS"
             fi
         } > "$WORK/node-body.md"
-        if [ -n "$COORD_RUN_ID" ]; then
-            "$BASH" "$COORD_SELF_DIR/run-id.sh" stamp "$COORD_RUN_ID" "$WORK/node-body.md" </dev/null || {
-                echo "$PROG: could not stamp the node PR's body; nothing created" >&2
-                exit 75
-            }
-        fi
         TYPE=$(node_type "$BASE")
         TITLE="$TYPE($SLUG): $NODE"
         # A slug shaped like an issue number is no Conventional Commits scope.
@@ -898,6 +898,13 @@ if [ "$MODE" = node ]; then
             exit 75
         }
         OUT=$(printf '%s\n' "$OUT" | grep -E "$RE_COORD_URL" | tail -1)
+        # The new node PR is the fleet's: written to its record right after
+        # the create, with held pull requests on or off.
+        "$BASH" "$COORD_SELF_DIR/held/held-record.sh" --repo "$REPO" --pr "$OUT" --branch "$BRANCH" \
+            --session "$SESSION" </dev/null >&2 || {
+            echo "$PROG: the new node PR $OUT could not be written to the fleet's record" >&2
+            exit 75
+        }
     elif [ -n "$REC_PR" ] && [ "$REC_PR" != "${OUT##*/}" ]; then
         echo "$PROG: the run record names #$REC_PR for $NODE, not the owned PR $OUT" >&2
         exit 73

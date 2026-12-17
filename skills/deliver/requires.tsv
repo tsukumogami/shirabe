@@ -66,7 +66,7 @@ koto	request close	-	always
 #
 # The re-checks read git and GitHub and write neither. deliver-probe.sh reads
 # refs, the index and origin's HEAD with git; through the shared
-# skills/execute/scripts/owned-pr.sh it reads `gh api user`,
+# skills/execute/scripts/held/held-own.sh it reads `gh api user`,
 # `gh api repos/<repo>` and `gh pr list`; it reads `gh repo view` and
 # `gh pr view`; through skills/scope/scripts/publish-scoping-pr.sh --verify it
 # reads `git ls-remote` and the PR body; through

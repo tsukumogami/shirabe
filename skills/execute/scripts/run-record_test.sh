@@ -244,7 +244,7 @@ rec setup "{\"run/setup\":$(printf '%s' "$SETUP_V" | jq -c '.nodes[1].repo = "ac
 expect "a PR node whose repository is not in repos" 66 "refused=repo-outside key=run/setup field=nodes"
 rec setup "{\"run/setup\":$(printf '%s' "$SETUP_V" | jq -c 'del(.mode)')}"
 expect "a run/setup without mode" 66 "refused=incomplete key=run/setup field=mode"
-[ -z "$(ls "$CASE/ctx/$S" | grep -vx run_id)" ] && pass "no refused setup wrote a key" || fail "a refused setup wrote"
+[ -z "$(ls "$CASE/ctx/$S" | grep -vxE 'run_id|fleet_id')" ] && pass "no refused setup wrote a key" || fail "a refused setup wrote"
 rec setup "{\"run/setup\":$SETUP_V}"
 expect "a valid setup" 0 "written=run/setup"
 [ "$(val run/setup)" = "$(printf '%s' "$SETUP_V" | jq -cS .)" ] && pass "run/setup is stored as canonical JSON" || fail "run/setup stored as [$(val run/setup)]"
@@ -396,7 +396,7 @@ fi
 ct_case carry-cleanup-unknown
 rec carry "{\"run/cleanup/x\":{\"path\":\"/work/x\",\"pin\":\"$CT_HEAD\",\"colour\":\"red\"}}"
 expect "a carry of a cleanup key with an unknown field" 66 "refused=unknown-field key=run/cleanup/x field=colour"
-[ -z "$(ls "$CASE/ctx/$S" 2>/dev/null | grep -vx run_id)" ] && pass "the refused cleanup carry wrote nothing" || fail "the refused cleanup carry wrote"
+[ -z "$(ls "$CASE/ctx/$S" 2>/dev/null | grep -vxE 'run_id|fleet_id')" ] && pass "the refused cleanup carry wrote nothing" || fail "the refused cleanup carry wrote"
 
 # --- pin: the write-once build-output base ------------------------------------------
 
@@ -411,7 +411,7 @@ rec pin '{"run/cleanup/single":{"path":"/work/tree"}}'
 expect "a cleanup key without its pin" 66 "refused=incomplete key=run/cleanup/single field=pin"
 rec pin "{\"run/cleanup/single\":{\"pin\":\"$CT_HEAD\"}}"
 expect "a cleanup key without its path" 66 "refused=incomplete key=run/cleanup/single field=path"
-[ -z "$(ls "$CASE/ctx/$S" 2>/dev/null | grep -vx run_id)" ] && pass "no refused pin wrote a key" || fail "a refused pin wrote"
+[ -z "$(ls "$CASE/ctx/$S" 2>/dev/null | grep -vxE 'run_id|fleet_id')" ] && pass "no refused pin wrote a key" || fail "a refused pin wrote"
 PIN1="{\"run/cleanup/single\":{\"path\":\"/work/tree\",\"pin\":\"$CT_HEAD\"}}"
 rec pin "$PIN1"
 expect "a pin writes an absent key with no run/setup in the session" 0 "written=run/cleanup/single"

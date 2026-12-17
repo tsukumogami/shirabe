@@ -1,33 +1,35 @@
 #!/usr/bin/env bash
-# owned-pr-callers_test.sh — every owned-PR lookup carries the run's identity
+# owned-pr-callers_test.sh — every owned-PR lookup goes through held-own.sh
+# and names the fleet
 # Part of the execute skill
 #
-# owned-pr.sh decides ownership by the run that opened a PR only when its
-# caller passes --run-id. A caller that forgets it silently falls back to the
-# login-and-branch match, which is the defect the marker exists to close, and
-# no behavioural test of the caller would notice. So this reads the call
-# sites themselves:
+# held/held-own.sh decides ownership from the fleet's record, which it finds
+# through --session (the session's fleet_id) or --fleet. A caller that names
+# neither has no record to read and silently falls back to the setting alone,
+# and no behavioural test of the caller would notice. So this reads the call
+# sites themselves, and checks each caller's own suite drives the lookup's
+# can't-tell answer:
 #
-#   scripts    every non-test script under skills/ that runs owned-pr.sh passes
-#              --run-id (or coord_owned, which does) on that line. The one
-#              exception is coord_owned's own hand-run branch, for a caller
-#              that has no identity at all.
-#   templates  every owned-pr.sh invocation in a koto template or SKILL.md
-#              (the command line and its backslash continuations) carries
-#              --run-id
+#   wrapper    no script, template or SKILL.md outside owned-pr.sh and its
+#              tests runs owned-pr.sh; it is a one-release wrapper
+#   scripts    every non-test script under skills/ that runs held-own.sh passes
+#              --session (or --fleet) on that line, or hands its own caller's
+#              held-own.sh arguments through ("$@"). The one exception is
+#              coord_owned's hand-run branch, for a caller with no session.
+#   templates  every held-own.sh invocation in a koto template or SKILL.md,
+#              and every --owned fallback a template runs, names a session
 #   sessionless scripts: every coordinated-next.sh and node-push.sh call in
-#              execute-coordinated.md carries --run-id; record-coordination-
-#              verdict.sh hands one to coordination-verdict.sh; deliver-probe.sh
-#              hands one to publish-scoping-pr.sh --verify; scope.md's verify
-#              gates pass --session so the script can read the session's id
-#   rewrites   execute.md's pr_finalization runs `run-id.sh carry` before its
-#              full-body `gh pr edit`, so the finalized body keeps the marker
-#   empty      every gate and script that hands owned-pr.sh's output to gh or
-#              pr-checks.sh refuses an empty one first (build-output-end.sh's
-#              CI read among them)
-#   takeover   --take-over appears in no script or template call except the
-#              exit-6 re-entry instruction and adopt-or-create-pr.sh's
-#              pass-through (check-pr-output.sh names it only to refuse it)
+#              execute-coordinated.md names --session; deliver-probe.sh hands
+#              its session to publish-scoping-pr.sh --verify; scope.md's
+#              verify gates pass --session
+#   no marker  no template runs run-id.sh: nothing is stamped or carried into
+#              a body before a rewrite
+#   empty      every gate and script that hands held-own.sh's output to gh or
+#              pr-checks.sh refuses an empty one first
+#   push       ownership is checked before a branch is pushed
+#   can't tell every script that runs held-own.sh has a suite that drives its
+#              exit 5 (a PR the fleet can't tell is its own), and handles 5
+#              itself or passes it through a helper that does
 #
 # Usage: owned-pr-callers_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -44,52 +46,66 @@ FAIL_COUNT=0
 pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-HAND_RUN_LINE='"$BASH" "$COORD_SELF_DIR/owned-pr.sh" --repo "$1" --head "$2" --state "$3" </dev/null'
+HAND_RUN_LINE='"$BASH" "$COORD_SELF_DIR/held/held-own.sh" --repo "$1" --head "$2" --state "$3" </dev/null'
 
-# invocations <file> -- each owned-pr.sh command (by name, or through a
-# variable named OWNED), continuation lines joined, one per line; comments
-# skipped.
+# invocations <file> -- each held-own.sh command (by path, or through a
+# variable named OWN, OWNED or OWNED_PR), continuation lines joined, one per
+# line; comments skipped.
 invocations() {
     awk '
         cont { buf = buf " " $0; if ($0 !~ /\\[[:space:]]*$/) { print buf; cont = 0 }; next }
-        /(owned-pr\.sh"?|\$OWNED"?)[[:space:]]+(--repo|\\[[:space:]]*$)/ && !/^[[:space:]]*#/ {
+        /(held-own\.sh"?|\$OWN"?|\$OWNED"?|\$OWNED_PR"?)[[:space:]]+(--repo|"\$@"|\\[[:space:]]*$)/ && !/^[[:space:]]*#/ {
             if ($0 ~ /\\[[:space:]]*$/) { buf = $0; cont = 1 } else print
         }
     ' "$1"
 }
 
+# --- the wrapper -----------------------------------------------------------------
+
+WRAPPER=$(git grep -n 'owned-pr\.sh' -- skills ':!skills/execute/scripts/owned-pr.sh' \
+    ':!skills/execute/scripts/owned-pr_test.sh' ':!skills/execute/scripts/owned-pr-callers_test.sh' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')
+if [ -z "$WRAPPER" ]; then
+    pass "nothing outside owned-pr.sh and its tests names owned-pr.sh, comments aside"
+else
+    fail "owned-pr.sh is still named: $(head -3 <<<"$WRAPPER")"
+fi
+
 # --- scripts ------------------------------------------------------------------
 
 SCRIPTS=$(find skills -name '*.sh' ! -name '*_test.sh' ! -path '*/testdata/*' ! -path '*/evals/*' | sort)
 N=0
+CALLERS=""
 for f in $SCRIPTS; do
-    [ "$f" = skills/execute/scripts/owned-pr.sh ] && continue
+    case "$f" in skills/execute/scripts/held/*|skills/execute/scripts/owned-pr.sh) continue ;; esac
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         N=$((N + 1))
+        case " $CALLERS " in *" $f "*) ;; *) CALLERS="$CALLERS $f" ;; esac
         body=$(printf '%s' "$line" | sed -E 's/^[[:space:]]+//')
         case "$body" in
-            *--run-id*|*OWNED_RUN*) pass "$f: [${body:0:70}...] carries the run identity" ;;
+            *--session*|*--fleet*|*OWNED_RUN*) pass "$f: [${body:0:70}...] names the fleet" ;;
+            *'"$@"'*) pass "$f: [${body:0:70}...] passes its caller's held-own.sh arguments through" ;;
             "$HAND_RUN_LINE")
                 if [ "$f" = skills/execute/scripts/coord-common.sh ]; then
-                    pass "$f: coord_owned's hand-run branch (no identity to pass)"
+                    pass "$f: coord_owned's hand-run branch (no session to name)"
                 else
-                    fail "$f: a lookup with no --run-id: [$body]"
+                    fail "$f: a lookup that names no fleet: [$body]"
                 fi
                 ;;
-            *) fail "$f: a lookup with no --run-id: [$body]" ;;
+            *) fail "$f: a lookup that names no fleet: [$body]" ;;
         esac
     done < <(invocations "$f")
 done
 [ "$N" -ge 10 ] && pass "found $N script call sites" || fail "found only $N script call sites; the extractor is broken"
 
-if grep -q -- '--run-id "$COORD_RUN_ID"' skills/execute/scripts/coord-common.sh; then
-    pass "coord_owned passes COORD_RUN_ID when it is set"
+if grep -qF -- '--session "$s"' skills/execute/scripts/coord-common.sh; then
+    pass "coord_owned names coord_session's session when there is one"
 else
-    fail "coord_owned does not pass COORD_RUN_ID"
+    fail "coord_owned does not pass --session"
 fi
-if grep -qE '"\$BASH" "\$COORD_SELF_DIR/owned-pr.sh"' skills/execute/scripts/node-push.sh skills/execute/scripts/coord-merge.sh; then
-    fail "node-push.sh or coord-merge.sh calls owned-pr.sh directly instead of coord_owned"
+if grep -qE '"\$BASH" "\$COORD_SELF_DIR/held/held-own.sh"' skills/execute/scripts/node-push.sh skills/execute/scripts/coord-merge.sh; then
+    fail "node-push.sh or coord-merge.sh calls held-own.sh directly instead of coord_owned"
 else
     pass "node-push.sh and coord-merge.sh look up through coord_owned"
 fi
@@ -103,61 +119,62 @@ for f in skills/*/koto-templates/*.md skills/*/SKILL.md; do
         case "$inv" in *'--repo'*) ;; *) continue ;; esac
         M=$((M + 1))
         case "$inv" in
-            *--run-id*) pass "$f: an owned-pr.sh call carries --run-id" ;;
-            *) fail "$f: an owned-pr.sh call with no --run-id: [${inv:0:160}]" ;;
+            *--session*|*--fleet*) pass "$f: a held-own.sh call names the fleet" ;;
+            *) fail "$f: a held-own.sh call that names no fleet: [${inv:0:160}]" ;;
         esac
     done < <(invocations "$f")
 done
 [ "$M" -ge 5 ] && pass "found $M template and SKILL.md call sites" || fail "found only $M template call sites; the extractor is broken"
+
+E=skills/execute/koto-templates/execute.md
+O=0
+while IFS= read -r inv; do
+    [ -n "$inv" ] || continue
+    O=$((O + 1))
+    case "$inv" in *--repo*) ;; *) continue ;; esac
+    case "$inv" in
+        *--session*) pass "execute.md: an --owned fallback names the session" ;;
+        *) fail "execute.md: an --owned fallback that names no session: [${inv:0:200}]" ;;
+    esac
+done < <(grep -oE '(ci-cancel-after-merge|ci-none-declared|check-pr-output)\.sh\\?"? [^|]*--owned[^|]*' "$E")
+[ "$O" -ge 2 ] && pass "found $O --owned fallbacks in execute.md" || fail "found only $O --owned fallbacks; the extractor is broken"
 
 # --- sessionless scripts --------------------------------------------------------
 
 CT=skills/execute/koto-templates/execute-coordinated.md
 for s in coordinated-next.sh node-push.sh; do
     total=$(grep -c "scripts/$s " "$CT")
-    with=$(grep "scripts/$s " "$CT" | grep -c -- '--run-id')
+    with=$(grep "scripts/$s " "$CT" | grep -c -- '--session')
     # coordinated-next.sh's call continues onto the next lines.
-    [ "$s" = coordinated-next.sh ] && with=$(awk '/scripts\/coordinated-next.sh /{f=1} f{b=b $0} f && !/\\$/{print b; f=0; b=""}' "$CT" | grep -c -- '--run-id')
+    [ "$s" = coordinated-next.sh ] && with=$(awk '/scripts\/coordinated-next.sh /{f=1} f{b=b $0} f && !/\\$/{print b; f=0; b=""}' "$CT" | grep -c -- '--session')
     if [ "$total" -ge 1 ] && [ "$with" -eq "$total" ]; then
-        pass "execute-coordinated.md: all $total $s calls carry --run-id"
+        pass "execute-coordinated.md: all $total $s calls name --session"
     else
-        fail "execute-coordinated.md: $with of $total $s calls carry --run-id"
+        fail "execute-coordinated.md: $with of $total $s calls name --session"
     fi
 done
-grep -q -- '--run-id "$RUN_ID"' skills/execute/scripts/record-coordination-verdict.sh \
-    && pass "record-coordination-verdict.sh hands its identity to coordination-verdict.sh" \
-    || fail "record-coordination-verdict.sh does not pass --run-id"
-grep -q -- '--verify --run-id "$RUN_ID"' skills/deliver/scripts/deliver-probe.sh \
-    && pass "deliver-probe.sh hands its identity to publish-scoping-pr.sh --verify" \
-    || fail "deliver-probe.sh's --verify call carries no --run-id"
+grep -qF -- '--verify --session "$SESSION"' skills/deliver/scripts/deliver-probe.sh \
+    && pass "deliver-probe.sh hands its session to publish-scoping-pr.sh --verify" \
+    || fail "deliver-probe.sh's --verify call names no session"
 VG=$(grep -c -- '--verify --expect-intent "{{RUN_INTENT}}"' skills/scope/koto-templates/scope.md)
 VS=$(grep -- '--verify --expect-intent "{{RUN_INTENT}}"' skills/scope/koto-templates/scope.md | grep -c -- '--session "scope-{{TOPIC}}"')
 [ "$VG" -ge 1 ] && [ "$VG" -eq "$VS" ] \
     && pass "scope.md: all $VG verify gates pass --session" \
     || fail "scope.md: $VS of $VG verify gates pass --session"
 
-# --- the full-body rewrite keeps the marker ----------------------------------
+# --- no marker is stamped or carried ---------------------------------------------
 
-E=skills/execute/koto-templates/execute.md
-CARRY=$(grep -n 'run-id.sh carry' "$E" | head -1 | cut -d: -f1)
-EDIT=$(grep -n 'gh pr edit "$PR_NUMBER"' "$E" | head -1 | cut -d: -f1)
-if [ -n "$CARRY" ] && [ -n "$EDIT" ] && [ "$CARRY" -lt "$EDIT" ]; then
-    pass "pr_finalization carries the marker before its gh pr edit"
+RUNID=$(grep -ln 'run-id\.sh' skills/*/koto-templates/*.md 2>/dev/null)
+if [ -z "$RUNID" ]; then
+    pass "no koto template runs run-id.sh: nothing is stamped or carried into a body"
 else
-    fail "pr_finalization: carry at [$CARRY], gh pr edit at [$EDIT]"
-fi
-
-CHAIN=$(grep -n 'run-id.sh carry "$LIVE_FILE"' "$E" | head -1)
-if grep -q '&&' <<<"$CHAIN" && grep -q -- '--jq .body > "$LIVE_FILE" \\$' "$E"; then
-    pass "pr_finalization chains the read, the carry, and the edit, so a failed read never edits"
-else
-    fail "pr_finalization's read, carry, and edit are not chained with &&"
+    fail "a template still runs run-id.sh: $RUNID"
 fi
 
 # --- an empty lookup never reaches gh -----------------------------------------
 
 # gh falls back to the checked-out branch's PR when handed an empty selector,
-# so every site that feeds owned-pr.sh's output to gh guards against empty.
+# so every site that feeds held-own.sh's output to gh guards against empty.
 # owned_ci_passing feeds it to work-on's pr-checks.sh, which hands it to
 # `gh pr checks`, so the same guard stands in front of it.
 for g in owned_ci_passing owned_merge_state_clean owned_pr_merged; do
@@ -172,11 +189,9 @@ done
 grep -qF '[ -n "$PR" ] && gh pr ready "$PR"' "$E" \
     && pass "plan_completion's gh pr ready is guarded against an empty lookup" \
     || fail "plan_completion's gh pr ready is not guarded"
-grep -qF '[ -n "$PR_NUMBER" ] \' "$E" \
-    && pass "pr_finalization's chain starts with an empty-lookup guard" \
-    || fail "pr_finalization's chain has no empty-lookup guard"
-# build-output-end.sh reads each worktree's checks through pr-checks.sh from
-# its own owned-pr.sh lookup, and refuses an empty one before it.
+grep -A1 -xF '[ -n "$PR_NUMBER" ] \' "$E" | grep -qF '&& gh pr edit "$PR_NUMBER"' \
+    && pass "pr_finalization's edit is guarded against an empty lookup" \
+    || fail "pr_finalization's edit has no empty-lookup guard"
 BOE=skills/execute/scripts/build-output-end.sh
 if grep -qF 'if [ -n "$pr" ] && "$BASH" "$PR_CHECKS" "$pr"' "$BOE" \
     && [ "$(grep -c '"\$PR_CHECKS"' "$BOE")" -eq 1 ]; then
@@ -196,9 +211,6 @@ if [ -n "$LOOK" ] && [ -n "$PUSH" ] && [ "$LOOK" -lt "$PUSH" ]; then
 else
     fail "orchestrator_setup: lookup at [$LOOK], push at [$PUSH]"
 fi
-# The start commit comes after that lookup, so a branch whose PR another run
-# opened is never committed on, and before the push, so the push records it as
-# expected_head.
 START=$(awk '/\*\*2\. The shared branch/{f=1} f && /start-commit\.sh --plan-slug \{\{PLAN_SLUG\}\}/{print NR; exit}' "$E")
 if [ -n "$LOOK" ] && [ -n "$START" ] && [ -n "$PUSH" ] && [ "$LOOK" -lt "$START" ] && [ "$START" -lt "$PUSH" ]; then
     pass "orchestrator_setup makes the start commit after the lookup and before the push"
@@ -214,39 +226,39 @@ else
     fail "node-push.sh: ownership check at [$OWN], push at [$GP]"
 fi
 
-# --- the run identity is minted only where a session or a run record is born --
+# --- can't tell: exit 5 is driven by every caller's suite ---------------------
 
-MINTERS=$(grep -rln --include='*.sh' --include='*.md' --exclude-dir=workspace -e 'run-id.sh" mint\|run-id.sh mint' skills \
-    | grep -v '_test.sh$' | grep -vx skills/execute/scripts/run-id.sh | sort | tr '\n' ' ')
-# record-coord-setup.sh mints a coordinated run's identity when it seals the
-# run record; execute-open.sh mints only a single-pr session's.
-WANT_MINTERS="skills/deliver/scripts/deliver-open.sh skills/execute/scripts/execute-open.sh skills/execute/scripts/record-coord-setup.sh skills/scope/scripts/scope-open.sh "
-if [ "$MINTERS" = "$WANT_MINTERS" ]; then
-    pass "run-id.sh mint is called only by the three session-opening scripts and the coordinated setup"
-else
-    fail "run-id.sh mint callers: [$MINTERS], want [$WANT_MINTERS]"
-fi
-
-# --- --take-over is never passed silently -------------------------------------
-
-TAKE=$(grep -rn --include='*.sh' --include='*.md' --exclude-dir=workspace -e '--take-over' skills \
-    | grep -v '_test.sh:' | grep -v 'skills/execute/scripts/owned-pr.sh:' \
-    | grep -v 'skills/execute/scripts/adopt-or-create-pr.sh:' \
-    | grep -v 'skills/work-on/scripts/check-pr-output.sh:.*--take-over is refused' \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')
-BAD=$(printf '%s\n' "$TAKE" | grep -v '^$' \
-    | grep -v 'skills/execute/SKILL.md:' | grep -v 'skills/execute/koto-templates/execute.md:')
-if [ -z "$BAD" ]; then
-    pass "--take-over is named only by owned-pr.sh, adopt-or-create-pr.sh, execute.md, and SKILL.md"
-else
-    fail "--take-over appears elsewhere: $BAD"
-fi
-TAKE_EXEC=$(grep 'execute.md:' <<<"$TAKE")
-if grep -qE 'adopt-or-create-pr\.sh .*--take-over' <<<"$TAKE_EXEC"; then
-    fail "execute.md runs --take-over in a command block; it must be the exit-6 decision's re-run only"
-else
-    pass "execute.md passes --take-over only through the exit-6 decision"
-fi
+# coord-common.sh is a library; its callers' suites drive it. Every other
+# caller has a <name>_test.sh beside it, except the CI fallbacks, whose --owned
+# path owned-ci-cancel_test.sh drives for ci-cancel-after-merge.sh.
+suite_of() {
+    case "$1" in
+        skills/execute/scripts/coord-common.sh) echo skills/execute/scripts/coordinated-next_test.sh ;;
+        skills/work-on/scripts/ci-cancel-after-merge.sh) echo skills/execute/scripts/owned-ci-cancel_test.sh ;;
+        *) echo "${1%.sh}_test.sh" ;;
+    esac
+}
+C=0
+for f in $CALLERS; do
+    C=$((C + 1))
+    t=$(suite_of "$f")
+    if [ ! -f "$t" ]; then
+        fail "$f: no suite at $t"
+        continue
+    fi
+    if grep -qE "SHIRABE_HELD_PR=on|HELD=on|FX_OWNED_CANT_TELL|class=cant-tell|owned\.rc|5:3" "$t"; then
+        pass "$f: $t drives held-own.sh's can't-tell answer"
+    else
+        fail "$f: $t never drives held-own.sh's exit 5"
+    fi
+done
+[ "$C" -ge 10 ] && pass "checked $C callers' suites" || fail "checked only $C callers' suites"
+# The coordinated callers that relay the answer name it themselves.
+for f in skills/execute/scripts/node-push.sh skills/execute/scripts/coord-merge.sh skills/execute/scripts/coord-common.sh \
+    skills/scope/scripts/record-scope-exit.sh skills/work-on/scripts/ci-cancel-after-merge.sh skills/work-on/scripts/ci-none-declared.sh; do
+    grep -qF "sed -n '/^next=/p'" "$f" && pass "$f relays held-own.sh's next= line" \
+        || fail "$f does not relay held-own.sh's next= line"
+done
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

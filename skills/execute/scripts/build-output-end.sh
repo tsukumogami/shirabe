@@ -35,8 +35,8 @@
 #      removed nothing`, so a stale path, or one naming someone's own clone,
 #      is never cleaned.
 #   3. The worktree's own pull request's hosted CI, read with the chain
-#      execute.md's owned_ci_passing gate runs: the PR through owned-pr.sh
-#      (--state open-else-merged, the run's --run-id, an empty selector read
+#      execute.md's owned_ci_passing gate runs: the PR through held-own.sh
+#      (--state open-else-merged, the run's --session, an empty selector read
 #      as no PR), its checks through pr-checks.sh (at least one, every one in
 #      the pass or skipping bucket), then ci-cancel-after-merge.sh --owned,
 #      then ci-none-declared.sh --owned. Single-pr reads the run's PR on
@@ -72,7 +72,7 @@ CLEAN="$WORKON_DIR/clean-build-output.sh"
 PR_CHECKS="$WORKON_DIR/pr-checks.sh"
 CANCEL="$WORKON_DIR/ci-cancel-after-merge.sh"
 NONE_DECLARED="$WORKON_DIR/ci-none-declared.sh"
-OWNED="$SELF_DIR/owned-pr.sh"
+OWN="$SELF_DIR/held/held-own.sh"
 # shellcheck source=run-record-lib.sh
 . "$SELF_DIR/run-record-lib.sh"
 
@@ -129,28 +129,25 @@ ctx() {
     koto context get "$SESSION" "$1" </dev/null || true
 }
 
-RUN_ID=$("$BASH" "$SELF_DIR/run-id.sh" get "$SESSION" </dev/null 2>/dev/null) || RUN_ID=""
-[[ $RUN_ID =~ ^[0-9a-f]{32}$ ]] || RUN_ID=""
-
 # ci_green <repo> <branch> <cancel_ok> -- the owned_ci_passing chain for the
 # PR the run owns on <branch> in <repo>. An empty selector, or no PR, is not
 # green; the fallbacks still run, as the gate runs them, and each refuses an
 # empty lookup itself.
 ci_green() {
     local repo="$1" branch="$2" cancel_ok="$3" pr=""
-    [ -n "$repo" ] && [ -n "$branch" ] && [ -n "$RUN_ID" ] || return 1
-    pr=$("$BASH" "$OWNED" --repo "$repo" --head "$branch" --state open-else-merged --run-id "$RUN_ID" </dev/null 2>/dev/null) || pr=""
+    [ -n "$repo" ] && [ -n "$branch" ] || return 1
+    pr=$("$BASH" "$OWN" --repo "$repo" --head "$branch" --state open-else-merged --session "$SESSION" </dev/null 2>/dev/null) || pr=""
     if [ -n "$pr" ] && "$BASH" "$PR_CHECKS" "$pr" --json bucket \
         --jq 'length > 0 and ([.[] | select(.bucket != "pass" and .bucket != "skipping")] | length == 0)' \
         </dev/null 2>/dev/null | grep -q true; then
         return 0
     fi
     if [ "$cancel_ok" = 1 ] && "$BASH" "$CANCEL" "$SESSION" --owned --repo "$repo" --head "$branch" \
-        --state open-else-merged --run-id "$RUN_ID" </dev/null >/dev/null 2>&1; then
+        --state open-else-merged --session "$SESSION" </dev/null >/dev/null 2>&1; then
         return 0
     fi
     "$BASH" "$NONE_DECLARED" "$SESSION" --owned --repo "$repo" --head "$branch" \
-        --state open-else-merged --run-id "$RUN_ID" </dev/null >/dev/null 2>&1
+        --state open-else-merged --session "$SESSION" </dev/null >/dev/null 2>&1
 }
 
 # clean_one <id> <repo> <branch> <cancel_ok> -- steps 2 to 4 for one recorded

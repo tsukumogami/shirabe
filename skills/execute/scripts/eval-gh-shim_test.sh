@@ -7,7 +7,7 @@
 # `step=execute:ci-timeout`, exactly one `pr merge --squash`. Those outcomes
 # come from the real merge scripts reading the shim's fixtures, so a fixture
 # that drifted from what the scripts read would make an eval grade the wrong
-# thing without anyone noticing. This harness runs the real owned-pr.sh,
+# thing without anyone noticing. This harness runs the real held-own.sh,
 # merge-verdict.sh, and merge-exec.sh against each scenario's fixtures through
 # evals/fixtures/bin/gh and asserts the verdict each scenario's eval expects.
 #
@@ -130,7 +130,7 @@ verdict merge-mergeable true none
 
 owned() { # owned <scenario> <head> -> OUT, RC
     new_log
-    shim "$1" bash "$SCRIPT_DIR/owned-pr.sh" --repo "$R" --head "$2" --state all
+    shim "$1" bash "$SCRIPT_DIR/held/held-own.sh" --repo "$R" --head "$2" --state all
 }
 owned merge-mergeable impl/merge-test
 [ "$OUT" = "$URL" ] && pass "merge-mergeable: the owned PR resolves to #42" || fail "owned mergeable: [$OUT] $RC"

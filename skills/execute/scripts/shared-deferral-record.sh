@@ -16,7 +16,7 @@
 # Usage: shared-deferral-record.sh --session <execute session>
 #            --verification <local|hosted-ci|""> [--reason <reason>]
 #            [--child <session>]... [--child-dir <dir>] [--recorded <reason>]...
-#            [--public-reason <text>] [--body] [--list | -- <owned-pr.sh arguments>]
+#            [--public-reason <text>] [--body] [--list | -- <held-own.sh arguments>]
 #
 # The reasons the PR must carry, each once:
 #
@@ -81,7 +81,7 @@
 #
 # Time. koto stops a gate command at 30 seconds, and a stop is no answer, so
 # the script answers 2 on its own first. It ends TOTAL_SECS (25) after it
-# started, leaving the rest of koto's 30 for the koto and run-id.sh reads the
+# started, leaving the rest of koto's 30 for the koto and held-own.sh reads the
 # gate command makes before it starts:
 #   - the child reads (the listing and two koto reads per child) run as one
 #     polled job that must end LOOP_SECS (8) after the start. One koto read
@@ -89,11 +89,11 @@
 #     some fifty children; a loaded host fits fewer. A run that doesn't fit,
 #     or a koto that hangs, is exit 2, tick again;
 #   - check-pr-output.sh then runs polled until TOTAL_SECS, and its own limit
-#     on owned-pr.sh is cut from 20 seconds to what is left less 5, the 5 for
+#     on held-own.sh is cut from 20 seconds to what is left less 5, the 5 for
 #     the gh read of the body after it.
 # Each job is killed when its time is up, the child reads' hung koto call
 # with it. A check-pr-output.sh killed this way can leave its own gh or
-# owned-pr.sh call to end by itself, as koto's stop of the gate did before;
+# held-own.sh call to end by itself, as koto's stop of the gate did before;
 # that call writes only to check-pr-output.sh's own temporary files, so it
 # holds none of this script's output open. --list is bounded by LOOP_SECS
 # alone. The limits hold for every caller, not only the gate: node-push.sh

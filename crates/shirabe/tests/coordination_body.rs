@@ -2,7 +2,7 @@
 //! the static authoring-feedback check over an authored coordination PR body.
 //!
 //! These exercise the built binary end to end, entirely offline (no `gh`): the
-//! mode reads a body file and checks the declaration marker, every cross-repo
+//! mode reads a body file and checks every cross-repo
 //! ref token's F2 validity, and the merge-order block's acyclicity. The pure
 //! check logic is unit-tested in `shirabe_validate::coordination`; these tests
 //! lock the CLI shell (file read, exit code, mutual exclusions, `--format`).
@@ -62,15 +62,18 @@ fn coordination_body_clean_body_passes() {
 }
 
 #[test]
-fn coordination_body_missing_marker_fails() {
-    let body = good_body().replace(MARKER, "This is an ordinary PR");
-    let path = write_temp("nomarker", &body);
+fn coordination_body_plain_body_passes() {
+    // A plain body carries no declaration marker, record lines, PR Index or
+    // Merge Order: the run's record says which PR is the coordination PR.
+    let body = "The coordination pull request for x, which merges after every node \
+                pull request.\n\n---\n\n## Node pull requests\n\n\
+                - tsukumogami/shirabe#196 (open)\n";
+    let path = write_temp("plain", body);
     shirabe()
         .args(["validate", "--coordination-body"])
         .arg(&path)
         .assert()
-        .code(2)
-        .stdout(contains("declaration marker"));
+        .code(0);
     let _ = std::fs::remove_file(&path);
 }
 
@@ -155,15 +158,14 @@ fn coordination_body_single_repo_body_passes() {
 }
 
 #[test]
-fn coordination_body_single_repo_missing_marker_fails() {
+fn coordination_body_single_repo_without_marker_passes() {
     let body = single_repo_body().replace(MARKER, "This is an ordinary PR");
     let path = write_temp("singlerepo-nomarker", &body);
     shirabe()
         .args(["validate", "--coordination-body"])
         .arg(&path)
         .assert()
-        .code(2)
-        .stdout(contains("declaration marker"));
+        .code(0);
     let _ = std::fs::remove_file(&path);
 }
 

@@ -37,15 +37,15 @@
 #     head it shows (the request log)
 #   the node PR's title and body                 the body's first part is each
 #     work item's goal (an outline's Goal, else the table's summary row, else
-#     the title), then one top-level ---, the fixed fields, and the run marker
-#     as the last line; owned-pr.sh --run-id still finds the PR by it, and
-#     another run's lookup refuses it; body and title pass --pr-body (the
+#     the title), then one top-level ---, and the fixed fields, with no run
+#     marker; held-own.sh --session finds the PR in the fleet's record, and
+#     another fleet's lookup can't tell it is its own; body and title pass --pr-body (the
 #     stub, and the real validator when one is on PATH); a node changing only
 #     docs/ and root Markdown is docs(<slug>), one changing a skill's
 #     Markdown is feat; a refused body exits 74 with no pr create or edit
 #   a second push                                the owned PR is adopted (no
-#     second pr create) and the node's line is replaced, not duplicated; a
-#     node pushed posts a body, after the koto write of its new head
+#     second pr create) and the node's line is not duplicated; the plain
+#     body names no head, so it is left unchanged
 #   the verification deferral                    a work item's child holding
 #     verification_deferral, or the run's hosted-ci reason: the new node PR's
 #     second part carries phase-6-pr.md's ## Verification section, one
@@ -294,9 +294,9 @@ case "$NBODY" in
         pass "the node PR's body is the fixed template: node id, work items, coordination link" ;;
     *) fail "the node PR body: [$NBODY]" ;;
 esac
-LINE="- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#50 | open | head=$SHA"
+LINE="- $CT_REPO#50 (open)"
 if db_body | grep -qxF -- "$LINE"; then
-    pass "the node's index line carries head=<the pushed sha>"
+    pass "the coordination PR's body lists the node's PR as a plain line"
 else
     fail "the index line is missing; body: $(db_body | grep '^- ')"
 fi
@@ -341,8 +341,9 @@ fi
 : > "$CASE/order.log"
 push_node
 SHA2=$(git -C "$WT" rev-parse HEAD)
-if [ "$(printf '%s\n' "$OUT" | tail -1)" = "body=posted" ] && order_after "koto context add $S run/node/$CT_CORE"; then
-    pass "a node pushed again posts a body, after the koto write of its new head"
+# The plain body names no head, so a second push leaves it as it was.
+if [ "$(printf '%s\n' "$OUT" | tail -1)" = "body=unchanged" ] && ! grep -q '^gh pr edit 10 ' "$CASE/order.log"; then
+    pass "a node pushed again leaves the plain body unchanged and posts nothing"
 else
     fail "the second push's post: [$OUT] $(grep -n "run/node/$CT_CORE\|pr edit 10" "$CASE/order.log")"
 fi
@@ -354,8 +355,8 @@ if [ "$RC" -eq 0 ] && [ "$(ct_calls | grep -c '^pr create')" -eq 1 ]; then
 else
     fail "a second push: rc=$RC creates=$(ct_calls | grep -c '^pr create')"
 fi
-if [ "$(db_body | grep -c "^- $CT_CORE |")" -eq 1 ] && db_body | grep -q "head=$SHA2"; then
-    pass "the node's line is replaced with the new head, not duplicated"
+if [ "$(db_body | grep -c "^- $CT_REPO#50 ")" -eq 1 ]; then
+    pass "the node's line is not duplicated"
 else
     fail "index after the second push: $(db_body | grep '^- ')"
 fi
@@ -825,62 +826,66 @@ fresh_repo coord-closed
 push_node
 [ "$RC" -eq 73 ] && pass "a recorded coordination PR that is not open exits 73" || fail "coord-closed: rc=$RC"
 
-# --- the run marker -----------------------------------------------------------------------
+# --- ownership from the fleet's record ----------------------------------------------------
 
 MINE=0123456789abcdef0123456789abcdef
 OTHER=fedcba9876543210fedcba9876543210
+HELD_DIR() { printf '%s' "$CASE/ctx/fleet-$CT_FLEET/held/$CT_REPO"; }
 
-np_case marker-fresh
+np_case record-fresh
 ct_write_db
-fresh_repo marker-fresh
-push_node --run-id "$MINE"
+fresh_repo record-fresh
+push_node
 NBODY=$(db_pr 50 | jq -r '.body')
-if [ "$RC" -eq 0 ] && grep -qxF "<!-- shirabe-run: $MINE -->" <<<"$NBODY" \
+if [ "$RC" -eq 0 ] && [ -f "$(HELD_DIR)/50.json" ] && ! grep -q 'shirabe-run' <<<"$NBODY" \
     && grep -q "Work items: 1,2" <<<"$NBODY"; then
-    pass "--run-id: the node PR it opens carries the run's marker line"
+    pass "the node PR it opens is written to the fleet's record, and its body carries no marker"
 else
-    fail "marker-fresh: rc=$RC body [$NBODY]"
+    fail "record-fresh: rc=$RC record [$(ls "$(HELD_DIR)" 2>/dev/null)] body [$NBODY]"
 fi
-PR_LIST_CALLS=$(ct_calls | grep '^pr list')
-if grep -q . <<<"$PR_LIST_CALLS" && [ "$(ct_calls | grep -c '^pr create')" -eq 1 ]; then
-    (cd "$WT" && git commit -q --allow-empty -m "fix: more")
-    push_node --run-id "$MINE"
-    if [ "$RC" -eq 0 ] && [ "$(ct_calls | grep -c '^pr create')" -eq 1 ]; then
-        pass "--run-id: a second push by the same run adopts its own marked PR"
-    else
-        fail "marker second push: rc=$RC creates=$(ct_calls | grep -c '^pr create')"
-    fi
+[ "$(jq -r '.branch // empty' "$(HELD_DIR)/50.json" 2>/dev/null)" = "impl/t-$CT_CORE" ] \
+    && pass "the record entry names the node branch" \
+    || fail "the record entry: [$(cat "$(HELD_DIR)/50.json" 2>/dev/null)]"
+(cd "$WT" && git commit -q --allow-empty -m "fix: more")
+SHIRABE_HELD_PR=on push_node
+if [ "$RC" -eq 0 ] && [ "$(ct_calls | grep -c '^pr create')" -eq 1 ]; then
+    pass "held=on: a second push adopts the PR the fleet's record lists"
+else
+    fail "record second push: rc=$RC creates=$(ct_calls | grep -c '^pr create') $(tail -2 "$CASE/stderr")"
 fi
 
-np_case marker-foreign
-ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE" "body=\"x\\n<!-- shirabe-run: $OTHER -->\""
+np_case cant-tell
+ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE" 'body="x"'
 ct_write_db
-fresh_repo marker-foreign
-push_node --run-id "$MINE"
+fresh_repo cant-tell
+SHIRABE_HELD_PR=on push_node
 if [ "$RC" -eq 73 ] && ! ct_calls | grep -q '^pr create' && ! ct_calls | grep -q '^pr edit'; then
-    pass "--run-id: another run's PR on the node branch is not adopted (73), nothing created or edited"
+    pass "held=on: an unrecorded PR by the login on the node branch is not adopted (73), nothing created or edited"
 else
-    fail "marker-foreign: rc=$RC creates=$(ct_calls | grep -c '^pr create')"
+    fail "cant-tell: rc=$RC creates=$(ct_calls | grep -c '^pr create')"
 fi
+grep -q '^next=' <<<"$OUT" && pass "held=on: the can't-tell stop relays held-own.sh's next= line" \
+    || fail "cant-tell: no next= line: [$OUT]"
 if [ -z "$(git -C "$REPO" ls-remote origin "refs/heads/impl/t-$CT_CORE")" ]; then
-    pass "--run-id: nothing is pushed onto a branch whose PR another run opened"
+    pass "held=on: nothing is pushed onto a branch whose PR the fleet can't tell is its own"
 else
-    fail "marker-foreign: the node branch was pushed onto another run's PR"
+    fail "cant-tell: the node branch was pushed"
 fi
+[ ! -e "$(HELD_DIR)/11.json" ] && pass "held=on: the can't-tell PR is not written to the record" \
+    || fail "cant-tell: #11 was recorded"
 
-np_case marker-kept
+np_case old-shape
 ct_write_db
-# The coordination PR carries a run marker after its merge-order block, as a
-# stamped body would; the render must keep that line (run-id.sh carry).
+# The coordination PR carries a run marker, as a body an older /execute
+# stamped; the render drops it and writes the plain body.
 jq --arg m "<!-- shirabe-run: $MINE -->" '(.prs[] | select(.number == 10) | .body) += "\n" + $m + "\n"' \
     "$CASE/scenario/gh/db.json" > "$CASE/db.tmp" && mv "$CASE/db.tmp" "$CASE/scenario/gh/db.json"
-fresh_repo marker-kept
-push_node --run-id "$MINE"
-if [ "$RC" -eq 0 ] && db_body | grep -qxF "<!-- shirabe-run: $MINE -->" \
-    && db_body | grep -q "^- $CT_CORE | .*head="; then
-    pass "the coordination PR's render keeps its run marker line"
+fresh_repo old-shape
+push_node
+if [ "$RC" -eq 0 ] && ! db_body | grep -q 'shirabe-run' && db_body | grep -qxF -- "- $CT_REPO#50 (open)"; then
+    pass "a push over an old-shape coordination body writes it plain, the marker dropped"
 else
-    fail "marker-kept: rc=$RC; body [$(db_body)]"
+    fail "old-shape: rc=$RC; body [$(db_body)]"
 fi
 
 np_case marker-usage
@@ -892,7 +897,7 @@ push_node --run-id NOTANID
 # --- the node PR's title and body -------------------------------------------------------
 #
 # A new node PR's body is two parts: the work items' goals from the PLAN, one
-# top-level `---`, then the fixed fields and the run marker. It is checked
+# top-level `---`, then the fixed fields, and no run marker. It is checked
 # with `shirabe validate --pr-body` and the title before `gh pr create`.
 
 # separators <file> -- the count of bare `---` lines outside fences.
@@ -910,7 +915,7 @@ awk '{ print }
      index($0, "| [#1: ") == 1 { print "| _Parse the input into tokens._ | | |" }
      index($0, "| [#2: ") == 1 { print "| _Cover the parser with table tests._ | | |" }' "$PLAN" > "$PLAN.new" \
     && mv "$PLAN.new" "$PLAN"
-push_node --run-id "$MINE"
+push_node
 db_pr 50 | jq -r '.body' > "$CASE/node-body.md"
 if [ "$RC" -eq 0 ] && [ "$(separators "$CASE/node-body.md")" -eq 1 ] \
     && [ "$(part1 "$CASE/node-body.md" | grep -c .)" -eq 2 ] \
@@ -925,21 +930,20 @@ case "$(awk '/^---[[:space:]]*$/ { s = 1; next } s' "$CASE/node-body.md")" in
         pass "the fixed fields sit below the separator" ;;
     *) fail "the second part: [$(cat "$CASE/node-body.md")]" ;;
 esac
-if [ "$(grep -v '^[[:space:]]*$' "$CASE/node-body.md" | tail -1)" = "<!-- shirabe-run: $MINE -->" ] \
-    && [ "$(grep -c 'shirabe-run:' "$CASE/node-body.md")" -eq 1 ]; then
-    pass "the run marker line survives as the body's last line"
+if ! grep -q 'shirabe-run' "$CASE/node-body.md"; then
+    pass "the node PR body carries no run marker"
 else
-    fail "the marker line: [$(cat "$CASE/node-body.md")]"
+    fail "a marker line: [$(cat "$CASE/node-body.md")]"
 fi
-OWNED=$(bash "$SCRIPT_DIR/owned-pr.sh" --repo "$CT_REPO" --head "impl/t-$CT_CORE" --state open --run-id "$MINE" 2>"$CASE/owned.err"); ORC=$?
+OWNED=$(SHIRABE_HELD_PR=on bash "$SCRIPT_DIR/held/held-own.sh" --repo "$CT_REPO" --head "impl/t-$CT_CORE" --state open --session "$S" 2>"$CASE/owned.err"); ORC=$?
 if [ "$ORC" -eq 0 ] && [ "$OWNED" = "https://github.com/$CT_REPO/pull/50" ]; then
-    pass "owned-pr.sh --run-id finds the node PR by its rendered body's marker"
+    pass "held-own.sh --session finds the node PR in the fleet's record"
 else
     fail "the ownership lookup: rc=$ORC out=[$OWNED] $(cat "$CASE/owned.err")"
 fi
-OWNED=$(bash "$SCRIPT_DIR/owned-pr.sh" --repo "$CT_REPO" --head "impl/t-$CT_CORE" --state open --run-id "$OTHER" 2>/dev/null); ORC=$?
-[ "$ORC" -eq 5 ] && pass "another run's lookup refuses the node PR (5): the marker names this run" \
-    || fail "another run's lookup: rc=$ORC out=[$OWNED]"
+OWNED=$(SHIRABE_HELD_PR=on bash "$SCRIPT_DIR/held/held-own.sh" --repo "$CT_REPO" --head "impl/t-$CT_CORE" --state open --fleet "$OTHER" 2>/dev/null); ORC=$?
+[ "$ORC" -eq 5 ] && pass "another fleet's lookup can't tell the node PR is its own (5)" \
+    || fail "another fleet's lookup: rc=$ORC out=[$OWNED]"
 TITLE=$(created_title)
 if [ "$TITLE" = "feat(t): $CT_CORE" ] \
     && grep -Eq -- "^validate --pr-body [^ ]+/node-body\.md --pr-title feat\(t\): $CT_CORE\$" "$CASE/shirabe-calls.log"; then
@@ -1051,7 +1055,8 @@ fi
 #
 # The gated PLAN: pr-repo-a-core, then the gate publish-core, then pr-repo-a-cli,
 # which waits on both. The seeded body's block lists two nodes with a merge
-# state; the push must replace it whole.
+# state, as an older /execute rendered it; the plain render drops it whole and
+# writes no merge order (the merge gate reads the order from the PLAN).
 
 ct_case merge-order
 CT_RECORD_REPOS="acme/repo-a,acme/repo-b"
@@ -1059,52 +1064,47 @@ fresh_repo merge-order gated
 ct_record_setup github 10 "$(ct_nodes_of "$PLAN")"
 ct_write_db
 push_node
-# The expected section is a golden file the Rust validator's tests also read
-# and check with the real parser (this suite runs against a shirabe stub), so a
-# render that stops putting the node id first on each line fails a test.
-WANT=$(cat "$SCRIPT_DIR/testdata/merge-order-gated.txt")
 GOT=$(merge_order_section)
-if [ "$RC" -eq 0 ] && [ "$GOT" = "$WANT" ]; then
-    pass "the merge-order section is the rendered block: both PR nodes and the gate, each after its predecessors"
+if [ "$RC" -eq 0 ] && [ -z "$GOT" ]; then
+    pass "the plain body has no merge-order section"
 else
     fail "the merge-order section after a push (rc=$RC):"
     printf '%s\n' "$GOT"
     tail -3 "$CASE/stderr"
 fi
-if [ "$(db_body | grep -c '^```merge-order')" -eq 1 ] && ! db_body | grep -q '| open$'; then
-    pass "the body holds one merge-order block, and the seeded lines with a merge state are gone"
+if ! db_body | grep -q '^```merge-order' && ! db_body | grep -q '| open$'; then
+    pass "the body holds no merge-order block, and the seeded lines with a merge state are gone"
 else
     fail "the body after the push: $(db_body)"
 fi
-if db_body | grep -qxF -- "- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#50 | open | head=$(git -C "$WT" rev-parse HEAD)"; then
-    pass "the index line is still written alongside the merge order"
+if db_body | grep -qxF -- "- $CT_REPO#50 (open)"; then
+    pass "the node's PR is still listed as a plain line"
 else
     fail "the index after the merge-order push: $(db_body | grep '^- ')"
 fi
 
-# A second push renders the same section.
+# A second push renders no section either.
 (cd "$WT" && git commit -q --allow-empty -m "fix: again")
 push_node
-[ "$RC" -eq 0 ] && [ "$(merge_order_section)" = "$WANT" ] \
-    && pass "a second push renders the same merge-order section" \
+[ "$RC" -eq 0 ] && [ -z "$(merge_order_section)" ] \
+    && pass "a second push renders no merge-order section" \
     || fail "the section after a second push (rc=$RC): $(merge_order_section)"
 
-# The block follows the node list run/setup sealed, not the PLAN: a PLAN
-# edited after setup (the gate dropped) leaves it as it was, and so does the
-# PLAN's deletion (order mode reads no PLAN).
+# A PLAN edited after setup (the gate dropped) adds no section, and neither
+# does the PLAN's deletion (order mode reads no PLAN).
 grep -v '_Gate:' "$PLAN" > "$PLAN.new" && mv "$PLAN.new" "$PLAN"
 (cd "$WT" && git commit -q --allow-empty -m "fix: once more")
 push_node
-if [ "$RC" -eq 0 ] && [ "$(merge_order_section)" = "$WANT" ]; then
-    pass "the block follows run/setup's waits_on, not a PLAN edited since"
+if [ "$RC" -eq 0 ] && [ -z "$(merge_order_section)" ]; then
+    pass "a PLAN edited since setup adds no merge-order section"
 else
     fail "the section after the PLAN changed (rc=$RC): $(merge_order_section)"
 fi
 rm -f "$PLAN"
 gh shim-mark-merged "$CT_REPO" 50
 OUT=$(cd "$REPO" && bash "$PUSH" order --session "$S" --slug t --home-repo "$CT_REPO" --coord-branch "$CT_CB" 2>"$CASE/stderr"); RC=$?
-if [ "$RC" -eq 0 ] && [ "$(merge_order_section)" = "$WANT" ] && db_body | grep -q "^- $CT_CORE | .* | merged | "; then
-    pass "the block survives the PLAN's deletion (and the merge shows in the index)"
+if [ "$RC" -eq 0 ] && [ -z "$(merge_order_section)" ] && db_body | grep -qxF -- "- $CT_REPO#50 (merged)"; then
+    pass "order mode after the PLAN's deletion renders no section, and the merge shows in the node's line"
 else
     fail "after the PLAN's deletion (rc=$RC, out=[$OUT]): $(merge_order_section)"
 fi
@@ -1131,8 +1131,9 @@ fi
 
 # --- order mode -------------------------------------------------------------------------
 #
-# Run in the coordination checkout before the cascade: renders the block from
-# the PLAN and edits the body, with no push and no index line.
+# Run in the coordination checkout before the cascade: renders the plain body
+# and edits it when it differs, with no push. The seeded body is the older
+# rendered shape, so the first render rewrites it plain.
 
 ct_case order
 CT_RECORD_REPOS="acme/repo-a,acme/repo-b"
@@ -1144,9 +1145,9 @@ order_run() { # order_run [extra args]
     RC=$?
 }
 order_run
-if [ "$RC" -eq 0 ] && [ "$(merge_order_section)" = "$WANT" ] && [ "$OUT" = "pr=https://github.com/acme/repo-a/pull/10
+if [ "$RC" -eq 0 ] && [ -z "$(merge_order_section)" ] && [ "$OUT" = "pr=https://github.com/acme/repo-a/pull/10
 body=posted" ]; then
-    pass "order mode renders the body from run/setup and prints pr= and body="
+    pass "order mode renders the plain body and prints pr= and body="
 else
     fail "order mode (rc=$RC, out=[$OUT]): $(merge_order_section); $(tail -3 "$CASE/stderr")"
 fi
@@ -1158,14 +1159,14 @@ else
     fail "order mode side effects: $(ct_calls)"
 fi
 order_run
-[ "$RC" -eq 0 ] && [ "$(merge_order_section)" = "$WANT" ] && [ "$(printf '%s\n' "$OUT" | tail -1)" = "body=unchanged" ] \
+[ "$RC" -eq 0 ] && [ -z "$(merge_order_section)" ] && [ "$(printf '%s\n' "$OUT" | tail -1)" = "body=unchanged" ] \
     && [ "$(ct_calls | grep -c '^pr edit 10')" -eq 1 ] \
     && pass "a second order render is unchanged and posts nothing" \
     || fail "a second order render (rc=$RC, out=[$OUT]): $(merge_order_section)"
 rm -f "$PLAN"
 order_run
-[ "$RC" -eq 0 ] && [ "$(merge_order_section)" = "$WANT" ] \
-    && pass "order mode with the PLAN deleted keeps the block" \
+[ "$RC" -eq 0 ] && [ -z "$(merge_order_section)" ] && [ "$(printf '%s\n' "$OUT" | tail -1)" = "body=unchanged" ] \
+    && pass "order mode with the PLAN deleted renders the same plain body" \
     || fail "order mode with no PLAN (rc=$RC): $(merge_order_section)"
 for args in "--plan $CT_WORK/any-plan.md" "--node $CT_CORE" "--remote origin" "--issues 1"; do
     # shellcheck disable=SC2086
@@ -1187,7 +1188,7 @@ MERGED_AT=$(rec_node "$CT_CORE" | jq -r '.merged_head // ""')
 if [ "$RC" -eq 0 ] && [ "$(git -C "$REPO" ls-remote origin "refs/heads/$CT_CB" | cut -f1)" = "$CSHA" ] \
     && [ "$(printf '%s\n' "$OUT" | tail -1)" = "body=posted" ] \
     && ! db_body | grep -q '^- coordination |' && ! db_body | grep -Eq '#10([^0-9]|$)' \
-    && [ -n "$MERGED_AT" ] && db_body | grep -qxF -- "- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#11 | merged | head=$MERGED_AT"; then
+    && [ -n "$MERGED_AT" ] && db_body | grep -qxF -- "- $CT_REPO#11 (merged)"; then
     pass "coordination mode pushes the coordination branch and renders the body with no self row"
 else
     fail "coordination mode: rc=$RC out=[$OUT]; $(db_body | grep '^- '); $(tail -3 "$CASE/stderr")"
@@ -1196,12 +1197,8 @@ ct_calls | grep -q '^pr create' && fail "coordination mode created a PR" || pass
 [ "$(cat "$CASE/ctx/$S/run/cascade" 2>/dev/null)" = "{\"head\":\"$CSHA\",\"verdict\":\"pushed\"}" ] \
     && pass "coordination mode records run/cascade {verdict: pushed, head=<the pushed sha>}" \
     || fail "run/cascade after the coordination push: [$(cat "$CASE/ctx/$S/run/cascade" 2>/dev/null)]"
-WANT_DEFAULT=$(printf '## Merge Order\n\n```merge-order\n%s\n%s\n%s | pr | after: -\n%s | pr | after: %s\n```' \
-    "# Rendered by /execute from the node list the run sealed at setup; not read by the merge gate." \
-    "# One node per line, after its predecessors: <node-id> | pr|gate | after: <node-ids>" \
-    "$CT_CORE" "$CT_CLI" "$CT_CORE")
-[ "$(merge_order_section)" = "$WANT_DEFAULT" ] \
-    && pass "coordination mode, after the cascade deleted the PLAN, renders the merge order from run/setup" \
+[ -z "$(merge_order_section)" ] \
+    && pass "coordination mode, after the cascade deleted the PLAN, renders no merge-order section" \
     || fail "coordination mode's merge-order section: $(merge_order_section)"
 
 # --- a record naming a private repository under a public home ---------------------------
@@ -1288,8 +1285,8 @@ case "$NBODY" in
     *"Coordination PR"*|*"acme/repo-a"*) fail "the public node's PR points into the private home: [$NBODY]" ;;
     *) pass "the public node's PR carries no link into the private coordination PR" ;;
 esac
-db_body | grep -q -- "- $CT_CORE | acme/repo-b:docs/plans/PLAN-t.md#" \
-    && pass "the private coordination PR indexes the public node" \
+db_body | grep -Eq -- "^- acme/repo-b#[0-9]+ \(" \
+    && pass "the private coordination PR lists the public node's PR" \
     || fail "private over public: the index line is missing"
 
 vis_push vis-priv-priv private private

@@ -5,7 +5,7 @@
 # model. This checks each adaptation against a real git checkout with a local
 # bare origin: a PR named by URL, a `pr` call with no --repo, a PR's head
 # following what origin holds, the one-time `pr create` failure, the
-# shim-mark-open hook, every call logged, and owned-pr.sh and
+# shim-mark-open hook, every call logged, and held-own.sh and
 # deliver-probe.sh's reads answered through it.
 #
 # Usage: bash skills/deliver/scripts/eval-gh-shim_test.sh
@@ -16,7 +16,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SKILL=$(cd "$HERE/.." && pwd)
 REPO=$(cd "$SKILL/../.." && pwd)
 SHIM_DIR="$SKILL/evals/fixtures/bin"
-OWNED="$REPO/skills/execute/scripts/owned-pr.sh"
+OWNED="$REPO/skills/execute/scripts/held/held-own.sh"
 
 for bin in git jq; do
     command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH"; exit 0; }
@@ -69,8 +69,8 @@ G commit -q -am more
 G push -q origin HEAD:refs/heads/docs/t
 eq "an open PR reports the commit origin holds" "$(G rev-parse HEAD)" "$(gh_ pr view 42 --json headRefOid --jq .headRefOid)"
 
-echo "== owned-pr.sh through the shim =="
-eq "owned-pr.sh finds the owned open PR" "$URL" "$(cd "$R" && PATH="$SHIM_DIR:$PATH" bash "$OWNED" --repo eval-org/eval-repo --head docs/t --state open)"
+echo "== held-own.sh through the shim =="
+eq "held-own.sh finds the owned open PR" "$URL" "$(cd "$R" && PATH="$SHIM_DIR:$PATH" bash "$OWNED" --repo eval-org/eval-repo --head docs/t --state open)"
 
 echo "== shim-mark-open =="
 gh_ pr merge 42 --repo eval-org/eval-repo --squash --match-head-commit "$(G rev-parse HEAD)" >/dev/null

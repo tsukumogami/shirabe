@@ -34,16 +34,10 @@
 #   remove-closed      #21 recorded, then closed: --follow-up-remove true marks
 #                      it removed with no read of #21, and the posted body no
 #                      longer names it
-#   two-follow-ups     #21 and #22 on core render as two lines named by number,
-#                      after core's, and coordination-gate-refs.sh lists core,
-#                      #21 and #22
-#   recovery           a rendered body naming core and seven follow-ups: #21
-#                      (open, no marker) and #22 (MERGED) kept with live heads
-#                      and #22's merged_head; #23 (another author), #24
-#                      (closed), #25 (a fork), #26 (a node with no index line)
-#                      and #27 (an id naming another number) each dropped with
-#                      follow-up-dropped:<url>; still record=recovered; a
-#                      failed read of a follow-up exits 72 with nothing written
+#   two-follow-ups     #21 and #22 on core render as two lines, after core's,
+#                      and the record holds both
+#   no-record          a session with no record over a body naming follow-ups:
+#                      recovery-unproven with next=, nothing written
 #
 # Usage: record-coord-follow-up_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -53,7 +47,6 @@ set -uo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 SETUP="$SCRIPT_DIR/record-coord-setup.sh"
-REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -80,7 +73,7 @@ store_sum() {
         printf '%s\n' "$f"; cat "$f"; printf '\n'
     done) | cksum
 }
-written() { ls "$CASE/ctx/$S" 2>/dev/null | grep -vx run_id; }
+written() { ls "$CASE/ctx/$S" 2>/dev/null | grep -vxE 'run_id|fleet_id'; }
 # live_edit <jq> -- change the model the shim already copied (the PRs as the
 # run left them).
 live_edit() {
@@ -152,8 +145,8 @@ POST_AT=$(ct_order | grep -n -m1 '^gh pr edit 10 ' | cut -d: -f1)
 [ -n "$ADD_AT" ] && [ -n "$POST_AT" ] && [ "$ADD_AT" -lt "$POST_AT" ] \
     && pass "the body post comes after the koto write of the follow-up's key" \
     || fail "order: add@$ADD_AT post@$POST_AT"
-WANT_LINE="- $CT_CORE/follow-up-21 | acme/repo-a:docs/plans/PLAN-t.md#21 | open | head=$CT_HEAD"
-AFTER_CORE=$(posted_body | awk -v n="- $CT_CORE |" 'index($0, n) == 1 { getline; print; exit }')
+WANT_LINE="- acme/repo-a#21 (open)"
+AFTER_CORE=$(posted_body | awk -v n="- acme/repo-a#11 (" 'index($0, n) == 1 { getline; print; exit }')
 [ "$AFTER_CORE" = "$WANT_LINE" ] && pass "the posted body names the follow-up on the line after its node's" \
     || fail "the line after core's: [$AFTER_CORE]"
 
@@ -251,15 +244,15 @@ held_case remove-closed
 ct_follow_up_pr "$CT_REPO" 21
 ct_write_db
 follow_up 21
-grep -q "follow-up-21" <<<"$(posted_body)" && pass "before removal the body names the follow-up" \
-    || fail "the body never named follow-up-21"
+grep -q "#21 (" <<<"$(posted_body)" && pass "before removal the body names the follow-up" \
+    || fail "the body never named #21"
 live_edit '(.prs[] | select(.number == 21) | .state) = "CLOSED"'
 : > "$GH_CALL_LOG"
 follow_up 21 --follow-up-remove true
 KEY="run/follow-up/$CT_CORE/21"
 if [ "$RC" -eq 0 ] && grep -qx "follow-up=removed:$(fu_url 21)" <<<"$OUT" && [ "$(val "$KEY" | jq -r .removed)" = true ] \
     && ! ct_calls | grep -q '^pr view 21 ' && grep -qx body=posted <<<"$OUT" \
-    && ! grep -q "follow-up-21" <<<"$(posted_body)"; then
+    && ! grep -q "#21 (" <<<"$(posted_body)"; then
     pass "--follow-up-remove marks a closed follow-up removed, reads it not at all, and the body drops its line"
 else
     fail "remove-closed: rc=$RC out=[$OUT] key=[$(val "$KEY")] calls=[$(ct_calls | grep 'pr view' | tr '\n' ';')]"
@@ -273,73 +266,31 @@ ct_follow_up_pr "$CT_REPO" 22
 ct_write_db
 follow_up 22
 follow_up 21
-IDX=$(posted_body | awk '/^- / { sub(/ \|.*/, ""); printf "%s ", $0 }')
-[ "$RC" -eq 0 ] && [ "$IDX" = "- $CT_CORE - $CT_CORE/follow-up-21 - $CT_CORE/follow-up-22 " ] \
-    && pass "two follow-ups on one node render as two lines named by number, after the node" \
+IDX=$(posted_body | awk '/^- / { printf "%s ", $0 }')
+[ "$RC" -eq 0 ] && [ "$IDX" = "- acme/repo-a#11 (open) - acme/repo-a#21 (open) - acme/repo-a#22 (open) " ] \
+    && pass "two follow-ups on one node render as two lines, after the node" \
     || fail "two follow-ups index: [$IDX]"
-REFS=$(posted_body | bash "$REPO_ROOT/scripts/coordination-gate-refs.sh" acme/repo-a 10 | tr '\n' ' ')
-[ "$REFS" = "acme/repo-a:docs/plans/PLAN-t.md#11 acme/repo-a:docs/plans/PLAN-t.md#21 acme/repo-a:docs/plans/PLAN-t.md#22 " ] \
-    && pass "coordination-gate-refs.sh lists the node and both follow-ups" || fail "gate refs: [$REFS]"
+[ "$(ls "$CASE/ctx/$S/run/follow-up/$CT_CORE" 2>/dev/null | tr '\n' ' ')" = "21 22 " ] \
+    && pass "the record holds both follow-ups, which the merge gate reads" || fail "record: [$(ls -R "$CASE/ctx/$S/run/follow-up" 2>/dev/null | tr '\n' ' ')]"
 
-# --- recovery ----------------------------------------------------------------------------------
+# --- no record ----------------------------------------------------------------------------------
 
-# recovery_case <name> -- a session with no record over a rendered body: the
-# run line names RID, core's #11 carries its marker, and seven follow-up
-# lines follow core's (head CT_OTHER, which no model PR has).
-recovery_case() {
-    setup_case "$1"
-    ct_rendered_body "$CASE/body.md" "$RID" github "$CT_CORE=11"
-    awk -v core="- $CT_CORE |" -v c="$CT_CORE" -v cli="$CT_CLI" -v h="$CT_OTHER" '
-        { print }
-        index($0, core) == 1 {
-            for (n = 21; n <= 25; n++)
-                printf "- %s/follow-up-%d | acme/repo-a:docs/plans/PLAN-t.md#%d | open | head=%s\n", c, n, n, h
-            printf "- %s/follow-up-26 | acme/repo-a:docs/plans/PLAN-t.md#26 | open | head=%s\n", cli, h
-            printf "- %s/follow-up-28 | acme/repo-a:docs/plans/PLAN-t.md#27 | open | head=%s\n", c, h
-        }' "$CASE/body.md" > "$CASE/body.fu.md"
-    ct_pr "$CT_REPO" 11 "$BR_CORE" "body=$(ct_marked_body "$RID")"
-    ct_follow_up_pr "$CT_REPO" 21
-    ct_follow_up_pr "$CT_REPO" 22 'state="MERGED"' "merge_sha=\"$MERGE_SHA\""
-    ct_follow_up_pr "$CT_REPO" 23 'author="someone-else"'
-    ct_follow_up_pr "$CT_REPO" 24 'state="CLOSED"'
-    ct_follow_up_pr "$CT_REPO" 25 'isCrossRepository=true'
-    ct_follow_up_pr "$CT_REPO" 26
-    ct_follow_up_pr "$CT_REPO" 27
-    ct_write_db "$CASE/body.fu.md"
-}
-
-recovery_case recovery
+# A session with no record over a body that still names follow-ups: the body
+# is never read, and an owned PR on a node branch says a run had started, so
+# setup stops recovery-unproven with a next= line and writes nothing. No
+# follow-up is rebuilt from the body.
+setup_case no-record
+ct_rendered_body "$CASE/body.md" "$RID" github "$CT_CORE=11"
+ct_pr "$CT_REPO" 11 "$BR_CORE"
+ct_follow_up_pr "$CT_REPO" 21
+ct_write_db "$CASE/body.md"
 run_setup
-FU="$CASE/ctx/$S/run/follow-up/$CT_CORE"
-if [ "$RC" -eq 0 ] && grep -qx record=recovered <<<"$OUT" && [ "$(ls "$FU" 2>/dev/null | tr '\n' ' ')" = "21 22 " ] \
-    && [ ! -d "$CASE/ctx/$S/run/follow-up/$CT_CLI" ]; then
-    pass "recovery keeps #21 and #22 and records no other follow-up"
+if [ "$RC" -eq 71 ] && grep -qx stop=recovery-unproven <<<"$OUT" && grep -q '^next=' <<<"$OUT" \
+    && [ -z "$(written)" ] && ! grep -q '^follow-up-' <<<"$OUT"; then
+    pass "no record: recovery-unproven with next=, nothing written, no follow-up rebuilt from the body"
 else
-    fail "recovery: rc=$RC out=[$OUT] kept=[$(ls -R "$CASE/ctx/$S/run/follow-up" 2>/dev/null | tr '\n' ' ')] stderr=[$(tail -3 "$CASE/stderr" | tr '\n' ' ')]"
+    fail "no record: rc=$RC out=[$OUT] written=[$(written | tr '\n' ' ')]"
 fi
-[ "$(val "run/follow-up/$CT_CORE/21" | jq -c .)" = "{\"head\":\"$CT_HEAD\",\"pr\":21,\"removed\":false,\"repo\":\"acme/repo-a\"}" ] \
-    && pass "a kept open follow-up, with no marker, holds its live head, never the body's" \
-    || fail "#21: [$(val "run/follow-up/$CT_CORE/21")]"
-[ "$(val "run/follow-up/$CT_CORE/22" | jq -r '[.head, .merged_head] | join(" ")')" = "$CT_HEAD $MERGE_SHA" ] \
-    && pass "a kept MERGED follow-up holds its live head and merge commit" \
-    || fail "#22: [$(val "run/follow-up/$CT_CORE/22")]"
-DROPS=$(grep '^follow-up-dropped:' <<<"$OUT" | tr '\n' ' ')
-# In the order cb_parse returns them: by node, then by number.
-WANT_DROPS="follow-up-dropped:$(fu_url 26) follow-up-dropped:$(fu_url 23) follow-up-dropped:$(fu_url 24) follow-up-dropped:$(fu_url 25) follow-up-dropped:$(fu_url 27) "
-[ "$DROPS" = "$WANT_DROPS" ] && pass "another author, a closed one, a fork, a mismatched id and a node with no index line are each dropped and reported" \
-    || fail "drops: [$DROPS]"
-grep -q "its id names follow-up-28 and its ref #27" "$CASE/stderr" && grep -q "it is closed unmerged" "$CASE/stderr" \
-    && pass "each drop's reason goes to stderr" || fail "drop reasons: [$(grep dropped "$CASE/stderr" | tr '\n' ';')]"
-grep -q "$CT_OTHER" <<<"$(cat "$CASE"/ctx/$S/run/follow-up/*/* 2>/dev/null)" \
-    && fail "a head the body names was recorded" || pass "no follow-up head the body names is recorded"
-
-recovery_case recovery-read-fails
-export GH_SHIM_FAIL='^pr view 21 '
-run_setup
-unset GH_SHIM_FAIL
-[ "$RC" -eq 72 ] && [ -z "$(written)" ] && [ ! -f "$CASE/ctx/$S/run_id" ] \
-    && pass "a follow-up read that fails exits 72 with nothing written, never dropping it" \
-    || fail "read fails: rc=$RC written=[$(written | tr '\n' ' ')]"
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

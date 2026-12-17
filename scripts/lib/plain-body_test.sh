@@ -77,6 +77,12 @@ printf 'Plain body.\n\nSecond paragraph.\n' >"$WORK/plain.md"
 cp "$WORK/plain.md" "$WORK/plain.want"
 pb_strip "$WORK/plain.md"
 cmp -s "$WORK/plain.md" "$WORK/plain.want" && ok "a plain body is unchanged" || bad "plain body changed" "$(cat "$WORK/plain.md")"
+printf 'One.\r\n\r\n\r\nTwo.\r\nintent=stop\r\n\r\nThree.\r\n' >"$WORK/crlf.md"
+printf 'One.\r\n\r\n\r\nTwo.\r\n\r\nThree.\r\n' >"$WORK/crlf.want"
+pb_strip "$WORK/crlf.md"
+cmp -s "$WORK/crlf.md" "$WORK/crlf.want" \
+    && ok "CRLF lines keep their \\r, and blank lines no removal touched stay" \
+    || bad "crlf" "$(od -c "$WORK/crlf.md" | head -4)"
 pb_strip "$WORK/missing.md"; RC=$?
 [ "$RC" -eq 1 ] && ok "a missing file is rc 1" || bad "missing file" "rc=$RC"
 

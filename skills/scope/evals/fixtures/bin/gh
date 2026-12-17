@@ -108,7 +108,8 @@ case "${1:-} ${2:-}" in
         url="https://github.com/$REPO/pull/$n"
         jq --arg u "$url" --arg h "$head" --arg b "$base" --arg l "$LOGIN" \
            --rawfile body "$bodyf" --argjson d "$draft" \
-           '. + [{url: $u, state: "OPEN", isCrossRepository: false, author: {login: $l},
+           --argjson n "$n" \
+           '. + [{number: $n, url: $u, state: "OPEN", isCrossRepository: false, author: {login: $l},
                   baseRefName: $b, headRefName: $h, body: $body, isDraft: $d}]' \
            "$PRS" >"$PRS.new" && mv "$PRS.new" "$PRS"
         printf '%s\n' "$url"

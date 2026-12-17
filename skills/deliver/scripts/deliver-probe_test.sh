@@ -10,7 +10,7 @@
 #             one, no PR, or a PR other than the owned one; a body with no
 #             intent= line, or one recording intent=stop, beside a result of
 #             continue still passes; the PLAN untracked, modified, or missing
-#             from HEAD; HEAD not pushed; owned-pr.sh's zero survivors,
+#             from HEAD; HEAD not pushed; held-own.sh's zero survivors,
 #             several (exit 3), and a failed read (exit 2)
 #   executed  merged and open; the PLAN still present; no current DESIGN;
 #             zero, several, and a failed read; stale pr_state cleared
@@ -106,12 +106,10 @@ seed() { mkdir -p "$KOTO_STORE/$SESS"; printf '%s' "$2" >"$KOTO_STORE/$SESS/$1";
 # scoped_store -- reset_store plus /scope's result as scope_run copies it from
 # the scope leg: intent continue, and the owned PR's URL as pr.
 scoped_store() { reset_store; seed scope_intent continue; seed pr "$URL"; }
-# reset_store -- an empty session store holding only the run identity
-# deliver-open.sh mints at the session's birth; the probe only reads it.
+# reset_store -- an empty session store.
 reset_store() {
     rm -rf "${KOTO_STORE:?}/$SESS"
     mkdir -p "$KOTO_STORE/$SESS"
-    printf '%s' 00112233445566778899aabbccddeeff >"$KOTO_STORE/$SESS/run_id"
 }
 
 RC=0; OUT=""
@@ -145,7 +143,7 @@ eq "pass: checked_pr is the owned PR" "$URL" "$(key checked_pr)"
 eq "pass: pr is the owned PR, the one /scope's result names" "$URL" "$(key pr)"
 eq "pass: /scope's intent is left as scope_run copied it" continue "$(key scope_intent)"
 no_writes "pass"
-if grep -q -- "--state open" "$GH_DB.calls"; then ok "pass: the lookup is owned-pr.sh --state open"; else bad "pass: --state open" "$(cat "$GH_DB.calls")"; fi
+if grep -q -- "--state open" "$GH_DB.calls"; then ok "pass: the lookup is held-own.sh --state open"; else bad "pass: --state open" "$(cat "$GH_DB.calls")"; fi
 
 scoped_store; seed scoped_verdict pass; seed checked_pr "$OTHER"
 db "[]"
@@ -163,33 +161,25 @@ db "[$(pr "$URL" OPEN),$(pr "https://github.com/acme/widgets/pull/43" OPEN)]"
 run scoped
 failed "several owned PRs (exit 3)" fail
 
-# The run marker: the lookups carry this session's run_id.
-MINE=0123456789abcdef0123456789abcdef
+# Ownership comes from the fleet's record (held/held-own.sh), never from the
+# body. With the held pull request setting off and nothing recorded, the
+# login match decides, so a /scope PR with an old run marker still passes.
 FOREIGN=fedcba9876543210fedcba9876543210
 
 scoped_store
-db "[$(pr "$URL" OPEN)]"
-run scoped
-eq "an unmarked /scope PR, looked up with a run identity, still passes on the fallback" pass "$(key scoped_verdict)"
-
-scoped_store; rm -f "$KOTO_STORE/$SESS/run_id"
-db "[$(pr "$URL" OPEN)]"
-run scoped
-eq "a session with no run_id: exit 66" 66 "$RC"
-if has run_id; then bad "the probe mints no run_id" "[$(key run_id)]"; else ok "the probe mints no run_id"; fi
-
-scoped_store; seed run_id "$MINE"
 db "[$(pr "$URL" OPEN me false "$BRANCH" "intent=continue
 <!-- shirabe-run: $FOREIGN -->")]"
 run scoped
-failed "the topic branch's PR was opened by another run (exit 5)" fail
-no_writes "another run's PR"
+eq "held off: the login match passes, whatever marker the body carries" pass "$(key scoped_verdict)"
 
-scoped_store; seed run_id "$MINE"
-db "[$(pr "$URL" OPEN me false "$BRANCH" "intent=continue
-<!-- shirabe-run: $MINE -->"),$(pr "https://github.com/acme/widgets/pull/43" OPEN)]"
-run scoped
-failed "a marked and an unmarked PR are ambiguous (exit 4)" fail
+# Setting on, nothing recorded: a PR by this login is one the fleet can't
+# tell is its own (exit 5). The probe fails the verdict and writes nothing.
+scoped_store
+db "[$(pr "$URL" OPEN)]"
+OUT=$(cd "$R" && PATH="$BIN:$PATH" SHIRABE_HELD_PR=on bash "$S" scoped --topic "$TOPIC" --session "$SESS" 2>"$T/err"); RC=$?
+failed "held on, an unrecorded PR by this login (exit 5)" fail
+no_writes "an unrecorded PR"
+case "$(cat "$T/err")" in *"next="*) ok "exit 5: the next= line is relayed" ;; *) bad "exit 5: the next= line is relayed" "$(cat "$T/err")" ;; esac
 
 scoped_store
 db "[$(pr "$URL" OPEN)]" '{"pr list": 1}'
@@ -278,7 +268,7 @@ for st in MERGED:merged OPEN:open; do
     eq "$want: pr_state" "$want" "$(key pr_state)"
     no_writes "$want"
 done
-if grep -q -- "--state all" "$GH_DB.calls"; then ok "executed: the lookup is owned-pr.sh --state all"; else bad "executed: --state all" "$(cat "$GH_DB.calls")"; fi
+if grep -q -- "--state all" "$GH_DB.calls"; then ok "executed: the lookup is held-own.sh --state all"; else bad "executed: --state all" "$(cat "$GH_DB.calls")"; fi
 
 reset_store; seed pr "$OTHER"; seed pr_state merged
 db "[]"

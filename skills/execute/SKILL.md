@@ -182,16 +182,13 @@ Two more flags, on both paths:
     invocation with the other value stops `store-mismatch` and changes nothing,
     and one without the flag reads the sealed value.
   - `--coordination-pr <url>` — the coordination PR, verified at setup through
-    the ownership lookup and its number recorded; a PR by another author or on
-    another branch, one without the marker, or one other than the lookup's
-    stops `coordination-pr-mismatch`.
-  - `--adopt-run <id>` — honoured only on a start that recovers a lost
-    record (see **Recovery**): `<id>` becomes the run's identity, outranking a
-    carried `run_id`, and setup stamps its marker on the node PRs that carry
-    another run's or none, recording who adopted the run and when. On a
-    start that doesn't recover, setup stops first with `session-absent` or
-    `recovery-plan-gone` when one of those applies, and with
-    `adopt-run-refused` otherwise; each changes nothing.
+    the ownership lookup and its number recorded; a PR on another branch, one
+    the fleet's record doesn't hold, or one other than the lookup's stops
+    `coordination-pr-mismatch`.
+  - `--adopt-run <id>` — no longer honoured: ownership comes from the fleet's
+    record, and nothing is stamped on a PR. Setup stops first with
+    `session-absent` or `recovery-plan-gone` when one of those applies, and
+    with `adopt-run-refused` otherwise; each changes nothing.
   - `--follow-up <node>=<url>`, with `--remove` — record a follow-up PR
     against a node, so the run merges it after that node and the
     coordination PR waits for it. Setup checks it once the record is loaded
@@ -574,8 +571,9 @@ The loop reads **work items and PR status** and the merge-gate result, never a
 child PR's body. It runs against an existing coordination PR; creating it stays
 `/scope`'s job. Setup finds it once, by an ownership-filtered head-branch lookup
 on the coordination branch (never by title), or verifies the one
-`--coordination-pr` hands it against that lookup; it must carry the
-`This is a **coordination PR**` marker, and setup records its number.
+`--coordination-pr` hands it against that lookup, and records its number. The
+body is never read to recognize it: the fleet's record and the recorded number
+say which PR it is.
 
 **Where a multi-repo run can run.** A PLAN with nodes in more than one
 repository needs a session that isn't isolated in one repository's worktree. A
@@ -593,7 +591,7 @@ worktree.
 
 **The run record is the run's store.** A coordinated run keeps its
 control-plane facts as `run/` keys in its own session, `execute-<plan-slug>`,
-beside its `run_id`: `run/setup` (the store, the coordination PR's number,
+beside its `fleet_id`: `run/setup` (the store, the coordination PR's number,
 `repos`, the mode, the PLAN's node list, and `/scope`'s run lines, sealed at the
 run's first setup), `run/node/<node>` (each node's repository, PR, and pushed
 head), `run/follow-up/<node>/<n>` (a follow-up PR recorded against a node: its
@@ -618,14 +616,14 @@ renders it through `scripts/lib/coordination-body.sh` after every transition it
 shows (a node PR opened or pushed, a node or follow-up PR GitHub reports
 MERGED, a follow-up recorded or removed, the cascade pushed or failed) and
 before every terminal, and posts it only when it differs from the live body, so a change in live state alone (checks finishing, a ready toggle)
-posts nothing. The body keeps the live Part 1 (everything above its first
-top-level `---`) byte for byte, or composes one sentence when there is none
-(`/scope`'s body is replaced whole), then carries the declaration marker, the
-run lines with `store=` and `run=`, one PR Index line per recorded node and
-follow-up (`- <node>[/follow-up-<n>] | <repo>:<path>#<n> | <state> | head=<sha>`,
-where `<state>` is `open`, `merged`, `closed` or `unknown`),
-and the merge-order block from `run/setup`'s node list, so the block outlives
-the PLAN. The coordination PR never indexes itself. A merge it sees is recorded
+posts nothing. The body is plain, a body a person would write: it keeps the
+live Part 1 (everything above its first top-level `---`) byte for byte, or
+composes one sentence when there is none (`/scope`'s body is replaced whole),
+then lists one line per recorded node and follow-up PR under `## Node pull
+requests` (`- <owner/repo>#<n> (<state>)`, where `<state>` is `open`, `merged`,
+`closed` or `unknown`). It carries no declaration, no `store=` or `run=` line,
+no PR Index, no Merge Order and no head; a body an older run rendered with
+those loses them on the next render. The coordination PR never lists itself. A merge it sees is recorded
 first (`run-record.sh observe` records the PR's merge commit), so the
 body never shows a head the record doesn't hold. A body over 60,000 bytes is
 `body=full`; a post that fails, or a Part 1 a person edited between the render
@@ -690,8 +688,7 @@ opens `execute-<plan-slug>` from `execute-coordinated.md` through
 coordinated variables (`STORE`, `COORDINATION_PR`, `FOLLOW_UP`,
 `FOLLOW_UP_REMOVE`, `ADOPT_RUN`) on every invocation, empty when their flag is
 absent. The session stays a root, and every `koto next` on it
-carries `--no-cleanup`, as on the single-pr path. The opener mints no `run_id`
-for a coordinated PLAN: `coord_setup` mints it when it seals a new run record.
+carries `--no-cleanup`, as on the single-pr path.
 
 The two templates share the `execute-<plan-slug>` name. A live session of that
 name built from `execute.md` is **refused** by koto (`template_mismatch`), the
@@ -701,13 +698,16 @@ the refusal on the leg with source `refused`. A finished (retained terminal)
 session of either template is replaced.
 
 **Ownership and the write set.** Every recorded node PR and every head-branch
-lookup goes through `owned-pr.sh` with the run's `--run-id`, keeping
-only PRs with `isCrossRepository == false`, the authenticated author, the
-default branch as base, for a recorded node PR head branch `impl/<slug>-<node-id>`
-for that node, and a run marker that names this run or none. Zero survivors let `node-push.sh` open a node's PR, stamped with the
-run's marker; where an existing PR must be adopted (a recorded node PR) zero
-survivors, or a survivor other than the recorded PR, end
-`step=execute:pr-adopt`; several, an ambiguous lookup, or another run's PR end
+lookup goes through `held/held-own.sh` naming the run's session, keeping
+only PRs with `isCrossRepository == false`, the default branch as base, for a
+recorded node PR head branch `impl/<slug>-<node-id>` for that node, and listed
+in the fleet's record (with the held pull request setting off and no record
+entry for the branch, the authenticated author decides instead). Zero survivors
+let `node-push.sh` open a node's PR, which it writes to the fleet's record right
+after the create; the body carries no marker. Where an existing PR must be
+adopted (a recorded node PR) zero survivors, or a survivor other than the
+recorded PR, end `step=execute:pr-adopt`; several, or a PR the fleet can't tell
+is its own (held-own's exit 5, whose `next=` line is relayed), end
 `step=execute:pr-adopt`, and a failed read ends `step=execute:status-read`.
 Setup's own lookup of the coordination PR ends `coordination-pr-missing` for
 none and `coordination-pr-ambiguous` for several. A recorded node PR, an outline
@@ -738,10 +738,10 @@ this invocation had `--merge`.
 
 **Resume.** A later `/execute` (or `/deliver`) on the same PLAN replaces the
 retained paused session. The opener first snapshots the finished session's
-`run/` keys and `run_id` under the per-user state directory, then carries them
+`run/` keys under the per-user state directory, then carries them
 into the replacement (`run-record.sh carry`) and keeps the snapshot until the
 carry succeeds, so a crash between koto's replacement and the carry is repaired
-by the next open. The resumed run continues with the same `run_id`, node map,
+by the next open. The resumed run continues with the same node map,
 and heads, and with its merge attempts empty (the opener removes
 `merge_attempts`); it reads node state from the run record and live `gh`,
 doesn't re-dispatch the work items of a node whose PR is `MERGED`, opens no PR
@@ -753,40 +753,20 @@ the coordinated template too: the opener reads the mode from the record's
 node list from it.
 
 **Recovery.** A start whose session holds no record (`run/setup` absent) first
-asks whether a run had started: a carried `run_id`, a `run=` line in the
-coordination PR's rendered body, a PR Index line, or an owned PR on a PLAN
-node's `impl/<slug>-<node>` branch. Nothing started is a new run, sealed on
-either store. A started run on the `session` store stops `session-absent`: its
-record lives in an execute session that isn't here, so bring that session over
+asks whether a run had started: an owned PR on a PLAN node's
+`impl/<slug>-<node>` branch, or one there the fleet can't tell is its own. No
+body is read. Nothing started is a new run, sealed on either store. A started
+run on the `session` store stops `session-absent`: its record lives in an
+execute session that isn't here, so bring that session over
 (`skill-session.sh import execute <topic> --from <workspace>`) or run where it
-lives. After that import the next `/execute` continues the imported run with
-the same `run_id` and record, and no recovery runs. On `github` setup rebuilds the record, reading the body only through the
-codec's `cb_parse`: the node list comes from the PLAN (none left stops
-`recovery-plan-gone`, or `coordination-index-missing` when the body has no
-index line either), each indexed node must be one of the PLAN's PR nodes, the
-one owned PR on its branch, and carry the run's marker, and each head is read
-live, never taken from the body's `head=`. The identity is, in order,
-`--adopt-run`, the carried `run_id`, the body's `run=` line, the one id every
-node PR's marker names, and a freshly minted one only when the index holds no
-node PR. A node PR with another run's marker or none, or every node PR when no
-identity is found, stops `recovery-unproven` naming each with its reason and
-URL; `--adopt-run <id>` stamps exactly those instead, never one that failed
-the ownership lookup, and a stamp that fails stops naming that PR as not
-stampable. An index with no node line beside an owned node PR stops
-`coordination-index-missing`, and a body over the size cap
-`coordination-body-full`. The recovered record holds `run/setup`, each node's
-`run/node/<node>`, the cascade `not-run`, and `run/recovered` (the coordination
-PR and the identity's source); the run continues from it, and the exit lines
-carry `recovered=<url>`. Each follow-up line is kept or dropped: kept, with
-its live head and no marker asked of it, when its node is one the recovery
-rebuilt, it is in that node's repository, its id names the number its ref
-does, and a live read finds it based on the default branch, by the invoking
-login and not a fork, and not closed unmerged; dropped otherwise, which setup
-reports as `follow-up-dropped:<url>`. A failed read of one stops the start
-(a GitHub read failed) rather than dropping it. A run
-from before the record existed (a session holding only its `run_id`, an
-old-format index with its `coordination` self row) recovers this way once,
-keeping its `run_id`, and every later invocation finds the record.
+lives; after that import the next `/execute` continues the imported run with
+its record. A started run whose PLAN is gone stops `recovery-plan-gone`. Any
+other started run stops `recovery-unproven` with a `next=` line: import the
+run's session, or close or adopt the PRs on the node branches by hand, then run
+`/execute` again. Nothing is rebuilt from a body and nothing is written to
+GitHub. `coordination-index-missing` and `coordination-body-full` are no longer
+printed by setup; they stay in the stop enum so an older run's result still
+reads.
 
 ### Abandonment (R20)
 
@@ -1005,11 +985,9 @@ against its chain shape:
      given `--follow-up`; `recover` on a recovering start, for each
      follow-up line it keeps),
      `run/cascade` (`cascade`: `pushed` from `node-push.sh` coordination mode,
-     `failed` from `record-coordination-verdict.sh`), `run/recovered` and
-     `run/adopted` (`recover` and `adopt`, from `record-coord-setup.sh` on a
-     recovering start, `adopt` only with `--adopt-run`; `recover` also writes
-     the rebuilt `run/setup`, `run/node/<node>` and `run/cascade`, all in one
-     call); the head a
+     `failed` from `record-coordination-verdict.sh`; `run/recovered` and
+     `run/adopted` are read only from an older run's record: setup no longer
+     rebuilds a record or adopts a run); the head a
      node's or follow-up's merge landed at belongs to `observe`, written only
      by `coord-render.sh` from the merge commit GitHub reports, before the
      body that shows it is posted. `carry`,
@@ -1034,14 +1012,13 @@ against its chain shape:
      carries `## Build Output Cleanup: on`. It writes the session's
      `build_output_cleanup` key once. No other state or script removes build
      output, and nothing it finds changes the run's result.
-   - **Node PR marker edits** (`gh pr edit --body-file`), only from
-     `record-coord-setup.sh` on a recovering start given `--adopt-run`, after
-     every recovery check passed, and only on node PRs that passed the
-     ownership lookup: `run-id.sh` restamps or stamps the body with the
-     adopted id's marker, the rest of it kept, and a re-read must show the
-     id.
+   - **The fleet's record** (`held/<owner>/<repo>/<n>`), written only by
+     `held/held-record.sh` right after a `gh pr create` this run made
+     (`adopt-or-create-pr.sh`, `node-push.sh`), and by `held/held-adopt.sh`
+     when the opener adopts the PR `/scope` recorded in the same fleet. No PR
+     body is ever stamped or edited to mark ownership.
    - **koto context keys** this run's scripts write: `repos` (the write set,
-     fixed at start), `home_pr` (only from `owned-pr.sh`'s output), `waiting`,
+     fixed at start), `home_pr` (only from `held-own.sh`'s output), `waiting`,
      `expected_head` (only after a successful push), `cascade_result.json`
      (only `run-cascade.sh --session`'s own verdict), `merge_verdict`,
      `confirm_verdict`, `reason`, and `step`; on coordinated, `home_repo`,
@@ -1060,10 +1037,8 @@ against its chain shape:
      (the last render's token), `recovered` (the coordination PR's URL, from
      `record-coord-setup.sh` when it recovered the record; the opener removes
      it at every invocation's start), and
-     `run_id`, minted by `record-coord-setup.sh` when it seals a new run record
-     or recovers one with no identity (by `execute-open.sh` on single-pr),
-     seeded from the run line or the markers on a recovery, and overwritten
-     only by `run-id.sh adopt` on a recovery given `--adopt-run`; and the
+     `run_id`, minted by `execute-open.sh` on single-pr and read by no
+     ownership lookup; and the
      `outcome`, `step`, `reason`,
      `loop_line`, and `waiting` keys the templates' own edges assign.
 
@@ -1088,11 +1063,9 @@ against its chain shape:
    `run-record.sh` checks against a closed pattern on every write (and again on
    a carry), and every `coordinated-next.sh` read re-checks each recorded
    node's repository against the write set and its PR against the ownership
-   filter. The one read of the body is setup's on a start with no record,
-   through the codec: what it names is only a claim, which the PLAN's node
-   list, the ownership lookup, the run's marker and a live head read must each
-   bear out before anything is recorded, and a head the body shows is never
-   used.
+   filter. No step reads the coordination PR's body to decide anything: a
+   start with no record looks only at the PLAN's node branches through the
+   ownership lookup, and a head is always read live.
 4. **Visibility boundary.** `/execute` runs in public and private repositories, and a
    PLAN in either may drive pull requests in both. Visibility is checked against
    each pull request's own target, never against where the PLAN lives. Placement

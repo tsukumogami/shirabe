@@ -9,7 +9,7 @@
 # GitHub. The koto stand-in stores each context key as a file. Cases: a merged,
 # an open and a closed owned PR; zero survivors, including a branch whose only
 # PRs are a fork's, another author's, or aimed at another base; several owned
-# PRs (owned-pr.sh exit 3); a failing read (owned-pr.sh exit 2, and a failing
+# PRs (held-own.sh exit 3); a failing read (held-own.sh exit 2, and a failing
 # `gh pr view`); and stale keys from an earlier run that get cleared.
 # Needs bash, git and jq.
 set -uo pipefail
@@ -93,14 +93,11 @@ fixture() {
 }
 
 pr() { # pr <url> <state> <cross> <author> <base>
-    printf '{"url":"%s","state":"%s","isCrossRepository":%s,"author":{"login":"%s"},"baseRefName":"%s","headRefName":"docs/exec-topic"}' "$1" "$2" "$3" "$4" "$5"
+    printf '{"number":%s,"url":"%s","state":"%s","isCrossRepository":%s,"author":{"login":"%s"},"baseRefName":"%s","headRefName":"docs/exec-topic"}' "${1##*/}" "$1" "$2" "$3" "$4" "$5"
 }
 
-MINE=0123456789abcdef0123456789abcdef
-OTHER=fedcba9876543210fedcba9876543210
-run() { # run <session> -- the session carries a run_id, as scope-open.sh leaves it
+run() { # run <session> -- the session names no fleet, so the setting decides
     mkdir -p "$STORE/$1"
-    [ -f "$STORE/$1/run_id" ] || printf '%s' "$MINE" >"$STORE/$1/run_id"
     (cd "$R" && PATH="$SHIM:$PATH" GHF="$GHF" bash "$S" --session "$1" --topic exec-topic >/dev/null 2>"$T/err")
     RC=$?
 }
@@ -118,7 +115,7 @@ echo "== one owned PR =="
 for pair in MERGED:merged OPEN:open CLOSED:closed; do
     ghs="${pair%%:*}"; want="${pair#*:}"
     if [ "$ghs" = CLOSED ]; then
-        # owned-pr.sh --state all never returns a closed-unmerged PR, so the
+        # held-own.sh --state all never returns a closed-unmerged PR, so the
         # closed case is a PR that closed between the lookup and the state read.
         fixture "[$(pr "$URL" OPEN false me main)]" CLOSED
     else
@@ -131,7 +128,7 @@ for pair in MERGED:merged OPEN:open CLOSED:closed; do
     eq "$want: its state" "$want" "$(key "s-$want" executed_pr_state)"
     no_writes "$want"
 done
-if grep -q -- '--state all' "$GHF/calls"; then ok "the lookup is owned-pr.sh --state all"; else bad "the lookup is owned-pr.sh --state all" "$(cat "$GHF/calls")"; fi
+if grep -q -- '--state all' "$GHF/calls"; then ok "the lookup is held-own.sh --state all"; else bad "the lookup is held-own.sh --state all" "$(cat "$GHF/calls")"; fi
 
 echo "== zero survivors =="
 fixture "[]"
@@ -146,31 +143,28 @@ run s-foreign
 eq "a foreign-only branch: none" "none" "$(key s-foreign executed_verdict)"
 if grep -rq "pull/7\|pull/8\|pull/9" "$STORE/s-foreign" 2>/dev/null; then bad "no foreign URL reaches context"; else ok "no foreign URL reaches context"; fi
 
-echo "== another run's PR =="
-fixture "[$(pr "$URL" OPEN false me main | sed 's/}$/,"body":"x\\n<!-- shirabe-run: '"$OTHER"' -->"}/')]"
-run s-otherrun
-eq "the one PR is another run's (owned-pr.sh exit 5): foreign" "foreign" "$(key s-otherrun executed_verdict)"
-if has s-otherrun executed_pr; then bad "foreign writes no executed_pr"; else ok "foreign writes no executed_pr"; fi
-
-echo "== no run identity =="
-fixture "[$(pr "$URL" MERGED false me main)]" MERGED
-mkdir -p "$STORE/s-noid"
-(cd "$R" && PATH="$SHIM:$PATH" GHF="$GHF" bash "$S" --session s-noid --topic exec-topic >/dev/null 2>"$T/err")
+echo "== a PR the fleet can't tell is its own =="
+# Held pull requests on, nothing recorded: the one PR by this login is one the
+# fleet can't tell is its own (held-own.sh exit 5), answered foreign.
+fixture "[$(pr "$URL" OPEN false me main)]"
+mkdir -p "$STORE/s-otherrun"
+(cd "$R" && PATH="$SHIM:$PATH" GHF="$GHF" SHIRABE_HELD_PR=on bash "$S" --session s-otherrun --topic exec-topic >/dev/null 2>"$T/err")
 RC=$?
-eq "a session with no run_id: exit 66, never a fresh identity" "66" "$RC"
-if has s-noid run_id; then bad "no run_id is minted by a reader"; else ok "no run_id is minted by a reader"; fi
+eq "can't tell (held-own.sh exit 5): foreign" "foreign" "$(key s-otherrun executed_verdict)"
+if has s-otherrun executed_pr; then bad "foreign writes no executed_pr"; else ok "foreign writes no executed_pr"; fi
+no_writes "can't tell"
 
 echo "== several, and read failures =="
 fixture "[$(pr "$URL" MERGED false me main),$(pr "https://github.com/acme/widgets/pull/43" OPEN false me main)]"
 run s-several
-eq "several owned PRs (owned-pr.sh exit 3): several" "several" "$(key s-several executed_verdict)"
+eq "several owned PRs (held-own.sh exit 3): several" "several" "$(key s-several executed_verdict)"
 eq "several: still exit 0, so the gates route it" "0" "$RC"
 if has s-several executed_pr; then bad "several writes no executed_pr"; else ok "several writes no executed_pr"; fi
 
 fixture "[]"
 echo 1 >"$GHF/pr-list.rc"
 run s-readfail
-eq "a failing list (owned-pr.sh exit 2): read-failed" "read-failed" "$(key s-readfail executed_verdict)"
+eq "a failing list (held-own.sh exit 2): read-failed" "read-failed" "$(key s-readfail executed_verdict)"
 
 fixture "[$(pr "$URL" MERGED false me main)]"
 echo 1 >"$GHF/pr-view.rc"

@@ -2,9 +2,11 @@
 # coord-render.sh — for /execute: bring the coordination PR's body up to date
 # with the coordinated run's record, and record the merges it sees.
 #
-# The coordination PR's body is the rendering of the run's record (the `run/`
-# keys in its koto session), built by scripts/lib/coordination-body.sh's
-# cb_render. This is the one script that posts it. It runs after every
+# The coordination PR's body is a plain rendering of the run's record (the
+# `run/` keys in its koto session), built by scripts/lib/coordination-body.sh's
+# cb_render_plain: Part 1 and a list of the node pull requests, with no
+# declaration, no store= or run= line, no PR Index and no Merge Order. This is
+# the one script that posts it. It runs after every
 # transition the body shows: node-push.sh after a node's PR opens or is
 # pushed and after the cascade pushes, and before the cascade (its order
 # mode); coord-merge.sh after a node is seen merged and before the
@@ -18,12 +20,10 @@
 #                   [--before-coordination [--rendered-out <file>]]
 #
 # In order:
-#   1. read the run record (rr_record) and the run's identity (`run-id.sh
-#      get`, the body's `run=` line); no run/setup, or a failed read, is
+#   1. read the run record (rr_record); no run/setup, or a failed read, is
 #      body=stale;
 #   2. read the coordination PR the record names (run/setup's
-#      coordination_pr) with `gh pr view` and no marker requirement, so a body
-#      /scope republished without the index gets it back; its headRefName must
+#      coordination_pr) with `gh pr view`; its headRefName must
 #      be --coord-branch. A failed read, another branch, or a CLOSED PR is
 #      body=stale. A MERGED one gets step 3 only and then body=unchanged: its
 #      body is final at the merge, so nothing is posted and no visibility is
@@ -41,13 +41,12 @@
 #   5. take the live body's Part 1 (cb_part1: the lines above its first
 #      top-level `---`, byte for byte), or none, and build the render document
 #      with jq from files, never from shell text;
-#   6. render (cb_render): a private repository under a public coordination
-#      PR is body=refused:execute:visibility (exit 77; the diagnostic names
-#      the node, never the repository); a body over 60,000 bytes is
-#      body=full; any other refusal body=stale. A run marker line the live
-#      body carries (`<!-- shirabe-run: <id> -->`) is carried to the end of
-#      the render and none is forged (`run-id.sh carry`, the rule for any
-#      full-body rewrite of a PR);
+#   6. render (cb_render_plain): a private repository under a public
+#      coordination PR is body=refused:execute:visibility (exit 77; the
+#      diagnostic names the node, never the repository); a body over 60,000
+#      bytes is body=full; any other refusal body=stale. The render goes
+#      through scripts/lib/plain-body.sh's pb_strip, so a run marker line or
+#      a record line an older body carried in its Part 1 is dropped;
 #   7. check it with `shirabe validate --coordination-body`; a refusal is
 #      body=stale;
 #   8. a render equal to the live body (a difference of trailing newlines at
@@ -77,8 +76,8 @@
 # any other result, so the caller reads the file only after one of those two.
 # <file> is the caller's path: one that exists as anything but a regular file
 # (a directory, a symlink, a fifo) is a usage error, and a write that fails
-# is body=stale. coord-merge.sh runs the merge-last gate over this file
-# rather than a re-read of the body.
+# is body=stale. coord-merge.sh reads the merge-last gate's refs from the run
+# record, not from this file.
 #
 # Output (stdout): zero or more `observed=<node>[/follow-up-<n>]:<sha>` lines,
 # then exactly one `body=posted|unchanged|stale|full|refused:execute:visibility`,
@@ -101,6 +100,8 @@ COORD_SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 6
 . "$COORD_SELF_DIR/coord-common.sh"
 # shellcheck source=../../../scripts/lib/coordination-body.sh
 . "$COORD_SELF_DIR/../../../scripts/lib/coordination-body.sh" || exit 64
+# shellcheck source=../../../scripts/lib/plain-body.sh
+. "$COORD_SELF_DIR/../../../scripts/lib/plain-body.sh" || exit 64
 
 usage_error() {
     echo "$PROG: $*" >&2
@@ -181,15 +182,13 @@ hand_out() {
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/coord-render.XXXXXX") || { WORK=""; stale "no temporary directory"; }
 
-# 1. The record and the run's identity.
+# 1. The record.
 REC=$(rr_record "$SESSION") || stale "the run record in session $SESSION could not be read"
 [ "$(rr_q "$REC" 'has("run/setup")')" = true ] || stale "session $SESSION holds no run record (run/setup)"
-RUN=$("$BASH" "$COORD_SELF_DIR/run-id.sh" get "$SESSION" </dev/null) || stale "this run's identity could not be read"
-[[ $RUN =~ $RE_COORD_RUN_ID ]] || stale "this run's identity read as [$RUN]"
 C_NUM=$(rr_q "$REC" '.["run/setup"].coordination_pr // ""')
 [[ $C_NUM =~ ^[1-9][0-9]*$ ]] || stale "run/setup holds no coordination PR number"
 
-# 2. The coordination PR, by its recorded number, with no marker check.
+# 2. The coordination PR, by its recorded number.
 CJSON=""
 coord_gh_read CJSON pr view "$C_NUM" --repo "$HOME_REPO" --json state,body,headRefName,url \
     || stale "the coordination PR #$C_NUM could not be read"
@@ -282,14 +281,14 @@ HAS_P1=0
 if cb_part1 "$WORK/live.md" > "$WORK/part1.md"; then HAS_P1=1; fi
 printf '%s' "$REC" > "$WORK/record.json" || stale "the record could not be staged"
 jq -n --rawfile p1 "$WORK/part1.md" --argjson has "$HAS_P1" --slurpfile rec "$WORK/record.json" \
-    --arg topic "$SLUG" --arg run "$RUN" --arg home "$HOME_REPO" --argjson pr "$C_NUM" \
+    --arg topic "$SLUG" --arg run "" --arg home "$HOME_REPO" --argjson pr "$C_NUM" \
     --arg hv "$HOME_VIS" --argjson vis "$VIS" --argjson states "$STATES" '
     $rec[0] as $r
     | ($r["run/setup"]) as $s
     | {topic: $topic,
        part1: (if $has == 1 then $p1 else null end),
        run_lines: ($s.run_lines // {}),
-       store: $s.store,
+       store: ($s.store // "session"),
        run: $run,
        nodes: $s.nodes,
        records: ([$r | to_entries[] | select(.key | startswith("run/node/"))
@@ -300,24 +299,15 @@ jq -n --rawfile p1 "$WORK/part1.md" --argjson has "$HAS_P1" --slurpfile rec "$WO
        home: {repo: $home, pr: $pr, visibility: $hv},
        visibility: $vis}' > "$WORK/doc.json" || stale "the render document could not be built"
 
-# 6. The render.
-cb_render "$WORK/doc.json" > "$WORK/body.md"
+# 6. The render, plain, with anything an older Part 1 carried stripped.
+cb_render_plain "$WORK/doc.json" > "$WORK/body.md"
 case $? in
     0) ;;
     3) printf 'body=refused:execute:visibility\n'; exit 77 ;;
     4) echo "$PROG: the rendered body is over the cap; the coordination PR's body was not posted" >&2; finish full ;;
     *) stale "the record could not be rendered" ;;
 esac
-# A full-body rewrite keeps the run marker the live body carries and forges
-# none (`run-id.sh carry`): a marker line below Part 1 is moved to the end of
-# the render, and the render's size is checked again.
-"$BASH" "$COORD_SELF_DIR/run-id.sh" carry "$WORK/live.md" "$WORK/body.md" </dev/null >&2 \
-    || stale "the live body's run marker could not be carried into the render"
-BYTES=$(wc -c < "$WORK/body.md") || stale "the rendered body could not be measured"
-if [ "$((BYTES + 0))" -gt "$CB_MAX_BYTES" ]; then
-    echo "$PROG: the rendered body is $((BYTES + 0)) bytes with its run marker, over the cap; the coordination PR's body was not posted" >&2
-    finish full
-fi
+pb_strip "$WORK/body.md" || stale "the rendered body could not be stripped of tool content"
 
 # 7. The validator, on what would be posted.
 "${SHIRABE_BIN:-shirabe}" validate --coordination-body "$WORK/body.md" </dev/null >&2 \

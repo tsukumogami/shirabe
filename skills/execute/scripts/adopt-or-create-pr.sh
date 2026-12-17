@@ -26,7 +26,7 @@
 #
 #   --session    ^[A-Za-z0-9][A-Za-z0-9._-]*$
 #   --repo       a single owner/repo, the run's recorded write set
-#   --head       the branch the PR's head must be, pattern as owned-pr.sh's
+#   --head       the branch the PR's head must be, pattern as held-own.sh's
 #   --create     when no owned PR exists, open one as a draft:
 #                  gh pr create --draft --repo <repo> --head <branch>
 #                    --title "impl: <slug>" --body-file <file>

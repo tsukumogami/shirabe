@@ -1993,8 +1993,8 @@ states:
     # publish-scoping-pr.sh for the PLAN's mode, which reuses or opens the
     # owned PR, rewrites its body for this run's intent, and records that
     # intent as the session key published_intent. No child runs and no BRIEF,
-    # PRD or DESIGN commit is made. A finished run whose PR records
-    # intent=stop, re-invoked with --intent=continue, is not a mismatch: the
+    # PRD or DESIGN commit is made. A finished run that published
+    # stop, re-invoked with --intent=continue, is not a mismatch: the
     # new session has no published_intent, so the body is rewritten, and the
     # key the publish records is what makes the verify below pass.
     gates:
@@ -2107,7 +2107,7 @@ states:
     # The `--intent` shortcut for an executed topic (ladder row 44): the
     # cascade deleted the PLAN and moved the DESIGN under current/. The
     # default action finds the branch's owned PR through the shared
-    # owned-pr.sh --state all and writes executed_verdict, executed_pr and
+    # held/held-own.sh --state all and writes executed_verdict, executed_pr and
     # executed_pr_state; the gates below route on them and refuse overrides.
     # There is nothing to create here, so zero, several, another run's PR
     # (foreign), a failed read, a closed PR, or no verdict at all end at
@@ -3528,8 +3528,8 @@ Submit `publish_result: attempted` either way. The `published` gate re-checks
 with the script's `--verify`, which writes nothing to GitHub or git -- origin's branch equals `HEAD`, exactly
 one owned open PR exists, and this session's `published_intent` key, which a
 successful publish records, is `{{RUN_INTENT}}` -- and that decides whether
-the run goes to cleanup or to the error terminal. The body's `intent=` line is
-for people reading the PR; nothing reads it back.
+the run goes to cleanup or to the error terminal. The body carries no
+`intent=` line or other record line: the intent lives in the session.
 
 Evidence schema:
 - `publish_result`: `attempted`
@@ -3594,7 +3594,7 @@ script for the PLAN's mode, then submit `publish_result: attempted`.
 The script reuses the owned PR on this branch, or opens it when there is none,
 and rewrites the PR body for `{{RUN_INTENT}}` unless this session's
 `published_intent` key already says it published that intent. A finished run
-whose PR says `intent=stop`, re-invoked with `--intent=continue`, is not a
+that published `stop`, re-invoked with `--intent=continue`, is not a
 mismatch: this session has published nothing yet, so the body is rewritten,
 which is the point. A successful publish records `published_intent`, and the
 `published` gate verifies the push, the one owned PR, and that key.

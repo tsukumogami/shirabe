@@ -101,11 +101,11 @@ if [ "$FIRST" = "body=posted" ] && [ "$SECOND" = "body=unchanged" ] && [ "$THIRD
 else
     fail "posts once [$FIRST] [$SECOND] [$THIRD], $(edits) edits: $(cat "$CASE/stderr")"
 fi
-if grep -qxF -- "- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#11 | open | head=$CT_HEAD" "$CASE/after1.md" \
-    && grep -qxF -- "- $CT_CLI | $CT_REPO:docs/plans/PLAN-t.md#12 | open | head=$CT_OTHER" "$CASE/after1.md" \
-    && grep -qxF 'run=00112233445566778899aabbccddeeff' "$CASE/after1.md" \
+if grep -qxF -- "- $CT_REPO#11 (open)" "$CASE/after1.md" \
+    && grep -qxF -- "- $CT_REPO#12 (open)" "$CASE/after1.md" \
+    && ! grep -Eq '^(run|store|topic|exit|intent|mode)=|shirabe-run|coordination PR\*\*|^## (PR Index|Merge Order)$' "$CASE/after1.md" \
     && ! grep -Eq '#10([^0-9]|$)|^- coordination ' "$CASE/after1.md"; then
-    pass "the posted body indexes each node at its recorded head, carries run=, and no self row"
+    pass "the posted body is plain: each node PR and its state, no record line, declaration, index or merge order, and no self row"
 else
     fail "the posted body: $(cat "$CASE/after1.md")"
 fi
@@ -154,9 +154,8 @@ run_render
 live_body > "$CASE/after.md"
 FIRST_MARK="$OUT"
 run_render
-if [ "$FIRST_MARK" = "body=posted" ] && [ "$(tail -1 "$CASE/after.md")" = "$MARK" ] \
-    && [ "$(grep -c 'shirabe-run:' "$CASE/after.md")" = 1 ] && [ "$OUT" = "body=unchanged" ]; then
-    pass "a run marker the live body carries is kept, at the end, and a second render leaves it"
+if [ "$FIRST_MARK" = "body=posted" ] && ! grep -q 'shirabe-run:' "$CASE/after.md" && [ "$OUT" = "body=unchanged" ]; then
+    pass "a run marker the live body carries is dropped, and a second render leaves the plain body"
 else
     fail "the run marker [$FIRST_MARK] [$OUT]: $(tail -3 "$CASE/after.md")"
 fi
@@ -175,10 +174,10 @@ ct_pr "$CT_REPO" 21 "fix/core-x"
 ct_write_db
 run_render
 live_body > "$CASE/after.md"
-IDX=$(awk '/^## PR Index/ { s = 1; next } /^## / { s = 0 } s && /^- / { print }' "$CASE/after.md")
-if [ "$OUT" = "body=posted" ] && [ "$IDX" = "- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#11 | open | head=$CT_HEAD
-- $CT_CORE/follow-up-21 | $CT_REPO:docs/plans/PLAN-t.md#21 | open | head=$CT_OTHER
-- $CT_CLI | $CT_REPO:docs/plans/PLAN-t.md#12 | open | head=$CT_OTHER" ]; then
+IDX=$(awk '/^## Node pull requests/ { s = 1; next } /^## / { s = 0 } s && /^- / { print }' "$CASE/after.md")
+if [ "$OUT" = "body=posted" ] && [ "$IDX" = "- $CT_REPO#11 (open)
+- $CT_REPO#21 (open)
+- $CT_REPO#12 (open)" ]; then
     pass "a follow-up renders after its node, a removed one not at all"
 else
     fail "follow-up lines [$OUT]: $IDX"
@@ -190,10 +189,10 @@ base_case state-fails
 ct_write_db
 GH_SHIM_FAIL='^pr view 12 ' run_render
 live_body > "$CASE/after.md"
-if [ "$OUT" = "body=posted" ] && grep -qxF -- "- $CT_CLI | $CT_REPO:docs/plans/PLAN-t.md#12 | unknown | head=$CT_OTHER" "$CASE/after.md"; then
+if [ "$OUT" = "body=posted" ] && grep -qxF -- "- $CT_REPO#12 (unknown)" "$CASE/after.md"; then
     pass "a state read the stub fails renders unknown"
 else
-    fail "a failed state read [$OUT]: $(grep "$CT_CLI |" "$CASE/after.md")"
+    fail "a failed state read [$OUT]: $(grep "#12 " "$CASE/after.md")"
 fi
 
 # --- a post that fails ------------------------------------------------------------------
@@ -246,10 +245,10 @@ ADD_AT=$(awk -v k="koto context add $S run/node/$CT_CORE" '$0 == k && !n { n = N
 EDIT_AT=$(awk '/^gh pr edit 10 / && !n { n = NR } END { print n }' <<<"$ORDER")
 if [ "$OUT" = "observed=$CT_CORE:$WANT_SHA
 body=posted" ] && [ "$MH" = "$WANT_SHA" ] \
-    && grep -qxF -- "- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#11 | merged | head=$WANT_SHA" "$CASE/after.md"; then
+    && grep -qxF -- "- $CT_REPO#11 (merged)" "$CASE/after.md"; then
     pass "a newly merged node is observed: run/node gains the merge commit as merged_head, and the body shows it"
 else
-    fail "observe [$OUT] merged_head [$MH]: $(grep "$CT_CORE |" "$CASE/after.md")"
+    fail "observe [$OUT] merged_head [$MH]: $(grep "#11 " "$CASE/after.md")"
 fi
 if [ -n "$ADD_AT" ] && [ -n "$EDIT_AT" ] && [ "$ADD_AT" -lt "$EDIT_AT" ]; then
     pass "in the request log, the koto write of run/node/$CT_CORE comes before the pr edit that shows it"
@@ -329,7 +328,7 @@ HOOK
 CT_GH_HOOK="$CASE/keep-post.sh" run_render --before-coordination --rendered-out "$CASE/posted.md"
 live_body > "$CASE/live-after-post.md"
 if [ "$OUT" = "body=posted" ] && [ -f "$CASE/posted.md" ] && cmp -s "$CASE/posted.md" "$CASE/sent-body.md" \
-    && grep -qxF -- "- $CT_CORE | $CT_REPO:docs/plans/PLAN-t.md#11 | open | head=$CT_HEAD" "$CASE/posted.md"; then
+    && grep -qxF -- "- $CT_REPO#11 (open)" "$CASE/posted.md"; then
     pass "--rendered-out: on body=posted it writes the exact bytes posted"
 else
     fail "--rendered-out posted [$OUT] [$(sed -n 1,3p "$CASE/posted.md" 2>/dev/null)]"
