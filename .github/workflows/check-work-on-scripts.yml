@@ -160,7 +160,8 @@ jobs:
   # detail check's with the checkout's binary, are the
   # test-work-on-scripts@check-pr-output and @step-detail-check entries of
   # scripts/ci/build-and-test.list; the libraries' suites are
-  # test-work-on-scripts@lib in scripts/ci/static-checks.list.
+  # test-work-on-scripts@lib and its -classify and -remote-ref parts in
+  # scripts/ci/static-checks.list.
   test-work-on-scripts:
     # macOS only, and never on a pull request: each slice takes about 18
     # minutes, longer than a pull request that changes only /work-on
