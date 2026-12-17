@@ -106,8 +106,9 @@ the technical problem has five parts:
   the issue and time since last activity; the pick never chooses one; with
   nothing `free` or `own` left whose dependencies have landed, it reports that
   nothing is free and names the held ones. A `held` milestone is named silent
-  once 168 hours have passed since the latest of the issue's update time and
-  each open referencing pull request's update time. A `contested` one is
+  once 168 hours (the default; a Run `silent-hours` row sets another) have
+  passed since the latest of the issue's update time and each open
+  referencing pull request's update time. A `contested` one is
   never silent. Naming writes nothing.
 
 The only GitHub writes are adding and removing the session's own login as an
@@ -256,8 +257,9 @@ In the manager: a `take_roadmap` read and a `take_roadmap_write` between
 the reviewer hand-over into `done_handed_over`; a `release_milestone` state
 the pick facts route to when a milestone the run took is put on hold with no
 live worker.
-In `/work-on`: `work-on-open.sh` reads the issue and refuses a held one
-before any session exists; a `take_issue` read and a `take_issue_write`
+In `/work-on`: `work-on-open.sh` reads the issue, with its GitHub parent as
+the roadmap issue when the parent is in the same repository, and refuses a
+held one before any session exists; a `take_issue` read and a `take_issue_write`
 precede `setup_issue_backed`; a `release_issue` state precedes `done_blocked` when
 no pull request exists. In `/execute`: a `claim_check` state reads the plan's
 issues before `spawn_and_await` starts any.
@@ -337,7 +339,8 @@ separate timeline read.
 
 The manager shows what it doesn't hold through new fields in its pick facts
 and one `Held elsewhere:` line in its status. Silence is computed at the read
-against a fixed 168 hours, from timestamps GitHub stamps. Nothing in the
+against 168 hours unless the manager's record sets another threshold, from
+timestamps GitHub stamps. Nothing in the
 design writes anything other than the session's own login as an assignee.
 
 ## Solution Architecture
@@ -382,7 +385,8 @@ author, or the roadmap issue's assignees), `claim_via`
 open pull request closes the issue),
 `last_activity` (the latest of the issue's and each open referencing pull
 request's `updatedAt`), `age_hours` and `silent` (`true` only for `held`
-through an assignee or a pull request, with `age_hours >= 168`; a milestone
+through an assignee or a pull request, with `age_hours` at or over the
+silence threshold, 168 by default; a milestone
 held through its roadmap is waiting its turn and is never silent). The rules run in the PRD's order: closed or a
 merged closing pull request is `done`; then the assignee list decides through
 `own_of`; only an empty assignee list consults open closing pull requests,
@@ -402,12 +406,18 @@ per-user rule refines. It also holds `RE_LOGIN` and the scrubber, moved from
 **`scripts/unit-claim.sh`** (new). Read-only. Three modes over one issue:
 
 ```
-unit-claim.sh read           --issue <owner/repo#n> [--parent <owner/repo#n>] [--login L] [--allow-repos R1,R2]
+unit-claim.sh read           --issue <owner/repo#n> [--parent <owner/repo#n> | --issue-parent] [--login L] [--allow-repos R1,R2]
 unit-claim.sh verify-take    --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
 unit-claim.sh verify-release --issue <owner/repo#n> [--login L] [--allow-repos R1,R2]
 ```
 
 `--login` defaults to `gh api user --jq .login`, checked against `RE_LOGIN`.
+`SHIRABE_TEST_LOGIN` is a test setting, not a feature: when it is set and no
+`--login` is given, the reads take it as the session's login in place of `gh
+api user`, so a walkthrough with one account can play the second. An
+invalid value reads unreadable. Writes still go out under the token's
+account, so `verify-take` and `verify-release`, which check a write, ignore
+it. The manager's pick facts take it the same way.
 `--allow-repos` is a comma-separated list of `owner/repo`; an issue outside
 it exits 2. The manager passes the roadmap's own repository and the
 repositories its units already name. `/work-on` and `/execute` pass nothing:
@@ -415,11 +425,16 @@ the issue they were handed is the one they read. Without the flag no
 repository check runs.
 `--parent` names the milestone's roadmap issue, which the manager takes from
 the roadmap's file; the same GraphQL query reads its `state` and
-`assignees` under a second alias, so the read stays one call. `/work-on` and
-`/execute` pass no `--parent`: given only an issue number they have no
-roadmap file to read it from, and GitHub doesn't link a public milestone
-issue to a private roadmap's issue, so they can't see an inherited hold (a
-stated gap, below). `--allow-repos` covers the `--parent` issue's repository
+`assignees` under a second alias, so the read stays one call.
+`--issue-parent` is the open path's form: `/work-on`, given only an issue
+number, has no roadmap file, so the same query reads the issue's sub-issue
+`parent` on GitHub and takes it as the roadmap issue when it is in the
+issue's own repository; a parent in another repository, or none, reads the
+issue alone. It is the rule the held read uses for its parent, applied to the
+open path, and the two take the same answer from the same field.
+`--issue-parent` with `--parent` is a usage error. `/execute` passes neither.
+A milestone in a repository whose roadmap issue is not its GitHub parent
+still can't see an inherited hold on the open path (a stated gap, below). `--allow-repos` covers the `--parent` issue's repository
 too, so a roadmap file naming a parent outside the allowed set exits 2. The
 verify modes take no parent: they ask only whether the login is in the
 issue's own assignee list, so a milestone write GitHub silently dropped
@@ -540,7 +555,13 @@ output. No state treats a failed read as any claim.
   same `context_assignments`. A third, `release_roadmap_declined`, is where a
   crowded roadmap take goes: it removes the run's own login, and `released`
   goes to `done_declined` naming the other account. The `closed` edges into `done` don't.
-- `release_milestone`: the same pair for a milestone the manager drops.
+- `release_milestone`: the same pair for a milestone the manager drops. A
+  milestone dropped before its pull request opened is torn down with its
+  handoff comment on its issue: `teardown-handoff.sh` takes a unit named by
+  its milestone tag (`Milestone 1`) to the issue the pick facts list for that
+  tag, in the holding's repository, and refuses a handoff comment that names
+  the worker's topic, its job, session or dispatch id, or the manager's
+  session, since text on GitHub identifies no tool or run.
   `pick-facts.sh` emits `release-owed` when a unit this run took (it is in
   `coord/takes.json`) is still assigned to the login, has no live holding, and stands paused in
   the record's Standing section. The `failure` state is not a hand-back: its
@@ -652,8 +673,11 @@ roadmap and wait for their pick as before.
 
 A second account's manager on the same roadmap reads the roadmap's issue
 `held` and declines. A second account's `/work-on` handed a milestone issue
-directly reads no parent and sees `free` unless the milestone is assigned or
-has an open closing pull request; that is the stated gap.
+directly reads the issue's GitHub parent: a milestone that is a sub-issue of
+the held roadmap issue reads `held` through the roadmap and is declined with
+the roadmap issue named. A milestone with no parent in its own repository
+sees `free` unless it is assigned or has an open closing pull request; that
+is the stated gap.
 
 `/work-on 42` on an issue assigned to another account stops in
 `work-on-open.sh` with `refused=held` and the holder, before any session,
@@ -741,10 +765,11 @@ Steps 2, 3 and 4 are independent of each other once Step 1 is in place.
   issue already reads `free`, and nothing else changes.
 - A public milestone issue whose roadmap lives in a private repository is
   not linked to the roadmap's issue on GitHub, as the earlier
-  roadmap-milestone-issues work leaves it. So the parent comes from the
-  roadmap's file, which only the manager reads, and a session given only a
-  milestone's issue number can't see a hold it inherits. This design
-  accepts that gap rather than reading a link that isn't there.
+  roadmap-milestone-issues work leaves it. So the manager takes the parent
+  from the roadmap's file, and a session given only a milestone's issue
+  number takes it from the GitHub sub-issue parent where one exists in the
+  same repository. Where none exists it can't see a hold it inherits, and
+  this design accepts that gap rather than reading a link that isn't there.
 - `/work-on` handed a free-form task creates an issue for it first, so every
   `/work-on` run has an issue to take.
 - Earlier work assigns nothing: every assignee write in the product is this

@@ -42,7 +42,10 @@
 #
 # --run sets one Run key: arguments (the run's arguments as given), cap (a
 # number), parked-bound (a number: how many parked workers may wait before pick
-# dispatches nothing new, over the PARKED_BOUND variable), coordinator (the address messages to this coordinator reach: a
+# dispatches nothing new, over the PARKED_BOUND variable), silent-hours (a
+# whole number from 0 to 999999: how many hours a unit another account holds
+# goes untouched before the pick and the status name it silent, over the
+# default of 168), coordinator (the address messages to this coordinator reach: a
 # session name a worker can message, `_` allowed, or a dispatch topic; never
 # an id or a path). `store` is no Run key here (65): the record's store is
 # always the coordinator's session, and the legacy `store session` row a session
@@ -623,8 +626,8 @@ done
 case "$MODE" in
     run) [ "$KEY" != store ] || { echo "$PROG: refused: run.key: store is not a Run key this script sets; the record's store is always the coordinator's session" >&2; exit 65; }
          [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
-         case "$KEY" in arguments|cap|parked-bound|coordinator|rules|briefs|friction|reports-to|role) ;;
-             *) echo "$PROG: --run takes arguments, cap, parked-bound, coordinator, rules, briefs, friction, reports-to or role" >&2; exit 64 ;; esac ;;
+         case "$KEY" in arguments|cap|parked-bound|silent-hours|coordinator|rules|briefs|friction|reports-to|role) ;;
+             *) echo "$PROG: --run takes arguments, cap, parked-bound, silent-hours, coordinator, rules, briefs, friction, reports-to or role" >&2; exit 64 ;; esac ;;
     host) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     successor) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
                case "$SSTATUS" in dispatching|dispatched|dispatch-failed|stranded|clear) ;;
