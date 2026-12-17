@@ -3,7 +3,7 @@
 # next report: a step it can't take that goes up rather than to a person.
 #
 # Usage:
-#   report-item.sh add --session S --kind K --step STEP --target TARGET --message TEXT
+#   report-item.sh add --session S --kind K --step STEP --target TARGET --message TEXT [--for SEAT]
 #   report-item.sh list --session S
 #   report-item.sh clear --session S
 #
@@ -20,17 +20,22 @@
 #            one line
 #   message  the words the report gives the item (need-check.sh: the need's
 #            cell), one line
-#   for      the seat the report goes to, state-common.sh's
-#            lib_escalation_target: `coordinator <name>` or `a person`
+#   for      the seat the report goes to: --for when it is given (need-check.sh
+#            passes the seat it routed the need to, `dispatcher <instance>`,
+#            `the dispatcher` or `the person who started this run`), else
+#            state-common.sh's lib_escalation_target, `coordinator <name>`
+#            or `a person`, from the reports-to row and REPORTS_TO
 #   at       when the item was added, UTC (YYYY-MM-DDTHH:MM:SSZ)
 #
 # add appends one item and prints `added`; an item with the same kind, step,
 # target and for already there is kept as it is and `exists` is printed, so
 # a check that runs again doesn't add it twice. list prints the array (`[]`
 # when no item was added). clear empties it, once the report that carried the
-# items has gone, and prints `cleared`. A value that isn't one line, or is
-# over 500 characters, is a usage error. Nothing here reads a token or an
-# account name.
+# items has gone, and prints `cleared`. A value (--target, --message, --for)
+# that is empty, holds a control or format character (a line break or a
+# bidi override among them), or is over 500 characters is a usage error;
+# characters are counted as Unicode code points by jq, so the check reads
+# the same under any locale. Nothing here reads a token or an account name.
 #
 # Exit codes: 0 done; 2 a read or write failed; 64 usage.
 set -uo pipefail
@@ -39,7 +44,7 @@ PROG=report-item
 HERE=$(cd "$(dirname "$0")" && pwd)
 KEY=coord/report-items.json
 # ON holds --target: lib_escalation_target sets TARGET.
-MODE= SESSION= KIND= STEP= ON= MESSAGE=
+MODE= SESSION= KIND= STEP= ON= MESSAGE= FOR= FOR_GIVEN=0
 usage() { sed -n '/^# Usage:/,/^# The items live/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 [ $# -ge 1 ] || usage
 case "$1" in add|list|clear) MODE=$1; shift ;; *) usage ;; esac
@@ -50,21 +55,24 @@ while [ $# -gt 0 ]; do
         --step) [ $# -ge 2 ] || usage; STEP=$2; shift 2 ;;
         --target) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
         --message) [ $# -ge 2 ] || usage; MESSAGE=$2; shift 2 ;;
+        --for) [ $# -ge 2 ] || usage; FOR=$2; FOR_GIVEN=1; shift 2 ;;
         *) usage ;;
     esac
 done
 [[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
-# one_line <value>: non-empty, one line, no control character, at most 500
-# characters.
+# one_line <value>: non-empty, no control or format character (Unicode
+# categories Cc and Cf, and the line and paragraph separators), at most 500
+# code points. jq reads the value as UTF-8 whatever the locale, so neither
+# bash's character classes nor its ${#} count, both locale-bound, decide it.
 one_line() {
-    [ -n "$1" ] && [ "${#1}" -le 500 ] || return 1
-    case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+    jq -en --arg v "$1" '$v | length > 0 and length <= 500 and (test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not)' > /dev/null 2>&1
 }
 if [ "$MODE" = add ]; then
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage
     one_line "$ON" && one_line "$MESSAGE" || usage
+    [ "$FOR_GIVEN" = 0 ] || one_line "$FOR" || usage
 else
-    [ -z "$KIND$STEP$ON$MESSAGE" ] || usage
+    [ -z "$KIND$STEP$ON$MESSAGE" ] && [ "$FOR_GIVEN" = 0 ] || usage
 fi
 
 . "$HERE/state-common.sh"
@@ -96,7 +104,7 @@ case "$MODE" in
         echo cleared
         ;;
     add)
-        lib_escalation_target
+        if [ "$FOR_GIVEN" = 1 ]; then TARGET=$FOR; else lib_escalation_target; fi
         items
         if jq -e --arg k "$KIND" --arg s "$STEP" --arg t "$ON" --arg f "$TARGET" \
             'any(.[]; .kind == $k and .step == $s and .target == $t and .for == $f)' "$T/items" > /dev/null 2>&1; then

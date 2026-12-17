@@ -4351,9 +4351,11 @@ were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
-accepted the need in `coord/need.json`: before anything else, report it
-up with the progress table, `--blocked <session>=<the need>` and
-`--queue {{SESSION_NAME}}`, since nothing else shows it to a person.
+accepted the need in `coord/need.json`. When it carries `dropped`, nothing was
+raised or routed: report nothing for it and message the worker to go on.
+Otherwise, before anything else, report it up with the progress table,
+`--blocked <session>=<the need>`, `--queue {{SESSION_NAME}}` and the
+routing flag `surface` names.
 
 <!-- details -->
 
@@ -5718,7 +5720,9 @@ transition <session>` (a forced `koto next --to`), `reserved-step host <path>`
 `surfaced: blocker`. Once `surface_check` accepts it, report up at once,
 before anything else: the progress table with `--blocked <session>=<the need
 as you submitted it>` and `--queue {{SESSION_NAME}}`, which words it in the
-"Blocked on you" rows. When
+"Blocked on you" rows. When the need it stores in `coord/need.json` carries
+`dropped`, its condition was already met: nothing was raised or routed, so
+report nothing for it and message the worker to go on. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
 Pull requests are links, workers are inline code, and no commit hash is shown,
@@ -5735,13 +5739,18 @@ A merge, close or release a worker hands back because its grant doesn't cover
 it is yours first: read the posture fresh with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
 "{{SESSION_NAME}}" --no-seal`, and when it permits the step, take it yourself
-instead of surfacing it. When it doesn't and you are bound to your own dispatch,
-`surface_check` words the need for the coordinator that dispatched you, naming
-its instance, and you report up to that coordinator; pass the same dispatcher to
-the progress table as `--dispatcher <instance>` (`-` when the need names none).
-When `surface_check` words it `for <name> (reports-to)` instead, pass
-`--reports-to <name>`, so the row isn't read as a person's need.
-Only a root coordinator's reserved step goes to a person.
+instead of surfacing it. When it doesn't, `surface_check` words a reserved
+merge, close, release or teardown for your escalation target, and the progress
+table takes the flag that matches the words. Bound to your own dispatch, the
+need reads `for dispatcher <instance>` (or `for the dispatcher`): a teardown
+goes there like a merge, close or release, and you report up to that
+coordinator, passing `--dispatcher <instance>` (`-` when the need names none).
+When nothing dispatched you, it reads `for the person who started this run`:
+pass `--root`, and the row is that person's, raised in the question queue.
+When it reads `for <name> (reports-to)`, pass `--reports-to <name>`, so the
+row isn't read as a person's need. A forced transition and a host change stay
+reserved for a person, as does a step `surface_check` words `reserved for a
+person`.
 
 A need a person holds that reaches you some other way than a worker's report
 (a manager's run stuck until someone forces `koto next --to`, a host change a
