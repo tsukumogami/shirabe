@@ -288,6 +288,24 @@
 # this edit's, so main hasn't shown it yet (1); a hash the entry doesn't match
 # is refused (65). The rework row's Who is then `verdict N` or `failure N`,
 # the entry's number.
+# With held pull requests on (scripts/held-setting.sh prints held=on) and
+# TAG's recorded issue held by a pull request the fleet's record (the
+# session's fleet_id) lists in the roadmap's repository, --confirm puts the
+# done edit on that held pull request rather than on a status pull request.
+# It reads the issue through skills/execute/scripts/held/held-read.sh, which
+# reconciles the record. While the held pull request is open it must read
+# class mine with its head in this repository (else 65); TAG's Status line on
+# its branch is set (Done; on v4 the word the status table gives `finished`)
+# and committed through the contents API with the blob read with it (no
+# force), only when that changes the file. A change to the roadmap that would
+# then reach outside TAG's section, against the default branch's copy, exits
+# 3 with one next= line and commits nothing. A draft is marked ready, it
+# prints `held-edit <url>` and exits 1, with nothing synced. Once that pull
+# request has merged, --confirm needs no pending row: the default branch must
+# read TAG done, the verdict-owed and rework rows go, the record is written,
+# and the issue sync runs. With the setting off, no issue, no fleet, or no
+# entry for the issue, --confirm is as above. Test hook: RS_HELD_READ names a
+# stand-in for held-read.sh.
 # --owe-completed is the reconcile pass's write (reconcile-owe.sh): it reads
 # the roadmap at the default branch's head and, on a roadmap/v4 roadmap,
 # writes a verdict-owed Work row, Who and Next as --unit writes them, for
@@ -316,8 +334,10 @@
 # --verdict or --reopen again, which would open a second one on a new branch.
 #
 # Exit codes: 0 done (prints the pull request's URL, `verdict-owed TAG`, or the
-# session holding the record) or printed; 1 --confirm: the roadmap doesn't show it yet; 2 a
-# read failed; 10 refused about the record (no found record, one that doesn't
+# session holding the record) or printed; 1 --confirm: the roadmap doesn't show it yet
+# (with held pull requests on, after `held-edit <url>` too); 2 a
+# read failed; 3 --confirm, held: the held pull request's roadmap change
+# would reach outside TAG's section (one next= line, nothing committed); 10 refused about the record (no found record, one that doesn't
 # read back as this roadmap's, or from the write core: not open, provenance, a
 # directed transition, a writing session that isn't the record's driver); 11 a write failed; 12 the record changed between this
 # script's read and its write; 14 the record was written but its entry
@@ -1212,9 +1232,144 @@ issue_sync() {
         "$TAG" "${why:-exit-$rc}" "$ROADMAP_READ" "$tag_arg"
 }
 
+# section_blank <in> <out>: IN with TAG's block (its `### <HEAD_TAG>: `
+# heading under RM_SECTION, through the line before the next heading) replaced
+# by one fixed line, so two copies of the roadmap that differ only inside that
+# milestone's section compare equal. LF endings.
+section_blank() {
+    tr -d '\r' < "$1" | RS_TAG="$HEAD_TAG" RS_SECTION="## $RM_SECTION" awk '
+        BEGIN { tag = ENVIRON["RS_TAG"]; sect = ENVIRON["RS_SECTION"] }
+        /^## / { h = $0; sub(/[ \t]+$/, "", h); infeat = (h == sect); inblock = 0; print; next }
+        infeat && /^### / { inblock = (index($0, "### " tag ": ") == 1); if (inblock) { print "(the milestone)"; next } }
+        inblock { next }
+        { print }' > "$2" || lib_die2 "awk failed"
+}
+
+# held_confirm: with held pull requests on (scripts/held-setting.sh) and TAG's
+# issue (its `**Issue:**` on the default branch) held by a pull request this
+# fleet's record lists in the roadmap's repository, the done edit goes onto
+# that pull request instead of a status pull request of its own. The issue is
+# read through held/held-read.sh, which reconciles the record. An open held
+# pull request must read class mine with its head in this repository (else
+# 65); its branch's roadmap gets TAG's Status line set (Done, or on v4 the
+# word the table gives `finished`), committed through the contents API with
+# the file's blob read with it (held-lib.sh hl_contents_commit, never a
+# force) only when that changes the file; a roadmap whose difference from the
+# default branch's would then reach outside TAG's section is refused (3, one
+# next= line, nothing committed). A draft is marked ready, `held-edit <url>`
+# is printed, and it exits 1: the default branch doesn't show the edit yet,
+# and nothing is synced. A merged one sets HELD_MERGED, which lets --confirm
+# go on with no pending row. With the setting off, no issue, no fleet, or no
+# record entry for the issue, it returns and --confirm is unchanged.
+HELD_MERGED=0
+held_confirm() {
+    local line issue fleet read list entry num state view cross draft url branch crlf=0 next
+    line=$(bash "$HERE/../../../scripts/held-setting.sh" < /dev/null 2> /dev/null) || line=""
+    [ "$line" = held=on ] || return 0
+    lib_roadmap_at "$DEFAULT_BRANCH" "$WD/roadmap.md"
+    case $? in 0) ;; 1) lib_die2 "$(lib_roadmap_where) is not on $DEFAULT_BRANCH" ;; *) lib_die2 "cannot read $ROADMAP_READ" ;; esac
+    issue=$(bash "$HERE/../../roadmap/scripts/roadmap-issues.sh" resolve "$WD/roadmap.md" "$TAG" 2> /dev/null)
+    case $? in 0) ;; 3) return 0 ;; *) lib_die2 "cannot resolve $TAG's issue on $DEFAULT_BRANCH" ;; esac
+    [[ $issue =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+#[1-9][0-9]*$ ]] || lib_die2 "$TAG's issue reads as no owner/repo#n"
+    . "$HERE/../../execute/scripts/held/held-lib.sh" || lib_die2 "cannot load held-lib.sh"
+    fleet=$(hl_resolve_fleet "" "${RS_SESSION:-$SESSION}" 2> /dev/null) || return 0
+    [ -n "$fleet" ] || return 0
+    read=$(bash "${RS_HELD_READ:-$HERE/../../execute/scripts/held/held-read.sh}" --issue "$issue" --fleet "$fleet" < /dev/null 2> /dev/null) \
+        || lib_die2 "held-read.sh could not read $issue"
+    list=$(hl_list_held "$fleet" "${REPO%%/*}" "${REPO#*/}" 2> /dev/null) || lib_die2 "cannot list the fleet's record for $REPO"
+    entry=$(printf '%s' "$list" | jq -c --arg i "$issue" \
+        'select((.issue // "" | ascii_downcase) == ($i | ascii_downcase) and (.state == "held" or .state == "merged"))' | tail -1)
+    [ -n "$entry" ] || return 0
+    num=$(printf '%s' "$entry" | jq -r .number)
+    state=$(printf '%s' "$entry" | jq -r .state)
+    view=$(gh pr view "$num" --repo "$REPO" --json state,headRefName,isCrossRepository,isDraft,url < /dev/null 2> /dev/null) \
+        || lib_die2 "cannot read $REPO#$num"
+    [ "$(printf '%s' "$view" | jq -r .state)" = MERGED ] && state=merged
+    if [ "$state" = merged ]; then
+        HELD_MERGED=1
+        return 0
+    fi
+    [ "$(printf '%s' "$view" | jq -r .state)" = OPEN ] || return 0
+    cross=$(printf '%s' "$view" | jq -r .isCrossRepository)
+    draft=$(printf '%s' "$view" | jq -r .isDraft)
+    url=$(printf '%s' "$view" | jq -r .url)
+    branch=$(printf '%s' "$view" | jq -r .headRefName)
+    [ "$cross" = false ] || refuse "$TAG's held pull request $url has its head in another repository; its done edit is not committed there"
+    awk -v want="pr=$REPO#$num" '
+        tolower($1) == tolower(want) && $2 == "class=mine" && $0 !~ / via=roadmap/ { f = 1 }
+        END { exit !f }' <<< "$read" \
+        || refuse "$url is not read as this fleet's own pull request for $issue (held-read.sh); its done edit is not committed there"
+    # The roadmap on the held branch, with the blob the commit replaces.
+    gh api --method GET "repos/$REPO/contents/$ROADMAP_READ?ref=$branch" > "$WD/held.json" 2> "$WD/c.err" < /dev/null \
+        || lib_die2 "cannot read $ROADMAP_READ on $branch: $(lib_scrub < "$WD/c.err")"
+    BLOB=$(jq -r '.sha // empty' "$WD/held.json")
+    [[ $BLOB =~ $RE_SHA ]] || lib_die2 "$ROADMAP_READ's blob sha on $branch is not a sha"
+    jq -r '.content // ""' "$WD/held.json" > "$WD/held.b64" && lib_b64d "$WD/held.b64" "$WD/held.md" || lib_die2 "cannot decode $ROADMAP_READ on $branch"
+    grep -q $'\r' "$WD/held.md" && crlf=1
+    words_read "$WD/held.md"
+    feature_read "$WD/held.md"
+    [ -n "$FEATURE" ] || refuse "$TAG is not a milestone of $ROADMAP_READ on $branch"
+    local st want
+    st=$(printf '%s' "$FEATURE" | jq -r '.status // empty')
+    if [ "$(lib_status_family "$RM_SCHEMA")" = v4 ]; then
+        want=$(lib_status_move "$st" finished) || lib_die2 "cannot read the status table"
+        [ -n "$want" ] || want=$st
+    else
+        want=Done
+    fi
+    if [ "$(printf '%s' "$FEATURE" | jq -r '(.done == true) or (.satisfies == true)')" = true ]; then
+        cp "$WD/held.md" "$WD/held.new"
+    else
+        BE_SRC="$WD/held.md" block_edit "$WD/held.new" "$want" "" "" ""
+        [ "$crlf" = 1 ] && { sed 's/$/\r/' "$WD/held.new" > "$WD/held.crlf" && mv "$WD/held.crlf" "$WD/held.new"; }
+    fi
+    # The whole pull request's change to the roadmap stays inside TAG's
+    # section: the default branch's copy and the edited one compare equal
+    # with that section blanked.
+    section_blank "$WD/roadmap.md" "$WD/base.blank"
+    section_blank "$WD/held.new" "$WD/held.blank"
+    if ! cmp -s "$WD/base.blank" "$WD/held.blank"; then
+        echo "$PROG: $url changes $ROADMAP_READ outside $HEAD_TAG's section; its done edit is not committed" >&2
+        printf 'next=keep the changes to %s on %s inside %s'"'"'s section, then run --confirm %s again\n' "$ROADMAP_READ" "$branch" "$HEAD_TAG" "$TAG"
+        exit 3
+    fi
+    if ! cmp -s "$WD/held.md" "$WD/held.new"; then
+        next=$(hl_contents_commit "$REPO" "$branch" "$ROADMAP_READ" "$WD/held.new" "docs(roadmap): mark $HEAD_TAG $want" "$BLOB" 2> "$WD/w.err")
+        case $? in
+            0) ;;
+            3) echo "$PROG: $branch moved while its done edit was written; run --confirm $TAG again" >&2; exit 11 ;;
+            *) echo "$PROG: the done edit's commit to $branch failed: $(lib_scrub < "$WD/w.err")" >&2; exit 11 ;;
+        esac
+    fi
+    if [ "$draft" = true ]; then
+        gh pr ready "$num" --repo "$REPO" > /dev/null 2> "$WD/w.err" < /dev/null \
+            || { echo "$PROG: marking $url ready failed: $(lib_scrub < "$WD/w.err")" >&2; exit 11; }
+    fi
+    printf 'held-edit %s\n' "$url"
+    echo "$PROG: $TAG's done edit is on its held pull request $url; it isn't on $DEFAULT_BRANCH until that merges" >&2
+    exit 1
+}
+
 case "$MODE" in
 confirm|drop)
+    [ "$MODE" = confirm ] && held_confirm
     ROW=$(jq -c --arg t "$TAG" "$JQ_TAG_KEY"'[.[] | select((.unit | tag_key) == ($t | tag_key))][0] // empty' "$WD/pending.json")
+    if [ -z "$ROW" ] && [ "$HELD_MERGED" = 1 ]; then
+        # The held pull request carried TAG's done edit and merged: no
+        # status pull request was opened, so there is no row. The default
+        # branch must read TAG done; the verdict-owed and rework rows go.
+        lib_roadmap_words "$WD/roadmap.md"
+        HEAD_TAG=$(lib_heading_tag "$TAG")
+        feature_read "$WD/roadmap.md"
+        ST=$(printf '%s' "$FEATURE" | jq -r '.status // empty')
+        [ "$(printf '%s' "$FEATURE" | jq -r '(.done == true) or (.satisfies == true)')" = true ] \
+            || { echo "$PROG: $TAG reads ${ST:-no status} on $DEFAULT_BRANCH; its held pull request merged without its done edit" >&2; exit 1; }
+        without_row "$WD/next.json" true
+        write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its held pull request merged with its done edit, and the record no longer holds $TAG's verdict owed."
+        issue_sync
+        printf '%s\n' "$ES"
+        exit 0
+    fi
     [ -n "$ROW" ] || refuse "no roadmap pull request is pending for $TAG"
     ACTION=$(printf '%s' "$ROW" | jq -r .action)
     PRL=$(printf '%s' "$ROW" | jq -r .pull_request)

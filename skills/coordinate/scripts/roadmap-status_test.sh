@@ -73,6 +73,15 @@
 # issue-sync-failed with the command that redoes it, and the exit code is
 # the one the confirmation had.
 #
+# With held pull requests on and MV1's issue held by the fleet's draft:
+# --confirm commits MV1's Status line onto the held branch (one contents
+# commit, no pull request opened, only that line changed), marks the draft
+# ready, prints held-edit and exits 1 with no issue write, and run again
+# commits nothing; a change outside MV1's section exits 3 with one next=; a
+# cross-repository head, or one held-read.sh doesn't read as mine, is 65;
+# once the held pull request merged it clears the verdict-owed row with no
+# pending row and syncs the issue; held off is unchanged.
+#
 # Every verdict and failure is a session entry (state-entry.sh --on none),
 # given as --entry N and posted on the pull request its edit opens, whose
 # comment the Progress line cites; roadmap-status-entry_test.sh covers that
@@ -975,6 +984,89 @@ db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' 
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
 eq "--confirm prints reopened for MV1's issue" "0|reopened acme/widgets#41|$SR" "$rc|${OUT//$'\n'/|}"; [ $rc = 0 ] || cat "$T/err"
 eq "  ... and the issue is open" "OPEN" "$(cat "$RI_GH/issues/acme_widgets_41.state")"
+
+# ---- --confirm with held pull requests on: the done edit on the held PR -----
+# MV1's issue acme/widgets#41 is held by the fleet's draft acme/widgets#9 on
+# docs/plugin-system, whose roadmap reads MV1 In progress. held-read.sh is a
+# stand-in answering class mine for #9.
+HF=0123456789abcdef0123456789abcdef
+HB=docs/plugin-system
+HRM=docs/roadmaps/ROADMAP-plugin-system.md
+cat > "$T/held-read" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${HELD_READ_OUT:-holder=mine
+pr=acme/widgets#9 class=mine silent=no}"
+EOF
+chmod +x "$T/held-read"
+# held_seed <MV1 status on main> [record-json]: main and the held branch read
+# MVI with MV1 at that status (main) and In progress (the branch); the
+# session's fleet holds #9 for MV1's issue; the record holds MV1's
+# verdict-owed row and no pending row.
+held_seed() {
+    mv_seed "${2:-$(record_json roadmap plugin-system | jq -c --arg d "$TODAY" '.work = [{item: "MV1", kind: "verdict-owed", who: "none", next: ("verdict owed since " + $d), wakes: "0", updated: "2026-09-26T07:00Z"}]')}"
+    db '.files["acme/widgets"]["main:" + $p] = $r' --arg p "$HRM" \
+        --arg r "$(printf '%s\n' "$MVI" | awk -v s="$1" '!d && /^\*\*Status:\*\* In progress$/ { print "**Status:** " s; d = 1; next } { print }')"
+    db '.branches["acme/widgets"][$b] = "c000000000000000000000000000000000000009" | .files["acme/widgets"][$b + ":" + $p] = $r
+        | .prs += [{repo: "acme/widgets", number: 9, title: "docs: plugin system", body: "x", state: "OPEN", isDraft: true,
+                    isCrossRepository: false, baseRefName: "main", headRefName: $b, headRefOid: "c000000000000000000000000000000000000009", author: "coord"}]' \
+        --arg b "$HB" --arg p "$HRM" --arg r "$MVI"
+    mkdir -p "$KOTO_STORE/context/$SR" "$KOTO_STORE/context/fleet-$HF/held/acme/widgets"
+    printf '%s' "$HF" > "$KOTO_STORE/context/$SR/fleet_id"
+    jq -nc --arg b "$HB" '{branch: $b, issue: "acme/widgets#41", number: 9, plan: null, repo: "acme/widgets", state: "held"}' \
+        > "$KOTO_STORE/context/fleet-$HF/held/acme/widgets/9.json"
+    ri_world
+    reset_calls
+}
+held_confirm() { OUT=$(SHIRABE_HELD_PR=on RS_HELD_READ="$T/held-read" bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?; }
+held_branch() { jq -r --arg k "$HB:$HRM" '.files["acme/widgets"][$k]' "$GH_DB"; }
+
+echo "== --confirm, held: the done edit goes onto the open held pull request =="
+held_seed "In progress"
+held_confirm
+eq "--confirm prints held-edit and exits 1" "1|held-edit https://github.com/acme/widgets/pull/9" "$rc|$OUT"
+eq "  ... no pull request opened, one contents commit on the held branch" "0 1" \
+    "$(grep -c 'pr create' "$GH_DB.calls") $(grep -c "PUT repos/acme/widgets/contents/$HRM" "$GH_DB.calls")"
+eq "  ... the held branch reads MV1 Done, and only that line changed" "1" \
+    "$(diff <(printf '%s\n' "$MVI") <(held_branch) | grep -c '^[<>]' | awk '{ print ($1 == 2) }')"
+grep -q '^> \*\*Status:\*\* Done$' <(diff <(printf '%s\n' "$MVI") <(held_branch)) && ok "  ... MV1's Status line reads Done" \
+    || bad "  ... MV1's Status line reads Done" "$(diff <(printf '%s\n' "$MVI") <(held_branch))"
+eq "  ... the draft is marked ready" "false" "$(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+eq "  ... no issue write and the verdict-owed row stays" "|verdict owed since $TODAY" "$(ri_writes)|$(owed MV1 | cut -d'|' -f2)"
+held_confirm
+eq "  ... run again: held-edit again, no second commit" "1 0" "$rc $(grep -c "PUT repos/acme/widgets/contents/$HRM" "$GH_DB.calls" | awk '{ print $1 - 1 }')"
+
+echo "== --confirm, held: a change outside MV1's section is refused =="
+held_seed "In progress"
+db '.files["acme/widgets"][$k] |= sub("The host answers on its public name."; "The host answers on any name.")' --arg k "$HB:$HRM"
+held_confirm
+eq "--confirm exits 3 with one next= line" "3 1" "$rc $(grep -c '^next=' <<<"$OUT")"
+eq "  ... nothing committed and the draft left a draft" "0 true" \
+    "$(grep -c 'PUT repos' "$GH_DB.calls") $(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+
+echo "== --confirm, held: a held pull request from another repository is refused =="
+held_seed "In progress"
+db '(.prs[] | select(.number == 9) | .isCrossRepository) = true'
+held_confirm
+eq "--confirm exits 65, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held: a pull request held-read.sh doesn't read as mine is refused =="
+held_seed "In progress"
+HELD_READ_OUT="holder=other
+pr=acme/widgets#9 class=cant-tell silent=no" held_confirm
+eq "--confirm exits 65, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held: once the held pull request merged =="
+held_seed Done
+db '(.prs[] | select(.number == 9) | .state) = "MERGED"'
+held_confirm
+eq "--confirm closes the issue after the merge and prints the session" "0|closed acme/widgets#41 completed|$SR" "$rc|${OUT//$'\n'/|}"
+[ $rc = 0 ] || cat "$T/err"
+eq "  ... the verdict-owed row is cleared, no pull request opened" "none 0" "$(owed MV1) $(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held off: unchanged =="
+held_seed "In progress"
+OUT=$(SHIRABE_HELD_PR=off RS_HELD_READ="$T/held-read" bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm refuses with no pending row, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
 PATH=$PATH_BEFORE
 
 done_tests roadmap-status_test
