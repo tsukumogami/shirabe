@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# roadmap-held_test.sh -- roadmap-held.sh, the roadmap's own held pull
+# request, against the coordinate gh and koto stand-ins with the held scripts
+# stood in (HELD_SCRIPTS_DIR). No case reaches GitHub.
+#
+# Covers:
+#   take: the setting off, a roadmap with no issue, and a discipline run are
+#     held=off with no held script called; on, held-open.sh runs on the
+#     roadmap's issue and docs/roadmap-<n>, and coord/held.json maps the issue
+#     to its pull request; run again it passes the reuse through; held-open's
+#     exit 3 or 4 declines (3) with its next= and writes nothing; its failure
+#     is 2; an issue outside the roadmap's repository is refused (2) before
+#     any held script runs; --seal prints one token sealed to
+#     roadmap_held_take, the detail in coord/roadmap_held.json.
+#   check: held=ok on an open, linked pull request the race check keeps; the
+#     setting changed (9) both ways; closed (6), merged (7), no longer linked
+#     (8, a via=roadmap line not counting), held-check's withdraw and its 3
+#     declined (3, yielded_to= passed through), a failed read (2, nothing
+#     written); a declined token under --seal writes failure_reason.
+#   every case: no title, body or commit message carries a marker, a tool's
+#     name or the session's id.
+#
+# Usage: bash skills/coordinate/scripts/roadmap-held_test.sh
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
+. "$HERE/testdata/test-lib.sh"
+RH="$HERE/roadmap-held.sh"
+CL="$HERE/coord-log.sh"
+
+# The held scripts, stood in: each logs its arguments to $FX/calls, prints
+# $FX/<name>.out and exits with $FX/<name>.rc (0 and nothing when absent).
+FX="$T/held"
+mkdir -p "$FX"
+for s in held-open held-read held-check held-mark; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n[ -f "%s/%s.out" ] && cat "%s/%s.out"\nexit "$(cat "%s/%s.rc" 2>/dev/null || echo 0)"\n' \
+        "$s" "$FX" "$FX" "$s" "$FX" "$s" "$FX" "$s" > "$FX/$s.sh"
+done
+export HELD_SCRIPTS_DIR="$FX"
+stand() { # stand <script> <rc> [<output>]
+    echo "$2" > "$FX/$1.rc"
+    printf '%s' "${3-}" > "$FX/$1.out"
+}
+held_calls() { grep -c -- "$1" "$FX/calls" 2>/dev/null || true; }
+ctx() { cat "$KOTO_STORE/context/$S/$1" 2>/dev/null; }
+put() { printf '%s' "$2" > "$T/put"; koto context add "$S" "$1" --from-file "$T/put" > /dev/null; }
+
+RP=docs/roadmaps/ROADMAP-plugin-system.md
+S=coordinate-roadmap-plugin-system-20260926T080000Z
+roadmap() { # roadmap <status> <ms1> <ms2>
+    printf -- '---\nschema: roadmap/v3\nstatus: %s\nissue: acme/widgets#100\n---\n\n# ROADMAP: plugin system\n\n## Status\n\n%s\n\n## Milestones\n\n### Milestone 1: Loader\n**Issue:** acme/widgets#101\n**Dependencies:** None\n**Status:** %s\n\n### Milestone 2: Registry\n**Issue:** acme/widgets#102\n**Dependencies:** Milestone 1\n**Status:** %s\n' "$1" "$1" "$2" "$3"
+}
+file_at() { db '.files["acme/widgets"][$k] = $t' --arg k "$1:$2" --arg t "$3"; }
+pr_add() { # pr_add <n> <state> <draft> [<head-branch>]
+    db '.prs += [{repo: "acme/widgets", number: $n, title: "Plugin system", body: "Closes #100.", state: $s, isDraft: $d,
+        isCrossRepository: false, baseRefName: "main", headRefName: $h, headRefOid: $o, author: "coord", editor: null}]
+        | .branches["acme/widgets"][$h] = $o' \
+        --argjson n "$1" --arg s "$2" --argjson d "$3" --arg h "${4:-docs/roadmap-100}" --arg o "$SHA_HEAD"
+}
+# fresh [<scope>]: a new run, the setting on, the roadmap's issue stored.
+fresh() {
+    rm -rf "$KOTO_STORE/sessions/$S" "$KOTO_STORE/context/$S"
+    : > "$FX/calls"; rm -f "$FX"/*.out "$FX"/*.rc
+    db_init
+    file_at main "$RP" "$(roadmap Active Done 'In progress')"
+    found_session "$S" "$(roadmap_vars plugin-system)"
+    seed_session "$S" "$(record_json roadmap plugin-system)"
+    put coord/roadmap_issue acme/widgets#100
+    export SHIRABE_HELD_PR=on
+}
+run() { bash "$RH" "$@" --session "$S" > "$T/out" 2> "$T/err"; RC=$?; }
+out() { sed -n "s/^$1=//p" "$T/out" | sed -n 1p; }
+OPENED='pr=acme/widgets#200
+url=https://github.com/acme/widgets/pull/200
+state=held
+'
+# held: the take has recorded #200 for the roadmap's issue.
+held() { put coord/held.json '{"acme/widgets#100":"acme/widgets#200"}'; }
+LINKED='holder=mine
+pr=acme/widgets#200 class=mine silent=no
+'
+
+echo "== take =="
+fresh
+export SHIRABE_HELD_PR=off
+run take
+eq "the setting off is held=off, exit 0" "0 off" "$RC $(out held)"
+eq "  ... and calls no held script" 0 "$(held_calls held-)"
+unset SHIRABE_HELD_PR
+run take
+eq "the setting unset is held=off too" "0 off" "$RC $(out held)"
+export SHIRABE_HELD_PR=on
+put coord/roadmap_issue none
+run take
+eq "a roadmap that names no issue is held=off" "0 off 0" "$RC $(out held) $(held_calls held-)"
+
+fresh
+stand held-open 0 "$OPENED"
+run take
+eq "take opens the held pull request: held=taken, exit 0" "0 taken acme/widgets#200" "$RC $(out held) $(out pr)"
+eq "  ... through held-open.sh on the roadmap's issue and docs/roadmap-100" 1 \
+    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --session $S$")"
+eq "  ... and coord/held.json maps the issue to it" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
+eq "  ... printing its url" https://github.com/acme/widgets/pull/200 "$(out url)"
+put coord/held.json '{"acme/widgets#101":"acme/widgets#201"}'
+run take
+eq "take resumes: run again it passes held-open's reuse through" "0 taken" "$RC $(out held)"
+eq "  ... keeping a milestone's entry beside the roadmap's" '{"acme/widgets#101":"acme/widgets#201","acme/widgets#100":"acme/widgets#200"}' \
+    "$(ctx coord/held.json | jq -c .)"
+eq "  ... and makes no GitHub write of its own" "" "$(grep -E '^(issue|pr) (edit|create|close|ready|merge)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls")"
+
+for rc in 3 4; do
+    fresh
+    stand held-open "$rc" 'yielded_to=acme/widgets#150
+next=acme/widgets#150 holds acme/widgets#100; take another roadmap
+'
+    run take
+    eq "held-open exit $rc declines: exit 3, held=declined" "3 declined" "$RC $(out held)"
+    eq "  ... passing yielded_to and next through" "acme/widgets#150|acme/widgets#150 holds acme/widgets#100; take another roadmap" "$(out yielded_to)|$(out next)"
+    eq "  ... and writes nothing to coord/held.json" "" "$(ctx coord/held.json)"
+done
+fresh
+stand held-open 2 'next=check gh and tick again
+'
+run take
+eq "a held-open failure is exit 2, with its next=" "2 check gh and tick again" "$RC $(out next)"
+eq "  ... and nothing recorded" "" "$(ctx coord/held.json)"
+fresh
+put coord/roadmap_issue acme/gadgets#100
+run take
+eq "an issue outside the roadmap's repository is refused (2)" 2 "$RC"
+eq "  ... before any held script runs" 0 "$(held_calls held-)"
+put coord/roadmap_issue 'acme/widgets#1x'
+run take
+eq "an issue that isn't owner/repo#n is refused (2)" "2 0" "$RC $(held_calls held-)"
+
+fresh
+stand held-open 0 "$OPENED"
+log_to "$S" take_roadmap_write roadmap_held_take
+run take --seal
+TOK=$(cat "$T/out")
+eq "--seal prints one sealed token" "held-taken acme/widgets/200" "${TOK% sealed:*}"
+bash "$CL" check --session "$S" --state roadmap_held_take --sealed "$TOK" > /dev/null \
+    && ok "  ... sealed to roadmap_held_take" || bad "  ... sealed to roadmap_held_take" "$TOK"
+eq "  ... the lines on stderr" taken "$(sed -n 's/^held=//p' "$T/err")"
+eq "  ... and the detail in coord/roadmap_held.json" "take held-taken" "$(ctx coord/roadmap_held.json | jq -r '"\(.subcommand) \(.verdict)"')"
+
+echo "== discipline =="
+SD=coordinate-discipline-ci-health-20260926T070000Z
+found_session "$SD" "$(discipline_vars ci-health)"
+bash "$RH" take --session "$SD" > "$T/out" 2>&1; RC=$?
+eq "a discipline run has nothing to hold" "0 off" "$RC $(out held)"
+bash "$RH" check --session "$SD" > "$T/out" 2>&1; RC=$?
+eq "  ... nor to check" "0 off" "$RC $(out held)"
+
+echo "== check =="
+fresh; held; pr_add 200 OPEN true
+stand held-read 0 "$LINKED"
+run check
+eq "check reads ok on an open, linked pull request" "0 ok acme/widgets#200" "$RC $(out held) $(out pr)"
+eq "  ... reading the roadmap's issue and the race check" "1 1" \
+    "$(held_calls "^held-read --issue acme/widgets#100 --session $S$") $(held_calls "^held-check --pr acme/widgets#200 --session $S$")"
+put coord/roadmap_issue none
+run check
+eq "a roadmap with no issue checks held=off" "0 off" "$RC $(out held)"
+
+fresh; held; pr_add 200 OPEN true
+export SHIRABE_HELD_PR=off
+run check
+eq "a pull request recorded while the setting now reads off: 9" "9 setting-changed" "$RC $(out held)"
+case "$(out next)" in *"acme/widgets#200"*) ok "  ... next= names it" ;; *) bad "  ... next= names it" "$(cat "$T/out")" ;; esac
+eq "  ... with nothing read on GitHub" "" "$(cat "$GH_DB.calls")"
+rm -rf "$KOTO_STORE/context/$S/coord/held.json"
+run check
+eq "the setting off with nothing recorded is held=off" "0 off" "$RC $(out held)"
+export SHIRABE_HELD_PR=on
+run check
+eq "the setting on with nothing recorded: 9" "9 setting-changed" "$RC $(out held)"
+
+fresh; held; pr_add 200 CLOSED true
+run check
+eq "a closed pull request: 6" "6 closed" "$RC $(out held)"
+fresh; held; pr_add 200 MERGED true
+run check
+eq "a pull request merged before close-out: 7" "7 merged-early" "$RC $(out held)"
+eq "  ... with no held read" 0 "$(held_calls held-read)"
+fresh; held; pr_add 200 OPEN true
+stand held-read 0 'holder=free
+'
+run check
+eq "an open pull request no longer closing the issue: 8" "8 unlinked" "$RC $(out held)"
+case "$(out next)" in *'"Closes #100"'*) ok "  ... next= names the closing line to restore" ;; *) bad "  ... next= names the closing line to restore" "$(cat "$T/out")" ;; esac
+stand held-read 0 'holder=mine
+pr=acme/widgets#200 class=mine silent=no via=roadmap
+'
+run check
+eq "  ... a via=roadmap line doesn't count as linked" 8 "$RC"
+eq "  ... and no race check ran" 0 "$(held_calls held-check)"
+
+fresh; held; pr_add 200 OPEN true
+stand held-read 0 "$LINKED"
+stand held-check 4 'state=withdrawn
+yielded_to=acme/widgets#150
+next=acme/widgets#150 holds acme/widgets#100; hand the roadmap back
+'
+run check
+eq "held-check's withdraw declines: 3" "3 declined acme/widgets#150" "$RC $(out held) $(out yielded_to)"
+stand held-check 3 'next=the record does not hold acme/widgets#200
+'
+run check
+eq "held-check's 3 declines too" "3 declined" "$RC $(out held)"
+stand held-check 2 'next=tick again
+'
+run check
+eq "held-check's failure is 2" 2 "$RC"
+rm -f "$FX/held-check.rc" "$FX/held-check.out"
+stand held-read 2 'next=check gh and tick again
+'
+run check
+eq "a failed held read is 2, with its next=" "2 check gh and tick again" "$RC $(out next)"
+db '.fail = [{match: "pr view", rc: 1, stderr: "gh: HTTP 502"}]'
+run check
+eq "a failed pull request read is 2" 2 "$RC"
+eq "  ... and nothing was written" "" "$(grep -E '^(issue|pr) (edit|create|close|ready|merge)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls")"
+
+fresh; held; pr_add 200 CLOSED true
+log_to "$S" dispatch_check roadmap_held_check
+run check --seal
+TOK=$(cat "$T/out")
+eq "a closed pull request seals held-closed" "held-closed acme/widgets/200" "${TOK% sealed:*}"
+case "$(ctx failure_reason)" in "roadmap_held_check: https://github.com/acme/widgets/pull/200 was closed"*) ok "  ... and writes failure_reason" ;; *) bad "  ... and writes failure_reason" "$(ctx failure_reason)" ;; esac
+
+echo "== no identifying text =="
+HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)
+eq "no title or body carries a marker, a tool's name or the session" "" "$HITS"
+
+bash "$RH" check > /dev/null 2>&1; eq "no --session is a usage error" 64 $?
+bash "$RH" frob --session "$S" > /dev/null 2>&1; eq "an unknown subcommand is a usage error" 64 $?
+
+done_tests roadmap-held

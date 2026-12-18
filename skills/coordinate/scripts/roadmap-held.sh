@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# roadmap-held.sh -- the roadmap's own held pull request: the one pull request
+# that closes the roadmap's issue while a manager drives the roadmap
+# (docs/designs/DESIGN-roadmap-held-pull-request.md).
+#
+# With the held pull request setting on (scripts/held-setting.sh prints
+# held=on), a manager holds a unit only while a pull request closing its
+# issue is open. take-check.sh opens one for each milestone it takes and
+# closes the recorded ones at every release; this script opens, keeps and
+# finishes the roadmap's, beside the milestones' in the roadmap's repository,
+# through the held scripts under skills/execute/scripts/held/.
+#
+# Every subcommand reads, in order and before any GitHub call: the run's
+# facts (coord-log.sh vars), the setting, the roadmap's issue (session key
+# coord/roadmap_issue, stored by start-check.sh) and the roadmap's entry in
+# coord/held.json ({"<issue ref>": "<pr ref>"}, take-check.sh's shape). Each
+# value is checked against its grammar first, and the roadmap's issue must be
+# in the roadmap's own repository. A discipline run, or a roadmap that names
+# no issue, has nothing to hold: every subcommand prints held=off and exits 0.
+#
+#   take       with the setting off, held=off. Otherwise held-open.sh on the
+#              roadmap's issue, branch docs/roadmap-<n>: it reuses a pull
+#              request the record holds and runs the race read itself. Exit 0
+#              records the pull request in coord/held.json and prints
+#              held=taken; its exit 3 or 4 is declined (3).
+#   check      the held pull request's state: the setting changed under the
+#              run (9: a pull request recorded while it reads off, or none
+#              recorded while it reads on); closed (6); merged (7); open but
+#              no longer among the issue's open closing pull requests as
+#              held-read.sh prints them (8). Then held-check.sh, whose
+#              withdraw (its exit 4) is declined (3). Prints held=ok.
+#
+# Usage:
+#   roadmap-held.sh take  --session S [--seal]
+#   roadmap-held.sh check --session S [--seal]
+#
+# Output: key=value lines on stdout, held=<word> first; every non-zero exit
+# prints one next= line. With --seal the lines go to stderr, the detail to
+# context key coord/roadmap_held.json ({subcommand, verdict, lines}), a
+# declined verdict's reason to failure_reason, and stdout carries one verdict
+# token sealed to the subcommand's state (coord-log.sh seal), which the
+# template captures and coord-verdict.sh routes:
+#   take   roadmap_held_take    held-off, held-taken, held-declined
+#   check  roadmap_held_check   held-off, held-ok, held-declined, held-closed,
+#                               held-merged-early, held-unlinked,
+#                               held-setting-changed
+# A token is the word, then the pull request as owner/repo/n when there is
+# one (a koto capture can't hold `#`).
+#
+# Exit codes: 0 success; 2 a read failed or a value didn't check, nothing
+# written; 3 declined; 6 the held pull request was closed; 7 it was merged
+# before close-out; 8 it no longer closes the roadmap's issue; 9 the setting
+# changed; 64 usage. With --seal, 3 and 6 to 9 print their token and exit 0;
+# 2 and 64 stay as they are, so the state's fallback names the failure.
+#
+# GitHub: gh pr view (state, draft, head, url) and what the held scripts call.
+#
+# Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
+# held-read.sh and held-check.sh.
+#
+# Requires: bash 3.2+, gh, jq, koto.
+set -uo pipefail
+
+PROG=roadmap-held
+HERE=$(cd "$(dirname "$0")" && pwd)
+HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
+SETTING="$HERE/../../../scripts/held-setting.sh"
+# NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
+# and lib_emit read them under set -u: they must be set before it is sourced.
+SESSION= SCOPE= NAME= REPO=
+NO_SEAL=1 SEAL=0
+SUB=${1-}
+[ $# -gt 0 ] && shift
+
+usage() {
+    sed -n '/^# Usage:/,/^# Output:/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
+    echo "next=run roadmap-held.sh take|check --session S [--seal]"
+    exit 64
+}
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
+        --seal) SEAL=1; shift ;;
+        *) usage ;;
+    esac
+done
+[ -n "$SESSION" ] || usage
+case "$SUB" in
+    take) STATE=roadmap_held_take ;;
+    check) STATE=roadmap_held_check ;;
+    *) usage ;;
+esac
+. "$HERE/state-common.sh"
+lib_facts
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-held.XXXXXX") || exit 2
+trap 'rm -rf "$T"' EXIT
+: > "$T/out"
+
+RH_RE_REF='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,9})$'
+PR= PRN= RMI= RMN=
+
+line() { sed -n "s/^$1=//p" "$2" | sed -n 1p; }
+say() { printf '%s\n' "$*" >> "$T/out"; }
+ctx_get() {
+    "$KOTO" context exists "$SESSION" "$1" > /dev/null 2>&1 || return 1
+    "$KOTO" context get "$SESSION" "$1" > "$2" 2> /dev/null || fail "koto context get $1 failed" "check koto and tick again"
+}
+ctx_put() {
+    "$KOTO" context add "$SESSION" "$1" --from-file "$2" > /dev/null 2>&1 \
+        || fail "koto context add $1 failed" "check koto and tick again"
+}
+
+# fail <reason> <next> [<rc>]: a read failed or a value didn't check (2), or a
+# write failed part way (5). Never sealed.
+fail() {
+    echo "$PROG: $1" >&2
+    say "next=$2"
+    cat "$T/out"
+    exit "${3:-2}"
+}
+
+# finish <word> <rc> [<next>]: the verdict. Plainly, the lines and the exit
+# code; with --seal, the lines on stderr and the sealed token on stdout.
+finish() {
+    local word=$1 rc=$2 tok
+    { printf 'held=%s\n' "${word#held-}"; cat "$T/out"; } > "$T/lines"
+    [ -n "${3-}" ] && printf 'next=%s\n' "$3" >> "$T/lines"
+    if [ "$SEAL" = 0 ]; then
+        cat "$T/lines"
+        exit "$rc"
+    fi
+    cat "$T/lines" >&2
+    jq -n --arg s "$SUB" --arg v "$word" --rawfile l "$T/lines" \
+        '{subcommand: $s, verdict: $v, lines: ($l | split("\n") | map(select(. != "")))}' > "$T/detail.json" \
+        || fail "jq failed" "check jq and tick again"
+    if [ "$rc" -ne 0 ]; then
+        printf '%s: %s\n' "$STATE" "$(line next "$T/lines")" > "$T/reason"
+        ctx_put failure_reason "$T/reason"
+    fi
+    tok=$word
+    [ -n "$PR" ] && tok="$word ${PR%#*}/${PR##*#}"
+    NO_SEAL=0
+    lib_emit "$STATE" "$tok" coord/roadmap_held.json "$T/detail.json"
+}
+
+# setting_read: SETTING_ON 1 or 0. A setting that can't be read is a failed
+# read.
+setting_read() {
+    local s
+    s=$(bash "$SETTING" < /dev/null 2> "$T/setting.err") || {
+        fail "the held pull request setting can't be read" "$(sed -n 's/^next=//p' <<< "$s" | sed -n 1p)"
+    }
+    case "$s" in
+        held=on) SETTING_ON=1 ;;
+        held=off*) SETTING_ON=0 ;;
+        *) fail "the held pull request setting read as [$s]" "set SHIRABE_HELD_PR to on or off" ;;
+    esac
+}
+
+# roadmap_issue: RMI, the roadmap's issue, "" when it names none or the run is
+# a discipline rotation; RMN its number. It must be in the roadmap's own
+# repository.
+roadmap_issue() {
+    RMI= RMN=
+    [ "$SCOPE" = roadmap ] || return 0
+    ctx_get coord/roadmap_issue "$T/rmi" && RMI=$(tr -d '\n\r' < "$T/rmi")
+    [ "$RMI" = none ] && RMI=
+    [ -n "$RMI" ] || return 0
+    [[ $RMI =~ $RH_RE_REF ]] || fail "the roadmap's issue [$RMI] is not owner/repo#n" "fix the roadmap's frontmatter issue"
+    RMN=${BASH_REMATCH[2]}
+    [ "${BASH_REMATCH[1]}" = "$REPO" ] \
+        || fail "the roadmap's issue $RMI is not in the roadmap's repository $REPO" "move the roadmap's issue to $REPO, or name one there"
+}
+
+# held_pr: PR, the pull request coord/held.json records for the roadmap's
+# issue ("" when none), and PRN its number.
+held_pr() {
+    PR= PRN=
+    [ -n "$RMI" ] || return 0
+    ctx_get coord/held.json "$T/held.json" || return 0
+    PR=$(jq -r --arg i "$RMI" '.[$i] // "" | strings' "$T/held.json" 2> /dev/null) \
+        || fail "coord/held.json is not a JSON object" "check the session's coord/held.json"
+    [ -n "$PR" ] || return 0
+    [[ $PR =~ $RH_RE_REF ]] && [ "${BASH_REMATCH[1]}" = "$REPO" ] \
+        || fail "coord/held.json names [$PR] for $RMI, not a pull request in $REPO" "check the session's coord/held.json"
+    PRN=${BASH_REMATCH[2]}
+}
+
+# pr_view: the held pull request's PR_STATE, PR_DRAFT, PR_HEAD, PR_HEADREF and
+# PR_URL, each checked.
+pr_view() {
+    gh pr view "$PRN" --repo "$REPO" --json state,isDraft,headRefOid,headRefName,url \
+        --jq '[.state, (.isDraft | tostring), .headRefOid, .headRefName, .url] | @tsv' \
+        > "$T/pr.tsv" 2> "$T/pr.err" < /dev/null \
+        || fail "the read of $PR failed: $(lib_scrub < "$T/pr.err" | tr '\n' ' ')" "check gh's access to $REPO and tick again"
+    IFS=$'\t' read -r PR_STATE PR_DRAFT PR_HEAD PR_HEADREF PR_URL < "$T/pr.tsv" || true
+    case "$PR_STATE" in OPEN|CLOSED|MERGED) ;; *) fail "the read of $PR named no state" "tick again" ;; esac
+    case "$PR_DRAFT" in true|false) ;; *) fail "the read of $PR named no draft flag" "tick again" ;; esac
+    [[ $PR_HEAD =~ $RE_SHA ]] || fail "the read of $PR named no head commit" "tick again"
+    [[ $PR_HEADREF =~ ^[A-Za-z0-9._/-]+$ ]] || fail "the read of $PR named no head branch" "tick again"
+    case "$PR_URL" in "https://github.com/$REPO/pull/$PRN") ;; *) PR_URL="https://github.com/$REPO/pull/$PRN" ;; esac
+}
+
+# check_reads: the reads check and close-out share, up to the race check.
+# Returns with the pull request open and linked, or finishes.
+check_reads() {
+    local rc
+    if [ "$SETTING_ON" = 0 ]; then
+        [ -z "$PR" ] && finish held-off 0
+        say "pr=$PR"
+        finish held-setting-changed 9 "the run recorded $PR while the setting was on and it now reads off; set SHIRABE_HELD_PR back to on, or a person closes $PR and the run starts again"
+    fi
+    [ -n "$PR" ] || finish held-setting-changed 9 "the run took $RMI with the setting off and it now reads on; set SHIRABE_HELD_PR back to off, or hand the roadmap back and take it again"
+    say "pr=$PR"
+    pr_view
+    say "url=$PR_URL"
+    case "$PR_STATE" in
+        CLOSED) finish held-closed 6 "$PR_URL was closed; a person reopens it, or hands the roadmap back" ;;
+        MERGED) return 0 ;;
+    esac
+    rc=0
+    bash "$HELD_DIR/held-read.sh" --issue "$RMI" --session "$SESSION" > "$T/read" 2> "$T/read.err" < /dev/null || rc=$?
+    [ "$rc" -eq 0 ] || fail "the held read of $RMI failed: $(lib_scrub < "$T/read.err" | tr '\n' ' ')" "$(line next "$T/read")"
+    awk -v p="pr=$PR" '$1 == p && $NF != "via=roadmap" { f = 1 } END { exit !f }' "$T/read" \
+        || finish held-unlinked 8 "$PR_URL no longer closes $RMI; a person restores \"Closes #$RMN\" in its body, or hands the roadmap back"
+    rc=0
+    bash "$HELD_DIR/held-check.sh" --pr "$PR" --session "$SESSION" > "$T/check" 2> "$T/check.err" < /dev/null || rc=$?
+    case "$rc" in
+        0) ;;
+        3|4)
+            [ -n "$(line yielded_to "$T/check")" ] && say "yielded_to=$(line yielded_to "$T/check")"
+            finish held-declined 3 "$(line next "$T/check")"
+            ;;
+        *) fail "the race check of $PR failed: $(lib_scrub < "$T/check.err" | tr '\n' ' ')" "$(line next "$T/check")" ;;
+    esac
+}
+
+# ---- take -------------------------------------------------------------------
+do_take() {
+    local rc=0 pr url
+    [ -n "$RMI" ] && [ "$SETTING_ON" = 1 ] || finish held-off 0
+    bash "$HELD_DIR/held-open.sh" --issue "$RMI" --branch "docs/roadmap-$RMN" --session "$SESSION" \
+        > "$T/open" 2> "$T/open.err" < /dev/null || rc=$?
+    case "$rc" in
+        0)
+            pr=$(line pr "$T/open"); url=$(line url "$T/open")
+            [[ $pr =~ $RH_RE_REF ]] && [ "${BASH_REMATCH[1]}" = "$REPO" ] \
+                || fail "held-open.sh printed no pull request in $REPO for $RMI" "tick again"
+            ctx_get coord/held.json "$T/held.json" || echo '{}' > "$T/held.json"
+            jq -c --arg i "$RMI" --arg p "$pr" '.[$i] = $p' "$T/held.json" > "$T/held.new" 2> /dev/null \
+                || fail "coord/held.json is not a JSON object" "check the session's coord/held.json"
+            ctx_put coord/held.json "$T/held.new"
+            PR=$pr
+            say "pr=$pr"
+            case "$url" in https://github.com/*) say "url=$url" ;; esac
+            finish held-taken 0
+            ;;
+        3|4)
+            [ -n "$(line yielded_to "$T/open")" ] && say "yielded_to=$(line yielded_to "$T/open")"
+            [ -n "$(line contested "$T/open")" ] && say "contested=$(line contested "$T/open")"
+            finish held-declined 3 "$(line next "$T/open")"
+            ;;
+        *) fail "held-open.sh failed for $RMI: $(lib_scrub < "$T/open.err" | tr '\n' ' ')" "$(line next "$T/open")" ;;
+    esac
+}
+
+# ---- check ------------------------------------------------------------------
+do_check() {
+    [ -n "$RMI" ] || finish held-off 0
+    check_reads
+    [ "$PR_STATE" = MERGED ] && finish held-merged-early 7 "$PR_URL merged before the roadmap's close-out; a person checks the roadmap on the default branch, and the run stops"
+    finish held-ok 0
+}
+
+setting_read
+roadmap_issue
+held_pr
+case "$SUB" in
+    take) do_take ;;
+    check) do_check ;;
+esac
