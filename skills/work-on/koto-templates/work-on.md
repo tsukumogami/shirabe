@@ -368,6 +368,11 @@ states:
   # while the question is open, after it was withdrawn, or before the answer
   # is cited. Only a continued run comes here, so a missing script holds it.
   resume_waiting:
+    # The run waits on the answer to the question its predecessor raised,
+    # whose identity is in decide_question (references/template-waits.tsv).
+    wait:
+      - kind: need
+        needs: ["context:decide_question"]
     gates:
       decide_resume:
         type: command
@@ -2442,6 +2447,11 @@ states:
           failure_reason: ${evidence.failure_reason}
 
   verification_plan:
+    # A hold here waits on a fix nobody names in advance, so the wait is
+    # described in words (references/template-waits.tsv).
+    wait:
+      - kind: event
+        event: "a fix to the verification map or the workflows that puts each declared hosted twin at the head"
     # Where an auto run decides, on each way into verification, whether hosted
     # CI is its build of record (VERIFICATION=auto, the default). Every edge
     # into verification_ready or verification_deferred from another state has a
@@ -2533,6 +2543,11 @@ states:
           failure_reason: "verification_plan blocked: ${evidence.detail}"
 
   verification_ready:
+    # The host's turn is handed out outside koto, so the wait is described in
+    # words (references/template-waits.tsv).
+    wait:
+      - kind: event
+        event: "this host's turn to run the local verification suite"
     # The go point in front of the local suite (shirabe#2485). koto runs a
     # state's default_action on entry, so the tick that enters verification
     # starts its suite. A host that runs one suite at a time needs a point
@@ -2582,6 +2597,11 @@ states:
           failure_reason: "verification not started: ${evidence.detail}"
 
   verification:
+    # The suite runs in a background supervisor whose id only the run knows,
+    # so the wait is described in words (references/template-waits.tsv).
+    wait:
+      - kind: event
+        event: "the local verification suite being admitted to the host's pool or finishing"
     # The definition-of-done gate, run by koto rather than reported by the
     # agent (DESIGN-output-gates Decision 2). koto gives one command 30
     # seconds and a test suite takes minutes, so the work is split in two:
@@ -3726,6 +3746,7 @@ states:
   # succession) is held at entry until it cites the answer. outcome, step and
   # reason are literals, so the leg result's required fields are never empty.
   done_waiting:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
@@ -4151,6 +4172,12 @@ states:
       - target: release_issue
 
   ci_monitor:
+    # The run waits on CI on its pull request, recorded once pr_url is set
+    # (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:pr_url"
+        checks: ["ci"]
     gates:
       # Gate on `bucket`, not `state`: gh folds check states into
       # pass / skipping / fail / cancel / pending, and buckets any state it
@@ -4412,6 +4439,12 @@ states:
           failure_reason: "ci_monitor: unresolvable CI failures: ${evidence.rationale}"
 
   hosted_record:
+    # The run waits on the hosted jobs of record on its pull request
+    # (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:pr_url"
+        checks: ["hosted-of-record"]
     # The hosted read of the hosted-of-record route, entered from ci_monitor's
     # green edge while the record isn't settled. It settles each recorded
     # check on its declared jobs' latest attempt at the record's head, then
@@ -5006,6 +5039,7 @@ states:
   # its timeout exit; skipped_due_to_dep_failure, which no edge
   # of this run reaches, uses a literal. So no terminal leaves one out.
   done:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.result_outcome}"
@@ -5026,6 +5060,7 @@ states:
       record: "${context.result_record}"
 
   done_blocked:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
