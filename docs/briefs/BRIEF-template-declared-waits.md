@@ -125,5 +125,3 @@ with its reason, and the test passes.
   the question's identity and declare the wait right before it, as koto's
   design suggests, or leave that for separate work. The PRD should decide and
   say why.
-- The order the templates are converted in, given they ship together in one
-  change.
