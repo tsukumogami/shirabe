@@ -84,6 +84,34 @@ MB open --repo "$W" --observed "Merged without waiting for CI to finish." --subj
 jq -e --arg s worker-one --arg o coord-one 'tostring | (contains($s) or contains($o)) | not' "$(issue_file "$W" 1)" >/dev/null \
     && ok "open: session names reach the issue only as refs" || bad "open: a session name is in the issue"
 
+# ---- open --observed-file ------------------------------------------------------
+# The observation read from a file the coordinator wrote, so text it didn't
+# write never passes through its shell: $(...), backticks, quotes and a
+# backslash are stored as written and never run. Only a regular file under
+# TMPDIR is read.
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 2
+HOSTILE='Ran $(touch pwned-sub) and `touch pwned-tick`, then said "go on" with a \ in it.'
+printf '%s' "$HOSTILE" > "$TD/obs"
+printf '%s' "$HOSTILE" > "$T/outside/obs"
+ln -s "$TD/obs" "$TD/obslink"
+out=$(TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$TD/obs" --subject worker-one --opener coord-one 2>&1)
+NF=${out#opened=}
+case "$out" in opened=[0-9]*) ok "open --observed-file opens a finding" ;; *) bad "open --observed-file opens a finding" "$out" ;; esac
+[ "$("$SCRIPT" read --repo "$W" --finding "$NF" --json 2>/dev/null | jq -r '.finding.observed')" = "$HOSTILE" ] \
+    && ok "open --observed-file: the observation is stored exactly as written" \
+    || bad "open --observed-file: the observation is stored exactly as written" "$("$SCRIPT" read --repo "$W" --finding "$NF" --json 2>&1 | jq -r '.finding.observed')"
+[ ! -e pwned-sub ] && [ ! -e pwned-tick ] && ok "open --observed-file: nothing in the observation ran" \
+    || bad "open --observed-file: nothing in the observation ran"
+before=$(mbt_writes)
+TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$TD/obslink" --subject worker-one --opener coord-one >/dev/null 2>&1; rc=$?
+TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$TD/adir" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
+TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$T/outside/obs" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
+TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed x --observed-file "$TD/obs" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
+[ "$rc" = "64 64 64 64" ] && [ "$before" = "$(mbt_writes)" ] \
+    && ok "open --observed-file refuses a symlink, a directory, a file outside TMPDIR, and --observed beside it, writing nothing" \
+    || bad "open --observed-file refusals" "rc=[$rc]"
+
 # ---- the outward text scan ---------------------------------------------------------
 
 expect_nowrite "scan: a home path is refused" "refused=scan a host path" \
