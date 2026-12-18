@@ -11,9 +11,10 @@
 #
 # Usage: bash skills/coordinate/scripts/start-check_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 SC="$HERE/start-check.sh"
 P=docs/roadmaps/ROADMAP-plugin-system.md

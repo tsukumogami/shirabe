@@ -10,7 +10,7 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 CL="$HERE/coord-log.sh"
 N=0
@@ -31,18 +31,43 @@ echo '{"identity":"coord-sid/000000000007"}'
 EOS
 # The fresh posture read's stand-in: with FRESH_DETAIL it writes that file as
 # the detail (after FRESH_SLEEP seconds, when set) and prints a token; without
-# it the read fails, as one that can't run does.
+# it the read fails, as one that can't run does. Asked with --teardown-of, it
+# writes TEARDOWN_DETAIL instead when that is set, as posture-read.sh's
+# own-worker rule reads only for the worker that flag names. Each call's
+# arguments go to POSTURE_LOG.
 cat > "$T/posture" <<'EOS'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$POSTURE_LOG"
 [ -z "${FRESH_SLEEP:-}" ] || sleep "$FRESH_SLEEP"
 [ -n "${FRESH_DETAIL:-}" ] || { echo "posture-read: no fresh read here" >&2; exit 2; }
-while [ $# -gt 0 ]; do case "$1" in --detail) cp "$FRESH_DETAIL" "$2"; shift 2 ;; *) shift ;; esac; done
+d=$FRESH_DETAIL out=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --detail) out=$2; shift 2 ;;
+        --teardown-of) [ -z "${TEARDOWN_DETAIL:-}" ] || d=$TEARDOWN_DETAIL; shift 2 ;;
+        *) shift ;;
+    esac
+done
+[ -z "$out" ] || cp "$d" "$out"
 echo "readable merge:confirm close:confirm teardown:confirm release:confirm"
 EOS
-chmod +x "$T/shirabe" "$T/posture"
-export SHIRABE_BIN="$T/shirabe" SHIRABE_LOG="$T/shirabe.log" NEED_CHECK_POSTURE_READ="$T/posture"
-: > "$SHIRABE_LOG"
-unset FRESH_DETAIL FRESH_SLEEP SHIRABE_MET SHIRABE_FAIL
+# The sealed teardown verdict's stand-in (teardown-handoff.sh read): prints
+# HANDOFF_VERDICT (after HANDOFF_SLEEP seconds, when set) and exits
+# HANDOFF_RC (0 by default); with no HANDOFF_VERDICT there is no verdict to
+# read (exit 3, as the real reader answers for a capture holding none).
+cat > "$T/handoff" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$POSTURE_LOG.handoff"
+[ -z "${HANDOFF_SLEEP:-}" ] || sleep "$HANDOFF_SLEEP"
+[ -n "${HANDOFF_VERDICT:-}" ] || { echo "teardown-handoff: the TEARDOWN_HANDOFF capture holds no verdict" >&2; exit 3; }
+printf '%s\n' "$HANDOFF_VERDICT"
+exit "${HANDOFF_RC:-0}"
+EOS
+chmod +x "$T/shirabe" "$T/posture" "$T/handoff"
+export SHIRABE_BIN="$T/shirabe" SHIRABE_LOG="$T/shirabe.log" NEED_CHECK_POSTURE_READ="$T/posture" \
+    NEED_CHECK_HANDOFF_READ="$T/handoff" POSTURE_LOG="$T/posture.log"
+: > "$SHIRABE_LOG"; : > "$POSTURE_LOG"
+unset FRESH_DETAIL FRESH_SLEEP SHIRABE_MET SHIRABE_FAIL TEARDOWN_DETAIL HANDOFF_VERDICT HANDOFF_SLEEP HANDOFF_RC
 # fresh <detail json>: the fresh read gives this detail for the next checks.
 fresh() { printf '%s' "$1" > "$T/fresh.json"; export FRESH_DETAIL="$T/fresh.json"; }
 
@@ -342,6 +367,143 @@ else
     ok "no script on the route reads a token or an account name"
 fi
 
+echo "== a held teardown is read fresh for the worker it tears down =="
+# The fresh read is asked about the worker the sealed teardown verdict names
+# (posture-read.sh --teardown-of), so the own-worker rule decides a teardown
+# whether or not an earlier read already showed it. NOT_HELD is a bound fresh
+# read that holds no teardown; HELD_TD the same read for the named worker.
+NOT_HELD=$(jq -c '. + {steps: {teardown: {verdict: "confirm", why: "no rule; defaultMode default", source: "workspace"}}}' <<<"$BOUND")
+HELD_TD=$(jq -c '.steps.teardown = {verdict: "permit", why: "the own-worker teardown rule: this session dispatched d-77 and its handoff is written", source: "grant"}' <<<"$NOT_HELD")
+printf '%s' "$HELD_TD" > "$T/held-td.json"
+VERDICT_OK='topic feat-2
+instance ws+feat-2-1a2b3c4d /srv/ws/ws+feat-2-1a2b3c4d
+job 0a1b2c3d worker-d-session
+transcript /srv/claude/projects/p/worker-d-session.jsonl
+pr acme/widgets#12 1111111111111111111111111111111111111111
+handoff https://github.com/acme/widgets/pull/12#issuecomment-9001
+dispatch d-77
+inventory sealed:3:2222222222222222222222222222222222222222222222222222222222222222
+keyseal keyseal:4:3333333333333333333333333333333333333333333333333333333333333333'
+# tdcheck <need>: a bound teardown need with the fresh reads above.
+tdcheck() {
+    fresh "$NOT_HELD"; export TEARDOWN_DETAIL="$T/held-td.json"
+    : > "$SHIRABE_LOG"; : > "$POSTURE_LOG"
+    checkp "$BOUND" "$1"
+}
+asked_for() { grep -c -- "--teardown-of $1" "$POSTURE_LOG" | tr -d ' '; }
+export HANDOFF_VERDICT="$VERDICT_OK"
+for link in "https://github.com/acme/widgets/pull/12#issuecomment-9001" "https://github.com/acme/widgets/pull/12" \
+    "acme/widgets#12" "#12"; do
+    tdcheck "reserved-step teardown $link"
+    eq "bound, the verdict's own worker ($link): refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+    grep -q "refused: teardown $link is this session's own step: its grant holds it (the own-worker teardown rule)" "$T/err" \
+        && ok "  ... with a reason naming the own-worker teardown rule" || bad "  ... with a reason naming the own-worker teardown rule" "$(cat "$T/err")"
+    eq "  ... the fresh read was asked about worker d-77" 1 "$(asked_for d-77)"
+    eq "  ... nothing raised, no report item" "0 []" "$(raised) $(items)"
+done
+# #n names a pull request in the host repository, read from the run's
+# variables under the same budget as every other read: a read that runs long
+# is cut, and the teardown is routed, never refused on it.
+cat > "$T/coordlog-slow" <<'EOS'
+#!/usr/bin/env bash
+sleep 20
+printf '%s\n' '{"HOST_REPO":"acme/widgets"}'
+EOS
+chmod +x "$T/coordlog-slow"
+export NEED_CHECK_COORD_LOG="$T/coordlog-slow" NEED_CHECK_BUDGET_SECONDS=8 NEED_RECHECK_SECONDS=2
+t0=$(date +%s); tdcheck "reserved-step teardown #12"
+el=$(( $(date +%s) - t0 ))
+[ "$el" -le 10 ] && ok "a host-repository read that runs long is cut to the budget: ${el}s" \
+    || bad "a host-repository read that runs long is cut to the budget" "took ${el}s"
+eq "  ... and the teardown is routed, not refused" "0 teardown #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+unset NEED_CHECK_COORD_LOG NEED_CHECK_BUDGET_SECONDS NEED_RECHECK_SECONDS
+tdcheck "reserved-step teardown https://github.com/acme/widgets/pull/99"
+eq "bound, a link the verdict doesn't name: routed to the dispatcher, not refused" \
+    "0 teardown https://github.com/acme/widgets/pull/99, for dispatcher ws+lead-coord" "$RC $(cell)"
+eq "  ... and the fresh read wasn't asked about any worker" 0 "$(grep -c -- --teardown-of "$POSTURE_LOG" | tr -d ' ')"
+tdcheck "reserved-step teardown https://github.com/acme/widgets/issues/12#issuecomment-9001"
+eq "bound, a comment the verdict doesn't name: routed" "0 accepted reserved-step" "$RC $(w)"
+tdcheck "reserved-step teardown other/repo#12"
+eq "bound, the same number in another repository: routed" "0 accepted reserved-step" "$RC $(w)"
+export HANDOFF_VERDICT="${VERDICT_OK/dispatch d-77/dispatch -}"
+tdcheck "reserved-step teardown acme/widgets#12"
+eq "a verdict whose worker has no dispatch id: routed, no worker asked about" "0 accepted reserved-step 0" "$RC $(w) $(grep -c -- --teardown-of "$POSTURE_LOG" | tr -d ' ')"
+export HANDOFF_VERDICT="${VERDICT_OK/dispatch d-77/dispatch invalid}"
+tdcheck "reserved-step teardown acme/widgets#12"
+eq "a verdict whose dispatch id was invalid: routed, no worker asked about" "0 accepted reserved-step 0" "$RC $(w) $(grep -c -- --teardown-of "$POSTURE_LOG" | tr -d ' ')"
+export HANDOFF_VERDICT="${VERDICT_OK/dispatch d-77/dispatch \$(rm)}"
+tdcheck "reserved-step teardown acme/widgets#12"
+eq "a verdict whose dispatch id isn't one: routed, no worker asked about" "0 accepted reserved-step 0" "$RC $(w) $(grep -c -- --teardown-of "$POSTURE_LOG" | tr -d ' ')"
+export HANDOFF_VERDICT="$VERDICT_OK" HANDOFF_RC=1
+tdcheck "reserved-step teardown acme/widgets#12"
+eq "a verdict that is a refusal: routed" "0 teardown acme/widgets#12, for dispatcher ws+lead-coord" "$RC $(cell)"
+unset HANDOFF_VERDICT HANDOFF_RC
+tdcheck "reserved-step teardown acme/widgets#12"
+eq "no verdict sealed: routed" "0 teardown acme/widgets#12, for dispatcher ws+lead-coord" "$RC $(cell)"
+export HANDOFF_VERDICT="$VERDICT_OK" HANDOFF_SLEEP=4 NEED_TEARDOWN_SECONDS=1
+tdcheck "reserved-step teardown acme/widgets#12"
+eq "a verdict read past its time bound: routed" "0 teardown acme/widgets#12, for dispatcher ws+lead-coord" "$RC $(cell)"
+unset HANDOFF_SLEEP NEED_TEARDOWN_SECONDS
+: > "$POSTURE_LOG.handoff"; tdcheck "reserved-step merge acme/widgets#12"
+eq "a merge need reads no teardown verdict" "0" "$(wc -l < "$POSTURE_LOG.handoff" | tr -d ' ')"
+# Not bound: the own-worker rule doesn't apply, so the read for the worker
+# holds nothing and the teardown is today's.
+printf '%s' '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"},"steps":{"teardown":{"verdict":"confirm","why":"no rule; defaultMode default","source":"workspace"}}}' > "$T/absent-td.json"
+fresh "$(cat "$T/absent-td.json")"; export TEARDOWN_DETAIL="$T/absent-td.json"
+: > "$SHIRABE_LOG"; checkr - - "reserved-step teardown acme/widgets#12"
+eq "niwa absent, the verdict's own worker: a person's, as before" "0 teardown acme/widgets#12, reserved for a person" "$RC $(cell)"
+eq "  ... the stored need byte for byte" '{"kind":"reserved-step","argument":"teardown acme/widgets#12","cell":"teardown acme/widgets#12, reserved for a person","question":"coord-sid/000000000007"}' "$(koto context get "$S" coord/need.json)"
+unset HANDOFF_VERDICT TEARDOWN_DETAIL FRESH_DETAIL
+
+echo "== the checks share one time budget inside koto's action limit =="
+# koto runs need-check.sh as surface_check's default action, under its
+# 30-second limit for an ordinary action; the budget has to sit under it.
+B=$(sed -n 's/.*NEED_CHECK_BUDGET_SECONDS:-\([0-9][0-9]*\).*/\1/p' "$HERE/need-check.sh" | head -1)
+[ -n "$B" ] && [ "$B" -lt 30 ] && ok "the default budget ($B s) is under koto's 30-second action limit" \
+    || bad "the default budget is under koto's 30-second action limit" "[$B]"
+# A fresh read that would run long is cut so the recheck still runs and the
+# whole check ends inside the budget.
+fresh "$NOT_HELD"; export FRESH_SLEEP=20 NEED_CHECK_BUDGET_SECONDS=8 NEED_RECHECK_SECONDS=2 SHIRABE_MET=1
+: > "$SHIRABE_LOG"; t0=$(date +%s)
+checkp "$BOUND" "reserved-step close acme/widgets#34"
+el=$(( $(date +%s) - t0 ))
+[ "$el" -le 10 ] && ok "a slow fresh read is cut to the budget: done in ${el}s" || bad "a slow fresh read is cut to the budget" "took ${el}s"
+eq "  ... and the recheck still ran, dropping the met need" "condition met: acme/widgets#12 is merged" \
+    "$(koto context get "$S" coord/need.json | jq -r '.dropped // "none"')"
+unset FRESH_SLEEP SHIRABE_MET
+export HANDOFF_VERDICT="$VERDICT_OK" HANDOFF_SLEEP=20 FRESH_SLEEP=20 NEED_CHECK_BUDGET_SECONDS=8 NEED_RECHECK_SECONDS=2
+t0=$(date +%s); checkp "$BOUND" "reserved-step teardown acme/widgets#12"
+el=$(( $(date +%s) - t0 ))
+[ "$el" -le 10 ] && ok "a slow verdict read and a slow fresh read together stay in the budget: ${el}s" \
+    || bad "a slow verdict read and a slow fresh read stay in the budget" "took ${el}s"
+eq "  ... and the teardown is routed, not refused" "0 teardown acme/widgets#12, for dispatcher ws+lead-coord" "$RC $(cell)"
+unset HANDOFF_VERDICT HANDOFF_SLEEP FRESH_SLEEP NEED_CHECK_BUDGET_SECONDS NEED_RECHECK_SECONDS FRESH_DETAIL
+
+echo "== a lease force push is the session's own step =="
+for link in "https://github.com/acme/widgets/pull/12" "acme/widgets#12" "#12"; do
+    : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step force-push $link"
+    eq "a force push need ($link) is refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+    grep -q "refused: force-push $link is this session's own step" "$T/err" \
+        && ok "  ... as the session's own step" || bad "  ... as the session's own step" "$(cat "$T/err")"
+    grep -q -- "--message-file <a file holding the hook's message, written with the Write tool>" "$T/err" \
+        && ok "  ... passing the hook's message as a file, never as a shell argument" \
+        || bad "  ... passing the hook's message as a file, never as a shell argument" "$(cat "$T/err")"
+    grep -q "a branch this session created and pushed, in the pull request's own repository, not protected, with --force-with-lease naming the commit this session last pushed" "$T/err" \
+        && ok "  ... naming the force push the session takes" || bad "  ... naming the force push the session takes" "$(cat "$T/err")"
+    grep -q "report-item.sh add --kind hook-stop --step force-push" "$T/err" \
+        && ok "  ... naming the report item a hook stop becomes" || bad "  ... naming the report item a hook stop becomes" "$(cat "$T/err")"
+    eq "  ... nothing raised, no report item, no stored need" "0 [] absent" \
+        "$(raised) $(items) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
+done
+: > "$SHIRABE_LOG"; checkp - "reserved-step force-push #12"
+eq "niwa absent: a force push need is refused too, never a person's" "0 refused 0" "$RC $(w | cut -d' ' -f1) $(raised)"
+for bad in "reserved-step force-push https://github.com/acme/widgets/issues/12" "reserved-step force-push main" \
+    "reserved-step force-push https://github.com/acme/widgets/pull/12#issuecomment-1"; do
+    check "$bad"
+    eq "refused as malformed: [$bad]" "refused" "$(w | cut -d' ' -f1)"
+    grep -q "force-push names a pull request" "$T/err" && ok "  ... saying it names a pull request" || bad "  ... saying it names a pull request" "$(cat "$T/err")"
+done
+
 echo "== niwa absent: as before, byte for byte =="
 fresh '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"},"steps":{"merge":{"verdict":"confirm","why":"no rule; defaultMode default","source":"workspace"}}}'
 : > "$SHIRABE_LOG"; checkr - - "reserved-step close #34"
@@ -355,6 +517,7 @@ eq "niwa absent, a reports-to row: the stored need is today's" \
     "$(koto context get "$S" coord/need.json)"
 checkr - "director at director-a" "reserved-step teardown #12"
 eq "niwa absent: a teardown stays a person's" "teardown #12, reserved for a person []" "$(cell) $(items)"
+eq "  ... the stored need byte for byte" '{"kind":"reserved-step","argument":"teardown #12","cell":"teardown #12, reserved for a person","question":"coord-sid/000000000007"}' "$(koto context get "$S" coord/need.json)"
 unset FRESH_DETAIL
 
 tokens_ok need-check

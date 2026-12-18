@@ -1596,19 +1596,8 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
 /// Record a validated question as an escalate in `in_` and store its
 /// content once, read back and compared. A failed write or read-back
 /// withdraws the escalate. Shared by `raise` and `provisional --review`.
-fn record_question(
-    in_: &str,
-    content: &Content,
-    recipient: &str,
-    unlinked: bool,
-    basis: Option<&str>,
-    state: Option<&str>,
-) -> Result<Value, Failure> {
-    record_question_with(in_, content, recipient, unlinked, basis, state, &[])
-}
-
-/// [`record_question`] with further `--subject=` fields on the escalate: a
-/// raise's key and link.
+/// `extra` holds further flags for the escalate: a raise's key and link,
+/// and a review's `--basis` naming the judgment it reviews.
 fn record_question_with(
     in_: &str,
     content: &Content,

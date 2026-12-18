@@ -57,8 +57,7 @@ finish() {
 command -v jq >/dev/null 2>&1 || { echo "jq is required to run this suite" >&2; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git is required to run this suite" >&2; exit 2; }
 if ! command -v koto >/dev/null 2>&1; then
-    echo "SKIP: koto is not on PATH; the engine cases did not run"
-    finish
+    suite_skip "koto is not on PATH; the engine cases did not run"
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/take-release.XXXXXX") || exit 2

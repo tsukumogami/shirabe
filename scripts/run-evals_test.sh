@@ -829,7 +829,7 @@ else
   mkdir -p "$MT/scripts/lib" "$MT/skills/deliver/evals" "$MT/skills/execute" "$MT/skills/work-on"
   cp "$RUNNER" "$REPO_ROOT/scripts/check-handoff.sh" "$REPO_ROOT/scripts/check-handoff.results.tsv" "$MT/scripts/"
   cp "$SCRIPT_DIR/lib/script-cases.py" "$SCRIPT_DIR/lib/check-handoff.py" "$SCRIPT_DIR/lib/koto-test-guard.sh" \
-    "$MT/scripts/lib/"
+    "$SCRIPT_DIR/lib/suite-skip.sh" "$MT/scripts/lib/"
   cp "$REPO_ROOT/skills/deliver/SKILL.md" "$MT/skills/deliver/"
   cp "$REPO_ROOT/skills/deliver/evals/evals.json" "$MT/skills/deliver/evals/"
   cp -R "$REPO_ROOT/skills/deliver/koto-templates" "$MT/skills/deliver/"

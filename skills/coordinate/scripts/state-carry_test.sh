@@ -36,7 +36,7 @@ set -uo pipefail
 unset KOTO_WRITE_WINDOW
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 
 SRC=coordinate-roadmap-plugin-system-20260926T070000Z

@@ -105,7 +105,7 @@ finish() {
 # The engine cases are all of it: without koto or jq nothing runs, as on the
 # macOS floor runner, which has no koto.
 for tool in koto jq; do
-    command -v "$tool" > /dev/null || { echo "SKIP: $tool is not on PATH -- no case ran"; exit 0; }
+    command -v "$tool" > /dev/null || suite_skip "$tool is not on PATH -- no case ran"
 done
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then

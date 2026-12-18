@@ -120,7 +120,15 @@ LPKT="sha256:$( (sha256sum 2> /dev/null || shasum -a 256) < "$T/legacy.bytes" | 
 LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=question=q "--subject=text=Will you tear it down?" \
     --subject=recipient=person:owner "--subject=label=reserved-step teardown #14" --subject=need=reserved-step \
     "--subject=packet=$LPKT" "--subject=key=$KO" --by=session -- coord 2>> "$T/stderr.log" | jq -r '.id // empty')
-QO=$(koto decisions content write "--file=$T/legacy.bytes" -- coord "$LID" 2>> "$T/stderr.log" | jq -r '.question // empty')
+koto decisions content write "--file=$T/legacy.bytes" -- coord "$LID" > "$T/legacy.out" 2>> "$T/stderr.log"
+QO=$(jq -r '.question // empty' "$T/legacy.out" 2>> "$T/stderr.log")
+# koto 0.55.0 and later store no need without options (ask_incomplete on
+# options), so one can't be made here: the escalate is withdrawn and the
+# checks on it are left out. A store an older koto wrote still holds them.
+if [ -z "$QO" ] && [ "$(jq -r '.code // .error.code // empty' "$T/legacy.out" 2>> "$T/stderr.log")" = ask_incomplete ]; then
+    koto decisions answer --in coord --outcome withdrawn --reason "koto refused the legacy content" --by session coord "$LID" > /dev/null 2>> "$T/stderr.log"
+    echo "left out: a need stored with no options (this koto refuses to store one; ask_incomplete)"
+else
 "$SHIRABE" question render --need "$QO" > "$T/old.json" 2> /dev/null; RC=$?
 [ -n "$QO" ] && [ "$RC" = 5 ] && [ "$(jq -r '.error.code' "$T/old.json")" = need_without_options ] \
     && [ "$(pending | jq -r --arg q "$QO" '[.needs[] | select(.identity == $q) | .unanswerable][0]')" = "raised before needs carried options; the raiser must raise it again" ] \
@@ -138,6 +146,7 @@ pending > "$T/pending-old.json"
 "$SHIRABE" question render --need "$IDO" > "$T/new.json" 2> /dev/null
 eq "  ... and the person is shown its options" '["I tore it down","Keep it","Do it another way"]' \
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/new.json" 2> /dev/null)"
+fi
 
 # --- the two cases of #2633 ---------------------------------------------------
 TO="reserved-step transition manager-a"
