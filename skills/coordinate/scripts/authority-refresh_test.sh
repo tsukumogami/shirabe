@@ -122,6 +122,8 @@ eq "  ... leaving accepted as it was, and latest reading failed" "$ACC failed" "
 N=$(count); rec "$T/f.json" > /dev/null
 eq "a second failure in a row appends none" "$N" "$(count)"
 rec "$T/d8.json" > /dev/null
+# That bound read is accepted afresh, with its own read_at: compare against it.
+ACC=$(base | jq -c .accepted)
 echo '{"grant_check":{"lookup":"answered","state":"unbound","reason":"no dispatch","level":"supervised","grant":[]}}' > "$T/u.json"
 N=$(count); rec "$T/u.json" > /dev/null
 eq "a well-formed answer that isn't bound appends nothing" "$N $ACC unbound" "$(count) $(base | jq -c .accepted) $(base | jq -r .latest.state)"
