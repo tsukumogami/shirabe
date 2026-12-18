@@ -247,6 +247,7 @@ printf 'two\n' >"$IP/gadgets/a.txt"            # tracked, changed
 printf 'listed\n' >"$IP/gadgets/notes.txt"     # untracked, listed by the record
 printf 'stray\n' >"$IP/gadgets/scratch.txt"    # untracked, not listed
 printf 'gadgets/notes.txt\n' | koto context add "$SR" coord/unit_files/w5 >/dev/null
+PRE=$("$REAL_GIT" -C "$IP/gadgets" ls-files -s a.txt 2>&1; "$REAL_GIT" -C "$IP/gadgets" hash-object --no-filters a.txt 2>&1)
 pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "niwa was asked twice" 2 "$(cleanup_calls)"
@@ -254,7 +255,7 @@ eq "niwa was asked twice" 2 "$(cleanup_calls)"
 # push's own repository, and how git ran from the call log.
 UI=$(grep ' update-index ' "$STUB/gitlog")
 case "$UI" in *"core.hooksPath=/dev/null"*"core.fsmonitor="*|*"core.fsmonitor="*"core.hooksPath=/dev/null"*) ok "the commit ran through the hardened invocation" ;; *) bad "the commit ran through the hardened invocation" "$UI" ;; esac
-case "$UI" in *",a.txt"*) ok "the tracked change went in" ;; *) bad "the tracked change went in" "$UI" ;; esac
+case "$UI" in *",a.txt"*) ok "the tracked change went in" ;; *) bad "the tracked change went in" "before: $(printf '%s' "$PRE" | tr '\n' '|') git calls: $(tr '\n' '|' <"$STUB/gitlog" | cut -c1-6000) entries: $(entries | tr '\n' '|')" ;; esac
 case "$UI" in *",notes.txt"*) ok "the listed untracked file went in" ;; *) bad "the listed untracked file went in" "$UI" ;; esac
 eq "the pushed tree holds the tracked files and the listed one, and not the unlisted one" "a.txt b.txt notes.txt" "$(tr '\n' ' ' <"$STUB/pushed-tree" | sed 's/ $//')"
 eq "the pushed branch is the teardown's commit on top of the worker's" "2" "$(grep -c . "$STUB/pushed-log")"
