@@ -27,6 +27,9 @@ on:
       # adopt and open --dispatched-by link through it.
       - 'scripts/lib/dispatch-link.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/skill-session.list'
       - '.tsuku.toml'
       - '.github/workflows/check-skill-session.yml'
@@ -42,6 +45,9 @@ on:
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/skill-session.list'
       - '.tsuku.toml'
       - '.github/workflows/check-skill-session.yml'

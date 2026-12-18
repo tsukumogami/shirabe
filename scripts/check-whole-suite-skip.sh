@@ -40,11 +40,21 @@
 #                   one skip. A step can skip when a .sh or .py path it names
 #                   calls suite_skip, ends through suite_skip.main(), or
 #                   sources a test library that calls suite_skip.
+#   7. disabled     anywhere in a .sh outside scripts/lib/case-disabled.sh and
+#                   the allowlisted runner tests that feed launchers fixture
+#                   logs: an echo or printf, not redirected to a file, one of
+#                   whose words starts with `DISABLED ` (or whose format has
+#                   `\nDISABLED `), or a `cat` heredoc not redirected to a
+#                   file with a body line starting `DISABLED `. Every launcher
+#                   counts such a line as a disabled case, and only
+#                   case_disabled checks the issue ref the closed-issue check
+#                   (scripts/check-disabled-cases.sh) reads.
 #
-# Comments and heredoc bodies are not read. Rules 1, 3 and 4 read code with
-# quoted text blanked, so an `exit 0` or a suite_skip inside a string doesn't
-# count; rule 1's SKIP text and rule 2's SUITE-SKIPPED text are read inside
-# quotes too.
+# Comments are not read, and heredoc bodies only by rule 7, for a heredoc
+# that prints. Rules 1, 3 and 4 read code with quoted text blanked, so an
+# `exit 0` or a suite_skip inside a string doesn't count; rule 1's SKIP text,
+# rule 2's SUITE-SKIPPED text and rule 7's DISABLED text are read inside
+# quotes too, rule 7's only in the words of an echo or printf.
 #
 # Usage:
 #   scripts/check-whole-suite-skip.sh [--root DIR]            every tracked
@@ -96,6 +106,18 @@ scripts/check-bash-floor_test.sh
 scripts/check-handoff_test.sh
 scripts/check-whole-suite-skip_test.sh
 '
+# Rule 7's allowlist: the helper and its test, this check and its test, and
+# the runner tests whose fixture suites print DISABLED lines for a launcher
+# to count.
+ALLOW_DISABLED='
+scripts/lib/case-disabled.sh
+scripts/lib/case-disabled_test.sh
+scripts/check-whole-suite-skip.sh
+scripts/check-whole-suite-skip_test.sh
+scripts/lib/suite-run_test.sh
+scripts/check-skill_test.sh
+scripts/check-bash-floor_test.sh
+'
 
 in_list() { # in_list <path> <list>
     case "$2" in *"
@@ -107,9 +129,9 @@ $1
 # The shell reader. For each line outside a heredoc and not a comment it
 # keeps TEXT (the line, trailing comment dropped) and CODE (the same with
 # every character inside quotes turned into `_`, so the two line up), then
-# applies rules 1 to 4.
+# applies rules 1 to 4 and 7.
 # Variables: f (the path to print), old (1: rule 1 applies), lit (1: rule 2
-# applies).
+# applies), dis (1: rule 7 applies).
 SHELL_AWK='
 function scan(s,   i, c, p, q, code, text) {
     q = QOPEN; code = ""; text = ""; p = " "
@@ -136,8 +158,25 @@ function depth(s,   i, c, d) {
     for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c == "(") d++; else if (c == ")") d-- }
     return d
 }
-BEGIN { QOPEN = ""; hd = ""; pend = 0; found = 0; first_call = 0; sourced = 0 }
-hd != "" { l = $0; if (hdtab) sub(/^\t+/, "", l); if (l == hd) hd = ""; next }
+# to_file(s): the command s (code, quotes blanked) sends stdout to a file.
+function to_file(s) { return s ~ /(^|[^0-9&])>>/ || s ~ /(^|[^0-9&>])>[ \t]*[^&> \t]/ }
+# starts_word(c, t): some word of the command starts with DISABLED and a
+# blank. c is its code and t its text, lined up; a word starts where the code
+# has a blank before it, so a blank inside quotes starts none.
+function starts_word(c, t,   i) {
+    for (i = 1; i <= length(c); i++)
+        if ((i == 1 || substr(c, i - 1, 1) ~ /[ \t]/) && substr(t, i) ~ /^["\047]?DISABLED[ \t]/) return 1
+    return 0
+}
+BEGIN { QOPEN = ""; hd = ""; hdout = 0; pend = 0; found = 0; first_call = 0; sourced = 0 }
+hd != "" {
+    l = $0; if (hdtab) sub(/^\t+/, "", l)
+    if (l == hd) { hd = ""; next }
+    # Rule 7: a heredoc that prints a DISABLED line.
+    if (hdout && l ~ /^DISABLED[ \t]/)
+        finding(NR, "a DISABLED line printed by hand; disable a case with case_disabled <case-id> <issue-ref> <reason> (scripts/lib/case-disabled.sh)")
+    next
+}
 QOPEN == "" && /^[ \t]*#/ { next }
 {
     raw = $0
@@ -172,6 +211,19 @@ QOPEN == "" && /^[ \t]*#/ { next }
             finding(NR, "a literal exit 87; call suite_skip \"<reason>\" instead")
     }
 
+    # Rule 7: an echo or printf whose words print a DISABLED line. The
+    # command runs to the first ; | or & of the code; one sent to a file
+    # writes a fixture, not the log of the suite.
+    if (dis && !wasopen && match(code, /(^|[;&|{( \t])(echo|printf)([ \t]|$)/)) {
+        start = RSTART + RLENGTH
+        cmd = substr(code, start)
+        n = match(cmd, /[;&|]/)
+        if (n > 0) cmd = substr(cmd, 1, n - 1)
+        words = substr(text, start, length(cmd))
+        if (!to_file(cmd) && (starts_word(cmd, words) || words ~ /\\nDISABLED[ \t]/))
+            finding(NR, "a DISABLED line printed by hand; disable a case with case_disabled <case-id> <issue-ref> <reason> (scripts/lib/case-disabled.sh)")
+    }
+
     # Rules 3 and 4: where suite_skip is called.
     if (code ~ /(^|[^A-Za-z0-9_])suite_skip([ \t]|$)/ && code !~ /suite_skip[ \t]*\(\)/) {
         if (!first_call) first_call = NR
@@ -186,6 +238,10 @@ QOPEN == "" && /^[ \t]*#/ { next }
     if (match(raw, /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*/) && substr(raw, RSTART - 1, 1) != "<" &&
         index(substr(raw, 1, RSTART), "((") == 0 && !wasopen) {
         m = substr(raw, RSTART, RLENGTH); hdtab = (m ~ /^<<-/)
+        # Rule 7 reads the body of a cat heredoc that goes to the log of the
+        # suite, not one written to a file.
+        hdcmd = substr(code, 1, RSTART - 1)
+        hdout = dis && hdcmd ~ /(^|[;&|{( \t])cat([ \t]|$)/ && !to_file(code)
         sub(/^<<-?[ \t]*["\047]?/, "", m); hd = m
     }
 }
@@ -342,7 +398,9 @@ for f in ${SH_FILES[@]+"${SH_FILES[@]}"}; do
     in_list "$r" "$ALLOW_OLD_SKIP" && old=0
     lit=1
     in_list "$r" "$ALLOW_LITERAL" && lit=0
-    awk -v f="$r" -v old="$old" -v lit="$lit" "$SHELL_AWK" "$f" || FOUND=1
+    dis=1
+    in_list "$r" "$ALLOW_DISABLED" && dis=0
+    awk -v f="$r" -v old="$old" -v lit="$lit" -v dis="$dis" "$SHELL_AWK" "$f" || FOUND=1
 done
 for f in ${PY_FILES[@]+"${PY_FILES[@]}"}; do
     r=$(rel "$f")
