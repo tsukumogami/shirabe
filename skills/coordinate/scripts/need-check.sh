@@ -103,9 +103,9 @@
 # leaving no verdict. So the reads that can run long share one budget,
 # NEED_CHECK_BUDGET_SECONDS (24), counted from the script's start: the
 # teardown verdict read, the fresh posture read, its record, the raise
-# (need-raise.sh, NEED_RAISE_SECONDS, 10) and the recheck. Each is bounded by its own
-# seconds or by what the budget has left after keeping what comes after
-# it, whichever is less. The fresh posture read keeps the recheck's seconds
+# (need-raise.sh, NEED_RAISE_SECONDS, 10) and the recheck. Each is bounded
+# by its own seconds or by what the budget has left after keeping what
+# comes after it, whichever is less. The fresh posture read keeps the recheck's seconds
 # and 2 more for the writes that follow; the verdict read, which runs
 # before the fresh read, keeps those and FRESH_FLOOR (2) more, so it never
 # leaves the fresh read it decides nothing to run in; the recheck and the

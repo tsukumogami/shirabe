@@ -40,9 +40,10 @@
 # --from-detail records the detail another script's read wrote to F and asks
 # niwa nothing: the land check's and the land step's merge reads, the roadmap
 # close's read, and need-check.sh's fresh read at each reserved step handed
-# back, which is how the close and release reads reach the record. --from-start records coord/posture.json, the start read
-# start_posture sealed, which reconcile-pass.sh passes on the start's pass,
-# once the run's record is found; it too asks niwa nothing.
+# back, which is how the close and release reads reach the record.
+# --from-start records coord/posture.json, the start read start_posture
+# sealed, which reconcile-pass.sh passes on the start's pass, once the run's
+# record is found; it too asks niwa nothing.
 #
 # The record key has one writer: state-write-core.sh's core_write_authority,
 # opened by AUTHORITY_WRITER=1, which only this script sets. It appends under
