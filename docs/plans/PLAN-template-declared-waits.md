@@ -160,7 +160,27 @@ states, then the engine test that reads a recorded wait back from koto.
 
 ### Step 5: an engine test reads a recorded wait back and sees none for an unresolved target
 
-A scratch `/scope` session at `chain_proposal` shows its next-instruction wait in `koto wait show`, and `/coordinate`'s `origin_hold` with no question records none.
+**Goal**: A reader of a session can trust that koto records the waits the templates declare: a scratch `/scope` session ticked into `chain_proposal` shows its `next-instruction` wait through `koto wait show`, and a scratch `/coordinate` session ticked into `origin_hold` with `origin_question` unset ticks cleanly and records no wait. Steps 1 to 4 put the 26 markers on the templates, classified every state in `references/template-waits.tsv`, documented the 14 `listed` states in `references/template-waits.md`, and made `scripts/check-template-waits.sh` hold the compiled templates and the document to the TSV; nothing yet reads a wait back from a live session. This step adds `scripts/template-waits_engine_test.sh` and registers it beside the other engine suites. It changes no template, TSV row, document table or compat table.
+
+**Acceptance Criteria**:
+
+- [ ] `scripts/template-waits_engine_test.sh` points `HOME` (and any koto session store it needs) at a temporary directory, as the existing engine suites do, and runs whichever koto is on PATH; without koto, or with a koto that has no `wait` subcommand, it skips itself through `scripts/lib/koto-test-guard.sh` rather than failing.
+- [ ] One case opens a scratch session on `skills/scope/koto-templates/scope.md`, ticks it into `chain_proposal` using the template's own evidence and variables (no template copy edited), and asserts that `koto wait show` reports a wait whose items are exactly `[{"kind":"next-instruction"}]`.
+- [ ] One case opens a scratch session on `skills/coordinate/koto-templates/coordinate.md`, ticks it into `origin_hold` with no `origin_question` context key, and asserts that the tick exits 0, the session's state is `origin_hold`, and `koto wait show` reports no wait in effect.
+- [ ] Each case has a control that the assertion rejects: for `chain_proposal`, a template copy with the marker removed reports no wait; for `origin_hold`, setting `origin_question` before the tick makes a `need` wait on `context:origin_question` appear. Each control is a case of its own and must pass.
+- [ ] The suite is registered in `scripts/ci/build-and-test.list` beside the other engine suites, with a path filter covering the two templates, `references/template-waits.tsv` and the test itself. If the job that runs that list installs a koto older than 0.56.0, it registers in `scripts/ci/entry-floor.list` instead, so the suite runs on the floor koto rather than skipping in CI.
+- [ ] No template, TSV row, `references/template-waits.md` table or compat table changes in this step.
+
+**Check**: With koto 0.56.0 (or a koto built from main standing in for it) on PATH, from the repo root:
+
+1. `bash scripts/template-waits_engine_test.sh` ends with `0 failed`; its output shows the `chain_proposal` session's wait as one `next-instruction` item, the `origin_hold` tick exiting 0 with no wait, and both controls passing.
+2. With only a koto that lacks `koto wait` on PATH, the suite exits with the skip code and says why.
+3. `bash scripts/run-suites.sh --list scripts/ci/build-and-test.list --only <the new entry>` passes.
+4. `bash scripts/check-template-waits.sh; echo $?` still prints `0` with nothing on stderr.
+
+**Dependencies**: Step 4
+
+**Files**: `scripts/template-waits_engine_test.sh`, `scripts/ci/build-and-test.list`
 
 ## Implementation Sequence
 
