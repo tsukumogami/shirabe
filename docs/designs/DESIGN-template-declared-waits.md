@@ -421,7 +421,34 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**New koto download in CI.** The entry-floor job installs koto v0.56.0 by
+number, checked against a sha256 row in `.github/workflows/build-and-test.yml`.
+The row is filled from the published asset, and the install step refuses a
+mismatch as it does for every existing release. Nothing else the change runs
+reads anything from outside the checkout.
+
+**Permissions.** The check and its test read templates and the TSV and write
+only to a temporary directory. The engine test points `HOME` at a temporary
+directory, so a local run never touches the developer's own koto sessions. No
+network access or elevated permission is added.
+
+**Dependency trust.** shirabe now requires a newer koto from the same
+publisher and release channel, hash-pinned in CI. The freshness job keeps
+calling koto's reusable workflow by its pinned reference and only gains a
+`koto-version` input.
+
+**Data in the recorded wait.** A marker makes koto store kinds, targets and
+event sentences in the session's record. Every target (a pull request URL, a
+session name, a question identity) is already in that session's context keys
+or variables, and every event sentence is fixed template text, so anyone who
+can read the record could already read the same data.
+
+**Fingerprint narrowing (residual risk).** `/coordinate`'s compat check stops
+seeing the `wait` field. That's safe while `wait` only records, which is true
+in koto 0.56.0. If a later koto gave the field behaviour, a change to it could
+pass the compat check unnoticed. The comment on the `.jq` line states the
+assumption, and the `gate_scripts` digest makes any later edit to that program
+a reviewed change.
 
 ## Consequences
 
