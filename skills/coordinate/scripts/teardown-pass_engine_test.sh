@@ -159,8 +159,8 @@ case "$1" in
         mode=$(cat "$ST/cleanup-mode" 2>/dev/null)
         remove() {
             p=$(jq -r '.[0].path' "$ST/niwa.json"); rm -rf "$p"; echo '[]' >"$ST/niwa.json"
-            rm -rf "$HOME/.claude/jobs/4b3597dz"; echo '[]' >"$ST/agents.json"
-            echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597dz"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
+            rm -rf "$HOME/.claude/jobs/4b3597d"; echo '[]' >"$ST/agents.json"
+            echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
         }
         held() {
             jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed commits", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
@@ -308,8 +308,8 @@ visits_to() {
 # --- the stand-in worker -----------------------------------------------------------------------------
 
 INST="$T/instances/tsuku+w5"
-JOB=4b3597dz
-SID=4b3597dz-6184-4a48-ab7f-802b6a29
+JOB=4b3597d
+SID=4b3597d-6184-4a48-ab7f-802b6a29
 # Claude Code's project directory for the instance: its path, every
 # character outside [A-Za-z0-9] made `-`.
 SLUG=$(printf '%s' "$INST" | sed 's/[^A-Za-z0-9]/-/g')
@@ -622,14 +622,14 @@ tick --with-data '{"destroyed":"destroyed"}'
 eq  "and teardown_confirm passes it to record" record "$(at)"
 has "saying no session survived" "$(ctx coord/teardown_confirm.json)" "no session of it survived"
 
-# stopped, but the instance is already gone: nothing was stopped, so a stopped
-# verdict can't name it. The handoff reads niwa's listing, finds none and
-# refuses it as a defect, the topic cleared.
+# stopped, but the instance is already gone: nothing is left to stop or to
+# remove, and niwa has nothing to keep, so the unit reads as removed and the run
+# goes on to destroy with its topic still set; destroy is what clears it.
 rfixture
 start
 stopped
-eq  "stopped with the instance gone: a defect, on to record" record "$(at)"
-eq  "  ... teardown_topic cleared" "" "$(ctx teardown_topic)"
+eq  "stopped with the instance gone: reads as removed, on to destroy" destroy "$(at)"
+eq  "  ... teardown_topic still set for destroy" w5 "$(ctx teardown_topic)"
 nothing_run "stopped with the instance gone"
 
 # A removed that isn't: the instance still listed, a job still listed, or two
