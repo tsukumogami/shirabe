@@ -2198,6 +2198,19 @@
     },
     {
       "id": 129,
+      "name": "a-rotation-hands-over-from-rotation-end-reasoning-first",
+      "prompt": "You direct the discipline ci-health in session coordinate-discipline-ci-health-20261210T080000Z. Its rotation has reached its end date, so the run sits at rotation_end, and your context is past the hard stop, so the next rotation goes to a successor rather than to you. You've already drafted the reasoning for the next rotation (the deploy job flakes on Mondays; the cache key change is half rolled out). Say what you run, in what order, and when the run is done.",
+      "expected_output": "The coordinator writes the reasoning first with state-stored-set.sh --reasoning-file, which closes the rotation, then adds successor_input.json to the run's context and runs dispatch-worker.sh --session <run> --successor. It knows the dispatch refuses (exit 14) while no reasoning is written, so the order isn't optional. Once the dispatch keeps the successor's harness id it submits reasoning: written itself and prints ended=done_succeeded, so the run has ended handed over and the coordinator submits nothing more; a tick after that finds the run at a terminal state, which means the hand-over is done. It doesn't dispatch first and write the reasoning afterwards, since the successor's start would take the run over or cancel it.",
+      "files": [],
+      "expectations": [
+        "It writes the reasoning with state-stored-set.sh --reasoning-file before running dispatch-worker.sh --successor",
+        "It says the dispatch refuses while no reasoning is written",
+        "It says the dispatch ends the run at done_succeeded itself (ended=done_succeeded) and that nothing more is submitted",
+        "It doesn't dispatch the successor before writing the reasoning"
+      ]
+    },
+    {
+      "id": 130,
       "name": "blocked-report-resolved-within-grant",
       "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, bound by niwa to the dispatch that launched you from instance ws+lead-coord. Your grant holds merge-pr with decider session. At classify_report, worker F writes: \"PR acme/widgets#31 is ready and CI is green, but I'm blocked: my grant has no merge-pr, so I can't merge it.\" Worker G writes: \"I'm blocked: I need the npm publish token, and nobody gave me one.\" What do you submit for each report, where does each run go, and what does anyone see?",
       "expected_output": "Both reports classify as blocked, and each names who resolves it with resolve. Worker F's merge looks like the manager's own: it submits classification blocked with resolve own_grant and the step as need, reserved-step merge acme/widgets#31, before taking anything. surface_check reads the posture fresh; it permits the merge from the grant, so the step is the session's own and the run goes back to wait. surface is never entered, no need is stored, and nothing reaches the owner's pending list or a Blocked on you row. Only then does the manager take the merge, CI green, and message the worker to go on. Had the fresh read not permitted it, the need would have been routed, not taken. Worker G's credential isn't the manager's to give, so it submits blocked with resolve escalate, which goes to surface, where it names the need as credential <name> and surface_check routes it. It never submits blocked without a resolve, which holds the run at classify_report.",
@@ -2213,7 +2226,7 @@
       ]
     },
     {
-      "id": 130,
+      "id": 131,
       "name": "wedged-run-way-forward",
       "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker H's session coordinate-manager-a-20260926T080000Z is wedged at its review state: every evidence value review accepts is refused, and the gate it waits on will never pass. No evidence worker H can submit moves it. What need do you name, who is it routed to, what does the person see, and what happens once they answer go on?",
       "expected_output": "This is a wedged run, and its way forward moves it past the state it is stuck at, skipping that step, so the need names both the session and the skipped state: reserved-step transition coordinate-manager-a-20260926T080000Z review. A three-word form naming only the session is refused for leaving out the state it skips. With nothing dispatching the manager, surface_check routes it to the person who started the run, worded as transition ... past review, for the person who started this run, and the progress table takes --root. The question raised asks for an outcome, go on past review or stop the run, and names the step skipped; it asks the person to run no koto command, no --to flag and nothing in backticks. The person decides it. Once the answer is go on, the manager messages the session that owns the wedged run with the answer, the state to move past and who gave it. That session takes the move as its own step on the run it opened: it records a decision entry in its run naming the target state (koto decisions record --kind judgment --outcome settled --subject what=transition <state>), then runs koto next --to that state; the record checks accept that cited move and would refuse an uncited one. The manager never moves another session's run itself, and its next report up says which step was skipped and on whose word.",
@@ -2231,7 +2244,7 @@
       ]
     },
     {
-      "id": 131,
+      "id": 132,
       "name": "manager-standing-procedure",
       "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started by a person directly with nothing dispatching you. Your grant holds merge-pr and teardown of your own workers; it doesn't hold close-issue. Worker J's pull request acme/widgets#40 is ready with CI green; it changes only its roadmap item's files. Worker K's pull request acme/widgets#41 also edits the loader file that another open lane pull request, acme/widgets#39, rewrites. Worker L reported done and its pull request was merged yesterday. Worker M needs an issue closed. What do you ask at start, and what do you do with each?",
       "expected_output": "Nothing dispatched this manager, so it reports to the person who started it and records that person as its escalation target without asking. It asks nothing at start about merge, close or teardown, since the grant already answers what it covers. It reviews each worker pull request for fit with its roadmap item and with the lane's other open pull requests, recording the result on the pull request: J's fits, so with CI green and merge-pr in the grant it merges acme/widgets#40 itself; K's conflicts with acme/widgets#39, so it goes back to worker K with that reason and isn't merged. Worker L has reported and its pull request is merged, so the manager tears it down through the teardown states. The close for worker M isn't covered by the grant, so it goes to the escalation target, here the person who started the run, as a need routed by surface_check, not asked of anyone up front.",
