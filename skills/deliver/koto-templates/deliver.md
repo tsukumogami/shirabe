@@ -543,7 +543,7 @@ states:
     # /scope's own result (the scope_intent and pr scope_run copied from the
     # leg) recording intent continue and naming the owned PR, the PLAN
     # tracked and unchanged at HEAD, and the branch pushed at HEAD with one
-    # owned open PR, found through owned-pr.sh. No intent is read off the
+    # owned open PR, found through held/held-own.sh. No intent is read off the
     # PR's body. deliver-probe.sh reads those two keys, clears scoped_verdict,
     # checked_pr and pr, then writes the verdict and, on pass, the verified PR
     # as checked_pr and pr. An absent verdict matches no pass arm.
@@ -1001,7 +1001,7 @@ states:
   executed_check:
     # The durable re-check behind /scope's `executed` shortcut: no PLAN, the
     # DESIGN under docs/designs/current/, and one owned PR on the topic branch
-    # found with owned-pr.sh --state all, its state read live.
+    # found with held/held-own.sh --state all, its state read live.
     # deliver-probe.sh clears executed_verdict, checked_pr, pr and pr_state,
     # then writes the verdict and, on merged or open, the PR as checked_pr and
     # pr and its state as pr_state. /execute does not run.
@@ -1072,7 +1072,7 @@ states:
 
   merged_check:
     # /execute said merged; GitHub has to agree. deliver-probe.sh finds the
-    # PR itself with owned-pr.sh --state all on the topic branch (never the
+    # PR itself with held/held-own.sh --state all on the topic branch (never the
     # leg's pr), clears merged_verdict, checked_pr and pr, runs
     # merge-verdict.sh --confirm on it, and writes the verdict and that PR as
     # checked_pr and pr whichever the verdict. A failed or ambiguous lookup
@@ -1207,7 +1207,13 @@ followed by, from this run's forwarded settings:
 - `--max-rounds={{MAX_ROUNDS}}`, only when that value after `=` is not empty;
 - `--coordinated` when the coordination setting `{{COORDINATION}}` reads
   `coordinated`, `--no-coordinated` when it reads `no-coordinated`, and neither
-  when it reads `none`.
+  when it reads `none`;
+- `--fleet=<id>`, with the id `koto context get {{SESSION_NAME}} fleet_id`
+  prints, so /scope records its pull request in this run's fleet;
+- `--issue=<owner/repo#N>`, with the value `koto context get {{SESSION_NAME}}
+  held_issue` prints, only when `koto context exists {{SESSION_NAME}}
+  held_issue` exits 0: the issue this run was handed, which /scope's setup
+  takes by its held pull request.
 
 Pass nothing else. Who makes the call depends on this run's mode, which reads
 `{{MODE}}`; follow the bullet that matches it:

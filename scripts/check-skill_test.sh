@@ -1754,9 +1754,9 @@ fi
 # change, the way the coordinate cases read the real tree: a skill's own cases,
 # then every other skill's whose handoff names it.
 for c in \
-    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;coordinate 71 handoff-execute-contract;deliver 34 handoff-execute-contract" \
-    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;scope 72 decide-first-routes" \
-    "scope|scope 72 decide-first-routes;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
+    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;deliver 34 handoff-execute-contract" \
+    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
+    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;coordinate 70 handoff-deliver-contract;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|coordinate 70 handoff-deliver-contract;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
@@ -1780,8 +1780,9 @@ done
 # becomes `landed`, and the copy's own check-skill.sh, for execute and for
 # deliver, fails deliver's case 34 with `landed` in the reason. The unchanged
 # copy passes first, so the failure is the rename's. Nothing heavy runs: the
-# two skills' suites and every route suite check-handoff.sh would run are
-# stand-ins that pass (check-handoff_test.sh's stub_suite), SHIRABE_BIN is the
+# two skills' suites (execute's held/ ones too) and every route suite
+# check-handoff.sh would run are stand-ins that pass (check-handoff_test.sh's
+# stub_suite), SHIRABE_BIN is the
 # stub so the copy builds no shirabe, and the cases run as the check runs
 # them. They need the real koto (with --koto-leg) under the guard's scratch
 # HOME, so koto here is the one on PATH, not the stub. The full run, with every
@@ -1809,7 +1810,8 @@ elif ! { mkdir -p "$COPY" \
     fail "real-tree copy: merged renamed to landed: could not copy the tree"
 else
     for s in $(awk -F '\t' '$0 !~ /^#/ && NF == 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
-        "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/deliver/scripts/*_test.sh; do
+        "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/execute/scripts/held/*_test.sh \
+        "$COPY"/skills/deliver/scripts/*_test.sh; do
         case "$s" in /*) ;; *) s="$COPY/$s" ;; esac
         printf '%s\n' '#!/usr/bin/env bash' "echo 'ok   stand-in suite'" \
             "echo 'Results: 1 passed, 0 failed'" > "$s"
@@ -1818,8 +1820,8 @@ else
     : > "$SHIRABE_LOG"
     : > "$CLAUDE_LOG"
     run_copy execute
-    if [ "$RC" = 0 ] && out_has "ok: script cases (6 of 6 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
-        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 6 script cases"
+    if [ "$RC" = 0 ] && out_has "ok: script cases (8 of 8 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
+        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 8 script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC"
         printf '%s\n' "$OUT" | sed 's/^/    /'

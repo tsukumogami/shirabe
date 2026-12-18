@@ -27,6 +27,14 @@
 #      and goes on to pick_facts;
 #   9. a milestone taken elsewhere between the pick and the take goes back to
 #      pick_facts with no write;
+#  H1-H6. with held pull requests on (SHIRABE_HELD_PR=on, the held scripts
+#      stood in for on a second plugin root): a free milestone's confirmed
+#      take opens its draft on docs/milestone-<n> and records it in
+#      coord/held.json; one another fleet's pull request holds, or a silent
+#      claim, goes back to pick_facts naming the pull request with no write;
+#      a roadmap issue held elsewhere declines the run; a contested open
+#      hands the milestone back; a hand-back closes the recorded pull request
+#      once the login is gone;
 #  10. across every case, the only GitHub writes are assignee edits of the
 #      session's own login.
 #
@@ -154,6 +162,113 @@ at --with-data '{"unit":"Feature 1"}' > /dev/null
 from_to take_milestone pick_facts && ok "take_milestone reads it held and goes back to pick_facts" || bad "take_milestone reads it held and goes back to pick_facts" "$(now_at)"
 eq "  ... with no write" 0 "$(grep -c '^issue edit' "$GH_DB.calls")"
 keep_writes
+
+# ---- held pull requests -----------------------------------------------------
+# A second plugin root whose skills/execute/scripts/held holds stand-ins for
+# held-read.sh, held-open.sh and held-release.sh; everything else links to the
+# repository. take-check.sh finds the held scripts beside its own directory,
+# so that directory is a real one here, holding links to each script. The
+# stand-ins log their arguments to $FX/calls; held-read prints $FX/read-<n>
+# (holder=free when absent), held-open prints $FX/open.out and exits with
+# $FX/open.rc.
+FX="$T/heldfx"
+HP="$T/plugin-held"
+mkdir -p "$FX" "$HP/skills/coordinate/scripts" "$HP/skills/execute/scripts/held"
+for e in "$REPO_ROOT"/* "$REPO_ROOT"/.[a-z]*; do [ "${e##*/}" = skills ] || ln -s "$e" "$HP/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/*; do case "${e##*/}" in coordinate|execute) ;; *) ln -s "$e" "$HP/skills/${e##*/}" ;; esac; done
+for e in "$REPO_ROOT"/skills/coordinate/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$HP/skills/coordinate/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/coordinate/scripts/*; do ln -s "$e" "$HP/skills/coordinate/scripts/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/execute/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$HP/skills/execute/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/execute/scripts/*; do [ "${e##*/}" = held ] || ln -s "$e" "$HP/skills/execute/scripts/${e##*/}"; done
+for s in held-read held-open held-release; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n' "$s" "$FX" > "$HP/skills/execute/scripts/held/$s.sh"
+done
+printf 'n=${2##*#}; if [ -f "%s/read-$n" ]; then cat "%s/read-$n"; else echo holder=free; fi\n' "$FX" "$FX" >> "$HP/skills/execute/scripts/held/held-read.sh"
+printf 'cat "%s/open.out"; exit "$(cat "%s/open.rc")"\n' "$FX" "$FX" >> "$HP/skills/execute/scripts/held/held-open.sh"
+printf 'echo state=released\n' >> "$HP/skills/execute/scripts/held/held-release.sh"
+held_calls() { grep -c -- "$1" "$FX/calls"; }
+# held_start <name> <issue-100-assignees>: start, on the held plugin root.
+held_start() {
+    rm -f "$FX"/read-* "$FX/calls"; : > "$FX/calls"
+    printf 'pr=acme/widgets#201\nurl=https://github.com/acme/widgets/pull/201\nstate=held\n' > "$FX/open.out"; echo 0 > "$FX/open.rc"
+    local pr0=$PR ps0=$PS
+    PR=$HP PS=$HP/skills/coordinate/scripts
+    start "$@"
+    PR=$pr0 PS=$ps0
+}
+# to_milestone_write: from a started run, on to take_milestone_write for #101.
+to_milestone_write() {
+    at > /dev/null
+    at --with-data '{"reconciled":"reported"}' > /dev/null
+    at --with-data '{"choice":"dispatch","unit":"feat-1"}' > /dev/null
+    at --with-data '{"unit":"Feature 1"}'
+}
+export SHIRABE_HELD_PR=on
+
+echo "== H1. held=on: a free milestone opens its held pull request at the take =="
+held_start held-free '["coord"]'
+eq "the unit stops at take_milestone_write" take_milestone_write "$(to_milestone_write)"
+eq "  ... held-read read the roadmap's issue and the milestone" "1 1" "$(held_calls "^held-read --issue acme/widgets#100 --session $S$") $(held_calls "^held-read --issue acme/widgets#101 --session $S$")"
+eq "  ... and nothing is opened before the assignment is written" 0 "$(held_calls '^held-open')"
+run_cmd coord/take.json add
+eq "a confirmed read-back opens the draft and reaches dispatch" dispatch "$(at --with-data '{"write":"ran"}')"
+eq "  ... held-open ran once, on the milestone's branch" 1 "$(held_calls "^held-open --issue acme/widgets#101 --branch docs/milestone-101 --session $S$")"
+eq "  ... and coord/held.json maps the issue to its pull request" '{"acme/widgets#101":"acme/widgets#201"}' "$(ctx coord/held.json | jq -c .)"
+keep_writes
+
+echo "== H2. held=on: a milestone another fleet's pull request holds =="
+held_start held-other '["coord"]'
+printf 'holder=other\npr=acme/widgets#7 class=cant-tell silent=no\n' > "$FX/read-101"
+to_milestone_write > /dev/null
+from_to take_milestone pick_facts && ok "take_milestone reads it held and goes back to pick_facts" || bad "take_milestone reads it held and goes back to pick_facts" "$(now_at)"
+case "$(ctx failure_reason)" in *"acme/widgets#101 is held by acme/widgets#7; next: "*) ok "  ... naming the pull request" ;; *) bad "  ... naming the pull request" "$(ctx failure_reason)" ;; esac
+eq "  ... with no write and nothing opened" "0 0" "$(grep -c '^issue edit' "$GH_DB.calls") $(held_calls '^held-open')"
+keep_writes
+
+echo "== H3. held=on: a silent claim goes to a person =="
+held_start held-silent '["coord"]'
+printf 'holder=other\npr=acme/widgets#7 class=other silent=yes\n' > "$FX/read-101"
+to_milestone_write > /dev/null
+from_to take_milestone pick_facts && ok "take_milestone goes back to pick_facts" || bad "take_milestone goes back to pick_facts" "$(now_at)"
+case "$(ctx failure_reason)" in *"acme/widgets#7, which is silent; next: a person checks acme/widgets#7"*) ok "  ... the reason asks a person to look" ;; *) bad "  ... the reason asks a person to look" "$(ctx failure_reason)" ;; esac
+eq "  ... nothing written, opened or closed" "0 0 0" "$(grep -c '^issue edit' "$GH_DB.calls") $(held_calls '^held-open') $(held_calls '^held-release')"
+keep_writes
+
+echo "== H4. held=on: a roadmap issue held elsewhere declines the run =="
+held_start held-roadmap '[]'
+printf 'holder=other\npr=acme/widgets#8 class=cant-tell silent=no\n' > "$FX/read-100"
+eq "the start ends at done_declined" done_declined "$(at)"
+case "$(ctx failure_reason)" in *"acme/widgets#100 is held by acme/widgets#8"*) ok "  ... naming the pull request" ;; *) bad "  ... naming the pull request" "$(ctx failure_reason)" ;; esac
+eq "  ... with no write" 0 "$(grep -c '^issue edit' "$GH_DB.calls")"
+keep_writes
+
+echo "== H5. held=on: a contested open hands the milestone back =="
+held_start held-contested '["coord"]'
+printf 'contested=docs/milestone-101\nnext=docs/milestone-101 is on origin and no pull request of this fleet holds it; a person checks who holds it\n' > "$FX/open.out"; echo 3 > "$FX/open.rc"
+to_milestone_write > /dev/null
+run_cmd coord/take.json add
+eq "an open that exits 3 holds at release_milestone" release_milestone "$(at --with-data '{"write":"ran"}')"
+case "$(ctx failure_reason)" in *"the branch is contested"*) ok "  ... the reason says the branch is contested" ;; *) bad "  ... the reason says the branch is contested" "$(ctx failure_reason)" ;; esac
+run_cmd coord/release.json remove
+at > /dev/null
+from_to release_milestone pick_facts && ok "  ... and once the login is gone goes on to pick_facts" || bad "  ... and once the login is gone goes on to pick_facts" "$(now_at)"
+eq "  ... nothing to close: no pull request was opened" 0 "$(held_calls '^held-release')"
+keep_writes
+
+echo "== H6. held=on: a hand-back closes the held pull request =="
+held_start held-release '["coord"]'
+to_milestone_write > /dev/null
+printf '{"acme/widgets#101":"acme/widgets#201"}' > "$T/held.json"
+(cd "$WD" && koto context add "$S" coord/held.json --from-file "$T/held.json" > /dev/null 2>&1)
+run_cmd coord/take.json add
+db '(.issues[] | select(.number == 101)).assignees += ["bob"]'
+eq "a crowded read-back holds at release_milestone" release_milestone "$(at --with-data '{"write":"ran"}')"
+eq "  ... nothing closed while the login is assigned" 0 "$(held_calls '^held-release')"
+run_cmd coord/release.json remove
+at > /dev/null
+eq "  ... the login's removal closes the held pull request once" 1 "$(held_calls "^held-release --pr acme/widgets#201 --session $S$")"
+keep_writes
+unset SHIRABE_HELD_PR
 
 echo "== 10. the only writes are the login's assignee edits =="
 eq "every write the suite saw is an assignee edit of coord" "" "$(grep -vE '^issue edit [0-9]+ --repo acme/widgets --(add|remove)-assignee coord$' "$T/writes")"

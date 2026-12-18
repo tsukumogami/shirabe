@@ -27,10 +27,10 @@
 #       /work-on (no --owned): the current branch's. `gh pr list --head`
 #       lists open pull requests only, so a number from it means open, and
 #       exit 1; otherwise `gh pr view` on the branch finds the MERGED one.
-#       /execute (--owned <owned-pr.sh arguments>): the one owned-pr.sh
-#       resolves with those arguments, the run's own by its run-id marker and
-#       never just the branch's, since another run can hold a pull request on
-#       the same head. An empty or failed lookup is exit 1. owned-pr.sh is the
+#       /execute (--owned <held-own.sh arguments>): the one held-own.sh
+#       resolves with those arguments, the fleet's own by its record and
+#       never just the branch's, since another fleet can hold a pull request
+#       on the same head. An empty or failed lookup is exit 1. held-own.sh is the
 #       execute skill's copy under the same plugin root, found the way
 #       check-pr-output.sh finds it. The floor list still comes from the
 #       working tree's repository: /execute records the repository it runs
@@ -58,7 +58,7 @@
 # one line naming the first blocking check on a MERGED pull request, which is
 # what the agent reads before choosing failing_unresolvable.
 #
-# Usage: ci-cancel-after-merge.sh <koto-session-name> [--owned <owned-pr.sh arguments>...]
+# Usage: ci-cancel-after-merge.sh <koto-session-name> [--owned <held-own.sh arguments>...]
 #
 # Exit codes:
 #   0 -- MERGED, and every non-green check is a cancelled floor-workflow run;
@@ -75,7 +75,7 @@ no() {
     exit 1
 }
 
-USAGE="usage: ci-cancel-after-merge.sh <koto-session-name> [--owned <owned-pr.sh arguments>...]"
+USAGE="usage: ci-cancel-after-merge.sh <koto-session-name> [--owned <held-own.sh arguments>...]"
 SESSION="${1:-}"
 [ -n "$SESSION" ] || no "$USAGE"
 shift
@@ -95,11 +95,13 @@ HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || no
 . "$HERE/pr-url.sh" || no "pr-url.sh not found at $HERE/pr-url.sh"
 
 if [ "$OWNED" = 1 ]; then
-    # The rest of the arguments are owned-pr.sh's, passed as given. Its answer
+    # The rest of the arguments are held-own.sh's, passed as given. Its answer
     # is one URL or nothing, and its own diagnostics pass through.
-    OWNED_PR="$HERE/../../execute/scripts/owned-pr.sh"
-    [ -x "$OWNED_PR" ] || no "owned-pr.sh not found at $OWNED_PR"
-    SELECTOR=$("$OWNED_PR" "$@" </dev/null) || no
+    OWNED_PR="$HERE/../../execute/scripts/held/held-own.sh"
+    [ -x "$OWNED_PR" ] || no "held-own.sh not found at $OWNED_PR"
+    # A pull request the fleet can't tell is its own (exit 5) is not green
+    # either; its next= line goes to stderr for the person who decides it.
+    SELECTOR=$("$OWNED_PR" "$@" </dev/null) || { sed -n '/^next=/p' <<<"$SELECTOR" >&2; no; }
     [ -n "$SELECTOR" ] || no
     PR=$(gh pr view "$SELECTOR" --json number,state,url --jq '[.number, .state, .url] | @tsv' </dev/null) || no
 else

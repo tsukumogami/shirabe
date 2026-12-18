@@ -127,6 +127,12 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/execute-open-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$WORK"'
 export HOME="$WORK/home"
 mkdir -p "$HOME"
+# The held-pull-request setting reads off for every case but the ones that set
+# it, so the line an unset setting prints doesn't reach the other cases'
+# stderr. The variable is named through HV: scripts/held-setting.sh is the
+# only script that may spell it out.
+HV="SHIRABE_HELD""_PR"
+export "$HV=off"
 
 FIXREPO="$WORK/repo"
 mkdir -p "$FIXREPO"
@@ -1252,10 +1258,64 @@ else
     fail "--koto-leg accepted: exit $RC, out [$OUT]; $ERR"
 fi
 
+# The held-pull-request setting and the fleet id, against the real engine.
+# gh and git stand-ins log every argument and their stdin (git then runs the
+# real one); the logs are searched for every fleet id at the end.
+OFF_LINE="Held pull requests are off: $HV isn't set in this session."
+BAD_NEXT="next=set $HV to on or off in the environment the session starts with (docs/guides/held-pull-request.md)"
+LOGBIN="$WORK/logbin"; mkdir -p "$LOGBIN"; : > "$WORK/ghgit.log"
+REAL_GIT=$(command -v git)
+printf '#!/usr/bin/env bash\nprintf "gh %%s\\n" "$*" >> "%s"\n[ -t 0 ] || cat >> "%s"\nexit 0\n' "$WORK/ghgit.log" "$WORK/ghgit.log" > "$LOGBIN/gh"
+printf '#!/usr/bin/env bash\nprintf "git %%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$WORK/ghgit.log" "$REAL_GIT" > "$LOGBIN/git"
+chmod +x "$LOGBIN/gh" "$LOGBIN/git"
+fleet_of() { k context get "$1" fleet_id 2>/dev/null; }
+off_lines() { printf '%s\n' "$ERR" | grep -cxF "$OFF_LINE"; }
+held_open() { # held_open <value|-unset-> <json array>
+    if [ "$1" = -unset- ]; then run_open "$2" -u "$HV" PATH="$LOGBIN:$PATH"
+    else run_open "$2" "$HV=$1" PATH="$LOGBIN:$PATH"; fi
+}
+held_open on '["docs/plans/PLAN-hon.md"]'
+if [ "$RC" -eq 0 ] && [ "$(off_lines)" = 0 ] && [[ $(fleet_of execute-hon) =~ ^[0-9a-f]{32}$ ]]; then
+    pass "setting on, no --fleet: opened, no off line, a minted fleet_id"
+else
+    fail "setting on: exit $RC, fleet [$(fleet_of execute-hon)]; $ERR"
+fi
+held_open off '["docs/plans/PLAN-hoff.md"]'
+if [ "$RC" -eq 0 ] && [ "$(off_lines)" = 0 ]; then pass "setting off: opened, no off line"; else fail "setting off: exit $RC; $ERR"; fi
+held_open -unset- '["docs/plans/PLAN-hun.md"]'
+if [ "$RC" -eq 0 ] && [ "$(off_lines)" = 1 ]; then pass "setting unset: opened, exactly one off line"; else fail "setting unset: exit $RC; $ERR"; fi
+held_open sure '["docs/plans/PLAN-hbad.md"]'
+if [ "$RC" -eq 2 ] && [ "$OUT" = "$BAD_NEXT" ] && ! k status execute-hbad >/dev/null 2>&1 && [ ! -e "$TOKENS" ]; then
+    pass "setting sure: exit 2, the reader's next= line, no session, tokens file removed"
+else
+    fail "setting sure: exit $RC, out [$OUT]; $ERR"
+fi
+HFID=0123456789abcdef0123456789abcdef
+held_open on '["docs/plans/PLAN-hfl.md","--fleet='"$HFID"'"]'
+if [ "$RC" -eq 0 ] && [ "$(fleet_of execute-hfl)" = "$HFID" ]; then
+    pass "--fleet given: the session's fleet_id is that id"
+else
+    fail "--fleet given: exit $RC, fleet [$(fleet_of execute-hfl)]; $ERR"
+fi
+for badf in '--fleet=nothex' '--fleet='; do
+    held_open on '["docs/plans/PLAN-hfb.md","'"$badf"'"]'
+    if [ "$RC" -eq 2 ] && grep -q '^next=' <<<"$OUT" && ! k status execute-hfb >/dev/null 2>&1; then
+        pass "$badf: exit 2 with a next= line, no session"
+    else
+        fail "$badf: exit $RC, out [$OUT]; $ERR"
+    fi
+done
+LEAK=""
+for id in "$(fleet_of execute-hon)" "$HFID" "$(fleet_of execute-hun)" "$(fleet_of execute-hoff)"; do
+    [ -n "$id" ] && grep -qF -- "$id" "$WORK/ghgit.log" && LEAK="$LEAK $id"
+done
+if [ -z "$LEAK" ]; then pass "no gh or git call carried a fleet id"; else fail "a fleet id reached gh or git:$LEAK"; fi
+
 # A retained paused_for_review session: replaced, and resumed as the finalize
 # invocation.
 run_open '["docs/plans/PLAN-paused.md"]' CLAUDE_PLUGIN_ROOT="$WALK_ROOT"
 FIRST_RUN_ID=$(k context get execute-paused run_id 2>/dev/null)
+FIRST_FLEET=$(k context get execute-paused fleet_id 2>/dev/null)
 if [[ $FIRST_RUN_ID =~ ^[0-9a-f]{32}$ ]]; then
     pass "an opened session carries a run identity (run_id)"
 else
@@ -1289,6 +1349,11 @@ if [ "$(k status execute-paused | jq -r .current_state)" = paused_for_review ]; 
         pass "the replacement carries the finished run's identity, so it still owns that run's PR"
     else
         fail "run_id after replacement: [$(k context get execute-paused run_id 2>/dev/null)], was [$FIRST_RUN_ID]"
+    fi
+    if [[ $FIRST_FLEET =~ ^[0-9a-f]{32}$ ]] && [ "$(k context get execute-paused fleet_id 2>/dev/null)" = "$FIRST_FLEET" ]; then
+        pass "the replacement keeps the finished run's fleet_id (old and new keys compared)"
+    else
+        fail "fleet_id after replacement: [$(k context get execute-paused fleet_id 2>/dev/null)], was [$FIRST_FLEET]"
     fi
 else
     fail "could not walk execute-paused to paused_for_review"

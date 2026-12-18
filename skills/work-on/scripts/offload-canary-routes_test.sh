@@ -310,13 +310,14 @@ if ! koto template compile "$FIX" >/dev/null 2>"$T/compile.err"; then
 fi
 
 # directive <root> [--var K=V]...: sets D to the rendered stub directive, the
-# plugin root replaced by a placeholder so runs from different roots compare.
+# plugin root and the quoted session name (each run is its own session, and the
+# held push command names it) replaced by placeholders so runs compare.
 # It sets a variable rather than printing, because start's session counter
 # must survive the call, which a command substitution would throw away.
 directive() {
     local root=$1; shift
     if start "$FIX" "$root" --var BRANCH=feature/x "$@"; then
-        D=$(printf '%s' "$RESP" | jq -r '.directive // ""' | sed "s#$root#ROOT#g")
+        D=$(printf '%s' "$RESP" | jq -r '.directive // ""' | sed -e "s#$root#ROOT#g" -e "s#\"$SESS\"#\"SESSION\"#g")
     else
         D="INIT-FAILED: $(cat "$T/init.err")"
     fi

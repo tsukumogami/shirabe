@@ -157,25 +157,25 @@ mkdir -p "$WORKDIR/repo" "$WORKDIR/stub"
 (cd "$WORKDIR/repo" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m "chore: init") >/dev/null 2>&1
 
-# A stand-in owned-pr.sh, through check-pr-output.sh's documented seam: it
+# A stand-in held-own.sh, through check-pr-output.sh's documented seam: it
 # answers with the exit code in FAKE_OWNED_RC and prints nothing.
-cat > "$WORKDIR/stub/owned-pr.sh" <<'EOF'
+cat > "$WORKDIR/stub/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 exit "${FAKE_OWNED_RC:-0}"
 EOF
-chmod +x "$WORKDIR/stub/owned-pr.sh"
+chmod +x "$WORKDIR/stub/held-own.sh"
 
-# owned-pr.sh's own codes, as the lookup gates answer them: 5 (the one PR on
-# the branch carries another run's marker, which adopt-or-create-pr.sh reports
+# held-own.sh's own codes, as the lookup gates answer them: 5 (a PR on the
+# branch the fleet can't tell is its own, which adopt-or-create-pr.sh reports
 # as its exit 6) is "not one PR this run owns", answered 3, so it ends the run
-# at execute:pr-adopt like 3 and 4; a read failure is 2.
+# at execute:pr-adopt like 3; a read failure is 2.
 SETUP_CMD=$(gate_command orchestrator_setup setup_owned_pr)
-for pair in 3:3 4:3 5:3 2:2; do
-    OUT=$(cd "$WORKDIR/repo" && env CHECK_PR_OUTPUT_OWNED_PR="$WORKDIR/stub/owned-pr.sh" \
+for pair in 3:3 5:3 2:2; do
+    OUT=$(cd "$WORKDIR/repo" && env CHECK_PR_OUTPUT_OWNED_PR="$WORKDIR/stub/held-own.sh" \
         FAKE_OWNED_RC="${pair%%:*}" sh -c "$(render "$SETUP_CMD")" 2>/dev/null)
     RC=$?
-    [ "$RC" -eq "${pair#*:}" ] && pass "owned-pr.sh exit ${pair%%:*} reaches the lookup gates as ${pair#*:}" \
-        || fail "owned-pr.sh exit ${pair%%:*}: the lookup gate answered $RC, want ${pair#*:}"
+    [ "$RC" -eq "${pair#*:}" ] && pass "held-own.sh exit ${pair%%:*} reaches the lookup gates as ${pair#*:}" \
+        || fail "held-own.sh exit ${pair%%:*}: the lookup gate answered $RC, want ${pair#*:}"
 done
 
 for pair in orchestrator_setup:setup_owned_pr pr_finalization:final_owned_pr \
@@ -186,20 +186,20 @@ for pair in orchestrator_setup:setup_owned_pr pr_finalization:final_owned_pr \
         *'check-pr-output.sh" --owned-pr '*) ;;
         *) fail "$g does not run check-pr-output.sh --owned-pr: [$cmd]"; continue ;;
     esac
-    # 3 for owned-pr.sh's "several", 2 for a failed read, and the real script
+    # 3 for held-own.sh's "several", 2 for a failed read, and the real script
     # with no session to read (a usage error, answered 2).
     for mode in 3 2 real; do
         if [ "$mode" = real ]; then
             OUT=$(cd "$WORKDIR/repo" && sh -c "$(render "$cmd")" 2>/dev/null)
         else
-            OUT=$(cd "$WORKDIR/repo" && env CHECK_PR_OUTPUT_OWNED_PR="$WORKDIR/stub/owned-pr.sh" \
+            OUT=$(cd "$WORKDIR/repo" && env CHECK_PR_OUTPUT_OWNED_PR="$WORKDIR/stub/held-own.sh" \
                 FAKE_OWNED_RC="$mode" sh -c "$(render "$cmd")" 2>/dev/null)
         fi
         RC=$?
         if [ "$RC" -ne 0 ] && ! grep -q '::koto-finding::' <<<"$OUT"; then
-            pass "$g failing (exit $RC, owned-pr.sh $mode) prints no finding"
+            pass "$g failing (exit $RC, held-own.sh $mode) prints no finding"
         else
-            fail "$g with owned-pr.sh $mode: exit $RC, stdout [$OUT]"
+            fail "$g with held-own.sh $mode: exit $RC, stdout [$OUT]"
         fi
     done
 done
@@ -223,7 +223,7 @@ REPO="$WORKDIR/repo"
 (cd "$REPO" && git checkout -q -b impl/x) >/dev/null 2>&1
 
 # The fake plugin root. Each fake gate script exits with the number in
-# $RC_DIR/<script><first-argument> (default 0); run-id.sh prints an id.
+# $RC_DIR/<script><first-argument> (default 0).
 FAKE_ROOT="$WORKDIR/plugin"
 RC_DIR="$WORKDIR/rc"
 mkdir -p "$FAKE_ROOT/skills/work-on/scripts" "$FAKE_ROOT/skills/execute/scripts" "$RC_DIR"
@@ -236,12 +236,9 @@ rc=0
 exit "\$rc"
 EOF
 done
-cat > "$FAKE_ROOT/skills/execute/scripts/run-id.sh" <<'EOF'
-#!/usr/bin/env bash
-echo 00112233445566778899aabbccddeeff
-EOF
-# owned-pr.sh, which the hosted-route gates call for the shared PR's URL.
-cat > "$FAKE_ROOT/skills/execute/scripts/owned-pr.sh" <<'EOF'
+# held/held-own.sh, which the hosted-route gates call for the shared PR's URL.
+mkdir -p "$FAKE_ROOT/skills/execute/scripts/held"
+cat > "$FAKE_ROOT/skills/execute/scripts/held/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 echo https://github.com/acme/widgets/pull/12
 EOF
@@ -268,7 +265,7 @@ rc=0
 [ -f "\$f" ] && rc=\$(cat "\$f")
 exit "\$rc"
 EOF
-chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT"/skills/execute/scripts/*
+chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT"/skills/execute/scripts/*.sh "$FAKE_ROOT"/skills/execute/scripts/held/*
 
 # The run's children, as ci-fix-tests.sh reads them: execute-x (the gate
 # command's execute-{{PLAN_SLUG}}, PLAN_SLUG being x) and its step-1 child,

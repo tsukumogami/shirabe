@@ -14,3 +14,8 @@ scripts/koto-minimum-consistency_test.sh
 # The decider check against a stand-in koto; needs yq, and skips
 # loudly without it.
 scripts/check-koto-release_test.sh
+# The held-pull-request setting's one reader: env and git grep only,
+# so every case runs on 3.2.
+scripts/held-setting_test.sh
+# The fleet id against a stand-in koto; every case runs on 3.2.
+scripts/fleet-id_test.sh

@@ -8,7 +8,7 @@
 # and ready_awaiting_merge directives, reads each worktree's own CI and hands
 # the green ones to work-on's clean-build-output.sh with that pin. Both run on
 # the koto context stub from coord-test-helpers.sh and real git. The end runs
-# from a stand-in plugin tree whose CI scripts are stubs (owned-pr.sh,
+# from a stand-in plugin tree whose CI scripts are stubs (held/held-own.sh,
 # pr-checks.sh, ci-cancel-after-merge.sh, ci-none-declared.sh) answering from
 # per-case files, and whose clean-build-output.sh logs its call and, for the
 # cases that need it, runs the real script.
@@ -131,18 +131,22 @@ want_pin() { jq -cnS --arg p "$(real "$2")" --arg s "$3" '{path: $p, pin: $s}'; 
 # The stand-in plugin tree: the scripts under test linked in, the CI scripts
 # and the cleanup stubbed. Every stub logs its call to $FX/calls.log.
 P="$T/plugin"
-mkdir -p "$P/skills/execute/scripts" "$P/skills/work-on/scripts"
+mkdir -p "$P/skills/execute/scripts/held" "$P/skills/work-on/scripts"
 for f in build-output-end.sh run-record-lib.sh run-id.sh; do
     ln -s "$SCRIPT_DIR/$f" "$P/skills/execute/scripts/$f"
 done
-cat > "$P/skills/execute/scripts/owned-pr.sh" <<'STUB'
+cat > "$P/skills/execute/scripts/held/held-own.sh" <<'STUB'
 #!/usr/bin/env bash
-printf 'owned-pr %s\n' "$*" >> "$FX/calls.log"
+printf 'held-own %s\n' "$*" >> "$FX/calls.log"
 repo=""; head=""
 while [ $# -gt 0 ]; do
     case "$1" in --repo) repo="$2"; shift 2 ;; --head) head="$2"; shift 2 ;; *) shift ;; esac
 done
 [ -n "${FX_OWNED_FAIL:-}" ] && exit 1
+if [ -n "${FX_OWNED_CANT_TELL:-}" ]; then
+    printf 'class=cant-tell pr=%s#1\nnext=close or adopt it by hand\n' "$repo"
+    exit 5
+fi
 f="$FX/prs/$(printf '%s %s' "$repo" "$head" | tr '/ ' '__')"
 [ -f "$f" ] && cat "$f"
 exit 0
@@ -169,7 +173,7 @@ printf 'clean %s\n' "\$*" >> "\$FX/calls.log"
 [ -n "\${FX_REAL_CLEAN:-}" ] && exec bash "$WORKON_DIR/clean-build-output.sh" "\$@"
 printf 'build-output: target removed\n'
 STUB
-chmod +x "$P/skills/execute/scripts/owned-pr.sh" "$P"/skills/work-on/scripts/*.sh
+chmod +x "$P/skills/execute/scripts/held/held-own.sh" "$P"/skills/work-on/scripts/*.sh
 END="$P/skills/execute/scripts/build-output-end.sh"
 
 # bo_case <name> -- ct_case, plus the case's CI answers under $FX.
@@ -179,7 +183,7 @@ bo_case() {
     rm -rf "$FX"
     mkdir -p "$FX/prs" "$FX/checks" "$FX/ci-cancel-after-merge" "$FX/ci-none-declared"
     : > "$FX/calls.log"
-    unset FX_OWNED_FAIL FX_REAL_CLEAN
+    unset FX_OWNED_FAIL FX_OWNED_CANT_TELL FX_REAL_CLEAN
 }
 # ci <repo> <branch> <pr url> <true|false|absent> -- the PR the run owns on
 # <branch> and what its checks read (absent: pr-checks fails).
@@ -311,8 +315,21 @@ else
     fail "single green: calls [$(grep '^clean' "$FX/calls.log")], out [$OUT]"
 fi
 once_and_only "single-pr, CI green"
-grep -q -- "--run-id 00112233445566778899aabbccddeeff" "$FX/calls.log" \
-    && pass "the CI read carries the run's identity" || fail "no --run-id on the CI read: [$(cat "$FX/calls.log")]"
+grep -q -- "--session $S" "$FX/calls.log" \
+    && pass "the CI read names the run's session, whose fleet record says what it owns" || fail "no --session on the CI read: [$(cat "$FX/calls.log")]"
+
+# held-own.sh exits 5: a PR the fleet can't tell is its own is not green, so
+# nothing is cleaned, whatever its checks read.
+single_setup canttell
+ci acme/r impl/t "$URL1" true
+export FX_OWNED_CANT_TELL=1
+end_run "$T/s-canttell"
+if [ "$(cleans)" = 0 ] && ! grep -q '^pr-checks ' "$FX/calls.log" && [ -d "$T/s-canttell/target" ]; then
+    pass "single-pr, held-own.sh can't tell (5): its checks are never read, the cleanup never runs"
+else
+    fail "single can't tell: calls [$(cat "$FX/calls.log")], out [$OUT]"
+fi
+once_and_only "single-pr, can't tell"
 
 single_setup nohosted
 ci acme/r impl/t "$URL1" false

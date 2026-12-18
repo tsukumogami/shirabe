@@ -181,7 +181,9 @@ initial_state: start
 # CLAUDE_CODE_SESSION_ID is deliberately not passed: the record's driver
 # check treats a write that carries no caller id as today's, and a write a
 # gate or action makes must stay one (driver-check_engine_test.sh, D9).
-pass_env: [KOTO_ANCHOR, CLAUDE_CONFIG_DIR]
+# SHIRABE_HELD_PR is read by scripts/held-setting.sh, which take-check.sh
+# asks whether held pull requests are on at the take and the hand-back.
+pass_env: [KOTO_ANCHOR, CLAUDE_CONFIG_DIR, SHIRABE_HELD_PR]
 
 variables:
   SCOPE:
@@ -4042,7 +4044,10 @@ Taking the milestone's issue before its worker is dispatched. Submit
 ("Feature 2", "Milestone 3"), never the dispatch topic. koto reads that
 unit's issue fresh, with the roadmap's issue as its parent. Free goes to the
 write; already the login's goes to `dispatch`; held elsewhere, closed, or a
-unit pick did not list goes back to `pick_facts`.
+unit pick did not list goes back to `pick_facts`. With held pull requests on
+(`SHIRABE_HELD_PR=on`), held elsewhere also means an open pull request that
+closes the issue and isn't this fleet's, named in `failure_reason`; a silent
+one is left for a person to look at.
 
 <!-- details -->
 
@@ -4058,7 +4063,10 @@ Run the add-assignee command in `coord/take.json`'s `add`
 then submit `write: ran`. A confirmed read-back goes to `dispatch`; another
 account beside the login goes to `release_milestone`, which removes this
 session's login, then back to `pick_facts`; a dropped write goes to `wait`
-with the way forward in `failure_reason`.
+with the way forward in `failure_reason`. With held pull requests
+on, a confirmed take also opens the milestone's draft pull request on
+`docs/milestone-<n>` and records it in `coord/held.json`; a branch another
+holds or contests goes to `release_milestone` the same way.
 
 ## dispatch
 
@@ -6759,6 +6767,8 @@ Handing a milestone's issue back: this run took it and either another
 account took it at the same time, or it stands paused with no worker. Run the
 command in `coord/release.json`'s `remove` and tick again with no evidence;
 once the read-back shows the login gone, the run goes back to `pick_facts`.
+With held pull requests on, the draft `coord/held.json` records for the
+issue is closed then too.
 
 ## done
 

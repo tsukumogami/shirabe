@@ -43,9 +43,9 @@
 #   the pull request come from one repository even in a fork clone, where gh
 #   api's {owner}/{repo} would name the first remote's (#1036), and from one
 #   server even when gh's default host isn't the pull request's (#1051).
-#   /execute (--owned <owned-pr.sh arguments>): the one owned-pr.sh resolves
+#   /execute (--owned <held-own.sh arguments>): the one held-own.sh resolves
 #   with those arguments, in the repository their --repo names. --repo is
-#   owner/repo with no host, and owned-pr.sh looks it up on gh's default
+#   owner/repo with no host, and held-own.sh looks it up on gh's default
 #   host, so the declaration is read from that host too, before the lookup,
 #   which keeps a repository without one at a single call.
 #
@@ -58,7 +58,7 @@
 # it, a later read that failed. No diagnostic is discarded: gh's stderr goes to
 # a file whose first line the message quotes, and jq parses with `try`.
 #
-# Usage: ci-none-declared.sh <koto-session-name> [--owned <owned-pr.sh arguments>...]
+# Usage: ci-none-declared.sh <koto-session-name> [--owned <held-own.sh arguments>...]
 #
 # Exit codes:
 #   0 -- no checks, declared on the default branch, recorded in the body; the
@@ -77,20 +77,20 @@ no() {
     exit 1
 }
 
-USAGE="usage: ci-none-declared.sh <koto-session-name> [--owned <owned-pr.sh arguments>...]"
+USAGE="usage: ci-none-declared.sh <koto-session-name> [--owned <held-own.sh arguments>...]"
 SESSION="${1:-}"
 [ -n "$SESSION" ] || no "$USAGE"
 shift
 OWNED=0
 REPO=""
-# Empty under --owned: gh api then uses gh's default host, the one owned-pr.sh
+# Empty under --owned: gh api then uses gh's default host, the one held-own.sh
 # searches.
 HOST=""
 if [ $# -gt 0 ]; then
     [ "$1" = --owned ] && [ $# -gt 1 ] || no "$USAGE"
     OWNED=1
     shift
-    # owned-pr.sh's --repo names the repository the run recorded, the one its
+    # held-own.sh's --repo names the repository the run recorded, the one its
     # pull request lives in, so the declaration is read from there.
     prev=""
     for a in "$@"; do
@@ -154,11 +154,13 @@ case "$DECL" in
 esac
 
 if [ "$OWNED" = 1 ]; then
-    # The rest of the arguments are owned-pr.sh's, passed as given. Its answer
+    # The rest of the arguments are held-own.sh's, passed as given. Its answer
     # is one URL or nothing, and its own diagnostics pass through.
-    OWNED_PR="$HERE/../../execute/scripts/owned-pr.sh"
-    [ -x "$OWNED_PR" ] || no "owned-pr.sh not found at $OWNED_PR"
-    SELECTOR=$("$OWNED_PR" "$@" </dev/null) || no
+    OWNED_PR="$HERE/../../execute/scripts/held/held-own.sh"
+    [ -x "$OWNED_PR" ] || no "held-own.sh not found at $OWNED_PR"
+    # A pull request the fleet can't tell is its own (exit 5) is not green
+    # either; its next= line goes to stderr for the person who decides it.
+    SELECTOR=$("$OWNED_PR" "$@" </dev/null) || { sed -n '/^next=/p' <<<"$SELECTOR" >&2; no; }
     [ -n "$SELECTOR" ] || no
 fi
 
