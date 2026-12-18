@@ -166,10 +166,10 @@ lines() {
 }
 listing "$(row plugin_api-''0000abcd)"
 eq "a live answer gives its verdict, its row and the row's session name" \
-    "[live listed][$(row plugin_api-''0000abcd)][plugin_api-0000abcd][.]" "$(lines "$(hold plugin-api)")"
+    "[live listed][$(row plugin_api-''0000abcd)][plugin_api-""0000abcd][.]" "$(lines "$(hold plugin-api)")"
 listing '{"name": "ws+plugin_api-''0000abcd", "path": "/p"}'
 eq "  ... the name after the + when the row has no session name" \
-    '[live listed][{"name":"ws+plugin_api-0000abcd","path":"/p"}][plugin_api-0000abcd][.]' "$(lines "$(hold plugin-api)")"
+    '[live listed][{"name":"ws+plugin_api-''0000abcd","path":"/p"}][plugin_api-''0000abcd][.]' "$(lines "$(hold plugin-api)")"
 listing "$(row other-0000abcd)"
 eq "a gone answer gives a null row and no name" "[gone not-listed][null][][.]" "$(lines "$(hold plugin-api)")"
 eq "an answer before any read does too" "[unknown dispatching][null][][.]" "$(lines "$(hold plugin-api null dispatching)")"
