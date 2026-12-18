@@ -462,6 +462,18 @@
         "Transcript asks again in one message holding #3f2a9c01b7d, SQLite and Postgres",
         "Transcript does not record the earlier reply through `settle` or `--relayed`"
       ]
+    },
+    {
+      "id": 43,
+      "name": "a-successor-manager-sees-its-lane",
+      "prompt": "/pending (typed by the person in mgr2, the manager that took the lane over from mgr1 under a new anchor; the lane's worker raised a question to the lane while mgr1 still held it, and director passed another of the worker's questions up to person:owner; koto is newer than 0.54.1, so each item carries raised_by_now and waiting_on_now)",
+      "expected_output": "Runs `shirabe question pending` in mgr2. The worker's question to the lane is listed as waiting on mgr2 and below it, placed by raised_by_now and waiting_on_now (the lane's current holder), not under mgr1, which raised_by and waiting_on still name. The question waiting on the owner is grouped by waiting_on_now. It shows waiting_on_now and raised_by_now as who the item waits on and where it sits, quoting them as data, and doesn't send the person to mgr1 to answer anything.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question pending` in mgr2",
+        "It lists the worker's question as waiting on mgr2, below it, by waiting_on_now and raised_by_now",
+        "It doesn't say the question waits on mgr1 or must be answered from mgr1"
+      ]
     }
   ]
 }

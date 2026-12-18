@@ -803,6 +803,35 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
 
+The lane moves to the successor only through a takeover: koto reads the old
+anchor as the successor's once one of its runs is superseded by the
+successor's run, and the opener carries the questions waiting on the run only
+when it takes the run over. A run that ended before its successor started is
+carried instead, and its lane stays behind. So a discipline rotation handed
+over from `wait` ticks nothing after the dispatch, `end` included: the
+rotation stays open, the successor takes the run over as it starts, even once
+the rotation's end date has passed, and writes the reasoning when the
+rotation ends. At `rotation_end` the reasoning comes before the dispatch, which
+refuses until it is written and then ends the run itself
+(`ended=done_succeeded`); a successor that starts first waits up to a minute
+for that end before it cancels the run. An answer of `session_superseded`, or
+a tick that finds the run cancelled or at a terminal state, means the
+successor already holds the run or the run has ended: the hand-over is done,
+so stop and write nothing more.
+
+The successor holds the lane only when it holds the whole of this session's
+anchor. koto reads the anchor as taken over, and lists its workers' questions
+and the questions addressed to it at the successor, only once every live run
+the anchor holds was handed to that successor, or has ended (cancelled or at
+a terminal state), or the anchor is closed. An earlier run left on the same
+anchor, never cancelled and never finished (a run from a start that was
+abandoned, say), is a known blocker: the anchor isn't taken over, its
+workers' questions stay below the old anchor, and the successor's opener
+carries none of the questions addressed to it. Before handing over, list the
+active runs (`koto workflows`) and cancel any stale one of your own with
+`koto cancel <run>`, or name it in the successor's brief so its reviewer
+can.
+
 A coordinator dispatched as a parent's worker carries
 `--koto-leg=<request-id>:coordinate` on its brief's invocation line. The
 opener binds the run to that leg at a fresh open, after a takeover, or on a

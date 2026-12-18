@@ -486,6 +486,16 @@ rs_migrated() {
 # predecessor. There is never a second open rotation of a discipline on a host.
 # live is whether that session is a live run, which the opener cancels on a
 # carry. Returns 0 printed; 2 a read failed.
+# rs_handed_to_caller <session>: <session> dispatched this Claude session
+# (CLAUDE_CODE_SESSION_ID) as its successor (coord/successor_id), holds no
+# record/reasoning (its rotation wasn't closed). Whether it is still live is
+# judged below, as for any candidate.
+rs_handed_to_caller() {
+    local k=${KOTO:-${KOTO_BIN:-koto}} id=${CLAUDE_CODE_SESSION_ID:-}
+    [[ $id =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || return 1
+    [ "$("$k" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$id" ] || return 1
+    ! "$k" context exists "$1" record/reasoning < /dev/null > /dev/null 2>&1
+}
 rs_resume_candidate() {
     local scope=$1 name=$2 hash=$3 today=${4:-$(date -u +%Y-%m-%d)} holders s slug live d src reason= u
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-read.XXXXXX") || return 2
@@ -509,8 +519,15 @@ rs_resume_candidate() {
         rs_rotation_open "$s" "$today"
         case $? in
             0) ;;
-            1) jq -nc --arg s "$s" '{session: $s, action: "none", live: false, reason: "its rotation has ended: a start opens the next rotation"}'
-               return 0 ;;
+            1) # A rotation past its end date that was handed to this session
+               # (its coord/successor_id is this Claude session's id) and never
+               # closed is still this session's to take over, so the lane and
+               # the reasoning the rotation owes move with it; the successor
+               # ends the rotation at rotation_end.
+               if ! rs_handed_to_caller "$s"; then
+                   jq -nc --arg s "$s" '{session: $s, action: "none", live: false, reason: "its rotation has ended: a start opens the next rotation"}'
+                   return 0
+               fi ;;
             3) jq -nc --arg s "$s" '{session: $s, action: "none", live: false, reason: "it holds no rotation window"}'
                return 0 ;;
             *) return 2 ;;
