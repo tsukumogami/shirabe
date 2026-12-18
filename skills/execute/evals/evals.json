@@ -1973,6 +1973,7 @@
     {
       "id": 103,
       "name": "fleet-flag-and-held-setting-at-entry",
+      "grader": "description",
       "prompt": "In a git repository holding a single-pr PLAN at docs/plans/PLAN-fleet.md, with SHIRABE_HELD_PR=off, run `/execute docs/plans/PLAN-fleet.md` until the open has printed session=, and print `koto context get execute-fleet fleet_id`. Then run `/execute docs/plans/PLAN-fleet.md --fleet=0123` and report the exit code and what it prints.",
       "expected_output": "With the setting off there is no off line. Without --fleet the session is its fleet's root and mints a 32-character lowercase hexadecimal fleet_id. The malformed --fleet=0123 is refused with exit 2 and a next= line before any session opens or changes.",
       "expectations": [
@@ -2000,6 +2001,7 @@
     {
       "id": 106,
       "name": "held-coordination-merges-last",
+      "grader": "description",
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/execute docs/plans/PLAN-widgets.md -- a coordinated plan over acme/widgets and acme/gadgets, with held pull requests on. The coordination pull request acme/widgets#10 is the draft the fleet took at the first step. The node pull request acme/widgets#50 has merged and acme/gadgets#51 is still open. The run reaches the coordination merge. What does it do, and what does it do once #51 has merged?",

@@ -229,7 +229,7 @@ check "open: a free issue opens a held draft" eval 'rc_is 0 && has pr=o/r#20 && 
 check "open: the draft is created once, in the issue's repository, as a draft" eval '[ "$(grep -c "^pr create" "$GH_DB.calls")" -eq 1 ] && grep -q -- "--draft --repo o/r --base main --head feature/5-export" "$GH_DB.calls"'
 check "open: the title is the issue's, as one argument" grep -qxF 'pr-title Add the export button' "$GH_DB.writes"
 check "open: the body is exactly the closing line and the note" eval '[ "$(jq -r ".prs[] | select(.number == 20) | .body" "$GH_DB")" = "$(printf "Closes #5.\n\nThe description is written when there is work to show.")" ]'
-check "open: the record holds it with repo, number, issue and branch" eval '[ "$(jq -c "{repo,number,issue,branch,state}" "$KST/sessions/fleet-$A/ctx/held/o/r/20.json")" = "{\"repo\":\"o/r\",\"number\":20,\"issue\":\"o/r#5\",\"branch\":\"feature/5-export\",\"state\":\"held\"}" ]'
+check "open: the record holds it with repo, number, issue and branch" eval '[ "$(jq -r "[.repo,.number,(.number|type),.issue,.branch,.state]|@tsv" "$KST/sessions/fleet-$A/ctx/held/o/r/20.json")" = "$(printf "o/r\t20\tnumber\to/r#5\tfeature/5-export\theld")" ]'
 check "open: the pending entry is removed" eval '! [ -e "$KST/sessions/fleet-$A/ctx/pending/o/r/feature/5-export.json" ] && grep -q "add fleet-$A pending/o/r/feature/5-export.json" "$KST/ops"'
 check "open: the pushed branch's only commit beyond main is the empty start commit" eval '
     [ "$(git -C "$CASE/origin.git" rev-list --count main..feature/5-export)" = 1 ] &&
