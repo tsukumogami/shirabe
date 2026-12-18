@@ -29,6 +29,11 @@
 # dispatch id, instance name or session name, or by topic), each the identity
 # its row gives, and none without a manager id that holds its shape.
 #
+# wj_open uses a root it is given as the step's own wherever it runs from,
+# rd_deadline with RD_OUT writes the command's output to that file and prints
+# nothing, and wj_liveness's lines form (WJ_ANSWER_FORM=lines) gives the
+# verdict, the row, the row's session name and a closing `.`.
+#
 # The listing comes from testdata/niwa (NIWA_LISTING), run from a workspace
 # made here; Claude jobs from a DC_CLAUDE_HOME made here, their agents
 # listing from testdata/claude.
@@ -129,6 +134,48 @@ OUT=$(
     wj_open "$T/no-such-dir"; printf '%s' $?
 )
 eq "wj_open with no directory, or one that doesn't exist, refuses" "2 2" "$OUT"
+listing "$(row plugin_api-''0000abcd)"
+fresh
+OUT=$(
+    cd "$T/outside" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open "$T" "$W" || exit 1
+    wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.reason)"'
+)
+eq "a root wj_open is given is the step's own, wherever it runs from" "live listed" "$OUT"
+eq "  ... read with one list call" 1 "$(calls)"
+OUT=$(
+    cd "$W" || exit 1
+    . "$HERE/worker-join.sh"
+    wj_open "$T" || exit 1
+    RD_OUT="$T/rd-out" rd_deadline 5 printf 'to the file\n'
+    printf 'rc=%s file=%s' "$?" "$(cat "$T/rd-out")"
+)
+eq "rd_deadline with RD_OUT writes CMD's output there and prints nothing" "rc=0 file=to the file" "$OUT"
+rm -f "$T/rd-out"
+
+echo "== the lines form =="
+# lines <holding-json>: wj_liveness's lines form, each line in brackets.
+lines() {
+    (
+        cd "$W" || exit 1
+        . "$HERE/worker-join.sh"
+        wj_open "$T" || exit 1
+        WJ_ANSWER_FORM=lines wj_liveness "$1" | while IFS= read -r l; do printf '[%s]' "$l"; done
+    )
+}
+listing "$(row plugin_api-''0000abcd)"
+eq "a live answer gives its verdict, its row and the row's session name" \
+    "[live listed][$(row plugin_api-''0000abcd)][plugin_api-0000abcd][.]" "$(lines "$(hold plugin-api)")"
+listing '{"name": "ws+plugin_api-''0000abcd", "path": "/p"}'
+eq "  ... the name after the + when the row has no session name" \
+    '[live listed][{"name":"ws+plugin_api-0000abcd","path":"/p"}][plugin_api-0000abcd][.]' "$(lines "$(hold plugin-api)")"
+listing "$(row other-0000abcd)"
+eq "a gone answer gives a null row and no name" "[gone not-listed][null][][.]" "$(lines "$(hold plugin-api)")"
+eq "an answer before any read does too" "[unknown dispatching][null][][.]" "$(lines "$(hold plugin-api null dispatching)")"
+eq "the JSON form of an answer before any read is unchanged" '{"liveness":"unknown","reason":"dispatching","row":null}' \
+    "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api null dispatching)")"
+listing "$(row plugin_api-''0000abcd)"
 
 echo "== the workspace =="
 fresh

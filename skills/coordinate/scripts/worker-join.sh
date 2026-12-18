@@ -17,12 +17,16 @@
 # own workspace root is ever read (see wj_listing), so the step caches one
 # listing; any other root reads workspace-unreadable without a call.
 #
-#   wj_open <dir>
+#   wj_open <dir> [<own-root>]
 #       Opens the step: a new private directory inside <dir>, the caller's
 #       own temporary directory, which the caller removes on exit. Starts the
-#       budget and opens rd_deadline's idle pipe when no one has. Once open,
-#       later calls return at once. Call it in the script's main shell: a
-#       step opened inside `$(...)` lasts only as long as that. wj_listing
+#       budget and opens rd_deadline's idle pipe when no one has. <own-root>
+#       is the manager's own workspace root when the caller has already
+#       found it with dc_workspace_root from the same working directory;
+#       without it the step finds it. Once open, later calls return at once.
+#       Call it in the script's main shell: a step opened inside `$(...)`
+#       lasts only as long as that, so a caller that reads from `$(...)`
+#       opens the step before it, and every read reuses it. wj_listing
 #       and wj_liveness never open a step themselves: called before wj_open,
 #       they answer listing-failed without running niwa. Returns 2 when <dir>
 #       isn't a directory or no directory can be made in it.
@@ -70,7 +74,12 @@
 #       is live, none is gone, and two or more is unknown with reason
 #       ambiguous. Kept values are compared as data only, never put into a
 #       regex. Returns 0, or 2 when the holding isn't a JSON object or the
-#       claimed identities aren't an array.
+#       claimed identities aren't an array. With WJ_ANSWER_FORM=lines it
+#       prints the same answer as lines instead (dispatch-worker.sh
+#       find_worker reads it so, which spares it a jq of its own): the
+#       liveness and reason separated by a space, the row as compact JSON
+#       (`null` when none), the row's session name (`session_name`, else its
+#       `name` after the `+`; empty when none), and a last line `.`.
 #
 #   wj_storable <row-json> [<allowed-parent>...]
 #       0 when a listing row the topic match paired may become a holding's
@@ -228,7 +237,8 @@ rd_valid_secs()   { [[ $1 =~ ^[1-9][0-9]{0,3}$ ]]; }
 # FIFO nobody writes to rather than a sleep(1), the markers are made by
 # redirection, and the file's name is a tag for the shell and a counter in the
 # caller's private directory rather than a mktemp per call. Only `cat` and
-# `rm` run on every call, and pkill only when a deadline ends a command.
+# `rm` run on every call (`rm` alone when RD_OUT names the file CMD's output
+# goes to), and pkill only when a deadline ends a command.
 #
 # The names are simple, so they rest on two rules. The directory is the
 # caller's own, made by mktemp -d for this run (see rd_idle), so nothing
@@ -278,7 +288,13 @@ rd_deadline() {
         RD_N=$((RD_N + 1))
         out="$RD_DIR/read.$RD_SHELL.$RD_N"
     done
-    "$@" > "$out" &
+    # With RD_OUT set, CMD's stdout goes straight to that file and nothing is
+    # printed, which saves the cat below; CMD itself runs with it unset.
+    if [ -n "${RD_OUT:-}" ]; then
+        { RD_OUT=""; "$@"; } > "$RD_OUT" &
+    else
+        "$@" > "$out" &
+    fi
     pid=$!
     # The ready mark is the watcher's first command; the caller sends it no
     # TERM before the mark is down (see below).
@@ -320,7 +336,7 @@ rd_deadline() {
     kill "$watcher" 2>/dev/null
     wait "$watcher" 2>/dev/null
     [ -e "$out.late" ] && rc=124
-    cat "$out"
+    [ -n "${RD_OUT:-}" ] || cat "$out"
     rm -f "$out" "$out.done" "$out.late" "$out.ready"
     return "$rc"
 }
@@ -357,17 +373,23 @@ wj_open() {
     # of it are read, and reading it costs no process. A caller that sources
     # this file must not reset SECONDS between wj_open and its reads.
     WJ_START=$SECONDS
-    WJ_OWN_ROOT=$(dc_workspace_root 2> /dev/null) || WJ_OWN_ROOT=""
+    if [ $# -ge 2 ]; then
+        WJ_OWN_ROOT=$2
+    else
+        WJ_OWN_ROOT=$(dc_workspace_root 2> /dev/null) || WJ_OWN_ROOT=""
+    fi
     # The idle pipe rd_deadline waits on: any open one serves, so a caller's
     # own is kept.
     [ -n "$RD_IDLE" ] || rd_idle "$d" || return 2
 }
 
+# The cache is dropped by emptying own.outcome, a redirection rather than an
+# rm: wj_listing reads an empty outcome as no answer kept, and own.json is
+# rewritten by the next read or removed when that read isn't good, and never
+# read unless the outcome kept is good.
 wj_fresh() {
     wj_is_open || return 0
-    if [ -e "$WJ_DIR/own.outcome" ] || [ -e "$WJ_DIR/own.json" ]; then
-        rm -f "$WJ_DIR/own.outcome" "$WJ_DIR/own.json"
-    fi
+    [ ! -s "$WJ_DIR/own.outcome" ] || : > "$WJ_DIR/own.outcome"
     WJ_START=$SECONDS
 }
 
@@ -387,8 +409,8 @@ wj_listing() {
     fi
     # The one root a step reads is the manager's own, so its answer is kept
     # under one name.
-    if [ -f "$WJ_DIR/own.outcome" ]; then
-        WJ_OUTCOME=$(cat "$WJ_DIR/own.outcome")
+    if [ -s "$WJ_DIR/own.outcome" ]; then
+        read -r WJ_OUTCOME < "$WJ_DIR/own.outcome" || :
     else
         budget=$(wj_secs "${COORD_READ_BUDGET:-}" 20)
         deadline=$(wj_secs "${COORD_READ_DEADLINE:-}" 10)
@@ -401,9 +423,11 @@ wj_listing() {
             # Its own tag and directory for rd_deadline's files, whoever
             # opened the idle pipe.
             local RD_SHELL=wj RD_N=0 RD_DIR=$WJ_DIR RD_IDLE=1
-            # Read straight into own.json, which only a good outcome keeps:
-            # no rename and no second removal on the usual path.
-            rd_deadline "$secs" wj_niwa_list "$root" > "$WJ_DIR/own.json" 2> /dev/null
+            # Read straight into own.json (RD_OUT), which only a good outcome
+            # keeps: no copy through cat, no rename and no second removal on
+            # the usual path.
+            local RD_OUT=$WJ_DIR/own.json
+            rd_deadline "$secs" wj_niwa_list "$root" 2> /dev/null
             rc=$?
             case "$rc" in
                 0) if jq -e 'type == "array"' "$WJ_DIR/own.json" > /dev/null 2>&1; then
@@ -425,9 +449,16 @@ wj_listing() {
     return 0
 }
 
-# wj_answer <liveness> <reason> [<row-json>]: the answer wj_liveness prints.
+# wj_answer <liveness> <reason>: an answer with no row, in the form
+# WJ_ANSWER_FORM asks for. Both words are this file's own fixed tokens (a
+# liveness word and a reason or WJ_OUTCOME), never read from a holding or a
+# listing, so printf writes them with no escaping and no jq process.
 wj_answer() {
-    jq -nc --arg l "$1" --arg r "$2" --argjson row "${3:-null}" '{liveness: $l, reason: $r, row: $row}'
+    if [ "${WJ_ANSWER_FORM:-}" = lines ]; then
+        printf '%s %s\nnull\n\n.\n' "$1" "$2"
+    else
+        printf '{"liveness":"%s","reason":"%s","row":null}\n' "$1" "$2"
+    fi
 }
 
 #
@@ -439,8 +470,13 @@ wj_answer() {
 WJ_ANSWER_JQ='if length == 0 then {liveness: "gone", reason: "not-listed", row: null}
     elif length == 1 then {liveness: "live", reason: "listed", row: .[0]}
     else {liveness: "unknown", reason: "ambiguous", row: null} end'
+# The lines form of an answer (WJ_ANSWER_FORM=lines), applied after
+# WJ_ANSWER_JQ in the same jq.
+WJ_LINES_JQ='"\(.liveness) \(.reason)", (.row | tojson),
+    (.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings), "."'
 wj_liveness() {
-    local h=$1 claimed=${2:-[]} id root slug keyed worker status out
+    local h=$1 claimed=${2:-[]} id root slug keyed worker status out form='.'
+    [ "${WJ_ANSWER_FORM:-}" = lines ] && form=$WJ_LINES_JQ
     # One read of the holding: its status, its cleaned identity, whether
     # that identity is keyed, its workspace root and its topic, separated by
     # \037 and ended by a `.` field so the last value keeps its own newlines.
@@ -467,20 +503,20 @@ wj_liveness() {
         return 0
     fi
     if [ "$keyed" = keyed ]; then
-        jq -c --argjson id "$id" '
+        jq -cr --argjson id "$id" '
             [.[] | select(type == "object")] as $rows
             | [$rows[] | select($id.dispatch_id != null and .dispatch_id == $id.dispatch_id)] as $top
             | if ($top | length) > 0 then $top
               else [$rows[] | select(($id.dispatch_id != null and ((.authority // {}) | type) == "object"
                                        and .authority.dispatch_id == $id.dispatch_id)
                                      or ($id.instance_name != null and .name == $id.instance_name))] end
-            | '"$WJ_ANSWER_JQ" "$WJ_LISTING" || return 2
+            | '"$WJ_ANSWER_JQ | $form" "$WJ_LISTING" || return 2
     else
         slug=$(dc_niwa_slug "$worker")
         if [ -z "$slug" ]; then
-            printf '%s\n' '{"liveness":"gone","reason":"not-listed","row":null}'
+            wj_answer gone not-listed
         else
-            jq -c -L "$WJ_HERE" --arg s "$slug" --argjson c "$claimed" 'include "state-schema";
+            jq -cr -L "$WJ_HERE" --arg s "$slug" --argjson c "$claimed" 'include "state-schema";
                 def named: type == "string" and startswith($s + "-")
                     and (.[($s | length) + 1:] | test("^[0-9a-f]{8}$"));
                 [$c[] | identity_clean | select(has("dispatch_id") or has("instance_name"))] as $claims
@@ -493,7 +529,7 @@ wj_liveness() {
                           or ((.name | type) == "string" and (.name | contains("+"))
                               and (.name | sub("^[^+]*[+]"; "") | named)))
                  | select(claimed | not)]
-                | '"$WJ_ANSWER_JQ" "$WJ_LISTING" || return 2
+                | '"$WJ_ANSWER_JQ | $form" "$WJ_LISTING" || return 2
         fi
     fi
 }

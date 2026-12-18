@@ -1196,6 +1196,14 @@ find_session() {
     printf '%s\n' "${found%%	*}"
 }
 
+# open_step: the worker-join step, opened in this main shell before a read
+# from `$(find_worker)`, so this run's reads share one step (one private
+# directory and one idle pipe) rather than each subshell opening its own. A
+# step that can't be opened here is left to find_worker, which then answers 2.
+open_step() {
+    wj_open "$WORK" "$ROOT" || :
+}
+
 # find_worker: the holding's worker, as worker-join.sh wj_liveness reads it
 # from a fresh `niwa list --json`, for every check on a holding (a successor
 # has none, and keeps find_session). It prints the paired row's session name
@@ -1209,7 +1217,7 @@ find_session() {
 find_worker() {
     local h rows claimed ans out verdict row name
     [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
-    wj_open "$WORK" || return 2
+    wj_open "$WORK" "$ROOT" || return 2
     wj_fresh
     rows=${ALL_ROWS:-}
     [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
@@ -1223,11 +1231,10 @@ find_worker() {
         (try ($rows | fromjson | [.[]? | select(.worker != $t) | .identity | objects]) catch [])') || return 2
     h=${out%%$'\n'*}
     claimed=${out#*$'\n'}
-    ans=$(wj_liveness "$h" "$claimed") || return 2
     # The answer's verdict, its row and the row's session name, one per line,
-    # the last line a `.` so a name ending in a newline keeps it.
-    out=$(printf '%s' "$ans" | jq -r '"\(.liveness) \(.reason)", (.row | tojson),
-        (.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings), "."') || return 2
+    # the last line a `.` so a name ending in a newline keeps it: wj_liveness
+    # prints it so itself (WJ_ANSWER_FORM=lines).
+    out=$(WJ_ANSWER_FORM=lines wj_liveness "$h" "$claimed") || return 2
     out=${out%.}
     verdict=${out%%$'\n'*}
     out=${out#*$'\n'}
@@ -1805,6 +1812,7 @@ rebind() {
     mark_leg "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" replaced
     printf 'brief=%s\n' "$brief"
     [ "$RETURN_PATH" = message ] || printf 'leg=%s\n' "$RETURN_PATH"
+    open_step
     if name=$(find_worker); then printf 'session=%s\n' "$name"; fi
     exit 0
 }
@@ -1838,7 +1846,7 @@ handover_identity() {
     old_sid=$(printf '%s' "$ROW" | jq -r '.identity.session_id // "" | strings' 2>/dev/null) || old_sid=""
     old_did=$(printf '%s' "$ROW" | jq -r '.identity.dispatch_id // "" | strings' 2>/dev/null) || old_did=""
     id=$(jq -nc -L "$HERE" --arg s "$sid" 'include "state-schema"; {session_id: $s} | identity_clean') || id='{}'
-    if [ -n "$st" ] && wj_open "$WORK"; then
+    if [ -n "$st" ] && wj_open "$WORK" "$ROOT"; then
         wj_fresh
         rows=${ALL_ROWS:-}
         [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
@@ -2457,7 +2465,7 @@ keep_identity() {
         if [ -n "$name" ] && ! { [ -f "$WORK/listed.json" ] &&
             jq -e --arg n "$name" '.session_name == $n' "$WORK/listed.json" >/dev/null 2>&1; }; then
             rm -f "$WORK/listed.json"
-            if wj_open "$WORK"; then
+            if wj_open "$WORK" "$ROOT"; then
                 wj_fresh
                 wj_listing "$WJ_OWN_ROOT" >/dev/null
                 [ "$WJ_OUTCOME" = good ] &&
@@ -2697,6 +2705,7 @@ if [ "$STRANDED" != '[]' ]; then
         die 2 "cannot add the stranded worker's branch to the brief input"
 fi
 
+open_step
 if [ "$STATUS" = dispatching ]; then
     NAME=$(find_worker)
     case "$?" in
@@ -2901,6 +2910,7 @@ fi
 # The settle reads niwa afresh (find_worker), the rows other holdings' kept
 # identities pair with left out, so the row it confirms is this launch's
 # worker's and never a sibling's whose topic shares its first 40 characters.
+open_step
 NAME=$(find_worker)
 case "$?" in
     0) confirm "$NAME" ;;
