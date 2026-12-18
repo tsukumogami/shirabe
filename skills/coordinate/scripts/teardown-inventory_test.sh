@@ -685,6 +685,13 @@ has "seal: the verdict's word goes to stderr" "$(cat "$T/seal.err")" "durable"
 if grep -Eq '^[A-Za-z0-9 :/_.@-]*$' <<<"$TOK"; then ok "seal: the captured line is capture-safe"; else bad "seal: the captured line is capture-safe" "$TOK"; fi
 printf '%s\n' "$TOK" >"$ST/capture"
 
+TOK=$(bash "$S" --seal --session coord --instance "$I" 2>/dev/null); RC=$?
+eq  "seal: exit 0 for a unique verdict too (a default action)" 0 "$RC"
+printf '%s\n' "$TOK" >"$ST/capture"
+
+DC_COORD_LOG="$T/absent.sh" bash "$S" --seal --session coord --instance "$I2" >/dev/null 2>&1
+eq  "seal: no coord-log.sh is exit 2" 2 "$?"
+
 # --- an instance niwa doesn't list: absent, and its routes ---------------------------------
 #
 # A niwa stand-in whose listing the case picks: a listing with no instance for
