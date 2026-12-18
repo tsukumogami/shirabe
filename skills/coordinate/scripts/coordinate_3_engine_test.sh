@@ -203,12 +203,15 @@ else
     bad "16 leg, no pr: reach wait with a leg-bound empty holding" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 # blocked and needs_fix don't route on report_pr, so a holding with no pull
-# request still takes them.
+# request still takes them. A blocked report names how it resolves; one
+# that escalates reaches surface.
 for c in "blocked surface" "needs_fix rebrief"; do
     set -- $c
+    extra=""
+    [ "$1" = blocked ] && extra=',"resolve":"escalate"'
     if snap_load empty-wait; then
         at --with-data '{"event":"report","unit":"feat-1","report":"stuck before any PR"}' > /dev/null
-        eq "16 none: $1 with no pull request reaches $2" "$2" "$(at --with-data "{\"classification\":\"$1\"}")"
+        eq "16 none: $1 with no pull request reaches $2" "$2" "$(at --with-data "{\"classification\":\"$1\"$extra}")"
     else
         bad "16 none: reach wait for $1" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
     fi

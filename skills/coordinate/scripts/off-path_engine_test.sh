@@ -171,7 +171,7 @@ if to_pick offpath "$(record_json roadmap offpath | jq -c --argjson h "$(land_ro
     eq "teardown_topic is kept for the teardown" feat-1 "$(ctx teardown_topic)"
 
     # The instance and job are gone: the teardown pass's removed mode.
-    eq "removed takes the run through the inventory and the handoff to destroy" destroy "$(at --with-data '{"teardown":"removed"}')"
+    eq "removed takes the run through the handoff to destroy" destroy "$(at --with-data '{"teardown":"removed"}')"
     case "$(ctx teardown_handoff)" in
         *"removed yes"*"pr acme/widgets#12 $BT_MC"*) ok "the sealed verdict is removed, naming #12's merge" ;;
         *) bad "the sealed verdict is removed, naming #12's merge" "$(ctx teardown_handoff)" ;;
@@ -187,9 +187,9 @@ if to_pick offpath "$(record_json roadmap offpath | jq -c --argjson h "$(land_ro
     V=$(visited)
     echo "     visited: wait $V"
     eq "the states from wait: off_path_facts, record, the teardown pass, record, pick_facts" \
-        "off_path_facts record teardown teardown_inventory teardown_handoff destroy teardown_confirm record pick_facts" "$V"
+        "off_path_facts record teardown teardown_handoff destroy teardown_confirm record pick_facts" "$V"
     N=$(printf '%s\n' $V | sed '/^pick_facts$/,$d' | wc -l | tr -d ' ')
-    eq "eight states between wait and pick_facts, from one wait event" 8 "$N"
+    eq "seven states between wait and pick_facts, from one wait event" 7 "$N"
     eq "the run ticked wait once" 1 "$(entered wait)"
     eq "no directed transition" 0 "$(directed)"
 else

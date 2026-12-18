@@ -178,8 +178,7 @@ blob_at() {
 # made only when a tip or a changed file has to be compared with it (the
 # contents API per file only when GitHub truncates that tree).
 #
-# This inventory and teardown-inventory.sh's answer the same question with
-# two implementations; inventory-common.sh holds what they share so far.
+# inventory-common.sh holds the clone pool this inventory reads with.
 #
 # Globals inv_clone sets for the helpers it calls: REPO (the clone's github.com
 # origin), LIVE (its ls-remote read), DEFAULT (its default branch name),

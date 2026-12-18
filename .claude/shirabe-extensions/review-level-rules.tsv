@@ -11,6 +11,7 @@ class	engine	**/*-open.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
+class	engine	scripts/lib/tmp-input.sh
 class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh
@@ -52,12 +53,16 @@ class	engine	skills/coordinate/scripts/report-pr.sh
 class	engine	skills/coordinate/scripts/report-questions.sh
 class	engine	skills/coordinate/scripts/report-source.sh
 class	engine	skills/coordinate/scripts/start-check.sh
+class	engine	skills/coordinate/scripts/teardown-act.sh
+class	engine	skills/coordinate/scripts/teardown-ask.sh
+class	engine	skills/coordinate/scripts/teardown-defect.sh
 class	engine	skills/coordinate/scripts/teardown-handoff.sh
-class	engine	skills/coordinate/scripts/teardown-inventory.sh
+class	engine	skills/coordinate/scripts/teardown-locate.sh
 class	engine	skills/coordinate/scripts/teardown-pass.sh
 class	engine	skills/coordinate/scripts/take-check.sh
 class	engine	skills/coordinate/scripts/teardown-questions.sh
-class	engine	skills/coordinate/scripts/teardown-verdict.sh
+class	engine	skills/coordinate/scripts/teardown-row-gate.sh
+class	engine	skills/coordinate/scripts/unit-files.sh
 class	engine	skills/coordinate/scripts/unit-prs.sh
 class	engine	skills/coordinate/scripts/wait-target.sh
 class	engine	skills/deliver/scripts/deliver-absent.sh

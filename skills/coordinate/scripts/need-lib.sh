@@ -35,28 +35,37 @@
 #                                         non-default branch is the session's
 #                                         own step, and need-check.sh always
 #                                         refuses it
-#     transition <session>                a forced `koto next <session> --to`,
-#                                         which the skill reserves for a person
+#     transition <session> <state>        a wedged run's way forward: the run
+#                                         <session>, whose workflow refuses
+#                                         every next step it offers, moved
+#                                         past <state>, the step it skips (a
+#                                         koto state name). It always names
+#                                         the state, so whoever takes it knows
+#                                         what is skipped
 #     host <absolute path>                a change on a host path that worker
 #                                         teardown refused to make
 #
 # need_parse <need>: 0 with NK (kind), NARG (the argument after the kind),
-# NSTEP and NTARGET (a reserved step's two words, else empty) and NCELL (the
-# cell worded for a person: `credential: <name>`, `access to <repo>`, `<step>
-# <target>, reserved for a person`) set; 1 with NERR saying why otherwise.
-# A merge, release, close or teardown goes to the escalation target instead
-# when the grant lookup answered (need-check.sh): the dispatcher under a
-# bound answer (progress-view.sh --dispatcher), the person who started the
-# run when nothing dispatched it (progress-view.sh --root). When the lookup
-# didn't answer, a merge, release or close may go to the reports-to seat
-# (--reports-to) and a teardown stays a person's. transition and host are
-# always a person's.
+# NSTEP and NTARGET (a reserved step's two words, else empty), NSKIP (a
+# transition's skipped state, else empty) and NCELL (the cell worded for a
+# person: `credential: <name>`, `access to <repo>`, `<step> <target>,
+# reserved for a person`, and for a transition `transition <session> past
+# <state>, reserved for a person`) set; 1 with NERR saying why otherwise.
+# need_step_words prints a reserved step's words for a cell: `<step>
+# <target>`, or `transition <session> past <state>`.
+# A merge, release, close, teardown or transition goes to the escalation
+# target instead when the grant lookup answered (need-check.sh): the
+# dispatcher under a bound answer (progress-view.sh --dispatcher), the person
+# who started the run when nothing dispatched it (progress-view.sh --root).
+# When the lookup didn't answer, a merge, release or close may go to the
+# reports-to seat (--reports-to), and a teardown or a transition stays a
+# person's. host is always a person's.
 #
 # need_person_step <step>: 0 when the step is a person's unless the grant
 # lookup answered: teardown, transition and host.
 #
 # need_workspace_step <step>: 0 when the step is a person's whatever the
-# grant answers: transition and host.
+# grant answers: host.
 #
 # need_comment_link <target>: 0 when the target is a comment URL on a pull
 # request or an issue, with NCREPO set to its <owner>/<repo>; 1 otherwise.
@@ -78,6 +87,7 @@ NEED_RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues
 NEED_RE_PR_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
 NEED_RE_RELEASE_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases(/tag/([A-Za-z0-9][A-Za-z0-9_.+-]*))?$'
 NEED_RE_PATH='^/[A-Za-z0-9_.+/-]{0,255}$'
+NEED_RE_STATE='^[a-z][a-z0-9_]{0,63}$'
 NEED_RE_COMMENT_LINK='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(pull|issues)/[1-9][0-9]*#issuecomment-[1-9][0-9]*$'
 
 need_person_step() {
@@ -85,7 +95,15 @@ need_person_step() {
 }
 
 need_workspace_step() {
-    case "$1" in transition|host) return 0 ;; *) return 1 ;; esac
+    case "$1" in host) return 0 ;; *) return 1 ;; esac
+}
+
+need_step_words() {
+    if [ "$NSTEP" = transition ]; then
+        printf '%s\n' "transition $NTARGET past $NSKIP"
+    else
+        printf '%s\n' "$NSTEP $NTARGET"
+    fi
 }
 
 need_comment_link() {
@@ -106,7 +124,7 @@ need_grant_for() {
 }
 
 need_parse() {
-    NK= NARG= NSTEP= NTARGET= NCELL= NERR=
+    NK= NARG= NSTEP= NTARGET= NSKIP= NCELL= NERR=
     case "$1" in *$'\n'*|*$'\r'*) NERR="a need is one line"; return 1 ;; esac
     local -a w
     set -f; read -r -a w <<< "$1"; set +f
@@ -120,7 +138,13 @@ need_parse() {
                 || { NERR="access takes one owner/repo"; return 1; }
             NARG=${w[1]} NCELL="access to ${w[1]}" ;;
         reserved-step)
-            [ ${#w[@]} -eq 3 ] || { NERR="reserved-step takes a step and what it acts on"; return 1; }
+            if [ "${w[1]-}" = transition ]; then
+                [ ${#w[@]} -eq 4 ] || { NERR="reserved-step transition names the koto session and the state its way forward skips"; return 1; }
+                [[ ${w[3]} =~ $NEED_RE_STATE ]] || { NERR="reserved-step transition's skipped state is a koto state name"; return 1; }
+                NSKIP=${w[3]}
+            else
+                [ ${#w[@]} -eq 3 ] || { NERR="reserved-step takes a step and what it acts on"; return 1; }
+            fi
             NSTEP=${w[1]} NTARGET=${w[2]}
             case "$NSTEP" in
                 merge|close)
@@ -146,7 +170,7 @@ need_parse() {
                         || { NERR="reserved-step host names one absolute path, with no . or .. part"; return 1; } ;;
                 *) NERR="reserved-step is merge, release, close, teardown, force-push, transition or host"; return 1 ;;
             esac
-            NARG="$NSTEP $NTARGET" NCELL="$NSTEP $NTARGET, reserved for a person" ;;
+            NARG="$NSTEP $NTARGET${NSKIP:+ $NSKIP}" NCELL="$(need_step_words), reserved for a person" ;;
         *) NERR="a need is credential <name>, access <owner/repo> or reserved-step <step> <target>; a decision is raised as an entry, never as a need"; return 1 ;;
     esac
     return 0

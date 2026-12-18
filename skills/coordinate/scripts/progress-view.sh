@@ -67,9 +67,10 @@
 #                            need-lib.sh's closed grammar: credential <name>,
 #                            access <owner/repo>, or reserved-step
 #                            <merge|release|close|teardown> <pull request or
-#                            issue link>, transition <session> (a forced
-#                            `koto next --to`) or host <absolute path> (a host
-#                            change teardown refused). A release may name
+#                            issue link>, transition <session> <state> (a
+#                            wedged run's way forward, worded `transition
+#                            <session> past <state>`) or host <absolute path>
+#                            (a host change teardown refused). A release may name
 #                            instead the repository's releases page or the
 #                            tag it will have (#2660). The cell is worded
 #                            from the kind; anything else is refused. A row a
@@ -113,18 +114,19 @@
 #                            by session name or unit (repeatable); refused
 #                            when it reads as a decision (phrasing-lib.sh)
 #   --dispatcher NAME        this coordinator is bound to its dispatch, so a
-#                            reserved merge, close, release or teardown goes
-#                            to its escalation target, the coordinator that
-#                            dispatched it, not a person:
+#                            reserved merge, close, release, teardown or
+#                            wedged run's way forward goes to its escalation
+#                            target, the coordinator that dispatched it, not
+#                            a person:
 #                            the cell reads `for dispatcher NAME` (an instance
 #                            name), or `for the dispatcher` with NAME `-`,
 #                            the same words surface_check's need carries. A
-#                            forced transition and a host change stay
-#                            reserved for a person
+#                            host change stays reserved for a person
 #   --root                   nothing dispatched this coordinator (its grant
 #                            lookup answered not-dispatched), so a reserved
-#                            merge, close, release or teardown goes to its
-#                            escalation target, the person who started the
+#                            merge, close, release, teardown or wedged run's
+#                            way forward goes to its escalation target, the
+#                            person who started the
 #                            run: the cell reads `for the person who started
 #                            this run`, the words surface_check's need
 #                            carries, and the row is looked up in the
@@ -319,7 +321,7 @@ while IFS= read -r k; do
     need_parse "$NEED" || refuse "$k: $NERR"
     CELL=$NCELL ARG=$NARG OWNER_BOUND=1
     if [ "$NK" = reserved-step ]; then
-        STEP="$NSTEP $NTARGET"
+        STEP=$(need_step_words)
         CH=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$CALLED")
         if [ -n "$CH" ]; then
             [ "$NSTEP" = merge ] || refuse "$k: --called goes with a reserved-step merge"
