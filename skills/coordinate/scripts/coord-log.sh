@@ -40,8 +40,10 @@
 #       from, recorded before it, whose subject is `what=transition <to>`,
 #       whose observed harness is one koto recorded for the anchor holding S
 #       (its koto/links/held-by/ link), and whose basis names a question S
-#       raised, by that harness, that its addressee answered `go on to <to>`
-#       (a verified person, or the harness behind the addressee's anchor).
+#       raised, by that harness, that its escalation target answered `go on
+#       to <to>`: a verified person, or an anchor above S's holder along
+#       koto's dispatched-by links (or a session such an anchor holds),
+#       answered by a harness behind that anchor (target_said).
 #       Only a check on the caller's own run passes --cited; a check on
 #       another session's run never does.
 #   coord-log.sh run-facts --session S
@@ -439,28 +441,51 @@ anchor_harnesses() {
         else [] end' "$log" || echo '[]'
 }
 
-# holder_harnesses <session>: the harness ids behind the one anchor that holds
-# <session>, read from its koto/links/held-by/ link (only koto writes under
-# koto/, at the init the anchor made), as a JSON array; [] when the session
-# names no holder, or more than one.
-holder_harnesses() {
-    local held
-    held=$("$KOTO" context list "$1" --prefix koto/links/held-by/ </dev/null) || { echo '[]'; return 0; }
-    held=$(jq -r 'if type == "array" and length == 1 then .[0] | ltrimstr("koto/links/held-by/") else empty end' <<<"$held") || held=
-    [ -n "$held" ] || { echo '[]'; return 0; }
-    anchor_harnesses "$held"
+# one_link <session> <kind>: the one name under <session>'s koto/links/<kind>/
+# (koto writes those links; agents can't write under koto/), or nothing when
+# it holds none, more than one, or can't be read. Read failures fail closed.
+one_link() {
+    local l
+    l=$("$KOTO" context list "$1" --prefix "koto/links/$2/" </dev/null) || return 0
+    jq -r --arg p "koto/links/$2/" 'if type == "array" and length == 1 then .[0] | ltrimstr($p) else empty end' <<<"$l" || true
 }
 
-# target_said <session> <question id> <openers> <to>: koto shows the question
-# <session> raised as <question id>, by one of <openers> (a JSON array of
-# harness ids), answered by its addressee, the run's escalation target as koto
-# routes it: a verified person's answer when a person is the addressee, else
-# an answer whose observed harness is one behind the addressee (the anchor
-# itself, or the anchor holding the session). The answer, in effect, reads
-# `go on to <to>`. Every fact is koto's record; nothing is read from the text
-# of the decision that cites the question.
+# holder_anchor <session>: the anchor holding <session> (its held-by link,
+# written at the init the anchor made).
+holder_anchor() { one_link "$1" held-by; }
+
+# escalation_chain <anchor>: the anchors and sessions above <anchor> as koto
+# links them, each one's dispatched-by link in turn, nearest first, as a JSON
+# array; at most 32 hops, stopping at a name already met. A question passed
+# up goes to one of them; <anchor> itself is never in it.
+escalation_chain() {
+    local cur=$1 next seen=" $1 " out='[]' n=0
+    while [ "$n" -lt 32 ]; do
+        [[ $cur =~ ^[A-Za-z][A-Za-z0-9._~-]*$ ]] || break
+        next=$(one_link "$cur" dispatched-by)
+        [ -n "$next" ] || break
+        case "$seen" in *" $next "*) break ;; esac
+        out=$(jq -c --arg n "$next" '. + [$n]' <<<"$out") || break
+        seen="$seen$next " cur=$next n=$((n + 1))
+    done
+    printf '%s\n' "$out"
+}
+
+# target_said <session> <question id> <openers> <to> <chain>: koto shows the
+# question <session> raised as <question id>, by one of <openers> (a JSON
+# array of harness ids: every harness koto recorded opening the run's holder,
+# more than one when the anchor was opened again), answered by the run's
+# escalation target. That is a verified person when a person is the addressee;
+# otherwise the addressee must be in <chain> (escalation_chain of the run's
+# holder, so never the opener's own anchor or a sibling's), or a session held
+# by an anchor in it, and the answer's observed harness one behind that
+# anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
+# aside, optionally followed by a character that can't continue a state name
+# (a space or punctuation other than `-`, `.`, `~` and `_`). The answer's text
+# is the only text read; the citing decision's text is never read. Returns 0
+# cited, 1 otherwise, a koto read failure included: reads fail closed.
 target_said() {
-    local s=$1 q=$2 openers=$3 to=$4 raise raised ident hist kind name as aid shown want text
+    local s=$1 q=$2 openers=$3 to=$4 chain=$5 raise raised ident hist kind name as aid shown want text held
     case "$q" in '' | *[!0-9]*) return 1 ;; esac
     raise=$("$KOTO" decisions show "$s" "$q" </dev/null) || return 1
     jq -e --argjson o "$openers" '(.status == null or .status == "in-effect")
@@ -482,9 +507,14 @@ target_said() {
     jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null || return 1
     case "$kind" in
         person)
+            # koto shows reading at the top level; older shows kept it inside
+            # the decision, which origin-hold.sh reads the same way.
             jq -e '(.reading // .decision.reading) == "verified" and .decision.decider.kind == "person"' <<<"$shown" >/dev/null || return 1 ;;
         anchor | session)
-            if [ "$kind" = anchor ]; then want=$(anchor_harnesses "$name"); else want=$(holder_harnesses "$name"); fi
+            if [ "$kind" = anchor ]; then held=$name; else held=$(holder_anchor "$name"); fi
+            [ -n "$held" ] || return 1
+            jq -e --arg a "$held" --arg n "$name" 'index($a) != null or index($n) != null' <<<"$chain" >/dev/null || return 1
+            want=$(anchor_harnesses "$held")
             jq -e --argjson w "$want" '.decision.decider.harness.source == "observed"
                 and (.decision.decider.harness.value as $h | ($h | length > 0) and ($w | index($h)) != null)' <<<"$shown" >/dev/null || return 1 ;;
         *) return 1 ;;
@@ -492,7 +522,7 @@ target_said() {
     text=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     case "$text" in
         "go on to $to") return 0 ;;
-        "go on to $to"[!a-z0-9_]*) return 0 ;;
+        "go on to $to"[!a-z0-9_.~-]*) return 0 ;;
     esac
     return 1
 }
@@ -697,11 +727,19 @@ directed-since)
         # run (decider.session names the run written into, not the writer, so
         # it proves nothing). Its basis names a question this run raised,
         # which its escalation target answered `go on to <that state>`
-        # (target_said). A run with no holder, an entry with no harness, and
-        # an entry citing no such answer cite nothing.
+        # (target_said): a verified person, or an anchor above the run's
+        # holder as koto links them, never the opener's own anchor or a
+        # sibling's. A run with no holder, an entry with no harness, and an
+        # entry citing no such answer cite nothing. OPENERS is a set on
+        # purpose: an anchor opened again records its harness again.
         # Decisions that can't be read cite nothing: every --to is reported.
         DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || DEC='{}'
-        OPENERS=$(holder_harnesses "$SESSION")
+        HOLDER=$(holder_anchor "$SESSION")
+        OPENERS='[]' CHAIN='[]'
+        if [ -n "$HOLDER" ]; then
+            OPENERS=$(anchor_harnesses "$HOLDER")
+            CHAIN=$(escalation_chain "$HOLDER")
+        fi
         OUT=$(printf '%s\n' "$OUT" | while read -r seq edge; do
             f=${edge%%->*} t=${edge#*->} ok=
             if [ "$OPENERS" != '[]' ]; then
@@ -715,7 +753,7 @@ directed-since)
                         and (.decider.harness.value as $h | ($h | length > 0) and ($o | index($h)) != null)
                         and (.log_seq | type) == "number" and .log_seq < $n)
                     | .basis[]? | select(.session == $s) | .id | strings' <<<"$DEC"); do
-                    target_said "$SESSION" "$q" "$OPENERS" "$t" && { ok=1; break; }
+                    target_said "$SESSION" "$q" "$OPENERS" "$t" "$CHAIN" && { ok=1; break; }
                 done
             fi
             [ -n "$ok" ] || printf '%s %s\n' "$seq" "$edge"

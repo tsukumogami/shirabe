@@ -5832,16 +5832,20 @@ past you isn't yours to answer, so pass it up with `shirabe question pass-up
 <identity> --in {{SESSION_NAME}} --ground reserved-step`, adding `--to
 person:owner` when the need reads for a person. Once koto shows the answer
 `go on to <target state>`, the session that opened the run takes the move as
-its own step: it records a decision entry in that run, `koto decisions record
-<its run> --kind judgment --outcome settled --subject "what=transition <target
-state>" --by session --basis <its run>:<question id> --reason "on the
-escalation target's answer"`, then runs `koto next <its run> --to <target
-state>`. The basis carries the answer and who gave it, so the command holds
-none of the answer's text: never paste an answer into it, since it can hold
-quotes, `$(...)` or backticks your shell would run. The record checks pass a `--to` only when that entry was written by
-the harness that opened the run and cites a question the run raised, which
-its escalation target answered naming that state; they refuse any other. You
-never move another session's run yourself. Say in the next report up which
+its own step; for a worker's run, message the worker to take it. While the
+run is still at the state it is stuck at, that session records a decision
+entry in the run, `koto decisions record <its run> --kind judgment --outcome
+settled --subject "what=transition <target state>" --by session --basis <its
+run>:<question id> --reason "on the escalation target's answer"`, then runs
+`koto next <its run> --to <target state>`. The basis carries the answer and
+who gave it, so the command holds none of the answer's text: never paste an
+answer into it, since it can hold quotes, `$(...)` or backticks your shell
+would run. The record checks pass a `--to` only when that entry was written
+by the harness that opened the run, before the move, and cites a question
+the run raised, which its escalation target (a person, or a coordinator
+above the run) answered naming that state; they refuse any other, an answer
+the opener gave itself included. You never move another session's run
+yourself. Say in the next report up which
 step was skipped and on whose word.
 
 A force push is never a need: `surface_check` refuses `reserved-step
