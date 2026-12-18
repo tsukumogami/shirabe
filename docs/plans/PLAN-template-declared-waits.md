@@ -1,0 +1,113 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-template-declared-waits.md
+milestone: "Template-Declared Waits"
+step_count: 5
+---
+
+# PLAN: Template-Declared Waits
+
+## Status
+
+Active
+
+## Scope Summary
+
+Put koto 0.56.0 `wait:` markers on the 26 markable waiting states across
+shirabe's seven templates, classify every state in one TSV that a check holds
+to the compiled templates, document the 14 states that can't carry a marker,
+and raise the koto floor to 0.56.0. `/coordinate`'s compatibility table stays
+at 15 because its fingerprint ignores `wait`. Everything lands in one pull
+request, and no transition, gate or directive changes.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 raises the floor, adds the classification file and
+its check, and marks `/deliver`'s three waiting states, so one template's
+markers compile at the floor koto and are held to their rows end to end, on
+the real tree's seven templates. Each later step adds behaviour on a green
+check, in the design's commit order: the other five templates, then
+`/coordinate` with its fingerprint change, then the document of unmarkable
+states, then the engine test that reads a recorded wait back from koto.
+
+## Steps
+
+### Step 1: /deliver's waiting states carry wait: markers that the check holds to the classification at koto 0.56.0
+
+**Goal**: A `/deliver` run that stops on its `/scope` leg, its `/execute` leg or the author's confirmation now has koto record what it waits on, and a check compiles all seven templates with koto 0.56.0 and fails when any state's compiled `wait` disagrees with `references/template-waits.tsv`. The skeleton crosses the koto floor raise to 0.56.0 (the floor script, every restatement the consistency test reads, the Rust question client's minimum, the koto stand-in's default, the CI floor release with its sha256, the contract test's names, and the freshness job's `koto-version`), the classification file with every state of the seven templates in it, the check with its mutation controls on the entry-floor job, and `/deliver`'s three markers. It runs on the real tree's seven templates compiled by koto 0.56.0; a koto built from main stands in for 0.56.0 until the release is published.
+
+**Acceptance Criteria**:
+
+- [ ] `scripts/assert-koto-floor.sh --print-floor` prints `0.56.0`, and `scripts/assert-koto-floor.sh` exits non-zero, naming the floor, when the koto on PATH reports 0.55.0.
+- [ ] `scripts/koto-minimum-consistency_test.sh` passes on the tree, and fails with a line naming `crates/shirabe/src/question/koto.rs` when `KOTO_MINIMUM` there is set back to 0.49.0 in a scratch copy; it likewise fails when the koto stand-in's default version, a `KOTO_RELEASES` entry in `.github/workflows/build-and-test.yml`, or a floor name in `scripts/skill-session-koto-contract_test.sh` reads a version other than the floor.
+- [ ] `cargo test -p shirabe` passes with the question client refusing a koto older than 0.56.0 and accepting 0.56.0.
+- [ ] `git grep -n '0\.49\.0' -- ':!docs' ':!CHANGELOG.md'` prints only the history sentence in `scripts/assert-koto-floor.sh`.
+- [ ] `.github/workflows/check-templates.yml`'s freshness job passes `koto-version: v0.56.0` to koto's reusable workflow, and the floor release row in `.github/workflows/build-and-test.yml` carries the sha256 koto's v0.56.0 release publishes for the asset (filled only once the final release exists, never from a pre-release or a local build).
+- [ ] With koto 0.56.0 on PATH, `scripts/check-template-waits.sh` exits 0 on the tree and prints no `check-template-waits:` line: every state of the seven templates has exactly one row in `references/template-waits.tsv`, `/deliver`'s `scope_run`, `execute_run` and `confirm` rows are `marked`, its `done_stopped` and `done` rows are `listed` with reason `terminal`, and every other row is `not-waiting`.
+- [ ] `scripts/check-template-waits.sh --root <dir>` exits 1 with exactly one `check-template-waits: <rule>: <template> <state>` line on stderr for each of these mutated copies: `/deliver`'s `scope_run` marker removed (line names `skills/deliver/koto-templates/deliver.md scope_run`), a marker added to a `not-waiting` state, a state renamed in a template, a TSV row deleted, and a `next-instruction` item added to a row that isn't a person's reply.
+- [ ] The check exits 2 when no koto is on PATH, when a template doesn't compile, or when the TSV can't be read.
+- [ ] `scripts/check-template-waits_test.sh` passes, runs each mutation above and sees it fail, and runs on the entry-floor job: `bash scripts/run-suites.sh --list scripts/ci/entry-floor.list` lists and runs it under `scripts/ci/floor-koto.sh`.
+- [ ] Compiling `skills/deliver/koto-templates/deliver.md` with koto 0.56.0 gives `.states.scope_run.wait` as one `session` item naming `scope-{{TOPIC}}`, `.states.execute_run.wait` as one `session` item naming `execute-{{TOPIC}}`, `.states.confirm.wait` as a single `next-instruction` item, no `children: true` and no `signal` anywhere, and no `wait` on `done_stopped` or `done`; each of those two terminal states carries the comment `# no wait: terminal (references/template-waits.md)` in the template source.
+- [ ] `deliver.md`'s compiled JSON before and after the change, with `del(.states[].wait)` applied to both, is identical: no transition, gate, default action, evidence schema or directive text moved.
+- [ ] The existing `/deliver` suites in the `entry-floor@deliver` entry pass on koto 0.56.0.
+
+**Check**: With koto 0.56.0 (or a koto built from main standing in for it) on PATH, from the repo root:
+
+1. `bash scripts/assert-koto-floor.sh --print-floor` prints `0.56.0`; put a stand-in that reports `koto 0.55.0` first on PATH and `bash scripts/assert-koto-floor.sh` exits non-zero.
+2. `bash scripts/koto-minimum-consistency_test.sh` ends with `0 failed`; in a scratch copy of the repo with `KOTO_MINIMUM` in `crates/shirabe/src/question/koto.rs` set to 0.49.0, the same test exits 1 with a FAIL line naming that file.
+3. `git grep -n '0\.49\.0' -- ':!docs' ':!CHANGELOG.md'` shows one line, in `scripts/assert-koto-floor.sh`.
+4. `bash scripts/check-template-waits.sh; echo $?` prints `0` and nothing on stderr.
+5. `bash scripts/check-template-waits_test.sh` passes; its output shows the copy with `scope_run`'s marker removed exiting 1 with `check-template-waits: <rule>: skills/deliver/koto-templates/deliver.md scope_run`, and the other mutations each exiting 1.
+6. `jq -c '.states.scope_run.wait, .states.execute_run.wait, .states.confirm.wait, .states.done.wait' "$(koto template compile skills/deliver/koto-templates/deliver.md)"` prints the `scope-{{TOPIC}}` session item, the `execute-{{TOPIC}}` session item, the lone `next-instruction` item, and `null`.
+7. `git show <base>:skills/deliver/koto-templates/deliver.md > "$T/base.md"`, compile it and the working copy with the same koto, and `diff <(jq -S 'del(.states[].wait)' base.json) <(jq -S 'del(.states[].wait)' new.json)` prints nothing.
+8. `bash scripts/run-suites.sh --list scripts/ci/entry-floor.list` passes, including the template-waits suite and the `/deliver` suites.
+
+**Dependencies**: None
+
+**Files**: `scripts/assert-koto-floor.sh`, `scripts/koto-minimum-consistency_test.sh`, `crates/shirabe/src/question/koto.rs`, `.github/workflows/build-and-test.yml`, `.github/workflows/check-templates.yml`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/template-waits.tsv`, `scripts/check-template-waits.sh`, `scripts/check-template-waits_test.sh`, `scripts/ci/entry-floor.list`, `scripts/ci/entry-floor.costs`, `skills/deliver/koto-templates/deliver.md`
+
+### Step 2: the other five templates' waiting states carry their markers and listed rows
+
+**Goal**: When a /execute, coordinated /execute, /work-on, /scope or skill-session run stops on something outside the session, koto's record names what it is waiting on: the pull request's checks, the spawned children, the raised question, an event described in words, or the author's next reply. A run stopped on a terminal state, or in a skill-session `open` state, records no wait, and the reason is listed beside it.
+
+**Acceptance Criteria**:
+
+- [ ] The work lands as five commits in this order: /execute, coordinated /execute, /work-on, /scope, skill-session. At each of those commits, `scripts/check-template-waits.sh` exits 0 with koto 0.56.0 on PATH and prints no `check-template-waits:` line.
+- [ ] In compiled /execute, `spawn_and_await` has one `session` item with `children: true`. `plan_completion` and `merge_route` each have one `checks` item with `ref` `context:home_pr` and checks `["ci"]`. `done_waiting`, `paused_for_review`, `ready_awaiting_merge` and `done_blocked` have no `wait`.
+- [ ] In compiled coordinated /execute, `coord_loop` has a single `event` item and no `signal`. `ready_awaiting_merge`, `paused_awaiting_merges` and `done_blocked` have no `wait`.
+- [ ] In compiled /work-on, `resume_waiting` has one `need` item naming `context:decide_question`. `ci_monitor` has one `checks` item with `ref` `context:pr_url` and checks `["ci"]`, and `hosted_record` has the same ref with checks `["hosted-of-record"]`. `verification`, `verification_ready` and `verification_plan` each have a single `event` item. `done_waiting`, `done_blocked` and `done` have no `wait`.
+- [ ] In compiled /scope, `chain_proposal`, `resume_stale`, `resume_malformed`, `resume_exit_set`, `resume_draft`, `resume_boundary` and `bail` each carry `next-instruction` as the marker's only item, and `done_waiting` has no `wait`.
+- [ ] Compiled skill-session has no `wait` on any state, and its `open` row in `references/template-waits.tsv` reads `listed` with reason `never-ticked` and agent option 4.
+- [ ] Across the five compiled templates, `spawn_and_await` is the only state with `children: true`, no item carries a `signal`, and each `event` item's text equals the text in its TSV row.
+- [ ] The TSV gives agent option 3 for `verification`, `verification_ready`, `verification_plan` and `coord_loop`, and 4 for `open`. No other row of these five templates has an option.
+- [ ] A copy of the tree with the `ci_monitor` marker removed from /work-on makes the check exit 1. Its stderr has a line naming `skills/work-on/koto-templates/work-on.md` and `ci_monitor`.
+- [ ] A copy with a `next-instruction` item put on a state whose row isn't a person's reply makes the check exit 1. Use /work-on's `verification`, with both the template and its TSV row changed to match. Its stderr has a line naming that template and `verification`.
+- [ ] For each of the five templates, the compiled JSON at Step 1's head and at this step's head differ only in `.wait` once every state's `wait` is deleted. No transition, gate, default action, evidence schema or directive text changes.
+- [ ] `koto template export --check` reports each of `execute.mermaid.md`, `execute-coordinated.mermaid.md`, `work-on.mermaid.md` and `scope.mermaid.md` current. `scripts/validate-template-mermaid.sh` exits 0, and the check-templates freshness job passes on the pull request.
+
+**Check**: With koto 0.56.0 on PATH, run `scripts/check-template-waits.sh; echo $?` and see `0` with no `check-template-waits:` lines. Run `scripts/check-template-waits_test.sh` and see every case pass, including both mutation controls this step adds. For `t` in each of the five template paths, run `jq -S 'del(.states[].wait)' "$(koto template compile "$t")"` once at Step 1's head and once at this step's head, and see `diff` print nothing. Run `jq -c '.states | to_entries[] | select(.value.wait) | [.key, .value.wait]' "$(koto template compile skills/work-on/koto-templates/work-on.md)"` and see exactly the six marked /work-on states, with `ci_monitor` showing `{"kind":"checks","ref":"context:pr_url","checks":["ci"]}`. For each template with a companion diagram, run `koto template export "$t" --format mermaid --output "${t%.md}.mermaid.md" --check` and see it exit 0.
+
+**Dependencies**: Step 1
+
+**Files**: `skills/execute/koto-templates/execute.md`, `skills/execute/koto-templates/execute-coordinated.md`, `skills/work-on/koto-templates/work-on.md`, `skills/scope/koto-templates/scope.md`, `koto-templates/skill-session.md`, `references/template-waits.tsv`, `scripts/check-template-waits_test.sh`
+
+### Step 3: /coordinate's six waiting states carry markers while its compat table stays at 15
+
+The six markers land with the fingerprint ignoring `wait`, so a coordinator run started before the change keeps resuming.
+
+### Step 4: the fourteen unmarkable states are documented and the check fails when the document drifts from the TSV
+
+`references/template-waits.md` lists the listed states with an Adding a state section, and the check compares its table with the TSV.
+
+### Step 5: an engine test reads a recorded wait back and sees none for an unresolved target
+
+A scratch `/scope` session at `chain_proposal` shows its next-instruction wait in `koto wait show`, and `/coordinate`'s `origin_hold` with no question records none.
+
+## Implementation Sequence
+
+The steps run in order. Steps 4 and 5 both depend only on step 3 and touch
+different files, so either can go first.
