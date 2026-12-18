@@ -195,7 +195,8 @@
 #       at ask`, exit 2, with its entry already on the record.
 #       Before the first ask, unit-files.sh adds the files the unit's pull
 #       requests carry to coord/unit_files/<topic>, the list an act that has to
-#       commit uncommitted work reads. A held answer (10) is put on the record by teardown-ask.sh, naming
+#       commit uncommitted work reads.
+#       A held answer (10) is put on the record by teardown-ask.sh, naming
 #       each held item, and gets one round of acts (teardown-act.sh: a release
 #       on a merged pull request's proof, a push to the URL the unit's row
 #       recorded, a commit of uncommitted work first, or `niwa stop` on the
