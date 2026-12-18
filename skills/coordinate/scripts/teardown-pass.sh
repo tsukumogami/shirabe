@@ -208,13 +208,20 @@
 #       more ask, never a third. That answer ends the act: removed is
 #       confirmed as above, and when no act ran, or none succeeded, the pass
 #       ends `incomplete at ask` (exit 2) naming the items, without a second
-#       ask. A second held answer after the acts goes on to the accounting
+#       ask. An act that could not read what a clone holds (teardown-act.sh
+#       exit 5) ends it `incomplete at ask`, exit 5, as a could-not-check:
+#       nothing more is done, nothing is removed, and the unit is asked again
+#       on a later pass. A second held answer after the acts goes on to the accounting
 #       (account_and_discard): each held item gets a reason or none. A commits
 #       item has one when its pull request, read again from GitHub, merged at
 #       the verdict's commit and its head is the branch's head (the merged
 #       diff carries the item's changes, a squash included); an untracked file
 #       or a stash has one when the unit's record (coord/unit_files/<topic>)
-#       names no deliverable for it. With a reason for every item the accounting
+#       names no deliverable for it. That list must have been refreshed by
+#       this pass and be readable: when it wasn't (unit-files.sh failed) or
+#       can't be read, no untracked file or stash is called scratch, and the
+#       pass ends `incomplete at ask`, exit 5, as a could-not-check, with
+#       nothing discarded. With a reason for every item the accounting
 #       is a `Teardown accounting:` entry and coord/teardown_judgment.json, the
 #       unpushed commits are bundled into <archive>/bundles/<repo>.bundle, and
 #       niwa is asked with --discard-unpushed (lineage and bundles checked by
@@ -281,7 +288,8 @@
 # not asked and nothing is archived); 4 kept (--cleanup only: a held item has
 # no reason to be discarded, the unit stays on disk with a `Teardown kept:`
 # finding); 5 asked again later (--cleanup only: niwa could not check the
-# instance and the third consecutive could-not-check is not yet reached; the
+# instance and the third consecutive could-not-check is not yet reached, or
+# an act could not read what a clone holds (teardown-act.sh exit 5); the
 # unit is left live); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
@@ -824,9 +832,12 @@ gitq() {
 # stash the unit's record names no deliverable for. All accounted: the
 # accounting is recorded, the unpushed commits are bundled into the archive and
 # niwa is asked once more with --discard-unpushed. Any item with no reason:
-# nothing is discarded (kept).
+# nothing is discarded (kept). An untracked file or stash whose scratch claim
+# can't be checked, because the unit's file list wasn't refreshed or can't be
+# read, ends the pass as a could-not-check (exit 5): nothing is discarded and
+# the unit is asked again later.
 account_and_discard() {
-    local acc="" un="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
+    local acc="" un="" unc="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
     "$KOTO" context get "$SESSION" coord/teardown_answer.json >"$T/held.json" 2>/dev/null || incomplete "the stored answer could not be read"
     bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null || : >"$T/row.json"
     rowbranch=$(jq -r '.branch // ""' "$T/row.json" 2>/dev/null)
@@ -841,6 +852,7 @@ account_and_discard() {
         1) ;;
         *) UF_OK=0 ;;
     esac
+    [ "${UF_READ:-0}" = 1 ] || UF_OK=0
     jq -r '
         def lc: ascii_downcase;
         (.losses // [])[] | select(type == "object")
@@ -899,12 +911,19 @@ account_and_discard() {
                         { if (p == "") { if (index($0, want) == 1) f = 1 }
                           else if ($0 == want || index($0, want "/") == 1) f = 1 }
                         END { exit f ? 0 : 1 }' "$T/unit_files"
-                    [ $? = 1 ] && reason="scratch of the worker: $kind in $repo that the record names no deliverable"
+                    case $? in
+                        0) ;;
+                        1) reason="scratch of the worker: $kind in $repo that the record names no deliverable" ;;
+                        *) unc="${unc:+$unc; }$name"; continue ;;
+                    esac
+                else
+                    unc="${unc:+$unc; }$name"; continue
                 fi ;;
         esac
         if [ -n "$reason" ]; then acc="${acc:+$acc; }$name: $reason"; else un="${un:+$un; }$name"; fi
     done <"$T/items"
     [ -z "$un" ] || kept "$un"
+    [ -z "$unc" ] || incomplete_as 5 incomplete "${ASKLINE:-niwa kept the instance} (could not check: the unit's file list could not be read, so whether $unc is scratch is unknown; nothing was discarded)"
     # Every item has a reason. The archive must hold the unpushed commits.
     local blist="" b
     if [ -n "$bundles" ]; then
@@ -949,8 +968,11 @@ cleanup_ask() {
     # before the first ask, so an act that has to commit a held unit's
     # uncommitted work can add them. A list that can't be had changes nothing
     # here: the act then adds no untracked file.
+    # A list that wasn't refreshed can't prove anything scratch (UF_READ=0):
+    # the accounting then calls no untracked file or stash scratch.
+    UF_READ=1
     bash "$HERE/unit-files.sh" --session "$SESSION" --topic "$TOPIC" </dev/null >"$T/uf.out" 2>"$T/uf.err" \
-        || say "the unit's file list was not refreshed: $(tail -n 1 "$T/uf.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+        || { UF_READ=0; say "the unit's file list was not refreshed: $(tail -n 1 "$T/uf.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2; }
     ask_niwa
     if [ "$ARC" = 10 ]; then
         act_on_held
@@ -963,6 +985,10 @@ cleanup_ask() {
             fi
         elif [ "$ACRC" = 13 ]; then
             incomplete "${ASKLINE:-niwa kept the instance} (no act: $ACTLINE)"
+        elif [ "$ACRC" = 5 ]; then
+            # What a clone holds could not be read, so its uncommitted work is
+            # unknown: nothing more is done and the unit is asked again later.
+            incomplete_as 5 incomplete "${ASKLINE:-niwa kept the instance} ($ACTLINE)"
         else
             incomplete "${ASKLINE:-niwa kept the instance} (no act succeeded: ${ACTLINE:-none ran})"
         fi

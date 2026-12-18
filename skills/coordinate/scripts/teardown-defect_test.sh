@@ -113,6 +113,7 @@ EOF
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
+    "pr list "*) [ -e "$STUB/prlist-fails" ] && { echo "HTTP 502" >&2; exit 1; }; exec "$TESTDATA_GH" "$@" ;;
     "pr view 600 --repo acme/widgets --json state,mergeCommit")
         echo '{"state":"MERGED","mergeCommit":{"oid":"0123456789012345678901234567890123456789"}}' ;;
     "pr view 600 --repo acme/widgets --json state,mergeCommit,headRefOid")
@@ -246,6 +247,24 @@ case "$ACC" in *"acme/widgets#600 merged"*"scratch of the worker: stash"*"scratc
 eq "the judgment is in the record" "tsuku+w5 widgets" "$(jq -r '"\(.instance) \(.bundles | join(" "))"' "$KOTO_STORE/context/$SR/coord/teardown_judgment.json")"
 eq "no defect and no kept finding" "0 0" "$(defects | grep -c .) $(kept_entries | grep -c .)"
 retire; eq "  ... and --retire takes the row out" "0 []" "$? [$(rows)]"
+
+echo "== a file list that can't be refreshed proves nothing scratch =="
+setup acme/widgets "$LOSS_COMMITS"
+jq -nc '{repo:"widgets",kind:"stash",detail:"1 stash"}' >>"$STUB/loss"
+jq -nc '{repo:"widgets",kind:"untracked files",detail:"2 untracked files"}' >>"$STUB/loss"
+reset_coord
+clone widgets
+prhead
+echo held >"$STUB/mode"
+touch "$STUB/prlist-fails"
+pass
+rm -f "$STUB/prlist-fails"
+eq "the pass exits 5, could not check, asked again later" 5 "$RC"
+case "$LAST" in *"could not check"*"nothing was discarded"*) ok "  ... the last line says it could not check" ;; *) bad "  ... the last line says it could not check" "$LAST" ;; esac
+eq "  ... niwa was never asked with --discard-unpushed" 0 "$(forced_calls)"
+[ ! -d "$ARCHD/bundles" ] && ok "  ... nothing was bundled" || bad "  ... nothing was bundled" "$(ls "$ARCHD/bundles")"
+eq "  ... no kept finding and no defect" "0 0" "$(kept_entries | grep -c .) $(defects | grep -c .)"
+left_held "an unrefreshed file list"
 
 echo "== an item with no reason keeps the unit =="
 setup acme/widgets "$LOSS_COMMITS"
