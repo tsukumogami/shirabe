@@ -316,13 +316,15 @@ fetch() {
 
     # The facts the classifier reads, in its input shape.
     jq -c '.data as $d | $d.repository.issue as $i | {
+        repo: $d.repository.nameWithOwner,
         state: $i.state, updatedAt: $i.updatedAt,
         assignees: [$i.assignees.nodes[].login],
         closing: [$i.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
                   association: .authorAssociation, author: (.author.login // null)}],
         referencing: [($i.timelineItems.nodes // [])[] | .source? // empty | select(.state? == "OPEN") | {updatedAt}],
         parent: (if $d.parent == null then null
-                 else {state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end)
+                 else {repo: ($d.parent.nameWithOwner // null), state: $d.parent.issue.state,
+                       assignees: [$d.parent.issue.assignees.nodes[].login]} end)
       }' "$T/out.json" > "$T/facts.json" 2> "$T/err" \
         || unreadable "GitHub's answer could not be read: $(lib_scrub < "$T/err" | tr '\n' ' ')" "re-run: $COMMAND"
 

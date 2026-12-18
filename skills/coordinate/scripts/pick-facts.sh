@@ -477,7 +477,7 @@ claims_read() {
         if [[ $rmi =~ $re_ref ]]; then
             r=${BASH_REMATCH[1]} num=${BASH_REMATCH[2]}
             vars="$vars, \$po: String!, \$pr: String!, \$pn: Int!"
-            fields="$fields parent: repository(owner: \$po, name: \$pr) { issue(number: \$pn) { state assignees(first: 20) { pageInfo { hasNextPage } nodes { login } } } }"
+            fields="$fields parent: repository(owner: \$po, name: \$pr) { nameWithOwner issue(number: \$pn) { state assignees(first: 20) { pageInfo { hasNextPage } nodes { login } } } }"
             args+=(-f "po=${r%%/*}" -f "pr=${r#*/}" -F "pn=$num")
         else
             rmi= perr="the roadmap's frontmatter issue is not owner/repo#n"
@@ -508,7 +508,7 @@ claims_read() {
            elif ($d.parent.issue // null) == null then {why: "GitHub returned no issue for the roadmap issue \($rmi)"}
            elif ($d.parent.issue.assignees | trunc) then {why: "the roadmap issue \($rmi) has more assignees than one read returns"}
            elif any($d.parent.issue.assignees.nodes[]; .login | badlogin) then {why: "GitHub returned a login that does not match the login pattern"}
-           else {state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end) as $par
+           else {repo: ($d.parent.nameWithOwner // null), state: $d.parent.issue.state, assignees: [$d.parent.issue.assignees.nodes[].login]} end) as $par
         | {login: (if $lok then $vl else "" end),
            units: (reduce range(0; length) as $i ({k: 0, out: .};
             .out[$i] as $u
@@ -521,7 +521,7 @@ claims_read() {
                     elif $is == null then unread("GitHub returned no issue for \($u.issue)")
                     elif ($is.assignees | trunc) or ($is.closedByPullRequestsReferences | trunc)
                     then unread("\($u.issue) has more assignees or pull requests than one read returns")
-                    else {state: $is.state, updatedAt: $is.updatedAt,
+                    else {repo: (($d // {})["u\($k)"].nameWithOwner // null), state: $is.state, updatedAt: $is.updatedAt,
                           assignees: [$is.assignees.nodes[].login],
                           closing: [$is.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
                                     association: .authorAssociation, author: (.author.login // null)}],

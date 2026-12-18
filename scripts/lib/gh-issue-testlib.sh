@@ -61,7 +61,8 @@
 #          parent: null or {repo, number, state, assignees: [login]},
 #          issue_parent: null or {repo, number, state, assignees: [login]},
 #          viewer, truncated: "assignees" | "closing" | "parent" | "issue_parent"}
-#       `parent` answers a --parent read's second alias; `issue_parent` is the
+#       `parent` answers a --parent read's second alias (its repo defaults to
+#       the issue's, so a roadmap parent inherits unless a case says otherwise); `issue_parent` is the
 #       issue's own GitHub parent, which an --issue-parent read asks for
 #       (its repo defaults to the issue's).
 #       Every key is optional; `author: null` is a deleted account.
@@ -228,7 +229,7 @@ gh_issue_claim_json() {
             }
           }
           + (if $f.parent == null then {} else {parent: {
-              nameWithOwner: ($f.parent.repo // "acme/roadmaps"),
+              nameWithOwner: ($f.parent.repo // ($f.repo // "acme/widgets")),
               issue: {state: ($f.parent.state // "OPEN"),
                       assignees: conn(($f.parent.assignees // []) | map({login: .}); $f.truncated == "parent")}}} end))
         }'

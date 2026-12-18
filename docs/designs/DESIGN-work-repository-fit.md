@@ -473,6 +473,10 @@ own name; the preview is the control for anything else.
   names the closed original, and `check` there reports it.
 - Publishing and binding take two calls, a preview and a confirmed run, and
   can't be undone by the step.
+- With the one-login setting on, a session holds an issue by a draft pull
+  request in the issue's repository. In a repository the account can't push
+  to, that draft can't be opened, and this design doesn't change what the
+  setting does there.
 
 ### Mitigations
 

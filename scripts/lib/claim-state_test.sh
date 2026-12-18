@@ -101,6 +101,16 @@ eq "an unassigned parent: free" "free none" \
     "$(pick '{"parent":{"state":"OPEN","assignees":[]}}' '.claim, .claim_via')"
 eq "a closed parent: free" "free none" \
     "$(pick '{"parent":{"state":"CLOSED","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "a parent in another repository: free to the login holding it" "free none" \
+    "$(pick '{"repo":"acme/widgets","parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["me"]}}' '.claim, .claim_via')"
+eq "a parent in another repository: free to any other login" "free none" \
+    "$(pick '{"repo":"acme/widgets","parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "a parent in the same repository written in another case: inherited" "own roadmap" \
+    "$(pick '{"repo":"Acme/Widgets","parent":{"repo":"acme/widgets","state":"OPEN","assignees":["me"]}}' '.claim, .claim_via')"
+eq "a parent whose repository wasn't returned: inherited" "held roadmap" \
+    "$(pick '{"repo":"acme/widgets","parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "an issue whose repository wasn't returned: inherited" "held roadmap" \
+    "$(pick '{"parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an issue assigned to the login keeps its own claim under a held parent" "own assignee" \
     "$(pick '{"assignees":["me"],"parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an open collaborator pull request decides before the parent" "held bob pr" \

@@ -1274,6 +1274,14 @@ eq "  ... a milestone assigned elsewhere stays held" '{"claim":"held","holders":
 eq "  ... a closed one reads done" '{"claim":"done","holders":[],"claim_via":"closed","pr_open":false}' "$(cf M3)"
 eq "  ... and the own one stays choosable, with its claim" '{"unit":"M2","claim":"own","claim_via":"roadmap"}' "$(slice | jq -c '.units[] | select(.unit == "M2") | {unit, claim, claim_via}')"
 eq "  ... the done-by-claim one is choosable as before, and only M1 is held" "M2,M3|M1" "$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[].unit] | join(","))')"
+# A roadmap issue in another repository holds nothing in the milestones'
+# repository: each unclaimed milestone there reads by its own facts alone.
+seed "$(record_json roadmap plugin-system)"
+db '.issues += [{repo: "acme/roadmaps", number: 100, title: "r", body: "", state: "open", assignees: ["coord"]}]'
+cissue 11; cissue 12 '{"assignees": ["bob"]}'; cissue 13
+claims acme/roadmaps#100
+eq "under a roadmap issue in another repository, an unclaimed milestone reads free" '{"claim":"free","holders":[],"claim_via":"none","pr_open":false}' "$(cf M1)"
+eq "  ... and one assigned there stays held by its assignee" '{"claim":"held","holders":["bob"],"claim_via":"assignee","pr_open":false}' "$(cf M2)"
 # With no roadmap issue, an unclaimed milestone is free.
 seed "$(record_json roadmap plugin-system)"
 cissue 11; cissue 12; cissue 13

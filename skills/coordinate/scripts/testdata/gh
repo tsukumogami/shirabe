@@ -292,8 +292,8 @@ case "$W1 $W2" in
                 | (reduce $rs[] as $x ({viewer: {login: $login}};
                       .["u\($x[0])"] = (find($x[1]; $x[2]) | claim($x[1]))))
                 | (if $p == "" then . else ($p | split(" ")) as $pp
-                   | .parent = (find($pp[0]; $pp[1]) | if . == null then {issue: null} else
-                       {issue: {state: (.state | ascii_upcase),
+                   | .parent = (find($pp[0]; $pp[1]) | if . == null then {nameWithOwner: $pp[0], issue: null} else
+                       {nameWithOwner: $pp[0], issue: {state: (.state | ascii_upcase),
                                 assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees")}} end) end) as $d
                 | {data: $d} + (if any($d | to_entries[] | select(.key != "viewer") | .value; .issue == null)
                                 then {errors: [{type: "NOT_FOUND", message: "Could not resolve to an Issue"}]} else {} end)' "$GH_DB")

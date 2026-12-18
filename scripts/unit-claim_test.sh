@@ -108,29 +108,37 @@ read_claim '{"closing":[{"author":"me","association":"OWNER"}]}' --login me
 eq "the login's own pull request: free" "0 free" "$RC $(line claim)"
 
 echo "== --parent =="
-P='"parent":{"repo":"acme/roadmaps","number":1,'
-read_claim "{$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+P='"parent":{"repo":"acme/widgets","number":1,'
+read_claim "{$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "a parent assigned to someone-else: exit 10, held, via=roadmap" "10 held roadmap someone-else" \
     "$RC $(line claim) $(line via) $(line holders)"
 eq "  ... one read call, no write" "1|" "$READS|$WRITES"
 eq "  ... the parent rides the same call" 1 "$(grep -c -- '-F pnumber=1' "$GHD/calls.log")"
-eq "  ... parent= names it" "acme/roadmaps#1" "$(line parent)"
-read_claim "{\"updatedAt\":\"2026-11-01T00:00:00Z\",$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+eq "  ... parent= names it" "acme/widgets#1" "$(line parent)"
+read_claim "{\"updatedAt\":\"2026-11-01T00:00:00Z\",$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "  ... never silent, at any age" "false" "$(line silent)"
-read_claim "{$P\"assignees\":[\"me\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"assignees\":[\"me\"]}}" --login me --parent acme/widgets#1
 eq "a parent assigned to the login: exit 0, own, via=roadmap, verdict=take-free" "0 own roadmap take-free" \
     "$RC $(line claim) $(line via) $(line verdict)"
-read_claim "{$P\"assignees\":[\"me\",\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"assignees\":[\"me\",\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "a parent assigned to both: exit 11, contested" "11 contested roadmap" "$RC $(line claim) $(line via)"
-read_claim "{$P\"assignees\":[]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"assignees\":[]}}" --login me --parent acme/widgets#1
 eq "an unassigned parent: free" "0 free" "$RC $(line claim)"
-read_claim "{$P\"state\":\"CLOSED\",\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"state\":\"CLOSED\",\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "a closed parent: free" "0 free" "$RC $(line claim)"
-read_claim "{\"assignees\":[\"me\"],$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{\"assignees\":[\"me\"],$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "an issue assigned to the login reads own as without --parent" "0 own assignee" "$RC $(line claim) $(line via)"
-read_claim "{\"closing\":[{\"author\":\"bob\",\"association\":\"MEMBER\"}],$P\"assignees\":[\"me\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{\"closing\":[{\"author\":\"bob\",\"association\":\"MEMBER\"}],$P\"assignees\":[\"me\"]}}" --login me --parent acme/widgets#1
 eq "a collaborator's open pull request reads as without --parent" "10 held bob pr" \
     "$RC $(line claim) $(line holders) $(line via)"
+P2='"parent":{"repo":"acme/roadmaps","number":1,'
+read_claim "{$P2\"assignees\":[\"me\"]}}" --login me --parent acme/roadmaps#1
+eq "a parent in another repository assigned to the login: free, via=none" "0 free none take-free" \
+    "$RC $(line claim) $(line via) $(line verdict)"
+read_claim "{$P2\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+eq "a parent in another repository assigned elsewhere: free" "0 free none" "$RC $(line claim) $(line via)"
+read_claim "{\"repo\":\"Acme/Widgets\",$P\"assignees\":[\"me\"]}}" --login me --parent acme/widgets#1
+eq "a parent in the same repository, another case: own via roadmap" "0 own roadmap" "$RC $(line claim) $(line via)"
 read_claim '{}' --login me --parent acme/roadmaps#1
 eq "a parent GitHub doesn't return: exit 2, unreadable" "2 unreadable" "$RC $(line claim)"
 
