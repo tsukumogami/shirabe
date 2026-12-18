@@ -62,7 +62,11 @@
 #                                     object writes landing, adopt of the
 #                                     parent held here reports it and stores
 #                                     chain/parent; with every request
-#                                     failing, it fails closed (koto_error)
+#                                     failing, it fails closed (koto_error).
+#                                     From koto 0.54.0, where a failed
+#                                     listing keeps a context write from
+#                                     being sent, adopt fails closed in all
+#                                     three modes on both parents
 #   reads write nothing               no PUT, POST or DELETE from a read-only
 #                                     call, adopt's writes to its own child
 #                                     excepted
@@ -779,8 +783,38 @@ case_held_elsewhere_sweep() {
     case_end
 }
 
+# release_at_least <a.b.c>: the release under test, $VER, is <a.b.c> or later.
+release_at_least() {
+    awk -v a="$VER" -v b="$1" 'BEGIN {
+        n = split(a, x, "."); split(b, y, ".")
+        for (i = 1; i <= 3; i++) {
+            if (x[i] + 0 > y[i] + 0) exit 0
+            if (x[i] + 0 < y[i] + 0) exit 1
+        }
+        exit 0
+    }'
+}
+
+# expect_fail_closed <topic>: the last adopt refused to report a
+# parent: exit 1, failed=koto_error, and no adopted= line.
+expect_fail_closed() {
+    expect_rc 1 "skill-session.sh adopt design $1"
+    expect_line "failed=koto_error" "skill-session.sh adopt design $1"
+    if grep -q '^adopted=' <<<"$OUT"; then
+        bad "skill-session.sh adopt design $1: printed an adopted= line though koto didn't confirm the write; stdout [$(oneline "$OUT")]"
+    fi
+}
+
 # case_widened <mode> <label>: the two shapes the releases refuse with
 # session_lookup_failed, on the parent held elsewhere and the one held here.
+#
+# Since koto 0.54.0 a context write on a cloud session starts with a check
+# that lists the session's prefix; when that listing fails, koto keeps the
+# write on this host, sends nothing, and exits 3 push_owed (reason
+# unreachable), and a later write first pushes what is owed, exiting 3 with
+# applied false when it still can't. An unconfirmed write is a failure, so
+# from 0.54.0 on adopt fails closed in every one of these modes, on both
+# parents: it never reports a parent, or none, that the bucket didn't get.
 case_widened() {
     local mark key
     case_start "$2, held elsewhere"
@@ -788,8 +822,12 @@ case_widened() {
     kread "scope-$TE" status "scope-$TE"
     is_slf || bad "koto status scope-$TE: exit $RC code [$(jget "$OUT" code)], want 3 session_lookup_failed; stdout [$(oneline "$OUT")]"
     sread "design-$TE" "design-$TE" adopt design "$TE"
-    expect_rc 0 "skill-session.sh adopt design $TE"
-    expect_line "adopted=none" "skill-session.sh adopt design $TE"
+    if release_at_least 0.54.0; then
+        expect_fail_closed "$TE"
+    else
+        expect_rc 0 "skill-session.sh adopt design $TE"
+        expect_line "adopted=none" "skill-session.sh adopt design $TE"
+    fi
     sread "" "scope-$TE" status "scope-$TE"
     expect_not_absent "skill-session.sh status scope-$TE"
     set_mode pass
@@ -804,25 +842,25 @@ case_widened() {
     expect_rc 0 "koto status scope-$TH"
     mark=$(log_lines)
     sread "design-$TH" "design-$TH" adopt design "$TH"
-    if [ "$1" = all ]; then
+    if [ "$1" = all ] || release_at_least 0.54.0; then
         # The proxy's `all` mode fails every request, object writes included,
         # so adopt's write of chain/parent can't land. koto refuses a context
         # write whose upload isn't confirmed since 0.39.0 (koto#730), where 0.37.x
         # warned and exited 0, and adopt then fails closed rather than report
-        # a parent it never recorded.
-        expect_rc 1 "skill-session.sh adopt design $TH"
-        expect_line "failed=koto_error" "skill-session.sh adopt design $TH"
-        if grep -q '^adopted=' <<<"$OUT"; then
-            bad "skill-session.sh adopt design $TH: printed an adopted= line with every request failing; stdout [$(oneline "$OUT")]"
-        fi
+        # a parent it never recorded. From 0.54.0 a failed listing alone
+        # keeps the write from being sent (above), so every mode fails closed.
+        expect_fail_closed "$TH"
     else
         expect_rc 0 "skill-session.sh adopt design $TH"
         expect_line "adopted=scope-$TH" "skill-session.sh adopt design $TH"
     fi
-    if [ "$1" = listings ]; then
-        # Every listing fails but object reads and writes still reach the
-        # bucket, so adopt's write of chain/parent has to land: the bucket
-        # answers its PUT with a 2xx (the query, if any, left off the path).
+    # Before 0.54.0, every listing fails but object reads and writes still
+    # reach the bucket, so adopt's write of chain/parent has to land: the
+    # bucket answers its PUT with a 2xx (the query, if any, left off the
+    # path). From 0.54.0 adopt fails closed above whatever reaches the
+    # bucket: koto may push a write an earlier mode left owed before its own
+    # listing fails, so which PUTs go out isn't part of adopt's contract.
+    if [ "$1" = listings ] && ! release_at_least 0.54.0; then
         key="/$CONTRACT_S3_BUCKET/$PREFIX_A/design-$TH/ctx/chain/parent"
         if ! tail -n +"$((mark + 1))" "$PLOG" | awk -v k="$key" '
             $1 == "PUT" { p = $2; sub(/\?.*$/, "", p); if (p == k && $3 ~ /^2/) found = 1 }
@@ -833,7 +871,7 @@ case_widened() {
     sread "" "scope-$TH" status "scope-$TH"
     expect_not_absent "skill-session.sh status scope-$TH"
     set_mode pass
-    if [ "$1" = listings ]; then
+    if [ "$1" = listings ] && ! release_at_least 0.54.0; then
         # And it reads back as the parent adopt reported.
         kread "design-$TH" context get "design-$TH" chain/parent
         expect_rc 0 "koto context get design-$TH chain/parent"
