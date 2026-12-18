@@ -33,7 +33,9 @@
 # The real workflows and the real list are checked first, one PASS line per
 # property. Then each way a gate could lose a property is applied to a copy
 # in a temporary directory, and the check must fail on the copy naming the
-# file and the property.
+# file and the property. Last, run-evals.yml's "Run evals" step is run as the
+# job runs it on a fixture skill whose cases are all descriptions: the step
+# passes and its log says no case ran, naming the skill.
 #
 # Usage: bash scripts/eval-workflows_test.sh
 #
@@ -287,7 +289,7 @@ prop_runs_this_test() {
     [ "$paths" = '*' ] && return "$bad"
     for p in .github/workflows/run-evals.yml .github/workflows/ci-static.yml \
         .github/workflows/check-skill-gate.yml .github/actions/setup-suites/action.yml \
-        "$LIST_PATH" scripts/eval-workflows_test.sh; do
+        "$LIST_PATH" scripts/eval-workflows_test.sh scripts/run-evals.sh scripts/lib/script-cases.py; do
         if ! in_list "$paths" "$p"; then
             echo "$name: entry test-eval-workflows paths do not include $p"
             bad=1
@@ -645,6 +647,47 @@ mutate "on: [workflow_dispatch, push]" run-evals.yml prop_dispatch_only "trigger
     yq '.on = ["workflow_dispatch", "push"]'
 mutate "workflow_call alone, with no workflow_dispatch" run-evals.yml prop_dispatch_only \
     "does not trigger on workflow_dispatch" yq 'del(.on.workflow_dispatch)'
+
+# -- the Run evals step on a skill with only description cases ----------------
+#
+# run-evals.yml's "Run evals" step, read from the real workflow, runs as the
+# job runs it (bash -eo pipefail, from the checkout's root, SKILL from the
+# input) in a fixture tree holding copies of scripts/run-evals.sh and
+# scripts/lib and one skill whose cases are all descriptions. The job passes,
+# and its log says no case ran, naming the skill, rather than 0 of 0.
+EVAL_STEP=$(yq -r '.jobs[].steps[] | select(.name == "Run evals") | .run' "$WF_DIR/run-evals.yml")
+DESC_TREE="$T/desc-tree"
+mkdir -p "$DESC_TREE/scripts" "$DESC_TREE/skills/desc/evals" || exit 1
+cp "$ROOT/scripts/run-evals.sh" "$DESC_TREE/scripts/" || exit 1
+cp -R "$ROOT/scripts/lib" "$DESC_TREE/scripts/lib" || exit 1
+echo "# desc" >"$DESC_TREE/skills/desc/SKILL.md"
+printf '%s\n' '{"skill_name": "desc", "evals": [{"grader": "description", "id": 1, "name": "described-one", "prompt": "p", "expectations": ["e"]}]}' \
+    >"$DESC_TREE/skills/desc/evals/evals.json"
+# The runner reads the tracked files, as the job's checkout has them.
+git -C "$DESC_TREE" init -q && git -C "$DESC_TREE" add -A || exit 1
+printf '%s\n' "$EVAL_STEP" >"$T/run-evals-step.sh"
+if [ -z "$EVAL_STEP" ]; then
+    fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
+        "no step named Run evals"
+else
+    step_rc=0
+    step_out=$(cd "$DESC_TREE" && SKILL=desc bash --noprofile --norc -eo pipefail "$T/run-evals-step.sh" 2>&1) ||
+        step_rc=$?
+    case "$step_out" in
+        *"no case ran: desc: only description cases"*)
+            if [ "$step_rc" -eq 0 ]; then
+                pass "run-evals.yml: the Run evals step passes a skill with only description cases, its log saying no case ran"
+            else
+                fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
+                    "exit $step_rc: $step_out"
+            fi
+            ;;
+        *)
+            fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
+                "exit $step_rc, no 'no case ran: desc:' line: $step_out"
+            ;;
+    esac
+fi
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"
