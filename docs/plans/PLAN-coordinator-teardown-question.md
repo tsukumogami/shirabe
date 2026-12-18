@@ -116,7 +116,23 @@ named, and live.
 
 ### Step 5: A held answer leads to release by proof, a push, or ending the unit's own worker
 
-Add the act state: `niwa release add` on a merged pull request, a push to the recorded URL, stop its own worker, then ask again once.
+**Goal**: When niwa's cleanup answers held, the teardown pass acts once on each item niwa names and then asks niwa once more. The acts are `niwa release add` for committed work whose pull request merged, a push to the URL the coordinator recorded for committed work with no merged pull request, and `niwa stop` on the unit's own live session. An item the coordinator didn't cause gets no act. The pass runs on the archive step 4 keeps, so a pass stopped between an act and the second ask finishes when run again.
+
+**Acceptance Criteria**:
+
+- [ ] A held branch whose pull request merged (squash included) is released with `niwa release add <instance> --repo <repo> --branch <branch> --pr <n>`, and the pass asks niwa once more.
+- [ ] A held unpushed commit with no merged pull request is pushed to the URL recorded for the repository when the unit was dispatched, passed explicitly and never the clone's configured remote, through a git invocation with hooks, fsmonitor, protocol transports and URL rewrites turned off. The stub's call log shows the URL and those settings.
+- [ ] Uncommitted work is committed first through the same invocation, adding only tracked files and files the unit's record lists. A path matching a secret-file name pattern (`.env`, `*.pem`, `*key*`, `credentials*`) refuses the commit, and the unit stays held.
+- [ ] A held answer naming the unit's own live session runs `niwa stop` on it, and the pass asks once more.
+- [ ] The second answer ends the act: removed retires the row, held again exits 2 with the items named for step 6 to take up, and no third ask runs in this step.
+- [ ] Each act is written to the "Teardown held:" record entry, and a pass stopped between the act and the second ask finishes when run again on another day, reusing its archive.
+- [ ] No act runs for a unit whose dispatch lineage, read from `niwa list --json`, doesn't match the unit's row.
+
+**Check**: Run the held-answer scratch test. It should show one act and one second ask for each of the three held kinds ending removed, a held-again case ending at exit 2, a refused secret path, and a refused lineage mismatch.
+
+**Dependencies**: Step 4
+
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, a new `skills/coordinate/scripts/teardown-act_test.sh`
 
 ### Step 6: A could-not-check answer is retried on later passes and a surviving refusal is recorded once as a defect
 
