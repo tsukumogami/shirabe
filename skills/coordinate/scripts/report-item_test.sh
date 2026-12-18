@@ -120,6 +120,58 @@ for tg in "https://github.com/acme/widgets/pull/12" "https://github.com/acme/wid
     "https://github.com/acme/widgets/releases/tag/v1.2.0" "acme/widgets#12" "#12"; do
     eq "a hook stop's target may be [$tg]" "added" "$(add --kind hook-stop --step merge --target "$tg" --message "stopped" --for "seat $tg")"
 done
+# A comment link may carry any anchor GitHub gives a comment: an issue or
+# pull request comment, a review, a review comment (in the conversation or
+# on the files view), a discussion comment and a commit comment.
+fresh_run
+for tg in "https://github.com/acme/widgets/pull/12#discussion_r1234567" \
+    "https://github.com/acme/widgets/pull/12#pullrequestreview-2345678" \
+    "https://github.com/acme/widgets/pull/12/files#r1234567" \
+    "https://github.com/acme/widgets/pull/12/changes#r1234567" \
+    "https://github.com/acme/widgets/discussions/5#discussioncomment-345678" \
+    "https://github.com/acme/widgets/commit/0123456789abcdef0123456789abcdef01234567#commitcomment-456789"; do
+    eq "a hook stop's target may be the comment [$tg]" "added" "$(add --kind hook-stop --step merge --target "$tg" --message "stopped" --for "seat $tg")"
+done
+
+# A --message-file is read only when it is a regular file that resolves under
+# ${TMPDIR:-/tmp}, where the template has the coordinator write it: a path
+# elsewhere, a link out of it and a .. that climbs out are refused.
+fresh_run
+mkdir -p "$T/tmpd" "$T/outside"
+printf 'stopped by a hook\n' > "$T/tmpd/msg"
+printf 'not for a report\n' > "$T/outside/msg"
+ln -s "$T/outside/msg" "$T/tmpd/link"
+tadd() { TMPDIR="$T/tmpd" bash "$RI" add --session "$S" "$@" 2>"$T/terr"; }
+eq "a --message-file under TMPDIR is read" "added stopped by a hook" \
+    "$(tadd --kind hook-stop --step merge --target "#7" --message-file "$T/tmpd/msg") $(list | jq -r '.[0].message')"
+for mf in "$T/outside/msg" "$T/tmpd/link" "$T/tmpd/../outside/msg"; do
+    tadd --kind hook-stop --step merge --target "#8" --message-file "$mf" > /dev/null
+    eq "a --message-file outside TMPDIR is refused: [${mf#"$T"/}]" "64 1" "$? $(list | jq length)"
+done
+grep -q 'TMPDIR' "$T/terr" && ok "  ... and the refusal names TMPDIR" || bad "  ... and the refusal names TMPDIR" "$(cat "$T/terr")"
+# The check stops accidents, not a hostile caller, who sets TMPDIR: a hard
+# link in TMPDIR to a file elsewhere (a link count above 1), a TMPDIR of /,
+# a FIFO and a directory are refused too, each naming TMPDIR; a TMPDIR that
+# is itself a symlink (as /tmp is on macOS) is read through.
+fresh_run
+ln "$T/outside/msg" "$T/tmpd/hard"
+tadd --kind hook-stop --step merge --target "#8" --message-file "$T/tmpd/hard" > /dev/null
+eq "a hard link in TMPDIR to a file outside it is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+TMPDIR=/ bash "$RI" add --session "$S" --kind hook-stop --step merge --target "#8" --message-file "$T/outside/msg" > /dev/null 2>"$T/terr"
+eq "a TMPDIR of / is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+mkfifo "$T/tmpd/fifo"
+tadd --kind hook-stop --step merge --target "#8" --message-file "$T/tmpd/fifo" > /dev/null
+eq "a FIFO in TMPDIR is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+mkdir -p "$T/tmpd/adir"
+tadd --kind hook-stop --step merge --target "#8" --message-file "$T/tmpd/adir" > /dev/null
+eq "a directory in TMPDIR is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+ln -s "$T/tmpd" "$T/tmplink"
+TMPDIR="$T/tmplink" bash "$RI" add --session "$S" --kind hook-stop --step merge --target "#9" --message-file "$T/tmplink/msg" > /dev/null 2>"$T/terr"
+eq "a TMPDIR that is a symlink is read through" "0 1" "$? $(list | jq length)"
 
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing

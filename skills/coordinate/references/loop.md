@@ -231,6 +231,34 @@ report from the first after the hold until its lift names the held pull
 request, the hold's reason, the director as the one it waits on, and the
 release.
 
+## The Manager's Standing Procedure
+
+A manager runs the same procedure on every lane, so none of it is asked of
+anyone at start.
+
+When nothing dispatched you, report to the person who started you, and
+record that person as your escalation target without asking (`state-stored-set.sh
+--run reports-to`, inferred from the start). A dispatched manager reports to its
+dispatcher, as its binding says.
+
+Review each worker pull request at your land step for fit with the roadmap
+item it serves and with the lane's other open pull requests. It fits when it
+changes nothing outside its item and conflicts with no other open lane pull
+request; record the result on the pull request, so the next reader sees what
+was checked. A pull request that doesn't fit goes back to its worker with the
+reason.
+
+Merge what passes, with CI green, when your grant covers the merge. Tear down
+each finished worker once it has reported and its pull request is merged or
+closed, through the teardown states.
+
+A merge or teardown your grant doesn't cover goes to your escalation target:
+name it as a need, and `surface_check` routes it there, to whoever that is,
+the person who started you included. Ask nothing at start about a merge, close
+or teardown your grant covers; the grant already answers it. A brief line that
+explicitly narrows your grant, or your parent's word, still decides: a step
+either one takes away is no longer yours, whatever the grant holds.
+
 ## Before Dispatching an Issue
 
 The read is the workflow's, not yours. `pick_facts` reads every roadmap
