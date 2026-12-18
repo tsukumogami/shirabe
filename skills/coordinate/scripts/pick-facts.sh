@@ -42,8 +42,11 @@
 # from one GraphQL read (query pickClaims). A unit that read can't answer for
 # (the read failed, its issue didn't come back, a list was truncated, a login
 # doesn't match the login pattern, or its claim falls to a roadmap issue that
-# didn't read) is `claim: "unreadable"` with `claim_reason`, never free, and
-# the facts still print. The facts carry `login`, the viewer's, or "" when no
+# didn't read) is `claim: "unreadable"` with `claim_reason`, never free. A
+# unit whose take the login would write in a repository where it can't assign
+# issues (the read's viewerPermission there is READ) is
+# `claim: "needs-assignment"` with `claim_reason`, never offered: a person
+# gets it assigned the repository's way. Either way the facts still print. The facts carry `login`, the viewer's, or "" when no
 # claim read ran. UNIT_CLAIM_NOW (epoch seconds) stands in for the clock.
 # At roadmap scope the facts also carry `unpaired`, the tags of the roadmap
 # units that take work (done false) and record no issue, in the roadmap's
@@ -155,8 +158,8 @@
 #                    (coord/takes.json) is still assigned to the login, has
 #                    no holding and is paused: release_milestone hands it back
 #   nothing-free     roadmap: every unit left (not done, no holding) is held,
-#                    contested, raced or unreadable, at least one held,
-#                    contested or raced: nothing can be taken now
+#                    contested, raced, needs-assignment or unreadable, at
+#                    least one not unreadable: nothing can be taken now
 #   pick             anything else
 # The facts go to context key coord/pick.json as data (what the agent reads at
 # pick):
@@ -464,7 +467,7 @@ claims_read() {
         [[ $ref =~ $re_ref ]] || lib_die2 "a unit's issue $ref is not owner/repo#n"
         r=${BASH_REMATCH[1]} num=${BASH_REMATCH[2]}
         vars="$vars, \$o$k: String!, \$r$k: String!, \$n$k: Int!"
-        fields="$fields u$k: repository(owner: \$o$k, name: \$r$k) { nameWithOwner issue(number: \$n$k) { $q } }"
+        fields="$fields u$k: repository(owner: \$o$k, name: \$r$k) { nameWithOwner viewerPermission issue(number: \$n$k) { $q } }"
         args+=(-f "o$k=${r%%/*}" -f "r$k=${r#*/}" -F "n$k=$num")
         k=$((k + 1))
     done < "$T/claim-issues"
@@ -521,7 +524,9 @@ claims_read() {
                     elif $is == null then unread("GitHub returned no issue for \($u.issue)")
                     elif ($is.assignees | trunc) or ($is.closedByPullRequestsReferences | trunc)
                     then unread("\($u.issue) has more assignees or pull requests than one read returns")
-                    else {repo: (($d // {})["u\($k)"].nameWithOwner // null), state: $is.state, updatedAt: $is.updatedAt,
+                    else {repo: (($d // {})["u\($k)"].nameWithOwner // null),
+                          permission: (($d // {})["u\($k)"].viewerPermission // null),
+                          state: $is.state, updatedAt: $is.updatedAt,
                           assignees: [$is.assignees.nodes[].login],
                           closing: [$is.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
                                     association: .authorAssociation, author: (.author.login // null)}],
@@ -531,7 +536,14 @@ claims_read() {
                         then unread("GitHub returned a login that does not match the login pattern")
                         else ($f | classify($vl; $now) | del(.pr)) as $c
                           | if $c.claim_via == "none" and $par != null and $par.why != null
-                            then unread($par.why) else $c end
+                            then unread($par.why)
+                            # A take the login would write, in a repository
+                            # where it cannot assign issues: not offered.
+                            elif ($c.claim == "free" or ($c.claim == "own" and $c.claim_via == "roadmap")) and ($c.assignable | not)
+                            then $c + {claim: "needs-assignment",
+                                       claim_reason: "@\($vl) can'"'"'t assign issues in \($f.repo // ($u.issue | sub("#.*"; ""))); get \($u.issue) assigned to @\($vl) the way that repository assigns issues, then re-run"}
+                            else $c end
+                          | del(.assignable)
                         end
                     end)
               | .k += 1 end) | .out)}' "$T/units.json" > "$T/claims.json" 2> "$T/claims.err" \
@@ -743,8 +755,8 @@ if [ "$VERDICT" = pick ] && [ "$SCOPE" = roadmap ]; then
         VERDICT="release-owed ${OWED/\#//}"
     elif jq -e '[.units[] | select((.done | not) and .holding == null)] as $l
             | ($l | length) > 0
-              and all($l[]; (.claim // "") | IN("held", "contested", "unreadable", "raced"))
-              and any($l[]; .claim | IN("held", "contested", "raced"))' "$T/pick.json" > /dev/null; then
+              and all($l[]; (.claim // "") | IN("held", "contested", "unreadable", "raced", "needs-assignment"))
+              and any($l[]; .claim | IN("held", "contested", "raced", "needs-assignment"))' "$T/pick.json" > /dev/null; then
         VERDICT=nothing-free
     fi
 fi

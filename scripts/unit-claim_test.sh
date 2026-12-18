@@ -107,6 +107,25 @@ eq "a closed unmerged pull request is ignored: free" "0 free" "$RC $(line claim)
 read_claim '{"closing":[{"author":"me","association":"OWNER"}]}' --login me
 eq "the login's own pull request: free" "0 free" "$RC $(line claim)"
 
+echo "== where the login can't assign issues =="
+read_claim '{"permission":"READ"}' --login me
+eq "a free issue, READ: exit 14, take-needs-assignment, assignable=no" "14 free take-needs-assignment no" \
+    "$RC $(line claim) $(line verdict) $(line assignable)"
+eq "  ... next= names the repository and the login" \
+    "@me can't assign issues in acme/widgets; get acme/widgets#7 assigned to @me the way acme/widgets assigns issues, then re-run" \
+    "$(line next)"
+eq "  ... the permission rides the one read, and nothing is written" "1|" "$READS|$WRITES"
+read_claim '{"permission":"READ","assignees":["me"]}' --login me
+eq "an issue assigned to the login, READ: exit 0, take-own" "0 own take-own no" "$RC $(line claim) $(line verdict) $(line assignable)"
+read_claim '{"permission":"READ","assignees":["someone-else"]}' --login me
+eq "an issue held elsewhere, READ: exit 10 as before" "10 held take-held" "$RC $(line claim) $(line verdict)"
+read_claim '{"permission":"READ","parent":{"number":1,"assignees":["me"]}}' --login me --parent acme/widgets#1
+eq "a milestone owned through its roadmap, READ: exit 14" "14 own roadmap take-needs-assignment" "$RC $(line claim) $(line via) $(line verdict)"
+read_claim '{"permission":"TRIAGE"}' --login me
+eq "a free issue, TRIAGE: exit 0, take-free, assignable=yes" "0 take-free yes" "$RC $(line verdict) $(line assignable)"
+read_claim '{}' --login me
+eq "a free issue, no permission returned: exit 0, take-free" "0 take-free yes" "$RC $(line verdict) $(line assignable)"
+
 echo "== --parent =="
 P='"parent":{"repo":"acme/widgets","number":1,'
 read_claim "{$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
@@ -177,7 +196,7 @@ export SHIRABE_TEST_LOGIN=tester
 read_claim '{"assignees":["me"]}'
 eq "the test login stands in for the viewer: the token's own issue reads held" "10 tester held me" \
     "$RC $(line login) $(line claim) $(line holders)"
-case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"viewer"*) bad "  ... the viewer is still asked" ;;
+case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"viewer {"*) bad "  ... the viewer is still asked" ;;
     *) ok "  ... the viewer is not asked" ;; esac
 read_claim '{"assignees":["me"]}' --login me
 eq "--login wins over the test login" "0 me own" "$RC $(line login) $(line claim)"

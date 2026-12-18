@@ -1420,6 +1420,33 @@ seed "$(record_json roadmap plugin-system)"
 cissue 11; cissue 12 '{"assignees": ["bob"]}'; cissue 13 '{"truncated": "assignees"}'
 claims_takes "$CROWD"
 eq "raced, held and unreadable: nothing-free" "0 nothing-free" "$RC ${OUT% sealed:*}"
+# A repository where the login can't assign issues: a free unit reads
+# needs-assignment and isn't offered; one already the login's is own.
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12 '{"assignees": ["coord"]}'; cissue 13
+db '.permissions = {"acme/widgets": {"coord": "read"}}'
+claims_takes '[]'
+eq "a free unit the login can't assign reads needs-assignment, with the way forward" \
+    '{"claim":"needs-assignment","claim_reason":"@coord can'"'"'t assign issues in acme/widgets; get acme/widgets#11 assigned to @coord the way that repository assigns issues, then re-run"}' \
+    "$(cf M1 '{claim, claim_reason}')"
+eq "  ... one already the login's reads own" "own" "$(cf M2 .claim | tr -d '"')"
+eq "  ... the facts carry no assignable key" "false" "$(facts | jq '[.units[] | has("assignable")] | any')"
+eq "  ... the slice lists the free ones in held and offers M2: pick" "0 pick|M2|M1:needs-assignment:true,M3:needs-assignment:true" \
+    "$RC ${OUT% sealed:*}|$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[] | "\(.unit):\(.claim):\(has("claim_reason"))"] | join(","))')"
+PVO=$(bash "$HERE/progress-view.sh" "$KOTO_STORE/context/$S/coord/pick.json" 2>/dev/null | head -1)
+eq "  ... and the progress table names them" "Held elsewhere: #11 free, waiting to be assigned to @coord; #13 free, waiting to be assigned to @coord" "$PVO"
+eq "  ... and nothing is written" 0 "$(grep -cE '^issue (edit|comment)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls")"
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13 '{"assignees": ["bob"]}'
+db '.permissions = {"acme/widgets": {"coord": "read"}}'
+claims_takes '[]'
+eq "every unit left held or waiting to be assigned: nothing-free" "0 nothing-free" "$RC ${OUT% sealed:*}"
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13
+db '.permissions = {"acme/widgets": {"coord": "triage"}}'
+claims_takes '[]'
+eq "triage permission is enough: the units read free" "free free free" "$(facts | jq -r '[.units[] | select(.issue != null) | .claim] | join(" ")')"
+db 'del(.permissions)'
 # A milestone this run took, still the login's, with no holding: paused, it is
 # owed back; not paused (a crash leaves that), it is not.
 TOOK='[{"issue":"acme/widgets#11","action":"took","login":"coord","time":"t"}]'

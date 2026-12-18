@@ -884,6 +884,15 @@ declined "an issue a merged pull request closed" "refused=done
 issue=acme/widgets#7
 next=acme/widgets#7 is closed or merged; pick another unit"
 
+gh_issue_claim "$CLAIM_GH" '{"permission":"READ"}'
+claim_open
+declined "a free issue in a repository where the login can't assign issues" "refused=needs-assignment
+issue=acme/widgets#7
+next=@me can't assign issues in acme/widgets; get acme/widgets#7 assigned to @me the way acme/widgets assigns issues, then re-run"
+gh_issue_claim "$CLAIM_GH" '{"permission":"READ","assignees":["me"]}'
+claim_open
+eq "an issue already the login's where it can't assign issues opens: koto init is reached" 1 "$(grep -c '^init issue_7' "$WORK/stub.log")"
+
 gh_issue_claim_fail "$CLAIM_GH" "GraphQL: API rate limit exceeded for user ID 1."
 claim_open
 declined "a rate-limited read" "refused=unreadable

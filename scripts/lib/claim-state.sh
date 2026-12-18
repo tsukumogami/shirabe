@@ -36,6 +36,15 @@
 # own_of is the only place an assignee list meets the login. It is the seam a
 # later per-user rule refines; no caller compares logins itself.
 #
+# Beside the claim, classify says whether the login can write an assignment
+# on the issue (assignable): GitHub lets an account assign issues at triage
+# permission or higher. The facts carry the account's permission on the
+# issue's repository (permission: ADMIN, MAINTAIN, WRITE, TRIAGE or READ, as
+# GraphQL's viewerPermission names it); READ, or any other value outside the
+# four, is not assignable, and a missing or null value counts as assignable,
+# so a read that lacks it takes as before. It changes no claim: a caller
+# declines a take it would have to write when assignable is false.
+#
 # A failed read is never one of the five: callers print `claim=unreadable`
 # and leave the unit alone. That marker is theirs, not this file's.
 #
@@ -88,9 +97,10 @@ CS_RE_SILENT_HOURS='^(0|[1-9][0-9]{0,5})$'
 #    closing: [{number, url, state, merged, author (login or null),
 #    association, updatedAt}],
 #    referencing: [{updatedAt}] (open pull requests that mention the issue),
-#    parent: null or {repo (owner/name or absent), state, assignees: [login]}}
+#    parent: null or {repo (owner/name or absent), state, assignees: [login]},
+#    permission (the login's on the issue's repository, or absent)}
 # output {claim, holders, claim_via, pr, pr_open, last_activity, age_hours,
-# silent}. $now is epoch seconds.
+# silent, assignable}. $now is epoch seconds.
 CS_JQ_DEFS_SRC='
 def cs_lc: ascii_downcase;
 def own_of($login):
@@ -144,7 +154,9 @@ def classify($login; $now):
         last_activity: (if $last == null then "" else ($last | todate) end),
         age_hours: $age,
         silent: ($r.claim == "held" and ($r.claim_via == "assignee" or $r.claim_via == "pr")
-                 and $age >= @CS_SILENT_HOURS@)
+                 and $age >= @CS_SILENT_HOURS@),
+        assignable: (($i.permission // null) as $p
+                     | $p == null or $p == "" or ($p | IN("ADMIN", "MAINTAIN", "WRITE", "TRIAGE")))
       };
 '
 

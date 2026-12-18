@@ -45,7 +45,7 @@
 #
 # Output: key=value lines on stdout.
 #   issue= login= claim= holders= (comma-separated) via= pr_open=
-#   last_activity= age_hours= silent= parent= verdict=
+#   last_activity= age_hours= silent= parent= assignable= verdict=
 # silent= is judged at claim-state.sh's default threshold (168 hours): a
 # manager's Run silent-hours row is read by pick-facts.sh alone, and a session
 # opening one issue has no run to read it from.
@@ -57,7 +57,12 @@
 # take-free for free, and for own only through the roadmap (the milestone's own
 # assignment still has to be written); take-own when the login is in the
 # issue's own assignee list; take-held for held and contested; take-done for
-# done.
+# done; take-needs-assignment for a take-free issue in a repository where
+# the login can't assign issues (assignable=no: its viewerPermission, read in
+# the same call, is READ), where the take would write an assignment GitHub
+# drops. Getting assigned there is the person's job, done the repository's
+# way; an issue already assigned to the login is take-own whatever the
+# permission, and a permission GitHub doesn't return reads assignable=yes.
 #
 # Exit codes:
 #   0   read: free or own; verify-take: the login is assigned and no other
@@ -67,6 +72,7 @@
 #       or instead of it (verdict=take-crowded)
 #   11  contested (read)
 #   12  done (read)
+#   14  read: take-needs-assignment, with next= naming the repository and login
 #   13  verify-take: the login is still missing on the third read
 #       (verdict=take-dropped); verify-release: the login is still assigned on
 #       the third read (verdict=release-pending)
@@ -225,7 +231,7 @@ if [ -n "$PARENT" ]; then
 fi
 QUERY="query(\$owner: String!, \$repo: String!, \$number: Int!$PVARS) {
   $VIEWER
-  repository(owner: \$owner, name: \$repo) { nameWithOwner
+  repository(owner: \$owner, name: \$repo) { nameWithOwner viewerPermission
     issue(number: \$number) { state updatedAt
       assignees(first: 20) { pageInfo { hasNextPage } nodes { login } }
       closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { pageInfo { hasNextPage }
@@ -317,6 +323,7 @@ fetch() {
     # The facts the classifier reads, in its input shape.
     jq -c '.data as $d | $d.repository.issue as $i | {
         repo: $d.repository.nameWithOwner,
+        permission: ($d.repository.viewerPermission // null),
         state: $i.state, updatedAt: $i.updatedAt,
         assignees: [$i.assignees.nodes[].login],
         closing: [$i.closedByPullRequestsReferences.nodes[] | {number, url, state, merged, updatedAt,
@@ -399,9 +406,14 @@ PR=$(field .pr)
 [[ "$PR" =~ $RE_PR_URL ]] || PR="a pull request"
 REF=$(issue_ref)
 
+ASSIGNABLE=yes
+[ "$(field .assignable)" = true ] || ASSIGNABLE=no
 case "$CLAIM:$VIA" in
-    free:*) VERDICT=take-free; RC=0 ;;
-    own:roadmap) VERDICT=take-free; RC=0 ;;
+    free:*|own:roadmap)
+        # A take the login would have to write. Where it can't assign issues,
+        # it writes nothing: getting assigned is the person's job there.
+        if [ "$ASSIGNABLE" = yes ]; then VERDICT=take-free; RC=0
+        else VERDICT=take-needs-assignment; RC=14; fi ;;
     own:*) VERDICT=take-own; RC=0 ;;
     held:*) VERDICT=take-held; RC=10 ;;
     contested:*) VERDICT=take-held; RC=11 ;;
@@ -420,9 +432,11 @@ case "$CLAIM:$VIA" in
     contested:roadmap) NEXT="unassign one of $(ats "$LOGIN,$HOLDERS") on $PARENT, then re-run" ;;
     done:*) NEXT="$REF is closed or merged; pick another unit" ;;
 esac
+[ "$VERDICT" != take-needs-assignment ] \
+    || NEXT="@$LOGIN can't assign issues in ${REF%#*}; get $REF assigned to @$LOGIN the way ${REF%#*} assigns issues, then re-run"
 
-printf 'issue=%s\nlogin=%s\nclaim=%s\nholders=%s\nvia=%s\npr_open=%s\nlast_activity=%s\nage_hours=%s\nsilent=%s\nparent=%s\nverdict=%s\n' \
+printf 'issue=%s\nlogin=%s\nclaim=%s\nholders=%s\nvia=%s\npr_open=%s\nlast_activity=%s\nage_hours=%s\nsilent=%s\nparent=%s\nassignable=%s\nverdict=%s\n' \
     "$REF" "$LOGIN" "$CLAIM" "$HOLDERS" "$VIA" "$(field .pr_open)" "$(field .last_activity)" \
-    "$(field .age_hours)" "$(field .silent)" "$PARENT" "$VERDICT"
+    "$(field .age_hours)" "$(field .silent)" "$PARENT" "$ASSIGNABLE" "$VERDICT"
 [ -z "$NEXT" ] || printf 'next=%s\n' "$NEXT"
 exit "$RC"

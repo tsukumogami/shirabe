@@ -120,6 +120,15 @@ echo "== activity and silence =="
 eq "last_activity is the latest of the issue and its open pull requests" "2026-12-03T00:00:00Z 120" \
     "$(pick '{"referencing":[{"updatedAt":"2026-12-03T00:00:00Z"}]}' '.last_activity, .age_hours')"
 H167=$((NOW - 3600))
+echo "== assignable: whether the login can write an assignment =="
+for perm in ADMIN MAINTAIN WRITE TRIAGE; do
+    eq "permission $perm: assignable" "true" "$(pick "{\"permission\":\"$perm\"}" '.assignable')"
+done
+eq "permission READ: not assignable" "false" "$(pick '{"permission":"READ"}' '.assignable')"
+eq "an unknown permission: not assignable" "false" "$(pick '{"permission":"NONE"}' '.assignable')"
+eq "no permission in the facts: assignable" "true" "$(pick '{}' '.assignable')"
+eq "a null permission: assignable" "true" "$(pick '{"permission":null}' '.assignable')"
+eq "permission changes no claim: READ on a free issue reads free" "free" "$(pick '{"permission":"READ"}' '.claim')"
 eq "held through an assignee at 168 hours is silent" "168 true" \
     "$(pick '{"assignees":["someone-else"]}' '.age_hours, .silent')"
 eq "held through an assignee at 167 hours is not" "167 false" \
