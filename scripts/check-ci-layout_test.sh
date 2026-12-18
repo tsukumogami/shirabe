@@ -694,6 +694,37 @@ with_row() {
 }
 RECORDED_PATHS='scripts/**,docs/guides/*.md'
 
+# A recorded path with no glob characters that names no file in the tree is
+# covered: the file it filtered on is gone. One that still exists, and a
+# recorded glob that matches nothing, keep the rule.
+tree "$T/tree-path-gone"
+with_row "$T/tree-path-gone" pr "$RECORDED_PATHS,tools/gone.yml" - -
+tree_guard "$T/tree-path-gone"
+GONE_RC=$RC GONE_OUT=$OUT
+tree "$T/tree-path-kept"
+with_row "$T/tree-path-kept" pr "$RECORDED_PATHS,tools/kept.yml" - -
+mkdir -p "$T/tree-path-kept/tools"
+: >"$T/tree-path-kept/tools/kept.yml"
+tree_guard "$T/tree-path-kept"
+if [ "$GONE_RC" -eq 0 ] && [ "$RC" -eq 1 ] \
+    && grep -qF "layout rules hold" <<<"$GONE_OUT" \
+    && has "list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches tools/kept.yml" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a recorded path naming no file is covered; one that still exists is held to the entry"
+else
+    fail "recorded path gone (rc=$GONE_RC): $GONE_OUT; recorded path kept (rc=$RC): $OUT"
+fi
+tree "$T/tree-glob-gone"
+with_row "$T/tree-glob-gone" pr "$RECORDED_PATHS,tools/*.yml" - -
+tree_guard "$T/tree-glob-gone"
+if [ ! -e "$T/tree-glob-gone/tools" ] && [ "$RC" -eq 1 ] \
+    && has "list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches tools/*.yml" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a recorded glob that matches no file is still held to the entry"
+else
+    fail "recorded glob with no file (rc=$RC): $OUT"
+fi
+
 # Events against the record: an entry that drops one the job ran on fails.
 tree "$T/tree-event-dropped"
 with_row "$T/tree-event-dropped" pr,push "$RECORDED_PATHS" = -
@@ -1072,6 +1103,36 @@ if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on
     pass "a list-running job with statuses: write, or without contents: read, fails as a merged job"
 else
     fail "the layout guard lets a list-running job write statuses or drop contents: read (rc=$RC): $OUT"
+fi
+
+# It may read issues too, for the disabled-case check, and only read them.
+tree "$T/tree-perm-list-issues"
+merged "$T/tree-perm-list-issues" ci-static.yml 'permissions:
+  contents: read
+  statuses: read
+  checks: read
+  issues: read' '' "$LIST_STEP"
+merged "$T/tree-perm-list-issues" ci-issues.yml '' '    permissions:
+      contents: read
+      issues: read' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-issues"
+if [ "$RC" -eq 0 ]; then
+    pass "a job that runs a suite list may add issues: read to contents: read"
+else
+    fail "the layout guard refuses issues: read on a list-running job (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-issues-write"
+merged "$T/tree-perm-list-issues-write" ci-static.yml '' '    permissions:
+      contents: read
+      issues: write' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-issues-write"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has '"issues": "write"' && has '`statuses: read`, `checks: read` and `issues: read`' \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a list-running job with issues: write fails as a merged job"
+else
+    fail "the layout guard lets a list-running job write issues (rc=$RC): $OUT"
 fi
 
 tree "$T/tree-perm-list-none"

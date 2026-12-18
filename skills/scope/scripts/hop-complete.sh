@@ -128,13 +128,12 @@ is_clean() {
   grep -q '"outcome": *"clean"' <<<"$VALIDATOR_OUT"
 }
 
-# SCHEMA is selected deliberately, and dropping it reopens a defeat. `--check`
-# selection drives the outcome exactly as it drives reporting, so a run that
-# deselected SCHEMA "has not been told to care about the skip and stays clean"
-# (crates/shirabe/src/main.rs, the SCHEMA_SKIP_CODE branch). That is the rung a
-# document reaches when the schema gate fires -- routed to a format and then
-# checked against nothing. Without SCHEMA in this list, such a document reports
-# clean here while the validator checked none of it.
+# SCHEMA is listed to say what this check relies on, not to switch it on.
+# `--check` can't deselect SCHEMA: a document whose schema gate fires -- routed
+# to a format and then checked against nothing -- always surfaces in `skipped`
+# and makes the run exit 4 with outcome "incomplete", whatever the selection
+# (crates/shirabe/src/main.rs, the SCHEMA_SKIP_CODE branch). So such a document
+# never reports clean here.
 validates_structure() { is_clean "$1" SCHEMA,FC01,FC03,FC04; }
 
 # The absorption pairing specifically: FC18 requires the `absorbed:` declaration

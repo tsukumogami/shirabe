@@ -68,7 +68,8 @@ def write(path, text, mode=None):
 
 
 def scenario(name, tier=1, **extra):
-    entry = {"name": name, "prompt": "do " + name, "expectations": ["it works"]}
+    entry = {"grader": "description", "name": name, "prompt": "do " + name,
+             "expectations": ["it works"]}
     if tier != 1:
         entry["tier"] = tier
     entry.update(extra)
@@ -311,6 +312,8 @@ class ScriptCaseTest(unittest.TestCase):
         rc, out = self.check([entry])
         self.assertEqual(rc, 1, out)
         self.assertIn("missing or empty `prompt`", out)
+        self.assertIn("eval 'handoff-execute-contract' (#1): `grader` is \"scripted\"; "
+                      "it is \"script\" or \"description\"", out)
 
     def test_handoff_and_run_disagree(self):
         rc, out = self.check([script_case(handoff="scope")])
@@ -325,6 +328,46 @@ class ScriptCaseTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("its `run` checks the hand-off from `execute`, a skill other than "
                       "`deliver`, whose file holds the case", out)
+
+
+class GraderTest(ShapeCase):
+    """Every case declares its grader: "script" or "description"."""
+
+    def test_missing_grader_is_refused_naming_the_case(self):
+        entry = scenario("plan-a")
+        del entry["grader"]
+        rc, out = self.check([scenario("plan-b"), entry])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'plan-a' (#2): no `grader`", out)
+        self.assertNotIn("plan-b", out)
+
+    def test_unknown_grader_is_refused_naming_the_case(self):
+        for bad in ("model", "Description", "", 1, None, True):
+            with self.subTest(bad=bad):
+                rc, out = self.check([scenario("plan-a", grader=bad)])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("eval 'plan-a' (#1): `grader` is %s; it is \"script\" or "
+                              "\"description\"" % json.dumps(bad), out)
+
+    def test_description_is_accepted(self):
+        rc, out = self.check([scenario("plan-a")])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("shape ok", out)
+
+    def test_description_keeps_the_prose_rules(self):
+        entry = scenario("plan-a")
+        del entry["prompt"]
+        rc, out = self.check([entry])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'plan-a' (#1): missing or empty `prompt`", out)
+        self.assertNotIn("grader", out)
+
+    def test_script_is_accepted(self):
+        fx = Fixture()
+        self.addCleanup(fx.close)
+        rc, out = fx.check([scenario("plan-a", id=1), script_case()])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("shape ok", out)
 
 
 class ContainmentTest(unittest.TestCase):

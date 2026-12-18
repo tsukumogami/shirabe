@@ -11,6 +11,7 @@ stateDiagram-v2
     checks_facts --> wait : gates.checks_facts_verdict.exit_code: 253
     checks_facts --> wait : gates.checks_facts_verdict.exit_code: 135
     checks_facts --> wait : gates.checks_facts_verdict.exit_code: 172
+    checks_facts --> surface : gates.checks_facts_verdict.exit_code: 62
     checks_notify --> wait : told: sent
     checks_notify --> wait : told: unreachable
     classify_report --> verify : classification: done, gates.report_pr.exit_code: 0
