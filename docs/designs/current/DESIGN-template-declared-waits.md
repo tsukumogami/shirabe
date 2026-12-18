@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   Forty states across shirabe's seven koto templates make a run stop waiting on
   something outside it, and none declares a `wait:` marker, because koto only
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
