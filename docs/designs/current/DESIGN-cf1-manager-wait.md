@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   A coordinate manager with workers in flight sits idle until something
   starts its next turn, and only one of the three events that should start
@@ -42,7 +42,7 @@ upstream: docs/prds/PRD-cf1-manager-wait.md
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

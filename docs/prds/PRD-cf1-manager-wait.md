@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: Done
 problem: |
   A coordinate manager with workers in flight waits on the wrong thing. Only
   a request leg's result reliably ends its wait; a pull request's checks
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-Accepted
+Done
 
 The completeness, clarity and testability reviewers all passed it on a
 second round. The downstream DESIGN owns the approach.

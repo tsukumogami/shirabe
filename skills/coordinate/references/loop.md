@@ -580,7 +580,7 @@ fix (`references/state-keys.md`, Rule rows).
 ## The Wait
 
 The `wait` state's Waking paragraph keeps to the steps; this is the detail
-behind them (`docs/designs/DESIGN-cf1-manager-wait.md`).
+behind them (`docs/designs/current/DESIGN-cf1-manager-wait.md`).
 
 One watcher, `scripts/wait-watch.sh --session <run>`, waits for the whole
 run while any holding is in flight, leg-bound or message-path alike. It
