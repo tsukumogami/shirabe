@@ -522,11 +522,16 @@ if [ "$CMD" = publish ] || [ "$CMD" = bind ]; then
             B='[^A-Za-z0-9._-]'
             for part in title body; do
                 if [ "$part" = title ]; then f=$TITLE_FILE; else f=$BODY_FILE; fi
-                hit=$(grep -oiE -- "$(esc "$ROWNER")/$(esc "$RREPO")" "$f" | head -n 1)
+                # Each match is read whole and cut to its first line, so no
+                # reader stops early on a pipe.
+                flat=" $(tr '\n' ' ' < "$f") "
+                hit=$(grep -oiE -- "$(esc "$ROWNER")/$(esc "$RREPO")" <<< "$flat"); hit=${hit%%$'\n'*}
                 [ -z "$hit" ] || refuse "text -- the $part names the roadmap's repository: \"$hit\""
-                hit=$(tr '\n' ' ' < "$f" | sed 's/^/ /; s/$/ /' | grep -oiE -- "$B$(esc "$RREPO")$B" | head -n 1 | sed -E "s/^$B//; s/$B\$//")
+                hit=$(grep -oiE -- "$B$(esc "$RREPO")$B" <<< "$flat"); hit=${hit%%$'\n'*}
+                hit=$(sed -E "s/^$B//; s/$B\$//" <<< "$hit")
                 [ -z "$hit" ] || refuse "text -- the $part names the roadmap's repository: \"$hit\""
-                hit=$(tr '\n' ' ' < "$f" | sed 's/$/ /' | grep -oiE -- '[^[:space:]]*\.md[^A-Za-z0-9_-]' | head -n 1 | sed -E 's/[^A-Za-z0-9_-]$//')
+                hit=$(grep -oiE -- '[^[:space:]]*\.md[^A-Za-z0-9_-]' <<< "$flat"); hit=${hit%%$'\n'*}
+                hit=$(sed -E 's/[^A-Za-z0-9_-]$//' <<< "$hit")
                 [ -z "$hit" ] || refuse "text -- the $part names a document: \"$hit\""
             done
             # 7. A duplicate: an open issue of the caller's with the title.
