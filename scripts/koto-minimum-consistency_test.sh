@@ -311,7 +311,11 @@ fi
 # The question tests' koto stand-in reports the minimum by default, so the
 # binary's tests run against a koto at the floor unless a case says otherwise.
 standin_default() {
-    sed -n 's/.*cat "\$D\/version" 2>\/dev\/null || echo \([0-9][0-9.]*\)).*/\1/p' "$1" | head -1
+    local found
+    found=$(sed -n 's/.*cat "\$D\/version" 2>\/dev\/null || echo \([0-9][0-9.]*\)).*/\1/p' "$1")
+    # The first match only, cut here rather than by a reader that stops early.
+    printf '%s\n' "${found%%
+*}"
 }
 STANDIN_REL=crates/shirabe/tests/fixtures/question/koto-standin.sh
 STANDIN="$REPO/$STANDIN_REL"
