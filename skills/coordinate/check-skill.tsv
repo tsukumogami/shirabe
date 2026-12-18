@@ -167,6 +167,10 @@ cost	find-reads_test.sh	4
 cost	state-structure_test.sh	4
 cost	teardown-handoff_test.sh	4
 cost	teardown-ask_test.sh	8
+cost	teardown-act_test.sh	25
+cost	teardown-defect_test.sh	15
+cost	teardown-three_test.sh	11
+cost	teardown-rerun_test.sh	8
 cost	state-handover_test.sh	4
 cost	coord-log_engine_test.sh	3
 cost	coord-log-chain_engine_test.sh	3
