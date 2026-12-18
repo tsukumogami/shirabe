@@ -13,6 +13,7 @@ class	engine	scripts/held-setting.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
+class	engine	scripts/lib/tmp-input.sh
 class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh

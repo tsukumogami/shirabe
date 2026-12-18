@@ -3899,8 +3899,7 @@ and drive every worker to landed work.
 - **Waiting on a person.** A unit that can't start until a person decides
   something (a framing or scope call that isn't yours) is parked
   (`await_decision`, `unit` its tag as listed): you open the question as a
-  decision entry and park the unit on it. It takes no slot, so the slot goes
-  to the next unit in order. While its
+  decision entry and park the unit on it. It takes no slot. While its
   `awaiting` is set, never dispatch it. Once `answered` is set the entry is
   settled: dispatch the unit with the answer in its brief's decisions, or,
   when the answer drops it, remove the row with `state-stored-set.sh --session
@@ -3910,9 +3909,10 @@ and drive every worker to landed work.
   assigned becomes a holding like any other; a proposal of your own stays
   unacted on until answered. Record an assignment first, `state-stored-set.sh
   --session {{SESSION_NAME}} --standing assignment --on <owner/repo#n, or
-  release owner/repo <tag>> --what <what> --owner <who assigned it>`: pick
-  then lists it as a unit (`assigned` set), at roadmap scope too. End its row
-  once the work is done; a closed issue reads done already.
+  release owner/repo <tag>> --what-file <file> --owner <who assigned it>`
+  (their words in a `$TMPDIR` file, not typed, then deleted): pick lists it
+  as a unit (`assigned` set), at roadmap scope too. End its row once the work
+  is done; a closed issue reads done.
 - **Reuse an idle worker** that knows the area before starting a new one: send it
   the next unit by message with its new brief and update its holding row rather
   than adding a second.
@@ -4272,14 +4272,15 @@ arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
 release go-ahead, an approval relayed from another session, a standing
 answer), write it with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session {{SESSION_NAME}}`:
-`--standing <pause|go-ahead|approval|answer> --what "<what it says>" --owner
+`--standing <pause|go-ahead|approval|answer> --what-file <file> --owner
 "<the person>" --relayed-by "<who carried it>"` (no relayer when they told you
-directly), `--end <id> --by "<who>"` when it stops binding, `--run cap <n> --by
-"<who>"` for a cap. A pause also takes `--on <all or the unit>` and `--until
+directly; their words in a `$TMPDIR` file, never typed, then deleted; type
+names only as your own words), `--end <id> --by "<who>"` when it
+stops binding, `--run cap <n> --by "<who>"` for a cap. A pause also takes
+`--on <all or the unit>` and `--until
 <lifted | time YYYY-MM-DDTHH:MMZ | merged owner/repo#n | tag owner/repo
-TAG>`, the time in UTC (convert a person's local time); a go-ahead that lets
-one unit through a wider pause takes `--on <the unit>`, and you end it after
-the step it allowed. Any word from a person that tells workers to stop, park or
+TAG>`, the time in UTC (convert a person's local time); a go-ahead is below.
+Any word from a person that tells workers to stop, park or
 hold is a pause, written as a `pause` row scoped to what it stops: `--on all`
 or the unit, `--until` its condition, or `lifted` when it ends on someone's
 word. That holds when the order is conditional, partial or bundled with other
@@ -4287,9 +4288,8 @@ rules; those rules go in an `answer` row beside it, never in its place. Pick,
 the dispatch check, the land check, the merge and the quiet check read only
 `pause` rows, so an order written only as an `answer` holds nothing, and the
 workers it parked are counted silent. An order that lets some work go on while
-the rest holds (most often: let the pull requests in flight land, then park and
-hold) is the pause it scopes plus one go-ahead row per unit it lets through,
-`--standing go-ahead --on <the unit> --what "<what it lets through>"` with the
+the rest holds (say, let in-flight pull requests land, then park and hold) is the pause it scopes plus one go-ahead row per unit it lets through,
+`--standing go-ahead --on <the unit> --what-file <file>` (what it lets through) with the
 person as owner and `--relayed-by`: an `all` pause alone holds those merges
 too, since the land check and the merge refuse a paused one. The units let
 through are the ones the order names; when it names none, they are the units
@@ -4808,9 +4808,11 @@ for a new verdict. A reversal goes on to `decision_apply`, which records it.
 
 ## decision_evidence
 
-Record the evidence: run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh"
---session {{SESSION_NAME}} --evidence --source <who> --text <what it says>`,
-then submit `recorded: recorded`.
+Record the evidence. It is someone else's words, so never paste it into the
+command: write it on one line (a line break is refused) with the Write tool to
+a new file under `$TMPDIR` (or a `mktemp` path), run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh"
+--session {{SESSION_NAME}} --evidence --source <who> --evidence-file <that file>`,
+delete the file, then submit `recorded: recorded`.
 
 <!-- details -->
 
@@ -5122,8 +5124,11 @@ back to waiting, and the worker's next message brings you here again.
 
 A red check you've ruled doesn't block the merge (a macOS timeout the reviewer
 called non-blocking, say) is accepted by settling a decision entry with it:
-`state-decision.sh --settle ... --accepts "<pr> <head> <check name>"`, once per
-check. When every red on the board is a job or required check a settled entry
+`state-decision.sh --settle ... --accepts-file <that file>`. A check name is a
+workflow job's, which the pull request itself can name, so never paste it into
+the command: write one `<pr> <head> <check name>` line per check with the
+Write tool to a new file under `$TMPDIR` (or a `mktemp` path), pass the path,
+and delete the file once the settle has run. When every red on the board is a job or required check a settled entry
 accepts at that pull request and head, and every red run is red only through
 such jobs, the head is verified, and `coord/board.json` names the entries and
 checks in `decision`. A new head, a red check no entry names, a dirty merge
@@ -5577,17 +5582,21 @@ steps the issue alone shows, never the input.
 A new observation, or one that came back, owes its finding's issue. Read
 `koto context get {{SESSION_NAME}} coord/finding.json`: its `input.text` is
 the observation and `number` the issue it recurs on, null for a new one.
-Run, with the run's host repository:
+The observation is text you didn't write, so never paste it into the command:
+it can hold quotes, `$(...)` or backticks your shell would run. Write it on
+one line (a line break is refused) with the Write tool to a new file under
+`$TMPDIR` (or a `mktemp` path), and run,
+with the run's host repository:
 
 ```bash
-"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" open --repo {{HOST_REPO}} --observed "<input.text>" \
+"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" open --repo {{HOST_REPO}} --observed-file <that file> \
   --subject <the misbehaving session's name> --opener {{SESSION_NAME}} [--subject-opens] [--recurs <number>]
 ```
 
 Add `--subject-opens` whenever `topic` is null: the subject is then this
 coordinator, so `--subject {{SESSION_NAME}}` and `--role coordinator` too. Add
-`--recurs <number>` when `number` is set. It prints `opened=<n>`: submit
-`opened: filed` with `finding: "<n>"`.
+`--recurs <number>` when `number` is set. Delete the file once it has run. It
+prints `opened=<n>`: submit `opened: filed` with `finding: "<n>"`.
 
 <!-- details -->
 
@@ -5861,10 +5870,12 @@ An item is never a "Blocked on you" row.
 A need a person holds that reaches you some other way than a worker's report
 (a wedged manager's run whose way forward skips a state, a host change a
 teardown refused) is still raised before it goes in the table, never written
-there by hand:
+there by hand. Its words came from outside, so never paste them into the
+command: write the need with the Write tool to a new file under `$TMPDIR` (or a
+`mktemp` path), pass the path, and delete the file once it has run:
 
 ```bash
-"{{PLUGIN_ROOT}}/skills/coordinate/scripts/need-raise.sh" --session "{{SESSION_NAME}}" --need "<the need>" --waiting <session>
+"{{PLUGIN_ROOT}}/skills/coordinate/scripts/need-raise.sh" --session "{{SESSION_NAME}}" --need-file <that file> --waiting <session>
 ```
 
 It prints the question it raised, or the one already open for the same need,
@@ -6269,9 +6280,11 @@ record as an `answer` row) hasn't failed; its `pause` row is missing, the row
 `status_message` writes at the first silence. Never redispatch or strand it.
 Write the order as `wait` says, with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session {{SESSION_NAME}}`:
-`--standing pause --what "<what it says>" --owner "<the person>" --relayed-by
+`--standing pause --what-file <that file> --owner "<the person>" --relayed-by
 "<who carried it>" --on <all or the unit> --until <its condition>` (no relayer
-when the person told you directly), then the worker's Work row, `--work
+when the person told you directly), the order's words written with the Write
+tool to a new file under `$TMPDIR` and never pasted into the command, the file
+deleted once the write has run; then the worker's Work row, `--work
 "<unit>" --kind holding --who <topic> --next "paused by <id>; idle until the
 resume"`. Send the worker nothing; it is already holding. Then submit `move:
 escalate`, and at `decision_raise` open the entry with `--source self`, its
