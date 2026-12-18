@@ -1074,6 +1074,36 @@ else
     fail "the layout guard lets a list-running job write statuses or drop contents: read (rc=$RC): $OUT"
 fi
 
+# It may read issues too, for the disabled-case check, and only read them.
+tree "$T/tree-perm-list-issues"
+merged "$T/tree-perm-list-issues" ci-static.yml 'permissions:
+  contents: read
+  statuses: read
+  checks: read
+  issues: read' '' "$LIST_STEP"
+merged "$T/tree-perm-list-issues" ci-issues.yml '' '    permissions:
+      contents: read
+      issues: read' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-issues"
+if [ "$RC" -eq 0 ]; then
+    pass "a job that runs a suite list may add issues: read to contents: read"
+else
+    fail "the layout guard refuses issues: read on a list-running job (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-issues-write"
+merged "$T/tree-perm-list-issues-write" ci-static.yml '' '    permissions:
+      contents: read
+      issues: write' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-issues-write"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has '"issues": "write"' && has '`statuses: read`, `checks: read` and `issues: read`' \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a list-running job with issues: write fails as a merged job"
+else
+    fail "the layout guard lets a list-running job write issues (rc=$RC): $OUT"
+fi
+
 tree "$T/tree-perm-list-none"
 merged "$T/tree-perm-list-none" ci-static.yml '' '' "$LIST_STEP"
 tree_guard "$T/tree-perm-list-none"

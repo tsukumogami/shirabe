@@ -82,6 +82,7 @@
 # Usage: bash skills/coordinate/scripts/successor-handover_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/case-disabled.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 . "$HERE/testdata/takeover-flags.sh"
@@ -847,15 +848,12 @@ rpass() {
         || bad "15: the run goes back to pick after the pass" "$(now_at) $(cat "$T/tick.err")"
 }
 pending_line() { printf '%s\n' "$REP" | sed -n 's/^Successor pending: //p'; }
-# Case 15 is skipped until shirabe#2546 is fixed: under heavy runner load the
+# Case 15 is disabled until shirabe#2546 is fixed: under heavy runner load the
 # reconcile pass can settle the row while the report it returns says nothing
 # changed, which fails the case on pull requests that don't touch it. Both of
-# its runs go through rpass, so both are skipped; every other case still runs.
-# The skip line must not start with SKIP: run-tests reads such a line as the
-# whole suite skipping and fails it in CI.
-case15_skip() { echo "skip 15 $1: skipped: shirabe#2546"; }
+# its runs go through rpass, so both are disabled; every other case still runs.
 ns_reset
-if case15_skip settle; then
+if case_disabled 15 tsukumogami/shirabe#2546 "settle run: the reconcile pass can settle the row while its report says nothing changed"; then
     :
 elif mrun settle owed; then
     : > "$NS/fail-next"; : > "$NS/blind-next"
@@ -881,7 +879,7 @@ elif mrun settle owed; then
     eq "15: ... and no Successor pending: line" "" "$(pending_line)"
 fi
 ns_reset
-if case15_skip unconfirmed; then
+if case_disabled 15 tsukumogami/shirabe#2546 "unconfirmed run: the reconcile pass can settle the row while its report says nothing changed"; then
     :
 elif mrun unconfirmed owed; then
     : > "$NS/fail-next"; : > "$NS/blind-next"

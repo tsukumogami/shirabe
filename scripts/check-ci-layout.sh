@@ -169,9 +169,10 @@
 #         calls `run-suites.sh ... --list`, is a merged job: it stands in for
 #         several former jobs, and it has exactly `contents: read`, so merging
 #         them gains no privilege. It may add `statuses: read` and
-#         `checks: read` (MERGED_EXTRA_READ in the Python below), which it
-#         needs to read the local sign-offs that let it skip entries, and
-#         nothing else: no write scope and no other read scope. Other steps
+#         `checks: read`, which it needs to read the local sign-offs that let
+#         it skip entries, and `issues: read`, which the disabled-case check
+#         needs (MERGED_EXTRA_READ in the Python below), and nothing else: no
+#         write scope and no other read scope. Other steps
 #         beside the list run change nothing: the job is still held to that.
 #
 #       - any other job is a new workflow's own, and may need to read more
@@ -924,8 +925,10 @@ def scope_faults(scopes):
 
 # The scopes a merged job may add to `contents: read`, each only at `read`:
 # reading commit statuses and check runs is how it finds the local sign-offs
-# that let it skip entries (scripts/signoff-check.sh).
-MERGED_EXTRA_READ = ("statuses", "checks")
+# that let it skip entries (scripts/signoff-check.sh), and reading issues is
+# how ci-static.yml's static-checks job reads the state of the issue each
+# disabled test case names (scripts/check-disabled-cases.sh).
+MERGED_EXTRA_READ = ("statuses", "checks", "issues")
 
 
 def merged_scopes_ok(scopes):
@@ -971,7 +974,7 @@ def check_permissions(workflows, tree):
                     yield (name, "permissions",
                            declares + "the job runs a suite list, so it is a merged job, and a "
                            "merged job gets exactly `contents: read`, to which it may add only "
-                           "`statuses: read` and `checks: read`")
+                           "`statuses: read`, `checks: read` and `issues: read`")
                 continue
             faults = list(scope_faults(scopes))
             if faults:
