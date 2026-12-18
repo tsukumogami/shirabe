@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A shirabe run that stops to wait on CI, a review, its dispatched sessions or
   the owner records nothing about that wait unless the agent declares it by
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -107,6 +107,9 @@ with its reason, and the test passes.
 - Deciding, for a wait whose target only the agent knows, whether the
   template captures that target earlier so it can be recorded, or leaves the
   stop on the list.
+- Deciding, with a stated reason, whether this work also covers marking the
+  owner's question dialogs so a watcher can tie a dialog to the question a run
+  waits on, or leaves that to separate work.
 
 **Out:**
 
@@ -118,10 +121,3 @@ with its reason, and the test passes.
   undeclared.
 - Changing what any workflow does when it waits. A run waits on the same
   things in the same places; only the record is new.
-
-## Open Questions
-
-- Whether shirabe's question-asking paths should tag the owner's dialog with
-  the question's identity and declare the wait right before it, as koto's
-  design suggests, or leave that for separate work. The PRD should decide and
-  say why.
