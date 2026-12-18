@@ -712,6 +712,7 @@ cleanup_ask() {
     AG=$(agents) || incomplete "claude agents could not be read"
     if [ "$NOJOB" = 1 ]; then
         printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null || incomplete "claude agents lists a job in $IPATH"
+        send_retired
         say "done: the instance is gone; it had no Claude Code job, so nothing was archived"
         exit 0
     fi
@@ -726,14 +727,16 @@ STEP=preserve
 # archive and no entry to post: its cost can't be read from anything. The
 # pass still retires it.
 if [ "$NOJOB" = 1 ]; then
-    no_handoff_entry
-    send_retired
     if [ "$REMOVED" = 0 ]; then
         # The instance stands with no Claude Code job: nothing to archive, and
-        # the one ask decides.
+        # the one ask decides. The retired event is sent only once niwa has
+        # removed the instance (cleanup_ask), and no entry stands in for a
+        # handoff link since such a verdict always has one.
         say "no Claude Code job is listed for $INAME; nothing archived"
         cleanup_ask
     fi
+    no_handoff_entry
+    send_retired
     say "done: the unit was removed outside the pass and no session of it survives; nothing archived"
     exit 0
 fi
