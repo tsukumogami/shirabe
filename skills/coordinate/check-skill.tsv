@@ -278,3 +278,7 @@ cost	wait-watch_test.sh	22
 # rounded.
 cost	leg-origin_test.sh	4
 cost	origin-hold_test.sh	9
+# blocked-report_engine_test.sh and manager-role_test.sh were each measured in
+# one run on a loaded host (12 and under 1 wall seconds), rounded up.
+cost	blocked-report_engine_test.sh	12
+cost	manager-role_test.sh	1

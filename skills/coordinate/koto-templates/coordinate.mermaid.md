@@ -17,7 +17,8 @@ stateDiagram-v2
     classify_report --> verify : classification: done, gates.report_pr.exit_code: 0
     classify_report --> wait : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: feature
     classify_report --> roadmap_status : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: milestone
-    classify_report --> surface : classification: blocked
+    classify_report --> surface_check : classification: blocked, resolve: own_grant
+    classify_report --> surface : classification: blocked, resolve: escalate
     classify_report --> rebrief : classification: needs_fix
     decision_answer --> decision_next : answered: recorded
     decision_answer --> decision_apply : answered: reversal
@@ -268,6 +269,7 @@ stateDiagram-v2
     surface --> surface_check : surfaced: blocker
     surface --> decision_raise : surfaced: decision
     surface_check --> wait : gates.need_verdict.exit_code: 190
+    surface_check --> wait : gates.need_verdict.exit_code: 191
     surface_check --> surface : gates.need_verdict.exit_code: 62
     take_milestone --> take_milestone_write : gates.take_milestone_verdict.exit_code: 23
     take_milestone --> dispatch : gates.take_milestone_verdict.exit_code: 24
