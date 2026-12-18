@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Forty states across shirabe's seven koto templates make a run stop waiting on
   something outside it, and none declares a `wait:` marker, because koto only
@@ -8,14 +8,32 @@ problem: |
   markers touches the koto floor in about thirty places, the template tests,
   and `/coordinate`'s compatibility fingerprint, which would otherwise lock out
   every coordinator run started before the change.
+decision: |
+  Raise the koto floor to 0.56.0 in every restatement and teach the
+  consistency test the places it missed. Classify every state of the seven
+  templates in references/template-waits.tsv and enforce it with one check
+  that compares the TSV with each template's compiled JSON on the floor koto,
+  plus an engine test that reads back a recorded wait. Leave `wait` out of
+  `/coordinate`'s fingerprint so compat stays at 15. Build it in one pull
+  request: floor, harness, one commit per template ending with `/coordinate`,
+  then the document and engine test.
+rationale: |
+  Reading compiled JSON keeps koto the only owner of the template mapping, and
+  a hand-edited TSV is the only kind of classification that can catch a state
+  nobody classified. Stripping `wait` from the fingerprint follows the rule
+  the program already applies to directive text, and it keeps running
+  coordinators resumable where a compat bump would strand them. Per-skill
+  tests, generated classification, and a compat bump were weighed and
+  rejected.
 upstream: docs/prds/PRD-template-declared-waits.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Template-Declared Waits
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
