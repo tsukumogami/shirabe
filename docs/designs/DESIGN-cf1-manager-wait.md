@@ -564,3 +564,105 @@ The watcher's re-read of holdings every ten minutes bounds the time a newly
 dispatched worker's pull request goes unwatched, and `checks_facts`
 re-reads GitHub before it routes, so a stale watcher line can't send a
 manager to land a head that changed.
+
+## Live Proof
+
+Two runs on released tools, each in a niwa workspace created for the proof,
+with a coordinate manager on a one-unit scope whose worker opened a scratch
+pull request in a private sandbox repository, raised one question to the
+manager and reported before its checks finished. Nobody typed into either
+manager.
+
+| Run | koto | shirabe | Covered |
+|-----|------|---------|---------|
+| 1 | 0.53.0 | 0.68.0 | question, report, checks, bound |
+| 2 | 0.55.0 | 0.71.0 | question, checks |
+
+Run 2 exists because run 1 failed two events; the release it used carries
+the fixes, described with each event below.
+
+### Question
+
+Run 1: the worker's question was answered three minutes after koto recorded
+it, but the wakes that carried it were recorded as `message` and `report`,
+never `question`. The wake record now keeps every cause a wake carried.
+
+Run 2: the worker raised its question to the manager at 07:24:26Z. The
+manager woke on its ring at 07:25:26Z, recorded its answer at 07:28:24Z,
+and the worker withdrew the question on that answer at 07:28:51Z: about four
+minutes, inside the ten-minute bound. The wake is still recorded as
+`report`, and the question got no Decisions entry, because the wait loop
+offers a question only from a leg result and this worker's leg had no
+result yet. That is filed as #2866. The bound this work exists for (the
+manager answers or passes the question up within ten minutes) held in both
+runs.
+
+### Report
+
+Run 1: each worker message and report was ticked within two minutes of its
+arrival.
+
+### Checks
+
+Run 1: the checks finished at 21:59:25Z with no `checks` wake. The
+watcher's one batched GraphQL read was refused for the proof's token, and
+the watcher backed off without saying so. The bound wake found the finish
+two hours later.
+
+Since then the watcher reads each tracked pull request over REST (state,
+head check runs and statuses; three requests a pull request), paced to stay
+within 360 requests an hour, and a refused read wakes the manager with
+`cause=checks-error`, which `checks_facts` routes to `surface` with an
+`access <repo>` need.
+
+Run 2: the proof's token was still refused on the sandbox's check runs
+(HTTP 403). The manager woke with `checks` at 07:30:04Z and again at
+07:31:53Z with the watcher's `checks-error` line, and surfaced the access
+need at 07:32:14Z, about nine minutes after the checks started. The checks
+finished at 07:33:34Z. A finish read could not be exercised on that token,
+so `checks` reaching `verify` was shown only by run 1's bound wake.
+
+### Bound
+
+Run 1: with the unit in front of the reviewer and no event, the bound wake
+fired at 23:48:18Z, two hours after the last wake, and was followed by the
+silence check. It caught the missed checks finish, ran `verify`, and handed
+the pull request over with no pings.
+
+### Wake record
+
+`coord-log.sh wake-record` for each run (scratch issue and topic names
+generalised):
+
+```
+run 1
+21:44:24Z message  unit=<scratch issue>  acted
+21:44:41Z message  unit=<worker topic>   acted
+21:45:36Z report   unit=<worker topic>   acted
+21:46:44Z report   unit=<worker topic>   acted
+21:48:31Z message  unit=<worker topic>   acted
+23:48:18Z bound                          acted
+23:49:14Z report   unit=<worker topic>   acted
+
+run 2
+07:24:04Z message  unit=<scratch issue>  acted
+07:24:25Z message  unit=<worker topic>   acted
+07:25:26Z report   unit=<worker topic>   acted   (the question's ring)
+07:26:54Z message  unit=<worker topic>   acted
+07:29:25Z report   unit=<worker topic>   acted
+07:30:04Z checks   unit=<worker topic>   no action
+07:31:53Z checks   unit=<worker topic>   acted
+```
+
+Every wake has a cause. One of fourteen acted on nothing: run 2's first
+`checks` wake, whose tick carried a paraphrase of the watcher's line rather
+than the line itself, so `checks_facts` had nothing to route.
+
+### niwa
+
+Between niwa v0.54.0 and v0.60.0, the releases this work spans, niwa added
+no path that wakes a coordinate manager's wait: no wake-file, `koto wait`
+or watcher change. Its session observer gained a wake for sessions waiting
+on a person, from separate work; no wake in either run came from it. GitHub's
+compare lists at most 300 files, and the range reached that limit, so this
+was read from the listed changes.
