@@ -258,13 +258,27 @@ prhead
 echo held >"$STUB/mode"
 touch "$STUB/prlist-fails"
 pass
-rm -f "$STUB/prlist-fails"
 eq "the pass exits 5, could not check, asked again later" 5 "$RC"
 case "$LAST" in *"could not check"*"nothing was discarded"*) ok "  ... the last line says it could not check" ;; *) bad "  ... the last line says it could not check" "$LAST" ;; esac
 eq "  ... niwa was never asked with --discard-unpushed" 0 "$(forced_calls)"
 [ ! -d "$ARCHD/bundles" ] && ok "  ... nothing was bundled" || bad "  ... nothing was bundled" "$(ls "$ARCHD/bundles")"
 eq "  ... no kept finding and no defect" "0 0" "$(kept_entries | grep -c .) $(defects | grep -c .)"
 left_held "an unrefreshed file list"
+# It is a could-not-check like niwa's: bounded at three passes in a row.
+rm -f "$STUB/acted"; pass
+eq "pass 2: exit 5, no defect" "5 0" "$RC $(defects | grep -c .)"
+rm -f "$STUB/acted"; pass
+eq "pass 3: exit 2, one defect entry" "2 1" "$RC $(defects | grep -c .)"
+case "$(defects)" in *"key tsuku+w5|could-not-check:unchecked"*"No question was raised"*) ok "  ... the entry names the unit and the cause" ;; *) bad "  ... the entry names the unit and the cause" "$(defects)" ;; esac
+eq "  ... still nothing discarded" 0 "$(forced_calls)"
+rm -f "$STUB/acted"; pass
+eq "pass 4: exit 2, and no second defect entry" "2 1" "$RC $(defects | grep -c .)"
+left_held "after the defect"
+# Once the list can be read, the pass goes on and the count resets.
+rm -f "$STUB/prlist-fails" "$STUB/acted"
+pass
+eq "with the list readable: the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
+eq "  ... and the count is reset" 0 "$(jq -r .count "$KOTO_STORE/context/$SR/coord/teardown_unchecked/tsuku_w5.json")"
 
 echo "== an item with no reason keeps the unit =="
 setup acme/widgets "$LOSS_COMMITS"

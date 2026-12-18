@@ -288,6 +288,8 @@ for how in hash-object ls-files diff-index short; do
     clone gadgets
     printf 'two\n' >"$IP/gadgets/a.txt"
     if [ "$how" = short ]; then touch "$STUB/git-short"; else printf '%s' "$how" >"$STUB/git-fails"; fi
+    # Each case is a first pass that couldn't check (the count is per unit).
+    printf '{"count":0}\n' | koto context add "$SR" coord/teardown_unchecked/tsuku_w5.json >/dev/null
     pass
     rm -f "$STUB/git-fails" "$STUB/git-short"
     eq "$how: the pass exits 5, could not check, asked again later" 5 "$RC"

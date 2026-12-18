@@ -211,7 +211,10 @@
 #       ask. An act that could not read what a clone holds (teardown-act.sh
 #       exit 5) ends it `incomplete at ask`, exit 5, as a could-not-check:
 #       nothing more is done, nothing is removed, and the unit is asked again
-#       on a later pass. A second held answer after the acts goes on to the accounting
+#       on a later pass. Like niwa's could-not-check this is bounded: the third
+#       such pass in a row writes one `Teardown defect:` entry and ends
+#       incomplete, exit 2 (coord/teardown_unchecked/<unit>.json holds the
+#       count; a pass that ends removed or kept resets it). A second held answer after the acts goes on to the accounting
 #       (account_and_discard): each held item gets a reason or none. A commits
 #       item has one when its pull request, read again from GitHub, merged at
 #       the verdict's commit and its head is the branch's head (the merged
@@ -221,7 +224,7 @@
 #       this pass and be readable: when it wasn't (unit-files.sh failed) or
 #       can't be read, no untracked file or stash is called scratch, and the
 #       pass ends `incomplete at ask`, exit 5, as a could-not-check, with
-#       nothing discarded. With a reason for every item the accounting
+#       nothing discarded, counted toward the same three as above. With a reason for every item the accounting
 #       is a `Teardown accounting:` entry and coord/teardown_judgment.json, the
 #       unpushed commits are bundled into <archive>/bundles/<repo>.bundle, and
 #       niwa is asked with --discard-unpushed (lineage and bundles checked by
@@ -791,6 +794,43 @@ act_on_held() {
     ACTLINE=${ACTLINE#teardown-act: }
 }
 
+# unchecked <why>: this pass could not check what the unit holds (the act
+# could not read a clone, or the unit's file list wasn't refreshed), so
+# nothing more is done and nothing is removed. Consecutive passes that end
+# this way are counted in coord/teardown_unchecked/<unit>.json, as the ask
+# counts niwa's could-not-check: the first two exit 5 and are asked again
+# later; the third writes one `Teardown defect:` entry and exits 2, and every
+# later one exits 2 with no new entry. A pass that ends removed or kept
+# resets the count.
+unchecked() {
+    local san cnt
+    san=$(printf '%s' "$INAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+    cnt=$("$KOTO" context get "$SESSION" "coord/teardown_unchecked/$san.json" 2>/dev/null | jq -r '.count // 0' 2>/dev/null) || cnt=0
+    case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
+    cnt=$((cnt + 1))
+    jq -nc --argjson c "$cnt" '{count: $c}' >"$T/unchecked.json"
+    "$KOTO" context add "$SESSION" "coord/teardown_unchecked/$san.json" --from-file "$T/unchecked.json" >/dev/null 2>&1 \
+        || say "cannot store the could-not-check count" >&2
+    [ "$cnt" -ge 3 ] || incomplete_as 5 incomplete "$1"
+    if [ "$cnt" = 3 ]; then
+        printf 'Teardown defect: key %s|could-not-check:unchecked. %s passes in a row could not check what %s holds; the last: %s. Remedies tried: the act and the accounting on each pass. The unit stays on disk and its row stays in the record. No question was raised.' "$INAME" "$cnt" "$INAME" "$1" \
+            | LC_ALL=C tr -d '\000-\037\177' | cut -c1-1500 >"$T/unchecked.entry"
+        bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/unchecked.entry" </dev/null >"$T/unchecked.out" 2>"$T/unchecked.err" \
+            || say "no record entry for the defect: $(tail -n 1 "$T/unchecked.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+    fi
+    incomplete "defect: $cnt passes in a row could not check $INAME ($1)"
+}
+
+# unchecked_reset: a pass that ended removed or kept checked what it had to.
+unchecked_reset() {
+    local san
+    san=$(printf '%s' "$INAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+    "$KOTO" context exists "$SESSION" "coord/teardown_unchecked/$san.json" >/dev/null 2>&1 || return 0
+    jq -nc '{count: 0}' >"$T/unchecked.json"
+    "$KOTO" context add "$SESSION" "coord/teardown_unchecked/$san.json" --from-file "$T/unchecked.json" >/dev/null 2>&1 \
+        || say "cannot reset the could-not-check count" >&2
+}
+
 # kept <items text>: the unit stays on disk with items nobody accounted for.
 # One `Teardown kept:` finding naming each of them (not repeated for the same
 # items on a rerun), no question and no reserved step, and exit 4.
@@ -806,6 +846,7 @@ kept() {
         jq -nc --arg f "$fp" '{fingerprint: $f}' >"$T/kept.json"
         "$KOTO" context add "$SESSION" "coord/teardown_kept/$SAN.json" --from-file "$T/kept.json" >/dev/null 2>&1 || :
     fi
+    unchecked_reset
     incomplete_as 4 kept "${ASKLINE:-niwa kept the instance} (not discarded; unaccounted: $1)"
 }
 incomplete_as() {
@@ -923,7 +964,7 @@ account_and_discard() {
         if [ -n "$reason" ]; then acc="${acc:+$acc; }$name: $reason"; else un="${un:+$un; }$name"; fi
     done <"$T/items"
     [ -z "$un" ] || kept "$un"
-    [ -z "$unc" ] || incomplete_as 5 incomplete "${ASKLINE:-niwa kept the instance} (could not check: the unit's file list could not be read, so whether $unc is scratch is unknown; nothing was discarded)"
+    [ -z "$unc" ] || unchecked "${ASKLINE:-niwa kept the instance} (could not check: the unit's file list could not be read, so whether $unc is scratch is unknown; nothing was discarded)"
     # Every item has a reason. The archive must hold the unpushed commits.
     local blist="" b
     if [ -n "$bundles" ]; then
@@ -988,13 +1029,13 @@ cleanup_ask() {
         elif [ "$ACRC" = 5 ]; then
             # What a clone holds could not be read, so its uncommitted work is
             # unknown: nothing more is done and the unit is asked again later.
-            incomplete_as 5 incomplete "${ASKLINE:-niwa kept the instance} ($ACTLINE)"
+            unchecked "${ASKLINE:-niwa kept the instance} ($ACTLINE)"
         else
             incomplete "${ASKLINE:-niwa kept the instance} (no act succeeded: ${ACTLINE:-none ran})"
         fi
     fi
     case $ARC in
-        0) ;;
+        0) unchecked_reset ;;
         # Could-not-check, not yet a third in a row: the unit is left live and
         # asked again on a later pass, so it has an exit of its own (5).
         11) incomplete_as 5 incomplete "${ASKLINE:-niwa could not check the instance}" ;;
