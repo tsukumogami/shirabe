@@ -433,6 +433,7 @@ mkdir -p "$T/bin" "$T/hist"
 cat > "$T/bin/koto" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_DIR/calls"
+if [ "$1 $2 $3 $4" = "context get run-a coord/authority_read.json" ]; then cat "$STUB_DIR/auth.json" 2>/dev/null; exit; fi
 [ "$1 $2" = "context history" ] || exit 9
 [ "$3" = run-a ] || exit 1
 case "$4" in
@@ -467,8 +468,8 @@ FOUT=$(sv); RC=$?
 if grep -qF 'may be stale' <<<"$FOUT"; then bad "fresh facts carry no stale mark" "$FOUT"; else ok "fresh facts carry no stale mark"; fi
 [ "$(tail -n +3 <<<"$FOUT")" = "$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2>/dev/null)" ] \
     && ok "fresh facts render the same rows as without --session" || bad "fresh facts render the same rows" "$FOUT"
-[ "$(sort "$T/hist/calls")" = "$(printf 'context history run-a coord/pick.json\ncontext history run-a record/meta')" ] \
-    && ok "the reads are two context histories of the run's own session" || bad "the reads" "$(cat "$T/hist/calls")"
+[ "$(sort "$T/hist/calls")" = "$(printf 'context get run-a coord/authority_read.json\ncontext history run-a coord/pick.json\ncontext history run-a record/meta')" ] \
+    && ok "the reads are two context histories and the authority baseline, all of the run's own session" || bad "the reads" "$(cat "$T/hist/calls")"
 
 # Held at escalate: decision_raise wrote the record after the facts, and the
 # record kept changing while the escalation's render failed; pick_facts never
@@ -490,6 +491,29 @@ if sv | grep -qF 'may be stale'; then bad "a tie is never stale" "$(sv)"; else o
 # No record/meta write at all: fresh.
 echo '[]' > "$T/hist/meta.hist"
 [ "$(sv | head -1)" = "Pick facts as of 2026-11-29 22:10 UTC." ] && ok "a run with no record write reads fresh" || bad "no record write" "$(sv)"
+
+# What the run holds and since when: the Authority lines, from the baseline
+# authority-refresh.sh keeps, below the dated line and above the blank one.
+jq -nc '{accepted: {read_at: "2026-11-29T22:00:00Z", state: "bound",
+          held: [{authority: "merge-pr", since: "2026-11-29T08:15:42Z"},
+                 {authority: "close-issue", since: "2026-11-28T10:00:00+02:00", since_at_or_before: true},
+                 {authority: "cut-release"}],
+          level: "autonomous", level_since: "2026-11-27T09:30:00Z", level_since_at_or_before: true},
+         latest: {read_at: "2026-11-29T22:05:00Z", lookup: "failed", how: "niwa authority check exited non-zero or ran past its bound"}}' > "$T/hist/auth.json"
+AOUT=$(sv)
+echo "Authority lines:"; printf '%s\n' "$AOUT" | grep '^Authority:' | sed 's/^/    /'
+[ "$(printf '%s\n' "$AOUT" | sed -n 2,7p)" = "$(printf '%s\n' \
+    'Authority: merge-pr held since 2026-11-29 08:15 UTC' \
+    'Authority: close-issue held since 2026-11-28 08:00 UTC or earlier' \
+    'Authority: cut-release held since unknown' \
+    'Authority: level autonomous since 2026-11-27 09:30 UTC or earlier' \
+    'Authority: latest read failed at 2026-11-29 22:05 UTC (niwa authority check exited non-zero or ran past its bound)' '')" ] \
+    && ok "the Authority lines name each authority, the level and a failed latest read, below the dated line" || bad "the Authority lines" "$AOUT"
+jq '.latest = {read_at: "2026-11-29T22:05:00Z", lookup: "answered", state: "bound"} | .accepted.held = [.accepted.held[0]]' "$T/hist/auth.json" > "$T/hist/auth.new" && mv "$T/hist/auth.new" "$T/hist/auth.json"
+grep -qF 'latest read failed' <<<"$(sv)" && bad "a latest read that didn't fail adds no failed line" "$(sv)" || ok "a latest read that didn't fail adds no failed line"
+echo 'not json' > "$T/hist/auth.json"
+[ "$(sv | sed -n 2p)" = "" ] && ok "a baseline that can't be read prints no Authority line" || bad "an unreadable baseline" "$(sv)"
+rm -f "$T/hist/auth.json"
 
 # The input must be the newest coord/pick.json the session wrote.
 hist "$T/hist/pick.hist" "100|2026-11-29T22:10:31.512Z|$SUM|pick_facts" "200|2026-11-30T10:00:00.000Z|ffff|pick_facts"

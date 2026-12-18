@@ -529,6 +529,25 @@ printf '\n"$KOTO" context add "$S" record/reasoning --from-file f\n' >> "$T/open
 [ "$(rotation_writers "$T/openers")" = "$T/openers/state-write.sh" ] && pass "the check names another script that writes a rotation key" ||
     fail "the check names another script that writes a rotation key" "$(rotation_writers "$T/openers")"
 
+# The run's authority entries, record/authority.jsonl
+# (docs/designs/DESIGN-coordinator-authority-on-resume.md, Decision 4): only
+# authority-refresh.sh opens their writer (AUTHORITY_WRITER=1), and only the
+# write core's core_write_authority names the key in a koto context write.
+authority_writers() {
+    grep -lE '^[^#]*AUTHORITY_WRITER=["'\'']?1' "$1"/*.sh 2>/dev/null | grep -v '_test\.sh$' | grep -v '/authority-refresh\.sh$' || true
+    grep -lE '^[^#]*context add[^#]*record/authority' "$1"/*.sh 2>/dev/null | grep -v '_test\.sh$' | grep -v '/state-write-core\.sh$' || true
+}
+AOPENERS=$(authority_writers "$HERE")
+[ -z "$AOPENERS" ] && pass "only authority-refresh.sh writes record/authority.jsonl" \
+    || fail "only authority-refresh.sh writes record/authority.jsonl" "$AOPENERS"
+grep -qE '^[^#]*AUTHORITY_WRITER=1' "$HERE/authority-refresh.sh" && pass "authority-refresh.sh opens it" || fail "authority-refresh.sh opens it"
+printf '\nAUTHORITY_WRITER=1\n' >> "$T/openers/state-write.sh"
+[ "$(authority_writers "$T/openers")" = "$T/openers/state-write.sh" ] && pass "the check names another script that opens the authority entries" ||
+    fail "the check names another script that opens the authority entries" "$(authority_writers "$T/openers")"
+grep -E '^\| [^|]*`record/authority\.jsonl`' "$HERE/../references/state-keys.md" | grep -qF '`authority-refresh.sh` (`AUTHORITY_WRITER`)' \
+    && pass "state-keys.md names authority-refresh.sh (AUTHORITY_WRITER) as record/authority.jsonl's writer" \
+    || fail "state-keys.md names authority-refresh.sh (AUTHORITY_WRITER) as record/authority.jsonl's writer"
+
 # The rest of the record's keys (references/state-keys.md): record/meta, the
 # sections and record/host are written only by the write core, and
 # record/entries/<n>, record/posted/<n> and record/archive/<n> only by

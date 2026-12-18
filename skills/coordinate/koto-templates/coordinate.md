@@ -5754,6 +5754,9 @@ it is yours first: read the posture fresh with
 "{{SESSION_NAME}}" --no-seal --detail <file>`, adding `--operation
 issue-close` for an issue's close or `--operation pr-close` for a pull
 request's, since the workspace's gate table can deny one and not the other.
+Then record what that read held, with no second read:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/authority-refresh.sh" --session
+"{{SESSION_NAME}}" --from-detail <file> > /dev/null || true`.
 When it permits the step, take it yourself instead of surfacing it. When it
 doesn't, the step is never tried: quote the detail's `steps.<step>.why` and
 `steps.<step>.source` where you hand it over (a source of `gate-table` means
@@ -6606,7 +6609,10 @@ Report what still blocks the roadmap's close ({{ROADMAP_CLOSE}}) and submit
 
 The roadmap is clear ({{ROADMAP_CLOSE}}). Read the posture fresh with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
-"{{SESSION_NAME}}" --no-seal`; where it permits closing, submit `step: closed`
+"{{SESSION_NAME}}" --no-seal --detail <file>`, and record what it held with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/authority-refresh.sh" --session
+"{{SESSION_NAME}}" --from-detail <file> > /dev/null || true`, which reads
+nothing more; where the read permits closing, submit `step: closed`
 and the run ends; otherwise hand the close over
 (`step: handed_over`): to the coordinator that dispatched you when your session
 is bound, and to a person only when you are a root coordinator.

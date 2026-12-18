@@ -335,6 +335,21 @@ if [ -z "$WJ" ]; then
         ctx_rm reconcile/progress
         say "blocked:$CASE"
     fi
+    # The start's pass, once the record is found: record what the start read
+    # held and since when (authority-refresh.sh --from-start, which reads the
+    # sealed coord/posture.json and asks niwa nothing). Best effort, bounded
+    # by what is left of the reads' budget (6 s at most), and never a reason
+    # for the pass to fail; it writes its own key, outside this pass's
+    # record read.
+    if [ "$PRIOR_REPORT" = 0 ]; then
+        tr=$(now) || exit 1
+        AB=$((READS_END - (tr - T0)))
+        [ "$AB" -gt 6 ] && AB=6
+        if [ "$AB" -ge 2 ]; then
+            rd_deadline "$AB" env -u RS_ONCE -u RS_ONCE_FIELDS "${RUNBASH[@]}" "$HERE/authority-refresh.sh" --session "$SESSION" --from-start \
+                > /dev/null 2> "$T/authority.err" 3>&- || echo "reconcile-pass: the start's authority read wasn't recorded" >&2
+        fi
+    fi
     RUN_START=$("${RUNBASH[@]}" "$RD_COORD_LOG" run-start --session "$SESSION") || die "the run's start can't be read"
     # A deferral carried by a run this one restarted counts as disposed, so
     # a carry is judged against the chain start. Only a carry dated before

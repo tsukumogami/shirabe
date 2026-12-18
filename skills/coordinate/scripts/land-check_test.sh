@@ -136,8 +136,11 @@ case "$MOE" in
 esac
 scenario "$PERMIT" "$CONFIRM_NOW"
 echo '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' > "$BT_STATE/posture.json"
+rm -f "$BT_STATE/posture.calls"
 token >/dev/null
 eq "a confirm read with the lookup failed says it failed" failed "$(landpl)"
+eq "  ... and the read goes on the authority entries as unreadable, with no second read" "unreadable|1" \
+    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r .kind)|$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
 scenario "$PERMIT" "$CONFIRM_NOW"
 echo '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' > "$BT_STATE/posture.json"
 token >/dev/null
@@ -1066,6 +1069,10 @@ koto_calls() {
     bt_record_here
     main_roadmap "$T/v2.md"
     filler "$S" "$1"
+    # Both counts run in the one session (scenario's N doesn't leave the
+    # command substitution): the authority baseline the first left would
+    # cost the second a read the first didn't make.
+    rm -f "$KOTO_BOARD_DIR/sessions/$S/ctx/coord__authority_read.json"
     : > "$KOTO_BOARD_DIR/koto.calls"
     OUT=$(bash "$LC" --session "$S" 2>"$T/err")
     printf '%s %s %s' "${OUT% sealed:*}" "$(landjson | jq -r '.milestone.tag')" "$(wc -l < "$KOTO_BOARD_DIR/koto.calls" | tr -d ' ')"

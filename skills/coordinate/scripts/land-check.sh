@@ -404,6 +404,10 @@ esac
 # narrows or pins it); the copy of its detail in $MS.posture is for the
 # lookup note below.
 P=$(bl_merge_posture "$SESSION" "$MS.posture") || exit 2
+# What that read held and since when goes on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the check.
+env -u RS_ONCE -u RS_ONCE_FIELDS bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$MS.posture" < /dev/null > /dev/null 2>&1 || :
 # A merge the posture keeps from this coordinator, read while the grant lookup
 # didn't run (niwa present), says so in the detail: merge-order-entry.sh words
 # it for the person, who can then tell a reservation from a missing lookup.
