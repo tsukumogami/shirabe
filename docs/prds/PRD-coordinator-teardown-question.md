@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A coordinator retiring a worker it dispatched has to assemble its own answer to "is the worker gone, and may its
   instance be removed". The teardown pass keeps its own inventory of what blocks a removal, runs niwa's destroy and
@@ -21,7 +21,7 @@ source_issue: 1270
 
 ## Status
 
-In Progress
+Done
 
 ## Problem Statement
 

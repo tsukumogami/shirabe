@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   The coordinate teardown rebuilds niwa's answer to "may this instance go" from its own inventory, then runs niwa's
   destroy and Claude Code's session removal and reads their words, and its template routes any refusal to a person.
@@ -17,7 +17,7 @@ upstream: docs/prds/PRD-coordinator-teardown-question.md
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
