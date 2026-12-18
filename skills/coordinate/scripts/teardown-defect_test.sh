@@ -288,12 +288,12 @@ reset_coord
 clone widgets
 echo cnc >"$STUB/mode"
 pass
-eq "pass 1: exit 2, one ask, no defect" "2 1 0" "$RC $(cleanup_calls) $(defects | grep -c .)"
+eq "pass 1: exit 5, one ask, no defect" "5 1 0" "$RC $(cleanup_calls) $(defects | grep -c .)"
 case "$LAST" in *"incomplete at ask: could-not-check"*) ok "  ... the last line says could-not-check" ;; *) bad "  ... the last line says could-not-check" "$LAST" ;; esac
 eq "  ... the count is 1" 1 "$(cnt)"
 left_held "pass 1"
 pass
-eq "pass 2: exit 2, no defect, count 2" "2 0 2" "$RC $(defects | grep -c .) $(cnt)"
+eq "pass 2: exit 5, no defect, count 2" "5 0 2" "$RC $(defects | grep -c .) $(cnt)"
 pass
 eq "pass 3: exit 2, one defect entry" "2 1" "$RC $(defects | grep -c .)"
 case "$LAST" in *"defect"*) ok "  ... the last line says defect" ;; *) bad "  ... the last line says defect" "$LAST" ;; esac
@@ -363,7 +363,8 @@ setup acme/widgets "$LOSS_COMMITS"
 reset_coord
 clone widgets
 ask --discard-unpushed --dispatch "$DID" --path "$IP" --topic w5 --archive "$T/archive/y" >/dev/null; RCB=$?
-eq "no accounting in the record: exit 12, niwa never asked" "12 0" "$RCB $(cleanup_calls)"
+eq "no accounting in the record: exit 12, niwa never asked, one defect entry" "12 0 1" "$RCB $(cleanup_calls) $(defects | grep -c .)"
+case "$(defects | tail -n 1)" in *"no-accounting"*) ok "the entry names the cause" ;; *) bad "the entry names the cause" "$(defects | tail -n 1)" ;; esac
 
 echo "== nothing here raises a question or adds a step =="
 eq "no other niwa command ran" "" "$(cat "$STUB/other" 2>/dev/null)"

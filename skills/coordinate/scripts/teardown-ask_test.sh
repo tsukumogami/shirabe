@@ -207,11 +207,11 @@ for mode in garbage unknown-schema unknown-word success-held refusal-removed suc
             # niwa removed it and then exited non-zero: the answer is still
             # could-not-check, since the pass can't tell what else failed; a
             # later pass asks again and finds the instance already gone.
-            eq "$mode: the pass exits 2 at ask" "2" "$RC"
+            eq "$mode: the pass exits 5 at ask" "5" "$RC"
             case "$LAST" in *"incomplete at ask: could-not-check"*) ok "$mode: says could-not-check at ask" ;; *) bad "$mode: says could-not-check at ask" "$LAST" ;; esac
             continue ;;
     esac
-    eq "$mode: the pass exits 2" 2 "$RC"
+    eq "$mode: the pass exits 5" 5 "$RC"
     case "$LAST" in *"incomplete at ask: could-not-check"*) ok "$mode: the last line says could-not-check at ask" ;; *) bad "$mode: the last line says could-not-check at ask" "$LAST" ;; esac
     case "$RES" in "incomplete at ask:"*) ok "$mode: RESULT says incomplete at ask" ;; *) bad "$mode: RESULT says incomplete at ask" "$RES" ;; esac
     eq "$mode: the stored answer is could-not-check" could-not-check "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
@@ -236,7 +236,7 @@ retire; rc=$?
 eq "  ... and the row is retired" "0 []" "$rc [$(rows)]"
 setup partial-bad
 pass
-eq "the instance record failed: the pass exits 2" 2 "$RC"
+eq "the instance record failed: the pass exits 5" 5 "$RC"
 eq "  ... the stored answer says could-not-check" could-not-check "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 left_live "partial-bad"
 

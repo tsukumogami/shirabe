@@ -8,6 +8,9 @@
 #   state-holding.sh --session S --topic T --pushed-head SHA
 #                                                           set its pushed head
 #   state-holding.sh --session S --topic T --read          print the row
+#   state-holding.sh --session S --topic T --check-row     exit 0 when no row
+#                                                           stands for T, 1 while
+#                                                           one does
 #   state-holding.sh --session S --list                    print every row
 #   state-holding.sh --session S --topic T --strand        mark it stranded
 #   state-holding.sh --session S --topic T --retire        remove a stranded row,
@@ -199,8 +202,16 @@
 # nothing; off-path-facts.sh keeps it as prior.merge_row. Two such rows
 # refuse (65): no write could tell which one to put back.
 #
+# --check-row is the gate on destroy's `destroyed` evidence
+# (docs/designs/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
+# prints `no holding row for T` and exits 0 once the unit's row is gone, and
+# prints `the holding row for T still stands` and exits 1 while it stands, so
+# `destroyed` is accepted only after `--retire`. A record that can't be read
+# is exit 2 and never reads as gone.
+#
 # Exit codes: 0 written (prints the session holding the record) or printed; 1
-# no row for the topic (--read and --merge-row only); 2 a read failed, --retire's teardown
+# no row for the topic (--read and --merge-row only; --check-row: the row
+# stands); 2 a read failed, --retire's teardown
 # check couldn't run, or its worker listing couldn't be read; 10 refused (no found
 # record, the session holds no record of this scope, provenance, a directed
 # transition, or a writing session that isn't the record's driver); 12 the record changed
@@ -281,6 +292,7 @@ while [ $# -gt 0 ]; do
         --row-file) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=write; ROWFILE=$2; shift 2 ;;
         --pushed-head) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=pushed; PUSHED=$2; shift 2 ;;
         --read) [ -z "$MODE" ] || usage; MODE=read; shift ;;
+        --check-row) [ -z "$MODE" ] || usage; MODE=checkrow; shift ;;
         --list) [ -z "$MODE" ] || usage; MODE=list; shift ;;
         --strand) [ -z "$MODE" ] || usage; MODE=strand; shift ;;
         --retire) [ -z "$MODE" ] || usage; MODE=retire; shift ;;
@@ -298,7 +310,7 @@ if [ "$WITHDRAW" = 1 ]; then
 fi
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
-    pushed|read|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    pushed|read|checkrow|strand|retire) [ -n "$TOPIC" ] || usage ;;
     mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
     offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
     list) [ -z "$TOPIC" ] || usage ;;
@@ -334,7 +346,7 @@ trap 'rm -rf "$T"' EXIT
 
 # --read and --list print Holdings alone, so they read that one section; a
 # write's mode reads the whole record it writes back (shirabe#1315).
-case "$MODE" in read|list) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
+case "$MODE" in read|list|checkrow) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
 rs_record "$T/parsed.json" "$FIELDS"
 case $? in
     0) ;;
@@ -353,6 +365,15 @@ read)
         '[.holdings[] | select(.worker == $t) | if $p[0][$t] then . + {pushed_head: $p[0][$t]} else . end][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || exit 1
     printf '%s\n' "$ROW"
+    exit 0
+    ;;
+checkrow)
+    if jq -e --arg t "$TOPIC" 'any(.holdings[]; .worker == $t)' "$T/parsed.json" >/dev/null 2>&1; then
+        echo "the holding row for $TOPIC still stands"
+        exit 1
+    fi
+    jq -e '.holdings | type == "array"' "$T/parsed.json" >/dev/null 2>&1 || lib_die2 "the record's Holdings can't be read"
+    echo "no holding row for $TOPIC"
     exit 0
     ;;
 list)

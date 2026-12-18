@@ -163,7 +163,7 @@ printf 'SENTINEL-NEVER-ARCHIVED\n' >"$T/outside/secret"
 ln -s "$T/outside/secret" "$PD_w5/linked.jsonl"
 export FAKE_DAY=2026-10-21
 pass w5
-eq "the pass stopped at the ask exits 2" 2 "$RC"
+eq "the pass stopped at the ask exits 5" 5 "$RC"
 case "$LAST" in *"incomplete at ask"*) ok "the last line says incomplete at ask" ;; *) bad "the last line says incomplete at ask" "$LAST $ERR" ;; esac
 eq "the archive is named <topic>-<job id>, no date" "w5-4b3597d2" "$(ls "$T/archive")"
 A="$T/archive/w5-4b3597d2"
@@ -201,7 +201,7 @@ case "$ROW_BEFORE" in *w5*) ok "the row was there before" ;; *) bad "the row was
 echo "== an archive that fails its check is moved aside =="
 export FAKE_DAY=2026-10-21
 pass w6
-eq "w6: the first pass stops at the ask" 2 "$RC"
+eq "w6: the first pass stops at the ask" 5 "$RC"
 B="$T/archive/w6-5c4608e3"
 # A file at the wrong size: the transcript cut short.
 BT="$B/claude-projects/$(basename "$PD_w6")/$(basename "$TR_w6")"
@@ -221,7 +221,7 @@ grep -q '^done ' "$B/RESULT" && ok "the fresh archive's RESULT says done" || bad
 echo "== a MANIFEST.sha256 mismatch is moved aside too =="
 export FAKE_DAY=2026-10-21
 pass w7
-eq "w7: the first pass stops at the ask" 2 "$RC"
+eq "w7: the first pass stops at the ask" 5 "$RC"
 C="$T/archive/w7-6d5719f4"
 printf '%s  MANIFEST\n' "0000000000000000000000000000000000000000000000000000000000000000" >"$C/MANIFEST.sha256"
 rm -f "$STUB/ask-fails-w7"
@@ -234,7 +234,7 @@ eq "its mismatched digest file is untouched" "0000000000000000000000000000000000
 echo "== an archive an older pass named with the date is reused =="
 export FAKE_DAY=2026-10-01
 pass w8
-eq "w8: the first pass stops at the ask" 2 "$RC"
+eq "w8: the first pass stops at the ask" 5 "$RC"
 mv "$T/archive/w8-7e6820a5" "$T/archive/2026-10-01-w8-7e6820a5"
 rm -f "$STUB/ask-fails-w8"
 export FAKE_DAY=2026-10-22

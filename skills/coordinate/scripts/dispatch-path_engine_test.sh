@@ -2,8 +2,8 @@
 # dispatch-path_engine_test.sh -- the dispatch path's states in real koto.
 #
 # The skeleton template is built from coordinate.md itself: the state blocks
-# for dispatch, wait, leg_pick, wait_leg, leg_spent, take_report, teardown,
-# teardown_inventory and promote are cut out of the shipped template
+# for dispatch, wait, leg_pick, wait_leg, leg_spent, take_report and teardown
+# are cut out of the shipped template
 # unchanged, and every state they route to that isn't under test is a
 # terminal stand-in, so a route is read off the state the run stops at. The
 # scripts are the shipped ones; koto, its request store and coord-log.sh are
@@ -43,12 +43,9 @@
 # unit's new leg holds no identity; and a re-dispatch of a stranded unit
 # closes its old leg as superseded first, so a late result on it never passes
 # the wait (shirabe#2681);
-# teardown inventories only after the session is stopped, hands only a
-# durable instance on to teardown_handoff (teardown-pass_engine_test.sh runs
-# the pass from there), sends a unique one to promote, and no override record can
-# stand in for the inventory's gate; a stopped worker niwa lists no instance
-# for is sealed absent and comes back to teardown with its topic kept, and a
-# listed instance with no directory is an error that goes to surface.
+# teardown hands a stopped or removed worker straight to teardown_handoff
+# (teardown-pass_engine_test.sh runs the pass from there), with no inventory
+# or promote state between them.
 #
 # Each section names the hand-offs it walks: `coordinate`, `deliver`,
 # `execute`, `scope` or `work-on`. A refused or opened dispatch walks the entry point its brief
@@ -239,7 +236,7 @@ mkdir -p "$W/.niwa"
 # --- the skeleton template, cut from coordinate.md --------------------------------------------
 
 SRC="$HERE/../koto-templates/coordinate.md"
-UNDER="dispatch wait leg_pick wait_leg origin_hold leg_spent take_report teardown teardown_inventory promote"
+UNDER="dispatch wait leg_pick wait_leg origin_hold leg_spent take_report teardown"
 # Every state an UNDER state routes to that isn't under test, as a terminal.
 ENDS="record failure report_facts surface teardown_handoff pick_facts quiet_check decision_apply merged_facts rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen
 decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold off_path_facts checks_facts"
@@ -1582,66 +1579,29 @@ printf 'x\n' >>"$T/inst-dirty/repo/a.txt"
 printf '[{"name":"a","path":"%s","session_name":"w5-1a2b3c4d"},{"name":"b","path":"%s","session_name":"w6-1a2b3c4d"}]\n' \
     "$T/inst-clean" "$T/inst-dirty" >"$ST/sessions.json"
 
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w5"}'
-eq  "teardown: retire arrives at teardown, before any inventory" teardown "$(at)"
-eq  "teardown: teardown_topic is the worker" w5 "$(ctx teardown_topic)"
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: a durable instance goes on to teardown_handoff" teardown_handoff "$(at)"
-case "$(ctx teardown_verdict)" in
-    *"instance $T/inst-clean"*) pass "teardown: the sealed verdict names the inventoried instance" ;;
-    *) fail "teardown: the sealed verdict names the inventoried instance" "$(ctx teardown_verdict)" ;;
-esac
-
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w6"}'
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: an instance with unique material goes to promote" promote "$(at)"
-
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w6"}'
-(cd "$W" && koto overrides record "$SESS" --gate inventory_durable --rationale "claim" >/dev/null 2>&1)
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: an override record can't stand in for the inventory" promote "$(at)"
+# The teardown no longer inventories or promotes: a stopped or removed worker
+# goes straight to teardown_handoff, whatever its instance holds, and niwa's own
+# answer at the ask decides what is removed. The refusals are
+# teardown-pass_engine_test.sh's.
+for pair in w5:stopped:"a clean instance" w6:stopped:"an instance with unique material" w9:stopped:"an instance niwa doesn't list" w5:removed:"a removed unit"; do
+    u=${pair%%:*}; rest=${pair#*:}; how=${rest%%:*}; what=${rest#*:}
+    start
+    tick --with-data '{"go":"wait"}'
+    tick --with-data "{\"event\":\"retire\",\"unit\":\"$u\"}"
+    eq  "teardown: retire arrives at teardown" teardown "$(at)"
+    eq  "teardown: teardown_topic is the worker" "$u" "$(ctx teardown_topic)"
+    tick --with-data "{\"teardown\":\"$how\"}"
+    eq  "teardown: $what, $how, goes straight to teardown_handoff" teardown_handoff "$(at)"
+    eq  "teardown: with teardown_topic kept" "$u" "$(ctx teardown_topic)"
+    case "$(ctx teardown_verdict)" in *"failed to read"*) pass "teardown: no inventory was sealed" ;; *) fail "teardown: no inventory was sealed" "$(ctx teardown_verdict)" ;; esac
+done
 
 start
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"retire","unit":"w5"}'
 tick --with-data '{"teardown":"kept"}'
-eq  "teardown: kept goes to record with no inventory" record "$(at)"
+eq  "teardown: kept goes to record" record "$(at)"
 eq  "teardown: leaving teardown clears teardown_topic" "" "$(ctx teardown_topic)"
-
-
-# A worker niwa lists no instance for is sealed absent, not as an error: a
-# stop that found nothing to stop goes back to teardown with the topic kept
-# (the coordinator then says whether it was removed), rather than holding the
-# run at the inventory or sending it to the human.
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w9"}'
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: no instance for a stopped worker goes back to teardown" teardown "$(at)"
-eq  "teardown: with teardown_topic kept" w9 "$(ctx teardown_topic)"
-case "$(ctx teardown_verdict)" in
-    absent*) pass "teardown: that verdict is sealed as absent" ;;
-    *) fail "teardown: that verdict is sealed as absent" "$(ctx teardown_verdict)" ;;
-esac
-
-# An instance niwa lists whose directory is gone can't be inventoried: the
-# verdict is sealed as an error and goes to the human.
-jq -c --arg p "$T/inst-gone" '. + [{name: "c", path: $p, session_name: "w8-1a2b3c4d"}]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w8"}'
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: a listed instance with no directory goes to surface" surface "$(at)"
-case "$(ctx teardown_verdict)" in
-    error*) pass "teardown: that verdict is sealed as an error" ;;
-    *) fail "teardown: that verdict is sealed as an error" "$(ctx teardown_verdict)" ;;
-esac
 fi
 
 echo

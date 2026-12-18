@@ -53,6 +53,12 @@ seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding zeta)" 
 eq "--list keeps record order" "zeta alpha mid" "$(h --list | jq -r 'map(.worker) | join(" ")')"
 eq "--read prints the topic's row as compact JSON" "$(holding alpha)" "$(h --topic alpha --read)"
 h --topic beta --read >/dev/null 2>&1; eq "--read for an absent topic exits 1" 1 $?
+h --topic alpha --check-row >/dev/null 2>&1; eq "--check-row exits 1 while the topic's row stands" 1 $?
+eq "--check-row says the row stands" "the holding row for alpha still stands" "$(h --topic alpha --check-row 2>&1)"
+h --topic beta --check-row >/dev/null 2>&1; eq "--check-row exits 0 for a topic with no row" 0 $?
+eq "--check-row says the row is gone" "no holding row for beta" "$(h --topic beta --check-row 2>&1)"
+h --check-row >/dev/null 2>&1; eq "--check-row without --topic is a usage error" 64 $?
+eq "--check-row writes nothing and reads nothing on GitHub" "" "$(calls)"
 eq "reads write nothing, and read nothing on GitHub" "" "$(calls)"
 h --topic 'a/b' --read >/dev/null 2>&1; eq "a topic outside the worker grammar is a usage error" 64 $?
 h --read >/dev/null 2>&1; eq "--read without --topic is a usage error" 64 $?

@@ -159,6 +159,8 @@ if [ "$DISCARD" = 1 ]; then
         || lineage_fail "the record holds no row for $TOPIC"
     if ! "$KOTO" context get "$SESSION" coord/teardown_judgment.json >"$T/judgment.json" 2>/dev/null \
         || ! jq -e --arg i "$INSTANCE" 'type == "object" and .instance == $i and (.accounted | type == "array")' "$T/judgment.json" >/dev/null 2>&1; then
+        jq -nc --arg i "$INSTANCE" '{answer: "held", why: "no accounting is on the record for the instance", instance: $i, reason: "no-accounting", losses: [], checks: []}' >"$T/na.json"
+        record_defect "no-accounting" "$T/na.json" "a forced ask was requested and no accounting was on the record, so none was run" || :
         say "defect: no accounting is on the record for $INSTANCE" >&2
         exit 12
     fi

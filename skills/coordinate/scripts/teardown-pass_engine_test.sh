@@ -2,8 +2,8 @@
 # teardown-pass_engine_test.sh -- a full teardown pass in real koto.
 #
 # The skeleton template is cut from coordinate.md: teardown,
-# teardown_inventory, promote, teardown_handoff, destroy and teardown_confirm
-# unchanged, with record and surface as terminal stand-ins. koto, its session
+# teardown_handoff, destroy, teardown_confirm and teardown_defect unchanged,
+# with record and surface as terminal stand-ins. koto, its session
 # store and coord-log.sh are real, and so are the inventory, the verdict, the
 # pass and the confirm check. niwa, claude, gh and the record's
 # state-holding.sh are stand-ins over a stand-in instance (a clone of a local
@@ -95,8 +95,9 @@ has()  { case "$2" in *"$3"*) pass "$1" ;; *) fail "$1" "missing [$3] in [$2]" ;
 PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
+for f in teardown-ask.sh teardown-act.sh unit-files.sh; do cp "$HERE/$f" "$S/$f"; done
 for f in dispatch-common.sh archive-common.sh teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh \
-    coord-verdict.sh teardown-handoff.sh teardown-pass.sh unit-cost.sh; do
+    coord-verdict.sh teardown-handoff.sh teardown-locate.sh teardown-pass.sh teardown-defect.sh teardown-row-gate.sh unit-cost.sh; do
     cp "$HERE/$f" "$S/$f"
 done
 # The worker sessions below are hand-written state files koto can't read
@@ -124,6 +125,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --list) MODE=list; shift ;;
         --read) MODE=read; shift ;;
+        --check-row) MODE=checkrow; shift ;;
         --topic) TOPIC="$2"; shift 2 ;;
         --session) shift 2 ;;
         *) exit 64 ;;
@@ -132,6 +134,7 @@ done
 case "$MODE" in
     list) cat "$ST/rows.json" ;;
     read) jq -ce --arg t "$TOPIC" '.[] | select(.worker == $t)' "$ST/rows.json" || exit 1 ;;
+    checkrow) jq -e --arg t "$TOPIC" 'any(.[]; .worker == $t) | not' "$ST/rows.json" >/dev/null || exit 1 ;;
     *) exit 64 ;;
 esac
 EOF
@@ -152,6 +155,26 @@ case "$1" in
         [ -n "$p" ] || { echo "no instance $2" >&2; exit 1; }
         rm -rf "$p"
         jq -c --arg n "$2" '[.[] | select(.name != $n)]' "$ST/niwa.json" >"$ST/n.tmp" && mv "$ST/n.tmp" "$ST/niwa.json" ;;
+    cleanup)
+        printf '%s | %s\n' "$*" "$(pwd -P)" >>"$ST/cleanup.log"
+        mode=$(cat "$ST/cleanup-mode" 2>/dev/null)
+        remove() {
+            p=$(jq -r '.[0].path' "$ST/niwa.json"); rm -rf "$p"; echo '[]' >"$ST/niwa.json"
+            rm -rf "$HOME/.claude/jobs/4b3597d2"; echo '[]' >"$ST/agents.json"
+            echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d2"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
+        }
+        held() {
+            jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed commits", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
+            exit 1
+        }
+        case "$mode" in
+            removed) remove ;;
+            held-act) if [ -e "$ST/acted" ]; then remove; else held; fi ;;
+            held-sticky) held ;;
+            *) echo "not json"; exit 1 ;;
+        esac ;;
+    release)
+        printf '%s\n' "$*" >>"$ST/release.log"; touch "$ST/acted" ;;
     *) printf '%s\n' "$*" >>"$ST/niwa.log"; exit 64 ;;
 esac
 EOF
@@ -223,7 +246,7 @@ MERGE=$(git -C "$T/seed" rev-parse HEAD)
 # --- the skeleton template -------------------------------------------------------------------------
 
 SRC="$HERE/../koto-templates/coordinate.md"
-UNDER="teardown teardown_inventory promote teardown_handoff destroy teardown_confirm"
+UNDER="teardown teardown_handoff destroy teardown_confirm teardown_defect"
 ENDS="record surface"
 block() {
     awk -v s="  $1:" '
@@ -277,6 +300,11 @@ start() {
 tick() { (cd "$W" && koto next "$SESS" --no-cleanup "$@" >"$T/next.json" 2>&1); }
 at() { (cd "$W" && koto status "$SESS" 2>/dev/null) | jq -r '.current_state // .state // "gone"'; }
 ctx() { koto context get "$SESS" "$1" 2>/dev/null; }
+# visits_to <state>: the log's entries into a state, one sequence number per line.
+visits_to() {
+    jq -r --arg s "$1" 'select((.type == "transitioned" or .type == "directed_transition") and .payload.to == $s) | .seq' \
+        "$(koto session dir "$SESS")/koto-$SESS.state.jsonl" 2>/dev/null
+}
 
 # --- the stand-in worker -----------------------------------------------------------------------------
 
@@ -397,7 +425,9 @@ fixture
 printf '[]\n' >"$ST/merged-feat_w5.json"
 start
 stopped
-eq  "an unmerged pull request: teardown_handoff refuses to surface" surface "$(at)"
+eq  "an unmerged pull request: teardown_handoff refuses, and the defect goes to record" record "$(at)"
+eq  "  ... by way of teardown_defect, one entry on the record" "1 entry" "$(visits_to teardown_defect | grep -c .) $(cat "$ST/cost.log")"
+eq  "  ... and never surface" "" "$(visits_to surface)"
 has "and the verdict says why" "$(ctx teardown_handoff)" "is merged"
 nothing_removed "an unmerged pull request"
 eq  "and teardown_topic is cleared" "" "$(ctx teardown_topic)"
@@ -425,8 +455,8 @@ printf '{"state":"OPEN","mergeCommit":null}\n' >"$ST/pr-600.json"
 eq  "a pull request no longer merged: the pass refuses" 1 "$(agent_pass "$KSEAL")"
 has "and says which" "$(tail -1 "$T/pass.out")" "acme/widgets#600 is not merged"
 nothing_removed "a pull request no longer merged"
-tick --with-data '{"destroyed":"refused"}'
-eq  "refused goes to surface" surface "$(at)"
+tick --with-data '{"destroyed":"defect","pass_exit":"1","pass_last":"teardown-pass: refused"}'
+eq  "a refused pass is a defect: it goes to record by way of teardown_defect" "record 1" "$(at) $(visits_to teardown_defect | grep -c .)"
 
 fixture
 start
@@ -471,14 +501,19 @@ KSEAL=$(handover | sed -n 's/^keyseal //p')
 eq  "a removal that fails after the destroy is incomplete" 2 "$(agent_pass "$KSEAL")"
 has "and names the step" "$(tail -1 "$T/pass.out")" "incomplete at remove"
 has "the archive's RESULT says so" "$(cat "$(archive)/RESULT")" "incomplete at remove"
-tick --with-data '{"destroyed":"incomplete"}'
-eq  "incomplete goes to surface" surface "$(at)"
+tick --with-data '{"destroyed":"defect","pass_exit":"2","pass_last":"teardown-pass: incomplete at remove"}'
+eq  "an incomplete pass is a defect: it goes to record by way of teardown_defect" "record 1" "$(at) $(visits_to teardown_defect | grep -c .)"
 
 fixture
 start
 stopped
 tick --with-data '{"destroyed":"destroyed"}'
-eq  "a destroyed no pass backs: teardown_confirm sends it to surface" surface "$(at)"
+eq  "destroyed with the row standing is refused: the run stays at destroy" destroy "$(at)"
+eq  "  ... with teardown_topic still set" w5 "$(ctx teardown_topic)"
+eq  "  ... and nothing went to the defect state" "" "$(visits_to teardown_defect)"
+printf '[]\n' >"$ST/rows.json"
+tick --with-data '{"destroyed":"destroyed"}'
+eq  "after the row is retired, destroyed is accepted and teardown_confirm sends a pass nobody ran to record by way of teardown_defect" "record 1" "$(at) $(visits_to teardown_defect | grep -c .)"
 has "and says why" "$(ctx coord/teardown_confirm.json)" "still lists"
 nothing_removed "a destroyed no pass backs"
 
@@ -536,11 +571,6 @@ rfixture() {
 }
 removed() { tick --with-data "{\"teardown\":\"removed\",\"handoff\":\"${1-$URL}\"}"; }
 rarchive() { ls -d "$HOME/.local/share/teardown-archive/w5-$1" 2>/dev/null | head -1; }
-# visits_to <state>: the log's entries into a state, one sequence number per line.
-visits_to() {
-    jq -r --arg s "$1" 'select((.type == "transitioned" or .type == "directed_transition") and .payload.to == $s) | .seq' \
-        "$(koto session dir "$SESS")/koto-$SESS.state.jsonl" 2>/dev/null
-}
 nothing_run() {
     eq "$1: no destroy ran" "" "$(cat "$ST/niwa.log")"
     eq "$1: no rm ran" "" "$(cat "$ST/claude.log")"
@@ -550,7 +580,6 @@ rfixture
 start
 removed
 eq  "removed, the instance and job gone: the run reaches destroy" destroy "$(at)"
-has "the inventory sealed absent" "$(ctx teardown_verdict)" "absent"
 V=$(ctx teardown_handoff)
 has "the verdict says removed" "$V" "removed yes"
 has "the verdict names the recovered instance path, with no name" "$V" "instance - $RINST"
@@ -582,7 +611,7 @@ tick --with-data '{"destroyed":"destroyed"}'
 eq  "removed: destroyed passes teardown_confirm to record" record "$(at)"
 has "and teardown_confirm says the archive is whole" "$(ctx coord/teardown_confirm.json)" "the archive is whole"
 eq  "and teardown_topic is cleared" "" "$(ctx teardown_topic)"
-eq  "a removed unit never reaches surface" "" "$(visits_to surface)"
+eq  "a removed unit never reaches surface or teardown_defect" "" "$(visits_to surface)$(visits_to teardown_defect)"
 
 # No session survived: nothing to archive and nothing to post.
 rfixture
@@ -602,24 +631,23 @@ tick --with-data '{"destroyed":"destroyed"}'
 eq  "and teardown_confirm passes it to record" record "$(at)"
 has "saying no session survived" "$(ctx coord/teardown_confirm.json)" "no session of it survived"
 
-# stopped, but the instance is already gone: back to teardown, the topic kept;
-# then removed takes the removed route.
+# stopped, but the instance is already gone: nothing was stopped, so a stopped
+# verdict can't name it. The handoff reads niwa's listing, finds none and
+# refuses it as a defect, the topic cleared.
 rfixture
 start
 stopped
-eq  "stopped with the instance gone goes back to teardown" teardown "$(at)"
-eq  "keeping teardown_topic" w5 "$(ctx teardown_topic)"
-has "with the inventory sealed absent" "$(ctx teardown_verdict)" "absent"
+eq  "stopped with the instance gone: a defect, on to record" record "$(at)"
+eq  "  ... teardown_topic cleared" "" "$(ctx teardown_topic)"
 nothing_run "stopped with the instance gone"
-removed
-eq  "removed after that reaches destroy" destroy "$(at)"
 
 # A removed that isn't: the instance still listed, a job still listed, or two
 # instance paths to choose from. Each goes to surface and nothing is removed.
 fixture
 start
 removed
-eq  "removed with the instance still listed: surface" surface "$(at)"
+eq  "removed with the instance still listed: a defect, on to record" record "$(at)"
+eq  "  ... by way of teardown_defect" 1 "$(visits_to teardown_defect | grep -c .)"
 has "and the verdict says it wasn't removed" "$(ctx teardown_handoff)" "was not removed"
 nothing_removed "removed with the instance still listed"
 
@@ -627,7 +655,8 @@ rfixture
 printf '[{"id":"%s","cwd":"%s","sessionId":"%s","name":"w5-1a2b3c4d","state":"done"}]\n' "$RJOB" "$RINST" "$RSID" >"$ST/agents.json"
 start
 removed
-eq  "removed with a job still listed at the instance path: surface" surface "$(at)"
+eq  "removed with a job still listed at the instance path: a defect, on to record" record "$(at)"
+eq  "  ... by way of teardown_defect" 1 "$(visits_to teardown_defect | grep -c .)"
 has "and the verdict says why" "$(ctx teardown_handoff)" "Claude Code lists job $RJOB"
 nothing_run "removed with a job still listed"
 
@@ -635,7 +664,8 @@ rfixture
 printf '[{"name":"other","path":"%s","session_name":"w5-9f9f9f9f"}]\n' "$T/elsewhere" >"$ST/niwa.json"
 start
 removed
-eq  "removed with niwa listing an instance for the topic: surface" surface "$(at)"
+eq  "removed with niwa listing an instance for the topic: a defect, on to record" record "$(at)"
+eq  "  ... by way of teardown_defect" 1 "$(visits_to teardown_defect | grep -c .)"
 nothing_run "removed with niwa listing a session for the topic"
 
 rfixture
@@ -643,7 +673,8 @@ mkdir -p "$KS/wk-rm2"
 printf '{"schema_version":1,"workflow":"wk-rm2","execution_dir":"%s"}\n{"seq":1}\n' "$W/$(inst other 2b3c4d5e)" >"$KS/wk-rm2/koto-wk-rm2.state.jsonl"
 start
 removed
-eq  "removed with two candidate instance paths: surface" surface "$(at)"
+eq  "removed with two candidate instance paths: a defect, on to record" record "$(at)"
+eq  "  ... by way of teardown_defect" 1 "$(visits_to teardown_defect | grep -c .)"
 has "and the verdict names both" "$(ctx teardown_handoff)" "2 instance paths"
 nothing_run "removed with two candidate instance paths"
 rm -rf "$KS/wk-rm2"
@@ -702,6 +733,79 @@ printf '[{"id":"%s","cwd":"%s","sessionId":"%s","state":"working"}]\n' "$RJOB" "
 eq  "a job listed at the path since the verdict: the removed pass refuses" 1 "$(agent_pass "$KSEAL")"
 has "and says why" "$(tail -1 "$T/pass.out")" "claude agents lists a job"
 nothing_run "a job listed since the verdict"
+
+# --- the cleanup ask: each pass exit ends at the state the directive names ------------------------------
+#
+# `teardown-pass.sh run --cleanup` asks niwa once (niwa's `cleanup` is the
+# stand-in's), and the coordinator submits the evidence its exit code names:
+# 0 destroyed (after the row is retired), 3 live, 4 kept, 5 retry, any other
+# exit a defect. Each ends at record, none at surface, and no question or
+# reserved step is recorded.
+cleanup_pass() { # cleanup_pass <mode> <keyseal>
+    printf '%s' "$1" >"$ST/cleanup-mode"
+    (cd "$W" && bash "$S/teardown-pass.sh" run --cleanup --session "$SESS" --keyseal "$2" >"$T/pass.out" 2>&1)
+    echo $?
+}
+cfixture() {
+    fixture
+    rm -f "$ST/acted" "$ST/release.log" "$ST/cleanup.log"
+    # The clone a held item names, on the unit's branch (the act checks both).
+    git clone -q "$GHURL" "$INST/widgets" && git -C "$INST/widgets" checkout -q -b feat/w5
+    start
+    stopped
+    KSEAL=$(handover | sed -n 's/^keyseal //p')
+}
+no_surface() { eq "$1: no surface and no question" "" "$(visits_to surface)"; }
+
+cfixture
+eq  "removed: the cleanup pass is done" 0 "$(cleanup_pass removed "$KSEAL")"
+eq  "  ... one ask" 1 "$(wc -l <"$ST/cleanup.log" | tr -d ' ')"
+printf '[]\n' >"$ST/rows.json"
+tick --with-data '{"destroyed":"destroyed","pass_exit":"0"}'
+eq  "removed: destroyed goes through teardown_confirm to record" "record 0" "$(at) $(visits_to teardown_defect | grep -c .)"
+eq  "  ... teardown_topic cleared" "" "$(ctx teardown_topic)"
+no_surface "removed"
+
+cfixture
+eq  "held, then removed after the act: done" 0 "$(cleanup_pass held-act "$KSEAL")"
+eq  "  ... a release on the merged pull request, and two asks" "1 2" "$(wc -l <"$ST/release.log" | tr -d ' ') $(wc -l <"$ST/cleanup.log" | tr -d ' ')"
+printf '[]\n' >"$ST/rows.json"
+tick --with-data '{"destroyed":"destroyed","pass_exit":"0"}'
+eq  "held then removed: destroyed ends at record" record "$(at)"
+no_surface "held then removed"
+
+cfixture
+eq  "held with no reason to discard: the pass exits 4, kept" 4 "$(cleanup_pass held-sticky "$KSEAL")"
+tick --with-data '{"destroyed":"kept","pass_exit":"4"}'
+eq  "kept: record, the unit left, the row kept, no defect" "record 0 w5" "$(at) $(visits_to teardown_defect | grep -c .) $(jq -r '.[0].worker' "$ST/rows.json")"
+eq  "  ... teardown_topic cleared" "" "$(ctx teardown_topic)"
+[ -d "$INST" ] && pass "  ... the instance is still on disk" || fail "  ... the instance is still on disk" ""
+no_surface "kept"
+
+cfixture
+eq  "could-not-check: the pass exits 5" 5 "$(cleanup_pass garbage "$KSEAL")"
+tick --with-data '{"destroyed":"retry","pass_exit":"5"}'
+eq  "could-not-check: record, the unit left live" "record 0" "$(at) $(visits_to teardown_defect | grep -c .)"
+[ -d "$INST" ] && pass "  ... the instance is still on disk" || fail "  ... the instance is still on disk" ""
+no_surface "could-not-check"
+
+cfixture
+printf '{"id":"%s","state":"working"}\n' "$JOB" >"$HOME/.claude/jobs/$JOB/state.json"
+jq -c --argjson p "$$" '[.[] | .pid = $p]' "$ST/agents.json" >"$ST/a.tmp" && mv "$ST/a.tmp" "$ST/agents.json"
+LIVE_RC=$(cleanup_pass removed "$KSEAL")
+case "$LIVE_RC" in 3) pass "a job still running: the pass exits 3, live" ;; *) fail "a job still running: the pass exits 3, live" "exit $LIVE_RC: $(tail -1 "$T/pass.out")" ;; esac
+tick --with-data '{"destroyed":"live","pass_exit":"3"}'
+eq  "live: record, no defect" "record 0" "$(at) $(visits_to teardown_defect | grep -c .)"
+nothing_removed "live"
+no_surface "live"
+
+cfixture
+printf '{"state":"OPEN","mergeCommit":null}\n' >"$ST/pr-600.json"
+eq  "a pass that refuses exits 1" 1 "$(cleanup_pass removed "$KSEAL")"
+tick --with-data '{"destroyed":"defect","pass_exit":"1","pass_last":"teardown-pass: refused: acme/widgets#600 is not merged"}'
+eq  "defect: record by way of teardown_defect, one entry" "record 1 1" "$(at) $(visits_to teardown_defect | grep -c .) $(cat "$ST/cost.log" | grep -c entry)"
+nothing_removed "defect"
+no_surface "defect"
 
 echo
 echo "teardown-pass engine: $PASS passed, $FAIL failed"

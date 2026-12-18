@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # teardown-handoff_test.sh -- the handoff seal's refusals for a stopped unit.
 #
-# Runs `teardown-handoff.sh --seal` in a plugin tree whose inventory reader
-# (teardown-verdict.sh) is a stand-in printing a durable verdict, with the
+# Runs `teardown-handoff.sh --seal` in a plugin tree whose instance lookup
+# (teardown-locate.sh) is a stand-in printing the listed instance, with the
 # koto stand-in (testdata/koto) holding teardown_topic, a coord-log.sh
 # stand-in for the seals and the teardown evidence, and stand-ins for
 # state-holding.sh, niwa, claude and gh. A durable, merged, handed-off
@@ -70,11 +70,11 @@ cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$HERE/state-common.sh
 mkdir -p "$T/plugin/scripts/lib"
 cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/"
 
-# teardown-verdict.sh read: the sealed inventory, durable, for the instance;
-# with $ST/inventory-rc, it answers that code (5: the inventory says absent).
-cat >"$S/teardown-verdict.sh" <<'EOF'
+# teardown-locate.sh: the instance niwa lists for the topic; with
+# $ST/inventory-rc, it answers that code (5: niwa lists none).
+cat >"$S/teardown-locate.sh" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = read ] || exit 64
+[ "$1" = --session ] || exit 64
 cat "$ST/inventory"
 [ -f "$ST/inventory-rc" ] && exit "$(cat "$ST/inventory-rc")"
 exit 0
@@ -177,7 +177,7 @@ fixture() {
     N=$((N + 1))
     export ST="$T/state-$N"
     mkdir -p "$ST/ctx"
-    printf 'durable\ninstance %s\ntopic w5\n' "$INST" >"$ST/inventory"
+    printf 'found\ninstance %s\ntopic w5\n' "$INST" >"$ST/inventory"
     printf '{"teardown":"stopped","handoff":"%s"}' "$URL" >"$ST/teardown-ev"
     printf '{"worker":"w5","unit":"#591","repo":"acme/widgets","branch":"feat/w5"}\n' >"$ST/row.json"
     printf '[{"name":"tsuku+w5","path":"%s","session_name":"w5-1a2b3c4d","dispatch_id":"dsp-01"}]\n' "$INST" >"$ST/niwa.json"
@@ -215,8 +215,8 @@ fixture
 OUT=$(seal); RC=$?
 eq  "ready: exit 0" 0 "$RC"
 case "$OUT" in "handoff-ready keyseal:7:"*) ok "ready: prints handoff-ready with the verdict's key seal" ;; *) bad "ready: prints handoff-ready with the verdict's key seal" "$OUT $(cat "$T/seal.err")" ;; esac
-eq  "ready: the verdict names the topic, instance, job, transcript, pull request, handoff, dispatch id and inventory" \
-    "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|pr acme/widgets#600 $MERGE|handoff $URL|dispatch dsp-01|inventory sealed:6:$(printf '%064d' 0)" \
+eq  "ready: the verdict names the topic, instance, job, transcript, pull request, handoff, dispatch id" \
+    "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|pr acme/widgets#600 $MERGE|handoff $URL|dispatch dsp-01" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "ready: nothing else ran" "" "$(cat "$ST/calls")"
 
@@ -484,7 +484,7 @@ cseal() {
     RC=$?
     export PATH="$saved"
 }
-RVERDICT="ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -|inventory sealed:6:$(printf '%064d' 0)"
+RVERDICT="ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -"
 
 # 300 unrelated sessions, the worker's own, and a decoy that names the slug
 # but records a directory outside the workspace root.
@@ -537,7 +537,7 @@ printf '{"type":"user","timestamp":"2026-10-01T09:00:00.000Z","cwd":"%s","sessio
 cseal
 eq  "removed, no koto session store: exit 0" 0 "$RC"
 eq  "removed, no koto session store: the path and job come from the transcript" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 rm -rf "$RPD"
 
@@ -598,7 +598,7 @@ cseal
 eq  "removed, no handoff comment: exit 0" 0 "$RC"
 case "$OUT" in "handoff-ready keyseal:7:"*) ok "removed, no handoff comment: prints handoff-ready" ;; *) bad "removed, no handoff comment: prints handoff-ready" "$OUT $(cat "$T/seal.err")" ;; esac
 eq  "removed, no handoff comment: the verdict says handoff none" \
-    "ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff none|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "removed, no handoff comment: nothing else ran" "" "$(cat "$ST/calls")"
 
@@ -617,7 +617,7 @@ nfixture() {
     mkdir -p "$RPD"
     printf '{"type":"user","timestamp":"2026-10-01T09:00:00.000Z","cwd":"%s","sessionId":"%s"}\n' "$RINST" "$RSID" >"$RPD/$RSID.jsonl"
 }
-NVERDICT="ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)"
+NVERDICT="ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff none|dispatch -"
 nfixture
 cseal
 eq  "removed, no handoff comment, the worker's transcript left: exit 0" 0 "$RC"
@@ -681,7 +681,7 @@ cseal
 eq  "removed, no handoff comment, nothing merged: exit 0" 0 "$RC"
 case "$OUT" in "handoff-ready keyseal:7:"*) ok "removed, no handoff comment, nothing merged: prints handoff-ready" ;; *) bad "removed, no handoff comment, nothing merged: prints handoff-ready" "$OUT $(cat "$T/seal.err")" ;; esac
 eq  "removed, no handoff comment, nothing merged: the verdict says pr none and handoff none" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "removed, no handoff comment, nothing merged: nothing else ran" "" "$(cat "$ST/calls")"
 # The same with the worker's koto session moved a minute ago: live, refused.
@@ -697,7 +697,7 @@ printf '[]\n' >"$ST/merged.json"
 jq -c '.branch = ""' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
 cseal
 eq  "removed, no branch, no handoff comment: the verdict says pr none and handoff none" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 # And with a handoff comment on its issue: ready, `branch none` beside it.
 nfixture
@@ -707,7 +707,7 @@ printf '{"teardown":"removed","handoff":"https://github.com/acme/widgets/issues/
 printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"findings"}\n' >"$ST/comment-1005.json"
 cseal
 eq  "removed, no branch, a handoff comment on the issue: ready with branch none and pr none" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|branch none|pr none|handoff https://github.com/acme/widgets/issues/591#issuecomment-1005|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|branch none|pr none|handoff https://github.com/acme/widgets/issues/591#issuecomment-1005|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 # A removed unit whose evidence carries a link, with nothing merged, refuses
 # as before.
@@ -769,7 +769,7 @@ ofixture() {
     printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"findings, and why no pull request"}\n' >"$ST/comment-1005.json"
     : >"$ST/reads"
 }
-OTAIL="handoff $IURL|dispatch dsp-01|inventory sealed:6:$(printf '%064d' 0)"
+OTAIL="handoff $IURL|dispatch dsp-01"
 OHEAD="ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR"
 
 # No branch: ready, with branch none and pr none; no pull request is listed.

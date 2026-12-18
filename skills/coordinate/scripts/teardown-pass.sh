@@ -190,18 +190,21 @@
 #       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
 #       and reads the removed, held or could-not-check answer. Removed (exit 0)
 #       is confirmed against both listings, and RESULT says done. Could-not-
-#       check (11) ends the pass `incomplete at ask`, exit 2, the unit left
-#       live; so does a defect (12), which nothing yet returns.
-#       A held answer (10) is put on the record by teardown-ask.sh, naming
+#       check (11) ends the pass `incomplete at ask`, exit 5, the unit left
+#       live and asked again on a later pass; a defect (12) ends it `incomplete
+#       at ask`, exit 2, with its entry already on the record.
+#       Before the first ask, unit-files.sh adds the files the unit's pull
+#       requests carry to coord/unit_files/<topic>, the list an act that has to
+#       commit uncommitted work reads. A held answer (10) is put on the record by teardown-ask.sh, naming
 #       each held item, and gets one round of acts (teardown-act.sh: a release
 #       on a merged pull request's proof, a push to the URL the unit's row
 #       recorded, a commit of uncommitted work first, or `niwa stop` on the
 #       unit's own session; nothing for an item the coordinator didn't cause
 #       or a unit whose dispatch id niwa's listing doesn't match) and then one
 #       more ask, never a third. That answer ends the act: removed is
-#       confirmed as above, still held ends the pass `incomplete at ask`
-#       (exit 2) naming the items, and when no act ran it ends there without
-#       a second ask. The second held answer goes on to the accounting
+#       confirmed as above, and when no act ran, or none succeeded, the pass
+#       ends `incomplete at ask` (exit 2) naming the items, without a second
+#       ask. A second held answer after the acts goes on to the accounting
 #       (account_and_discard): each held item gets a reason or none. A commits
 #       item has one when its pull request, read again from GitHub, merged at
 #       the verdict's commit and its head is the branch's head (the merged
@@ -268,10 +271,14 @@
 # <step>: <why>` or, with --cleanup, `teardown-pass: live: <why>`. File contents are never printed, only paths and hashes.
 #
 # Exit codes (run): 0 done; 1 refused, nothing removed; 2 incomplete, after
-# the destroy began; 3 live (--cleanup only: the worker's job is still
-# running, so a record entry says so, niwa is not asked and nothing is
-# archived); 4 kept (--cleanup only: a held item has no reason to be
-# discarded, the unit stays on disk with a `Teardown kept:` finding); 64 usage. An incomplete destroy, niwa's refusal among
+# the destroy began (with --cleanup: the ask or a later step ended with a
+# defect, a lineage that didn't match, or a failed step); 3 live (--cleanup
+# only: the worker's job is still running, so a record entry says so, niwa is
+# not asked and nothing is archived); 4 kept (--cleanup only: a held item has
+# no reason to be discarded, the unit stays on disk with a `Teardown kept:`
+# finding); 5 asked again later (--cleanup only: niwa could not check the
+# instance and the third consecutive could-not-check is not yet reached; the
+# unit is left live); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
@@ -944,6 +951,12 @@ cleanup_ask() {
     # gets one round of acts (teardown-act.sh) and then one more ask, never a
     # third: still held after that ends the pass with the items named.
     STEP=ask
+    # The files the unit's pull requests carry go into coord/unit_files/<topic>
+    # before the first ask, so an act that has to commit a held unit's
+    # uncommitted work can add them. A list that can't be had changes nothing
+    # here: the act then adds no untracked file.
+    bash "$HERE/unit-files.sh" --session "$SESSION" --topic "$TOPIC" </dev/null >"$T/uf.out" 2>"$T/uf.err" \
+        || say "the unit's file list was not refreshed: $(tail -n 1 "$T/uf.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
     ask_niwa
     if [ "$ARC" = 10 ]; then
         act_on_held
@@ -962,7 +975,10 @@ cleanup_ask() {
     fi
     case $ARC in
         0) ;;
-        10 | 11 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
+        # Could-not-check, not yet a third in a row: the unit is left live and
+        # asked again on a later pass, so it has an exit of its own (5).
+        11) incomplete_as 5 incomplete "${ASKLINE:-niwa could not check the instance}" ;;
+        10 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
         *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
     esac
     if [ -e "$IPATH" ] || [ -L "$IPATH" ]; then
