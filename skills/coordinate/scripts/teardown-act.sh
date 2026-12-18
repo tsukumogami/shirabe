@@ -136,8 +136,12 @@ case "/$ROWREPO/" in */./* | */../*) lineage_fail "the unit's row names no repos
 URL="https://github.com/$ROWREPO.git"
 
 # ---------------------------------------------------------------------------
-# git, one way. No hook, fsmonitor, pager or transport runs; a push opens https
-# for its own call and rewrites nothing.
+# git, one way. The clone is the worker's: its own configuration (clean
+# filters, proxies, ssh commands, rewrites) and attributes must never run. So
+# nothing here uses a command that applies them to the clone's files, and the
+# push is made from a throwaway repository of ours that borrows the clone's
+# objects, never from the clone. Beyond that, no hook, fsmonitor, pager or
+# transport runs, and a push opens https for its own call and rewrites nothing.
 hg() {
     local d=$1
     shift
@@ -145,15 +149,37 @@ hg() {
         dc_with_deadline "$ACT_SECS" "$GIT" --no-pager --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null \
         -c protocol.allow=never -c log.showSignature=false -c commit.gpgsign=false -C "$d" "$@"
 }
+# hg_in: the same call without the background deadline, for the one command
+# that reads a list on stdin (a background job's stdin is /dev/null).
+hg_in() {
+    local d=$1
+    shift
+    GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' \
+        "$GIT" --no-pager --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null \
+        -c protocol.allow=never -c log.showSignature=false -c commit.gpgsign=false -C "$d" "$@"
+}
+# hg_push <clone dir> <branch>: pushes the branch's commit from a bare
+# repository made here, whose only link to the clone is its objects directory
+# (an alternate). The clone's config, attributes and hooks are never read. gh
+# is the credential helper, as github-refs.sh has it, so a private repository
+# the gh login can write is pushed on a host with no other helper.
 hg_push() {
-    local d=$1 b=$2 helper
+    local d=$1 b=$2 helper sha obj gd
+    sha=$(hg "$d" rev-parse -q --verify "refs/heads/$b^{commit}" 2>/dev/null) || return 1
+    obj=$(hg "$d" rev-parse --git-path objects 2>/dev/null) || return 1
+    case "$obj" in /*) ;; *) obj="$d/$obj" ;; esac
+    gd="$T/push.git"
+    rm -rf "$gd"
+    "$GIT" init -q --bare --template= "$gd" >/dev/null 2>&1 || return 1
+    printf '%s\n' "$obj" >"$gd/objects/info/alternates" || return 1
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$GIT" --git-dir="$gd" -c core.hooksPath=/dev/null update-ref "refs/heads/$b" "$sha" || return 1
     helper="!$(printf '%q' "$GH") auth git-credential"
     GIT_ALLOW_PROTOCOL=https GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' \
         dc_with_deadline "$ACT_SECS" "$GIT" --no-pager --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null \
         -c protocol.allow=never -c protocol.https.allow=always \
         -c "url.$URL.insteadOf=$URL" -c "url.$URL.pushInsteadOf=$URL" \
         -c core.askPass= -c credential.interactive=false -c credential.helper= \
-        -c "credential.helper=$helper" -C "$d" \
+        -c "credential.helper=$helper" --git-dir="$gd" \
         push --no-verify "$URL" "refs/heads/$b:refs/heads/$b"
 }
 
@@ -185,37 +211,88 @@ note_act() { ACTED="${ACTED:+$ACTED; }$1"; DONE=$((DONE + 1)); entry "acted on $
 note_no() { ACTED="${ACTED:+$ACTED; }no act: $1"; entry "no act on $INSTANCE: $1."; say "no act: $1"; }
 
 # commit_dirty <repo> <dir> <branch>: 0 committed (or nothing left to commit),
-# 1 refused or failed.
+# 1 refused or failed. Only plumbing that applies no filter runs on the
+# worker's files: what changed is found by hashing each tracked file as it is
+# and comparing it to the index, never through a command that runs the clone's
+# clean filters (ls-files -m, status, add, commit -a).
 commit_dirty() {
-    local repo=$1 d=$2 b=$3 p cur listed n=0 refused=""
+    local repo=$1 d=$2 b=$3 p cur n=0 refused="" mode sha tree parent new ixp
     cur=$(hg "$d" symbolic-ref --short -q HEAD 2>/dev/null) || cur=""
     [ "$cur" = "$b" ] || { note_no "$repo has $cur checked out, not the unit's branch $b"; return 1; }
-    : >"$T/paths"
-    # Tracked files that changed (worktree or index), then untracked files the
-    # unit's record lists. Nothing else is ever added.
-    { hg "$d" ls-files -m -d -z; hg "$d" diff --cached --name-only -z; } 2>/dev/null | tr '\0' '\n' | sed '/^$/d' | sort -u >"$T/tracked"
+    # The tracked regular files, as the index has them: sha, then path.
+    hg "$d" ls-files -s -z 2>/dev/null | tr '\0' '\n' \
+        | awk -F'\t' '{ split($1, a, " "); if (a[3] == 0 && (a[1] == "100644" || a[1] == "100755")) print a[2] "\t" $2 }' >"$T/index"
+    : >"$T/present"; : >"$T/deleted"
+    while IFS=$'\t' read -r sha p; do
+        case "$p" in '' | /* | ../* | */../* | .. | -*) continue ;; esac
+        if [ -f "$d/$p" ] && [ ! -L "$d/$p" ]; then printf '%s\n' "$p" >>"$T/present"
+        elif [ ! -e "$d/$p" ] && [ ! -L "$d/$p" ]; then printf '%s\n' "$p" >>"$T/deleted"
+        fi
+    done <"$T/index"
+    # Tracked files whose content differs from the index entry.
+    : >"$T/changed"
+    if [ -s "$T/present" ]; then
+        hg_in "$d" hash-object --no-filters --stdin-paths <"$T/present" >"$T/hashes" 2>/dev/null || { note_no "git hash-object failed in $repo"; return 1; }
+        paste "$T/hashes" "$T/present" | while IFS=$'\t' read -r sha p; do
+            grep -qxF "$sha	$p" "$T/index" || printf '%s\n' "$p" >>"$T/changed"
+        done
+    fi
+    # Untracked files the unit's record lists, when they are regular files.
     "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null | sed -n "s|^$repo/||p" | sort -u >"$T/listed"
-    hg "$d" ls-files -o --exclude-standard -z 2>/dev/null | tr '\0' '\n' | sed '/^$/d' | sort -u >"$T/untracked"
-    listed=$(comm -12 "$T/untracked" "$T/listed")
-    { cat "$T/tracked"; printf '%s\n' "$listed"; } | sed '/^$/d' | sort -u >"$T/paths"
+    : >"$T/listed_ok"
     while IFS= read -r p; do
-        case "$p" in /* | ../* | */../* | .. | -*) refused="$refused $p"; continue ;; esac
+        case "$p" in '' | /* | ../* | */../* | .. | -*) refused="$refused $p"; continue ;; esac
+        [ -f "$d/$p" ] && [ ! -L "$d/$p" ] && printf '%s\n' "$p" >>"$T/listed_ok"
+    done <"$T/listed"
+    # Paths already staged, which the commit takes as they stand.
+    hg "$d" diff-index --cached --name-only -z HEAD 2>/dev/null | tr '\0' '\n' >"$T/staged"
+    sort -u "$T/changed" "$T/deleted" "$T/listed_ok" "$T/staged" | sed '/^$/d' >"$T/paths"
+    while IFS= read -r p; do
         secret_name "$p" && refused="$refused $p"
     done <"$T/paths"
     if [ -n "$refused" ]; then
-        note_no "$repo has uncommitted work with a path that looks like a secret ($(printf '%s' "$refused" | clean 200)); nothing was committed"
+        note_no "$repo has uncommitted work with a path that looks like a secret or is not one this pass adds ($(printf '%s' "$refused" | clean 200)); nothing was committed"
         return 1
     fi
     n=$(grep -c . "$T/paths")
     [ "$n" -gt 0 ] || return 0
-    local args=()
-    while IFS= read -r p; do args[${#args[@]}]=$p; done <"$T/paths"
-    hg "$d" add -A -- "${args[@]}" >"$T/git.out" 2>&1 || { note_no "git add failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+    # Everything goes through a throwaway index loaded from the real index's
+    # entries, and the worktree's changes go into it by hash, with no filter.
+    # The clone's own index is never written until the commit exists: writing
+    # an index compares a file written in the same second by content, through
+    # the clone's clean filter.
+    rm -f "$T/idx"
+    hg "$d" ls-files -s -z >"$T/lsfiles" 2>"$T/git.out" \
+        && GIT_INDEX_FILE="$T/idx" hg_in "$d" update-index -z --index-info <"$T/lsfiles" >>"$T/git.out" 2>&1 \
+        || { note_no "git could not read the index of $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+    while IFS= read -r p; do
+        if grep -qxF "$p" "$T/deleted"; then
+            GIT_INDEX_FILE="$T/idx" hg "$d" update-index --force-remove -- "$p" >"$T/git.out" 2>&1 || { note_no "git update-index failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+        elif grep -qxF "$p" "$T/changed" || grep -qxF "$p" "$T/listed_ok"; then
+            sha=$(hg "$d" hash-object -w --no-filters -- "$p" 2>"$T/git.out") || { note_no "git hash-object failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+            mode=100644
+            [ -x "$d/$p" ] && mode=100755
+            GIT_INDEX_FILE="$T/idx" hg "$d" update-index --add --cacheinfo "$mode,$sha,$p" >"$T/git.out" 2>&1 || { note_no "git update-index failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+        fi
+    done <"$T/paths"
+    tree=$(GIT_INDEX_FILE="$T/idx" hg "$d" write-tree 2>"$T/git.out") || { note_no "git write-tree failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+    parent=$(hg "$d" rev-parse -q --verify HEAD 2>/dev/null) || { note_no "$repo has no commit to build on"; return 1; }
+    [ "$tree" != "$(hg "$d" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" ] || return 0
     # An identity only where none is configured.
-    local ident=()
-    [ -n "$(hg "$d" config --get user.email 2>/dev/null)" ] || ident=(-c user.name=teardown -c user.email=teardown@localhost)
-    hg "$d" ${ident[@]+"${ident[@]}"} commit --no-verify --no-gpg-sign -q -m "Work left in the instance when $TOPIC was retired" >"$T/git.out" 2>&1 \
-        || { note_no "git commit failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+    if [ -z "$(hg "$d" config --get user.email 2>/dev/null)" ]; then
+        export GIT_AUTHOR_NAME=teardown GIT_AUTHOR_EMAIL=teardown@localhost GIT_COMMITTER_NAME=teardown GIT_COMMITTER_EMAIL=teardown@localhost
+    fi
+    new=$(hg "$d" commit-tree "$tree" -p "$parent" -m "Work left in the instance when $TOPIC was retired" 2>"$T/git.out") \
+        || { note_no "git commit-tree failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+    hg "$d" update-ref -m "teardown: work left in the instance" "refs/heads/$b" "$new" "$parent" >"$T/git.out" 2>&1 \
+        || { note_no "git update-ref failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"; return 1; }
+    # The clone's index becomes the one the commit was made from, so the work
+    # no longer reads as uncommitted. The commit stands whether or not this works.
+    ixp=$(hg "$d" rev-parse --git-path index 2>/dev/null) || ixp=""
+    case "$ixp" in /*) ;; *) ixp="$d/$ixp" ;; esac
+    if [ -n "$ixp" ] && cp "$T/idx" "$ixp.teardown" 2>/dev/null; then
+        mv -f "$ixp.teardown" "$ixp" 2>/dev/null || rm -f "$ixp.teardown"
+    fi
     note_act "committed $n path(s) of $repo on $b"
     return 0
 }
@@ -318,8 +395,9 @@ while IFS=$'\037' read -r CLASS REPO BRANCH SESS; do
             if [ "$CLASS" = dirty ]; then
                 commit_dirty "$REPO" "$D" "$BRANCH" || continue
             fi
-            case " $PUSHED " in *" $REPO:$BRANCH "*) continue ;; esac
-            PUSHED="$PUSHED $REPO:$BRANCH"
+            HEADNOW=$(hg "$D" rev-parse -q --verify "refs/heads/$BRANCH" 2>/dev/null) || HEADNOW=""
+            case " $PUSHED " in *" $REPO:$BRANCH:$HEADNOW "*) continue ;; esac
+            PUSHED="$PUSHED $REPO:$BRANCH:$HEADNOW"
             push_branch "$REPO" "$D" "$BRANCH" ;;
         *) note_no "a held item of a kind this pass does not act on ($REPO)" ;;
     esac

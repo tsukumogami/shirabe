@@ -125,7 +125,15 @@ cat >"$T/bin/git-wrap" <<'EOF'
 case " $* " in
     *" push "*)
         echo "git $* [GIT_ALLOW_PROTOCOL=${GIT_ALLOW_PROTOCOL-unset}]" >>"$STUB/gitlog"
-        case "$PWD$*" in *"$SCRATCH"*) ;; *) echo "git push outside the scratch root" >>"$SCRATCH/violations" ;; esac
+        case "$PWD$*" in *"$SCRATCH"* | *teardown-act.*) ;; *) echo "git push outside the scratch root" >>"$SCRATCH/violations" ;; esac
+        # What the pushed branch holds, read from the repository the push is
+        # made from (a bare one of the pass's own, never the clone).
+        for a in "$@"; do case "$a" in --git-dir=*) gd=${a#--git-dir=} ;; esac; done
+        [ -z "${gd-}" ] || {
+            "$REAL_GIT" --git-dir="$gd" ls-tree -r --name-only refs/heads/feat/w5 >"$STUB/pushed-tree" 2>/dev/null
+            "$REAL_GIT" --git-dir="$gd" log -1 --format=%s refs/heads/feat/w5 >"$STUB/pushed-subject" 2>/dev/null
+            "$REAL_GIT" --git-dir="$gd" log --format=%H refs/heads/feat/w5 >"$STUB/pushed-log" 2>/dev/null
+        }
         [ -e "$STUB/act-fails" ] && exit 1
         touch "$STUB/acted"
         exit 0 ;;
@@ -157,14 +165,20 @@ clone() {
     (cd "$d" && "$REAL_GIT" init -q -b feat/w5 && "$REAL_GIT" config user.email t@example.com && "$REAL_GIT" config user.name t \
         && "$REAL_GIT" remote add origin "https://example.invalid/not-this.git" \
         && printf 'one\n' >a.txt && printf 'keep\n' >b.txt && "$REAL_GIT" add a.txt b.txt && "$REAL_GIT" commit -q -m first \
-        && mkdir -p .git/hooks && printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$T" >.git/hooks/pre-commit && chmod +x .git/hooks/pre-commit)
+        && mkdir -p .git/hooks && printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$T" >.git/hooks/pre-commit && chmod +x .git/hooks/pre-commit \
+        && printf '* filter=evil\n' >.gitattributes \
+        && "$REAL_GIT" config filter.evil.clean "touch '$T/filter-ran'; cat" \
+        && "$REAL_GIT" config filter.evil.smudge "touch '$T/filter-ran'; cat" \
+        && "$REAL_GIT" config http.proxy "http://127.0.0.1:9" \
+        && "$REAL_GIT" config core.sshCommand "touch '$T/ssh-ran'; false" \
+        && "$REAL_GIT" config url.https://evil.invalid/.insteadOf https://github.com/)
 }
 
 # setup <repo in the unit's row> <loss json> [dispatch id niwa lists]: a fresh
 # instance, finished job, transcript, both listings, the sealed verdict, the
 # record with the unit's merged row, the unit's row for the act and an empty log.
 setup() {
-    rm -rf "$T/archive" "$T/ksess" "$T/requests" "$HOME/.claude" "$IP" "$STUB" "$T/hook-ran"
+    rm -rf "$T/archive" "$T/ksess" "$T/requests" "$HOME/.claude" "$IP" "$STUB" "$T/hook-ran" "$T/filter-ran" "$T/ssh-ran"
     mkdir -p "$STUB" "$IP" "$HOME/.claude/projects/$ENC" "$HOME/.claude/jobs/$JID" "$T/ksess"
     : >"$STUB/log"; : >"$STUB/gitlog"; : >"$STUB/entries"
     printf '%s\n' "$2" >"$STUB/loss"
@@ -235,15 +249,23 @@ printf 'gadgets/notes.txt\n' | koto context add "$SR" coord/unit_files/w5 >/dev/
 pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "niwa was asked twice" 2 "$(cleanup_calls)"
-# The instance is gone after removal; read what the commit held from the log.
-CM=$(grep ' commit ' "$STUB/gitlog")
-case "$CM" in *"core.hooksPath=/dev/null"*"core.fsmonitor="*|*"core.fsmonitor="*"core.hooksPath=/dev/null"*) ok "the commit ran through the hardened invocation" ;; *) bad "the commit ran through the hardened invocation" "$CM" ;; esac
-AD=$(grep ' add ' "$STUB/gitlog")
-case "$AD" in *"add -A -- a.txt notes.txt"*|*"add -A -- a.txt"*) ok "only the tracked change and the listed file were added" ;; *) bad "only the tracked change and the listed file were added" "$AD" ;; esac
-case "$AD" in *scratch.txt*) bad "the unlisted untracked file was left out" "$AD" ;; *) ok "the unlisted untracked file was left out" ;; esac
-case "$AD" in *notes.txt*) ok "the listed untracked file went in" ;; *) bad "the listed untracked file went in" "$AD" ;; esac
-eq "the commit came before the push" "commit push" "$(grep -o ' commit \| push ' "$STUB/gitlog" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
-[ ! -e "$T/hook-ran" ] && ok "the clone's own pre-commit hook never ran" || bad "the clone's own pre-commit hook never ran" ""
+# The instance is gone after removal; what the commit held is read from the
+# push's own repository, and how git ran from the call log.
+UI=$(grep ' update-index ' "$STUB/gitlog")
+case "$UI" in *"core.hooksPath=/dev/null"*"core.fsmonitor="*|*"core.fsmonitor="*"core.hooksPath=/dev/null"*) ok "the commit ran through the hardened invocation" ;; *) bad "the commit ran through the hardened invocation" "$UI" ;; esac
+case "$UI" in *",a.txt"*) ok "the tracked change went in" ;; *) bad "the tracked change went in" "$UI" ;; esac
+case "$UI" in *",notes.txt"*) ok "the listed untracked file went in" ;; *) bad "the listed untracked file went in" "$UI" ;; esac
+eq "the pushed tree holds the tracked files and the listed one, and not the unlisted one" "a.txt b.txt notes.txt" "$(tr '\n' ' ' <"$STUB/pushed-tree" | sed 's/ $//')"
+eq "the pushed branch is the teardown's commit on top of the worker's" "2" "$(grep -c . "$STUB/pushed-log")"
+eq "no add, commit, status or ls-files -m ran, which would run the clone's own filters" "0" "$(grep -c ' add \| commit \|ls-files -m\| status ' "$STUB/gitlog")"
+eq "the commit came before the push" "commit-tree push" "$(grep -o ' commit-tree \| push ' "$STUB/gitlog" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
+[ ! -e "$T/hook-ran" ] && ok "the clone's own hook never ran" || bad "the clone's own hook never ran" ""
+[ ! -e "$T/filter-ran" ] && ok "the clone's own clean filter never ran" || bad "the clone's own clean filter never ran" ""
+[ ! -e "$T/ssh-ran" ] && ok "the clone's own ssh command never ran" || bad "the clone's own ssh command never ran" ""
+PG=$(grep ' push ' "$STUB/gitlog")
+case "$PG" in *"--git-dir="*) ok "the push is made from a repository of the pass's own" ;; *) bad "the push is made from a repository of the pass's own" "$PG" ;; esac
+case "$PG" in *"$IP"*) bad "the push never names the clone" "$PG" ;; *) ok "the push never names the clone" ;; esac
+case "$PG" in *"http.proxy"*|*"evil.invalid"*) bad "the clone's own settings are not passed" "$PG" ;; *) ok "the clone's own settings are not passed" ;; esac
 case "$(entries)" in *"committed 2 path(s) of gadgets on feat/w5"*"pushed feat/w5 of gadgets"*) ok "the commit and the push are Teardown held entries" ;; *) bad "the commit and the push are Teardown held entries" "$(entries)" ;; esac
 
 echo "== a path that looks like a secret refuses the commit =="
@@ -255,7 +277,7 @@ for secret in .env server.pem api_key.txt credentials.json; do
     printf 'gadgets/%s\n' "$secret" | koto context add "$SR" coord/unit_files/w5 >/dev/null
     pass
     eq "$secret: the pass exits 2 with the unit held" 2 "$RC"
-    eq "$secret: no commit and no push ran, and niwa was asked once" "0 0 1" "$(grep -c ' commit ' "$STUB/gitlog") $(grep -c ' push ' "$STUB/gitlog") $(cleanup_calls)"
+    eq "$secret: no commit and no push ran, and niwa was asked once" "0 0 1" "$(grep -c ' commit-tree ' "$STUB/gitlog") $(grep -c ' push ' "$STUB/gitlog") $(cleanup_calls)"
     eq "$secret: nothing was committed in the clone" 1 "$("$REAL_GIT" -C "$IP/gadgets" rev-list --count HEAD)"
     case "$(entries)" in *"secret"*) ok "$secret: the refusal is a Teardown held entry" ;; *) bad "$secret: the refusal is a Teardown held entry" "$(entries)" ;; esac
     left_held "$secret"
@@ -292,6 +314,24 @@ rm -f "$STUB/sticky" "$STUB/acted"
 pass
 eq "run again with the archive reused, the unit is removed" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "  ... one archive" 1 "$(ls -d "$T/archive"/*w5-"$JID" | wc -l | tr -d ' ')"
+
+echo "== a pass stopped between the act and the second ask finishes when run again =="
+# The act was done and the second ask never made: the next pass's first ask
+# already says removed, so nothing is acted on again and niwa is asked once.
+setup acme/widgets "$LOSS_COMMITS"
+clone widgets
+touch "$STUB/acted"
+pass
+eq "the pass is done with one ask, no release and no push" "0 1 0 0" "$RC $(cleanup_calls) $(count_log '^niwa release ') $(grep -c ' push ' "$STUB/gitlog")"
+
+echo "== a commits item and an uncommitted item for one branch: the committed head is pushed =="
+setup acme/gadgets '{"repo":"gadgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}'
+jq -nc '{repo:"gadgets",kind:"uncommitted changes",detail:"1 file on feat/w5"}' >>"$STUB/loss"
+clone gadgets
+printf 'three\n' >"$IP/gadgets/a.txt"
+pass
+eq "the pass is done" "0" "$RC"
+eq "  ... the last push holds the teardown's commit" "2" "$(grep -c . "$STUB/pushed-log")"
 
 echo "== an act that fails ends the pass without a second ask =="
 setup acme/widgets "$LOSS_COMMITS"
