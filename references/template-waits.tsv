@@ -255,3 +255,19 @@ skills/coordinate/koto-templates/coordinate.md	verify	not-waiting
 skills/coordinate/koto-templates/coordinate.md	verify_board	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	wait	marked	[{"kind":"event","event":"a worker's message, a request leg resolving, a tracked pull request's checks finishing, or a person's word","signal":{"kind":"watcher","name":"wait-watch"}}]		3
 skills/coordinate/koto-templates/coordinate.md	wait_leg	marked	[{"kind":"event","event":"the request leg being watched resolving","signal":{"kind":"watcher","name":"wait-watch"}}]		3
+koto-templates/doc-criteria/brief-rs-011.md	done	not-waiting			
+koto-templates/doc-criteria/brief-rs-011.md	grade	not-waiting			
+koto-templates/doc-criteria/brief-rs-012.md	done	not-waiting			
+koto-templates/doc-criteria/brief-rs-012.md	grade	not-waiting			
+koto-templates/doc-criteria/brief-rs-073.md	done	not-waiting			
+koto-templates/doc-criteria/brief-rs-073.md	grade	not-waiting			
+koto-templates/doc-criteria/design-rs-009.md	done	not-waiting			
+koto-templates/doc-criteria/design-rs-009.md	grade	not-waiting			
+koto-templates/doc-criteria/prd-rs-009.md	done	not-waiting			
+koto-templates/doc-criteria/prd-rs-009.md	grade	not-waiting			
+koto-templates/doc-criteria/prd-rs-013.md	done	not-waiting			
+koto-templates/doc-criteria/prd-rs-013.md	grade	not-waiting			
+koto-templates/doc-criteria/roadmap-rs-073.md	done	not-waiting			
+koto-templates/doc-criteria/roadmap-rs-073.md	grade	not-waiting			
+koto-templates/doc-criteria/strategy-rs-074.md	done	not-waiting			
+koto-templates/doc-criteria/strategy-rs-074.md	grade	not-waiting			

@@ -86,3 +86,18 @@ in the table above, and a listed terminal state carries the comment
 `# no wait: terminal (references/template-waits.md)` in its template. Run
 `scripts/check-template-waits.sh` with koto at shirabe's floor on `PATH` to
 confirm the TSV, this table and the compiled templates agree.
+
+The check also holds the rows to these rules:
+
+- Every `.md` file under a `koto-templates/` directory, except a
+  `.mermaid.md` diagram, is a template and has rows, so a new template can't
+  go unclassified.
+- A `next-instruction` item says a person's next reply ends the wait. It is
+  the whole list or absent, and never sits on a row with an `agent_option`:
+  a target only the agent knows is not a person's reply.
+- `agent_option` 3 goes on a marked row whose list has an `event` item, and 4
+  on a listed row.
+- `/coordinate`'s `wait` and `wait_leg` keep an `event` item carrying the
+  signal `{"kind":"watcher","name":"wait-watch"}`, the watcher `/coordinate`
+  starts to wake them, and no other state carries a signal.
+- A listed terminal state's block in its template has the comment above.

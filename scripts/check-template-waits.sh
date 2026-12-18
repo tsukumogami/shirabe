@@ -5,8 +5,10 @@
 # koto 0.56.0 lets a template state carry a `wait:` list, which koto records
 # as the session's declared wait on every tick that ends in the state. The TSV
 # classifies every state of shirabe's templates, one row per (template path,
-# state), and this check compiles each template the TSV names with the koto on
-# PATH and compares the compiled `.states` with the rows. It reads compiled
+# state). This check finds every koto template in the tree (each `.md` file
+# under a `koto-templates/` directory, its `.mermaid.md` diagrams aside),
+# compiles each template the TSV names with the koto on PATH, and compares
+# the compiled `.states` with the rows. It reads compiled
 # JSON rather than template source, so koto stays the only owner of the
 # template-to-JSON mapping, and compiling proves each template compiles on
 # that koto.
@@ -21,9 +23,14 @@
 #                 JSON; empty otherwise
 #   reason        for a listed row, terminal or never-ticked; empty otherwise
 #   agent_option  3 or 4 on a state that waits on a target only the agent
-#                 knows; empty otherwise
+#                 knows; empty otherwise. 3 is an event described in words,
+#                 so it goes on a marked row with an event item; 4 is a
+#                 state nobody ticks while it waits, so it goes on a listed
+#                 row
 #
 # Rules, each reported as `check-template-waits: <rule>: <template> <state>`:
+#   no-rows            a koto template in the tree has no row at all
+#                      (reported with the state `-`)
 #   unclassified       a compiled state has no row
 #   unknown-state      a row names no state of its template
 #   renamed            a template has exactly one unclassified state and
@@ -36,11 +43,21 @@
 #   bad-reason         a listed row's reason is neither terminal nor
 #                      never-ticked, or an unlisted row has a reason
 #   bad-option         agent_option is neither empty, 3 nor 4
+#   option-mismatch    agent_option 3 on a row that isn't marked with an
+#                      event item, or 4 on a row that isn't listed
 #   next-instruction   a row's list holds a next-instruction item beside
-#                      others: next-instruction is a person's reply, so it is
-#                      the whole list or absent
+#                      others, or on a row with an agent_option: the item
+#                      says a person's reply ends the wait, so it is the
+#                      whole list or absent, and never stands for a target
+#                      only the agent knows
 #   signal             a row's item names a signal other than the watcher
 #                      wait-watch on /coordinate's wait and wait_leg
+#   missing-signal     /coordinate's wait or wait_leg row has no event item
+#                      carrying the watcher wait-watch, the one waking
+#                      mechanism a shirabe template starts
+#   missing-comment    a row listed as terminal names a state whose block in
+#                      the template source lacks the line
+#                      `# no wait: terminal (references/template-waits.md)`
 #   marker-mismatch    a marked state's compiled wait differs from its row
 #   unexpected-marker  a state whose row isn't marked carries a wait
 #   not-terminal       a row listed as terminal names a state that isn't
@@ -49,7 +66,8 @@
 #                      listed row of the TSV does
 #   reason-mismatch    a listed row's reason differs from its table row's
 # A row that breaks the next-instruction or signal rule isn't compared with
-# its compiled wait as well, so one wrong row is one finding.
+# its compiled wait or checked against its agent_option as well, so one
+# wrong row is one finding.
 #
 # The document is references/template-waits.md. Its table of the states that
 # can't carry a marker starts at the line
@@ -137,10 +155,30 @@ esac
 jq -R -c 'split("\t") | {t: .[0], s: .[1], reason: .[2]}' "$T/doc.tsv" >"$T/doc.jsonl" \
     || die2 "cannot parse the table in $DOC"
 
-# Every template the TSV names, compiled; its states as JSON objects.
+# Every koto template in the tree, as a path relative to the root.
+(cd "$ROOT" && find . -type f -path '*/koto-templates/*' -name '*.md' ! -name '*.mermaid.md' \
+    -not -path './.git/*' -not -path './target/*') >"$T/found.txt" \
+    || die2 "cannot list the koto templates under $ROOT"
+sed 's|^\./||' "$T/found.txt" | jq -R -c . >"$T/found.jsonl" || die2 "cannot list the koto templates under $ROOT"
+
+# Every template the TSV names, compiled; its states as JSON objects. The
+# states whose block in the template source carries the terminal comment, one
+# JSON object each.
 : >"$T/states.jsonl"
+: >"$T/comments.jsonl"
 for tpl in $(jq -r '.t' "$T/rows.jsonl" | sort -u); do
     [ -r "$ROOT/$tpl" ] || die2 "cannot read the template $tpl"
+    awk -v t="$tpl" '
+        NR == 1 && $0 == "---" { fm = 1; next }
+        fm && $0 == "---" { exit }
+        fm && $0 == "states:" { st = 1; next }
+        st && /^[^ #]/ { st = 0; cur = "" }
+        st && /^  [A-Za-z0-9_]+:[ \t]*$/ { cur = $0; sub(/^  /, "", cur); sub(/:[ \t]*$/, "", cur); next }
+        st && cur != "" && /^[ \t]+# no wait: terminal \(references\/template-waits\.md\)[ \t]*$/ {
+            printf "%s\t%s\n", t, cur
+        }
+    ' "$ROOT/$tpl" | jq -R -c 'split("\t") | {t: .[0], s: .[1]}' >>"$T/comments.jsonl" \
+        || die2 "cannot read the comments of $tpl"
     compiled=$(cd "$ROOT" && koto template compile "$tpl" 2>"$T/compile.err") \
         || die2 "$tpl does not compile: $(tail -1 "$T/compile.err")"
     [ -r "$compiled" ] || die2 "koto template compile printed no readable path for $tpl"
@@ -151,17 +189,20 @@ for tpl in $(jq -r '.t' "$T/rows.jsonl" | sort -u); do
 done
 
 jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" \
-    --slurpfile doc "$T/doc.jsonl" '
+    --slurpfile doc "$T/doc.jsonl" --slurpfile found "$T/found.jsonl" \
+    --slurpfile comments "$T/comments.jsonl" '
     def find($rule; $t; $s): "\($rule)\t\($t)\t\($s)";
-    def allowed_signal($t; $s; $sig):
-        $sig == {kind: "watcher", name: "wait-watch"}
-        and $t == "skills/coordinate/koto-templates/coordinate.md"
-        and ($s == "wait" or $s == "wait_leg");
+    def coordinate: "skills/coordinate/koto-templates/coordinate.md";
+    def wait_watch: {kind: "watcher", name: "wait-watch"};
+    def watched($t; $s): $t == coordinate and ($s == "wait" or $s == "wait_leg");
+    def allowed_signal($t; $s; $sig): $sig == wait_watch and watched($t; $s);
 
     ($rows | map(.t) | unique) as $templates
     | ($rows | group_by([.t, .s])) as $groups
     # duplicates
     | ($groups[] | select(length > 1) | .[0] | find("duplicate-row"; .t; .s)),
+    # templates in the tree that no row names
+    ( ($found | unique) - $templates | .[] | find("no-rows"; .; "-") ),
     # coverage, per template
     ( $templates[] as $t
       | ([$states[] | select(.t == $t) | .s]) as $cs
@@ -178,6 +219,13 @@ jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" \
     ( $groups[] | .[0] as $r
       | ([$states[] | select(.t == $r.t and .s == $r.s)] | first) as $c
       | select($c != null)
+      | (if $r.cat == "marked" then ($r.json | try fromjson catch "\u0000bad")
+         else null end) as $w
+      | (($w | type) == "array") as $list
+      | ($list and ([$w[] | select(.kind == "next-instruction")] | length) > 0
+         and ($w != [{kind: "next-instruction"}] or ($r.opt | IN("3", "4")))) as $ni_broken
+      | ($list and ([$w[] | select(has("signal")) | .signal
+                     | select(allowed_signal($r.t; $r.s; .) | not)] | length) > 0) as $sig_broken
       | if ($r.cat | IN("marked", "listed", "not-waiting") | not) then
             find("bad-category"; $r.t; $r.s)
         else
@@ -185,23 +233,32 @@ jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" \
                   (if ($r.reason | IN("terminal", "never-ticked")) then empty
                    else find("bad-reason"; $r.t; $r.s) end),
                   (if $r.reason == "terminal" and ($c.terminal != true)
-                   then find("not-terminal"; $r.t; $r.s) else empty end)
+                   then find("not-terminal"; $r.t; $r.s)
+                   elif $r.reason == "terminal"
+                        and ([$comments[] | select(.t == $r.t and .s == $r.s)] | length) == 0
+                   then find("missing-comment"; $r.t; $r.s)
+                   else empty end)
               elif $r.reason != "" then find("bad-reason"; $r.t; $r.s)
               else empty end ),
-            ( if ($r.opt | IN("", "3", "4")) then empty
-              else find("bad-option"; $r.t; $r.s) end ),
+            ( if ($r.opt | IN("", "3", "4") | not) then find("bad-option"; $r.t; $r.s)
+              elif $ni_broken or $sig_broken then empty
+              elif $r.opt == "3"
+                   and ($list and ([$w[] | select(.kind == "event")] | length) > 0 | not)
+              then find("option-mismatch"; $r.t; $r.s)
+              elif $r.opt == "4" and $r.cat != "listed"
+              then find("option-mismatch"; $r.t; $r.s)
+              else empty end ),
             ( if $r.cat == "marked" then
-                  ($r.json | try fromjson catch "\u0000bad") as $w
-                  | if ($w | type) != "array" then find("bad-json"; $r.t; $r.s)
-                    elif ([$w[] | select(.kind == "next-instruction")] | length) > 0
-                         and $w != [{kind: "next-instruction"}] then
-                        find("next-instruction"; $r.t; $r.s)
-                    elif ([$w[] | select(has("signal")) | .signal
-                           | select(allowed_signal($r.t; $r.s; .) | not)] | length) > 0 then
-                        find("signal"; $r.t; $r.s)
-                    elif $w != $c.wait then find("marker-mismatch"; $r.t; $r.s)
-                    else empty end
+                  if $list | not then find("bad-json"; $r.t; $r.s)
+                  elif $ni_broken then find("next-instruction"; $r.t; $r.s)
+                  elif $sig_broken then find("signal"; $r.t; $r.s)
+                  elif watched($r.t; $r.s)
+                       and ([$w[] | select(.kind == "event" and .signal == wait_watch)] | length) == 0
+                  then find("missing-signal"; $r.t; $r.s)
+                  elif $w != $c.wait then find("marker-mismatch"; $r.t; $r.s)
+                  else empty end
               elif $r.json != "" then find("bad-json"; $r.t; $r.s)
+              elif watched($r.t; $r.s) then find("missing-signal"; $r.t; $r.s)
               elif $c.wait != null then find("unexpected-marker"; $r.t; $r.s)
               else empty end )
         end ),

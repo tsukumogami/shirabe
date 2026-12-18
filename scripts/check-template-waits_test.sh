@@ -8,21 +8,31 @@
 #     green real tree is not a check that finds nothing):
 #       /deliver's scope_run marker removed           marker-mismatch
 #       /work-on's ci_monitor marker removed          marker-mismatch
-#       a next-instruction item on /work-on's         next-instruction
-#         verification, template and row both edited
+#       a lone next-instruction item on /work-on's    next-instruction
+#         verification, which keeps its agent
+#         option, template and row both edited
 #       a marker added to a not-waiting state         unexpected-marker
 #       a state renamed in a template                 renamed
 #       a TSV row deleted                             unclassified
+#       a template with no rows (a .mermaid.md       no-rows
+#         diagram beside it isn't one)
 #       a next-instruction item added beside others   next-instruction
 #       a signal other than /coordinate's wait-watch  signal
+#       wait-watch dropped from /coordinate's         missing-signal
+#         wait_leg, template and row both edited
+#       the terminal comment dropped from /deliver's  missing-comment
+#         done
 #       an agent option other than 3 or 4             bad-option
+#       agent option 3 on a row with no event item    option-mismatch
+#       agent option 4 on a marked row                option-mismatch
 #       a listed row's reason other than terminal     bad-reason
 #         or never-ticked
 #       a listed row dropped from the document's     undocumented
 #         table
 #       a table row for a state that isn't listed     not-listed
 #       a table row's reason changed                  reason-mismatch
-#   agent option 3, and reason never-ticked, each accepted: exit 0
+#   agent option 4 on a listed row, and reason never-ticked, each accepted:
+#     exit 0 (the real tree carries option 3 on event rows)
 #   the check can't decide (exit 2): no koto on PATH, a template that doesn't
 #     compile, a TSV that is missing or has the wrong header, a document
 #     whose table header is gone
@@ -177,10 +187,10 @@ edit "$R/$WORKON" awk '
 run_check "$R"
 expect_one "ci_monitor's marker removed" marker-mismatch "$WORKON" ci_monitor
 
-# A next-instruction item put on /work-on's verification. koto refuses to
-# compile one beside another item, so the template's event item becomes a lone
-# next-instruction and the row lists it beside the event: the row breaks the
-# rule, and isn't compared with the template as well.
+# verification's event item replaced by a lone next-instruction item, in the
+# template and the row alike, with the row's agent option 3 kept. The list is
+# well formed and agrees with the template, so the one rule it breaks is that a
+# target only the agent knows is never a person's reply.
 R=$(mkcopy verification-next-instruction)
 edit "$R/$WORKON" awk '
     $0 == "      - kind: event" { held = $0; next }
@@ -191,25 +201,65 @@ edit "$R/$WORKON" awk '
         next
     }
     { print }'
-edit "$R/$TSV_REL" sed "s|^\($WORKON	verification	marked	.*}\)\]	|\1,{\"kind\":\"next-instruction\"}]	|"
+edit "$R/$TSV_REL" sed "s|^\($WORKON	verification	marked	\)[^	]*	|\1[{\"kind\":\"next-instruction\"}]	|"
 run_check "$R"
-expect_one "a next-instruction item on verification" next-instruction "$WORKON" verification
+expect_one "a lone next-instruction item on verification, agent option kept" next-instruction "$WORKON" verification
 
-# The agent_option and reason columns, which later templates' rows use: an
-# option other than 3 or 4, and a listed row's reason other than terminal or
-# never-ticked, are each refused; 3 and never-ticked are each accepted.
+# A template with no rows: a copy of /deliver's under another directory, with
+# a .mermaid.md diagram beside it that the check must not count as a template.
+R=$(mkcopy no-rows)
+mkdir -p "$R/koto-templates/extra"
+cp "$REPO/$DELIVER" "$R/koto-templates/extra/extra.md"
+cp "$REPO/$DELIVER" "$R/koto-templates/extra/extra.mermaid.md"
+run_check "$R"
+expect_one "a template with no rows" no-rows koto-templates/extra/extra.md -
+
+# wait-watch dropped from /coordinate's wait_leg, in the template and the row
+# alike: the marker agrees, and the state still has to keep its signal.
+COORDINATE=skills/coordinate/koto-templates/coordinate.md
+R=$(mkcopy no-signal)
+edit "$R/$COORDINATE" awk '
+    $0 == "        signal: {kind: watcher, name: wait-watch}" && ++n == 2 { next }
+    { print }'
+edit "$R/$TSV_REL" sed "s|^\($COORDINATE	wait_leg	.*\),\"signal\":{\"kind\":\"watcher\",\"name\":\"wait-watch\"}|\1|"
+run_check "$R"
+expect_one "wait-watch dropped from wait_leg" missing-signal "$COORDINATE" wait_leg
+
+# The terminal comment dropped from /deliver's done, its first listed terminal
+# state.
+R=$(mkcopy no-comment)
+edit "$R/$DELIVER" awk '
+    $0 ~ /^[ \t]+# no wait: terminal / && ++n == 1 { next }
+    { print }'
+run_check "$R"
+expect_one "the terminal comment dropped from done" missing-comment "$DELIVER" done
+
+# The agent_option and reason columns: an option other than 3 or 4, 3 on a row
+# with no event item, 4 on a row that isn't listed, and a listed row's reason
+# other than terminal or never-ticked are each refused; 4 on a listed row and
+# never-ticked are each accepted.
 R=$(mkcopy bad-option)
 edit "$R/$TSV_REL" sed "s|^\($DELIVER	confirm	.*\)	\$|\1	5|"
 run_check "$R"
 expect_one "an agent option other than 3 or 4" bad-option "$DELIVER" confirm
 
+R=$(mkcopy option-3-no-event)
+edit "$R/$TSV_REL" sed "s|^\($DELIVER	scope_run	.*\)	\$|\1	3|"
+run_check "$R"
+expect_one "agent option 3 on a row with a session item only" option-mismatch "$DELIVER" scope_run
+
+R=$(mkcopy option-4-marked)
+edit "$R/$TSV_REL" sed "s|^\($WORKON	verification	.*\)	3\$|\1	4|"
+run_check "$R"
+expect_one "agent option 4 on a marked row" option-mismatch "$WORKON" verification
+
 R=$(mkcopy good-option)
-edit "$R/$TSV_REL" sed "s|^\($DELIVER	confirm	.*\)	\$|\1	3|"
+edit "$R/$TSV_REL" sed "s|^\($DELIVER	done	listed	.*\)	\$|\1	4|"
 run_check "$R"
 if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
-    pass "agent option 3 on a marked row: exit 0, nothing on stderr"
+    pass "agent option 4 on a listed row: exit 0, nothing on stderr"
 else
-    fail "agent option 3 on a marked row: want exit 0 and no stderr, got exit $RC and [$ERR]"
+    fail "agent option 4 on a listed row: want exit 0 and no stderr, got exit $RC and [$ERR]"
 fi
 
 R=$(mkcopy bad-reason)
