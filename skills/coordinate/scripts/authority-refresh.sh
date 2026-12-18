@@ -37,9 +37,10 @@
 #   authority-refresh.sh --session S --from-detail F  record a read already made
 #   authority-refresh.sh --session S --from-start     record the start read
 # --session alone reads once, `posture-read.sh --session S --no-seal --detail`.
-# --from-detail records the detail another script's read wrote to F (the land
-# check's and the land step's, the close and release reads) and asks niwa
-# nothing. --from-start records coord/posture.json, the start read
+# --from-detail records the detail another script's read wrote to F and asks
+# niwa nothing: the land check's and the land step's merge reads, the roadmap
+# close's read, and need-check.sh's fresh read at each reserved step handed
+# back, which is how the close and release reads reach the record. --from-start records coord/posture.json, the start read
 # start_posture sealed, which reconcile-pass.sh passes on the start's pass,
 # once the run's record is found; it too asks niwa nothing.
 #
