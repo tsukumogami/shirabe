@@ -179,6 +179,9 @@
 #       is confirmed against both listings, and RESULT says done. Held (10) and
 #       could-not-check (11) end the pass `incomplete at ask`, exit 2, the
 #       unit left live; so does a defect (12), which nothing yet returns.
+#       A held answer is put on the record by teardown-ask.sh, naming each
+#       held item. A worker whose job is still running at step 2 is live:
+#       the pass records that, exits 3 and asks niwa nothing.
 #       `niwa destroy` and `claude rm` are never run. With a removed verdict
 #       the flag changes nothing: that pass removes nothing.
 #   teardown-pass.sh confirm --session <s>
@@ -218,11 +221,13 @@
 #       the pass.
 #
 # Output (run): progress lines, then one last line `teardown-pass: done
-# <archive>`, `teardown-pass: refused: <why>` or `teardown-pass: incomplete at
-# <step>: <why>`. File contents are never printed, only paths and hashes.
+# <archive>`, `teardown-pass: refused: <why>`, `teardown-pass: incomplete at
+# <step>: <why>` or, with --cleanup, `teardown-pass: live: <why>`. File contents are never printed, only paths and hashes.
 #
 # Exit codes (run): 0 done; 1 refused, nothing removed; 2 incomplete, after
-# the destroy began; 64 usage. An incomplete destroy, niwa's refusal among
+# the destroy began; 3 live (--cleanup only: the worker's job is still
+# running, so a record entry says so, niwa is not asked and nothing is
+# archived); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
@@ -563,8 +568,20 @@ else
         || refused "job $JOB is no longer the job of $IPATH with session $SID"
     # Finished by the same reading as the verdict's: the listing's state is
     # activity on current Claude Code, so it isn't read.
-    WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(printf '%s' "$AG" | jq -c --arg j "$JOB" '[.[] | select(.id == $j)][0]')") \
-        || refused "job $JOB is no longer finished: $WHY"
+    if ! WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(printf '%s' "$AG" | jq -c --arg j "$JOB" '[.[] | select(.id == $j)][0]')"); then
+        if [ "$CLEANUP" = 1 ]; then
+            # A worker that is still running is live, not a defect and not a
+            # question: the pass records it, asks niwa nothing, archives
+            # nothing and leaves the unit as it is for a later pass.
+            printf 'Teardown live: the worker of %s (job %s) is still running, so the pass left instance %s and its session as they were and asked niwa nothing. It is not a defect; a later pass looks again. No question was raised.\n' \
+                "$TOPIC" "$JOB" "$INAME" >"$T/live.entry"
+            bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/live.entry" </dev/null >"$T/live.out" 2>"$T/live.err" \
+                || say "no record entry for the live unit: $(tail -n 1 "$T/live.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+            say "live: $(printf '%s' "$WHY" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"
+            exit 3
+        fi
+        refused "job $JOB is no longer finished: $WHY"
+    fi
     NL=$(niwa_list) || refused "niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" '[.[] | select(.name == $n or .path == $p)] | length == 1 and .[0].name == $n and .[0].path == $p' >/dev/null \
         || refused "niwa no longer lists $INAME at $IPATH"

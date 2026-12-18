@@ -129,6 +129,22 @@ jq -c --arg a "$ANSWER" --arg w "$WHY" --arg i "$INSTANCE" '
 "$KOTO" context add "$SESSION" coord/teardown_answer.json --from-file "$T/answer.json" >/dev/null 2>"$T/koto.err" \
     || { say "cannot store the answer: $(tail -n 1 "$T/koto.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2; exit 2; }
 
+# A held answer is put on the record, once per ask, naming each item niwa
+# held the instance for (repository, kind and niwa's own detail, which is
+# where a commit is named). The words are niwa's, already cleaned and capped
+# in the stored answer; they are data in the entry, and nobody is asked. An
+# entry that can't be written doesn't change the answer: the stored document
+# still says held.
+if [ "$ANSWER" = held ]; then
+    jq -r --arg i "$INSTANCE" '
+        def item: [(.repo // ""), (.kind // ""), (.detail // ""), (.evidence // "")] | map(select(. != "")) | join(" ");
+        "Teardown held: niwa kept the instance \($i) and named \(.losses | length) held item(s): "
+        + (if (.losses | length) == 0 then "none listed" else (.losses | map(item) | join("; ")) end)
+        + ". The unit stays live and its row stays in the record. No question was raised."' "$T/answer.json" | cut -c1-1500 >"$T/held.entry"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/held.entry" </dev/null >"$T/held.out" 2>"$T/held.err" \
+        || say "no record entry for the held answer: $(tail -n 1 "$T/held.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+fi
+
 say "$ANSWER: $WHY"
 case "$ANSWER" in
     removed) exit 0 ;;
