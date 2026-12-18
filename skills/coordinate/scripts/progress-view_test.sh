@@ -197,10 +197,15 @@ eq_ "bound: other needs are worded as before" "credential: NPM_TOKEN" "$(needcel
 MO=(--merge-order plugin-sandbox,plugin-manifest --root)
 eq_ "root: a merge is for the person who started the run" "merge #14, for the person who started this run" "$(needcell 'reserved-step merge #14')"
 eq_ "root: a teardown too" "teardown #34, for the person who started this run" "$(needcell 'reserved-step teardown #34')"
-eq_ "root: a forced transition stays reserved for a person" "transition coordinate-manager-a-20260926T080000Z, reserved for a person" \
-    "$(needcell 'reserved-step transition coordinate-manager-a-20260926T080000Z')"
+eq_ "root: a wedged run's way forward is for the person who started the run, naming the state it skips" \
+    "transition coordinate-manager-a-20260926T080000Z past verification, for the person who started this run" \
+    "$(needcell 'reserved-step transition coordinate-manager-a-20260926T080000Z verification')"
+eq_ "root: a host change stays reserved for a person" "host /srv/ws/instance-3, reserved for a person" \
+    "$(needcell 'reserved-step host /srv/ws/instance-3')"
 MO=(--merge-order plugin-sandbox,plugin-manifest --root --dispatcher lead-1a2b3c4d)
 eq_ "--dispatcher wins over --root" "merge #14, for dispatcher lead-1a2b3c4d" "$(needcell 'reserved-step merge #14')"
+eq_ "bound: a wedged run's way forward is the dispatcher's" "transition manager-a past review, for dispatcher lead-1a2b3c4d" \
+    "$(needcell 'reserved-step transition manager-a review')"
 MO=(--merge-order plugin-sandbox,plugin-manifest --dispatcher -)
 eq_ "bound, dispatcher unnamed: the dispatcher's" "merge #14, for the dispatcher" "$(needcell 'reserved-step merge #14')"
 refused "bound: only the dispatcher's name is left out of the hash scan" "a cell holds a commit hash" \

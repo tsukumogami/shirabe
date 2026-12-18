@@ -270,10 +270,24 @@ MISSING=$(for e in $EDGES; do
     jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null || echo "$e"
 done)
 [ -z "$MISSING" ] && pass "every decision state and edge the design names exists" || fail "every decision state and edge the design names exists" "$MISSING"
-for e in report_facts\>classify_report report_facts\>wait failure\>wait surface\>wait; do
+for e in report_facts\>classify_report report_facts\>wait failure\>wait; do
     jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null \
         && fail "the edge the design replaced is gone: $e" || pass "the edge the design replaced is gone: $e"
 done
+# A need never goes from surface to wait without surface_check, and a step is
+# the session's own only on surface_check's fresh read: surface has no edge
+# to wait at all, surface_check's own-step refusal (191) is its one way back
+# there besides an accepted need (190), and classify_report's own_grant goes
+# to surface_check, never straight to wait.
+jq -e '[.states.surface.transitions[] | select(.target == "wait")] == []' "$J" >/dev/null \
+    && pass "the edge the design replaced is gone: surface>wait" \
+    || fail "the edge the design replaced is gone: surface>wait"
+jq -e '[.states.surface_check.transitions[] | select(.target == "wait") | .when["gates.need_verdict.exit_code"]] | sort == [190, 191]' "$J" >/dev/null \
+    && pass "surface_check goes to wait on an accepted need or its own-step refusal, and nothing else" \
+    || fail "surface_check goes to wait on an accepted need or its own-step refusal, and nothing else"
+jq -e '[.states.classify_report.transitions[] | select(.when.resolve == "own_grant") | .target] == ["surface_check"]' "$J" >/dev/null \
+    && pass "own_grant goes to surface_check, where the fresh read decides" \
+    || fail "own_grant goes to surface_check, where the fresh read decides"
 # pick's two routes (shirabe#549, #550): a unit waiting on a person goes to
 # decision_raise with the unit it parks and never to a dispatch, and a unit
 # scoped alone is a dispatch like any other, its topic passed on.

@@ -92,11 +92,11 @@ case "$NK" in
                 O1="I tore it down|The coordinator reads the worker as gone at its next pass and frees its slot."
                 O2="Keep it|The worker stays; the coordinator moves on without tearing it down and reports it as kept." ;;
             transition)
-                CONTEXT="Coordinated work is held: the run $NTARGET is stuck and needs a forced \`koto next $NTARGET --to <state>\`."
-                PROBLEM="The skill reserves a forced transition for a person, so the coordinator can't move the run."
-                QUESTION="Will you move $NTARGET with a forced transition?"
-                O1="I moved it|You ran the forced transition; the coordinator reads $NTARGET at its next pass and goes on."
-                O2="Leave it|$NTARGET stays where it is, and the coordinator reports it as stuck." ;;
+                CONTEXT="Coordinated work is held: the run $NTARGET can't go on, since its workflow refuses every next step it offers at $NSKIP."
+                PROBLEM="The way forward moves $NTARGET past $NSKIP, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call."
+                QUESTION="Should $NTARGET go on past $NSKIP, skipping that step, or stop?"
+                O1="Go on past $NSKIP|The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word."
+                O2="Stop $NTARGET|$NTARGET stays where it is, and the coordinator reports it as stopped by your direction." ;;
             host)
                 CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
                 PROBLEM="The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way."
@@ -117,7 +117,7 @@ case "$NK:$NSTEP" in
     access:*) GROUND="Access the coordinator can't grant: only a person with rights on $NARG can." ;;
     *:merge|*:release|*:close) GROUND="The workspace reserves a $NSTEP for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself." ;;
     *:teardown) GROUND="The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own." ;;
-    *:transition) GROUND="The coordinate skill sends a forced transition to a person; the coordinator doesn't take it on its own." ;;
+    *:transition) GROUND="A wedged run's way forward skips a step, so the coordinate skill sends it to the escalation target, here a person; the coordinator doesn't take it on its own." ;;
     *) GROUND="The coordinate skill sends a host change to a person; the coordinator doesn't make it on its own." ;;
 esac
 

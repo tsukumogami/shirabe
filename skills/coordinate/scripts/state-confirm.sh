@@ -186,7 +186,9 @@ finish() {
     lib_emit "$STATE_NAME" "$VERDICT" coord/record_confirm.json "$T/detail.json"
 }
 
-OUT=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 2>/dev/null)
+# --cited: a move the run's opener made after recording its decision, citing
+# its escalation target's answer, passes (coord-log.sh directed-since).
+OUT=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 --cited 2>/dev/null)
 case $? in
     0) ;;
     1) VERDICT=directed; REASON="directed transition $(head -1 <<<"$OUT")"; finish ;;
