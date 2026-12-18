@@ -834,9 +834,12 @@ account_and_discard() {
     # every scratch claim unproven (UF_OK=0); a list that doesn't exist names none.
     UF_OK=1
     : >"$T/unit_files"
-    if "$KOTO" context exists "$SESSION" "coord/unit_files/$TOPIC" >/dev/null 2>&1; then
-        "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null >"$T/unit_files" || UF_OK=0
-    fi
+    "$KOTO" context exists "$SESSION" "coord/unit_files/$TOPIC" >/dev/null 2>&1
+    case $? in
+        0) "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null >"$T/unit_files" || UF_OK=0 ;;
+        1) ;;
+        *) UF_OK=0 ;;
+    esac
     jq -r '
         def lc: ascii_downcase;
         (.losses // [])[] | select(type == "object")
@@ -883,7 +886,9 @@ account_and_discard() {
                     case " $bundles " in *" $repo:$branch "*) ;; *) bundles="$bundles $repo:$branch" ;; esac
                 fi ;;
             untracked | stash)
-                # Fixed-string matching, never a pattern built from a name.
+                # Fixed-string matching, never a pattern built from a name; a
+                # directory's trailing slash is dropped so it matches its files.
+                path=${path%/}
                 if [ "$UF_OK" = 1 ]; then
                     if awk -v r="$repo/" -v p="$path" '
                         BEGIN { want = (p == "") ? r : r p }
