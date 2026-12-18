@@ -135,7 +135,28 @@ states, then the engine test that reads a recorded wait back from koto.
 
 ### Step 4: the fourteen unmarkable states are documented and the check fails when the document drifts from the TSV
 
-`references/template-waits.md` lists the listed states with an Adding a state section, and the check compares its table with the TSV.
+**Goal**: A contributor reading `references/template-waits.md` sees every state that waits on something but can't carry a marker, what it waits on, and why, and learns how to classify a state they add; `scripts/check-template-waits.sh` fails when that table and the `listed` rows of `references/template-waits.tsv` disagree. After Steps 1 to 3 the TSV has 26 `marked` rows and 14 `listed` ones: 13 terminal states (/deliver `done`, `done_stopped`; /execute `done_blocked`, `done_waiting`, `paused_for_review`, `ready_awaiting_merge`; coordinated /execute `done_blocked`, `paused_awaiting_merges`, `ready_awaiting_merge`; /work-on `done`, `done_blocked`, `done_waiting`; /scope `done_waiting`) and skill-session's `open` (`never-ticked`, agent option 4). No /coordinate row is `listed`. `references/template-waits.md` already exists (Step 2 started it with a short description, since the terminal comments cite it and /execute's terminal-retention suite fails a citation that resolves to no file); this step extends it rather than creating it.
+
+**Acceptance Criteria**:
+
+- [ ] `references/template-waits.md` keeps its opening description and adds a Markdown table with the header `| Template | State | Waits on | Reason |`: one row per `listed` TSV row (14), the template as its repository path, the state in backticks, a short phrase saying what the run waits on there, and the reason exactly `terminal` or `never-ticked`.
+- [ ] The document has a section headed `Adding a state` that gives the waiting-state rule (a state is waiting when a run stops there for something outside the session), the agent-only order (the options 1 to 4 the PRD's R4 defines, with option 3 for an event described in words and option 4 for a state nobody ticks), and how to edit the TSV (one row per state, the six columns, `wait_json` as the compiled `.wait`, rows sorted by state within a template).
+- [ ] The document says, in one sentence, that a `/coordinate` run started before the markers keeps resuming and importing because `template-fingerprint.jq` leaves `wait` out of the fingerprint.
+- [ ] `scripts/check-template-waits.sh` reads the table in `references/template-waits.md` under `--root` by that header and fails, one `check-template-waits: <rule>: <template> <state>` line per finding, when a `listed` TSV row has no table row, a table row has no `listed` TSV row, or a row's reason differs from the TSV's. It exits 2 when the document can't be read or has no table under that header.
+- [ ] With koto 0.56.0 on PATH, `scripts/check-template-waits.sh` exits 0 on the tree and prints no `check-template-waits:` line.
+- [ ] `scripts/check-template-waits_test.sh` gains mutation controls through its `mkcopy`/`edit`/`expect_one` helpers, each exiting 1 with exactly one finding line: a `listed` row dropped from the document's table, a table row added for a state that isn't `listed`, and a table row's reason changed. It also gains an exit-2 control for a document with the table header removed. Every earlier control still passes.
+- [ ] No template, TSV row or compat table changes in this step.
+
+**Check**: With koto 0.56.0 (or a koto built from main standing in for it) on PATH, from the repo root:
+
+1. `bash scripts/check-template-waits.sh; echo $?` prints `0` with nothing on stderr.
+2. `grep -c '^| ' references/template-waits.md` counts the header, the separator and 14 rows; `grep -n '^## Adding a state' references/template-waits.md` finds the section.
+3. `bash scripts/check-template-waits_test.sh` ends with `0 failed`; its output shows the copy with skill-session's `open` dropped from the document's table exiting 1 with `check-template-waits: <rule>: koto-templates/skill-session.md open`, the other two document mutations each exiting 1 with one line, and the copy without the table header exiting 2.
+4. `bash scripts/run-suites.sh --list scripts/ci/entry-floor.list --only entry-floor@template-waits` passes (the shirabe binary built from the checkout first on PATH from outside it), and the /execute terminal-retention suite in `entry-floor@execute` still passes with the comments citing the document.
+
+**Dependencies**: Step 3
+
+**Files**: `references/template-waits.md`, `scripts/check-template-waits.sh`, `scripts/check-template-waits_test.sh`, and `.github/workflows/check-koto-entry-floor.yml` if its path filter doesn't already trigger on `references/template-waits.md`
 
 ### Step 5: an engine test reads a recorded wait back and sees none for an unresolved target
 
