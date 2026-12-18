@@ -569,7 +569,12 @@ else
     # Finished by the same reading as the verdict's: the listing's state is
     # activity on current Claude Code, so it isn't read.
     if ! WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(printf '%s' "$AG" | jq -c --arg j "$JOB" '[.[] | select(.id == $j)][0]')"); then
-        if [ "$CLEANUP" = 1 ]; then
+        # dc_job_finished fails for a worker still running (a live pid, or a
+        # state file that reads working) and for a job it can't read (a bad
+        # id, row or pid, a missing or unreadable state file, a state it
+        # doesn't know). Only the first is live; the rest refuse as before.
+        case "$WHY" in *" is still running (pid "* | *" reads working") LIVE=1 ;; *) LIVE=0 ;; esac
+        if [ "$CLEANUP" = 1 ] && [ "$LIVE" = 1 ]; then
             # A worker that is still running is live, not a defect and not a
             # question: the pass records it, asks niwa nothing, archives
             # nothing and leaves the unit as it is for a later pass.
