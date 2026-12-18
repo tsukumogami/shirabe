@@ -57,19 +57,19 @@ skills/work-on/koto-templates/work-on.md	cascade_entry	not-waiting
 skills/work-on/koto-templates/work-on.md	cascade_run	not-waiting			
 skills/work-on/koto-templates/work-on.md	changed_paths_record	not-waiting			
 skills/work-on/koto-templates/work-on.md	check_exit	not-waiting			
-skills/work-on/koto-templates/work-on.md	ci_monitor	not-waiting			
+skills/work-on/koto-templates/work-on.md	ci_monitor	marked	[{"kind":"checks","checks":["ci"],"ref":"context:pr_url"}]		
 skills/work-on/koto-templates/work-on.md	ci_pass_counting	not-waiting			
 skills/work-on/koto-templates/work-on.md	context_injection	not-waiting			
 skills/work-on/koto-templates/work-on.md	decide_first	not-waiting			
 skills/work-on/koto-templates/work-on.md	deferral_approval	not-waiting			
-skills/work-on/koto-templates/work-on.md	done	not-waiting			
+skills/work-on/koto-templates/work-on.md	done	listed		terminal	
 skills/work-on/koto-templates/work-on.md	done_already_complete	not-waiting			
-skills/work-on/koto-templates/work-on.md	done_blocked	not-waiting			
-skills/work-on/koto-templates/work-on.md	done_waiting	not-waiting			
+skills/work-on/koto-templates/work-on.md	done_blocked	listed		terminal	
+skills/work-on/koto-templates/work-on.md	done_waiting	listed		terminal	
 skills/work-on/koto-templates/work-on.md	entry	not-waiting			
 skills/work-on/koto-templates/work-on.md	finalization	not-waiting			
 skills/work-on/koto-templates/work-on.md	fix_determination	not-waiting			
-skills/work-on/koto-templates/work-on.md	hosted_record	not-waiting			
+skills/work-on/koto-templates/work-on.md	hosted_record	marked	[{"kind":"checks","checks":["hosted-of-record"],"ref":"context:pr_url"}]		
 skills/work-on/koto-templates/work-on.md	implementation	not-waiting			
 skills/work-on/koto-templates/work-on.md	introspection	not-waiting			
 skills/work-on/koto-templates/work-on.md	issue_type_routing	not-waiting			
@@ -94,7 +94,7 @@ skills/work-on/koto-templates/work-on.md	reproduce	not-waiting
 skills/work-on/koto-templates/work-on.md	research	not-waiting			
 skills/work-on/koto-templates/work-on.md	result_check	not-waiting			
 skills/work-on/koto-templates/work-on.md	result_report	not-waiting			
-skills/work-on/koto-templates/work-on.md	resume_waiting	not-waiting			
+skills/work-on/koto-templates/work-on.md	resume_waiting	marked	[{"kind":"need","needs":["context:decide_question"]}]		
 skills/work-on/koto-templates/work-on.md	review	not-waiting			
 skills/work-on/koto-templates/work-on.md	review_level_check	not-waiting			
 skills/work-on/koto-templates/work-on.md	scrutiny	not-waiting			
@@ -107,11 +107,11 @@ skills/work-on/koto-templates/work-on.md	take_issue	not-waiting
 skills/work-on/koto-templates/work-on.md	take_issue_write	not-waiting			
 skills/work-on/koto-templates/work-on.md	task_validation	not-waiting			
 skills/work-on/koto-templates/work-on.md	validation_exit	not-waiting			
-skills/work-on/koto-templates/work-on.md	verification	not-waiting			
+skills/work-on/koto-templates/work-on.md	verification	marked	[{"kind":"event","event":"the local verification suite being admitted to the host's pool or finishing"}]		3
 skills/work-on/koto-templates/work-on.md	verification_deferred	not-waiting			
 skills/work-on/koto-templates/work-on.md	verification_hosted	not-waiting			
-skills/work-on/koto-templates/work-on.md	verification_plan	not-waiting			
-skills/work-on/koto-templates/work-on.md	verification_ready	not-waiting			
+skills/work-on/koto-templates/work-on.md	verification_plan	marked	[{"kind":"event","event":"a fix to the verification map or the workflows that puts each declared hosted twin at the head"}]		3
+skills/work-on/koto-templates/work-on.md	verification_ready	marked	[{"kind":"event","event":"this host's turn to run the local verification suite"}]		3
 skills/work-on/koto-templates/work-on.md	waiting_record	not-waiting			
 skills/scope/koto-templates/scope.md	bail	not-waiting			
 skills/scope/koto-templates/scope.md	branch_check	not-waiting			

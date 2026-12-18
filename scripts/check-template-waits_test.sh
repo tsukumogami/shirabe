@@ -7,6 +7,9 @@
 #   each mutation fails with exactly one finding line (the controls, so a
 #     green real tree is not a check that finds nothing):
 #       /deliver's scope_run marker removed           marker-mismatch
+#       /work-on's ci_monitor marker removed          marker-mismatch
+#       a next-instruction item on /work-on's         next-instruction
+#         verification, template and row both edited
 #       a marker added to a not-waiting state         unexpected-marker
 #       a state renamed in a template                 renamed
 #       a TSV row deleted                             unclassified
@@ -51,6 +54,7 @@ ktg_on_exit cleanup
 
 TSV_REL=references/template-waits.tsv
 DELIVER=skills/deliver/koto-templates/deliver.md
+WORKON=skills/work-on/koto-templates/work-on.md
 
 # run_check <root> [env...]: runs the check on <root>; sets RC, OUT and ERR.
 run_check() {
@@ -151,6 +155,37 @@ R=$(mkcopy signal)
 edit "$R/$TSV_REL" sed 's/"scope-{{TOPIC}}"\]}\]/"scope-{{TOPIC}}"],"signal":{"kind":"watcher","name":"wait-watch"}}]/'
 run_check "$R"
 expect_one "a wait-watch signal outside /coordinate" signal "$DELIVER" scope_run
+
+# /work-on's ci_monitor marker removed: the four lines of its checks item.
+R=$(mkcopy no-ci-marker)
+edit "$R/$WORKON" awk '
+    { line[NR] = $0 }
+    END {
+        for (i = 1; i <= NR; i++) {
+            if (line[i] == "    wait:" && line[i + 2] ~ /context:pr_url/ && line[i + 3] ~ /"ci"/) { i += 3; continue }
+            print line[i]
+        }
+    }'
+run_check "$R"
+expect_one "ci_monitor's marker removed" marker-mismatch "$WORKON" ci_monitor
+
+# A next-instruction item put on /work-on's verification. koto refuses to
+# compile one beside another item, so the template's event item becomes a lone
+# next-instruction and the row lists it beside the event: the row breaks the
+# rule, and isn't compared with the template as well.
+R=$(mkcopy verification-next-instruction)
+edit "$R/$WORKON" awk '
+    $0 == "      - kind: event" { held = $0; next }
+    held != "" {
+        if ($0 ~ /local verification suite being admitted/) print "      - kind: next-instruction"
+        else { print held; print }
+        held = ""
+        next
+    }
+    { print }'
+edit "$R/$TSV_REL" sed "s|^\($WORKON	verification	marked	.*}\)\]	|\1,{\"kind\":\"next-instruction\"}]	|"
+run_check "$R"
+expect_one "a next-instruction item on verification" next-instruction "$WORKON" verification
 
 # The agent_option and reason columns, which later templates' rows use: an
 # option other than 3 or 4, and a listed row's reason other than terminal or
