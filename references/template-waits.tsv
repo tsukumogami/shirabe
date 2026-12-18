@@ -43,15 +43,15 @@ skills/execute/koto-templates/execute.md	waiting_record	not-waiting
 skills/execute/koto-templates/execute.md	worktree_discipline_check	not-waiting			
 skills/execute/koto-templates/execute.md	worktree_sync	not-waiting			
 skills/execute/koto-templates/execute.md	write_set_record	not-waiting			
-skills/execute/koto-templates/execute-coordinated.md	coord_loop	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	coord_loop	marked	[{"kind":"event","event":"a node pull request's checks finishing or a dispatched /work-on session reaching its end"}]		3
 skills/execute/koto-templates/execute-coordinated.md	coord_merge_confirm	not-waiting			
 skills/execute/koto-templates/execute-coordinated.md	coord_setup	not-waiting			
 skills/execute/koto-templates/execute-coordinated.md	coord_verdict	not-waiting			
-skills/execute/koto-templates/execute-coordinated.md	done_blocked	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	done_blocked	listed		terminal	
 skills/execute/koto-templates/execute-coordinated.md	done_error	not-waiting			
 skills/execute/koto-templates/execute-coordinated.md	merged	not-waiting			
-skills/execute/koto-templates/execute-coordinated.md	paused_awaiting_merges	not-waiting			
-skills/execute/koto-templates/execute-coordinated.md	ready_awaiting_merge	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	paused_awaiting_merges	listed		terminal	
+skills/execute/koto-templates/execute-coordinated.md	ready_awaiting_merge	listed		terminal	
 skills/work-on/koto-templates/work-on.md	analysis	not-waiting			
 skills/work-on/koto-templates/work-on.md	cascade_entry	not-waiting			
 skills/work-on/koto-templates/work-on.md	cascade_run	not-waiting			
