@@ -631,7 +631,8 @@ enum Disposition {
     /// applies to it.
     NotApplicable,
     /// Routed to a format, then not checked against it: the SCHEMA gate
-    /// fired, or its frontmatter wouldn't parse.
+    /// fired, or its frontmatter wouldn't parse. The parse failure also
+    /// merges a tool error, which outranks this, so it exits 1, not 4.
     NotChecked,
     /// Missing, not a regular file, or not readable. Never read.
     Unreadable,

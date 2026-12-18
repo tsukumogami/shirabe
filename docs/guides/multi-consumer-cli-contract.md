@@ -119,8 +119,10 @@ Three rules matter for consumers:
   codes match the sibling commands, and `4` was the first value the shared
   vocabulary hadn't already allocated.
 - **Notice-level results never make a run non-clean.** A run that emits
-  only notices exits `0`, unless one of those notices is a skip, which is
-  the `4` case.
+  only notices exits `0`. That holds for a check's own skip notices too,
+  such as FC07's `examined 0 of <N>` or FC09's skipped sub-checks: the
+  document was still checked. Only the SCHEMA skip (no `schema:` or one
+  out of range) and a run with no files give `4`.
 - **`4` is not a claim that a document is defective.** It says the run
   didn't examine something it was given. The fix is to give the document
   its `schema:` field, after which the real checks run and report
