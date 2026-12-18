@@ -17,6 +17,20 @@
 #     (8, a via=roadmap line not counting), held-check's withdraw and its 3
 #     declined (3, yielded_to= passed through), a failed read (2, nothing
 #     written); a declined token under --seal writes failure_reason.
+#   refresh: a current head calls nothing; a behind one is merged into
+#     through update-branch pinned to the head read, run again changing
+#     nothing; a head that doesn't move is 11 (check: refresh=pending, ok); a
+#     422 is 4 naming the pull request; a 403 is 2 naming the access.
+#   close-out: an open milestone refuses (4, blocker= per milestone) with
+#     nothing written; with every milestone closing it commits the Done move
+#     ("Mark the roadmap done", the frontmatter and the Status line only),
+#     checks the diff is exactly that, marks the pull request ready and, with
+#     merge:permit, squash-merges it pinned to the checked head and marks it
+#     merged (held=merged); run again after the merge it reads held=merged
+#     with no second write; without the grant, or with the merge refused, 10
+#     naming why; a head carrying another change, or a diff with another
+#     file, refuses (4); a branch moved under the commit is 5; merged before
+#     the close-out with the roadmap not Done is 7.
 #   every case: no title, body or commit message carries a marker, a tool's
 #     name or the session's id.
 #
@@ -271,6 +285,97 @@ case "$(out next)" in *"write access to contents and pull requests on acme/widge
 eq "no call forces or rebases" "" "$(grep -iE 'force|rebase|\+refs' "$GH_DB.calls")"
 bash "$RH" refresh --session "$S" --seal > /dev/null 2>&1; eq "refresh has no sealed form" 64 $?
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
+
+echo "== close-out =="
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+POST="$T/posture"
+posture() { printf '#!/usr/bin/env bash\necho "readable merge:%s close:permit teardown:permit release:deny"\n' "$1" > "$POST"; }
+export ROADMAP_HELD_POSTURE_BIN="$POST"
+DONE_RM=$(roadmap Done Done Done)
+closing() { # closing [<merge posture>]: every milestone closes, #200 held and drafted.
+    fresh; held
+    file_at main "$RP" "$(roadmap Active Done Done)"
+    file_at docs/roadmap-100 "$RP" "$(roadmap Active Done Done)"
+    pr_add 200 OPEN true
+    db '.pr_files["acme/widgets#200"] = [$p]' --arg p "$RP"
+    stand held-read 0 "$LINKED"
+    posture "${1:-permit}"
+}
+main_rm() { jq -r --arg k "main:$RP" '.files["acme/widgets"][$k]' "$GH_DB"; }
+head_rm() { jq -r --arg k "docs/roadmap-100:$RP" '.files["acme/widgets"][$k]' "$GH_DB"; }
+pr200() { jq -r ".prs[] | select(.number == 200) | $1" "$GH_DB"; }
+
+closing
+file_at main "$RP" "$(roadmap Active Done 'In progress')"
+run close-out
+eq "a milestone still open refuses the close-out: 4" "4 blocked" "$RC $(out held)"
+eq "  ... naming it on a blocker= line" "Milestone 2 reads In progress" "$(out blocker)"
+eq "  ... and nothing written" "" "$(writes)"
+
+closing
+run close-out
+eq "every milestone closing, the grant on: close-out merges, held=merged" "0 merged" "$RC $(out held)"
+eq "  ... the Done move is one commit with the fixed message" "Mark the roadmap done" "$(jq -r '[.commits[] | .message // empty] | join(",")' "$GH_DB")"
+eq "  ... moving the frontmatter and the Status line, nothing else" "$DONE_RM" "$(main_rm)"
+eq "  ... the pull request marked ready, then merged" "false MERGED" "$(pr200 .isDraft) $(pr200 .state)"
+eq "  ... a squash merge pinned to the head it checked" 1 "$(grep -c "^pr merge 200 --repo acme/widgets --squash --match-head-commit $(pr200 .headRefOid)\$" "$GH_DB.calls")"
+eq "  ... and the record marks it merged" 1 "$(held_calls "^held-mark --pr acme/widgets#200 --state merged --session $S$")"
+N=$(writes | wc -l | tr -d ' ')
+run close-out
+eq "run again after the merge: held=merged, no second write" "0 merged $N" "$RC $(out held) $(writes | wc -l | tr -d ' ')"
+eq "  ... the record marked again, which it takes" 2 "$(held_calls '^held-mark ')"
+
+for g in confirm deny unread; do
+    closing "$g"
+    run close-out
+    eq "the posture's merge:$g leaves it ready and waiting: 10" "10 ready-waiting false OPEN" "$RC $(out held) $(pr200 .isDraft) $(pr200 .state)"
+done
+case "$(out next)" in *"merge:unread"*"merges https://github.com/acme/widgets/pull/200"*) ok "  ... next= names the posture and the pull request" ;; *) bad "  ... next= names the posture and the pull request" "$(cat "$T/out")" ;; esac
+eq "  ... the Done commit made once, the head already carrying it" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+posture permit
+run close-out
+eq "  ... and the grant on a later run merges it" "0 merged" "$RC $(out held)"
+eq "  ... without a second Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+
+closing
+db '.fail = [{match: "pr merge", rc: 1, stderr: "gh: Merge method squash merging is not allowed on this repository (HTTP 405)"}]'
+run close-out
+eq "a refused merge: 10" "10 ready-waiting" "$RC $(out held)"
+case "$(out next)" in *"doesn't allow a squash merge"*) ok "  ... next= says why" ;; *) bad "  ... next= says why" "$(cat "$T/out")" ;; esac
+eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
+
+closing
+file_at docs/roadmap-100 "$RP" "$(roadmap Active Done Done)
+an edit"
+run close-out
+eq "a held head carrying another change to the roadmap refuses: 4" "4 blocked" "$RC $(out held)"
+eq "  ... with nothing written" "" "$(writes)"
+closing
+db '.pr_files["acme/widgets#200"] += ["README.md"]'
+run close-out
+eq "a diff with a second file refuses: 4" "4 blocked" "$RC $(out held)"
+eq "  ... and it isn't marked ready or merged" "true OPEN" "$(pr200 .isDraft) $(pr200 .state)"
+closing
+db '.fail = [{match: "--method PUT repos/acme/widgets/contents/", rc: 1, stderr: "gh: is at 1234 but expected 5678 (HTTP 409)"}]'
+run close-out
+eq "the branch moved under the Done commit: 5, run again to finish" 5 "$RC"
+
+closing
+db '(.prs[] | select(.number == 200)).state = "MERGED"'
+run close-out
+eq "merged before close-out, the roadmap not Done on main: 7" "7 merged-early" "$RC $(out held)"
+closing
+db '(.prs[] | select(.number == 200)).state = "MERGED"'
+file_at main "$RP" "$DONE_RM"
+run close-out
+eq "merged by a person with the roadmap Done: held=merged, marked" "0 merged 1" "$RC $(out held) $(held_calls '^held-mark ')"
+log_to "$S" roadmap_close roadmap_held_close
+run close-out --seal
+TOK=$(cat "$T/out")
+eq "--seal prints held-merged with the pull request" "held-merged acme/widgets/200" "${TOK% sealed:*}"
+bash "$CL" check --session "$S" --state roadmap_held_close --sealed "$TOK" > /dev/null \
+    && ok "  ... sealed to roadmap_held_close" || bad "  ... sealed to roadmap_held_close" "$TOK"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS ROADMAP_HELD_POSTURE_BIN
 
 echo "== no identifying text =="
 HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)

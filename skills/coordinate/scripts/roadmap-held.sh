@@ -42,11 +42,34 @@
 #              exits 4 with next= naming the pull request for a person to
 #              restore; a 403 or 404 exits 2 with next= naming the access the
 #              login needs. Nothing is retried. Runs check's reads first.
+#   close-out  runs check's reads, then refuses (4, one blocker= line each)
+#              while a milestone on the default branch doesn't close (the
+#              reading closeout-read.sh uses). It refreshes and needs the
+#              refresh to land (11 otherwise). It commits the Done move on
+#              the held branch with held-lib.sh's hl_contents_commit and the
+#              fixed message `Mark the roadmap done`, pinned to the file's
+#              blob at the held head, and skips the write when the head
+#              already carries it. The move changes the frontmatter `status:
+#              Active` to Done and the first line of `## Status`, when it
+#              reads Active, to Done; a held head carrying any other change
+#              is refused (4). The pull request's diff against the default
+#              branch must be exactly that move: one file, the roadmap,
+#              whose content at the head is the default branch's with the
+#              status moved (4 otherwise). Then `gh pr ready`, then, when
+#              the run's posture reads merge:permit (posture-read.sh
+#              --no-seal), `gh pr merge --squash --match-head-commit` on the
+#              head it checked, then held-mark.sh --state merged, and
+#              held=merged. Without the grant, or with the merge refused, it
+#              exits 10 (held=ready-waiting) with next= naming why. A pull
+#              request already merged with the roadmap Done on the default
+#              branch is a person's merge: it is marked merged and reads
+#              held=merged; merged with the roadmap not Done is 7.
 #
 # Usage:
 #   roadmap-held.sh take    --session S [--seal]
 #   roadmap-held.sh check   --session S [--seal]
 #   roadmap-held.sh refresh --session S
+#   roadmap-held.sh close-out --session S [--seal]
 #
 # Output: key=value lines on stdout, held=<word> first; every non-zero exit
 # prints one next= line. With --seal the lines go to stderr, the detail to
@@ -58,23 +81,30 @@
 #   check  roadmap_held_check   held-off, held-ok, held-declined, held-closed,
 #                               held-merged-early, held-unlinked,
 #                               held-setting-changed, held-blocked
+#   close-out roadmap_held_close held-off, held-merged, held-ready-waiting,
+#                               held-refresh-pending, and check's stops
 # A token is the word, then the pull request as owner/repo/n when there is
 # one (a koto capture can't hold `#`).
 #
 # Exit codes: 0 success; 2 a read failed or a value didn't check, nothing
-# written; 3 declined; 4 refused, or a state a person must restore; 6 the
-# held pull request was closed; 7 it was merged before close-out; 8 it no
-# longer closes the roadmap's issue; 9 the setting changed; 11 the refresh is
-# still pending; 64 usage. With --seal, 3, 4 and 6 to 9 print their token and
-# exit 0; 2 and 64 stay as they are, so the state's fallback names the
-# failure.
+# written; 3 declined; 4 refused, or a state a person must restore; 5 a
+# write failed part way, run it again to finish; 6 the held pull request was
+# closed; 7 it was merged before close-out; 8 it no longer closes the
+# roadmap's issue; 9 the setting changed; 10 ready and waiting for whoever
+# merges roadmap changes; 11 the refresh is still pending; 64 usage. With
+# --seal, 3, 4 and 6 to 11 print their token and exit 0; 2, 5 and 64 stay as
+# they are, so the state's fallback names the failure.
 #
 # GitHub: gh pr view (state, draft, head, url); GET repos/R (default branch)
 # and repos/R/compare/<default>...<head>; PUT repos/R/pulls/N/update-branch
-# with expected_head_sha; and what the held scripts call.
+# with expected_head_sha; the roadmap's contents at a ref and, for the Done
+# move, PUT repos/R/contents/<path> (hl_contents_commit); GET
+# repos/R/pulls/N/files; gh pr ready; gh pr merge; and what the held scripts
+# call.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
-# held-read.sh and held-check.sh; ROADMAP_HELD_WAIT_SECONDS (60) and
+# held-read.sh, held-check.sh and held-mark.sh; ROADMAP_HELD_POSTURE_BIN
+# names posture-read.sh; ROADMAP_HELD_WAIT_SECONDS (60) and
 # ROADMAP_HELD_POLL_SECONDS (5) bound the refresh's wait for the head to move.
 #
 # Requires: bash 3.2+, gh, jq, koto.
@@ -84,6 +114,7 @@ PROG=roadmap-held
 HERE=$(cd "$(dirname "$0")" && pwd)
 HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
 SETTING="$HERE/../../../scripts/held-setting.sh"
+POSTURE=${ROADMAP_HELD_POSTURE_BIN:-"$HERE/posture-read.sh"}
 WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
@@ -95,7 +126,7 @@ SUB=${1-}
 
 usage() {
     sed -n '/^# Usage:/,/^# Output:/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
-    echo "next=run roadmap-held.sh take|check|refresh --session S [--seal]"
+    echo "next=run roadmap-held.sh take|check|refresh|close-out --session S [--seal]"
     exit 64
 }
 while [ $# -gt 0 ]; do
@@ -110,10 +141,12 @@ case "$SUB" in
     take) STATE=roadmap_held_take ;;
     check) STATE=roadmap_held_check ;;
     refresh) [ "$SEAL" = 0 ] || usage; STATE= ;;
+    close-out) STATE=roadmap_held_close ;;
     *) usage ;;
 esac
 [[ $WAIT =~ ^[0-9]+$ ]] && [[ $POLL =~ ^[0-9]+$ ]] || usage
 . "$HERE/state-common.sh"
+. "$HERE/../../execute/scripts/held/held-lib.sh"
 lib_facts
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-held.XXXXXX") || exit 2
@@ -313,6 +346,37 @@ refresh_step() {
     esac
 }
 
+# fm_status <file>: the roadmap's frontmatter status.
+fm_status() {
+    awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
+         NR > 1 && /^status:[ \t]*/ { sub(/^status:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); print; exit }' "$1"
+}
+
+# status_move <from> <to> <in> <out>: the roadmap's own status moved, the
+# frontmatter `status:` line and the first line of `## Status` when it reads
+# <from>. Nothing else changes. Fails when the frontmatter doesn't read <from>.
+status_move() {
+    [ "$(fm_status "$3")" = "$1" ] || return 1
+    awk -v from="$1" -v to="$2" '
+        NR == 1 { fm = ($0 == "---") ; print; next }
+        fm && $0 == "---" { fm = 0; print; next }
+        fm && $0 ~ "^status:[ \t]*" from "[ \t\r]*$" && !moved { sub(from, to); moved = 1; print; next }
+        !fm && $0 == "## Status" { sect = 1; print; next }
+        sect && /^## / { sect = 0 }
+        sect && $0 != "" { if (index($0, from) == 1) $0 = to substr($0, length(from) + 1); sect = 0 }
+        { print }' "$3" > "$4"
+}
+
+# blocked_milestones <roadmap.md>: one blocker= line per item that doesn't
+# close; returns 1 when there is none.
+blocked_milestones() {
+    lib_roadmap_features "$1" > "$T/features.json" || fail "cannot parse the roadmap's milestones" "check the roadmap on $DEFAULT_BRANCH"
+    [ "$(jq length "$T/features.json")" -gt 0 ] || { say "blocker=the roadmap lists no milestone"; return 0; }
+    jq -r '.[] | select(.closes | not) | "blocker=\(.id) reads \(.status)"' "$T/features.json" > "$T/open.txt"
+    [ -s "$T/open.txt" ] || return 1
+    cat "$T/open.txt" >> "$T/out"
+}
+
 # ---- take -------------------------------------------------------------------
 do_take() {
     local rc=0 pr url
@@ -351,6 +415,103 @@ do_check() {
     finish held-ok 0
 }
 
+# ---- close-out --------------------------------------------------------------
+do_close() {
+    local rc blob files posture why
+    [ -n "$RMI" ] || finish held-off 0
+    check_reads
+    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+    lib_roadmap_at "$DEFAULT_BRANCH" "$T/main.md"
+    case $? in
+        0) ;;
+        1) say "blocker=$(lib_roadmap_where) is not on $DEFAULT_BRANCH"; finish held-blocked 4 "put the roadmap back on $DEFAULT_BRANCH, and the close-out runs again" ;;
+        *) fail "cannot read $ROADMAP_READ on $DEFAULT_BRANCH" "check gh's access to $REPO and tick again" ;;
+    esac
+    if [ "$PR_STATE" = MERGED ]; then
+        [ "$(fm_status "$T/main.md")" = Done ] \
+            || finish held-merged-early 7 "$PR_URL merged before the roadmap's close-out; a person checks the roadmap on the default branch, and the run stops"
+        mark_merged
+    fi
+    if blocked_milestones "$T/main.md"; then
+        finish held-blocked 4 "each milestone named reads Done, Verified or Dropped on $DEFAULT_BRANCH before the roadmap closes"
+    fi
+    rc=0
+    refresh_core || rc=$?
+    case "$rc" in
+        0) say "refreshed=$REFRESHED" ;;
+        4) finish held-blocked 4 "$RF_NEXT" ;;
+        11) finish held-refresh-pending 11 "$RF_NEXT" ;;
+    esac
+    pr_view
+    status_move Active Done "$T/main.md" "$T/done.md" \
+        || { say "blocker=$ROADMAP_READ reads $(fm_status "$T/main.md") on $DEFAULT_BRANCH, not Active"; finish held-blocked 4 "a person sets the roadmap Active on $DEFAULT_BRANCH, or closes $PR_URL"; }
+    lib_file_at "$ROADMAP_READ" "$PR_HEAD" "$T/head.md"
+    case $? in
+        0) ;;
+        1) say "blocker=$ROADMAP_READ is not on the held branch"; finish held-blocked 4 "a person restores $ROADMAP_READ on $PR_URL's branch, with no force push" ;;
+        *) fail "cannot read $ROADMAP_READ at $PR's head" "check gh's access to $REPO and tick again" ;;
+    esac
+    if ! cmp -s "$T/head.md" "$T/done.md"; then
+        cmp -s "$T/head.md" "$T/main.md" || {
+            say "blocker=the held branch carries a change to $ROADMAP_READ other than the move to Done"
+            finish held-blocked 4 "a person restores $PR_URL's branch to $DEFAULT_BRANCH's content, with no force push"
+        }
+        blob=$(gh api --method GET "repos/$REPO/contents/$ROADMAP_READ?ref=$PR_HEAD" --jq .sha 2> /dev/null < /dev/null) || blob=
+        [[ $blob =~ $RE_SHA ]] || fail "cannot read $ROADMAP_READ's blob at $PR's head" "tick again"
+        rc=0
+        hl_contents_commit "$REPO" "$PR_HEADREF" "$ROADMAP_READ" "$T/done.md" "Mark the roadmap done" "$blob" > "$T/commit" 2> "$T/commit.err" || rc=$?
+        case "$rc" in
+            0) say "$(sed -n 1p "$T/commit")" ;;
+            3) fail "$PR's branch moved under the Done commit" "run the close-out again: it reads the branch fresh" 5 ;;
+            *) fail "the Done commit on $PR failed: $(lib_scrub < "$T/commit.err" | tr '\n' ' ')" "run the close-out again: it finishes the commit" 5 ;;
+        esac
+        pr_view
+    fi
+    # The diff the merge would land: exactly the move to Done.
+    files=$(gh api --method GET "repos/$REPO/pulls/$PRN/files" --paginate --jq '.[].filename' 2> /dev/null < /dev/null) \
+        || fail "cannot read $PR's changed files" "tick again"
+    lib_file_at "$ROADMAP_READ" "$PR_HEAD" "$T/check.md" || fail "cannot read $ROADMAP_READ at $PR's head" "tick again"
+    if [ "$files" != "$ROADMAP_READ" ] || ! cmp -s "$T/check.md" "$T/done.md"; then
+        say "blocker=$PR's diff is not exactly the roadmap's move to Done"
+        finish held-blocked 4 "a person removes every other change from $PR_URL's branch, with no force push, and the close-out runs again"
+    fi
+    if [ "$PR_DRAFT" = true ]; then
+        gh pr ready "$PRN" --repo "$REPO" > /dev/null 2> "$T/ready.err" < /dev/null \
+            || fail "marking $PR ready failed: $(lib_scrub < "$T/ready.err" | tr '\n' ' ')" "run the close-out again: it marks it ready" 5
+    fi
+    say "ready=yes"
+    posture=$(bash "$POSTURE" --session "$SESSION" --no-seal 2> /dev/null < /dev/null) || posture=
+    case " $posture " in
+        *" merge:permit "*) ;;
+        *)
+            why=$(printf '%s\n' "$posture" | tr ' ' '\n' | sed -n 's/^merge:\([a-z]*\)$/\1/p' | sed -n 1p)
+            finish held-ready-waiting 10 "the run's posture reads merge:${why:-unread}, so a person who merges roadmap changes merges $PR_URL"
+            ;;
+    esac
+    rc=0
+    gh pr merge "$PRN" --repo "$REPO" --squash --match-head-commit "$PR_HEAD" > /dev/null 2> "$T/merge.err" < /dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        why="GitHub refused the merge"
+        if grep -Eiq 'HTTP 40[13]|permission|not authorized' "$T/merge.err"; then why="the login can't merge on $REPO"
+        elif grep -Eiq 'merge method|squash' "$T/merge.err"; then why="$REPO doesn't allow a squash merge"
+        elif grep -Eiq 'HTTP 409|modified' "$T/merge.err"; then why="$PR's head moved after the close-out checked it"
+        elif grep -Eiq 'protected|required|review' "$T/merge.err"; then why="a branch rule on $DEFAULT_BRANCH holds the merge"
+        fi
+        finish held-ready-waiting 10 "$why; a person who merges roadmap changes merges $PR_URL"
+    fi
+    mark_merged
+}
+
+# mark_merged: the record marks the pull request merged; held=merged.
+mark_merged() {
+    local rc=0
+    bash "$HELD_DIR/held-mark.sh" --pr "$PR" --state merged --session "$SESSION" > "$T/mark" 2> "$T/mark.err" < /dev/null || rc=$?
+    case "$rc" in
+        0|3) finish held-merged 0 ;;
+        *) fail "$PR merged, and marking it merged failed: $(lib_scrub < "$T/mark.err" | tr '\n' ' ')" "run the close-out again: it marks it merged" 5 ;;
+    esac
+}
+
 # ---- refresh ----------------------------------------------------------------
 do_refresh() {
     [ -n "$RMI" ] || finish held-off 0
@@ -367,4 +528,5 @@ case "$SUB" in
     take) do_take ;;
     check) do_check ;;
     refresh) do_refresh ;;
+    close-out) do_close ;;
 esac
