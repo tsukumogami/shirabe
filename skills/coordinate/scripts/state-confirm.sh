@@ -64,12 +64,14 @@
 #   teardown        `kept`: only the newer Written: time (`done`, from before
 #                   the dispatch path's destroy, still means no Holdings row)
 #   destroy         (the dispatch path's teardown) `destroyed`: no Holdings row
-#                   for the topic; `handed_over`: no Holdings row for it and a
-#                   Side effects row whose Target names it. The topic comes from
-#                   the sealed teardown inventory (TEARDOWN_SEAL, key
-#                   teardown_verdict, its `topic <t>` line), never from a
-#                   context key. An entry from teardown_confirm, the check
-#                   that follows a `destroyed`, is read as destroy's.
+#                   for the topic; `live`, `kept` or `retry`: the pass left the
+#                   unit in place, nothing is removed and the row stays. The
+#                   topic comes from the sealed teardown handoff
+#                   (TEARDOWN_HANDOFF, key teardown_handoff, its `topic <t>`
+#                   line), never from a context key. An entry from
+#                   teardown_confirm, the check that follows a `destroyed`, is
+#                   read as destroy's.
+#   teardown_defect confirmed at once: the defect entry is its own record.
 #   decision_apply  `reversal`: a Reversals row dated at or after that point;
 #                   `deferral`: a Deferrals row raised at or after it
 #   posture_ask     a Reversals row at or after that point, From `the human`,
@@ -336,6 +338,13 @@ SOURCE=$ENT_FROM
 # teardown_confirm is a check between destroy and record: the entry it makes
 # is read as destroy's, against the evidence submitted at destroy.
 [ "$SOURCE" = teardown_confirm ] && SOURCE=destroy
+# teardown_defect wrote its own `Teardown defect:` entry and sealed it: nothing
+# else is owed, and the unit and its row stay as they are.
+if [ "$SOURCE" = teardown_defect ]; then
+    EXPECT="a Teardown defect entry for the unit"
+    VERDICT=confirmed; REASON="the teardown ended in a recorded defect, the unit and its row left in place"
+    finish
+fi
 
 case "$SOURCE" in
 dispatch|surface|teardown|destroy|decision_apply|posture_ask|leg_spent|roadmap_status|milestone_verdict|milestone_reopen|finding_open)
@@ -480,23 +489,29 @@ teardown)
     fi
     ;;
 destroy)
-    # The topic the inventory sealed: read through the seal check, so a key
-    # the coordinator wrote can't name another worker.
-    TSEAL=$(bash "$HERE/coord-log.sh" capture --session "$SESSION" --name TEARDOWN_SEAL 2> /dev/null) \
-        || { VERDICT=conflict; REASON="no valid sealed teardown inventory"; finish; }
-    INV=$(bash "$HERE/coord-log.sh" check --session "$SESSION" --state teardown_inventory --sealed "$TSEAL" --key teardown_verdict --any-visit 2> /dev/null) \
-        || { VERDICT=conflict; REASON="the teardown inventory fails its seal"; finish; }
+    # The topic the handoff sealed: read through the seal check, so a key the
+    # coordinator wrote can't name another worker.
+    HSEAL=$(bash "$HERE/coord-log.sh" capture --session "$SESSION" --name TEARDOWN_HANDOFF 2> /dev/null) \
+        || { VERDICT=conflict; REASON="no valid sealed teardown handoff"; finish; }
+    HKS=$(grep -Eo 'keyseal:[0-9]+:[0-9a-f]{64}' <<<"$HSEAL" | head -n 1)
+    [ -n "$HKS" ] || { VERDICT=conflict; REASON="the sealed teardown handoff carries no keyseal"; finish; }
+    INV=$(bash "$HERE/coord-log.sh" check --session "$SESSION" --state teardown_handoff --sealed "sealed:${HKS#keyseal:}" --key teardown_handoff --any-visit 2> /dev/null) \
+        || { VERDICT=conflict; REASON="the teardown handoff fails its seal"; finish; }
     UNIT=$(sed -n '/^topic /{s///p;q;}' <<<"$INV")
-    [ -n "$UNIT" ] || { VERDICT=conflict; REASON="the sealed inventory names no topic"; finish; }
+    [ -n "$UNIT" ] || { VERDICT=conflict; REASON="the sealed handoff names no topic"; finish; }
     TJ=$(jq -n --arg t "$UNIT" '$t')
     if has_value destroyed; then
         EXPECT="no Holdings row for $UNIT"
         holds "any(.holdings[]; .worker == $TJ) | not" || OKX=0
-    elif has_value handed_over; then
-        EXPECT="no Holdings row for $UNIT and a Side effects row whose Target names it"
-        holds '(any(.holdings[]; .worker == $t) | not) and any(.side_effects[]; .target | test("(^|[^A-Za-z0-9._-])" + ($t | gsub("\\."; "\\.")) + "($|[^A-Za-z0-9._-])"))' --arg t "$UNIT" || OKX=0
+    elif has_value live || has_value kept || has_value retry; then
+        # The pass left the unit in place (a running worker, a held item with no
+        # reason to discard, a could-not-check to ask again): its row stays and
+        # its own entry is on the record. Nothing is removed, so nothing is
+        # expected of the Holdings table.
+        EXPECT="the unit $UNIT left in place, its row kept"
+        DURABLE=1
     else
-        VERDICT=conflict; REASON="destroy evidence is neither destroyed nor handed_over"; finish
+        VERDICT=conflict; REASON="destroy evidence is not destroyed, live, kept or retry"; finish
     fi
     ;;
 decision_apply)

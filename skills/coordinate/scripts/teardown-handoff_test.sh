@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # teardown-handoff_test.sh -- the handoff seal's refusals for a stopped unit.
 #
-# Runs `teardown-handoff.sh --seal` in a plugin tree whose inventory reader
-# (teardown-verdict.sh) is a stand-in printing a durable verdict, with the
+# Runs `teardown-handoff.sh --seal` in a plugin tree whose instance lookup
+# (teardown-locate.sh) is a stand-in printing the listed instance, with the
 # koto stand-in (testdata/koto) holding teardown_topic, a coord-log.sh
 # stand-in for the seals and the teardown evidence, and stand-ins for
 # state-holding.sh, niwa, claude and gh. A durable, merged, handed-off
@@ -70,11 +70,11 @@ cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$HERE/state-common.sh
 mkdir -p "$T/plugin/scripts/lib"
 cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/"
 
-# teardown-verdict.sh read: the sealed inventory, durable, for the instance;
-# with $ST/inventory-rc, it answers that code (5: the inventory says absent).
-cat >"$S/teardown-verdict.sh" <<'EOF'
+# teardown-locate.sh: the instance niwa lists for the topic; with
+# $ST/inventory-rc, it answers that code (5: niwa lists none).
+cat >"$S/teardown-locate.sh" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = read ] || exit 64
+[ "$1" = --session ] || exit 64
 cat "$ST/inventory"
 [ -f "$ST/inventory-rc" ] && exit "$(cat "$ST/inventory-rc")"
 exit 0
@@ -177,7 +177,7 @@ fixture() {
     N=$((N + 1))
     export ST="$T/state-$N"
     mkdir -p "$ST/ctx"
-    printf 'durable\ninstance %s\ntopic w5\n' "$INST" >"$ST/inventory"
+    printf 'found\ninstance %s\ntopic w5\n' "$INST" >"$ST/inventory"
     printf '{"teardown":"stopped","handoff":"%s"}' "$URL" >"$ST/teardown-ev"
     printf '{"worker":"w5","unit":"#591","repo":"acme/widgets","branch":"feat/w5"}\n' >"$ST/row.json"
     printf '[{"name":"tsuku+w5","path":"%s","session_name":"w5-1a2b3c4d","dispatch_id":"dsp-01"}]\n' "$INST" >"$ST/niwa.json"
@@ -215,8 +215,8 @@ fixture
 OUT=$(seal); RC=$?
 eq  "ready: exit 0" 0 "$RC"
 case "$OUT" in "handoff-ready keyseal:7:"*) ok "ready: prints handoff-ready with the verdict's key seal" ;; *) bad "ready: prints handoff-ready with the verdict's key seal" "$OUT $(cat "$T/seal.err")" ;; esac
-eq  "ready: the verdict names the topic, instance, job, transcript, pull request, handoff, dispatch id and inventory" \
-    "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|pr acme/widgets#600 $MERGE|handoff $URL|dispatch dsp-01|inventory sealed:6:$(printf '%064d' 0)" \
+eq  "ready: the verdict names the topic, instance, job, transcript, pull request, handoff, dispatch id" \
+    "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|pr acme/widgets#600 $MERGE|handoff $URL|dispatch dsp-01" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "ready: nothing else ran" "" "$(cat "$ST/calls")"
 
@@ -259,7 +259,19 @@ refused "two jobs under one instance, one at its path and one below it" "2 Claud
 
 fixture
 listed ".cwd = \"$INST-other\""
-refused "a job in a sibling directory that shares the instance path as a prefix" "no Claude Code job runs in $INST"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a job in a sibling directory that shares the instance path as a prefix is no job of the instance: ready" ;; *) bad "a job in a sibling directory that shares the instance path as a prefix is no job of the instance: ready" "$OUT $(cat "$T/seal.err") $(verdict)" ;; esac
+has "  ... and the verdict says job -" "$(verdict)" "job -"
+case "$(verdict)" in *$'\ntranscript '*) bad "  ... with no transcript line" "$(verdict)" ;; *) ok "  ... with no transcript line" ;; esac
+has "  ... and still names the instance" "$(verdict)" "instance "
+
+# A worker whose Claude session was removed by hand: Claude Code lists no job
+# at all, niwa still lists the instance. The verdict is ready with `job -`.
+fixture
+echo '[]' >"$ST/agents.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "no job listed at all is ready" ;; *) bad "no job listed at all is ready" "$OUT $(cat "$T/seal.err") $(verdict)" ;; esac
+has "  ... and the verdict says job -" "$(verdict)" "job -"
 
 # --- a pull request in another repository (shirabe#1581) ---------------------------------------
 #
@@ -472,7 +484,7 @@ cseal() {
     RC=$?
     export PATH="$saved"
 }
-RVERDICT="ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -|inventory sealed:6:$(printf '%064d' 0)"
+RVERDICT="ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -"
 
 # 300 unrelated sessions, the worker's own, and a decoy that names the slug
 # but records a directory outside the workspace root.
@@ -525,7 +537,7 @@ printf '{"type":"user","timestamp":"2026-10-01T09:00:00.000Z","cwd":"%s","sessio
 cseal
 eq  "removed, no koto session store: exit 0" 0 "$RC"
 eq  "removed, no koto session store: the path and job come from the transcript" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 rm -rf "$RPD"
 
@@ -586,7 +598,7 @@ cseal
 eq  "removed, no handoff comment: exit 0" 0 "$RC"
 case "$OUT" in "handoff-ready keyseal:7:"*) ok "removed, no handoff comment: prints handoff-ready" ;; *) bad "removed, no handoff comment: prints handoff-ready" "$OUT $(cat "$T/seal.err")" ;; esac
 eq  "removed, no handoff comment: the verdict says handoff none" \
-    "ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff none|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "removed, no handoff comment: nothing else ran" "" "$(cat "$ST/calls")"
 
@@ -605,7 +617,7 @@ nfixture() {
     mkdir -p "$RPD"
     printf '{"type":"user","timestamp":"2026-10-01T09:00:00.000Z","cwd":"%s","sessionId":"%s"}\n' "$RINST" "$RSID" >"$RPD/$RSID.jsonl"
 }
-NVERDICT="ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)"
+NVERDICT="ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr acme/widgets#600 $MERGE|handoff none|dispatch -"
 nfixture
 cseal
 eq  "removed, no handoff comment, the worker's transcript left: exit 0" 0 "$RC"
@@ -669,7 +681,7 @@ cseal
 eq  "removed, no handoff comment, nothing merged: exit 0" 0 "$RC"
 case "$OUT" in "handoff-ready keyseal:7:"*) ok "removed, no handoff comment, nothing merged: prints handoff-ready" ;; *) bad "removed, no handoff comment, nothing merged: prints handoff-ready" "$OUT $(cat "$T/seal.err")" ;; esac
 eq  "removed, no handoff comment, nothing merged: the verdict says pr none and handoff none" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "removed, no handoff comment, nothing merged: nothing else ran" "" "$(cat "$ST/calls")"
 # The same with the worker's koto session moved a minute ago: live, refused.
@@ -685,7 +697,7 @@ printf '[]\n' >"$ST/merged.json"
 jq -c '.branch = ""' "$ST/row.json" >"$ST/r.tmp" && mv "$ST/r.tmp" "$ST/row.json"
 cseal
 eq  "removed, no branch, no handoff comment: the verdict says pr none and handoff none" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|pr none|handoff none|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 # And with a handoff comment on its issue: ready, `branch none` beside it.
 nfixture
@@ -695,7 +707,7 @@ printf '{"teardown":"removed","handoff":"https://github.com/acme/widgets/issues/
 printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"findings"}\n' >"$ST/comment-1005.json"
 cseal
 eq  "removed, no branch, a handoff comment on the issue: ready with branch none and pr none" \
-    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|branch none|pr none|handoff https://github.com/acme/widgets/issues/591#issuecomment-1005|dispatch -|inventory sealed:6:$(printf '%064d' 0)" \
+    "ready|topic w5|removed yes|instance - $RINST|job $RJOB $RSID|transcript $RPD/$RSID.jsonl|branch none|pr none|handoff https://github.com/acme/widgets/issues/591#issuecomment-1005|dispatch -" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 # A removed unit whose evidence carries a link, with nothing merged, refuses
 # as before.
@@ -757,7 +769,7 @@ ofixture() {
     printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/591","body":"findings, and why no pull request"}\n' >"$ST/comment-1005.json"
     : >"$ST/reads"
 }
-OTAIL="handoff $IURL|dispatch dsp-01|inventory sealed:6:$(printf '%064d' 0)"
+OTAIL="handoff $IURL|dispatch dsp-01"
 OHEAD="ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR"
 
 # No branch: ready, with branch none and pr none; no pull request is listed.
@@ -876,6 +888,124 @@ printf '[{"number":600,"mergeCommit":{"oid":"%s"},"headRepositoryOwner":{"login"
 OUT=$(seal); RC=$?
 case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "merged, a handoff on the issue: ready" ;; *) bad "merged, a handoff on the issue: ready" "$OUT $(cat "$T/seal.err")" ;; esac
 eq  "merged: the verdict names the pull request, no branch line" "$OHEAD|pr acme/widgets#600 $MERGE|$OTAIL" "$(verdict | tr '\n' '|' | sed 's/|$//')"
+export GH="$BIN/gh"
+
+# --- a stopped worker whose instance is already gone reads as removed -------------------------
+#
+# The coordinator submitted `teardown: stopped`, but by the time of the seal
+# niwa lists no instance for the topic (the locator answers 5): the worker was
+# removed first, which niwa records as `already-gone` at the ask. That is a
+# removal, sealed in removed mode like a hand-removed one beside it, not a
+# refusal that ends at teardown_defect. A job Claude Code still lists in the
+# instance's path refuses, as it does for `removed`.
+echo "== a stopped worker whose instance is already gone =="
+rfixture
+printf '{"teardown":"stopped","handoff":"%s"}' "$URL" >"$ST/teardown-ev"
+header wk-rm "$RINST/public/repo"
+cseal
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "stopped, no instance niwa lists: ready" ;; *) bad "stopped, no instance niwa lists: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+eq  "stopped, no instance niwa lists: the verdict reads as a removal, as a hand-removed one does" \
+    "ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -" \
+    "$(verdict | tr '\n' '|' | sed 's/|$//')"
+rfixture
+printf '{"teardown":"stopped","handoff":"%s"}' "$URL" >"$ST/teardown-ev"
+header wk-rm "$RINST/public/repo"
+printf '[{"id":"9c9c9c9c","cwd":"%s","sessionId":"%s","name":"w5-1a2b3c4d","state":"working"}]\n' "$RINST" "$SID" >"$ST/agents.json"
+refused "stopped, no instance niwa lists, a job still listed in its path" "Claude Code lists job 9c9c9c9c in $RINST; it was not removed"
+
+# The locator's answer 3 (the topic is not a dispatch topic) is a refusal the
+# run takes to teardown_defect, not a failed read the run would tick again.
+fixture
+printf '3' >"$ST/inventory-rc"
+refused "the locator finds teardown_topic is not a dispatch topic" "the locator says teardown_topic is not a dispatch topic"
+
+# --- a report unit seals on its handoff comment alone (shirabe#1270) ---------------------------
+#
+# The holding's result kind is `report`: no pull request, no verified head,
+# and a handoff comment on GitHub. This gh answers `api user` with the
+# coordinator's login and reads the comment's author and time from the
+# comment file.
+echo "== a report unit =="
+BIN4="$T/bin-report"
+mkdir -p "$BIN4"
+cat >"$BIN4/gh" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1 $2" = "pr list" ]; then cat "$ST/merged.json"; exit 0; fi
+case "$1 ${2-}" in
+    "api user")
+        cat "$ST/me"; exit 0 ;;
+    "api repos/"*/issues/comments/*)
+        printf '%s\n' "$2" >>"$ST/reads"
+        f="$ST/comment-${2##*/}.json"
+        [ -f "$f" ] && { cat "$f"; exit 0; }
+        echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+printf 'gh %s\n' "$*" >>"$ST/calls"; exit 64
+EOF
+chmod +x "$BIN4/gh"
+export GH="$BIN4/gh"
+RURL="https://github.com/acme/widgets/issues/700#issuecomment-1007"
+RKROW='{"worker":"w5","unit":"#591","repo":"acme/widgets","branch":"","result_kind":"report","dispatched":"2026-09-26","pull_request":"","verified_head":""}'
+# kfixture: a stopped w5 holding of result kind report, dispatched
+# 2026-09-26, nothing merged, with a comment by the coordinator after that.
+kfixture() {
+    fixture
+    printf '[]\n' >"$ST/merged.json"
+    printf 'coordinator-bot\n' >"$ST/me"
+    printf '%s\n' "$RKROW" >"$ST/row.json"
+    printf '{"teardown":"stopped","handoff":"%s"}' "$RURL" >"$ST/teardown-ev"
+    printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Findings: the parser is slow, and why."}\n' >"$ST/comment-1007.json"
+    : >"$ST/reads"
+}
+kfixture
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a report unit, its comment on an issue that isn't its own: ready" ;; *) bad "a report unit, its comment on an issue that isn't its own: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+eq  "a report unit: the verdict says branch none and pr none beside the handoff" \
+    "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|branch none|pr none|handoff $RURL|dispatch dsp-01" "$(verdict | tr '\n' '|' | sed 's/|$//')"
+kfixture
+printf '%s\n' "$RKROW" | jq -c '.branch = "feat/w5"' >"$ST/row.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a report unit with a branch: ready, the branch unread" ;; *) bad "a report unit with a branch: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+kfixture
+printf '{"teardown":"stopped"}' >"$ST/teardown-ev"
+refused "a report unit with no handoff link" "the holding is a report, and teardown: stopped carried no handoff link"
+kfixture
+printf '{"teardown":"removed"}' >"$ST/teardown-ev"
+refused "a report unit with no link, its instance still listed" "teardown: removed, but niwa still lists the instance"
+# The unit's record expects a pull request: a report can't leave without one.
+kfixture
+printf '%s\n' "$RKROW" | jq -c '.pull_request = "[#600](https://github.com/acme/widgets/pull/600)"' >"$ST/row.json"
+refused "a report unit whose row links a pull request" "its row links a pull request or holds a verified head"
+kfixture
+printf '%s\n' "$RKROW" | jq -c '.branch = "feat/w5"' >"$ST/row.json"
+printf '[{"number":600,"mergeCommit":{"oid":"%s"},"headRepositoryOwner":{"login":"acme"}}]\n' "$MERGE" >"$ST/merged.json"
+refused "a report unit whose branch has a merged pull request" "a pull request from feat/w5 in acme/widgets merged"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"someone-else"},"created_at":"2026-09-27T10:00:00Z","body":"Findings."}\n' >"$ST/comment-1007.json"
+refused "a report comment posted by another login" "was not posted by the coordinator's own login"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-20T10:00:00Z","body":"Findings."}\n' >"$ST/comment-1007.json"
+refused "a report comment posted before the holding was dispatched" "posted before the holding was dispatched on 2026-09-26"
+kfixture
+printf '{"teardown":"stopped","handoff":"https://github.com/acme/gadgets/issues/700#issuecomment-1007"}' >"$ST/teardown-ev"
+refused "a report comment in another repository" "the handoff comment is in acme/gadgets, not the holding's acme/widgets"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Ran it in %s and found nothing."}\n' "$INST" >"$ST/comment-1007.json"
+refused "a report comment naming the instance path" "the handoff comment names the instance's path"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Used %s_abcdefghijklmnopqrstuvwx to read it."}\n' "gh""p" >"$ST/comment-1007.json"
+refused "a report comment holding a token-shaped string" "holds a token-shaped string"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Handoff for worker `w5`."}\n' >"$ST/comment-1007.json"
+refused "a report comment naming the worker's topic" "the handoff comment names [w5]"
+kfixture
+rm "$ST/comment-1007.json"
+refused "a report comment that doesn't exist" "the handoff comment doesn't exist"
+# A pull request unit is unchanged: the report checks don't apply to it, and
+# the coordinator's login is never asked for.
+fixture
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a pull request unit: the report checks don't apply" ;; *) bad "a pull request unit: the report checks don't apply" "$OUT $(cat "$T/seal.err")" ;; esac
 export GH="$BIN/gh"
 
 # --- ready: the holding read doesn't grow with the entries (shirabe#1315) ---------------------

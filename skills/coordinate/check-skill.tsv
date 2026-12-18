@@ -83,7 +83,6 @@ cost	decision-archive_test.sh	191
 cost	state-decision_test.sh	186
 cost	decisions-replay_engine_test.sh	176
 cost	unit-cost_test.sh	164
-cost	teardown-inventory_test.sh	154
 cost	land-check_test.sh	141
 cost	state-confirm_test.sh	157
 cost	roadmap-status_test.sh	135
@@ -167,6 +166,11 @@ cost	wait-target_test.sh	5
 cost	find-reads_test.sh	4
 cost	state-structure_test.sh	4
 cost	teardown-handoff_test.sh	4
+cost	teardown-ask_test.sh	8
+cost	teardown-act_test.sh	25
+cost	teardown-defect_test.sh	15
+cost	teardown-three_test.sh	11
+cost	teardown-rerun_test.sh	8
 cost	state-handover_test.sh	4
 cost	coord-log_engine_test.sh	3
 cost	coord-log-chain_engine_test.sh	3

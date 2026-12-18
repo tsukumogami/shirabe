@@ -268,7 +268,7 @@ Cost of <topic> (<capture key>): <n> sessions, <worker output> output tokens, di
 | Field | Shape |
 |---|---|
 | `schema` | `"unit-cost/1"`; a reader treats any other value as unreadable |
-| `key` | the archive directory's name, `<UTC date>-<topic>-<job id>` |
+| `key` | the archive directory's name, `<topic>-<job id>` (`<UTC date>-<topic>-<job id>` for an archive an older pass took) |
 | `captured_at` | UTC, to the second |
 | `topic` | the dispatch topic |
 | `record` | `{scope, name, repo}` from the run facts, with `ref` kept in the shape and always `""`, or `null` |

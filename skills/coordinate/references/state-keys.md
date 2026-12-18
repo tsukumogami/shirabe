@@ -1242,7 +1242,13 @@ which the opener calls after an import, and `--rule-files`, which keeps the
 beside its row in `record/holdings` (`pushed_head`, 40 hex), set with
 `state-holding.sh --topic T --pushed-head <sha>`, by `holding-link.sh` when it
 links a pull request and by the report check when a report reads a new head;
-`rs_record` hands it over apart from the state. The keys move with the session: a resume
+`rs_record` hands it over apart from the state. A holding also keeps its
+result kind beside its row (`result_kind`, only `report` is stored; the
+default is `pr`), set with `state-holding.sh --topic T --result-kind
+pr|report`: a report unit ends with a handoff comment and no pull request,
+and that comment alone seals its teardown and retires its row. It is a key
+beside the row, not a column, so the legacy table parser's column count holds.
+The keys move with the session: a resume
 keeps them, a carry copies every `record/` and `legs/` key into the new run,
 and an import brings them all from the other host.
 

@@ -54,7 +54,7 @@ COORD_SELF_DIR=$(cd "$RD_HERE/../../execute/scripts" && pwd)
 
 RD_BOARD_CHECK=$RD_HERE/board-verdict.sh
 RD_DEFERRAL_CHECK=$RD_HERE/deferral-check.sh
-# The one read of a repository's live refs, shared with teardown-inventory.sh.
+# The one read of a repository's live refs, used by reconcile's inventory and branch check.
 RD_GITHUB_REFS=$RD_HERE/github-refs.sh
 # The run's facts (scope, name, host): coord-log.sh.
 RD_COORD_LOG=$RD_HERE/coord-log.sh
