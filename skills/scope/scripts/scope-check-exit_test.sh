@@ -61,8 +61,12 @@ for bin in koto shirabe git jq; do
     fi
 done
 # The document gate's canary needs a validator with FC23 to FC25; on an older
-# one every gate stops on an environment fault. `--check FC23` is the probe.
-if ! (cd "${TMPDIR:-/tmp}" && shirabe validate --check FC23 >/dev/null 2>&1); then
+# one every gate stops on an environment fault. `--check FC23` is the probe:
+# an older validator refuses the code with exit 1, and a current one given no
+# files exits 4 (nothing was checked), or 0 before it had that code.
+probe=0
+(cd "${TMPDIR:-/tmp}" && shirabe validate --check FC23 >/dev/null 2>&1) || probe=$?
+if [ "$probe" -ne 0 ] && [ "$probe" -ne 4 ]; then
     suite_skip "the shirabe on PATH predates FC23 to FC25; this suite's gates cannot run on it"
 fi
 [ -f "$TEMPLATE" ] && [ -x "$CHECK" ] || { echo "FAIL: no template or gate script under $REPO" >&2; exit 2; }
