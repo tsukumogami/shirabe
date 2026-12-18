@@ -152,6 +152,7 @@ setup() {
     printf 'topic w5\ninstance tsuku+w5 %s\njob %s %s\ntranscript %s\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nkeyseal %s\n' \
         "$IP" "$JID" "$SID" "$TR" "$KS" >"$VERDICT_FILE"
     db_init
+    rm -rf "$KOTO_STORE/context/$SR/coord"
     seed_session "$SR" "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding w5 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" '.holdings = [$a]')"
 }
 # pass [flags]: one pass, with stdin holding a typed confirmation niwa must

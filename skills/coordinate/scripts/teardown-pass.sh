@@ -201,7 +201,23 @@
 #       more ask, never a third. That answer ends the act: removed is
 #       confirmed as above, still held ends the pass `incomplete at ask`
 #       (exit 2) naming the items, and when no act ran it ends there without
-#       a second ask. A worker whose job is still running at step 2 is live:
+#       a second ask. The second held answer goes on to the accounting
+#       (account_and_discard): each held item gets a reason or none. A commits
+#       item has one when its pull request, read again from GitHub, merged at
+#       the verdict's commit and its head is the branch's head (the merged
+#       diff carries the item's changes, a squash included); an untracked file
+#       or a stash has one when the unit's record (coord/unit_files/<topic>)
+#       names no deliverable for it. With a reason for every item the accounting
+#       is a `Teardown accounting:` entry and coord/teardown_judgment.json, the
+#       unpushed commits are bundled into <archive>/bundles/<repo>.bundle, and
+#       niwa is asked with --discard-unpushed (lineage and bundles checked by
+#       teardown-ask.sh: a lineage mismatch is exit 13 there and asks nothing,
+#       and the pass ends incomplete at ask, exit 2). Any item with no reason:
+#       nothing is discarded, one `Teardown kept:` entry names each, and the
+#       pass ends `kept at ask` with exit 4, the unit on disk. A forced ask
+#       that is refused or leaves items, a third consecutive could-not-check,
+#       and a defect already on the record for the same answer end incomplete
+#       (exit 2) after one `Teardown defect:` entry per unit and cause. A worker whose job is still running at step 2 is live:
 #       the pass records that, exits 3 and asks niwa nothing.
 #       A verdict that says `job -` beside a named instance (Claude Code
 #       lists no job for it: the worker's session was removed by hand) is
@@ -254,7 +270,8 @@
 # Exit codes (run): 0 done; 1 refused, nothing removed; 2 incomplete, after
 # the destroy began; 3 live (--cleanup only: the worker's job is still
 # running, so a record entry says so, niwa is not asked and nothing is
-# archived); 64 usage. An incomplete destroy, niwa's refusal among
+# archived); 4 kept (--cleanup only: a held item has no reason to be
+# discarded, the unit stays on disk with a `Teardown kept:` finding); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
@@ -737,10 +754,13 @@ no_handoff_entry() {
     say "recorded the entry standing in for the handoff link"
 }
 
-# ask_niwa [--after-acts]: one teardown-ask.sh run; sets ARC and ASKLINE.
+PASSID="$(date +%s)-$$-$RANDOM"
+# ask_niwa [--after-acts | --discard-unpushed ...]: one teardown-ask.sh run;
+# sets ARC and ASKLINE. Every ask of one pass carries the pass's id, so two
+# could-not-check answers in it count once.
 ask_niwa() {
     say "asking niwa to clean up $INAME"
-    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
     ARC=$?
     ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
     ASKLINE=${ASKLINE#teardown-ask: }
@@ -762,6 +782,139 @@ act_on_held() {
     ACTLINE=${ACTLINE#teardown-act: }
 }
 
+# kept <items text>: the unit stays on disk with items nobody accounted for.
+# One `Teardown kept:` finding naming each of them (not repeated for the same
+# items on a rerun), no question and no reserved step, and exit 4.
+kept() {
+    local fp SAN
+    SAN=$(printf '%s' "$INAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+    fp=$(printf '%s' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+    if [ "$("$KOTO" context get "$SESSION" "coord/teardown_kept/$SAN.json" 2>/dev/null | jq -r '.fingerprint // ""' 2>/dev/null)" != "$fp" ]; then
+        printf 'Teardown kept: %s stays on disk and its row stays in the record. Nothing was discarded. Unaccounted items, each with no merged pull request carrying its content and not known to be scratch: %s. No question was raised.' "$INAME" "$1" \
+            | LC_ALL=C tr -d '\000-\037\177' | cut -c1-1500 >"$T/kept.entry"
+        bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/kept.entry" </dev/null >"$T/kept.out" 2>"$T/kept.err" \
+            || say "no record entry for the kept unit: $(tail -n 1 "$T/kept.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+        jq -nc --arg f "$fp" '{fingerprint: $f}' >"$T/kept.json"
+        "$KOTO" context add "$SESSION" "coord/teardown_kept/$SAN.json" --from-file "$T/kept.json" >/dev/null 2>&1 || :
+    fi
+    incomplete_as 4 kept "${ASKLINE:-niwa kept the instance} (not discarded; unaccounted: $1)"
+}
+incomplete_as() {
+    local code=$1 word=$2
+    shift 2
+    say "$word at $STEP: $*"
+    [ -n "$ARCH" ] && printf '%s at %s: %s\n' "$word" "$STEP" "$*" >"$ARCH/RESULT"
+    exit "$code"
+}
+
+# gitq <dir> <args>: a read of the clone through git with hooks, fsmonitor and
+# every transport off.
+gitq() {
+    local d=$1
+    shift
+    GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 \
+        "${GIT:-git}" --no-pager --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null -c protocol.allow=never -C "$d" "$@"
+}
+
+# account_and_discard: the second held answer. Each held item gets one of two
+# reasons or none: a commits item whose pull request merged with the same
+# content (the pull request's head is the branch's head, so the merged diff
+# carries what the branch holds, a squash included); an untracked file or a
+# stash the unit's record names no deliverable for. All accounted: the
+# accounting is recorded, the unpushed commits are bundled into the archive and
+# niwa is asked once more with --discard-unpushed. Any item with no reason:
+# nothing is discarded (kept).
+account_and_discard() {
+    local acc="" un="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
+    "$KOTO" context get "$SESSION" coord/teardown_answer.json >"$T/held.json" 2>/dev/null || incomplete "the stored answer could not be read"
+    bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null || : >"$T/row.json"
+    rowbranch=$(jq -r '.branch // ""' "$T/row.json" 2>/dev/null)
+    rowrepo=$(jq -r '.repo // ""' "$T/row.json" 2>/dev/null)
+    "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null >"$T/unit_files" || : >"$T/unit_files"
+    jq -r '
+        def lc: ascii_downcase;
+        (.losses // [])[] | select(type == "object")
+        | ((.kind // "") | tostring | lc) as $k
+        | [ (if ($k | test("stash")) then "stash"
+             elif ($k | test("untracked")) and ($k | test("uncommitted|modified|dirty") | not) then "untracked"
+             elif ($k | test("unpushed|commit")) and ($k | test("uncommitted") | not) then "commits" else "other" end),
+            ((.repo // "") | tostring),
+            ((.branch // ((.detail // "") | tostring | capture("(?:^|[ ])on (?<b>[A-Za-z0-9._/-]+)$") | .b) // "") | tostring),
+            ((.path // .file // "") | tostring),
+            ((.kind // "item") | tostring) ]
+        | join("\u001f")' "$T/held.json" 2>/dev/null | awk '!seen[$0]++' >"$T/items"
+    [ -s "$T/items" ] || kept "the held answer names no item this pass can read"
+    while IFS=$'\037' read -r kind repo branch path rawkind; do
+        rawkind=$(printf '%s' "$rawkind" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-60)
+        local name="$rawkind in ${repo:-?}${branch:+ on $branch}${path:+ ($path)}"
+        name=$(printf '%s' "$name" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-160)
+        reason=""
+        if ! grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$repo"; then
+            un="${un:+$un; }$name"; continue
+        fi
+        case "$kind" in
+            commits)
+                d="$IPATH/$repo"
+                if [ -d "$d" ] && [ ! -L "$d" ] && dc_valid_branch "$branch" && [ "$branch" = "$rowbranch" ] && [ "${rowrepo##*/}" = "$repo" ]; then
+                    lh=$(gitq "$d" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null) || lh=""
+                    while IFS= read -r line; do
+                        [ -n "$line" ] || continue
+                        n=${line#*#}; n=${n%% *}; sha=${line##* }
+                        case "$line" in *#*) ;; *) continue ;; esac
+                        [ "$(basename "${line%%#*}")" = "$repo" ] || continue
+                        grep -Eq '^[0-9]+$' <<<"$n" && grep -Eq '^[0-9a-f]{40}$' <<<"$sha" || continue
+                        grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<<"${line%%#*}" || continue
+                        st=$(dc_with_deadline "$FETCH_SECS" "$GH" pr view "$n" --repo "${line%%#*}" --json state,mergeCommit,headRefOid 2>/dev/null) || continue
+                        oid=$(jq -r 'select(.state == "MERGED") | .mergeCommit.oid // empty' <<<"$st" 2>/dev/null)
+                        ph=$(jq -r '.headRefOid // empty' <<<"$st" 2>/dev/null)
+                        if [ "$oid" = "$sha" ] && [ -n "$lh" ] && [ "$ph" = "$lh" ]; then
+                            reason="its pull request ${line%%#*}#$n merged at $sha with the content of $branch at $lh"
+                            break
+                        fi
+                    done <<<"$PRS"
+                fi
+                if [ -n "$reason" ]; then
+                    case " $bundles " in *" $repo:$branch "*) ;; *) bundles="$bundles $repo:$branch" ;; esac
+                fi ;;
+            untracked | stash)
+                if [ -n "$path" ]; then
+                    grep -Eq "^$repo/$path(/|\$)" "$T/unit_files" 2>/dev/null || reason="scratch of the worker: $kind in $repo that the record names no deliverable"
+                else
+                    grep -q "^$repo/" "$T/unit_files" 2>/dev/null || reason="scratch of the worker: $kind in $repo that the record names no deliverable"
+                fi ;;
+        esac
+        if [ -n "$reason" ]; then acc="${acc:+$acc; }$name: $reason"; else un="${un:+$un; }$name"; fi
+    done <"$T/items"
+    [ -z "$un" ] || kept "$un"
+    # Every item has a reason. The archive must hold the unpushed commits.
+    local blist="" b
+    if [ -n "$bundles" ]; then
+        if [ "$NOJOB" = 1 ] || [ -z "$ARCH" ] || [ ! -d "$ARCH" ]; then
+            kept "unpushed commits with no archive to hold them (${bundles# })"
+        fi
+        mkdir -p "$ARCH/bundles" || incomplete "cannot create the archive's bundles directory"
+        for b in $bundles; do
+            repo=${b%%:*}; branch=${b#*:}
+            if gitq "$IPATH/$repo" bundle create "$ARCH/bundles/$repo.bundle" "refs/heads/$branch" >"$T/bundle.out" 2>&1 \
+                && gitq "$IPATH/$repo" bundle verify "$ARCH/bundles/$repo.bundle" >/dev/null 2>&1; then
+                blist="$blist $repo"
+            else
+                rm -f "$ARCH/bundles/$repo.bundle"
+                incomplete "${ASKLINE:-niwa kept the instance} (the unpushed commits of $repo could not be bundled into the archive: $(tail -n 1 "$T/bundle.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200))"
+            fi
+        done
+    fi
+    jq -nc --arg i "$INAME" --arg a "$acc" --arg b "$blist" '{instance: $i, accounted: ($a | split("; ")), bundles: ($b | split(" ") | map(select(. != "")))}' >"$T/judgment.json"
+    "$KOTO" context add "$SESSION" coord/teardown_judgment.json --from-file "$T/judgment.json" >/dev/null 2>"$T/koto.err" \
+        || incomplete "cannot store the accounting: $(tail -n 1 "$T/koto.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
+    printf 'Teardown accounting: %s is asked to be removed with --discard-unpushed; every held item has a reason: %s.' "$INAME" "$acc" \
+        | LC_ALL=C tr -d '\000-\037\177' | cut -c1-1500 >"$T/acct.entry"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/acct.entry" </dev/null >"$T/acct.out" 2>"$T/acct.err" \
+        || incomplete "the accounting could not be written to the record: $(tail -n 1 "$T/acct.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
+    say "every held item of $INAME is accounted for; asking niwa with --discard-unpushed"
+    ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --topic "$TOPIC" --archive "${ARCH:-/nonexistent}"
+}
+
 # cleanup_ask: the ask of --cleanup (one, and one more after a round of acts on a held answer), and the answer decides. It ends the
 # pass: done (exit 0) only when niwa removed the instance and both listings
 # agree, otherwise incomplete (exit 2). With no job (NOJOB) there is no
@@ -778,7 +931,11 @@ cleanup_ask() {
         act_on_held
         if [ "$ACRC" = 0 ]; then
             ask_niwa --after-acts
-            [ "$ARC" != 10 ] || incomplete "${ASKLINE:-niwa kept the instance} (still held after the acts: $ACTLINE)"
+            if [ "$ARC" = 10 ]; then
+                account_and_discard
+                [ "$ARC" != 10 ] || incomplete "${ASKLINE:-niwa kept the instance} (still held after the forced ask)"
+                [ "$ARC" != 13 ] || incomplete "${ASKLINE:-the lineage does not match} (no forced ask was made)"
+            fi
         elif [ "$ACRC" = 13 ]; then
             incomplete "${ASKLINE:-niwa kept the instance} (no act: $ACTLINE)"
         else

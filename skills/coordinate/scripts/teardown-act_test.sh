@@ -23,8 +23,9 @@
 #     refuses the commit and the unit stays held with one ask;
 #   - a held answer naming the unit's own live session runs `niwa stop`; a
 #     session that isn't the unit's gets no act;
-#   - a second held answer ends the act: exit 2, the items named, two asks and
-#     never three;
+#   - a second held answer ends the act: the items named, two asks and never
+#     three (exit 4, kept: the stand-in's pull request carries no head; the
+#     accounting and the forced ask are teardown-defect_test.sh's);
 #   - every act is a `Teardown held:` entry on the record;
 #   - a unit whose dispatch id niwa's listing doesn't carry gets no act and one
 #     ask.
@@ -302,8 +303,8 @@ setup acme/widgets "$LOSS_COMMITS"
 clone widgets
 touch "$STUB/sticky"
 pass
-eq "the pass exits 2" 2 "$RC"
-case "$LAST" in *"incomplete at ask: held"*"still held after the acts"*) ok "the last line says held, still held after the acts" ;; *) bad "the last line says held, still held after the acts" "$LAST" ;; esac
+eq "the pass exits 4: kept, the item has no reason to be discarded (the stand-in's pull request has no head to compare)" 4 "$RC"
+case "$LAST" in *"kept at ask: held"*"not discarded; unaccounted"*) ok "the last line says held and kept after the acts" ;; *) bad "the last line says held and kept after the acts" "$LAST" ;; esac
 eq "niwa was asked twice and never a third time, after one release" "2 1" "$(cleanup_calls) $(count_log '^niwa release ')"
 eq "the stored answer is the second one, with the item" "held 1 unpushed commits" "$(jq -r '"\(.answer) \(.losses | length) \(.losses[0].kind)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 eq "two held entries and the release, all on the record" 3 "$(entries | grep -c .)"

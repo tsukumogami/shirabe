@@ -33,14 +33,37 @@
 #       to it is put on the record as still held after the acts. Nothing else
 #       differs, and the pass never makes a third ask.
 #
+#       --pass-id <id> names the pass the ask belongs to. A could-not-check
+#       answer adds to the unit's count in the record (coord/teardown_retry/
+#       <unit>.json) once per pass id, so two in one pass count once; any other
+#       answer resets the count; the third consecutive one is a defect (exit
+#       12, one entry). Without --pass-id every ask is a pass of its own.
+#
+#       A defect is one `Teardown defect:` entry per unit and cause, keyed
+#       `<unit>|<cause>` (coord/teardown_defect/<unit>.json holds the key and a
+#       fingerprint of the answer). A later ask that gets the same answer from
+#       niwa while the row stands appends nothing, acts on nothing and exits 12;
+#       a changed answer goes the ordinary way and a changed cause is a new
+#       defect. The one plain ask a rerun makes is how a changed answer is seen.
+#
+#       --discard-unpushed --dispatch <id> --path <instance path> --topic <t>
+#       --archive <dir>: the forced ask, after the pass recorded its accounting
+#       (coord/teardown_judgment.json, naming this instance and the repositories
+#       whose unpushed commits it bundled into <dir>/bundles/<repo>.bundle).
+#       It runs only when that judgment stands, every named bundle is in the
+#       archive, and niwa's listing of the instance carries the dispatch id the
+#       unit was sealed with while the record holds the unit's row. A lineage
+#       that doesn't match exits 13 and asks niwa nothing. A forced ask that
+#       leaves the unit held, or whose bundles are missing, is a defect (12).
+#
 # Output: one last line, `teardown-ask: removed: <why>`, `teardown-ask: held:
 # <why>` or `teardown-ask: could-not-check: <why>`.
 #
-# Exit codes: 0 removed; 10 held; 11 could-not-check; 12 defect (a still-held
-# unit past its remedies, or a third consecutive could-not-check; the counts
-# live in the record, which later steps add, so nothing returns it yet); 2 the
-# answer could not be stored or the workspace root could not be found; 64
-# usage.
+# Exit codes: 0 removed; 10 held; 11 could-not-check; 12 defect (a forced ask
+# niwa refused or that left items, a third consecutive could-not-check, or a
+# defect already on the record for this answer); 13 the lineage doesn't match
+# (nothing asked); 2 the answer could not be stored or the workspace root could
+# not be found; 64 usage.
 #
 # Environment: NIWA and KOTO name the tools (tests); TEARDOWN_ASK_SECS (niwa's
 # bound, default 120). bash 3.2.
@@ -53,22 +76,36 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
+GIT="${GIT:-git}"
 ASK_SECS="${TEARDOWN_ASK_SECS:-120}"
 
 usage() { sed -n '/^# Usage:/,/^# Output:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
-SESSION="" INSTANCE="" AFTER=0
+SESSION="" INSTANCE="" AFTER=0 PASSID="" DISCARD=0 DISPATCH="" IPATH="" TOPIC="" ARCHIVE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION="$2"; shift 2 ;;
         --instance) [ $# -ge 2 ] || usage; INSTANCE="$2"; shift 2 ;;
         --after-acts) AFTER=1; shift ;;
+        --pass-id) [ $# -ge 2 ] || usage; PASSID="$2"; shift 2 ;;
+        --discard-unpushed) DISCARD=1; shift ;;
+        --dispatch) [ $# -ge 2 ] || usage; DISPATCH="$2"; shift 2 ;;
+        --path) [ $# -ge 2 ] || usage; IPATH="$2"; shift 2 ;;
+        --topic) [ $# -ge 2 ] || usage; TOPIC="$2"; shift 2 ;;
+        --archive) [ $# -ge 2 ] || usage; ARCHIVE="$2"; shift 2 ;;
         *) usage ;;
     esac
 done
 [ -n "$SESSION" ] && [ -n "$INSTANCE" ] || usage
 # A name that could be read as a flag, or isn't plain, never reaches niwa.
 grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]*$' <<<"$INSTANCE" || usage
+if [ "$DISCARD" = 1 ]; then
+    [ -n "$DISPATCH" ] && [ -n "$IPATH" ] && [ -n "$TOPIC" ] || usage
+    case "$IPATH" in /*) ;; *) usage ;; esac
+    dc_valid_topic "$TOPIC" || usage
+fi
+[ -n "$PASSID" ] || PASSID="$$-$(date +%s)-$RANDOM"
+SAN=$(printf '%s' "$INSTANCE" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
 
 umask 077
 T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-ask.XXXXXX") || exit 2
@@ -78,11 +115,75 @@ say() { printf '%s: %s\n' "$PROG" "$*"; }
 
 ROOT=$(dc_workspace_root) || { say "no workspace root found" >&2; exit 2; }
 
+clean() { LC_ALL=C tr -d '\000-\037\177' | cut -c1-"${1:-300}"; }
+# entry <text>: one record entry. One that can't be written is said on stderr
+# and changes nothing else.
+entry() {
+    printf '%s' "$1" | clean 1500 >"$T/entry.txt"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry.txt" </dev/null >"$T/entry.out" 2>"$T/entry.err" \
+        || say "no record entry: $(tail -n 1 "$T/entry.err" | clean 200)" >&2
+}
+fingerprint() { jq -S -c '[.answer, .reason, .losses, .checks]' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1; }
+# record_defect <cause> <answer file> <remedies>: the defect, once per unit and
+# cause. Returns 1 and appends nothing when the same key is already on the
+# record.
+record_defect() {
+    local key="$INSTANCE|$1" fp row
+    fp=$(fingerprint "$2")
+    if row=$("$KOTO" context get "$SESSION" "coord/teardown_defect/$SAN.json" 2>/dev/null) \
+        && [ "$(jq -r '.key // ""' <<<"$row" 2>/dev/null)" = "$key" ]; then
+        return 1
+    fi
+    jq -nc --arg k "$key" --arg f "$fp" '{key: $k, fingerprint: $f}' >"$T/defect.json"
+    "$KOTO" context add "$SESSION" "coord/teardown_defect/$SAN.json" --from-file "$T/defect.json" >/dev/null 2>&1 \
+        || { say "cannot store the defect row" >&2; return 1; }
+    entry "$(jq -r --arg k "$key" --arg r "$3" '"Teardown defect: key \($k). the last answer from niwa for \(.instance) was \(.answer), reason [\(.reason)], quoted as data: \(.why). Remedies tried: \($r). The unit stays on disk and its row stays in the record. No question was raised."' "$2")"
+    return 0
+}
+
+if [ "$DISCARD" = 1 ]; then
+    # The forced ask: the pass's judgment, the archive's bundles and the lineage.
+    lineage_fail() {
+        entry "Teardown held: no forced ask for $INSTANCE: $1."
+        say "lineage: $1"
+        exit 13
+    }
+    case "$DISPATCH" in ''|-|invalid) lineage_fail "the sealed verdict names no dispatch id" ;; esac
+    grep -Eq '^[A-Za-z0-9._:-]{1,128}$' <<<"$DISPATCH" || lineage_fail "the sealed verdict's dispatch id is not one this pass reads"
+    (cd "$ROOT" && "$NIWA" list --json </dev/null) >"$T/list.json" 2>/dev/null || lineage_fail "niwa list could not be read"
+    jq -e --arg n "$INSTANCE" --arg p "$IPATH" --arg d "$DISPATCH" \
+        'type == "array" and any(.[]; type == "object" and .name == $n and .path == $p and (.dispatch_id // "") == $d)' "$T/list.json" >/dev/null 2>&1 \
+        || lineage_fail "niwa's listing of $INSTANCE does not carry the dispatch id the unit was sealed with"
+    bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null \
+        && jq -e --arg t "$TOPIC" 'type == "object" and .worker == $t' "$T/row.json" >/dev/null 2>&1 \
+        || lineage_fail "the record holds no row for $TOPIC"
+    if ! "$KOTO" context get "$SESSION" coord/teardown_judgment.json >"$T/judgment.json" 2>/dev/null \
+        || ! jq -e --arg i "$INSTANCE" 'type == "object" and .instance == $i and (.accounted | type == "array")' "$T/judgment.json" >/dev/null 2>&1; then
+        say "defect: no accounting is on the record for $INSTANCE" >&2
+        exit 12
+    fi
+    case "$ARCHIVE" in /*) ;; *) usage ;; esac
+    MISSING=""
+    while IFS= read -r b; do
+        [ -n "$b" ] || continue
+        grep -Eq '^[A-Za-z0-9_.-]+$' <<<"$b" || { MISSING="$MISSING $b"; continue; }
+        [ -s "$ARCHIVE/bundles/$b.bundle" ] && [ ! -L "$ARCHIVE/bundles/$b.bundle" ] || MISSING="$MISSING $b"
+    done < <(jq -r '(.bundles // [])[]' "$T/judgment.json")
+    if [ -n "$MISSING" ]; then
+        jq -nc --arg i "$INSTANCE" '{answer: "held", why: "the archive holds no bundle of the unpushed commits", instance: $i, reason: "no-bundle", losses: [], checks: []}' >"$T/nb.json"
+        record_defect "no-bundle" "$T/nb.json" "an accounting was made and no forced ask was run, since the archive holds no bundle of:$MISSING" || :
+        say "defect: the archive holds no bundle of the unpushed commits of:$MISSING" >&2
+        exit 12
+    fi
+fi
+
 # niwa is run at the root, once, and never retried here. Its stdout is the
 # document; its stderr and status are read only as the reason a document is
 # missing.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
-ask() { (cd "$ROOT" && "$NIWA" cleanup --json --workspace "$ROOT" "$INSTANCE" </dev/null >"$T/out" 2>"$T/err"); }
+ask() { (cd "$ROOT" && "$NIWA" cleanup --json --workspace "$ROOT" ${FLAG[@]+"${FLAG[@]}"} "$INSTANCE" </dev/null >"$T/out" 2>"$T/err"); }
+FLAG=()
+[ "$DISCARD" = 1 ] && FLAG=(--discard-unpushed)
 dc_with_deadline "$ASK_SECS" ask
 NRC=$?
 
@@ -150,9 +251,43 @@ if [ "$ANSWER" = held ]; then
         || say "no record entry for the held answer: $(tail -n 1 "$T/held.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
 fi
 
+# The counts and the defects. A defect already on the record for this very
+# answer ends the ask there with nothing appended; a could-not-check adds to
+# the unit's count once per pass and any other answer resets it.
+if [ "$ANSWER" != removed ] && [ "$DISCARD" = 0 ] && [ "$AFTER" = 0 ] \
+    && DROW=$("$KOTO" context get "$SESSION" "coord/teardown_defect/$SAN.json" 2>/dev/null) \
+    && [ "$(jq -r '.fingerprint // ""' <<<"$DROW" 2>/dev/null)" = "$(fingerprint "$T/answer.json")" ]; then
+    say "defect: $(jq -r '.key' <<<"$DROW" | clean 300) is already on the record for this answer"
+    exit 12
+fi
+CNT=0
+"$KOTO" context get "$SESSION" "coord/teardown_retry/$SAN.json" >"$T/retry.json" 2>/dev/null || : >"$T/retry.json"
+CNT=$(jq -r '.count // 0' "$T/retry.json" 2>/dev/null) || CNT=0
+LASTP=$(jq -r '.pass // ""' "$T/retry.json" 2>/dev/null) || LASTP=""
+case "$CNT" in ''|*[!0-9]*) CNT=0 ;; esac
+if [ "$ANSWER" = could-not-check ]; then
+    [ "$LASTP" = "$PASSID" ] || CNT=$((CNT + 1))
+else
+    CNT=0
+fi
+jq -nc --argjson c "$CNT" --arg p "$PASSID" '{count: $c, pass: $p}' >"$T/retry.new"
+"$KOTO" context add "$SESSION" "coord/teardown_retry/$SAN.json" --from-file "$T/retry.new" >/dev/null 2>&1 \
+    || say "cannot store the could-not-check count" >&2
+
 say "$ANSWER: $WHY"
 case "$ANSWER" in
     removed) exit 0 ;;
-    held) exit 10 ;;
-    *) exit 11 ;;
+    held)
+        if [ "$DISCARD" = 1 ]; then
+            record_defect "forced:$(jq -r '.reason // "held"' "$T/answer.json")" "$T/answer.json" "the accounting and the forced ask with --discard-unpushed" || :
+            exit 12
+        fi
+        exit 10 ;;
+    *)
+        if [ "$CNT" -ge 3 ]; then
+            record_defect "could-not-check:$(jq -r '.reason // ""' "$T/answer.json")" "$T/answer.json" "$CNT asks in a row came back could-not-check" || :
+            say "defect: the third consecutive could-not-check"
+            exit 12
+        fi
+        exit 11 ;;
 esac
