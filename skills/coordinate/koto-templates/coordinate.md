@@ -3940,8 +3940,9 @@ and drive every worker to landed work.
   unacted on until answered. Record an assignment first, `state-stored-set.sh
   --session {{SESSION_NAME}} --standing assignment --on <owner/repo#n, or
   release owner/repo <tag>> --what-file <file> --owner <who assigned it>`
-  (the words Written to `$TMPDIR`, never typed): pick then lists it as a
-  unit (`assigned` set), at roadmap scope too. End its row once the work is done; a closed issue reads done already.
+  (their words in a `$TMPDIR` file, not typed, then deleted): pick lists it
+  as a unit (`assigned` set), at roadmap scope too. End its row once the work
+  is done; a closed issue reads done.
 - **Reuse an idle worker** that knows the area before starting a new one: send it
   the next unit by message with its new brief and update its holding row rather
   than adding a second.
@@ -4297,8 +4298,8 @@ answer), write it with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session {{SESSION_NAME}}`:
 `--standing <pause|go-ahead|approval|answer> --what-file <file> --owner
 "<the person>" --relayed-by "<who carried it>"` (no relayer when they told you
-directly; their words Written to a file under `$TMPDIR`, never typed, then
-deleted; names are ones you write), `--end <id> --by "<who>"` when it
+directly; their words in a `$TMPDIR` file, never typed, then deleted; type
+names only as your own words), `--end <id> --by "<who>"` when it
 stops binding, `--run cap <n> --by "<who>"` for a cap. A pause also takes
 `--on <all or the unit>` and `--until
 <lifted | time YYYY-MM-DDTHH:MMZ | merged owner/repo#n | tag owner/repo
