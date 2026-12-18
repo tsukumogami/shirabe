@@ -30,7 +30,13 @@
 #              held-read.sh prints them (8). Then held-check.sh, whose
 #              withdraw (its exit 4) is declined (3). Last, the refresh: a
 #              refresh still pending is a note (refresh=pending), not a
-#              stop; a moved head or a conflict is refused (4). Prints
+#              stop; a moved head or a conflict is refused (4). Before the
+#              refresh, a held head carrying Done while a milestone on the
+#              default branch no longer closes goes back to a draft (gh pr
+#              ready --undo) first and then gets the revert commit, `Return
+#              the roadmap to active`, so a ready pull request always carries
+#              Done; it prints draft=back and a reopened= line per
+#              milestone, and a failed revert is 5. Prints
 #              held=ok.
 #   refresh    keeps the held branch current without a rebase or a force
 #              push: when the default branch's head isn't in the held head's
@@ -411,8 +417,49 @@ do_check() {
     [ -n "$RMI" ] || finish held-off 0
     check_reads
     [ "$PR_STATE" = MERGED ] && finish held-merged-early 7 "$PR_URL merged before the roadmap's close-out; a person checks the roadmap on the default branch, and the run stops"
+    back_to_draft
     refresh_step
     finish held-ok 0
+}
+
+# back_to_draft: a held head carrying Done while a milestone on the default
+# branch no longer closes goes back to a draft first, so a ready pull request
+# always carries Done, and then gets the revert commit. An interrupted return
+# (a draft still carrying Done) gets the revert alone.
+back_to_draft() {
+    local rc=0 blob
+    lib_file_at "$ROADMAP" "$PR_HEAD" "$T/head.md"
+    case $? in
+        0) ;;
+        1) return 0 ;;
+        *) fail "cannot read $ROADMAP at $PR's head" "check gh's access to $REPO and tick again" ;;
+    esac
+    [ "$(fm_status "$T/head.md")" = Done ] || return 0
+    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+    lib_roadmap_at "$DEFAULT_BRANCH" "$T/main.md"
+    case $? in
+        0)
+            cp "$T/out" "$T/out.keep"; : > "$T/open.txt"
+            blocked_milestones "$T/main.md" || return 0
+            { cat "$T/out.keep"; sed 's/^blocker=/reopened=/' "$T/open.txt"; } > "$T/out"
+            ;;
+        1) say "reopened=$ROADMAP is not on $DEFAULT_BRANCH" ;;
+        *) fail "cannot read $ROADMAP_READ on $DEFAULT_BRANCH" "check gh's access to $REPO and tick again" ;;
+    esac
+    if [ "$PR_DRAFT" != true ]; then
+        gh pr ready "$PRN" --repo "$REPO" --undo > /dev/null 2> "$T/undo.err" < /dev/null \
+            || fail "returning $PR to a draft failed: $(lib_scrub < "$T/undo.err" | tr '\n' ' ')" "check gh's access to $REPO and tick again"
+        PR_DRAFT=true
+    fi
+    status_move Done Active "$T/head.md" "$T/active.md" || fail "cannot move $ROADMAP back to Active" "tick again"
+    blob=$(gh api --method GET "repos/$REPO/contents/$ROADMAP?ref=$PR_HEAD" --jq .sha 2> /dev/null < /dev/null) || blob=
+    [[ $blob =~ $RE_SHA ]] || fail "cannot read $ROADMAP's blob at $PR's head" "tick again" 5
+    hl_contents_commit "$REPO" "$PR_HEADREF" "$ROADMAP" "$T/active.md" "Return the roadmap to active" "$blob" > "$T/commit" 2> "$T/commit.err" || rc=$?
+    case "$rc" in
+        0) say "draft=back"; say "$(sed -n 1p "$T/commit")" ;;
+        *) fail "$PR is a draft again, and the revert commit failed: $(lib_scrub < "$T/commit.err" | tr '\n' ' ')" "run the check again: it finishes the revert" 5 ;;
+    esac
+    pr_view
 }
 
 # ---- close-out --------------------------------------------------------------

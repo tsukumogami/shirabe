@@ -31,6 +31,12 @@
 #     naming why; a head carrying another change, or a diff with another
 #     file, refuses (4); a branch moved under the commit is 5; merged before
 #     the close-out with the roadmap not Done is 7.
+#   back to draft: check on a ready pull request whose head carries Done
+#     while a milestone on the default branch reopened makes it a draft
+#     before the revert commit ("Return the roadmap to active") and reads
+#     held=ok with draft=back; a draft still carrying Done gets the revert
+#     alone; a head carrying Done with every milestone closing is left as it
+#     is; a failed revert is 5.
 #   every case: no title, body or commit message carries a marker, a tool's
 #     name or the session's id.
 #
@@ -376,6 +382,46 @@ eq "--seal prints held-merged with the pull request" "held-merged acme/widgets/2
 bash "$CL" check --session "$S" --state roadmap_held_close --sealed "$TOK" > /dev/null \
     && ok "  ... sealed to roadmap_held_close" || bad "  ... sealed to roadmap_held_close" "$TOK"
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS ROADMAP_HELD_POSTURE_BIN
+
+echo "== back to draft =="
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+reopened() { # reopened <draft>: the head carries Done, Milestone 2 reopened on main.
+    fresh; held
+    file_at main "$RP" "$(roadmap Active Done 'In progress')"
+    file_at docs/roadmap-100 "$RP" "$DONE_RM"
+    pr_add 200 OPEN "$1"
+    stand held-read 0 "$LINKED"
+}
+undo_then_commit() { # the undo's line comes before the revert's PUT
+    awk '/^pr ready 200 --repo acme\/widgets --undo/ { u = NR } /--method PUT repos\/acme\/widgets\/contents\// { p = NR } END { print (u && p && u < p) ? "yes" : "no" }' "$GH_DB.calls"
+}
+reopened false
+run check
+eq "a ready pull request carrying Done with a milestone reopened: held=ok, draft=back" "0 ok back" "$RC $(out held) $(out draft)"
+eq "  ... a draft again" true "$(pr200 .isDraft)"
+eq "  ... made a draft before the revert commit" yes "$(undo_then_commit)"
+eq "  ... which has the fixed message" "Return the roadmap to active" "$(jq -r '[.commits[] | .message // empty] | join(",")' "$GH_DB")"
+eq "  ... and returns the roadmap to Active, nothing else" "$(roadmap Active Done Done)" "$(head_rm)"
+eq "  ... naming the milestone that reopened" "Milestone 2 reads In progress" "$(out reopened)"
+eq "  ... with no blocker= line" "" "$(out blocker)"
+run check
+eq "  ... run again it changes nothing" "0 ok  1" "$RC $(out held) $(out draft) $(jq '[.commits[] | select(.message)] | length' "$GH_DB")"
+reopened true
+run check
+eq "a draft still carrying Done (an interrupted return) gets the revert alone" "0 ok back 0" "$RC $(out held) $(out draft) $(grep -c -- '--undo' "$GH_DB.calls")"
+reopened false
+file_at main "$RP" "$(roadmap Active Done Done)"
+run check
+eq "a head carrying Done with every milestone closing is left as it is" "0 ok  false" "$RC $(out held) $(out draft) $(pr200 .isDraft)"
+eq "  ... with nothing written" "" "$(writes)"
+reopened false
+db '.fail = [{match: "--method PUT repos/acme/widgets/contents/", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+run check
+eq "a failed revert is 5, the pull request already a draft" "5 true" "$RC $(pr200 .isDraft)"
+db 'del(.fail)'
+run check
+eq "  ... and run again it finishes the revert" "0 ok back" "$RC $(out held) $(out draft)"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
 echo "== no identifying text =="
 HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)
