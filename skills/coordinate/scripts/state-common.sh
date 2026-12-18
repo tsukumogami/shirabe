@@ -853,7 +853,7 @@ lib_report_pr() {
 # LIB_ARRIVAL_EVENTS: the wait events that tell a unit it has new state to
 # verify: a worker's report, a leg's arrival, a director's hold or lift
 # message (docs/designs/DESIGN-director-alignment-review.md), and a checks
-# finish the wait's watcher saw (docs/designs/DESIGN-cf1-manager-wait.md).
+# finish the wait's watcher saw (docs/designs/current/DESIGN-cf1-manager-wait.md).
 # Named once, as a coord-log.sh --where alternation; every other event that
 # carries a unit (progress, merged, a quiet tick, a retire) keeps the meaning
 # it has.

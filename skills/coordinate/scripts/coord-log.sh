@@ -242,7 +242,7 @@
 #       failure.
 #   coord-log.sh wake-record --session S [--after-time T]
 #       Every wake after T, one JSON line each, oldest first:
-#       {"time","cause","causes","unit","acted"} (docs/designs/DESIGN-cf1-manager-wait.md,
+#       {"time","cause","causes","unit","acted"} (docs/designs/current/DESIGN-cf1-manager-wait.md,
 #       Decision Outcome). A wake is `wait` evidence carrying `wake`, or with
 #       no `wake` a report, progress or checks event (a worker's message, or a
 #       checks finish ticked by hand). Its window runs to the next `wait`
