@@ -21,9 +21,11 @@
 #            stopped or failed, and the listing shows no live pid; the
 #            listing's state isn't read), niwa still
 #            listing the instance by that name and path;
-#         3. (no inventory: niwa decides whether the instance may go, at the
-#            ask under --cleanup and at `niwa destroy`'s own loss scan
-#            otherwise);
+#         3. read no inventory of the instance: niwa decides whether it may
+#            go, at the ask under --cleanup and at `niwa destroy`'s own loss
+#            scan otherwise. The template runs only `run --cleanup`; the
+#            plain form, with its destroy and `claude rm` steps below, is
+#            kept for the suites that exercise it;
 #         4. preserve, into <archive>/<topic>-<job id>/: every
 #            Claude Code project directory of the instance, whole, into
 #            claude-projects/<directory name>/ (below), the job's

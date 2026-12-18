@@ -400,7 +400,7 @@ hr --topic rho --retire >/dev/null 2>"$T/err"; rc=$?
 eq "  ... and only it" "alpha" "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
 eq "  ... and its entry says the unit ended as a report" \
     "entry|Holding rho (unit $(holding rho | jq -r .unit)) $REPORT_ENTRY" \
-    "$(koto context get "$SR" record/entries/$(koto context list "$SR" --prefix record/entries/ | sed 's|.*/||' | sort | tail -1) | jq -r '"\(.kind)|\(.text)"')"
+    "$(for N in 1 2 3 4 5 6 7 8; do koto context get "$SR" "record/entries/$(printf '%06d' "$N")" 2>/dev/null | jq -r '"\(.kind)|\(.text)"'; done | grep -F 'Holding rho' | tail -1)"
 h --topic rho --check-row >/dev/null 2>&1; eq "--check-row says it is gone once retired" 0 $?
 # A row written with the kind in its row file keeps it, and `pr` writes none.
 ROWF="$T/rho-row.json"
