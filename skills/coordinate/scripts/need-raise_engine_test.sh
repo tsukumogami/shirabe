@@ -106,6 +106,29 @@ ID3=${R3#raised }
 K3=$(. "$HERE/need-lib.sh"; need_key "reserved-step teardown https://github.com/acme/widgets/pull/13")
 [ "$K3" != "$KEY" ] && ok "  ... under a key of its own" || bad "  ... under a key of its own" "$K3"
 
+# --- --need-file ------------------------------------------------------------------
+# The need read from a file the coordinator wrote, so a worker's words never
+# pass through its shell. Only a regular file under TMPDIR is read.
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 1
+printf '%s\n' "$FV2" > "$TD/need"
+R4=$(TMPDIR="$TD" raise --need-file "$TD/need"); RC=$?
+eq "--need-file raises the same need as --need" "0 reused $ID1" "$RC $R4"
+HOSTILE='reserved-step teardown $(touch pwned-sub) `touch pwned-tick` "quoted" \ back'
+printf '%s' "$HOSTILE" > "$TD/hostile"
+printf '%s' "$FV2" > "$T/outside/need"
+ln -s "$TD/need" "$TD/needlink"
+(cd "$T" && TMPDIR="$TD" bash "$NR" --session coord --need-file "$TD/hostile" > /dev/null 2> "$T/hostile.err"); RC=$?
+[ "$RC" = 1 ] && [ ! -e "$T/pwned-sub" ] && [ ! -e "$T/pwned-tick" ] && grep -qF "refused:" "$T/hostile.err" \
+    && ok "--need-file: a need off the grammar is refused by the grammar, and nothing in it ran" \
+    || bad "--need-file: a hostile need" "exit $RC: $(cat "$T/hostile.err")"
+TMPDIR="$TD" raise --need-file "$TD/needlink" > /dev/null; RC=$?
+TMPDIR="$TD" raise --need-file "$TD/adir" > /dev/null; RC="$RC $?"
+TMPDIR="$TD" raise --need-file "$T/outside/need" > /dev/null; RC="$RC $?"
+TMPDIR="$TD" raise --need "$FV2" --need-file "$TD/need" > /dev/null; RC="$RC $?"
+TMPDIR="$TD" raise --need-file "" > /dev/null; RC="$RC $?"
+eq "--need-file refuses a symlink, a directory, a file outside TMPDIR, --need beside it and an empty path" "64 64 64 64 64" "$RC"
+
 # --- a need raised before needs carried options --------------------------------
 # Stored the old way under the need's own key, with no options: koto would
 # refuse any answer to it. Raising the need again withdraws it and raises it
