@@ -13,8 +13,9 @@
 #   3. the check's own capture, read from the log here, never taken as an
 #      argument: LAND, sealed at the latest entry into land, reading
 #      `permit <pr> <sha>`;
-#   4. the merge posture, re-read now and narrowed by the start's read
-#      (board-lib.sh's bl_merge_posture), must be permit. A hook that matches
+#   4. the merge posture, read fresh now (board-lib.sh's bl_merge_posture,
+#      where the fresh read decides and the start's read counts only for a
+#      fresh unread on the posture_ask path), must be permit. A hook that matches
 #      the typed command never sees a script that merges inside itself, so
 #      this asks the posture the question the hook would have answered.
 #   4a. the record's holds on the pull request, re-read live

@@ -56,7 +56,9 @@ q_session() {
         '  work:' '    accepts:' '      done:' '        type: enum' '        values: [yes]' '        required: true' \
         '    transitions:' '      - target: end' '        when:' '          done: yes' '  end:' '    terminal: true' '---' '' \
         '## work' '' 'Do the work.' '' '## end' '' 'Done.' > "$T/q-two.md"
-    (cd "$d" && koto init "$n" --template "$T/q-two.md" "$@" > /dev/null 2> "$T/q.err")
+    # The owner's desk is a session of its own, which no harness id of the
+    # suite's drives.
+    (cd "$d" && env -u CLAUDE_CODE_SESSION_ID koto init "$n" --template "$T/q-two.md" "$@" > /dev/null 2> "$T/q.err")
 }
 
 # q_content <file> <question> <label> <option>...: a decision question's
@@ -132,18 +134,20 @@ q_records() {
     fi
 }
 
-# q_answer <dir> <identity> <label> <session>: the owner's answer to the
-# question, <label> picked from its rendered prompt, recorded with shirabe
-# question answer --in <session>. koto records an answer in the session it is
-# given in and never in the asker's, so <session> is not the one that raised
-# the question.
+# q_answer <dir> <identity> <label> <session> [<harness id>]: the owner's
+# answer to the question, <label> picked from its rendered prompt, recorded
+# with shirabe question answer --in <session>. koto records an answer in the
+# session it is given in and never in the asker's, so <session> is not the
+# one that raised the question. <harness id> is the harness that drives
+# <session>, which koto requires the answering command to run in; without it
+# the answer runs in a fresh one, for a session no harness drives.
 q_answer() {
-    local d=$1 id=$2 pick=$3 s=$4 h now
+    local d=$1 id=$2 pick=$3 s=$4 h=${5-} now
     q_records || return 1
     (cd "$d" && "$SHIRABE_BIN" question render "$id" > "$T/q-render.json" 2> "$T/q.err") || return 1
     # The call must come no earlier than the question was raised.
     sleep 1
-    h=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
+    [ -n "$h" ] || h=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/')
     now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
     jq -c --slurpfile r "$T/q-render.json" --arg h "$h" --arg pick "$pick" --arg now "$now" '

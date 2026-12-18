@@ -18,7 +18,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -40,6 +40,8 @@ cp "$HERE"/reconcile-check.sh "$HERE"/reconcile-deps.sh "$HERE"/inventory-common
 # The record feature's merge check and what it sources, which the merge
 # subcommand calls rather than copies.
 cp "$HERE"/board-lib.sh "$HERE"/state-common.sh "$HERE"/dispatch-common.sh "$HERE"/state-read.sh "$T/tree/skills/coordinate/scripts/"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/tree/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/tree/scripts/lib/"
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 S="$T/tree/skills/coordinate/scripts/reconcile-check.sh"
 

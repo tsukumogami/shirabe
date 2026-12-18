@@ -119,7 +119,9 @@
 # GitHub record archived, which the legacy importer brings with the record and
 # state-decision.sh reads back to restore one; no script archives now),
 # cost, the teardown pass's unit-cost summary (unit-cost.sh), and alignment, a
-# director's call (alignment-call.sh; above). The text may not be empty, may hold no control character
+# director's call (alignment-call.sh; above), and off-path, the outcome of a
+# unit closed through the off-path exit, which only state-holding.sh
+# --off-path writes (exit 64 from anyone else). The text may not be empty, may hold no control character
 # but a line break or a tab, and the whole comment may not exceed 60,000 bytes
 # (exit 65). On a public host an entry kept in the session may not name a
 # private or unreadable repository (as owner/repo#n or a github.com link), a
@@ -181,7 +183,15 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
-ENTRY_KINDS=" entry run told pending missing pause go-ahead approval answer assignment rule end work roadmap-status hold moved takeover cost milestone-verdict milestone-failure goal-fit decisions alignment "
+ENTRY_KINDS=" entry run told pending missing pause go-ahead approval answer assignment rule end work roadmap-status hold moved takeover cost milestone-verdict milestone-failure goal-fit decisions alignment off-path "
+# off-path is reserved: the record step's state-holding.sh --off-path writes
+# it, after it re-read GitHub and wrote the row, and marks the call with
+# STATE_ENTRY_OFF_PATH=state-holding. Any other writer is refused, so the
+# entry an off-path close leaves is never one a manager typed.
+if [ "$MODE" = append ] && [ "$KIND" = off-path ] && [ "${STATE_ENTRY_OFF_PATH:-}" != state-holding ]; then
+    echo "$PROG: an off-path entry is written only by state-holding.sh --off-path" >&2
+    exit 64
+fi
 # The kinds a reader outside the coordinator reads from GitHub.
 OUTWARD_KINDS=" cost milestone-verdict goal-fit milestone-failure "
 case "$MODE" in

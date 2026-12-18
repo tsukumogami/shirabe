@@ -23,6 +23,20 @@ description: >
   STRATEGY and ROADMAP seats and sections are declared here only, since
   /scope never runs those skills.
 initial_state: open
+variables:
+  PLUGIN_ROOT:
+    description: >-
+      Absolute path to the shirabe plugin root. scripts/skill-session.sh open
+      passes it on every open, so the leg_result_fields gate can find
+      scripts/skill-result.sh: koto runs a gate command in the directory of the
+      koto next process, the repository being worked, not this checkout.
+      rebind, so an open that attaches a live session updates it. A session
+      opened some other way (handoff-brief.sh) has it empty, and the gate then
+      passes: only skill-session.sh open binds a request leg, so such a session
+      has no leg result to check.
+    required: false
+    default: ""
+    rebind: true
 review_vocabulary:
   seats: [content-quality, structural-format, completeness, clarity, testability,
           architecture, security, scope-gate, design-fidelity, ac-discriminability,
@@ -43,6 +57,21 @@ review_vocabulary:
              sequencing-rationale, progress, frontmatter, document]
 states:
   open:
+    # The leg result (shirabe#2680). A skill answering a coordinator's request
+    # leg writes result/outcome, result/artifact, result/version and
+    # result/reason before its close (skill-session.sh close --outcome ...),
+    # and skill-result.sh checks them against the skill's rules: its outcome
+    # vocabulary, the field each outcome requires, the fields outside its set,
+    # and the length caps. koto's `required` is per state and field, and the
+    # three skills share this template, so the per-skill rules are a gate on
+    # both close edges, not an evidence schema. A failing check matches no
+    # edge, so the close is refused and the session stays here. With no leg
+    # and no result keys the check passes, so a run with no leg closes as it
+    # always did.
+    gates:
+      leg_result_fields:
+        type: command
+        command: '[ -z "{{PLUGIN_ROOT}}" ] || "{{PLUGIN_ROOT}}/scripts/skill-result.sh" check --session "{{SESSION_NAME}}"'
     accepts:
       close:
         type: enum
@@ -52,13 +81,28 @@ states:
       - target: done
         when:
           close: done
+          gates.leg_result_fields.exit_code: 0
       - target: abandoned
         when:
           close: abandoned
+          gates.leg_result_fields.exit_code: 0
+  # Both terminals promote the same four fields onto a bound leg; every other
+  # leg result field stays empty. An absent key resolves to "" (koto lists it
+  # under missing), which is what a run with no leg gets.
   done:
     terminal: true
+    result:
+      outcome: "${context.result/outcome}"
+      artifact: "${context.result/artifact}"
+      version: "${context.result/version}"
+      reason: "${context.result/reason}"
   abandoned:
     terminal: true
+    result:
+      outcome: "${context.result/outcome}"
+      artifact: "${context.result/artifact}"
+      version: "${context.result/version}"
+      reason: "${context.result/reason}"
 ---
 
 ## open

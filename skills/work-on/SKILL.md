@@ -35,6 +35,32 @@ in, the issue lives elsewhere: read it with `gh issue view <N> --repo <owner/rep
 and record the repository at init as `ISSUE_REPO` (see **An issue in another
 repository** under **Initialize**).
 
+An issue held by another account is declined before any session starts. The
+open reads the issue's claim first (`scripts/unit-claim.sh read`, one GitHub
+read, no write) and stops with exit 2 and no koto call when the issue is
+assigned to someone else or to you and someone else, or carries another
+author's open closing pull request (`refused=held`, `holder=`, `issue=`,
+`next=`), when it is closed or a pull request that closes it has landed
+(`refused=done`), or when the claim can't be read (`refused=unreadable`, with
+`reason=`). Tell the user the holder and
+the `next=` line, and stop: don't assign the issue or start it anyway.
+
+A free issue is taken before its branch exists, and handed back if the run
+stops without a pull request. After `context_injection` the run reads the
+claim again at `take_issue`: an issue already assigned to you goes on with no
+write, and one that changed hands since the open stops at `done_blocked`
+naming the holder. At `take_issue_write` you run the one command the
+directive stores, `gh issue edit <n> --repo <owner/repo> --add-assignee
+<login>`, and submit `write: ran`; koto reads it back (`unit-claim.sh
+verify-take`) before `setup_issue_backed`. If another account turned up
+beside you, the run removes only your login and stops naming that account;
+if GitHub dropped the write, it stops with the permission fix. Every stop at
+`done_blocked` after that passes `release_issue`, where a run that assigned
+the issue itself and opened no pull request runs the stored
+`--remove-assignee <login>` command and koto confirms it with `verify-release`.
+A run that found the issue already yours, or that opened a pull request, keeps
+the assignment. Write nothing else to the issue: no comment, no label.
+
 **Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
 
 ### Handling `needs-triage` Issues

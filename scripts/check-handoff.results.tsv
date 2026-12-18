@@ -27,6 +27,9 @@
 # `successor`. /deliver, /execute and /scope carry none of the leg result's
 # fields past `pr`, `step` and `reason` yet. /coordinate reads a key a result
 # leaves out as empty, so its twelve-slot text renders those slots empty.
+# A nested /coordinate (shirabe#2681) carries outcome, scope, host and
+# record at every terminal, and successor (with successor_id, which the
+# caller's text never copies) at done_succeeded only.
 deliver	scope	scoped	intent,next,plan_execution_mode,plan_path,pr,startable
 deliver	scope	handed-off-multi-pr	intent,next,plan_execution_mode,plan_path,pr,startable
 deliver	scope	executed	intent,pr,pr_state
@@ -39,3 +42,4 @@ coordinate	work-on	-	artifact,pr,reason,record,step
 coordinate	deliver	-	pr,reason,step
 coordinate	execute	-	pr,reason,step
 coordinate	scope	-	pr,reason,step
+coordinate	coordinate	-	host,record,scope,successor

@@ -14,9 +14,13 @@
 //! `Confirm` first and `Overturn`. The other text is fixed: the command
 //! composes nothing from the decision beyond quoting those fields.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde_json::{json, Map, Value};
 
-use super::{content, epoch_seconds, koto, ladder, now_seconds, record_question, Failure, OWNER};
+use super::{
+    content, epoch_seconds, koto, ladder, now_seconds, record_question_with, Failure, OWNER,
+};
 
 /// The review question's two options, in order, with their reasons.
 pub const REVIEW_OPTIONS: [(&str, &str); 2] = [
@@ -52,20 +56,66 @@ fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
     (Some(chosen.to_string()), undo)
 }
 
+/// The recorded reasons of the judgments in `session`, by id, from one
+/// `koto decisions list` of the session. A list koto refuses yields none, and
+/// each judgment's reason is then read on its own. A list stopped for time
+/// is the error: the time it ran out of is the time a `decisions show`
+/// would have needed, so the error names the list rather than a show that
+/// never started.
+fn reasons_in(session: &str) -> Result<BTreeMap<String, String>, koto::Refused> {
+    let listed = match koto::run(&[
+        "decisions",
+        "list",
+        "--format=v1",
+        "--kind=judgment",
+        "--",
+        session,
+    ]) {
+        Ok(listed) => listed,
+        Err(r) if r.timed_out() => return Err(r),
+        Err(_) => return Ok(BTreeMap::new()),
+    };
+    Ok(listed
+        .get("decisions")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|d| d.pointer("/decision/kind").and_then(Value::as_str) == Some("judgment"))
+        .filter_map(|d| {
+            let id = d.get("id").and_then(Value::as_str)?;
+            // A judgment recorded without a reason reads as an empty one,
+            // as `decisions show` gives it.
+            let reason = d
+                .pointer("/decision/reason")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            Some((id.to_string(), reason.to_string()))
+        })
+        .collect())
+}
+
 /// One listed decision, from an element of `koto decisions attempts` and the
-/// judgment's own reason read with `koto decisions show`.
-fn element(a: &Value, now: i64) -> Result<Option<(String, Value)>, Failure> {
+/// judgment's own reason: from `reasons` (`session` to id to reason) when it
+/// is there, else read with `koto decisions show`.
+fn element(
+    a: &Value,
+    now: i64,
+    reasons: &BTreeMap<String, BTreeMap<String, String>>,
+) -> Result<Option<(String, Value)>, Failure> {
     let s = |k: &str| a.get(k).and_then(Value::as_str);
     let (Some(session), Some(id)) = (s("session"), s("id")) else {
         return Ok(None);
     };
     let time = s("time").unwrap_or("");
-    let shown = koto::run(&["decisions", "show", "--", session, id])?;
-    let reason = shown
-        .pointer("/decision/reason")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let reason = match reasons.get(session).and_then(|r| r.get(id)) {
+        Some(r) => r.clone(),
+        None => koto::run(&["decisions", "show", "--", session, id])?
+            .pointer("/decision/reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    };
     let (chosen, undo_reason) = reason_parts(&reason);
     let review = a.get("review").cloned().unwrap_or(Value::Null);
     let state = review.get("state").and_then(Value::as_str).unwrap_or("");
@@ -123,17 +173,34 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
     }
     let listed = koto::run(&args)?;
     let now = now_seconds();
-    let mut rows: Vec<(String, String, Value)> = Vec::new();
-    for a in listed
+    let provisional: Vec<&Value> = listed
         .get("attempts")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default()
+        .iter()
+        .filter(|a| a.get("result").and_then(Value::as_str) == Some("provisional"))
+        .collect();
+    // Each judgment's reason comes from one list of its session, the
+    // sessions read on the bounded pool, rather than from one `decisions
+    // show` per judgment, one after another.
+    let sessions: Vec<String> = provisional
+        .iter()
+        .filter_map(|a| a.get("session").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut reasons: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (session, read) in sessions
+        .iter()
+        .zip(koto::pooled(&sessions, koto::READ_POOL, |s| reasons_in(s)))
     {
-        if a.get("result").and_then(Value::as_str) != Some("provisional") {
-            continue;
-        }
-        if let Some((time, e)) = element(a, now)? {
+        reasons.insert(session.clone(), read?);
+    }
+    let mut rows: Vec<(String, String, Value)> = Vec::new();
+    for a in provisional {
+        if let Some((time, e)) = element(a, now, &reasons)? {
             let key = e
                 .get("entry")
                 .and_then(Value::as_str)
@@ -251,9 +318,43 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
     let bytes = serde_json::to_vec(&input).expect("JSON serializes");
     let content = content::parse_input(&bytes)?;
     let owner = format!("person:{OWNER}");
-    let mut out = record_question(in_, &content, &owner, false, Some(target), None)?;
+    // The question cites the judgment, which makes it the judgment's review,
+    // and this session's own undecided attempt, which koto 0.55.0 and later
+    // require of a question reaching a person. No session settles a review,
+    // so the attempt's ground is a step reserved to the owner.
+    let attempt = super::attempt::record_undecided(
+        in_,
+        &format!("review of provisional decision {target}"),
+        "reserved-step",
+    )?;
+    let raised = record_question_with(
+        in_,
+        &content,
+        &owner,
+        false,
+        Some(&attempt),
+        None,
+        &[format!("--basis={target}")],
+    );
+    // A refused question (the limit on open needs, say) leaves the attempt
+    // behind with nothing citing it; reverse it so each retry doesn't add one.
+    // The question's own failure is what's reported, with the reversal's
+    // refusal beside it when koto refuses that too.
+    let mut out = match raised {
+        Ok(out) => out,
+        Err(mut f) => {
+            if let Err(r) =
+                super::attempt::reverse_undecided(&attempt, "the review question was not raised")
+            {
+                f.extra.insert(
+                    "attempt_left".into(),
+                    json!({"attempt": attempt, "reverse_error": r.message}),
+                );
+            }
+            return Err(f);
+        }
+    };
     if let Some(o) = out.as_object_mut() {
-        o.remove("attempt");
         o.insert("entry".into(), json!(target));
         o.insert("raised".into(), json!(true));
     }

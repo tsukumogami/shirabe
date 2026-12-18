@@ -11,6 +11,7 @@
 # Usage: bash skills/deliver/scripts/eval-gh-shim_test.sh
 # Exit codes: 0 all pass; 1 a failure. Needs bash, git and jq.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SKILL=$(cd "$HERE/.." && pwd)
@@ -19,7 +20,7 @@ SHIM_DIR="$SKILL/evals/fixtures/bin"
 OWNED="$REPO/skills/execute/scripts/owned-pr.sh"
 
 for bin in git jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH"
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/deliver-eval-gh-test.XXXXXX") || exit 1

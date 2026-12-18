@@ -19,11 +19,12 @@
 #
 # Usage: bash skills/work-on/scripts/clean-build-output_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/clean-build-output.sh"
 for tool in git jq; do
-    command -v "$tool" >/dev/null 2>&1 || { echo "SKIP: $tool not on PATH"; exit 0; }
+    command -v "$tool" >/dev/null 2>&1 || suite_skip "$tool not on PATH"
 done
 # shellcheck source=build-output-lib.sh
 . "$HERE/build-output-lib.sh"

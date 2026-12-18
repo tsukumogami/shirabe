@@ -23,8 +23,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/resume-probe.sh"
 
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
-command -v koto >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP: koto or jq not on PATH -- no case ran"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
+command -v koto >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || suite_skip "koto or jq not on PATH -- no case ran"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/resume-probe-test.XXXXXX")" || exit 1
 T="$(cd -P "$T" && pwd -P)" || exit 1

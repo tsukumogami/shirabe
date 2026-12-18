@@ -22,7 +22,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 printf '#!/usr/bin/env bash\necho include\n' > "$T/pr-content-reader"
 export STATE_ENTRY_PR_CONTENT_READER="$T/pr-content-reader"
@@ -365,6 +365,8 @@ move 'Done' finished > /dev/null; eq "  ... a word that names no status moves no
 eq "  ... Completed on reopen" "In progress" "$(move Completed reopen)"
 mkdir -p "$T/badtable/skills/coordinate/scripts" "$T/badtable/skills/roadmap/references"
 cp "$HERE/state-common.sh" "$HERE/milestone.sh" "$T/badtable/skills/coordinate/scripts/"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/badtable/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/badtable/scripts/lib/"
 jq -c 'del(.transitions)' "$HERE/../../roadmap/references/milestone-statuses.json" > "$T/badtable/skills/roadmap/references/milestone-statuses.json"
 (HERE="$T/badtable/skills/coordinate/scripts" PROG=move; . "$HERE/state-common.sh"; lib_status_move 'In progress' finished) > /dev/null 2>"$T/err"
 eq "  ... a table with no transition list is 2" 2 $?

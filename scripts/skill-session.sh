@@ -17,7 +17,7 @@
 #                         [--koto-leg=<request-id>:<leg>]
 #   skill-session.sh status <session>
 #   skill-session.sh has-work <skill> <topic>
-#   skill-session.sh close <session> <done|abandoned>
+#   skill-session.sh close <session> <done|abandoned> [--outcome <o>] [--artifact <a>] [--version <v>] [--reason <r>]
 #   skill-session.sh dispatch write <parent> <topic> <child> <fresh-chain|revise> [--no-suppress]
 #   skill-session.sh dispatch read <child> <topic>
 #   skill-session.sh dispatch clear <parent> <topic>
@@ -105,8 +105,11 @@
 #             not the template, keeps entry points apart: /explore, /decision
 #             and /release all run skill-session.md, and koto still checks the
 #             template against the ones the leg admits. A table that can't be
-#             read prints failed=entry_points_unreadable, exit 1. Without the
-#             flag no leg is bound and open behaves as it always has.
+#             read prints failed=entry_points_unreadable, exit 1. A bound
+#             open also writes key session/leg (the value), which tells
+#             scripts/skill-result.sh whose result rules the close must meet.
+#             Without the flag no leg is bound and open behaves as it always
+#             has. Every open passes the template's PLUGIN_ROOT variable.
 #
 #   the link step (open --dispatched-by, adopt)
 #             runs `koto session link <session> --dispatched-by <dispatcher>`,
@@ -162,6 +165,17 @@
 #             finished or absent session is left alone: closed=noop and
 #             status=finished|absent. A live session from another template
 #             is refused (refused=not_store_session).
+#             --outcome, --artifact, --version and --reason (each at most
+#             once, with a value) are the leg result (shirabe#2680): before
+#             the tick they're written as keys result/outcome, result/artifact,
+#             result/version and result/reason, with result/close=<v>, and a
+#             field left off is removed, so nothing from a refused close
+#             lingers. Both terminals promote the four onto a bound leg. The
+#             template's leg_result_fields gate (scripts/skill-result.sh) checks
+#             them against the skill's rules; a result that breaks one leaves
+#             the session open and prints refused=leg_result_fields and one
+#             finding=<rule>: <message> line per broken rule, exit 3. Without
+#             the flags nothing is written, which a session with no leg needs.
 #
 #   dispatch write   stores key chain/dispatch in <parent>-<topic>, which must
 #             be live, as exactly three lines:
@@ -285,7 +299,8 @@
 #        a session not in the state the subcommand needs, a path that fails
 #        the scratch checks, a key outside work/ and research/
 #   3    dispatch read / adopt: two parent sessions match; import: no
-#        session of the set exists at the source
+#        session of the set exists at the source; close: the leg result
+#        broke its skill's rules (refused=leg_result_fields)
 #   4    cannot tell: koto answered something other than a session's state
 #        (status, has-work, dispatch read, adopt, close-children); for every
 #        subcommand but has-work, a refusal too
@@ -796,7 +811,9 @@ cmd_open() {
         say "could not allocate a private directory for the args file"
         exit 1
     fi
-    printf '[]\n' >"$dir/args.json"
+    # PLUGIN_ROOT is the template's one variable, rebind: its leg_result_fields
+    # gate runs scripts/skill-result.sh from it (shirabe#2680).
+    jq -n -c --arg p "$PLUGIN_ROOT" '[["PLUGIN_ROOT", $p]]' >"$dir/args.json"
     rc=0
     set -- "$s" "$TEMPLATE" "$dir/args.json" --attach-live --replace-terminal
     [ "$have_leg" -eq 0 ] || set -- "$@" --koto-leg "$kleg"
@@ -859,6 +876,17 @@ cmd_open() {
             ;;
     esac
 
+    # A bound leg names the skill whose result rules skill-result.sh applies
+    # at the close; written on every open that carries the flag, so a reopen
+    # under a new request records that request. An open without the flag
+    # leaves the key alone: the session is still bound to its leg in koto, and
+    # its close still owes that leg's result.
+    if [ "$have_leg" -eq 1 ] && ! kput "$s" session/leg "$kleg"; then
+        printf 'session=%s\n' "$s"
+        printf 'failed=koto_error\n'
+        say "could not write session/leg into $s"
+        exit 1
+    fi
     printf 'session=%s\n' "$s"
     printf '%s\n' "$first"
     printf '%s\n' "$out" | while IFS= read -r line; do
@@ -951,6 +979,16 @@ close_session() {
         say "koto refused the close tick of $s"
         return 1
     fi
+    # A leg result that breaks its skill's rules fails the leg_result_fields gate,
+    # which matches no close edge: the tick succeeds and the session stays at
+    # open (shirabe#2680). Print the gate's findings, which say what to fix.
+    if [ "$(printf '%s' "$TICK_OUT" | jq -r '.state // ""' 2>/dev/null)" = open ]; then
+        printf 'refused=leg_result_fields\n'
+        printf '%s' "$TICK_OUT" | jq -r '.blocking_conditions[]? | select(.name == "leg_result_fields")
+            | .failure.findings[]? | "finding=" + (.rule_id // "") + ": " + (.message // "")' 2>/dev/null
+        say "the leg result of $s breaks its skill's rules; fix the fields above and close again"
+        return 3
+    fi
     retention=$(printf '%s' "$TICK_OUT" | jq -c '.retention // null' 2>/dev/null) || retention="null"
     if [ "$(printf '%s' "$TICK_OUT" | jq -r '.retention.retained // false' 2>/dev/null)" != "true" ]; then
         printf 'failed=koto_error\nretention=%s\n' "$retention"
@@ -962,15 +1000,73 @@ close_session() {
 }
 
 cmd_close() {
-    local rc=0
-    [ "$#" -eq 2 ] || usage "close takes <session> <done|abandoned>"
-    check_session "$1"
-    case "$2" in
+    local rc=0 s v f k val have_result=0 outcome="" artifact="" version="" reason=""
+    [ "$#" -ge 2 ] || usage "close takes <session> <done|abandoned> [--outcome <o>] [--artifact <a>] [--version <v>] [--reason <r>]"
+    s="$1" v="$2"
+    shift 2
+    check_session "$s"
+    case "$v" in
         done|abandoned) ;;
         *) usage "close value must be done or abandoned" ;;
     esac
+    # The leg result (shirabe#2680): each flag at most once, each value
+    # given. They're written as result/* keys before the tick, and the
+    # template's leg_result_fields gate checks them (scripts/skill-result.sh).
+    local seen=" "
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --outcome|--artifact|--version|--reason)
+                f="${1#--}"
+                [ "$#" -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
+                case "$seen" in *" $f "*) usage "$1 given more than once" ;; esac
+                seen="$seen$f "
+                case "$f" in
+                    outcome) outcome="$2" ;;
+                    artifact) artifact="$2" ;;
+                    version) version="$2" ;;
+                    reason) reason="$2" ;;
+                esac
+                have_result=1
+                shift 2
+                ;;
+            *) usage "close takes no option $1" ;;
+        esac
+    done
     need_tools
-    close_session "$1" "$2" || rc=$?
+    # An absent or finished session closes as a no-op (close_session), so
+    # there is nothing to write into.
+    if [ "$have_result" -eq 1 ]; then
+        session_state "$s" || { say "cannot tell the state of $s"; exit 4; }
+        case "$SSTATE" in absent|finished) have_result=0 ;; esac
+    fi
+    if [ "$have_result" -eq 1 ]; then
+        # Every key is rewritten, an unset field removed, so a field left
+        # over from a refused close never reaches the terminal.
+        for k in close outcome artifact version reason; do
+            case "$k" in
+                close) val="$v" ;;
+                outcome) val="$outcome" ;;
+                artifact) val="$artifact" ;;
+                version) val="$version" ;;
+                reason) val="$reason" ;;
+            esac
+            if [ -n "$val" ]; then
+                kput "$s" "result/$k" "$val" || { printf 'failed=koto_error\n'; say "could not write result/$k into $s"; exit 1; }
+            else
+                rc=0
+                "$KOTO" context exists "$s" "result/$k" >/dev/null 2>&1 || rc=$?
+                case "$rc" in
+                    0) kremove "$s" "result/$k" || { printf 'failed=koto_error\n'; say "could not remove result/$k from $s"; exit 1; } ;;
+                    1) ;;
+                    *) printf 'failed=koto_error\n'; say "could not read result/$k from $s"; exit 4 ;;
+                esac
+            fi
+        done
+        # The loop above leaves the last key's `context exists` code in rc;
+        # the exit status is close_session's alone.
+        rc=0
+    fi
+    close_session "$s" "$v" || rc=$?
     exit "$rc"
 }
 

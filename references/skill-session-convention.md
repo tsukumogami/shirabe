@@ -17,7 +17,7 @@ and skills run inline read each other's files. The decisions behind it, and
 the alternatives they rejected, are in
 `docs/designs/current/DESIGN-resume-convention.md`.
 
-It describes koto 0.15.0 and later. shirabe's koto minimum is 0.48.0
+It describes koto 0.15.0 and later. shirabe's koto minimum is 0.49.0
 (`scripts/assert-koto-floor.sh`).
 
 ## The pieces
@@ -299,6 +299,19 @@ close keeps the session and its keys stay readable;
 argument. `skill-session.sh close <session> <done|abandoned>` submits the
 close evidence to a live store-template session, prints koto's `retention`
 object, and leaves a finished or absent session alone.
+
+A session that answers a coordinator's request leg (`open --koto-leg`, which
+records the leg as key `session/leg`) closes with its result:
+`--outcome`, `--artifact`, `--version` and `--reason`, written as keys under
+the `result/` prefix (`result/outcome` and so on, plus `result/close`) before
+the tick. Both terminals promote the four onto the leg, and the template's
+`leg_result_fields` gate, `scripts/skill-result.sh`, checks them on both close
+edges against the rules of the skill the leg names: `/explore` and
+`/decision` name the document they wrote as the artifact, `/release` names
+the version it published, and the reason is one sentence. A close that breaks
+a rule leaves the session open and prints `refused=leg_result_fields`.
+`scripts/skill-result.sh`'s header has the outcomes and the caps. Without a
+leg only the caps apply, so a skill passes the flags on every close.
 
 - A chain child never closes its own session.
 - At an exit that records an `exit:` value (full-run, re-evaluation,

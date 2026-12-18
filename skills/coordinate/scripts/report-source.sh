@@ -7,14 +7,18 @@
 # leg-bound worker's result, and a report claimed to come from a leg must be
 # the leg the record names. The gate reads the reporting topic's holding from
 # the record: a message report is admitted for a holding whose return path is
-# `message`, or whose leg is spent for reporting (its key reads taken or
-# unwatchable, koto's own record of the leg holds the result the worker's
-# session promoted, or this host's store doesn't hold its request: PRD R16),
-# or when koto's record of an earlier leg of the same unit, one of this
-# session's leg keys, holds a promoted result (a run that moved to a
-# continuation promotes to the leg it was first bound to: shirabe#2094);
-# nothing is admitted for a stranded holding; a leg
-# report only when the holding's return path is the
+# `message`. For a leg-bound holding a message is never the worker's result,
+# since no result lands on a message's word (shirabe#2683): while the leg is
+# open it goes back to the hub, since the result is still coming on the leg;
+# once the leg is spent (its key reads taken or unwatchable, or koto's record
+# of the leg is no longer open: promoted, explicit or refused, abandoned, or
+# gone), it is recorded as progress, linking nothing; and when this host's
+# request store doesn't hold the leg's request (the coordinator moved here and
+# hasn't reconciled), it is held for the owner at origin_hold, and admitted
+# only once the owner's verified answer, settled by origin-hold.sh, accepted
+# it. An earlier leg of the same unit admits nothing (a continuation answers
+# its own leg), and nothing is admitted for a stranded holding. A leg
+# report is admitted only when the holding's return path is the
 # leg the wait state read (wait_target), which wait_leg's gate admitted on a
 # promoted result, and only when koto's own record of the leg holds a
 # promoted result whose text is exactly worker_report.
@@ -32,16 +36,25 @@
 # Usage:
 #   report-source.sh --session <koto-session>
 #
-# Exit codes (overridable: false on the gate):
+# Exit codes (overridable: false on the gate). These are this script's own;
+# leg-origin.sh and origin-hold.sh give 3 and 4 other meanings, and take_report
+# reads only these:
 #   0  the report may stand for its worker
 #   1  refused message: a message for a leg-bound worker whose leg is still
-#      watched here, a stranded holding, or no holding for the topic (a
-#      progress report with no holding, or a stranded one, too)
+#      open, a stranded holding, or no holding for the topic (a progress
+#      report with no holding, or a stranded one, too). Back to the hub.
 #   2  a read failed, the record refused the read, or an input is malformed
 #   3  refused leg report: no holding for the topic, a leg other than the
 #      one the record names, or a report that isn't the promoted result koto
 #      holds for the leg. The leg is spent, so it goes to the human rather
 #      than back to the hub, where nothing would bring it back.
+#   4  a message for a leg-bound worker whose leg is spent: it is not the
+#      worker's result, and take_report records it as progress, linking
+#      nothing (report_facts with report_source progress).
+#   5  a message for a leg-bound worker whose request this host's store
+#      doesn't hold, and no settled owner's accept for it: take_report holds
+#      it at origin_hold, reason request_not_on_host. koto can't read a
+#      request another host's store holds (tsukumogami/koto#970).
 #
 # Read-only. bash 3.2; needs jq.
 set -uo pipefail
@@ -97,79 +110,62 @@ fi
 
 if [ "$SOURCE" = message ]; then
     [ "$RP" = message ] && exit 0
-    # A leg read once carries nothing more, so a later report from its worker
-    # can only come by message: once the leg's key reads taken (wait-target.sh
-    # took its result) or unwatchable, or when this host's request store
-    # doesn't hold its request (the coordinator moved here and hasn't
-    # re-legged it yet), the message stands for the worker (PRD R16).
     REQ=${RP%%:*}
     LEG=${RP#*:}
+    # A leg read once carries nothing more: its key reads taken (wait-target.sh
+    # took its result) or unwatchable. Whatever its worker sends after that is
+    # progress, never a second result.
     KEY=$(dc_leg_get "$SESSION" "$REQ" "$LEG")
     case "$?" in
-        0) case "$(jq -r '.state // "" | strings' <<<"$KEY")" in taken | unwatchable) exit 0 ;; esac ;;
+        0) case "$(jq -r '.state // "" | strings' <<<"$KEY")" in
+               taken | unwatchable)
+                   printf '%s: the leg %s of %s is spent; the message is recorded as progress, not as its result\n' "$PROG" "$RP" "$TOPIC" >&2
+                   exit 4 ;;
+           esac ;;
         1) ;;
         *) printf '%s: cannot read the leg key for %s\n' "$PROG" "$RP" >&2; exit 2 ;;
     esac
-    # koto's own record of the leg settles it too: a result the worker's
-    # session promoted is the leg's one result, whether or not wait-target.sh
-    # has marked the key yet (an evidence tick at wait_leg doesn't run its
-    # action, so a leg that resolved between two ticks is marked at the next
-    # pick).
+    # koto's own record of the leg settles it too, whether or not
+    # wait-target.sh has marked the key yet (an evidence tick at wait_leg
+    # doesn't run its action, so a leg that resolved between two ticks is
+    # marked at the next pick): a leg that is no longer open (a promoted,
+    # explicit or refused result, abandoned, or not on the request at all) is
+    # spent. Only its own leg path can carry its result.
     VIEW=$("$KOTO" request get "$REQ" </dev/null)
     case "$?" in
-        0) jq -e --arg l "$LEG" '(.request // .) | .legs[$l] // {} | .disposition == "resolved" and .result_source == "promoted"' \
-               <<<"$VIEW" >/dev/null && exit 0 ;;
-        2) exit 0 ;;
+        0) if ! jq -e --arg l "$LEG" '(.request // .) | .legs[$l] // {} | .disposition == "open"' <<<"$VIEW" >/dev/null; then
+               printf '%s: the leg %s of %s is spent; the message is recorded as progress, not as its result\n' "$PROG" "$RP" "$TOPIC" >&2
+               exit 4
+           fi ;;
+        # This host's store doesn't hold the request: the coordinator moved
+        # here and hasn't reconciled the leg, and koto can't read another
+        # host's store (tsukumogami/koto#970). The message is admitted only
+        # once origin_hold, for this topic and this leg, recorded the owner's
+        # verified accept (origin-hold.sh settle writes answer accept only on
+        # a verified person's answer); nothing in the message counts.
+        # No hold recorded leaves HOLD empty, so the message is held (exit 5);
+        # a hold that can't be read is a read failure (exit 2).
+        2) HOLD=""
+           if "$KOTO" context exists "$SESSION" origin_hold </dev/null; then
+               HOLD=$("$KOTO" context get "$SESSION" origin_hold </dev/null) ||
+                   { printf '%s: cannot read origin_hold\n' "$PROG" >&2; exit 2; }
+           fi
+           if jq -e --arg t "$TOPIC" --arg r "$REQ" --arg l "$LEG" \
+                  'type == "object" and .topic == $t and .request == $r and .leg == $l
+                   and .reason == "request_not_on_host" and .answer == "accept"' <<<"$HOLD" >/dev/null 2>&1; then
+               exit 0
+           fi
+           printf '%s: request %s of %s is not on this host; the message is held for the owner\n' "$PROG" "$REQ" "$TOPIC" >&2
+           exit 5 ;;
         *) printf '%s: cannot read request %s\n' "$PROG" "$REQ" >&2; exit 2 ;;
     esac
-    # A unit's run that moved to a continuation stays bound to the leg it was
-    # first bound to, and its terminal tick promotes there, while the
-    # continuation's holding names a leg of its own that nothing will resolve
-    # (shirabe#2094). So koto's record of an earlier leg of the same unit
-    # settles it as well: a leg key of this session (dispatch-worker.sh writes
-    # them, never a worker) whose unit is exactly the holding's, in any state
-    # but spent (a leg no holding named) or releg-pending (a re-leg under way),
-    # whose leg holds a result its session promoted. The unit is compared and
-    # the topic isn't, since a continuation goes out under a topic of its own;
-    # the result's status isn't either, as for the holding's own leg above. A
-    # holding with no unit, or a key without one, admits nothing this way.
-    UNIT=$(jq -r '.unit // "" | strings' <<<"$ROW")
-    if [ -n "$UNIT" ]; then
-        KEYS=$("$KOTO" context list "$SESSION" --prefix legs/ </dev/null) &&
-            KEYS=$(jq -r '.[]? | strings | select(test("^legs/[^/]+/[^/]+$"))' <<<"$KEYS") ||
-            { printf '%s: cannot list the leg keys for %s\n' "$PROG" "$TOPIC" >&2; exit 2; }
-        UNREAD=""
-        while IFS= read -r K; do
-            [ -n "$K" ] || continue
-            R=${K#legs/}
-            L=${R#*/}
-            R=${R%%/*}
-            [ "$R:$L" = "$RP" ] && continue
-            grep -Eq "$DC_RE_REQ" <<<"$R" && grep -Eq "$DC_RE_LEG" <<<"$L" || continue
-            # A key that can't be read names no unit we know, so it admits
-            # nothing; only a matching key whose request can't be read is 2.
-            EK=$(dc_leg_get "$SESSION" "$R" "$L") || continue
-            jq -e --arg u "$UNIT" '.unit == $u and ((.state // "") as $s | $s != "spent" and $s != "releg-pending")' \
-                <<<"$EK" >/dev/null || continue
-            EV=$("$KOTO" request get "$R" </dev/null)
-            case "$?" in
-                0) ;;
-                2) continue ;;
-                *) UNREAD="$R:$L"; continue ;;
-            esac
-            if jq -e --arg l "$L" '(.request // .) | .legs[$l] // {} | .disposition == "resolved" and .result_source == "promoted"' \
-                <<<"$EV" >/dev/null; then
-                printf '%s: %s stands on the result its unit'"'"'s run promoted to the earlier leg %s:%s\n' "$PROG" "$TOPIC" "$R" "$L" >&2
-                exit 0
-            fi
-        done <<EOF
-$KEYS
-EOF
-        if [ -n "$UNREAD" ]; then
-            printf '%s: cannot read the earlier leg %s of %s'"'"'s unit\n' "$PROG" "$UNREAD" "$TOPIC" >&2
-            exit 2
-        fi
-    fi
+    # A unit's run that moved to a continuation answers the continuation's own
+    # leg: the dispatch that continues a stranded holding closes the stranded
+    # leg as superseded first (dispatch-worker.sh abandon_stranded_legs), and
+    # the resumed run then attaches to the new leg and promotes there. An
+    # earlier leg of the same unit is never read for a message, so a result
+    # promoted to one can't stand on a message's word (shirabe#2683; it was
+    # admitted that way for shirabe#2094).
     printf '%s: %s is bound to leg %s; its result comes through the leg, not a message\n' "$PROG" "$TOPIC" "$RP" >&2
     exit 1
 fi

@@ -10,12 +10,19 @@
 # Usage: koto status <session> | coordinate-report.sh [--session S] [FILE]
 #        coordinate-report.sh --session S --record-line
 # Prints:
-#   outcome=<closed|handed-over|stopped|not-active>
+#   outcome=<closed|handed-over|handed_over|stopped|not-active|held>
+#                              handed-over is a close handed to the person
+#                              (done_handed_over); handed_over a run that
+#                              handed over to the successor it dispatched
+#                              (done_succeeded, shirabe#2681)
 #   scope=<roadmap|discipline>
 #   host=<owner/repo>
 #   record=<the record's session name, coordinate-<slug>-<stamp>, or, from a
 #          run that kept its record on GitHub, the record's issue or pull
 #          request URL https://github.com/<owner>/<repo>/(issues|pull)/<n>>
+#   successor=<topic>          the successor a handed_over run dispatched, by
+#                              its topic only: the result's successor_id is
+#                              never printed
 #   events=<n>                 (with --session)
 #   source_workspace=<path>, source_session=<session>, template_hash=<64 hex>
 #                              (with --session, for a run imported from another
@@ -85,10 +92,11 @@ emit() { # emit <key> <pattern>
     grep -Eq "$2" <<<"$v" && printf '%s=%s\n' "$1" "$v"
     return 0
 }
-emit outcome '^(closed|handed-over|stopped|not-active)$'
+emit outcome '^(closed|handed-over|handed_over|stopped|not-active|held)$'
 emit scope '^(roadmap|discipline)$'
 emit host '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 emit record '^(coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(issues|pull)/[0-9]+)$'
+emit successor '^[a-z0-9][a-z0-9-]*$'
 HOST=$(printf '%s' "$PAYLOAD" | jq -r '.host // empty | tostring')
 if [ -n "$SESSION" ]; then
     N=$(bash "$HERE/coord-log.sh" count --session "$SESSION" 2>/dev/null) && printf 'events=%s\n' "$N"

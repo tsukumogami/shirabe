@@ -22,7 +22,7 @@
 # and the directive doesn't name RECONCILE_SEAL.
 #
 # Needs koto and jq. The listing re-read's 30 seconds pass on a date
-# stand-in's clock, not the wall's. SKIPs (exit 0) without koto.
+# stand-in's clock, not the wall's. skips itself (exit 87) without koto.
 # Usage: bash skills/coordinate/scripts/reconcile-pass_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -30,9 +30,9 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
-[ -f "$HERE/coord-log.sh" ] && [ -f "$HERE/coord-verdict.sh" ] || { echo "SKIP: the record feature's coord-log.sh is not beside this script"; exit 0; }
+[ -f "$HERE/coord-log.sh" ] && [ -f "$HERE/coord-verdict.sh" ] || suite_skip "the record feature's coord-log.sh is not beside this script"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/reconcile-engine.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
@@ -77,6 +77,8 @@ mkdir -p "$PR/scripts"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$PR/scripts/misbehavior.sh"
 chmod +x "$PR/scripts/misbehavior.sh"
 cp "$REPO_ROOT/skills/execute/scripts/coord-common.sh" "$PR/skills/execute/scripts/"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$PR/scripts/lib" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$PR/scripts/lib/"
 STUB="$T/stub"
 mkdir -p "$STUB"
 cat > "$SC/reconcile-read.sh" <<EOF

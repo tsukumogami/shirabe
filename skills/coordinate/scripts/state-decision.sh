@@ -561,6 +561,12 @@ release_queued() {
         # orders them, never as strings.
         "$SHIRABE" question pending --in "$SESSION" > "$WD/pending.json" 2> "$WD/pending.err" \
             || { lib_scrub < "$WD/pending.err" >&2; echo >&2; lib_die2 "cannot read shirabe question pending"; }
+        # A null question list is koto's combined read stopped at its cap:
+        # what waits on the owner is unknown, not none, so no order is read
+        # from it.
+        jq -e '.questions != null' "$WD/pending.json" > /dev/null \
+            || { jq -r '.tree_error.message // empty' "$WD/pending.json" | lib_scrub >&2; echo >&2
+                 lib_die2 "shirabe question pending couldn't read what waits on the owner; run it again once koto's read comes back"; }
         jq -c -L "$HERE" --slurpfile p "$WD/pending.json" 'include "state-schema"; (($p[0].questions // []) + ($p[0].needs // [])) as $pq
           | map(. as $c | ([$pq[] | select(.identity == $c.id)] | first // {}) as $r
                 | . + {w: ($r.waiting // 0), r: ($r.raised // null | time_key)})

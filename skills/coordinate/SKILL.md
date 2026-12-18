@@ -14,7 +14,7 @@ description: >-
   use it for a single feature (`/deliver`), a single issue (`/work-on`), only
   the documents for one feature (`/scope`), or a PLAN that already exists
   (`/execute`).
-argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [-- decisions...]'
+argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [--koto-leg=<request-id>:coordinate] [-- decisions...]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -84,8 +84,8 @@ host; add `--trust-template` only when the operator says so.
 
 - Call `koto next <session> --no-cleanup`, do what the directive says, submit
   its evidence, and repeat. Every `koto next` carries `--no-cleanup`.
-- Between pieces of work the run waits at `wait`: tick it on each
-  message or notification, naming the event, and never poll.
+- Between pieces of work the run waits at `wait`: tick each message or
+  `wait-watch.sh` wake as its event; never poll.
 - `koto status <session>` re-reads a lost directive without ticking.
 - Write the record only through the scripts a state names, and an entry only
   with `state-entry.sh`; keep no state in a local file.
@@ -140,9 +140,9 @@ holds your role; read its list and the shared one.
   is called, release it as loop.md says, and name each follow-up and each
   relayed lift in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
-- Be the owner funnel: route and verify what reaches the owner. Never block
-  on the owner from a turn the owner didn't start. `/shirabe:pending` lists
-  what waits.
+- Be the owner funnel: route and verify what reaches them. Never block
+  on the owner from a turn the owner didn't start. Prompts block your loop:
+  one bounded `/shirabe:pending` pass.
 
 ## Reporting
 

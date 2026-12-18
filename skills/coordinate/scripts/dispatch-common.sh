@@ -222,7 +222,10 @@
 #   confirm, each only when it matches DC_RE_HARNESS_ID or
 #   DC_RE_DISPATCH_ID, and rebind copies them to the new key when the same
 #   worker moves to a new leg. No niwa caller key, nor a hash of one, is
-#   ever written to a leg key.
+#   ever written to a leg key. origin_answer (accept or refuse) is the
+#   owner's answer to a leg result origin-hold.sh held because its origin
+#   wasn't confirmed (shirabe#2682); dispatch-worker.sh --releg replaces a
+#   leg holding a promoted result only when it reads refuse.
 #   templates and
 #   inputs are the leg's declaration at dispatch. state is one of:
 #     open           dispatched on this leg; no result read yet
@@ -237,8 +240,8 @@
 #     unwatchable    after an import its worker can't be watched from this
 #                    host, and the holding reports by message
 #
-#   dc_leg_field <key-json> child|rebriefed|opened|harness_id|dispatch_id [<value>]
-#       The one accessor for those five fields of a leg key: every script
+#   dc_leg_field <key-json> child|rebriefed|opened|harness_id|dispatch_id|origin_answer [<value>]
+#       The one accessor for those six fields of a leg key: every script
 #       that reads or writes them goes through it, so a field renamed here
 #       is renamed for its writers and readers at once, and a caller that
 #       names a field this doesn't know is refused on stderr (return 2)
@@ -774,9 +777,9 @@ dc_leg_put() {
 
 dc_leg_field() {
     case "$2" in
-        child | rebriefed | opened | harness_id | dispatch_id) ;;
+        child | rebriefed | opened | harness_id | dispatch_id | origin_answer) ;;
         *)
-            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id)\n' "$2" >&2
+            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer)\n' "$2" >&2
             return 2
             ;;
     esac

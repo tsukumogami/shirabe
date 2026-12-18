@@ -41,7 +41,7 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RD="$HERE/state-decision.sh"
 CL="$HERE/coord-log.sh"
@@ -382,6 +382,13 @@ eq "release: one pending lists under needs counts its waiting work items too" "c
 four_and_two '{"questions":[]}'
 ev
 eq "release: with neither listed by pending, the lower identity goes first" "escalated|coordinator-verdict" "$(f 5 state)|$(f 6 state)"
+# Null question lists (koto's combined read stopped at its cap) are unknown,
+# not empty: the release stops rather than choosing on them.
+four_and_two '{"questions":null,"needs":null,"listing":"partial","unread":["tree"],"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"}}'
+ev
+eq "release: a null question list from pending stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
+case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
+    *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
 # A fifth --escalate for the target queues: nothing is passed up until a place frees.
 four_and_two '{"questions":[]}'
 put_decisions "$(sec | jq -c '.entries | map(if .decision == "5" then .verdict = "" | .grounds = "" | .target = "" else . end)')" 10

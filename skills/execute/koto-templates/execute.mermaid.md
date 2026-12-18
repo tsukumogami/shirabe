@@ -10,6 +10,9 @@ stateDiagram-v2
     ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1
     ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 3
     ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 2
+    claim_check --> spawn_and_await : gates.claims_read.exit_code: 0
+    claim_check --> spawn_and_await : gates.claims_read.exit_code: 2
+    claim_check --> done_blocked : claims_status: blocked, gates.claims_read.exit_code: 3
     decide_first --> park_own : decide_outcome: raised, gates.attempt_recorded.exit_code: 3, gates.waiting_steps.exit_code: 0
     decide_first --> worktree_discipline_check : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20, gates.decide_laps.exit_code: 0
     decide_first --> escalate_upstream_drift : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20
@@ -40,7 +43,7 @@ stateDiagram-v2
     orchestrator_setup --> done_blocked : status: blocked
     orchestrator_setup --> done_blocked : gates.setup_owned_pr.exit_code: 3, status: completed
     orchestrator_setup --> done_blocked : gates.setup_owned_pr.exit_code: 2, status: completed
-    park_own --> spawn_and_await : gates.own_parked.exists: true, gates.question_recorded.exit_code: 0
+    park_own --> claim_check : gates.own_parked.exists: true, gates.question_recorded.exit_code: 0
     park_own --> worktree_discipline_check : gates.question_recorded.exit_code: 1
     plan_completion --> ci_monitor : gates.cascade_completed.matches: true, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: false, gates.expected_head_recorded.matches: true, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0
     plan_completion --> ci_monitor : gates.cascade_completed.matches: true, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: false, gates.expected_head_recorded.matches: false, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0
@@ -64,10 +67,10 @@ stateDiagram-v2
     spawn_and_await --> waiting_record : gates.parked_state.exit_code: 3
     spawn_and_await --> escalate_upstream_drift : gates.parked_state.exit_code: 4, gates.parked_stop.exit_code: 0, parked_next: stop
     waiting_record --> done_waiting : gates.none_open.matches: false, gates.questions_written.exists: true
-    waiting_record --> spawn_and_await : gates.none_open.matches: true
-    worktree_discipline_check --> spawn_and_await : impact: informational
+    waiting_record --> claim_check : gates.none_open.matches: true
+    worktree_discipline_check --> claim_check : impact: informational
     worktree_discipline_check --> decide_first : impact: intent-changing
-    worktree_sync --> spawn_and_await : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: true
+    worktree_sync --> claim_check : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: true
     worktree_sync --> worktree_discipline_check : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: false
     worktree_sync --> worktree_discipline_check : gates.current_with_main.exit_code: 1, sync_status: override
     worktree_sync --> done_blocked : gates.current_with_main.exit_code: 1, sync_status: blocked
@@ -93,6 +96,9 @@ stateDiagram-v2
     end note
     note left of ci_monitor
         gate: owned_pr_merged
+    end note
+    note left of claim_check
+        gate: claims_read
     end note
     note left of decide_first
         gate: attempt_recorded

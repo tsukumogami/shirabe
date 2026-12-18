@@ -54,6 +54,12 @@
 //!   drafted at `Draft` on purpose, so it is a notice while the PR is a
 //!   draft and an error at the ready posture, where it must have moved to
 //!   `Proposed`.
+//! - **L12**: a DESIGN is at status `Planned` but no PLAN in the tree names
+//!   it in `upstream:`. Emitted in both modes, and a PLAN anywhere under the
+//!   root counts, since both modes build the inverse-upstream graph from the
+//!   whole index. Notice-only in every posture: the lifecycle check runs on
+//!   every pull request, and an error would redden ones that never touched
+//!   the design.
 //!
 //! Posture detection follows
 //! `docs/decisions/DECISION-multi-pr-posture-detection-2026-06-06.md`:
@@ -1271,6 +1277,9 @@ fn emit_document_findings(
         if let Some(err) = check_draft_design(doc) {
             errors.push(err);
         }
+        if let Some(err) = check_planned_design_without_plan(doc, idx, inv) {
+            errors.push(err);
+        }
         let required = match obligations.get(path) {
             Some(r) => r,
             None => {
@@ -1549,6 +1558,45 @@ fn check_draft_design(doc: &IndexedDoc) -> Option<ValidationError> {
         rel_path_lossy(&doc.path),
         "L11",
         "DESIGN at status 'Draft': design is still a draft; move it to Proposed before the PR is ready",
+    ))
+}
+
+/// L12: a DESIGN at status `Planned` asserts that a PLAN exists for it. When
+/// no document of format Plan names it in `upstream:`, the PLAN was never
+/// written, or was carried out and deleted without the design moving on.
+///
+/// `inv` is built from the whole root's index in both lifecycle modes, so a
+/// PLAN outside the reported scope still counts as naming the design.
+fn check_planned_design_without_plan(
+    doc: &IndexedDoc,
+    idx: &DocIndex,
+    inv: &InverseGraph,
+) -> Option<ValidationError> {
+    if doc.format != "Design" || doc.status != "Planned" {
+        return None;
+    }
+    let named_by_plan = inv.get(&doc.path).is_some_and(|children| {
+        children
+            .iter()
+            .filter_map(|child| idx.get(child))
+            .any(|child| child.format == "Plan")
+    });
+    if named_by_plan {
+        return None;
+    }
+    let stem = doc
+        .path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = stem.strip_prefix("DESIGN-").unwrap_or(&stem);
+    Some(error(
+        rel_path_lossy(&doc.path),
+        "L12",
+        &format!(
+            "DESIGN at status 'Planned' but no PLAN names it as upstream; expected docs/plans/PLAN-{}.md",
+            name
+        ),
     ))
 }
 
@@ -2937,6 +2985,112 @@ mod tests {
                 rel,
                 chain
             );
+        }
+    }
+
+    // ---- L12: a Planned design no PLAN names ----
+
+    fn l12_findings(errors: &[ValidationError]) -> Vec<&ValidationError> {
+        errors.iter().filter(|e| e.code == "L12").collect()
+    }
+
+    const L12_FOO: &str = "[L12] DESIGN at status 'Planned' but no PLAN names it as upstream; expected docs/plans/PLAN-foo.md";
+
+    #[test]
+    fn l12_planned_design_without_plan_both_modes() {
+        let rel = "docs/designs/DESIGN-foo.md";
+        let root = build_tree(&[(rel, &make_design("Planned", ""), &design_body("Planned"))]);
+        for posture in [ReviewPosture::Draft, ReviewPosture::Ready] {
+            let whole = run_lifecycle_check(&root, &Config::default(), posture);
+            let l12 = l12_findings(&whole);
+            assert_eq!(l12.len(), 1, "expected one L12, got {:?}", whole);
+            assert_eq!(l12[0].file, rel);
+            assert_eq!(l12[0].message, L12_FOO);
+
+            let chain = run_lifecycle_chain_check(&root.join(rel), &Config::default(), posture);
+            let l12 = l12_findings(&chain);
+            assert_eq!(
+                l12.len(),
+                1,
+                "expected one L12 in chain mode, got {:?}",
+                chain
+            );
+            assert_eq!(l12[0].message, L12_FOO);
+        }
+    }
+
+    #[test]
+    fn l12_absent_when_a_plan_names_the_design() {
+        let design = "docs/designs/DESIGN-foo.md";
+        let plan = "docs/plans/PLAN-foo.md";
+        let root = build_tree(&[
+            (design, &make_design("Planned", ""), &design_body("Planned")),
+            (
+                plan,
+                &make_plan("Active", "single-pr", design),
+                &plan_body("Active"),
+            ),
+        ]);
+        let whole = run_lifecycle_check(&root, &Config::default(), ReviewPosture::Ready);
+        assert!(l12_findings(&whole).is_empty(), "got {:?}", whole);
+        for target in [design, plan] {
+            let chain = run_lifecycle_chain_check(
+                &root.join(target),
+                &Config::default(),
+                ReviewPosture::Ready,
+            );
+            assert!(
+                l12_findings(&chain).is_empty(),
+                "{} in chain mode: {:?}",
+                target,
+                chain
+            );
+        }
+    }
+
+    #[test]
+    fn l12_still_fires_when_only_a_non_plan_names_the_design() {
+        // A referrer that is not a PLAN does not stand in for one.
+        let design = "docs/designs/DESIGN-foo.md";
+        let root = build_tree(&[
+            (design, &make_design("Planned", ""), &design_body("Planned")),
+            (
+                "docs/designs/DESIGN-child.md",
+                &make_design("Proposed", design),
+                &design_body("Proposed"),
+            ),
+        ]);
+        let whole = run_lifecycle_check(&root, &Config::default(), ReviewPosture::Ready);
+        let l12 = l12_findings(&whole);
+        assert_eq!(l12.len(), 1, "got {:?}", whole);
+        assert_eq!(l12[0].message, L12_FOO);
+    }
+
+    #[test]
+    fn l12_absent_for_designs_not_at_planned() {
+        for (rel, status) in [
+            ("docs/designs/DESIGN-d.md", "Draft"),
+            ("docs/designs/DESIGN-p.md", "Proposed"),
+            ("docs/designs/DESIGN-a.md", "Accepted"),
+            ("docs/designs/current/DESIGN-c.md", "Current"),
+        ] {
+            let root = build_tree(&[(rel, &make_design(status, ""), &design_body(status))]);
+            for posture in [ReviewPosture::Draft, ReviewPosture::Ready] {
+                let whole = run_lifecycle_check(&root, &Config::default(), posture);
+                assert!(
+                    l12_findings(&whole).is_empty(),
+                    "expected no L12 for a {} design, got {:?}",
+                    status,
+                    whole
+                );
+                let chain = run_lifecycle_chain_check(&root.join(rel), &Config::default(), posture);
+                assert!(
+                    l12_findings(&chain).is_empty(),
+                    "expected no L12 for a {} design in chain mode, got {:?}",
+                    status,
+                    chain
+                );
+            }
         }
     }
 

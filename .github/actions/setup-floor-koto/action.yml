@@ -16,8 +16,11 @@ description: >-
 # once. A job that already installed the newest koto through setup-suites is
 # refused: one job runs its suites on one koto.
 #
-# One retry, as in setup-suites: each install makes one more attempt when
-# the first fails, and no more. The version assertion is not retried.
+# Retried downloads, as in setup-suites: tsuku's setup action is a guarded
+# pair, and the floor install runs through setup-suites' retry-download.sh
+# (up to three attempts). CI_INJECT_DOWNLOAD_FAILURE=true fails the first
+# attempt of each on purpose, for a hand-triggered proof run. The version
+# assertion is not retried.
 #
 # The third-party action is the one the workflows already use, at the same
 # commit. There are no inputs.
@@ -43,15 +46,47 @@ runs:
         echo "koto floor: $floor"
         echo "KOTO_FLOOR_RELEASE=$floor" >> "$GITHUB_ENV"
 
-    - name: Install tsuku
-      id: tsuku
+    # tsuku, through tsuku's setup action, as a guarded pair.
+    - name: Inject a tsuku download failure (proof runs only)
+      id: inject-tsuku
       if: env.SHIRABE_CI_TSUKU != '1'
       continue-on-error: true
+      shell: bash
+      run: |
+        if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" = "true" ]; then
+          echo "download: injected failure for tsuku 0.15.6 on attempt 1 of 2"
+          exit 1
+        fi
+
+    - name: Install tsuku
+      id: tsuku-1
+      if: env.SHIRABE_CI_TSUKU != '1' && steps.inject-tsuku.outcome == 'success'
+      continue-on-error: true
       uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Pause before the second tsuku attempt
+      if: env.SHIRABE_CI_TSUKU != '1' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
+      shell: bash
+      run: |
+        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 10s"
+        sleep 10
 
     - name: Install tsuku (second and last attempt)
-      if: env.SHIRABE_CI_TSUKU != '1' && steps.tsuku.outcome == 'failure'
+      id: tsuku-2
+      if: env.SHIRABE_CI_TSUKU != '1' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
+      continue-on-error: true
       uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Fail when both tsuku attempts failed
+      if: env.SHIRABE_CI_TSUKU != '1' && steps.tsuku-2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::error title=download::downloading tsuku 0.15.6 failed after 2 attempts"
+        exit 1
 
     - name: Record that tsuku is installed
       if: env.SHIRABE_CI_TSUKU != '1'
@@ -72,12 +107,8 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        # Two attempts, no more.
-        if ! tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"; then
-          echo "::warning title=setup-floor-koto::tsuku install failed; trying once more"
-          sleep 10
-          tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"
-        fi
+        . "$GITHUB_ACTION_PATH/../setup-suites/retry-download.sh"
+        retry_download koto "$KOTO_FLOOR_RELEASE" tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"
         echo "SHIRABE_CI_KOTO=floor" >> "$GITHUB_ENV"
 
     - name: Assert koto is exactly the floor release

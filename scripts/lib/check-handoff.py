@@ -89,8 +89,9 @@ attach
 
 A required variable with no default gets: PLUGIN_ROOT the repository root;
 the leg's inputs as the request declares them; otherwise the first of the
-topic `handoff-check`, `docs/plans/PLAN-handoff-check.md` and the repository
-root that its pattern accepts, the literal its pattern spells out
+topic `handoff-check`, `docs/plans/PLAN-handoff-check.md`, the repository
+root and `handoff-check/handoff-check` (an owner/repo, for /coordinate's
+HOST_REPO) that its pattern accepts, the literal its pattern spells out
 (`^outside$`), or its first allowed value.
 
 Every koto call runs with the working directory under <work dir>. The
@@ -203,7 +204,7 @@ def synth_value(name, spec, repo_root, overrides):
     m = LITERAL_PATTERN.fullmatch(pattern)
     if m:
         return m.group(1)
-    for candidate in (TOPIC, "docs/plans/PLAN-%s.md" % TOPIC, repo_root):
+    for candidate in (TOPIC, "docs/plans/PLAN-%s.md" % TOPIC, repo_root, "%s/%s" % (TOPIC, TOPIC)):
         try:
             if re.search(pattern, candidate):
                 return candidate

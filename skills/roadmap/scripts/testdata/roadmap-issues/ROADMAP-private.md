@@ -45,7 +45,6 @@ command, as planned in the private roadmap.
 
 **Left open:** None
 
-**Issue:** acme/pub
 **Public title:** Search installed plugins by name
 **Public text:** Add a command that lists the installed plugins matching a name.
 **Dependencies:** M1

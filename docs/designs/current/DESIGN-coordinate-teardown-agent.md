@@ -296,14 +296,29 @@ out of the coordinator's context.
    its source's hash, and a `README.md` names the unit, the pull requests,
    the handoff and the date. A copy that doesn't verify refuses, with nothing
    removed.
-5. **Destroy** with `niwa destroy --force <name>`, run at the workspace root,
-   the name taken from the verdict and checked non-empty and well formed
-   before the command is built (niwa#342). `--force` stands on step 3's
-   durable read (niwa#322).
-6. **Remove** with `claude rm <job id>`.
+5. **Destroy** with `niwa destroy <name>`, never forced, run at the
+   workspace root with stdin from `/dev/null`, the name taken from the
+   verdict and checked non-empty, well formed and not starting with `-`
+   before the command is built (niwa#342). niwa's own loss scan and
+   running-session check decide; a non-zero exit, or an exit 0 that leaves
+   the instance path, is a refusal, reported as niwa's words, data only
+   (blank lines and the confirmation prompt dropped, joined with `; `,
+   control characters removed, capped at 400 characters), with the instance
+   and the job left in place and no retry.
+6. **Remove** with `claude rm <job id>`. On any rm failure the job counts as
+   removed only when niwa no longer lists the instance by name or path, the
+   job's directory is gone and the agents listing has no row; rm's wording
+   is never read.
 7. **Confirm** that `niwa list --json` no longer shows the instance and
    `claude agents --json --all` no longer shows the job, and write the result
    into the archive.
+
+> **Correction, 2026-12-14.** Step 5 first read: "Destroy with `niwa destroy
+> --force <name>` ... `--force` stands on step 3's durable read (niwa#322)."
+> The force skipped niwa's running-session check and its own loss scan, so
+> the pass now runs niwa unforced and reports its refusal (shirabe#2451).
+> Step 6 first accepted a failed rm only when it printed `No job matching`;
+> the harness's wording changed, so the step reads only the listings.
 
 > **Correction, 2026-10-08.** Step 2 first read: "the job still listed with
 > the same `cwd` and session and not working". It now requires a finished
@@ -459,9 +474,10 @@ What the roadmap's Feature 10 asks for that this declines:
 - **The merged-PR and handoff refusal belongs to the agent.** It's made first
   by the `teardown_handoff` check, so an unmerged pull request never reaches
   the agent, and made again by the pass before the destroy.
-- **`niwa destroy <instance>`.** The pass runs `niwa destroy --force <name>`:
-  niwa refuses an instance whose branches were squash-merged unless forced
-  (niwa#322), and the force stands on the pass's own durable re-inventory.
+- **`niwa destroy <instance>`.** The pass runs `niwa destroy <name>`, never
+  forced, with stdin from `/dev/null`, so niwa is the one decider: a refusal
+  ends the pass incomplete with niwa's words carried as data, and the
+  instance stays (shirabe#2451).
 - **The archive at `$HOME/.local/share/teardown-archive/`.** That stays the
   default; `XDG_DATA_HOME` and `TEARDOWN_ARCHIVE_DIR` can move it, the second
   so the observability archive can take over without a code change and so

@@ -24,9 +24,10 @@
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-merge_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 . "$HERE/testdata/board/helpers.sh"
@@ -74,6 +75,10 @@ never "an empty Part 1: no message, no merge" 10
 at_land; rm -f "$GH_BOARD_DIR/prview-12.out"; echo 1 > "$GH_BOARD_DIR/prview-12.rc"; echo "gh: Server Error (HTTP 502)" > "$GH_BOARD_DIR/prview-12.err"
 never "a body that can't be read: no merge" 10
 
+at_land "readable merge:deny close:permit teardown:permit release:permit"
+OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
+eq "the re-read decides: a deny sealed at start, a permit now, merges" "0 acme/widgets 12 $H" "$rc $(cat "$CALLS" 2>/dev/null)"
+
 echo "== never merges =="
 at_land; printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture"
 never "the posture re-read denies" 10
@@ -81,8 +86,9 @@ at_land; printf '%s\n' "readable merge:confirm close:permit teardown:permit rele
 never "the posture re-read asks for a person's confirmation" 10
 at_land; echo 2 > "$BT_STATE/posture.rc"
 never "the posture re-read fails" 10
-at_land "readable merge:deny close:permit teardown:permit release:permit"
-never "the start's posture denied, whatever the re-read says" 10
+at_land "readable merge:permit close:permit teardown:permit release:permit"
+printf '%s\n' "unread merge:unread close:unread teardown:unread release:unread" > "$BT_STATE/posture"
+never "the re-read unread, the start's permit lifting nothing" 10
 at_land; bt_enter "$S" land
 never "land's capture is stale (land entered again since)" 10
 at_land; bt_enter "$S" land; bt_sealed "$S" land LAND "deny 12 $H"; bt_enter "$S" surface

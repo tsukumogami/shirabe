@@ -82,7 +82,7 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
         )
     })?;
     let root = chain.last().cloned().unwrap_or_else(|| raiser.to_string());
-    let read = koto::fleet_read(OWNER, &root).map_err(|r| {
+    let read = koto::fleet_read(OWNER, &root, koto::fleet_read_timeout()?).map_err(|r| {
         unread(
             format!("koto's combined read at {root} (koto decisions open --person {OWNER} --at {root} --format v1)"),
             &r.error,
@@ -163,7 +163,8 @@ pub fn check_key(raiser: &str, key: &str, links_to: Option<&str>) -> Result<(), 
                 "the key {key} is already open in this tree as {id}, raised by {}; raise it again with --links-to {id} to link to it, or answer that one. Nothing was recorded.",
                 untrusted::text(&by)
             ),
-        )),
+        )
+        .with("open", json!(id))),
         _ => Ok(()),
     }
 }
@@ -269,11 +270,14 @@ pub fn settle_on_intent(
 }
 
 /// Link `session` under `dispatcher` as adopted, in a turn the owner typed.
-/// An agent's own call, an unattended run and a background session with no
-/// owner-typed turn exit 9, the refusal the question guard gives a prompt,
-/// before anything is read or written.
+/// The latest turn of this harness session's record has to show the owner
+/// typed it (`session::no_owner_typed_turn`): with no record to read, with a
+/// latest turn no person typed, or in the session's opening turn, it exits 9
+/// before anything is read or written, in every run mode. Unlike `render`,
+/// adopt has no prompt behind it for the question guard to check, so it
+/// can't leave an unread record to the guard.
 pub fn adopt(session_name: &str, dispatcher: &str) -> Result<Value, Failure> {
-    if let Some(why) = session::no_person_turn() {
+    if let Some(why) = session::no_owner_typed_turn() {
         return Err(Failure::new(
             EXIT_NO_PERSON,
             "no_person_turn",
