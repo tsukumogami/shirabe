@@ -200,6 +200,43 @@ OUT=$(bash "$CL" directed-since --session "$S2" --from 0); rc=$?
 eq "a --to is reported" 1 $rc
 case "$OUT" in *"hold->done"*) pass "the report names the edge" ;; *) fail "the report names the edge" "$OUT" ;; esac
 
+echo "== a directed transition that cites the run's own decision =="
+# --cited passes over a --to the run itself decided first: a settled judgment
+# recorded in this run, in the state it moved from, before the move, whose
+# subject is `transition <the state it moved to>`. Anything else is still
+# reported, and the check without --cited reports every --to as before.
+judge() { koto decisions record "$1" --kind judgment --outcome settled --subject "what=transition $2" \
+    --by session --reason "the escalation target's answer: go on past hold" >/dev/null 2>&1; }
+SC=coordinate-cited-20260101T000010Z
+start "$SC" "$TPL" "found 3" && tick "$SC" >/dev/null
+judge "$SC" done
+koto next "$SC" --to done --no-cleanup >/dev/null 2>&1
+bash "$CL" directed-since --session "$SC" --from 0 --cited >/dev/null 2>&1; eq "a --to citing the run's own decision is accepted" 0 $?
+bash "$CL" directed-since --session "$SC" --from 0 >/dev/null 2>&1; eq "  ... and still reported without --cited" 1 $?
+SU=coordinate-uncited-20260101T000011Z
+start "$SU" "$TPL" "found 3" && tick "$SU" >/dev/null
+koto next "$SU" --to done --no-cleanup >/dev/null 2>&1
+OUT=$(bash "$CL" directed-since --session "$SU" --from 0 --cited 2>/dev/null); rc=$?
+eq "an uncited --to is refused" 1 $rc
+case "$OUT" in *"hold->done"*) pass "  ... naming its edge" ;; *) fail "  ... naming its edge" "$OUT" ;; esac
+SW=coordinate-wrongstate-20260101T000012Z
+start "$SW" "$TPL" "found 3" && tick "$SW" >/dev/null
+judge "$SW" record_find
+koto next "$SW" --to done --no-cleanup >/dev/null 2>&1
+bash "$CL" directed-since --session "$SW" --from 0 --cited >/dev/null 2>&1; eq "a decision naming another state doesn't cite the --to" 1 $?
+SL=coordinate-late-20260101T000013Z
+start "$SL" "$TPL" "found 3" && tick "$SL" >/dev/null
+koto next "$SL" --to done --no-cleanup >/dev/null 2>&1
+judge "$SL" done
+bash "$CL" directed-since --session "$SL" --from 0 --cited >/dev/null 2>&1; eq "a decision recorded after the --to doesn't cite it" 1 $?
+SO=coordinate-otherrun-20260101T000014Z
+SX=coordinate-decider-20260101T000015Z
+start "$SO" "$TPL" "found 3" && tick "$SO" >/dev/null
+start "$SX" "$TPL" "found 3" && tick "$SX" >/dev/null
+judge "$SX" done
+koto next "$SO" --to done --no-cleanup >/dev/null 2>&1
+bash "$CL" directed-since --session "$SO" --from 0 --cited >/dev/null 2>&1; eq "a decision another session recorded doesn't cite this run's --to" 1 $?
+
 echo "== provenance and live session =="
 S3=coordinate-demo-20260101T000002Z
 start "$S3" "$TPL" "found 1" && tick "$S3" >/dev/null

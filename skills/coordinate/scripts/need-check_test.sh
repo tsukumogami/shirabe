@@ -258,11 +258,34 @@ HELD_MERGE=$(jq -c '. + {steps: {merge: {verdict: "permit", why: "niwa authority
     release: {verdict: "confirm", why: "no rule; defaultMode default", source: "workspace"}}}' <<<"$BOUND")
 fresh "$HELD_MERGE"
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
-eq "bound, the grant holds merge: refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+eq "bound, the grant holds merge: refused as the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
 grep -q "refused: merge acme/widgets#12 is this session's own step: its grant holds it (merge-pr)" "$T/err" \
     && ok "  ... with a reason naming merge-pr" || bad "  ... with a reason naming merge-pr" "$(cat "$T/err")"
 eq "  ... nothing raised, no report item, no stored need" "0 [] absent" \
     "$(raised) $(items) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
+# A blocked report resolved within the grant (classify_report's own_grant)
+# comes here straight from classify_report, naming its step there: the need
+# is read from that evidence, never from an older visit to surface, and the
+# fresh read decides it.
+# checkc <need>: a session entered from classify_report with that need.
+checkc() {
+    N=$((N + 1))
+    S="coordinate-roadmap-feat-n$N-20260926T080000Z"
+    log_new "$S" "$(roadmap_vars feat)"
+    printf '%s' "$BOUND" | koto context add "$S" coord/posture.json
+    log_to "$S" start surface
+    log_evidence "$S" surface '{"surfaced":"blocker","need":"credential STALE"}'
+    log_to "$S" surface classify_report
+    log_evidence "$S" classify_report "$(jq -nc --arg n "$1" '{classification: "blocked", resolve: "own_grant", need: $n}')"
+    log_to "$S" classify_report surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+}
+: > "$SHIRABE_LOG"; checkc "reserved-step merge acme/widgets#12"
+eq "own_grant: the step classify_report named, held by the grant, is the session's own" "0 own-step" "$RC $(w | cut -d' ' -f1)"
+eq "  ... nothing raised, no stored need" "0 absent" \
+    "$(raised) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
+: > "$SHIRABE_LOG"; checkc "reserved-step close acme/widgets#34"
+eq "own_grant: a step the grant doesn't hold is routed to the dispatcher, not taken" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step close acme/widgets#34"
 eq "bound, the grant doesn't hold close: to the dispatcher" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
 eq "  ... and a report item for the dispatcher it was routed to, nothing raised" '0 [{"kind":"need","step":"close","target":"acme/widgets#34","message":"close acme/widgets#34, for dispatcher ws+lead-coord","for":"dispatcher ws+lead-coord"}]' \
@@ -404,7 +427,7 @@ export HANDOFF_VERDICT="$VERDICT_OK"
 for link in "https://github.com/acme/widgets/pull/12#issuecomment-9001" "https://github.com/acme/widgets/pull/12" \
     "acme/widgets#12" "#12"; do
     tdcheck "reserved-step teardown $link"
-    eq "bound, the verdict's own worker ($link): refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+    eq "bound, the verdict's own worker ($link): refused as the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
     grep -q "refused: teardown $link is this session's own step: its grant holds it (the own-worker teardown rule)" "$T/err" \
         && ok "  ... with a reason naming the own-worker teardown rule" || bad "  ... with a reason naming the own-worker teardown rule" "$(cat "$T/err")"
     eq "  ... the fresh read was asked about worker d-77" 1 "$(asked_for d-77)"
@@ -491,7 +514,7 @@ unset HANDOFF_VERDICT HANDOFF_SLEEP FRESH_SLEEP NEED_CHECK_BUDGET_SECONDS NEED_R
 echo "== a lease force push is the session's own step =="
 for link in "https://github.com/acme/widgets/pull/12" "acme/widgets#12" "#12"; do
     : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step force-push $link"
-    eq "a force push need ($link) is refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+    eq "a force push need ($link) is refused as the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
     grep -q "refused: force-push $link is this session's own step" "$T/err" \
         && ok "  ... as the session's own step" || bad "  ... as the session's own step" "$(cat "$T/err")"
     grep -q -- "--message-file <a file holding the hook's message, written with the Write tool>" "$T/err" \

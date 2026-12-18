@@ -11,8 +11,12 @@
 # pull request; it merges what passes, CI green, when its grant covers the
 # merge; it tears down a finished worker once it has reported and its pull
 # request is merged or closed; a merge or teardown the grant doesn't cover
-# goes to the escalation target, never to a person; and it asks nothing at
-# start about a step its grant covers.
+# goes to the escalation target, who may be a person; it asks nothing at
+# start about a step its grant covers; and a brief's explicit narrowing or the
+# parent's word still decides. Also SKILL.md's one carve-out from "never
+# koto next --to": a move on a run this session opened, citing a decision
+# entry recorded in that run that names the state, which the escalation
+# target decides.
 #
 # Usage: bash skills/coordinate/scripts/manager-role_test.sh
 set -uo pipefail
@@ -55,9 +59,21 @@ has "it merges what passes, CI green, when the grant covers the merge" "$SECTION
 has "it tears down a finished worker" "$SECTION" \
     "Tear down each finished worker once it has reported and its pull request is merged or closed"
 has "a merge or teardown the grant doesn't cover goes to the escalation target" "$SECTION" \
-    "A merge or teardown your grant doesn't cover goes to your escalation target, never to a person"
+    "A merge or teardown your grant doesn't cover goes to your escalation target:"
+case "$SECTION" in *"never to a person"*) bad "it doesn't say never to a person, since the escalation target may be one" "found: never to a person" ;;
+    *) ok "it doesn't say never to a person, since the escalation target may be one" ;; esac
 has "it asks nothing at start about a step the grant covers" "$SECTION" \
     "Ask nothing at start about a merge, close or teardown your grant covers"
+has "a brief's explicit narrowing or the parent's word still decides" "$SECTION" \
+    "A brief line that explicitly narrows your grant, or your parent's word, still decides"
+
+# SKILL.md's one carve-out from "never koto next --to": the run owner's own
+# move on a run it opened, citing its own recorded decision naming the state.
+RULES=$(tr '\n' ' ' < "$SKILL" | tr -s ' ')
+has "SKILL.md allows only a --to on a run this session opened that cites its decision" "$RULES" \
+    "except on a run this session opened, after a decision entry recorded in that run names the state it moves to"
+has "  ... and says the escalation target decides it" "$RULES" \
+    "the escalation target decides it"
 
 echo
 echo "manager-role: $PASS passed, $FAIL failed"

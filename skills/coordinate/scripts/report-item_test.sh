@@ -149,6 +149,29 @@ for mf in "$T/outside/msg" "$T/tmpd/link" "$T/tmpd/../outside/msg"; do
     eq "a --message-file outside TMPDIR is refused: [${mf#"$T"/}]" "64 1" "$? $(list | jq length)"
 done
 grep -q 'TMPDIR' "$T/terr" && ok "  ... and the refusal names TMPDIR" || bad "  ... and the refusal names TMPDIR" "$(cat "$T/terr")"
+# The check stops accidents, not a hostile caller, who sets TMPDIR: a hard
+# link in TMPDIR to a file elsewhere (a link count above 1), a TMPDIR of /,
+# a FIFO and a directory are refused too, each naming TMPDIR; a TMPDIR that
+# is itself a symlink (as /tmp is on macOS) is read through.
+fresh_run
+ln "$T/outside/msg" "$T/tmpd/hard"
+tadd --kind hook-stop --step merge --target "#8" --message-file "$T/tmpd/hard" > /dev/null
+eq "a hard link in TMPDIR to a file outside it is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+TMPDIR=/ bash "$RI" add --session "$S" --kind hook-stop --step merge --target "#8" --message-file "$T/outside/msg" > /dev/null 2>"$T/terr"
+eq "a TMPDIR of / is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+mkfifo "$T/tmpd/fifo"
+tadd --kind hook-stop --step merge --target "#8" --message-file "$T/tmpd/fifo" > /dev/null
+eq "a FIFO in TMPDIR is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+mkdir -p "$T/tmpd/adir"
+tadd --kind hook-stop --step merge --target "#8" --message-file "$T/tmpd/adir" > /dev/null
+eq "a directory in TMPDIR is refused" "64 0" "$? $(list | jq length)"
+grep -q 'TMPDIR' "$T/terr" && ok "  ... naming TMPDIR" || bad "  ... naming TMPDIR" "$(cat "$T/terr")"
+ln -s "$T/tmpd" "$T/tmplink"
+TMPDIR="$T/tmplink" bash "$RI" add --session "$S" --kind hook-stop --step merge --target "#9" --message-file "$T/tmplink/msg" > /dev/null 2>"$T/terr"
+eq "a TMPDIR that is a symlink is read through" "0 1" "$? $(list | jq length)"
 
 fresh_run
 usage_is() { # usage_is <what> <args...>: the call is a usage error and writes nothing
