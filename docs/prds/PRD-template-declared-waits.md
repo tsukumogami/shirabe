@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   shirabe's workflow templates have about forty states where a run can stop
   waiting on something outside it: CI, sessions it started, a request leg, the
@@ -19,7 +19,7 @@ upstream: docs/briefs/BRIEF-template-declared-waits.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
