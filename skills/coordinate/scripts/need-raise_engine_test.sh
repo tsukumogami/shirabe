@@ -106,6 +106,29 @@ ID3=${R3#raised }
 K3=$(. "$HERE/need-lib.sh"; need_key "reserved-step teardown https://github.com/acme/widgets/pull/13")
 [ "$K3" != "$KEY" ] && ok "  ... under a key of its own" || bad "  ... under a key of its own" "$K3"
 
+# --- --need-file ------------------------------------------------------------------
+# The need read from a file the coordinator wrote, so a worker's words never
+# pass through its shell. Only a regular file under TMPDIR is read.
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 1
+printf '%s\n' "$FV2" > "$TD/need"
+R4=$(TMPDIR="$TD" raise --need-file "$TD/need"); RC=$?
+eq "--need-file raises the same need as --need" "0 reused $ID1" "$RC $R4"
+HOSTILE='reserved-step teardown $(touch pwned-sub) `touch pwned-tick` "quoted" \ back'
+printf '%s' "$HOSTILE" > "$TD/hostile"
+printf '%s' "$FV2" > "$T/outside/need"
+ln -s "$TD/need" "$TD/needlink"
+(cd "$T" && TMPDIR="$TD" bash "$NR" --session coord --need-file "$TD/hostile" > /dev/null 2> "$T/hostile.err"); RC=$?
+[ "$RC" = 1 ] && [ ! -e "$T/pwned-sub" ] && [ ! -e "$T/pwned-tick" ] && grep -qF "refused:" "$T/hostile.err" \
+    && ok "--need-file: a need off the grammar is refused by the grammar, and nothing in it ran" \
+    || bad "--need-file: a hostile need" "exit $RC: $(cat "$T/hostile.err")"
+TMPDIR="$TD" raise --need-file "$TD/needlink" > /dev/null; RC=$?
+TMPDIR="$TD" raise --need-file "$TD/adir" > /dev/null; RC="$RC $?"
+TMPDIR="$TD" raise --need-file "$T/outside/need" > /dev/null; RC="$RC $?"
+TMPDIR="$TD" raise --need "$FV2" --need-file "$TD/need" > /dev/null; RC="$RC $?"
+TMPDIR="$TD" raise --need-file "" > /dev/null; RC="$RC $?"
+eq "--need-file refuses a symlink, a directory, a file outside TMPDIR, --need beside it and an empty path" "64 64 64 64 64" "$RC"
+
 # --- a need raised before needs carried options --------------------------------
 # Stored the old way under the need's own key, with no options: koto would
 # refuse any answer to it. Raising the need again withdraws it and raises it
@@ -149,11 +172,20 @@ eq "  ... and the person is shown its options" '["I tore it down","Keep it","Do 
 fi
 
 # --- the two cases of #2633 ---------------------------------------------------
-TO="reserved-step transition manager-a"
+TO="reserved-step transition manager-a review"
 HOST="reserved-step host /srv/ws/instance-3"
 RT=$(raise --need "$TO"); IDT=${RT#raised }
 RH=$(raise --need "$HOST"); IDH=${RH#raised }
-eq "a forced --to on a manager's stuck run and a host change teardown refused are raised" "raised raised" "${RT%% *} ${RH%% *}"
+eq "a wedged run's way forward and a host change teardown refused are raised" "raised raised" "${RT%% *} ${RH%% *}"
+# A wedged run's question asks the owner for an outcome, naming the state
+# the way forward skips, and never asks them to run an engine command.
+"$SHIRABE" question render --need "$IDT" > "$T/wedged.json" 2> /dev/null
+eq "  ... the wedged run's options are outcomes" '["Go on past review","Stop manager-a","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/wedged.json" 2> /dev/null)"
+jq -e '[.prompts[0].questions[0].question, (.prompts[0].questions[0].options[].description)] | join(" ")
+        | contains("review") and contains("skip") and (test("koto|--to|`") | not)' "$T/wedged.json" > /dev/null \
+    && ok "  ... its question names the state it skips and no engine command" \
+    || bad "  ... its question names the state it skips and no engine command" "$(jq -c '.prompts[0].questions[0] | {question, options}' "$T/wedged.json")"
 pending > "$T/pending.json"
 for id in "$ID1" "$ID3" "$IDT" "$IDH"; do
     jq -e --arg id "$id" '[.needs[] | select(.identity == $id)] | length == 1' "$T/pending.json" > /dev/null \

@@ -53,6 +53,8 @@ case "$WORD" in
     foreign) exit 14 ;; ambiguous) exit 15 ;; malformed) exit 16 ;;
     # record_find (a discipline rotation, with unreadable 172)
     first) exit 205 ;; predecessor-session) exit 206 ;;
+    # teardown_defect (the teardown's fail-closed end: a defect entry, no question)
+    defect-recorded) exit 204 ;;
     # start, start_posture
     active) exit 20 ;; discipline) exit 21 ;; not-active) exit 22 ;;
     readable) exit 25 ;; unread) exit 26 ;;
@@ -106,7 +108,7 @@ case "$WORD" in
     # escalate, decision_withdraw, decision_reply, decision_redirect (with refused 62)
     message) exit 180 ;;
     # surface_check (with refused 62)
-    accepted) exit 190 ;;
+    accepted) exit 190 ;; own-step) exit 191 ;;
     # teardown_handoff
     handoff-ready) exit 200 ;; handoff-refused) exit 201 ;;
     # teardown_confirm

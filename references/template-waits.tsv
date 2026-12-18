@@ -214,7 +214,6 @@ skills/coordinate/koto-templates/coordinate.md	pick	not-waiting
 skills/coordinate/koto-templates/coordinate.md	pick_facts	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	posture_ask	marked	[{"kind":"next-instruction"}]		
 skills/coordinate/koto-templates/coordinate.md	predecessor_carry	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	promote	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	quiet_check	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	rebrief	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	rebrief_record	not-waiting			
@@ -248,8 +247,8 @@ skills/coordinate/koto-templates/coordinate.md	take_roadmap	not-waiting
 skills/coordinate/koto-templates/coordinate.md	take_roadmap_write	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	teardown	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	teardown_confirm	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	teardown_defect	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	teardown_handoff	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	teardown_inventory	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	verified_confirm	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	verify	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	verify_board	not-waiting			
