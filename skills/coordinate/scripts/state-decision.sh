@@ -282,9 +282,12 @@ case "$MODE" in
     '') usage ;;
     *) [ -z "$SCOPE$NAME$REPO" ] || { echo "$PROG: the write modes take no override flags" >&2; exit 64; } ;;
 esac
-# The text flags that read a file under TMPDIR (scripts/lib/tmp-input.sh).
-# shellcheck source=../../../scripts/lib/tmp-input.sh
-. "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+# The text flags that read a file under TMPDIR (scripts/lib/tmp-input.sh),
+# sourced only when one is given.
+if [ -n "$EV_FILE$ACC_FILE" ]; then
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+fi
 if [ -n "$EV_FILE" ]; then
     [ "$MODE" = evidence ] || { echo "$PROG: --evidence-file goes with --evidence only" >&2; exit 64; }
     TEXT=$(tmp_input_read "$PROG" --evidence-file "$EV_FILE") || exit 64

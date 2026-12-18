@@ -93,9 +93,11 @@ one_line() {
 # tmp_input_read (scripts/lib/tmp-input.sh, shared with the other scripts
 # that take outside text by file): a regular file with one link, not a
 # symlink, under ${TMPDIR:-/tmp}, its first 64 KiB read. It stops accidents,
-# not a hostile caller; the library says why.
-# shellcheck source=../../../scripts/lib/tmp-input.sh
-. "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+# not a hostile caller; the library says why. Sourced only for --message-file.
+if [ -n "$MSG_FILE" ]; then
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+fi
 # A hook stop's target: a link on github.com to a pull request, an issue, a
 # comment on either, or a release; owner/repo#n; or #n. A comment link takes
 # any anchor GitHub gives a comment: #issuecomment-<n> and, on a pull

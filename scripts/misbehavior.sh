@@ -211,8 +211,6 @@ PROG=misbehavior.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN_ROOT=$(cd "$HERE/.." && pwd)
 LIB="$HERE/lib"
-# shellcheck source=lib/tmp-input.sh
-. "$LIB/tmp-input.sh" || exit 64
 BAR=0.25
 LABEL=misbehavior-finding
 TOOL_REPOS="tsukumogami/koto tsukumogami/niwa"
@@ -359,7 +357,11 @@ case "$MODE" in
         [ -z "$RULES" ] || [ -z "$SESSION" ] || usage ;;
     open)
         valid_repo "$REPO" && [ -z "$FINDING$OWNER$SINCE$UNTIL" ] || usage
-        if [ -n "$OBS_FILE" ]; then OBSERVED=$(tmp_input_read "$PROG" --observed-file "$OBS_FILE") || exit 64; fi
+        if [ -n "$OBS_FILE" ]; then
+            # shellcheck source=lib/tmp-input.sh
+            . "$LIB/tmp-input.sh" || exit 64
+            OBSERVED=$(tmp_input_read "$PROG" --observed-file "$OBS_FILE") || exit 64
+        fi
         [ -n "$OBSERVED" ] && valid_session "$SUBJECT" && valid_session "$OPENER" || usage
         case "$ROLE" in worker|coordinator|run) ;; *) usage ;; esac
         case "$WRITER" in coordinator|run) ;; *) usage ;; esac

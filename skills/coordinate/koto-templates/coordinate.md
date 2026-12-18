@@ -3929,8 +3929,7 @@ and drive every worker to landed work.
 - **Waiting on a person.** A unit that can't start until a person decides
   something (a framing or scope call that isn't yours) is parked
   (`await_decision`, `unit` its tag as listed): you open the question as a
-  decision entry and park the unit on it. It takes no slot, so the slot goes
-  to the next unit in order. While its
+  decision entry and park the unit on it. It takes no slot. While its
   `awaiting` is set, never dispatch it. Once `answered` is set the entry is
   settled: dispatch the unit with the answer in its brief's decisions, or,
   when the answer drops it, remove the row with `state-stored-set.sh --session
@@ -3940,11 +3939,9 @@ and drive every worker to landed work.
   assigned becomes a holding like any other; a proposal of your own stays
   unacted on until answered. Record an assignment first, `state-stored-set.sh
   --session {{SESSION_NAME}} --standing assignment --on <owner/repo#n, or
-  release owner/repo <tag>> --what-file <that file> --owner <who assigned it>`,
-  the assigner's words written with the Write tool to a new file under
-  `$TMPDIR` and never pasted into the command, the file deleted once the write
-  has run: pick then lists it as a unit (`assigned` set), at roadmap scope too. End its row
-  once the work is done; a closed issue reads done already.
+  release owner/repo <tag>> --what-file <file> --owner <who assigned it>`
+  (the words Written to `$TMPDIR`, never typed): pick then lists it as a
+  unit (`assigned` set), at roadmap scope too. End its row once the work is done; a closed issue reads done already.
 - **Reuse an idle worker** that knows the area before starting a new one: send it
   the next unit by message with its new brief and update its holding row rather
   than adding a second.
@@ -4298,21 +4295,15 @@ arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
 release go-ahead, an approval relayed from another session, a standing
 answer), write it with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session {{SESSION_NAME}}`:
-`--standing <pause|go-ahead|approval|answer> --what-file <that file> --owner
+`--standing <pause|go-ahead|approval|answer> --what-file <file> --owner
 "<the person>" --relayed-by "<who carried it>"` (no relayer when they told you
-directly). What the person said is text you didn't write, so never paste it
-into the command: it can hold quotes, `$(...)` or backticks your shell would
-run. Write it with the Write tool to a new file under `$TMPDIR` (or a `mktemp`
-path), pass that path as `--what-file`, and delete the file once the write
-has run; every `--what` below goes the same way. A name you pass to
-`--owner`, `--relayed-by` or `--by` is one you write yourself: a login, a
-session name or plain words such as `the owner`, never a display name copied
-with a quote, `$` or a backtick in it. Then `--end <id> --by "<who>"` when it
-stops binding, `--run cap <n> --by "<who>"` for a cap. A pause also takes `--on <all or the unit>` and `--until
+directly; their words Written to a file under `$TMPDIR`, never typed, then
+deleted; names are ones you write), `--end <id> --by "<who>"` when it
+stops binding, `--run cap <n> --by "<who>"` for a cap. A pause also takes
+`--on <all or the unit>` and `--until
 <lifted | time YYYY-MM-DDTHH:MMZ | merged owner/repo#n | tag owner/repo
-TAG>`, the time in UTC (convert a person's local time); a go-ahead that lets
-one unit through a wider pause takes `--on <the unit>`, and you end it after
-the step it allowed. Any word from a person that tells workers to stop, park or
+TAG>`, the time in UTC (convert a person's local time); a go-ahead is below.
+Any word from a person that tells workers to stop, park or
 hold is a pause, written as a `pause` row scoped to what it stops: `--on all`
 or the unit, `--until` its condition, or `lifted` when it ends on someone's
 word. That holds when the order is conditional, partial or bundled with other
@@ -4320,10 +4311,8 @@ rules; those rules go in an `answer` row beside it, never in its place. Pick,
 the dispatch check, the land check, the merge and the quiet check read only
 `pause` rows, so an order written only as an `answer` holds nothing, and the
 workers it parked are counted silent. An order that lets some work go on while
-the rest holds (most often: let the pull requests in flight land, then park and
-hold) is the pause it scopes plus one go-ahead row per unit it lets through,
-`--standing go-ahead --on <the unit> --what-file <a file saying what it lets
-through>` with the
+the rest holds (say, let in-flight pull requests land, then park and hold) is the pause it scopes plus one go-ahead row per unit it lets through,
+`--standing go-ahead --on <the unit> --what-file <file>` (what it lets through) with the
 person as owner and `--relayed-by`: an `all` pause alone holds those merges
 too, since the land check and the merge refuse a paused one. The units let
 through are the ones the order names; when it names none, they are the units
