@@ -153,13 +153,35 @@ named, and live.
 
 **Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, a new `skills/coordinate/scripts/teardown-defect_test.sh`
 
-### Step 7: A report-only unit retires on its handoff comment and `destroyed` is refused while the row stands
+### Step 7: The coordinate template runs the teardown through the cleanup ask, and `destroyed` is refused while the row stands
 
-Fold in shirabe#1270 (handoff comment checks, no merged pull request needed for a report unit) and shirabe#2209 (gate the `destroyed` edge on the row being gone, clearing the pull request link first).
+**Goal**: Wire the scripts steps 1 to 6 built into `skills/coordinate/koto-templates/coordinate.md`, so a running coordinator tears a unit down by archive, the one cleanup ask, and the bounded act, discard and defect steps, and never routes a teardown outcome to a person. Fold in shirabe#2209: the `destroyed` evidence is accepted only once the unit's row is gone.
 
-### Step 8: The inventory, the surface and handed-over routes and the reserved teardown are gone
+**Acceptance Criteria**:
 
-Delete `teardown-inventory.sh` and its test, the teardown posture value and need kind, and update the teardown agent's charter, MAINTAINING and the coordinate designs.
+- [ ] The teardown path no longer goes through `teardown_inventory` or `promote`, and no teardown edge targets `surface`, `handed_over` or a reserved-step need. The run calls `teardown-pass.sh run --cleanup` (or states that split it as the design names: archive, `teardown_ask`, `teardown_act`, `teardown_force`). It routes on every exit the pass and `teardown-ask.sh` give, each to a named state:
+  - removed or done goes to `teardown_confirm`;
+  - live and could-not-check go to `record`, with the unit left live and asked again on a later pass;
+  - held goes to the act step, which asks once more;
+  - kept goes to `record`, with the finding written for the report up;
+  - defect and lineage refusals go to `record`, with the defect entry written.
+
+  An exit the template doesn't name fails closed to `record` with a defect, never to a person.
+- [ ] The template, or a script it calls, writes the unit's file list to the key step 5's act reads (`coord/unit_files/<topic>`) before the act runs, so a held unit's commit doesn't refuse for want of it.
+- [ ] `destroy` has a gate on its `destroyed` edge that runs `state-holding.sh --topic <t> --check-row` (new) and holds while the topic still has a Holdings row. The `destroy` directive orders the steps: clear a merged row's pull request cell, then `--retire`, then `destroyed`. A test shows `destroyed` refused with the row standing, then accepted after `--retire`, with `teardown_topic` still set while it waits.
+- [ ] The posture's teardown dimension and the `reserved-step ... teardown` need kind are removed from the template, and nothing else in the template names them.
+- [ ] `koto template compile` (or the repository's template check) passes on `coordinate.md`, the coordinate template's engine suites pass, and the teardown suites from steps 1 to 6 still pass.
+- [ ] The header comment of `teardown-pass.sh` no longer says a second held answer ends at exit 2, and the "no accounting on record" exit 12 writes a defect entry like the other exit-12 paths.
+
+**Check**: Run the coordinate engine tests that drive the teardown states with a stub niwa. Removed, held then removed, kept, could-not-check and defect should each end at the state named above, with no question or reserved step recorded, and the `destroyed` gate should refuse while the row stands.
+
+**Dependencies**: Step 6
+
+**Files**: `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-pass.sh`, the coordinate engine tests that cover the teardown states
+
+### Step 8: A report-only unit retires on its handoff comment, and the inventory and person routes are gone
+
+Fold in shirabe#1270: a holding's result kind, `pr` or `report`, where a report unit's handoff comment alone seals it. Then delete `teardown-inventory.sh` and its test, and update the teardown agent's charter, MAINTAINING and the coordinate designs.
 
 ## Implementation Sequence
 
