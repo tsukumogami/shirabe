@@ -238,7 +238,8 @@ pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "niwa was asked three times, the last with --discard-unpushed" "3 1" "$(cleanup_calls) $(forced_calls)"
 eq "  ... in order: ask, release, ask, forced ask" "cleanup release cleanup cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
-grep '^niwa cleanup' "$STUB/log" | tail -n 1 | grep -q -- '--discard-unpushed tsuku+w5$' && ok "  ... the flag stands before the instance name" || bad "  ... the flag stands before the instance name" "$(tail -n 2 "$STUB/log")"
+LASTASK=$(grep '^niwa cleanup' "$STUB/log" | tail -n 1)
+case "$LASTASK" in *"--discard-unpushed tsuku+w5") true ;; *) false ;; esac && ok "  ... the flag stands before the instance name" || bad "  ... the flag stands before the instance name" "$(tail -n 2 "$STUB/log")"
 if [ -s "$ARCHD/bundles/widgets.bundle" ] && "$REAL_GIT" bundle verify "$ARCHD/bundles/widgets.bundle" >/dev/null 2>&1; then ok "the archive holds a bundle of the unpushed commits, and it verifies"; else bad "the archive holds a bundle of the unpushed commits" "$(ls "$ARCHD" 2>&1)"; fi
 ACC=$(grep '^Teardown accounting:' "$STUB/entries")
 case "$ACC" in *"acme/widgets#600 merged"*"scratch of the worker: stash"*"scratch of the worker: untracked"*) ok "the accounting names each item and its reason" ;; *) bad "the accounting names each item and its reason" "$ACC" ;; esac
