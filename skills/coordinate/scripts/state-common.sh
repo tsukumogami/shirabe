@@ -921,18 +921,24 @@ lib_row_merged() {
     printf '%s' "$1" | jq -e '((.verified_head // "") != "") and ((.pull_request // "") == "")' > /dev/null
 }
 
-# lib_worker_finished <row-json>: has the row's worker finished, so it has
-# nothing left to report? The pair lib_row_merged reads doesn't say so alone:
+# lib_worker_finished <row-json> [<identity-json-file>]: has the row's
+# worker finished, so it has nothing left to report? The pair lib_row_merged
+# reads doesn't say so alone:
 # a worker that goes on past its unit's first merged pull request keeps that
 # Verified head and a blank Pull request cell until it links the next one
 # (shirabe#2080). A leg-bound row's worker has finished when its leg is no
 # longer open (resolved or abandoned), read from this host's request store
-# (koto request get; KOTO_BIN names koto); a message row's when every Claude
-# job of its worker on this host has finished (dispatch-common.sh
-# dc_topic_stopped, under DC_CLAUDE_HOME, default $HOME/.claude). A leg this
-# store doesn't hold, a failed read, or no job seen here is not finished: the
-# worker is treated as live. The handover's live set and the reconcile
-# report's teardown read it beside lib_row_merged; a merged row (the pair)
+# (koto request get; KOTO_BIN names koto); a message row's when niwa's
+# listing reads its worker gone (worker-join.sh wj_liveness, the other
+# holdings' kept identities claimed) or when the Claude jobs on this host
+# that pair with its worker are all finished (wj_jobs_finished, under
+# DC_CLAUDE_HOME, default $HOME/.claude). With <identity-json-file>
+# (rs_record's <out>.identity, {worker: identity}) the row is paired by its
+# kept identity. The caller opens the worker-join step (wj_open) first;
+# without one the listing reads unknown and only the jobs decide. A leg this
+# store doesn't hold, a failed read, an unknown worker with no finished job,
+# or no job seen here is not finished: the worker is treated as live. The
+# handover's live set reads it beside lib_row_merged; a merged row (the pair)
 # whose worker has finished is merged and waiting only for its teardown.
 lib_worker_finished() {
     local rp req leg out
@@ -945,8 +951,16 @@ lib_worker_finished() {
             printf '%s' "$out" | jq -e --arg l "$leg" '(.legs[$l].disposition // "") | IN("resolved", "abandoned")' > /dev/null
             ;;
         *)
-            declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 1
-            dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$1" | jq -r '.worker // ""')"
+            declare -F wj_jobs_finished > /dev/null || . "$HERE/worker-join.sh" || return 1
+            local row=$1 w claimed='[]'
+            w=$(printf '%s' "$row" | jq -r '.worker // ""') || return 1
+            if [ -n "${2:-}" ]; then
+                row=$(printf '%s' "$row" | jq -c --slurpfile id "$2" --arg w "$w" \
+                    'if ($id[0][$w] // null) != null then . + {identity: $id[0][$w]} else . end') || return 1
+                claimed=$(jq -c --arg w "$w" '[to_entries[] | select(.key != $w) | .value | objects]' "$2") || return 1
+            fi
+            wj_liveness "$row" "$claimed" | jq -e '.liveness == "gone"' > /dev/null && return 0
+            wj_jobs_finished "$row"
             ;;
     esac
 }
@@ -983,49 +997,113 @@ lib_link_merge_frees() {
         and ($ep == "work-on" or (((.verified_head // "") != "") and $ep != "execute"))' > /dev/null
 }
 
-# lib_parked <holdings-json-file> <out>: the Holdings rows as a JSON array,
-# each with `parked` and `merged` set. A row is parked when it has a Verified
-# head and its pull request is open and not a draft (gh pr view in the linked
-# repository). A row is merged when lib_row_merged holds (a confirmed merge
-# cleared the cell and keeps the row until its worker's teardown), or when
-# its linked pull request reads MERGED and lib_link_merge_frees holds: a merge
-# made before a handover, by a person or while no coordinator ran takes no
-# slot either, though the usual path still confirms it and retires the unit.
-# The pull request is read only for a row with a Verified head or one
-# lib_link_merge_frees allows. A row is also marked `stopped` when its
-# worker's Claude jobs on this host are all finished (dispatch-common.sh
-# dc_topic_stopped, under DC_CLAUDE_HOME, default $HOME/.claude): a worker
-# stopped past its handoff, say, is kept until its pull request merges, but
-# nothing runs for it, so it takes no slot under the cap whatever its pull
-# request's state (shirabe#1419). With no job seen here the row isn't
-# stopped. The stopped mark is set beside parked and merged, not in place of
-# them: it takes a row out of the active count only, and a row that is both
-# stopped and parked still counts as parked. A row that is neither parked,
-# merged nor stopped is active. Local
-# agents never have a row, so they are never counted. Returns 2 on a failed
-# read.
+# LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
+# under the cap. pick-facts.sh and deferral-check.sh count with it, so their
+# active counts agree.
+LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped | not) and (.liveness != "gone");'
+
+# lib_parked <holdings-json-file> <out> [<identity-json-file>]: the Holdings
+# rows as a JSON array, each with `parked` and `merged` set. GitHub is read
+# once for every row, through worker-join.sh wj_pr_refresh (the run's
+# repositories are the host, $REPO, and the rows' Repo values), into
+# <out>.refresh, and each row carries its own refresh as `refresh`, {branch,
+# pr, pr_state, is_draft, candidates, verdict, stale}. A row is parked when it
+# has a Verified head and the pull request the refresh reads for it (the
+# linked one, or the one a link or replace verdict names) is open and not a
+# draft. A row is merged when lib_row_merged holds (a confirmed merge cleared
+# the cell and keeps the row until its worker's teardown), or when the
+# refresh reads its linked pull request MERGED and lib_link_merge_frees
+# holds: a merge made before a handover, by a person or while no
+# coordinator ran takes no slot either, though the usual path still confirms
+# it and retires the unit. When lib_link_merge_frees doesn't hold, the
+# worker still has work for the unit (a scoping-ahead row, a multi-pr plan's
+# first pull request), so a merged-outside verdict reads same. A stale
+# refresh (a read that failed, was late, or wasn't made) changes neither
+# mark: the row is parked or merged only by the record's own pair, and so
+# keeps its slot. A GitHub read never fails this function. A row is also
+# marked `stopped` when the
+# Claude jobs on this host that pair with its worker are all finished and at
+# least one was seen (worker-join.sh wj_jobs_finished, under DC_CLAUDE_HOME,
+# default $HOME/.claude: paired by the kept session name or Claude session
+# id, else by the full topic): a worker stopped past its handoff, say, is
+# kept until its pull request merges, but nothing runs for it, so it takes no
+# slot under the cap whatever its pull request's state (shirabe#1419). With
+# no job seen here, two workers' jobs matching its topic, or a failed read,
+# the row isn't stopped. The stopped mark is set beside parked and merged,
+# not in place of them: it takes a row out of the active count only, and a
+# row that is both stopped and parked still counts as parked. Each row also
+# gets `liveness` (live, gone or unknown) and its `reason`, from
+# worker-join.sh wj_liveness: the step opens in the directory <out> is in, so
+# the listing is read once for every row. A gone worker, one a good listing
+# no longer shows, holds no slot either, and a row whose listing couldn't
+# be read (unknown) keeps its slot. With <identity-json-file> (rs_record's
+# <out>.identity, {worker: identity}), each row is paired by its kept
+# identity; without, by its topic, with the rows every other holding's kept
+# identity pairs with left out. A row
+# paired by its topic alone whose one match wj_storable takes gets a line
+# {worker, identity} in <out>.store, the identity that row gives; the caller
+# decides whether to keep it (pick-facts.sh does).
+# A row that is neither parked, merged, stopped nor gone is active
+# (LIB_JQ_ACTIVE, above). Local agents never have a row, so they are never
+# counted. Returns 2 when jq or the step fails.
 lib_parked() {
-    local n i row vh pr st mg sp
-    declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 2
+    local n i row vh pr st mg sp lv claimed rf
+    declare -F wj_jobs_finished > /dev/null || . "$HERE/worker-join.sh" || return 2
+    # The step's listing cache goes in the caller's own directory, beside <out>.
+    wj_open "$(dirname "$2")" || return 2
     n=$(jq length "$1") || return 2
+    # GitHub first, under the step's budget, then niwa's listing below.
+    wj_pr_refresh "$(cat "$1")" "$(jq -c --arg h "${REPO:-}" '[$h, (.[] | .repo // empty | strings)] | map(select(. != ""))' "$1")" \
+        "$2.refresh" || return 2
     : > "$2.rows"
+    : > "$2.store"
     i=0
     while [ "$i" -lt "$n" ]; do
         row=$(jq -c --argjson i "$i" '.[$i]' "$1")
+        if [ -n "${3:-}" ]; then
+            row=$(printf '%s' "$row" | jq -c --slurpfile id "$3" '(.worker // "") as $w
+                | if ($id[0][$w] // null) != null then . + {identity: $id[0][$w]} else . end') || return 2
+        fi
         vh=$(printf '%s' "$row" | jq -r '.verified_head // ""')
-        pr=$(printf '%s' "$row" | jq -r '.pull_request // ""')
+        rf=$(jq -c --argjson i "$i" '.[$i] | del(.worker)' "$2.refresh") || return 2
+        pr=$(printf '%s' "$rf" | jq -r '.pr_state')
         st=false mg=false
         lib_row_merged "$row" && mg=true
-        if lib_pr_link "$pr" && { [ -n "$vh" ] || lib_link_merge_frees "$row"; }; then
-            gh pr view "$LINK_NUM" --repo "$LINK_REPO" --json state,isDraft > "$2.pr" 2> /dev/null < /dev/null || return 2
-            st=$(jq -r --arg vh "$vh" 'if $vh != "" and .state == "OPEN" and .isDraft == false then "true" else "false" end' "$2.pr") || return 2
-            if jq -e '.state == "MERGED"' "$2.pr" > /dev/null && lib_link_merge_frees "$row"; then
+        if [ -n "$vh" ] && [ "$pr" = OPEN ] && printf '%s' "$rf" | jq -e '.is_draft == false' > /dev/null; then
+            st=true
+        fi
+        if [ "$pr" = MERGED ]; then
+            if lib_link_merge_frees "$row"; then
                 mg=true
+            else
+                # The worker still has work for the unit: its merge is the
+                # run's own course, not an end outside it.
+                rf=$(printf '%s' "$rf" | jq -c 'if .verdict == "merged-outside" then .verdict = "same" else . end') || return 2
             fi
         fi
+        # Stopped by the holding's own Claude jobs (wj_jobs_finished): a
+        # failed read (2) leaves it not stopped, like no job seen (1).
         sp=false
-        dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$row" | jq -r '.worker // ""')" && sp=true
-        printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" '. + {parked: $p, merged: $m, stopped: $s}' >> "$2.rows"
+        wj_jobs_finished "$row" && sp=true
+        claimed='[]'
+        if [ -n "${3:-}" ]; then
+            claimed=$(jq -c --arg w "$(printf '%s' "$row" | jq -r '.worker // ""')" \
+                '[to_entries[] | select(.key != $w) | .value | objects]' "$3") || return 2
+        fi
+        lv=$(wj_liveness "$row" "$claimed") || return 2
+        # A holding paired by its topic alone (no kept dispatch id or
+        # instance name) whose one match wj_storable takes keeps that row's
+        # identity from now on: it goes to <out>.store for the caller to write.
+        if printf '%s' "$lv" | jq -e '.liveness == "live"' > /dev/null \
+            && ! printf '%s' "$row" | jq -e -L "$HERE" 'include "state-schema";
+                   (.identity // {}) | identity_clean | has("dispatch_id") or has("instance_name")' > /dev/null \
+            && wj_storable "$(printf '%s' "$lv" | jq -c '.row')" "${CLAUDE_CODE_SESSION_ID:-}"; then
+            jq -nc --arg w "$(printf '%s' "$row" | jq -r '.worker // ""')" \
+                --argjson i "$(wj_row_identity "$(printf '%s' "$lv" | jq -c '.row')" "$WJ_OWN_ROOT")" \
+                '{worker: $w, identity: $i}' >> "$2.store" || return 2
+        fi
+        printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" --argjson lv "$lv" --argjson rf "$rf" \
+            '. + {parked: $p, merged: $m, stopped: $s, liveness: $lv.liveness, reason: $lv.reason, refresh: $rf}' >> "$2.rows" || return 2
         i=$((i + 1))
     done
     jq -s -c '.' "$2.rows" > "$2" || return 2

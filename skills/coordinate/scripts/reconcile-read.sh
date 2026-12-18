@@ -24,7 +24,8 @@
 #    escalated entries), unparseable: [{raw, reason}] (only a written time
 #    that isn't YYYY-MM-DDTHH:MM:SSZ: the record is JSON, read whole or not
 #    at all), reasoning: null | "present" | "not_recorded" | "absent",
-#    successor: null | "<status> <topic> <date>"}
+#    successor: null | "<status> <topic> <date>", identities: {worker topic:
+#    identity} (each holding's kept worker identity, rs_record's <out>.identity)}
 # successor is the value of the Run section's `successor` row (the run's
 # pending or settled successor dispatch, which dispatch-worker.sh
 # --successor writes), or null when the record holds none. The Run section
@@ -195,8 +196,15 @@ if [ "$SCOPE" = discipline ]; then
     fi
 fi
 
+# The kept worker identities, {worker topic: identity} (rs_record's
+# <out>.identity), which reconcile-pass.sh hands the host and teardown
+# re-checks so they pair each worker as the cap count does.
+IDS='{}'
+if [ -s "$T/rec.identity" ]; then
+    IDS=$(jq -c 'if type == "object" then . else {} end' "$T/rec.identity" 2>/dev/null) || IDS='{}'
+fi
 # The record's rows, each labelled with its source.
-jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" '
+jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" --argjson ids "$IDS" '
     include "state-schema";
     def labelled($rows; $src): [$rows[] | {row: ., source: $src}];
     # A question identity, <session>/<12 digits>, as standing-provenance.sh
@@ -238,7 +246,8 @@ jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson i
                  | unique_by(.identity)),
        unparseable: .unparseable,
        reasoning: $reasoning,
-       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null)}
+       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null),
+       identities: $ids}
     # The inferred rule rows no person has reviewed (rule_awaits_review in
     # state-schema.jq), which the start report lists until one is
     # confirmed, changed or retired; the key only when there are any.

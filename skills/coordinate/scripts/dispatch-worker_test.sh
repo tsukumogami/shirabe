@@ -270,6 +270,9 @@ case "$1" in
                 # names --purpose only inside another flag's text.
                 purpose) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --profile string   a [session.dispatch_profiles] name\n      --purpose string   delivery or evaluation\n      --skill string\n' ;;
                 purposeprose) printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --purpose-tag string   not --purpose\n      --skill string\n' ;;
+                # `json` adds --json to `lineage`: a launch passed it prints
+                # niwa's niwa.dispatch/v1 document instead of its lines.
+                json) printf 'Flags:\n      --brief string\n      --detach\n      --json\n      --name string\n      --skill string\n' ;;
                 old) printf 'Flags:\n      --detach\n      --name string\n' ;;
                 fail) exit 1 ;;
             esac
@@ -300,9 +303,20 @@ case "$1" in
         case "$mode" in
             # NIWA_HID is the harness id the `Dispatched session` line names
             # (default 0), and NIWA_NO_HID=1 leaves the line out; NIWA_DID
-            # gives the listing row a dispatch_id.
+            # gives the listing row a dispatch_id (NIWA_NO_ROW_DID=1 keeps it
+            # off the row alone), and NIWA_INST its name (default x).
             ok)
-                jq -c --arg d "${NIWA_DID:-}" '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+                rdid=${NIWA_DID:-}
+                [ "${NIWA_NO_ROW_DID:-}" = 1 ] && rdid=""
+                jq -c --arg d "$rdid" --arg n "${NIWA_INST:-x}" '. + [{"name":$n,"path":"/p","session_name":"'"$NIWA_NAME"'"} + (if $d == "" then {} else {dispatch_id: $d} end)]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+                case " $* " in
+                    *" --json "*)
+                        jq -nc --arg d "${NIWA_DID:-}" --arg h "${NIWA_HID:-0}" --arg s "$NIWA_NAME" --arg r "$PWD" \
+                            '{schema: "niwa.dispatch/v1", session: {dispatch_id: $d, session_id: $h, short_id: $h[0:8],
+                              session_name: $s, instance_name: ("ws+" + $s), instance_path: "/p", workspace_root: $r, agent: "claude"}}'
+                        exit 0
+                        ;;
+                esac
                 [ "${NIWA_NO_HID:-}" = 1 ] || printf 'Dispatched session %s\n' "${NIWA_HID:-0}"
                 printf '  instance: /p\n  session name: %s\n' "$NIWA_NAME"
                 ;;
@@ -334,10 +348,19 @@ while [ $# -gt 0 ]; do
         --topic) TOPIC="$2"; shift 2 ;;
         --row-file) ROWF="$2"; shift 2 ;;
         --session) SESSION="$2"; shift 2 ;;
+        --identity) IDF="$2"; shift 2 ;;
         *) exit 64 ;;
     esac
 done
 [ -n "$SESSION" ] || exit 64
+# --identity keeps the file as $ST/identity/<topic>.json; RECORD_IDENTITY_MODE
+# =fail fails it.
+if [ -n "${IDF:-}" ]; then
+    echo "record identity $TOPIC" >>"$ST/calls.log"
+    [ "${RECORD_IDENTITY_MODE:-}" = fail ] && { echo "state-holding: the record changed" >&2; exit 12; }
+    mkdir -p "$ST/identity" && cp "$IDF" "$ST/identity/$TOPIC.json"
+    exit 0
+fi
 if [ "$LIST" = 1 ]; then
     [ "${RECORD_READ_MODE:-}" = refuse ] && exit 10
     [ "${RECORD_READ_MODE:-}" = fail ] && exit 2
@@ -426,6 +449,22 @@ PICK_ROADMAP='{"scope":"roadmap","name":"plugin-system","units":[
 INPUT_SCOPE=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "scope" | .entry_args = ["plugin-api", "--intent=continue"]')
 
 FLEET_FIXED=0123456789abcdef0123456789abcdef
+# sealed <topic> [verdict]: the detail dispatch_check sealed in context
+# (coord/dispatch_check.json), passing <topic>, or with another verdict.
+# A new dispatch takes its topic from here, never from dispatch_topic.
+# Written by printf, since every reset seals one and the hand-off eval runs
+# this file on the bash 3.2 floor; a value holding a quote or a backslash,
+# which printf would not escape, goes through jq.
+sealed() {
+    case "$1${2:-}" in
+        *[\"\\]*)
+            jq -nc --arg t "$1" --arg v "${2:-ok}" '{verdict: $v, reason: "", open_deferrals: [], active: 0, parked: 0,
+                cap: 3, parked_bound: 2, choice: "", topic: $t}' >"$ST/ctx/coord/dispatch_check.json" ;;
+        *)
+            printf '{"verdict":"%s","reason":"","open_deferrals":[],"active":0,"parked":0,"cap":3,"parked_bound":2,"choice":"","topic":"%s"}\n' \
+                "${2:-ok}" "$1" >"$ST/ctx/coord/dispatch_check.json" ;;
+    esac
+}
 reset() {
     rm -rf "$ST"
     mkdir -p "$ST/ctx/coord" "$ST/rows"
@@ -433,13 +472,14 @@ reset() {
     : >"$ST/calls.log"
     printf '%s' "$1" >"$ST/ctx/brief_input.json"
     printf '%s' "${2:-plugin-api}" >"$ST/ctx/dispatch_topic"
+    sealed "${2:-plugin-api}"
     printf '%s' "$PICK_ROADMAP" >"$ST/ctx/coord/pick.json"
     # The coordinator's fleet id, fixed so two dispatches compose the same
     # prompt; the fleet section removes it to show the mint.
     printf '%s' "$FLEET_FIXED" >"$ST/ctx/fleet_id"
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
-    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID
+    unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID RECORD_IDENTITY_MODE
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
 }
 # The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
@@ -556,6 +596,55 @@ OUT=$(run 2>/dev/null); RC=$?
 eq  "re-run: exit 0" 0 "$RC"
 eq  "re-run: already-dispatched" already-dispatched "$OUT"
 eq  "re-run: no launch, no write" "" "$(grep -E '^niwa dispatch|record write' "$ST/calls.log")"
+fi
+
+# --- the topic a new dispatch takes: dispatch_check's, not dispatch_topic ---------------------
+
+# A redispatch from failure (shirabe#2756): dispatch_topic is written only on
+# the edge from pick, so it still names the unit pick last chose. The topic
+# the dispatch checks the brief against is the one dispatch_check sealed in
+# coord/dispatch_check.json, which on that visit is the failing unit's.
+if section "deliver" "a redispatch from failure"; then
+reset "$INPUT_DELIVER" manifest
+sealed plugin-api
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "redispatch: a redispatch from failure dispatches the failing unit, not the last unit pick chose" "0 session=plugin_api-""1a2b3c4d" "$RC $OUT"
+lacks "  ... with no refusal naming the stale topic" "$(cat "$T/rd.err")" "names topic"
+has "  ... launching the failing unit's topic" "$(calls)" "[--name] [plugin-api]"
+eq  "  ... its holding dispatched" dispatched "$(row dispatch_status)"
+[ -e "$ST/rows/manifest.json" ] && bad "  ... and no holding for the stale topic" "$(cat "$ST/rows/manifest.json")" || ok "  ... and no holding for the stale topic"
+# A dispatch from pick: dispatch_topic and the sealed topic agree, and a brief
+# naming another topic is refused as before.
+reset "$INPUT_DELIVER"
+OUT=$(run 2>/dev/null); RC=$?
+eq  "from pick: dispatch_topic equal to the sealed topic and the brief's dispatches" "0 session=plugin_api-""1a2b3c4d" "$RC $OUT"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "manifest"')"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "from pick: a brief naming another topic is refused, exit 2" 2 "$RC"
+has "  ... naming both topics" "$ERR" "brief_input.json names topic [manifest], not [plugin-api]"
+eq  "  ... with nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+# A sealed detail that doesn't pass this dispatch refuses it, exit 2, before
+# anything is written or launched, as a missing dispatch_topic did.
+sealed_refused() { # sealed_refused <label> <stderr text>
+    ERR=$(run 2>&1 >/dev/null); RC=$?
+    eq  "sealed: $1 is refused, exit 2" 2 "$RC"
+    has "  ... saying why" "$ERR" "$2"
+    eq  "  ... with nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+}
+reset "$INPUT_DELIVER"; rm -f "$ST/ctx/coord/dispatch_check.json"
+sealed_refused "a missing coord/dispatch_check.json" "cannot read coord/dispatch_check.json"
+reset "$INPUT_DELIVER"; printf 'ok plugin-api' >"$ST/ctx/coord/dispatch_check.json"
+sealed_refused "an unreadable coord/dispatch_check.json" "is not dispatch_check's JSON detail"
+reset "$INPUT_DELIVER"; printf '["ok","plugin-api"]' >"$ST/ctx/coord/dispatch_check.json"
+sealed_refused "a detail that isn't an object" "records no passed topic"
+reset "$INPUT_DELIVER"; sealed plugin-api at-cap
+sealed_refused "a verdict that did not pass" "records no passed topic"
+reset "$INPUT_DELIVER"; sealed plugin-api paused
+sealed_refused "a paused verdict" "records no passed topic"
+reset "$INPUT_DELIVER"; sealed "Plugin API"
+sealed_refused "an invalid sealed topic" "isn't a valid topic"
+reset "$INPUT_DELIVER"; sealed ""
+sealed_refused "a passing verdict with no topic" "records no passed topic"
 fi
 
 # --- the leg path ------------------------------------------------------------------------------
@@ -1789,10 +1878,63 @@ OUT=$(run --releg 2>"$ST/err"); RC=$?
 eq  "releg: the owner accepted the handover: the successor's leg opens, exit 0" 0 "$RC"
 has "releg: ... naming the successor" "$OUT" "successor=plugin-api-next"
 eq  "releg: ... its key holding the successor's id" "$HOID" "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_2/scope" 2>/dev/null)"
+# A holding that links a pull request (shirabe#2759): its leg spent early by
+# a refused koto init or a retired batch's cancellation is replaced while its
+# worker reads live, the Pull request cell kept; gone or unread refuses, and
+# every other leg state still refuses.
+PR9="[#9](https://github.com/acme/widgets/pull/9)"
+linked() { # linked <disposition> <result_source>: a dispatched holding linking #9, its leg as given
+    reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c --arg p "$PR9" '.pull_request = $p' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+    spent "$1" "$2"
+    printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+    : >"$ST/calls.log"
+}
+for src in refused explicit; do
+    linked resolved "$src"
+    OUT=$(run --releg 2>"$ST/err"); RC=$?
+    eq  "releg linked [$src]: a spent leg whose worker reads live is replaced, exit 0" 0 "$RC"
+    has "releg linked [$src]: ... prints the new leg" "$OUT" "leg=req_2:scope"
+    eq  "releg linked [$src]: ... the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
+    eq  "releg linked [$src]: ... the Pull request cell is unchanged" "$PR9" "$(row pull_request)"
+    eq  "releg linked [$src]: ... no launch, the worker is kept" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+    linked resolved "$src"; printf '[]\n' >"$ST/sessions.json"
+    ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+    eq  "releg linked [$src]: a worker gone: exit 9" 9 "$RC"
+    has "releg linked [$src]: ... says the worker is gone" "$ERR" "its worker is gone"
+    eq  "releg linked [$src]: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+    linked resolved "$src"; export NIWA_LIST_FAIL=1
+    ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+    unset NIWA_LIST_FAIL
+    eq  "releg linked [$src]: a listing that fails (unknown): exit 9" 9 "$RC"
+    has "releg linked [$src]: ... says the worker could not be read" "$ERR" "could not be read"
+    eq  "releg linked [$src]: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+done
+linked abandoned ""
+run --releg >/dev/null 2>&1; eq "releg linked: an abandoned leg whose worker reads live is replaced, exit 0" 0 "$?"
+eq  "releg linked: ... the Pull request cell is unchanged" "$PR9" "$(row pull_request)"
+linked resolved promoted
+run --releg >/dev/null 2>&1; eq "releg linked: a promoted result is the worker's report: exit 9" 9 "$?"
+eq  "releg linked: ... nothing written" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+linked resolved promoted
+jq -c '.origin_answer = "refuse"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+run --releg >/dev/null 2>&1; eq "releg linked: a promoted result the owner refused still refuses with a pull request: exit 9" 9 "$?"
+linked open ""
+ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+eq  "releg linked: an open leg: exit 9" 9 "$RC"
+has "releg linked: ... saying the leg is open" "$ERR" "is open"
+eq  "releg linked: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+linked open ""
+jq -nc '{request_id: "req_1", request_state: "open", legs: {scope: {name: "scope", disposition: "open", bound_child: "scope-plugin-api", result: null, result_source: null}}}' >"$ST/request_get.json"
+run --releg >/dev/null 2>&1; eq "releg linked: a bound leg: exit 9" 9 "$?"
+linked resolved explicit
+jq -nc '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved", result: {status: "success"}, result_source: "explicit"}}}' >"$ST/request_get.json"
+run --releg >/dev/null 2>&1; eq "releg linked: a hand-made success: exit 9" 9 "$?"
+eq  "releg linked: ... nothing written" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+# With no linked pull request the liveness read is not asked, as before.
 reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-spent resolved explicit
-jq -c '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
-run --releg >/dev/null 2>&1; eq "releg: a holding with a pull request isn't spent early: exit 9" 9 "$?"
+spent resolved refused; printf '[]\n' >"$ST/sessions.json"; : >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: no pull request, a spent leg is replaced as before whatever the listing reads" 0 "$?"
 reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"
@@ -2324,6 +2466,166 @@ eq  "  ... its new key holds the new worker's ids, not the earlier worker's" "$N
     "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 eq  "  ... and the earlier key keeps its own" "$HID $DID" "$(lkey req_7 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
 unset NIWA_HID NIWA_DID
+fi
+
+# A niwa whose dispatch takes --json is passed it, and its niwa.dispatch/v1
+# document names the worker: the session name the run confirms, the ids its
+# leg key keeps, and the five values kept beside the holding
+# (state-holding.sh --identity) for worker-join.sh to pair the holding with
+# niwa's listing. A write of them that fails is reported, never fatal; a niwa
+# without --json is never passed it, and nothing is kept beside the holding.
+JDID=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+JHID=9f8e7d6c-''5b4a-4321-9876-543210fedcba
+JDID2=6e1d2b3c-''4d5e-4f60-9b7c-8d9e0f1a2b3c
+if section "deliver" "the worker's identity from niwa's JSON document"; then
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "json: a launch through --json is confirmed by the document's session name" "0 session=$NIWA_NAME" "$RC $OUT"
+has "  ... niwa was passed --json" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--json]"
+eq  "  ... the leg key holds the document's ids" "$JHID $JDID" "$(lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"')"
+eq  "  ... the five values are kept beside the holding" \
+    "$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
+    "$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+eq  "  ... and nothing else" 5 "$(jq 'length' "$ST/identity/plugin-api.json" 2>/dev/null)"
+JSON_ID=$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)
+lacks "  ... the holding row holds none of them" "$(cat "$ST/rows/plugin-api.json")" "$JDID"
+eq  "  ... and nothing on stderr about them" "" "$(grep -E "identity|harness id" "$T/id.err")"
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID RECORD_IDENTITY_MODE=fail
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "json: an identity write that fails still dispatches" "0 session=$NIWA_NAME dispatched" "$RC $OUT $(row dispatch_status)"
+has "  ... and says so" "$(cat "$T/id.err")" "the worker identity for plugin-api was not kept beside its holding"
+
+reset "$INPUT_DELIVER"
+export NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+OUT=$(run 2>"$T/id.err"); RC=$?
+lacks "json: a niwa without --json is not passed it" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--json]"
+eq  "text: the launch is confirmed by its session name line" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "  ... the five values are kept beside the holding: the harness id from its Dispatched session line, the rest from the listed row whose session name is the one niwa printed" \
+    "$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
+    "$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+eq  "  ... the same identity --json keeps" "$JSON_ID" "$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)"
+reset "$INPUT_DELIVER"
+jq -nc --arg d "$JDID2" '[{name: "ws+other", path: "/o", session_name: "other-0000ffff", dispatch_id: $d}]' > "$ST/sessions.json"
+export NIWA_HID=$JHID NIWA_NO_ROW_DID=1 NIWA_INST="ws+$NIWA_NAME"
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "text: a listed row with no dispatch id leaves dispatch_id out, not empty" "0 session=$NIWA_NAME|$NIWA_NAME|ws+$NIWA_NAME|$JHID|false" \
+    "$RC $OUT|$(jq -r '[.session_name, .instance_name, .session_id, has("dispatch_id")] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+lacks "  ... nor another row's" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JDID2"
+reset "$INPUT_DELIVER"
+unset NIWA_NO_ROW_DID
+export NIWA_NO_HID=1 NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+OUT=$(run 2>"$T/id.err"); RC=$?
+eq  "text: no Dispatched session line leaves session_id out" "0 false $JDID" \
+    "$RC $(jq -r '"\(has("session_id")) \(.dispatch_id)"' "$ST/identity/plugin-api.json" 2>/dev/null)"
+unset NIWA_HID NIWA_DID NIWA_NO_HID NIWA_NO_ROW_DID NIWA_INST
+fi
+
+# A message-path holding keeps the same five values either way niwa names its
+# worker: from --json's document, or from the `Dispatched session` line, the
+# session name line and the listed row of that exact session name.
+if section "deliver" "the worker's identity on the message path"; then
+INPUT_MSG=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "charter" | .entry_args = ["plugin-api"]')
+reset "$INPUT_MSG"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+run >/dev/null 2>&1
+MSG_JSON=$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)
+eq  "message path, --json: the five values are kept" "message|$JDID|$NIWA_NAME|ws+$NIWA_NAME|$JHID|$W" \
+    "$(row return_path)|$(jq -r '[.dispatch_id, .session_name, .instance_name, .session_id, .workspace_root] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+reset "$INPUT_MSG"
+export NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$NIWA_NAME"
+run >/dev/null 2>&1
+eq  "message path, text: the same identity as --json" "$MSG_JSON" "$(jq -cS . "$ST/identity/plugin-api.json" 2>/dev/null)"
+unset NIWA_HID NIWA_DID NIWA_INST
+fi
+
+# Two topics that share their first 40 characters reduce to one niwa slug, as
+# niwa cuts it at 40: their workers' session names differ only in the hex. A
+# sibling holding's kept identity claims its own row, so it neither blocks
+# this topic's launch nor is taken for its worker; two rows pairing with the
+# topic and no identity to tell them apart refuse the launch as ambiguous.
+LONG1=abcdefghij-abcdefghij-abcdefghij-abcdefg-one
+LONG2=abcdefghij-abcdefghij-abcdefghij-abcdefg-two
+LSLUG=abcdefghij_abcdefghij_abcdefghij_abcdefg
+SDID=7a8b9c0d-''1e2f-4a3b-8c4d-5e6f7a8b9c0d
+if section "deliver" "siblings whose topics share their first 40 characters"; then
+INPUT_LONG=$(printf '%s' "$INPUT_DELIVER" | jq -c --arg t "$LONG1" '.topic = $t | .entry_args = [$t, "--no-merge"]')
+# sibling: LONG2's holding, its identity kept, and its worker's row listed.
+sibling() {
+    jq -nc --arg t "$LONG2" --arg d "$SDID" --arg s "$LSLUG-0000aaaa" \
+        '{worker: $t, dispatch_status: "dispatched", return_path: "message", repo: "acme/widgets", identity: {dispatch_id: $d, session_name: $s}}' \
+        >"$ST/rows/$LONG2.json"
+    jq -nc --arg d "$SDID" --arg s "$LSLUG-0000aaaa" '[{name: ("ws+" + $s), path: "/p", session_name: $s, dispatch_id: $d}]' >"$ST/sessions.json"
+}
+reset "$INPUT_LONG" "$LONG1"
+sibling
+export NIWA_NAME="$LSLUG-1a2b3c4d" NIWA_HID=$JHID NIWA_DID=$JDID NIWA_INST="ws+$LSLUG-1a2b3c4d"
+OUT=$(run 2>"$T/sib.err"); RC=$?
+eq  "siblings: a sibling sharing the 40-character slug doesn't block the launch" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "  ... one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "  ... the identity kept is the new worker's, not the sibling's" "$JDID|$NIWA_NAME|ws+$NIWA_NAME" \
+    "$(jq -r '[.dispatch_id, .session_name, .instance_name] | join("|")' "$ST/identity/$LONG1.json" 2>/dev/null)"
+reset "$INPUT_LONG" "$LONG1"
+sibling
+export NIWA_MODE=fail-but-launched NIWA_NAME="$LSLUG-1a2b3c4d"
+OUT=$(run 2>"$T/sib.err"); RC=$?
+eq  "siblings: a launch settled from the listing reads the new worker's row, the sibling's left out" "0 session=$NIWA_NAME dispatched" \
+    "$RC $OUT $(jq -r .dispatch_status "$ST/rows/$LONG1.json")"
+eq  "  ... and keeps that row's session name" "$NIWA_NAME" "$(jq -r .session_name "$ST/identity/$LONG1.json" 2>/dev/null)"
+reset "$INPUT_LONG" "$LONG1"
+jq -nc --arg s "$LSLUG" '[{name: ("ws+" + $s + "-0000aaaa"), path: "/p", session_name: ($s + "-0000aaaa")},
+    {name: ("ws+" + $s + "-0000bbbb"), path: "/p", session_name: ($s + "-0000bbbb")}]' >"$ST/sessions.json"
+export NIWA_NAME="$LSLUG-1a2b3c4d"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "siblings: two rows pairing with the topic and no identity refuse the launch" 5 "$RC"
+has "  ... as ambiguous" "$ERR" "ambiguous"
+eq  "  ... with nothing written or launched" "" "$(grep -E '^niwa dispatch|record write' "$ST/calls.log")"
+unset NIWA_HID NIWA_DID NIWA_INST
+fi
+
+# A nested coordinator that handed its leg over to a successor: the re-leg
+# replaces the holding's kept identity whole with the successor's, its
+# session id the result's and the rest from the successor's listed row, so
+# nothing of the worker that handed over is left.
+if section "scope" "a handover replaces the kept identity"; then
+SUCC_SID=4b5c6d7e-''8f90-4a1b-9c2d-3e4f5a6b7c8d
+reset "$INPUT_SCOPE"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+run >/dev/null 2>&1
+unset NIWA_HELP NIWA_HID NIWA_DID
+cp "$ST/identity/plugin-api.json" "$T/old-identity.json"
+jq -c --argjson i "$(cat "$T/old-identity.json")" '.identity = $i' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -nc --arg s "$SUCC_SID" '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved",
+    result_source: "promoted", result: {status: "success", payload: {outcome: "handed_over", successor: "plugin-api-next", successor_id: $s}}}}}' \
+    >"$ST/request_get.json"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+jq -nc --arg d "$JDID2" --arg p "$JHID" '[{name: "ws+plugin_api_next-''0000cccc", path: "/n", session_name: "plugin_api_next-''0000cccc",
+    dispatch_id: $d, parent_session_id: $p}]' >"$ST/sessions.json"
+: >"$ST/calls.log"
+OUT=$(run --releg 2>"$T/ho.err"); RC=$?
+eq  "handover: a successor not confirmed as the delegate's is refused, exit 9" 9 "$RC"
+# The owner accepts the handover at origin_hold (shirabe#2681 review): only
+# then is the successor's id taken from the result.
+jq -c '.origin_answer = "accept"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+: >"$ST/calls.log"
+OUT=$(run --releg 2>"$T/ho.err"); RC=$?
+eq  "handover: the re-leg moves the holding to the successor's leg" "0 leg req_2:scope" "$RC $(row return_path)"
+has "  ... and names the successor" "$OUT" "successor=plugin-api-next"
+eq  "  ... the kept identity is the successor's: its session id, and its row's dispatch id, session name and instance name" \
+    "$SUCC_SID|$JDID2|plugin_api_next-""0000cccc|ws+plugin_api_next-""0000cccc" \
+    "$(jq -r '[.session_id, .dispatch_id, .session_name, .instance_name] | join("|")' "$ST/identity/plugin-api.json" 2>/dev/null)"
+lacks "  ... with no value of the worker that handed over" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JDID"
+lacks "  ... not its session id" "$(cat "$ST/identity/plugin-api.json" 2>/dev/null)" "$JHID"
+# A successor row whose parent is some other session isn't taken: the
+# identity holds the session id alone.
+jq -c --argjson i "$(cat "$T/old-identity.json")" '.identity = $i | .return_path = "leg req_1:scope"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+jq -c '.[0].parent_session_id = "0f0e0d0c-''0b0a-4909-8807-060504030201"' "$ST/sessions.json" >"$ST/s" && mv "$ST/s" "$ST/sessions.json"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+run --releg >/dev/null 2>"$T/ho.err"; RC=$?
+eq  "handover: a successor row with a foreign parent leaves the session id alone" "0 {\"session_id\":\"$SUCC_SID\"}" \
+    "$RC $(jq -c . "$ST/identity/plugin-api.json" 2>/dev/null)"
 fi
 
 if section "scope" "the worker's identity: a re-leg and a re-brief carry it"; then
@@ -2977,6 +3279,7 @@ has "role: ... and the fresh-args clause" "$(cat "$CBRIEF")" 'into a fresh `$ARG
 # against the lane's director row (coordinate-takeover_engine_test.sh, case
 # 11), so stopping a lane and dispatching it again can't carry a change.
 printf 'sub-again' >"$ST/ctx/dispatch_topic"
+sealed sub-again
 jq -c '.topic = "sub-again" | .role_change = null | del(.role_change)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 # The fake niwa's session name follows the topic; it's assembled from parts so
 # the fixture doesn't read as a real instance name to the public-content scan.
@@ -3190,16 +3493,33 @@ printf '{"dispatch_status":"stranded"}' >"$ST/rows/plugin-api.json"
 eq  "gate: stranded is 3" 3 "$(gate)"
 printf '{"dispatch_status":"dispatched"}' >"$ST/rows/plugin-api.json"
 eq  "gate: dispatched is 0" 0 "$(gate)"
-printf 'other' >"$ST/ctx/dispatch_topic"
-eq  "gate: reads dispatch_topic, not an earlier topic's row" 1 "$(gate)"
+sealed other
+eq  "gate: reads the topic dispatch_check passed, not an earlier topic's row" 1 "$(gate)"
+sealed plugin-api
+# A redispatch from failure (shirabe#2756): dispatch_topic still names the
+# unit pick last chose, whose row is dispatched; the gate reads the failing
+# unit's row, the topic dispatch_check sealed.
+printf '{"dispatch_status":"dispatched"}' >"$ST/rows/manifest.json"
+printf '{"dispatch_status":"dispatching"}' >"$ST/rows/plugin-api.json"
+printf 'manifest' >"$ST/ctx/dispatch_topic"
+eq  "gate: a redispatch from failure reads the failing unit's row, not dispatch_topic's" 4 "$(gate)"
+printf '{"dispatch_status":"dispatched"}' >"$ST/rows/plugin-api.json"
+eq  "gate: ... and passes once that row is dispatched" 0 "$(gate)"
+rm -f "$ST/rows/manifest.json"
 printf 'plugin-api' >"$ST/ctx/dispatch_topic"
 export RECORD_READ_MODE=refuse
 eq  "gate: a refused read is 2" 2 "$(gate)"
 export RECORD_READ_MODE=fail
 eq  "gate: a failed read is 2" 2 "$(gate)"
 unset RECORD_READ_MODE
-rm -f "$ST/ctx/dispatch_topic"
-eq  "gate: no dispatch_topic is 2" 2 "$(gate)"
+sealed plugin-api at-cap
+eq  "gate: a detail whose verdict did not pass is 2" 2 "$(gate)"
+sealed "Plugin API"
+eq  "gate: an invalid sealed topic is 2" 2 "$(gate)"
+printf 'ok plugin-api' >"$ST/ctx/coord/dispatch_check.json"
+eq  "gate: an unreadable detail is 2" 2 "$(gate)"
+rm -f "$ST/ctx/coord/dispatch_check.json"
+eq  "gate: no coord/dispatch_check.json is 2" 2 "$(gate)"
 fi
 
 # --- --successor: the run's own successor ------------------------------------------------------------------
@@ -3261,10 +3581,11 @@ SUCC_GOAL='Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --rol
 SUCC_S=plugin_system_successor_1-""1a2b3c4d
 # sreset [successor input]: the stand-ins reset, the successor input in
 # context, and every worker input (brief_input.json, dispatch_topic,
-# coord/pick.json) removed, so the mode can't lean on them.
+# coord/dispatch_check.json, coord/pick.json) removed, so the mode can't lean
+# on them.
 sreset() {
     reset "$INPUT_DELIVER"
-    rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/pick.json"
+    rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/dispatch_check.json" "$ST/ctx/coord/pick.json"
     printf '%s' "${1:-$SUCC_INPUT}" >"$ST/ctx/successor_input.json"
     export NIWA_NAME=$SUCC_S RECORD_ROLE=manager
     unset CL_FACTS_RC CL_SCOPE CL_ROADMAP CL_NAME CL_REPO CL_FENCE_BY SUCC_ROW SUCC_WRITE_RC SUCC_WRITE_ON DN_LINE DN_RC DN_ERR

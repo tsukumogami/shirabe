@@ -538,6 +538,22 @@ job e3e3e3e3 s3-0000eee3 working
 session "$(roadmap_vars plugin-system)"
 eq "the same holdings with live workers are at-cap" "at-cap 5/5 0/3" "$(check)"
 export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
+# A holding whose worker a good niwa listing no longer shows is gone and holds
+# no slot; a listing that can't be read leaves every worker unknown, holding
+# its slot. The count is pick-facts.sh's (worker-join.sh wj_liveness), read
+# from the manager's own workspace.
+WS="$T/ws-live"
+mkdir -p "$WS/.niwa" && : > "$WS/.niwa/workspace.toml"
+lrow() { jq -nc --arg s "$1-0000abcd" '{name: ("ws+" + $s), session_name: $s, path: "/p"}'; }
+printf '%s\n' "$(lrow l1)" "$(lrow l2)" "$(lrow s1)" | jq -sc . > "$T/listing-live.json"
+seed "$(with_holdings "$(workon l1 61)" "$(workon l2 62)" "$(workon s1 63)" "$(workon s2 64)" "$(workon s3 65)")"
+for n in 61 62 63 64; do pr $n OPEN true; done; pr 65 OPEN false
+session "$(roadmap_vars plugin-system)"
+lcheck() { (cd "$WS" && NIWA_LISTING=$1 bash "$DC" --session "$S" 2>"$T/err" | sed 's/ sealed:.*//'); }
+eq "a full cap with two workers niwa no longer lists lets a dispatch through" "ok beta" "$(lcheck "$T/listing-live.json")"
+eq "  ... the gone workers hold no slot" "3 0" "$(jq -r '"\(.active) \(.parked)"' "$KOTO_STORE/context/$S/coord/dispatch_check.json")"
+session "$(roadmap_vars plugin-system)"
+eq "  ... with a listing that fails, every worker keeps its slot" "at-cap 5/5 0/3" "$(lcheck "")"
 
 echo "== check mode: a discipline rotation =="
 # A rotation's predecessor's deferrals are rows of its own record from its
