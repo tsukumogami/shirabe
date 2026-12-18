@@ -132,9 +132,14 @@ rec "$T/f.json" > /dev/null
 eq "a failure after a read that didn't fail appends unreadable again" unreadable "$(entries | tail -n 1 | jq -r .kind)"
 
 echo "== where the read comes from =="
-rm -f "$T/posture.calls"
-rec "$T/d8.json" > /dev/null
-eq "--from-detail reads nothing itself" 0 "$( [ -f "$T/posture.calls" ] && wc -l < "$T/posture.calls" | tr -d ' ' || echo 0)"
+# A niwa double first on PATH counts every call made to it.
+mkdir -p "$T/niwa-double"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/niwa.calls"\necho "{}"\n' "$T" > "$T/niwa-double/niwa"
+chmod +x "$T/niwa-double/niwa"
+rm -f "$T/posture.calls" "$T/niwa.calls"
+PATH="$T/niwa-double:$PATH" NIWA_BIN="$T/niwa-double/niwa" rec "$T/d8.json" > /dev/null
+eq "--from-detail reads nothing itself: no posture read, no niwa call" "0 0" \
+    "$( [ -f "$T/posture.calls" ] && wc -l < "$T/posture.calls" | tr -d ' ' || echo 0) $( [ -f "$T/niwa.calls" ] && wc -l < "$T/niwa.calls" | tr -d ' ' || echo 0)"
 cp "$T/d1.json" "$T/read.json"
 OUT=$(bash "$AR" --session "$S" 2>"$T/err")
 eq "--session reads once through posture-read.sh" "0|--session $S --no-seal --detail" \
@@ -146,6 +151,20 @@ rm -f "$T/posture.calls"
 bash "$AR" --session "$S" --from-start > /dev/null 2>"$T/err"
 eq "--from-start records coord/posture.json, reading nothing itself" "0 lost merge-pr 0" \
     "$? $(entries | tail -n 1 | jq -r '"\(.kind) \(.authority)"') $( [ -f "$T/posture.calls" ] && echo 1 || echo 0)"
+
+# A fresh run's start: the start read sealed in coord/posture.json holds
+# close-issue and merge-pr at level supervised, and the start's pass records it.
+S3=coordinate-roadmap-fresh-20260926T070000Z
+seed_session "$S3" "$(record_json roadmap fresh)"
+bound '[{"authority":"close-issue","since":"2026-09-26T04:00:00Z"},{"authority":"merge-pr","since":"2026-09-26T05:00:00Z"}]' \
+    supervised 2026-09-26T03:00:00Z | koto context add "$S3" coord/posture.json
+rm -f "$T/niwa.calls"
+PATH="$T/niwa-double:$PATH" NIWA_BIN="$T/niwa-double/niwa" bash "$AR" --session "$S3" --from-start > /dev/null 2>"$T/err"
+eq "a start holding close-issue and merge-pr at supervised writes a start entry for each and the level" \
+    "start close-issue 2026-09-26T04:00:00Z|start merge-pr 2026-09-26T05:00:00Z|start supervised 2026-09-26T03:00:00Z" \
+    "$(koto context get "$S3" record/authority.jsonl | jq -r '"\(.kind) \(.authority // .level) \(.since)"' | paste -sd'|' -)"
+eq "  ... the baseline accepting that read, with no niwa call" "close-issue,merge-pr supervised 0" \
+    "$(koto context get "$S3" coord/authority_read.json | jq -r '"\([.accepted.held[].authority] | join(",")) \(.accepted.level)"') $( [ -f "$T/niwa.calls" ] && wc -l < "$T/niwa.calls" | tr -d ' ' || echo 0)"
 
 echo "== refusals =="
 S2=coordinate-roadmap-empty-20260926T070000Z
