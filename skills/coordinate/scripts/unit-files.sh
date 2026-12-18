@@ -7,7 +7,7 @@
 # key coord/unit_files/<topic>, one `<repo>/<path>` line each, <repo> the
 # directory of the repository in the instance). The teardown pass runs this
 # before its first ask, so the key is there when an act needs it
-# (docs/designs/DESIGN-coordinator-teardown-question.md, Decision 3).
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md, Decision 3).
 #
 # Usage:
 #   unit-files.sh --session <s> --topic <t>
@@ -18,8 +18,15 @@
 #       a person or an earlier pass wrote is never narrowed. A row or a read
 #       that can't be had writes nothing and exits 2: a unit with no list adds
 #       no untracked file, and the held answer is then judged without one.
+#       The pass reads an exit 2 as a list it can't trust, so nothing is
+#       called scratch on it. That covers a row whose branch is empty or not
+#       one this script reads, and a read that may be cut short: GitHub's
+#       list stops at the --limit asked for and at 100 files a pull request,
+#       so a page that fills either cap is taken as incomplete, never as the
+#       whole list.
 #       Prints one line, `unit-files: <n> files`. Exit 0 the key is as it should
-#       be (also with no pull request); 2 a read failed; 64 usage.
+#       be (also with no pull request); 2 a read failed or may be incomplete;
+#       64 usage.
 #
 # Environment: KOTO and GH name the tools (tests); TEARDOWN_FETCH_SECS bounds
 # the GitHub read (default 8). bash 3.2.
@@ -55,11 +62,14 @@ REPO=$(printf '%s' "$ROW" | jq -r '.repo // ""')
 BRANCH=$(printf '%s' "$ROW" | jq -r '.branch // ""')
 grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<<"$REPO" || fail "the unit's row names no repository"
 if [ -z "$BRANCH" ] || ! dc_valid_branch "$BRANCH"; then
-    printf '%s: 0 files\n' "$PROG"
-    exit 0
+    fail "the unit's row names no branch this script reads"
 fi
-dc_with_deadline "$FETCH_SECS" "$GH" pr list --repo "$REPO" --head "$BRANCH" --state all --limit 20 --json files,headRepositoryOwner \
+PR_LIMIT=50
+dc_with_deadline "$FETCH_SECS" "$GH" pr list --repo "$REPO" --head "$BRANCH" --state all --limit "$PR_LIMIT" --json files,headRepositoryOwner \
     >"$T/prs" 2>"$T/gh.err" </dev/null || fail "the unit's pull requests can't be read: $(tail -n 1 "$T/gh.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
+# A page that fills a cap may have been cut short there.
+jq -e --argjson l "$PR_LIMIT" 'type == "array" and length < $l and all(.[]; ((.files // []) | length) < 100)' "$T/prs" >/dev/null 2>&1 \
+    || fail "the unit's pull requests may list more than was read (a cap of $PR_LIMIT pull requests or 100 files one was reached), or are not a list"
 NAME=${REPO#*/}
 jq -r --arg o "${REPO%%/*}" --arg n "$NAME" '
     if type != "array" then error("not a list") else . end
@@ -75,7 +85,7 @@ case "$RC" in
     1) ;;
     *) fail "the unit's file list can't be checked" ;;
 esac
-sort -u "$T/old" "$T/new" | sed '/^$/d' >"$T/all"
+sort -u "$T/old" "$T/new" | sed '/^$/d' >"$T/all" || fail "the unit's file list could not be assembled"
 if [ ! -s "$T/all" ] || cmp -s "$T/all" <(sort -u "$T/old" | sed '/^$/d'); then
     printf '%s: %s files\n' "$PROG" "$(grep -c . "$T/all")"
     exit 0

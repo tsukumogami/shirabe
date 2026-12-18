@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-defect_test.sh -- what ends a held or could-not-check unit without a
-# person (docs/designs/DESIGN-coordinator-teardown-question.md, Decision 3):
+# person (docs/designs/current/DESIGN-coordinator-teardown-question.md, Decision 3):
 # the accounting and the forced ask, the unit kept when an item has no reason,
 # the could-not-check count and the one defect entry per unit and cause, all
 # through `teardown-pass.sh run --cleanup` and teardown-ask.sh in a scratch
@@ -113,7 +113,9 @@ EOF
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-    "pr list "*) [ -e "$STUB/prlist-fails" ] && { echo "HTTP 502" >&2; exit 1; }; exec "$TESTDATA_GH" "$@" ;;
+    "pr list "*) [ -e "$STUB/prlist-fails" ] && { echo "HTTP 502" >&2; exit 1; }
+        [ -s "$STUB/prlist.json" ] && { cat "$STUB/prlist.json"; exit 0; }
+        exec "$TESTDATA_GH" "$@" ;;
     "pr view 600 --repo acme/widgets --json state,mergeCommit")
         echo '{"state":"MERGED","mergeCommit":{"oid":"0123456789012345678901234567890123456789"}}' ;;
     "pr view 600 --repo acme/widgets --json state,mergeCommit,headRefOid")
@@ -279,6 +281,27 @@ rm -f "$STUB/prlist-fails" "$STUB/acted"
 pass
 eq "with the list readable: the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "  ... and the count is reset" 0 "$(jq -r .count "$KOTO_STORE/context/$SR/coord/teardown_unchecked/tsuku_w5.json")"
+
+echo "== a file list that may be cut short proves nothing scratch =="
+for cap in prs files; do
+    setup acme/widgets "$LOSS_COMMITS"
+    jq -nc '{repo:"widgets",kind:"stash",detail:"1 stash"}' >>"$STUB/loss"
+    jq -nc '{repo:"widgets",kind:"untracked files",detail:"2 untracked files"}' >>"$STUB/loss"
+    reset_coord
+    clone widgets
+    prhead
+    echo held >"$STUB/mode"
+    if [ "$cap" = prs ]; then
+        jq -nc '[range(50) | {headRepositoryOwner: {login: "acme"}, files: [{path: "docs/x\(.).md"}]}]' >"$STUB/prlist.json"
+    else
+        jq -nc '[{headRepositoryOwner: {login: "acme"}, files: [range(100) | {path: "src/f\(.).go"}]}]' >"$STUB/prlist.json"
+    fi
+    pass
+    rm -f "$STUB/prlist.json"
+    eq "$cap cap reached: exit 5, never a forced ask" "5 0" "$RC $(forced_calls)"
+    case "$LAST" in *"could not check"*) ok "  ... the last line says it could not check" ;; *) bad "  ... the last line says it could not check" "$LAST" ;; esac
+    left_held "the $cap cap"
+done
 
 echo "== an item with no reason keeps the unit =="
 setup acme/widgets "$LOSS_COMMITS"
