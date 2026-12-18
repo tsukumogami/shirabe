@@ -209,7 +209,7 @@ echo "== w5, the finished and merged worker =="
 [ ! -e "$T/inst/w5" ] && ok "the instance is gone" || bad "the instance is gone" "$T/inst/w5"
 eq "niwa was asked about it once" 1 "$(cleanup_calls tsuku+w5)"
 eq "its stored answer said removed" removed "$W5ANS"
-ls -d "$T/archive"/*-w5-4b3597d2 >/dev/null 2>&1 && ok "its archive is kept" || bad "its archive is kept" "$(ls "$T/archive" 2>&1)"
+ls -d "$T/archive"/w5-4b3597d2 >/dev/null 2>&1 && ok "its archive is kept" || bad "its archive is kept" "$(ls "$T/archive" 2>&1)"
 (cd "$T/ws" && VERDICT_FILE="$T/v-w5" hw --topic w5 --retire) >"$T/retire.out" 2>"$T/retire.err"
 eq "--retire takes its row out of the record" "0 w6 w7 w9 w10" "$? $(rows)"
 
@@ -230,7 +230,7 @@ eq "niwa was never asked about it" 0 "$(cleanup_calls tsuku+w7)"
 [ -d "$T/inst/w7" ] && ok "the instance is untouched" || bad "the instance is untouched" ""
 eq "niwa and Claude Code still list it" "1 1" \
     "$(jq '[.[] | select(.name == "tsuku+w7")] | length' "$STUB/niwa.json") $(jq '[.[] | select(.id == "6d5719f4")] | length' "$STUB/agents.json")"
-ls -d "$T/archive"/*-w7-* >/dev/null 2>&1 && bad "nothing was archived for it" "$(ls "$T/archive")" || ok "nothing was archived for it"
+ls -d "$T/archive"/w7-* >/dev/null 2>&1 && bad "nothing was archived for it" "$(ls "$T/archive")" || ok "nothing was archived for it"
 LIVE=$(entries | jq -r '[.[] | select(.text | startswith("Teardown live:"))] | map(.text) | join("\n")')
 case "$LIVE" in *tsuku+w7*) ok "the record has a live entry for it" ;; *) bad "the record has a live entry for it" "$LIVE" ;; esac
 entries | jq -e '[.[] | select(.kind | test("defect"))] | length == 0' >/dev/null && ok "no entry is a defect" || bad "no entry is a defect" "$(entries)"
@@ -242,7 +242,7 @@ case "$LAST" in "teardown-pass: done"*) ok "w9: the pass prints done"; eq "w9: e
 eq "niwa was asked about it once" 1 "$(cleanup_calls tsuku+w9)"
 [ ! -e "$T/inst/w9" ] && ok "the instance is gone" || bad "the instance is gone" "$T/inst/w9"
 eq "its stored answer said removed" removed "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json" 2>/dev/null)"
-ls -d "$T/archive"/*-w9-* >/dev/null 2>&1 && bad "nothing was archived for it" "$(ls "$T/archive")" || ok "nothing was archived for it"
+ls -d "$T/archive"/w9-* >/dev/null 2>&1 && bad "nothing was archived for it" "$(ls "$T/archive")" || ok "nothing was archived for it"
 (cd "$T/ws" && VERDICT_FILE="$T/v-w9" bash "$PLUGIN/teardown-pass.sh" check --session "$SR" --topic w9) >"$T/check.out" 2>&1
 eq "the check confirms its teardown" 0 "$?"
 (cd "$T/ws" && VERDICT_FILE="$T/v-w9" hw --topic w9 --retire) >"$T/retire.out" 2>"$T/retire.err"

@@ -37,8 +37,10 @@
 #       Each directory ac_koto_find listed, into koto/<name>/; AC_NK the count.
 #   ac_manifest <arch> <s>
 #       Each copy in <s>/copies checked against its source's hash, then
-#       MANIFEST (`<sha256> <bytes> <path>` per file) and MANIFEST.sha256
-#       (the MANIFEST's own digest, `<sha256>  MANIFEST`).
+#       MANIFEST (`<sha256> <bytes> <path>` per file, and `link <sha256 of the
+#       link's text> <path>` per symbolic link in <s>/linkrec, which the
+#       collection functions fill and the caller empties once per archive) and
+#       MANIFEST.sha256 (the MANIFEST's own digest, `<sha256>  MANIFEST`).
 #   ac_readme <arch> <s> <head file> [<trees file>]
 #       README.md: the head file as the caller wrote it, then the project
 #       directories taken and skipped, the links skipped, the build trees
@@ -97,13 +99,30 @@ ac_sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' 
 # Collection.
 
 ac_copy_file() {
-    mkdir -p "$1/$(dirname "$4")" && cp -p "$3" "$1/$4" || { AC_WHY="cannot copy $3"; return 1; }
+    # -f: a rerun over a reused archive copies onto a file a read-only source
+    # left read-only there.
+    mkdir -p "$1/$(dirname "$4")" && cp -pf "$3" "$1/$4" || { AC_WHY="cannot copy $3"; return 1; }
     printf '%s\t%s\n' "$4" "$3" >>"$2/copies"
+}
+
+# ac_note_links <s> <src dir> <rel dir>: every symbolic link under <src dir>,
+# found with `find -type l` and never followed, as `<rel dir>/<path>\t<link
+# text>` lines in <s>/linkrec, which ac_manifest records as links. The link's
+# text is read with readlink; what it points at is never opened.
+ac_note_links() {
+    local f t
+    (cd "$2" && find . -type l) >"$1/links.find" 2>/dev/null || return 1
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        t=$(readlink "$2/${f#./}") || continue
+        printf '%s/%s\t%s\n' "$3" "${f#./}" "$t" >>"$1/linkrec"
+    done <"$1/links.find"
 }
 
 ac_copy_tree() {
     local f
     (cd "$3" && find . -type f) >"$2/tree" 2>/dev/null || { AC_WHY="cannot list $3"; return 1; }
+    ac_note_links "$2" "$3" "$4" || { AC_WHY="cannot list $3"; return 1; }
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         ac_copy_file "$1" "$2" "$3/${f#./}" "$4/${f#./}" || return 1
@@ -141,6 +160,7 @@ ac_copy_project() {
     while IFS= read -r f; do
         [ -n "$f" ] && printf 'claude-projects/%s/%s\n' "$4" "${f#./}" >>"$2/links"
     done <"$2/tree.links"
+    ac_note_links "$2" "$3" "claude-projects/$4" || { AC_WHY="cannot list the project directory $4"; return 1; }
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         ac_copy_file "$1" "$2" "$3/${f#./}" "claude-projects/$4/${f#./}" || return 1
@@ -222,6 +242,14 @@ ac_manifest() {
         [ "$(ac_sha256 <"$src")" = "$h" ] || { AC_WHY="$rel doesn't match its source"; return 1; }
         printf '%s %s %s\n' "$h" "$(wc -c <"$1/$rel" | tr -d ' ')" "$rel" >>"$1/MANIFEST.new"
     done <"$2/copies"
+    # A symbolic link is recorded as `link <sha256 of its text> <path>`, never
+    # read through: no file is hashed or copied for it. Its text is in LINKS
+    # when the caller copied <s>/linkrec there.
+    if [ -s "$2/linkrec" ]; then
+        while IFS='	' read -r rel src; do
+            printf 'link %s %s\n' "$(printf '%s' "$src" | ac_sha256)" "$rel" >>"$1/MANIFEST.new"
+        done <"$2/linkrec"
+    fi
     mv "$1/MANIFEST.new" "$1/MANIFEST"
     # Its digest, recorded once every copy matched: the pass's confirm reads
     # it in place of hashing the archive again.

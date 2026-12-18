@@ -320,7 +320,7 @@ handover() { (cd "$W" && bash "$S/teardown-handoff.sh" read --session "$SESS" 2>
 agent_pass() { (cd "$W" && bash "$S/teardown-pass.sh" run --session "$SESS" --keyseal "$1" >"$T/pass.out" 2>&1); echo $?; }
 # mode <dir>: its permission string, from ls (stat isn't on the suites' PATH).
 mode() { ls -ld "$1" | cut -c1-10; }
-archive() { ls -d "$HOME/.local/share/teardown-archive/"*"-w5-$JOB" 2>/dev/null | head -1; }
+archive() { ls -d "$HOME/.local/share/teardown-archive/w5-$JOB" 2>/dev/null | head -1; }
 nothing_removed() {
     eq "$1: no destroy ran" "" "$(cat "$ST/niwa.log")"
     eq "$1: no rm ran" "" "$(cat "$ST/claude.log")"
@@ -351,7 +351,7 @@ nothing_removed "a wrong key seal"
 eq  "the agent's pass with the handed key seal is done" 0 "$(agent_pass "$KSEAL")"
 has "the pass's last line says done" "$(tail -1 "$T/pass.out")" "teardown-pass: done"
 A=$(archive)
-[ -n "$A" ] && pass "the archive is under the data home, named by date, topic and job" || fail "the archive is under the data home" "$(ls -R "$HOME/.local" 2>&1)"
+[ -n "$A" ] && pass "the archive is under the data home, named by topic and job" || fail "the archive is under the data home" "$(ls -R "$HOME/.local" 2>&1)"
 for f in "claude-projects/$SLUG/$SID.jsonl" "claude-projects/$SLUG/$SID/subagents/a.jsonl" job/state.json job/timeline.jsonl job/tmp/draft.md \
     koto/wk-inst/koto-wk-inst.state.jsonl koto/wk-tmp/koto-wk-tmp.state.jsonl teardown.json README.md MANIFEST MANIFEST.sha256 RESULT; do
     [ -f "$A/$f" ] && pass "archived: $f" || fail "archived: $f" "$(cd "$A" 2>/dev/null && find . -type f)"
@@ -535,7 +535,7 @@ rfixture() {
     printf '{"schema_version":1,"workflow":"wk-rm","execution_dir":"%s"}\n{"seq":1}\n' "$RINST/public/repo" >"$KS/wk-rm/koto-wk-rm.state.jsonl"
 }
 removed() { tick --with-data "{\"teardown\":\"removed\",\"handoff\":\"${1-$URL}\"}"; }
-rarchive() { ls -d "$HOME/.local/share/teardown-archive/"*"-w5-$1" 2>/dev/null | head -1; }
+rarchive() { ls -d "$HOME/.local/share/teardown-archive/w5-$1" 2>/dev/null | head -1; }
 # visits_to <state>: the log's entries into a state, one sequence number per line.
 visits_to() {
     jq -r --arg s "$1" 'select((.type == "transitioned" or .type == "directed_transition") and .payload.to == $s) | .seq' \

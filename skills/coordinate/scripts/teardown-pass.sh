@@ -23,7 +23,7 @@
 #            listing the instance by that name and path;
 #         3. re-inventory the instance (teardown-inventory.sh, unsealed);
 #            anything but durable refuses;
-#         4. preserve, into <archive>/<UTC date>-<topic>-<job id>/: every
+#         4. preserve, into <archive>/<topic>-<job id>/: every
 #            Claude Code project directory of the instance, whole, into
 #            claude-projects/<directory name>/ (below), the job's
 #            state.json, timeline.jsonl and tmp/, and every koto session
@@ -86,9 +86,19 @@
 #         7. confirm `niwa list --json` no longer shows the instance and
 #            `claude agents --json --all` no longer shows the job.
 #       RESULT in the archive says `done`, or why the pass stopped once the
-#       archive exists. A rerun on the same UTC day reuses the day's archive
-#       directory; one on a later day makes a second, and `confirm` then
-#       reports that it can't find a single archive.
+#       archive exists. The archive's name carries no date, so a pass run
+#       again after one stopped (at the ask, say), on any day, finds it:
+#       a directory that checks whole (a MANIFEST, a MANIFEST.sha256 holding
+#       its digest, every file it lists at its size) is reused and copied
+#       over, so a file that grew is copied again and the MANIFEST and its
+#       digest are rewritten, and an entry for a file the instance no longer
+#       holds stays. One that doesn't check is moved to `<name>.partial-<n>`
+#       (the lowest n not taken), nothing in it deleted, and a fresh archive is
+#       built beside it. An archive an older pass named with the UTC date in
+#       front (`<date>-<topic>-<job id>`) is found and reused the same way,
+#       keeping its name. The README says the day the archive was first taken
+#       and the job id. `confirm` finds the one archive of the topic and job,
+#       and reports that it can't when there are several.
 #       Steps 1 to 4 remove nothing, so a failure there is `refused`; a
 #       failure from step 5 on is `incomplete`, naming the step.
 #
@@ -100,7 +110,10 @@
 #       none carries one outside it, so a sibling instance whose name extends
 #       this one's is never swept in. Each is entered with `cd -P` and its
 #       physical path checked, and its files are listed with `find -type f`,
-#       which never follows a symbolic link: a link is skipped. The README
+#       which never follows a symbolic link: a link is skipped, and none is
+#       read through. Every link found in a project directory, a koto session
+#       or the job's tmp/ is recorded in the MANIFEST as `link <sha256 of its
+#       text> <path>` and in LINKS as `<path><TAB><its text>`. The README
 #       lists every directory taken, every one skipped with its reason
 #       (`cwd outside the instance`, or a directory that is itself a link)
 #       and every link skipped inside one. The verdict's transcript must be
@@ -412,6 +425,68 @@ destroy_reason() {
 }
 
 # ---------------------------------------------------------------------------
+# archive_whole <archive>: 0 when every MANIFEST line's file is in the
+# archive at its size (a `link` line names no file and is skipped); 1 with the
+# first that isn't on stdout; 2 when the archive can't be listed, 3 when the
+# join can't run, the cause on stderr. One listing of every file's size (find
+# never follows a link, so a link is no file) and one awk over it and the
+# MANIFEST: no process per file, whatever the archive holds. It writes
+# $T/sizes, the checks' scratch.
+# shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
+archive_whole() {
+    local st
+    # wc -c takes a regular file's size from fstat on GNU and BSD alike,
+    # and is on the restricted PATH the tests run under, which stat isn't.
+    # Each batch prints `<padding><bytes> ./<path>` per file and, past
+    # one file, a `<bytes> total` line no path collides with.
+    (cd "$1" && find . -type f -exec wc -c {} +) >"$T/sizes" || return 2
+    # Each MANIFEST line is `<sha256> <bytes> <path>`; a path may hold
+    # spaces, so both inputs split at their leading fields only.
+    awk '
+        FILENAME == ARGV[1] { sub(/^ +/, ""); i = index($0, " "); size[substr($0, i + 1)] = substr($0, 1, i - 1); next }
+        /^link / { next }
+        {
+            rel = $0
+            if (!sub(/^[^ ]+ [^ ]+ /, "", rel) || rel == "") next
+            if (!(("./" rel) in size)) { print rel " is missing from the archive"; bad = 1; exit }
+            if (size["./" rel] != $2) { print rel " in the archive is not the size the MANIFEST records"; bad = 1; exit }
+        }
+        END { exit bad }
+    ' "$T/sizes" "$1/MANIFEST"
+    st=$?
+    [ "$st" -le 1 ] && return "$st"
+    return 3
+}
+
+# archive_check <archive>: 0 when the directory is a whole archive: a
+# MANIFEST, the MANIFEST.sha256 recording its digest, and every file the
+# MANIFEST lists present at its size. 1 with the reason in $T/why. The run
+# reads an earlier pass's directory with it; confirm has its own deadline.
+archive_check() {
+    [ -s "$1/MANIFEST" ] || { echo "it has no MANIFEST" >"$T/why"; return 1; }
+    [ -s "$1/MANIFEST.sha256" ] || { echo "it has no MANIFEST.sha256" >"$T/why"; return 1; }
+    [ "$(sha256 <"$1/MANIFEST")" = "$(cut -d' ' -f1 "$1/MANIFEST.sha256")" ] \
+        || { echo "its MANIFEST is not the one recorded in MANIFEST.sha256" >"$T/why"; return 1; }
+    archive_whole "$1" >"$T/whole" 2>"$T/whole.err"
+    case $? in
+        0) return 0 ;;
+        1) head -1 "$T/whole" >"$T/why" ;;
+        *) echo "its files could not be checked" >"$T/why" ;;
+    esac
+    return 1
+}
+
+# find_archives: every archive directory of this topic and job under the
+# archive root, one path per line: the one the pass names now,
+# <topic>-<job>, and those an earlier pass named with a UTC date in front. A
+# name with anything after the job id (`.partial-<n>`) is neither.
+find_archives() {
+    if [ -d "$ARCHIVE_ROOT/$TOPIC-$JOB" ] || [ -L "$ARCHIVE_ROOT/$TOPIC-$JOB" ]; then printf '%s\n' "$ARCHIVE_ROOT/$TOPIC-$JOB"; fi
+    ls -d "$ARCHIVE_ROOT"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$TOPIC-$JOB" 2>/dev/null
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     # verdict <word> <why>: confirm stores the reason and seals the word;
     # check stores and seals nothing, and answers by its exit code.
@@ -428,36 +503,6 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
         [ "$word" = teardown-confirmed ] || say "$why" >&2
         bash "$DC_COORD_LOG" seal --session "$SESSION" --state teardown_confirm --token "$word" || { say "cannot seal the verdict"; exit 2; }
         exit 0
-    }
-    # archive_whole <archive>: 0 when every MANIFEST line's file is in the
-    # archive at its size; 1 with the first that isn't on stdout; 2 when the
-    # archive can't be listed, 3 when the join can't run, the cause on
-    # stderr. One listing of every file's size (find never follows a link, so
-    # a link is no file) and one awk over it and the MANIFEST: no process per
-    # file, whatever the archive holds. It writes $T/sizes, confirm's scratch.
-    # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
-    archive_whole() {
-        local st
-        # wc -c takes a regular file's size from fstat on GNU and BSD alike,
-        # and is on the restricted PATH the tests run under, which stat isn't.
-        # Each batch prints `<padding><bytes> ./<path>` per file and, past
-        # one file, a `<bytes> total` line no path collides with.
-        (cd "$1" && find . -type f -exec wc -c {} +) >"$T/sizes" || return 2
-        # Each MANIFEST line is `<sha256> <bytes> <path>`; a path may hold
-        # spaces, so both inputs split at their leading fields only.
-        awk '
-            FILENAME == ARGV[1] { sub(/^ +/, ""); i = index($0, " "); size[substr($0, i + 1)] = substr($0, 1, i - 1); next }
-            {
-                rel = $0
-                if (!sub(/^[^ ]+ [^ ]+ /, "", rel) || rel == "") next
-                if (!(("./" rel) in size)) { print rel " is missing from the archive"; bad = 1; exit }
-                if (size["./" rel] != $2) { print rel " in the archive is not the size the MANIFEST records"; bad = 1; exit }
-            }
-            END { exit bad }
-        ' "$T/sizes" "$1/MANIFEST"
-        st=$?
-        [ "$st" -le 1 ] && return "$st"
-        return 3
     }
     read_verdict || verdict teardown-incomplete "$(cat "$T/why")"
     if [ "$MODE" = check ]; then
@@ -497,9 +542,10 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     # An instance that stood with no Claude Code job (its session was removed
     # by hand) has nothing to archive and is gone: niwa removed it.
     [ "$NOJOB" = 1 ] && [ "$REMOVED" = 0 ] && verdict teardown-confirmed "the instance is gone; it had no Claude Code job, so nothing was archived$NOMERGE"
-    ls -d "$ARCHIVE_ROOT"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$TOPIC-$JOB" >"$T/arch" 2>/dev/null
+    find_archives >"$T/arch"
     [ "$(wc -l <"$T/arch" | tr -d ' ')" = 1 ] || verdict teardown-incomplete "no single archive for $TOPIC and job $JOB under $ARCHIVE_ROOT; only this run's own teardown pass archive is read, an archive left by a teardown outside the run is not, and a removed verdict still needs the pass"
     ARCH=$(cat "$T/arch")
+    [ ! -L "$ARCH" ] || verdict teardown-incomplete "the archive is a symbolic link"
     case "$(head -1 "$ARCH/RESULT" 2>/dev/null)" in done*) ;; *) verdict teardown-incomplete "the archive's RESULT doesn't say done" ;; esac
     [ -s "$ARCH/MANIFEST" ] || verdict teardown-incomplete "the archive has no MANIFEST"
     # The MANIFEST is the one the pass wrote once every copy matched its
@@ -740,7 +786,12 @@ if [ "$NOJOB" = 1 ]; then
     say "done: the unit was removed outside the pass and no session of it survives; nothing archived"
     exit 0
 fi
-ARCH="$ARCHIVE_ROOT/$(date -u +%Y-%m-%d)-$TOPIC-$JOB"
+# The archive is named for the unit alone, <topic>-<job id>, never for a day,
+# so a pass run again after one stopped at the ask (any day later) finds it.
+# An archive an earlier pass named with the UTC date in front is found the same
+# way. A directory that checks whole is reused and copied over; one that does
+# not is moved to <name>.partial-<n>, with nothing in it deleted, and a fresh
+# archive is built beside it.
 # The archive holds transcripts, which hold whatever the worker saw: only
 # the user reads this pass's directory, and the root too when this pass
 # creates it. A root that already exists keeps its mode: it may be a
@@ -748,9 +799,38 @@ ARCH="$ARCHIVE_ROOT/$(date -u +%Y-%m-%d)-$TOPIC-$JOB"
 if [ ! -d "$ARCHIVE_ROOT" ]; then
     mkdir -p "$ARCHIVE_ROOT" && chmod 700 "$ARCHIVE_ROOT" || { ARCH=""; refused "cannot create the archive root $ARCHIVE_ROOT"; }
 fi
-mkdir -p "$ARCH" && chmod 700 "$ARCH" || { ARCH=""; refused "cannot create the archive directory"; }
+ARCH="$ARCHIVE_ROOT/$TOPIC-$JOB"
+REUSED=0 FIRST_TAKEN=""
+EXISTING=$(find_archives | LC_ALL=C sort | tail -n 1)
+if [ -n "$EXISTING" ]; then
+    [ ! -L "$EXISTING" ] || { ARCH=""; refused "the archive $EXISTING is a symbolic link"; }
+    if [ -z "$(ls -A "$EXISTING" 2>/dev/null)" ]; then
+        # Made and not yet filled: nothing in it to check or keep.
+        ARCH=$EXISTING REUSED=1
+    elif archive_check "$EXISTING"; then
+        ARCH=$EXISTING REUSED=1
+        # The date it was first taken: its README says so, an older one says
+        # when it was taken, and an older name carries the date.
+        FIRST_TAKEN=$(sed -n 's/^- First taken: //p' "$ARCH/README.md" 2>/dev/null | head -n 1)
+        [ -n "$FIRST_TAKEN" ] || FIRST_TAKEN=$(sed -n 's/^Taken \([^ ]*\) by .*/\1/p' "$ARCH/README.md" 2>/dev/null | head -n 1)
+        grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:]+Z)?$' <<<"$FIRST_TAKEN" || FIRST_TAKEN=""
+        if [ -z "$FIRST_TAKEN" ]; then
+            case "${EXISTING##*/}" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*) FIRST_TAKEN=${EXISTING##*/}; FIRST_TAKEN=${FIRST_TAKEN:0:10} ;; esac
+        fi
+        [ -s "$ARCH/MANIFEST" ] && cp "$ARCH/MANIFEST" "$T/old.manifest"
+    else
+        n=1
+        while [ -e "$EXISTING.partial-$n" ] || [ -L "$EXISTING.partial-$n" ]; do n=$((n + 1)); done
+        say "the archive $EXISTING does not check ($(head -n 1 "$T/why")); moving it to ${EXISTING##*/}.partial-$n"
+        mv -- "$EXISTING" "$EXISTING.partial-$n" || { ARCH=""; refused "cannot move the archive $EXISTING aside"; }
+    fi
+fi
+[ -d "$ARCH" ] || { mkdir -p "$ARCH" && chmod 700 "$ARCH" || { ARCH=""; refused "cannot create the archive directory"; }; }
+[ -n "$FIRST_TAKEN" ] || FIRST_TAKEN=$(date -u +%Y-%m-%dT%H:%MZ)
+if [ "$REUSED" = 1 ]; then say "reusing the archive $ARCH"; fi
 say "preserving into $ARCH"
 : >"$T/copies"
+: >"$T/linkrec"
 # copy_file <src> <rel>: one file into the archive, listed for the check.
 copy_file() { ac_copy_file "$ARCH" "$T" "$1" "$2" || refused "$AC_WHY"; }
 # build_trees <dir>: the build trees under it (the header's rule) into
@@ -807,6 +887,17 @@ copy_job_tmp() {
         [ -n "$f" ] || continue
         copy_file "$1/${f#./}" "$2/${f#./}"
     done <"$T/tree.kept"
+    # A symbolic link outside the build trees is recorded as a link, never read.
+    (cd "$1" && find . -type d -name node_modules -prune -o -type l -print) >"$T/ltree" 2>/dev/null || refused "cannot list $1"
+    awk -F'\t' '
+        FILENAME == ARGV[1] { root[++n] = "./" substr($0, length($1) + 2) "/"; next }
+        { for (i = 1; i <= n; i++) if (substr($0, 1, length(root[i])) == root[i]) next; print }
+    ' "$T/bt" "$T/ltree" >"$T/ltree.kept"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        p=$(readlink "$1/${f#./}") || continue
+        printf '%s/%s\t%s\n' "$2" "${f#./}" "$p" >>"$T/linkrec"
+    done <"$T/ltree.kept"
     while IFS='	' read -r m p; do
         [ -n "$p" ] || continue
         b=$( (cd "$1/$p" && find . -type f -exec ls -ln {} +) 2>/dev/null | awk '{ s += $5 } END { printf "%.0f\n", s }')
@@ -878,15 +969,37 @@ jq -n -c --arg topic "$TOPIC" --arg name "$INAME" --arg path "$IPATH" --arg job 
             elif $d == "invalid" then {dispatch_id: null, reason: "invalid input"}
             else {dispatch_id: $d, reason: null} end)}' >"$T/teardown.json" || refused "cannot write teardown.json"
 copy_file "$T/teardown.json" teardown.json
+# The links found, as their text: LINKS lists `<path><TAB><link text>`, and the
+# MANIFEST has a `link` line for each. Nothing a link points at is read.
+if [ -s "$T/linkrec" ]; then
+    say "recorded $(wc -l <"$T/linkrec" | tr -d ' ') symbolic links, not followed"
+    cp "$T/linkrec" "$T/LINKS.src" && copy_file "$T/LINKS.src" LINKS
+fi
 ac_manifest "$ARCH" "$T" || refused "$AC_WHY"
+# A reused archive keeps what an earlier pass copied that this one did not (a
+# file gone from the instance since): its old MANIFEST line stands, the file
+# in the archive being the one that line was checked against.
+if [ "$REUSED" = 1 ] && [ -s "$T/old.manifest" ]; then
+    awk 'FNR == NR { r = $0; sub(/^[^ ]+ [^ ]+ /, "", r); seen[r] = 1; next }
+         { r = $0; sub(/^[^ ]+ [^ ]+ /, "", r); if (!(r in seen)) print }' "$ARCH/MANIFEST" "$T/old.manifest" >"$T/old.extra"
+    while IFS= read -r l; do
+        case "$l" in
+            "link "*) printf '%s\n' "$l" >>"$ARCH/MANIFEST" ;;
+            *) [ -f "$ARCH/${l#* * }" ] && printf '%s\n' "$l" >>"$ARCH/MANIFEST" ;;
+        esac
+    done <"$T/old.extra"
+    printf '%s  MANIFEST\n' "$(sha256 <"$ARCH/MANIFEST")" >"$ARCH/MANIFEST.sha256" || refused "cannot record the MANIFEST's digest"
+fi
 {
     printf '# Teardown of %s\n\n' "$TOPIC"
     if [ "$REMOVED" = 1 ]; then
         printf 'Taken %s by the coordinator'"'"'s teardown pass, after the unit was removed outside it: this is what survived.\n\n' "$(date -u +%Y-%m-%dT%H:%MZ)"
+        printf -- '- First taken: %s\n- Job id: %s\n' "$FIRST_TAKEN" "$JOB"
         printf -- '- Instance: removed (%s)\n' "$IPATH"
         printf -- '- Claude Code job: removed; session %s (job id %s, from the session id)\n' "$SID" "$JOB"
     else
         printf 'Taken %s by the coordinator'"'"'s teardown pass, before anything was removed.\n\n' "$(date -u +%Y-%m-%dT%H:%MZ)"
+        printf -- '- First taken: %s\n- Job id: %s\n' "$FIRST_TAKEN" "$JOB"
         printf -- '- Instance: %s (%s)\n' "$INAME" "$IPATH"
         printf -- '- Claude Code job: %s, session %s\n' "$JOB" "$SID"
     fi

@@ -409,7 +409,7 @@ run_pass() {
     RC=$?
     ERR=$(cat "$ST/err")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1)
-    ARCHD=$(ls -d "$T/archive"/*-w5-4b3597d2 2>/dev/null | head -n 1)
+    ARCHD=$(ls -d "$T/archive"/w5-4b3597d2 2>/dev/null | head -n 1)
     RES=$(cut -d' ' -f1 "$ARCHD/RESULT" 2>/dev/null)
 }
 line_of() { grep -n -- "$1" "$ST/log" | head -n 1 | cut -d: -f1; }
@@ -1177,7 +1177,7 @@ for f in notes.md "sub/scratch file.txt" repo/src/main.rs web/src/app.js notes/t
     [ -f "$ARCHD/job/tmp/$f" ] && ok "kept: job/tmp/$f" || bad "kept: job/tmp/$f" "$(cd "$ARCHD" && find job | sort)"
 done
 grep -q ' SKIPPED$' "$ARCHD/MANIFEST" && ok "SKIPPED is in the MANIFEST" || bad "SKIPPED is in the MANIFEST" "$(cat "$ARCHD/MANIFEST")"
-eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -c ' job/tmp/' "$ARCHD/MANIFEST")"
+eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -v '^link ' "$ARCHD/MANIFEST" | grep -c ' job/tmp/')"
 eq_ "MANIFEST.sha256 records the MANIFEST's digest" "$(sha256 <"$ARCHD/MANIFEST")  MANIFEST" "$(cat "$ARCHD/MANIFEST.sha256" 2>&1)"
 eq_ "the README lists each tree left out" \
     "- Build tree skipped (.package-cache, 300 bytes): job/tmp/ch|- Build tree skipped (CACHEDIR.TAG, 154 bytes): job/tmp/ct|- Build tree skipped (.cargo-lock, 40 bytes): job/tmp/debug|- Build tree skipped (.rustc_info.json, 237 bytes): job/tmp/repo/target|- Build tree skipped (node_modules, 75 bytes): job/tmp/web/node_modules" \
@@ -1199,7 +1199,7 @@ grep -q -e 'SKIPPED' -e 'Build tree' "$ARCHD/README.md" "$ARCHD/MANIFEST" && bad
 eq_ "every tmp/ file is archived and in the MANIFEST, in find's order" \
     "$(cd "$JT" && find . -type f | sed 's|^\./|job/tmp/|')" "$(sed -n 's/^[^ ]* [^ ]* \(job\/tmp\/.*\)/\1/p' "$ARCHD/MANIFEST")"
 eq_ "the archive holds what a pass held before trees were left out" \
-    "MANIFEST|MANIFEST.sha256|README.md|RESULT|claude-projects|job|koto|teardown.json|unit-cost.json" "$(LC_ALL=C ls "$ARCHD" | tr '\n' '|' | sed 's/|$//')"
+    "LINKS|MANIFEST|MANIFEST.sha256|README.md|RESULT|claude-projects|job|koto|teardown.json|unit-cost.json" "$(LC_ALL=C ls "$ARCHD" | tr '\n' '|' | sed 's/|$//')"
 confirm_archive
 [ "$CRC" = 0 ] && [ "$COUT" = teardown-confirmed ] && ok "and confirm passes it" || bad "and confirm passes it" "exit $CRC: $COUT ($CWHY)"
 
