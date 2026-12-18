@@ -19,8 +19,8 @@ skills/execute/koto-templates/execute.md	ci_monitor	not-waiting
 skills/execute/koto-templates/execute.md	claim_check	not-waiting			
 skills/execute/koto-templates/execute.md	decide_first	not-waiting			
 skills/execute/koto-templates/execute.md	done	not-waiting			
-skills/execute/koto-templates/execute.md	done_blocked	not-waiting			
-skills/execute/koto-templates/execute.md	done_waiting	not-waiting			
+skills/execute/koto-templates/execute.md	done_blocked	listed		terminal	
+skills/execute/koto-templates/execute.md	done_waiting	listed		terminal	
 skills/execute/koto-templates/execute.md	drift_facts	not-waiting			
 skills/execute/koto-templates/execute.md	escalate	not-waiting			
 skills/execute/koto-templates/execute.md	escalate_dirty_merge_state	not-waiting			
@@ -29,16 +29,16 @@ skills/execute/koto-templates/execute.md	escalate_upstream_drift	not-waiting
 skills/execute/koto-templates/execute.md	merge_attempt	not-waiting			
 skills/execute/koto-templates/execute.md	merge_confirm	not-waiting			
 skills/execute/koto-templates/execute.md	merge_readiness	not-waiting			
-skills/execute/koto-templates/execute.md	merge_route	not-waiting			
+skills/execute/koto-templates/execute.md	merge_route	marked	[{"kind":"checks","checks":["ci"],"ref":"context:home_pr"}]		
 skills/execute/koto-templates/execute.md	merged	not-waiting			
 skills/execute/koto-templates/execute.md	orchestrator_setup	not-waiting			
 skills/execute/koto-templates/execute.md	park_own	not-waiting			
-skills/execute/koto-templates/execute.md	paused_for_review	not-waiting			
-skills/execute/koto-templates/execute.md	plan_completion	not-waiting			
+skills/execute/koto-templates/execute.md	paused_for_review	listed		terminal	
+skills/execute/koto-templates/execute.md	plan_completion	marked	[{"kind":"checks","checks":["ci"],"ref":"context:home_pr"}]		
 skills/execute/koto-templates/execute.md	pr_finalization	not-waiting			
-skills/execute/koto-templates/execute.md	ready_awaiting_merge	not-waiting			
+skills/execute/koto-templates/execute.md	ready_awaiting_merge	listed		terminal	
 skills/execute/koto-templates/execute.md	settled_branch_record	not-waiting			
-skills/execute/koto-templates/execute.md	spawn_and_await	not-waiting			
+skills/execute/koto-templates/execute.md	spawn_and_await	marked	[{"kind":"session","children":true}]		
 skills/execute/koto-templates/execute.md	waiting_record	not-waiting			
 skills/execute/koto-templates/execute.md	worktree_discipline_check	not-waiting			
 skills/execute/koto-templates/execute.md	worktree_sync	not-waiting			

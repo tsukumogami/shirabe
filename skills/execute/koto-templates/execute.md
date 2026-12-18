@@ -804,6 +804,10 @@ states:
           failure_reason: "claim_check blocked: ${evidence.detail}"
 
   spawn_and_await:
+    # The run waits on the /work-on children it spawned (references/template-waits.tsv).
+    wait:
+      - kind: session
+        children: true
     gates:
       batch_done:
         type: children-complete
@@ -954,6 +958,7 @@ states:
   # every terminal's map, with question added: the open identities, separated
   # by a space.
   done_waiting:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
@@ -1404,6 +1409,12 @@ states:
           # holds it.
 
   plan_completion:
+    # The run waits on CI on the shared pull request, recorded once home_pr is
+    # set (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:home_pr"
+        checks: ["ci"]
     # The completion cascade runs BEFORE gh pr ready so the chain is
     # at its strict-mode passing state when CI re-runs on the
     # ready_for_review event (#117 DRAFT-vs-READY discipline). The
@@ -1620,6 +1631,12 @@ states:
           failure_reason: "merge_readiness: no merge verdict could be recorded: ${evidence.detail}"
 
   merge_route:
+    # The run waits on CI on the shared pull request, recorded once home_pr is
+    # set (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:home_pr"
+        checks: ["ci"]
     # Routes only on the recorded verdict, through anchored context-matches
     # gates that no override can stand in for. Each edge names every gate, so
     # the arms are exclusive by construction. A pending verdict, or none at all
@@ -1858,6 +1875,7 @@ states:
           step: "execute:escalate"
 
   paused_for_review:
+    # no wait: terminal (references/template-waits.md)
     # D2 (execute-friction): a non-failure terminal reached in interactive mode
     # after pr_finalization assembles the PR body but BEFORE the plan_completion
     # cascade. The chain is INTACT at this point: the PLAN is still present and
@@ -1891,6 +1909,7 @@ states:
       waiting: "${context.waiting}"
 
   ready_awaiting_merge:
+    # no wait: terminal (references/template-waits.md)
     # The PR is ready and green as far as the run could take it, and a human
     # (or a later /execute --merge) merges it. The `reason` names the
     # condition: merge not requested, a review, a protection rule, a moved
@@ -1921,6 +1940,7 @@ states:
       waiting: "${context.waiting}"
 
   done_blocked:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     accepts:
