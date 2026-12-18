@@ -20,7 +20,7 @@
 #   5. neither start rewrote the record issue's body.
 #
 # Every koto call runs under koto-test-guard.sh. Needs koto (with
-# `koto init --supersede`), jq and git; SKIPs (exit 0) without one, which
+# `koto init --supersede`), jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1

@@ -87,12 +87,12 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME and cache,
 # every KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and each
 # workspace checked to resolve the fake S3 server before a session is
-# written. Needs koto, jq, git and python3; SKIPs (exit 0) without one, which
+# written. Needs koto, jq, git and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 not on PATH -- the engine cases did not run"; exit 0; }
+command -v python3 >/dev/null 2>&1 || suite_skip "python3 not on PATH -- the engine cases did not run"
 . "$HERE/testdata/coordinate-engine-lib.sh"
 
 # One host on the fake bucket: its HOME holds the test-only credentials, and

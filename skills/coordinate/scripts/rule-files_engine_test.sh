@@ -60,7 +60,7 @@
 # directory, and `koto session dir` must name a directory there before the
 # first koto command, or the suite stops.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure. On a koto without
 # `koto init --supersede` criterion 7 is left out with a line naming it.
 # Usage: bash skills/coordinate/scripts/rule-files_engine_test.sh
