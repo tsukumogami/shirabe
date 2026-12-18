@@ -2494,7 +2494,7 @@ keep_identity() {
                 | identity_clean | if . == {} then empty else . end' >"$WORK/identity.json" 2>/dev/null
         }
         if [ -n "$name" ] && ! { [ -f "$WORK/listed.json" ] && identity_build 1; }; then
-            rm -f "$WORK/listed.json"
+            [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
             if wj_open "$WORK" "$ROOT"; then
                 wj_fresh
                 wj_listing "$WJ_OWN_ROOT" >/dev/null
