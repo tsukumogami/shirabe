@@ -189,19 +189,22 @@ jobs:
           SUITE_SIGNOFF_TOKEN: ${{ github.event_name == 'pull_request' && github.token || '' }}
         run: bash scripts/run-suites.sh --list scripts/ci/static-checks.list
 
-      # A disabled test case (scripts/lib/case-disabled.sh) whose issue has
-      # closed gets a warning naming the case and the issue; it never fails
-      # the job for that. A ref it can't check, or a lookup that fails, does.
-      # The token reaches this step alone, and it needs only `issues: read`.
-      # Its offline test is the check-disabled-cases entry of the list.
-      - name: Warn about disabled cases whose issue closed
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-disabled-cases.sh
-
       # A setup step failed, so the runner step was skipped and no suite
       # started. A failure of the runner step itself is a suite's, and its
       # own summary and annotations already say which.
       - name: Report every check as not run
         if: failure() && steps.suites.outcome == 'skipped'
         run: bash scripts/run-suites.sh --list scripts/ci/static-checks.list --report-not-run
+
+      # A disabled test case (scripts/lib/case-disabled.sh) whose issue has
+      # closed gets a warning naming the case and the issue; it never fails
+      # the job for that. A ref it can't check, or a lookup that fails, does,
+      # and its own annotations name the ref. It runs after the not-run
+      # report so that its failure is never reported as every check not run.
+      # Of this job's steps only this one is given GH_TOKEN; it needs
+      # `issues: read`. Its offline test is the check-disabled-cases entry of
+      # the list.
+      - name: Warn about disabled cases whose issue closed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-disabled-cases.sh

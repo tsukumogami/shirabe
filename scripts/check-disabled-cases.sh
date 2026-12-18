@@ -266,6 +266,11 @@ if [ -s "$CALLS" ]; then
     done < "$CALLS"
 fi
 
-echo "check-disabled-cases: $total disabled case(s), $closed against a closed issue"
+line="check-disabled-cases: $total disabled case(s), $closed against a closed issue"
+[ "$FAILED" -eq 0 ] || line="$line; failed: a ref could not be checked, see the errors above"
+echo "$line"
+# In CI the same line goes to the job summary, so a failure here reads as
+# failed there and is never mistaken for a check that didn't run.
+[ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "$line" >> "$GITHUB_STEP_SUMMARY"
 [ "$FAILED" -eq 0 ] || exit 1
 exit 0

@@ -57,7 +57,12 @@ put() {
 }
 # run [<GITHUB_REPOSITORY>]: the check on R; OUT and RC.
 run() {
-    OUT=$(GITHUB_REPOSITORY="${1-acme/widgets}" bash "$CHECK" --root "$R" 2>&1); RC=$?
+    # The check's job-summary line goes to a file of the test's own, never to
+    # the summary of the CI job running this test.
+    : > "$T/summary"
+    OUT=$(GITHUB_REPOSITORY="${1-acme/widgets}" GITHUB_STEP_SUMMARY="$T/summary" \
+        bash "$CHECK" --root "$R" 2>&1); RC=$?
+    SUMMARY=$(cat "$T/summary")
 }
 calls() { [ -f "$G/calls.log" ] && cat "$G/calls.log"; return 0; }
 has() { case "$OUT" in *"$1"*) return 0 ;; esac; return 1; }
@@ -152,6 +157,23 @@ gh_issue_state "$G" acme/widgets 12 MERGED
 run
 if [ "$RC" -eq 1 ] && has "case 3: #12: its state is MERGED"; then ok "a state other than OPEN or CLOSED fails"
 else bad "a state other than OPEN or CLOSED fails" "rc=$RC: $OUT"; fi
+
+echo "== the job summary =="
+root; put a/x_test.sh "$CD<NL>case_disabled 3 '#12' flaky"
+gh_issue_state_fail "$G" acme/widgets 12 "GraphQL: API rate limit exceeded for user ID 1."
+run
+case "$SUMMARY" in
+    "check-disabled-cases: 1 disabled case(s), 0 against a closed issue; failed: "*)
+        ok "a failed check says failed in the job summary" ;;
+    *) bad "a failed check says failed in the job summary" "rc=$RC summary=[$SUMMARY]" ;;
+esac
+
+root; put a/x_test.sh "$CD<NL>case_disabled 3 '#12' flaky"
+gh_issue_state "$G" acme/widgets 12 CLOSED
+run
+if [ "$RC" -eq 0 ] && [ "$SUMMARY" = "check-disabled-cases: 1 disabled case(s), 1 against a closed issue" ]; then
+    ok "a passing check writes its count to the job summary, with no failure"
+else bad "a passing check writes its count to the job summary, with no failure" "rc=$RC summary=[$SUMMARY]"; fi
 
 echo "== refs that never reach gh =="
 root; put a/x_test.sh "$CD<NL>case_disabled 3 \"\$REF\" flaky"; run
