@@ -5842,9 +5842,10 @@ who gave it, so the command holds none of the answer's text: never paste an
 answer into it, since it can hold quotes, `$(...)` or backticks your shell
 would run. The record checks pass a `--to` only when that entry was written
 by the harness that opened the run, before the move, and cites a question
-the run raised, which its escalation target (a person, or a coordinator
-above the run) answered naming that state; they refuse any other, an answer
-the opener gave itself included. You never move another session's run
+the run raised during this stay at the stuck state, which its escalation
+target (a person, or a coordinator above the run) answered naming that state
+before the move; they refuse any other, an answer the opener gave itself, an
+answer to an earlier wedge, and one that came after the move included. You never move another session's run
 yourself. Say in the next report up which
 step was skipped and on whose word.
 

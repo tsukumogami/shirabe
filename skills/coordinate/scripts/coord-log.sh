@@ -40,10 +40,12 @@
 #       from, recorded before it, whose subject is `what=transition <to>`,
 #       whose observed harness is one koto recorded for the anchor holding S
 #       (its koto/links/held-by/ link), and whose basis names a question S
-#       raised, by that harness, that its escalation target answered `go on
-#       to <to>`: a verified person, or an anchor above S's holder along
-#       koto's dispatched-by links (or a session such an anchor holds),
-#       answered by a harness behind that anchor (target_said).
+#       raised, by that harness, on the visit the move leaves, that its
+#       escalation target answered `go on to <to>` before the move: a
+#       verified person, or an anchor above S's holder along koto's
+#       dispatched-by links (or a session such an anchor holds), answered by
+#       a harness behind that anchor (target_said). The harness checks catch
+#       mistakes, not a hostile caller (target_said says why).
 #       Only a check on the caller's own run passes --cited; a check on
 #       another session's run never does.
 #   coord-log.sh run-facts --session S
@@ -482,14 +484,29 @@ escalation_chain() {
 # anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
 # aside, optionally followed by a character that can't continue a state name
 # (a space or punctuation other than `-`, `.`, `~` and `_`). The answer's text
-# is the only text read; the citing decision's text is never read. Returns 0
-# cited, 1 otherwise, a koto read failure included: reads fail closed.
+# is the only text read; the citing decision's text is never read. The
+# question was raised on the visit the move leaves (its log_seq at or after
+# <entered>, the last entry into the from-state, and before <move seq>), and
+# its answer was recorded before <move time> by koto's clock, so an answer
+# given after the move or to an earlier wedge cites nothing. Returns 0 cited,
+# 1 otherwise, a koto read failure included: reads fail closed.
+#
+# This stops mistakes, not a hostile caller: koto reads an observed harness
+# from the caller's CLAUDE_CODE_SESSION_ID, which the caller sets, and the
+# escalation target's harness id is in plain text in its anchor's
+# anchor_started event, so a process that sets that variable can answer as
+# the target. It keeps a run from moving on its own say-so, a sibling's, or
+# a stale or missing answer, so the move rests on the answer it was meant to.
 target_said() {
-    local s=$1 q=$2 openers=$3 to=$4 chain=$5 raise ident hist kind name as aid shown want text held
+    local s=$1 q=$2 openers=$3 to=$4 chain=$5 entered=$6 mseq=$7 mtime=$8 raise ident hist kind name as aid shown want text held atime
+    local re_time='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
     case "$q" in '' | *[!0-9]*) return 1 ;; esac
+    case "$entered$mseq" in '' | *[!0-9]*) return 1 ;; esac
+    [[ $mtime =~ $re_time ]] || return 1
     raise=$("$KOTO" decisions show "$s" "$q" </dev/null) || return 1
-    jq -e --argjson o "$openers" '(.status == null or .status == "in-effect")
+    jq -e --argjson o "$openers" --argjson e "$entered" --argjson m "$mseq" '(.status == null or .status == "in-effect")
         and .decision.kind == "escalate" and .decision.outcome == "escalated"
+        and (.decision.log_seq | type) == "number" and .decision.log_seq >= $e and .decision.log_seq < $m
         and .decision.decider.harness.source == "observed"
         and (.decision.decider.harness.value as $h | $o | index($h)) != null' <<<"$raise" >/dev/null || return 1
     # The question's identity is koto's `<raiser's session id>/<decision id>`,
@@ -505,7 +522,12 @@ target_said() {
     as=$(jq -r '.answer.session // "" | strings' <<<"$hist")
     aid=$(jq -r '.answer.id // "" | strings' <<<"$hist")
     text=$(jq -r '.answer.text // "" | strings' <<<"$hist")
+    atime=$(jq -r '.answer.time // "" | strings' <<<"$hist")
     [ -n "$as" ] && [ -n "$aid" ] || return 1
+    # The answer is in another session's log, so the move's log position can't
+    # order it: koto's own times do, both written in one fixed UTC format, so
+    # they compare as strings. Same-millisecond ties are refused.
+    [[ $atime =~ $re_time ]] && [[ $atime < $mtime ]] || return 1
     shown=$("$KOTO" decisions show "$as" "$aid" </dev/null) || return 1
     jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null || return 1
     case "$kind" in
@@ -725,16 +747,19 @@ directed-since)
         # The run's own decisions, read from koto, never from an argument: a
         # --to is cited by an in-effect settled judgment recorded in this run,
         # in the state the move left, before the move, whose subject is
-        # `transition <the state it moved to>`. Its writer is the run's opener:
-        # its observed harness is one koto recorded for the anchor holding the
-        # run (decider.session names the run written into, not the writer, so
-        # it proves nothing). Its basis names a question this run raised,
-        # which its escalation target answered `go on to <that state>`
+        # `transition <the state it moved to>`. Its writer is the run's opener
+        # as far as koto records it: its observed harness is one koto recorded
+        # for the anchor holding the run (decider.session names the run
+        # written into, not the writer, so it proves nothing). Its basis names
+        # a question this run raised on the visit the move leaves, which its
+        # escalation target answered `go on to <that state>` before the move
         # (target_said): a verified person, or an anchor above the run's
         # holder as koto links them, never the opener's own anchor or a
         # sibling's. A run with no holder, an entry with no harness, and an
         # entry citing no such answer cite nothing. OPENERS is a set on
-        # purpose: an anchor opened again records its harness again.
+        # purpose: an anchor opened again records its harness again. The
+        # harness match catches mistakes, not a hostile caller, who can set
+        # CLAUDE_CODE_SESSION_ID to any harness id (target_said says more).
         # Decisions that can't be read cite nothing: every --to is reported.
         DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || DEC='{}'
         HOLDER=$(holder_anchor "$SESSION")
@@ -745,7 +770,12 @@ directed-since)
         fi
         OUT=$(printf '%s\n' "$OUT" | while read -r seq edge; do
             f=${edge%%->*} t=${edge#*->} ok=
-            if [ "$OPENERS" != '[]' ]; then
+            # The visit the move leaves (the last entry into its from-state
+            # before it) and the move's own time, both from the run's log.
+            ENTERED=$(jq -r --arg s "$f" --argjson n "$seq" 'select((.type == "transitioned" or .type == "directed_transition" or .type == "rewound")
+                and .payload.to == $s and .seq < $n) | .seq' "$LOG" | tail -1)
+            MTIME=$(jq -r --argjson n "$seq" 'select(.seq == $n) | .timestamp | strings' "$LOG" | tail -1)
+            if [ "$OPENERS" != '[]' ] && [ -n "$ENTERED" ] && [ -n "$MTIME" ]; then
                 for q in $(jq -r --arg s "$SESSION" --arg f "$f" --arg w "transition $t" --argjson n "$seq" --argjson o "$OPENERS" '
                     (.decisions // [])[]
                     | select(.status == "in-effect" and .session == $s)
@@ -756,7 +786,7 @@ directed-since)
                         and (.decider.harness.value as $h | ($h | length > 0) and ($o | index($h)) != null)
                         and (.log_seq | type) == "number" and .log_seq < $n)
                     | .basis[]? | select(.session == $s) | .id | strings' <<<"$DEC"); do
-                    target_said "$SESSION" "$q" "$OPENERS" "$t" "$CHAIN" && { ok=1; break; }
+                    target_said "$SESSION" "$q" "$OPENERS" "$t" "$CHAIN" "$ENTERED" "$seq" "$MTIME" && { ok=1; break; }
                 done
             fi
             [ -n "$ok" ] || printf '%s %s\n' "$seq" "$edge"
