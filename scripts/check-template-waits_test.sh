@@ -12,6 +12,10 @@
 #       a TSV row deleted                             unclassified
 #       a next-instruction item added beside others   next-instruction
 #       a signal other than /coordinate's wait-watch  signal
+#       an agent option other than 3 or 4             bad-option
+#       a listed row's reason other than terminal     bad-reason
+#         or never-ticked
+#   agent option 3, and reason never-ticked, each accepted: exit 0
 #   the check can't decide (exit 2): no koto on PATH, a template that doesn't
 #     compile, a TSV that is missing or has the wrong header
 #
@@ -147,6 +151,37 @@ R=$(mkcopy signal)
 edit "$R/$TSV_REL" sed 's/"scope-{{TOPIC}}"\]}\]/"scope-{{TOPIC}}"],"signal":{"kind":"watcher","name":"wait-watch"}}]/'
 run_check "$R"
 expect_one "a wait-watch signal outside /coordinate" signal "$DELIVER" scope_run
+
+# The agent_option and reason columns, which later templates' rows use: an
+# option other than 3 or 4, and a listed row's reason other than terminal or
+# never-ticked, are each refused; 3 and never-ticked are each accepted.
+R=$(mkcopy bad-option)
+edit "$R/$TSV_REL" sed "s|^\($DELIVER	confirm	.*\)	\$|\1	5|"
+run_check "$R"
+expect_one "an agent option other than 3 or 4" bad-option "$DELIVER" confirm
+
+R=$(mkcopy good-option)
+edit "$R/$TSV_REL" sed "s|^\($DELIVER	confirm	.*\)	\$|\1	3|"
+run_check "$R"
+if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
+    pass "agent option 3 on a marked row: exit 0, nothing on stderr"
+else
+    fail "agent option 3 on a marked row: want exit 0 and no stderr, got exit $RC and [$ERR]"
+fi
+
+R=$(mkcopy bad-reason)
+edit "$R/$TSV_REL" sed "s|^\($DELIVER	done	listed	\)	terminal	|\1	later	|"
+run_check "$R"
+expect_one "a listed row's reason other than terminal or never-ticked" bad-reason "$DELIVER" done
+
+R=$(mkcopy never-ticked)
+edit "$R/$TSV_REL" sed "s|^\($DELIVER	done	listed	\)	terminal	|\1	never-ticked	|"
+run_check "$R"
+if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
+    pass "a listed row with reason never-ticked: exit 0, nothing on stderr"
+else
+    fail "a listed row with reason never-ticked: want exit 0 and no stderr, got exit $RC and [$ERR]"
+fi
 
 # --- can't decide ---------------------------------------------------------------
 

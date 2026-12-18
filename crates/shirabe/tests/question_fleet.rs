@@ -405,9 +405,9 @@ fn rendered_text_from_another_session_is_escaped_capped_and_the_tool_input_kept(
 }
 
 #[test]
-fn a_koto_without_the_combined_read_is_refused_naming_the_release() {
-    // shirabe's koto minimum is past the combined read's release, so the
-    // refusal names the minimum.
+fn a_koto_below_the_minimum_is_refused_before_the_combined_read() {
+    // A koto older than the combined read is below shirabe's koto minimum,
+    // which refuses it, naming the minimum, before any decisions open call.
     let s = Standin::new();
     s.write("version", "0.47.0");
     for args in [
