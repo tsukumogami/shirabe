@@ -890,14 +890,15 @@ account_and_discard() {
                 # directory's trailing slash is dropped so it matches its files.
                 path=${path%/}
                 if [ "$UF_OK" = 1 ]; then
-                    if awk -v r="$repo/" -v p="$path" '
-                        BEGIN { want = (p == "") ? r : r p }
+                    # Values go in through the environment, so no escape in a
+                    # name is interpreted; only an exit of 1 (not listed) is
+                    # scratch, an awk that errors leaves the item unproven.
+                    R_REPO="$repo/" R_PATH="$path" awk '
+                        BEGIN { r = ENVIRON["R_REPO"]; p = ENVIRON["R_PATH"]; want = (p == "") ? r : r p }
                         { if (p == "") { if (index($0, want) == 1) f = 1 }
                           else if ($0 == want || index($0, want "/") == 1) f = 1 }
-                        END { exit f ? 0 : 1 }' "$T/unit_files"; then :
-                    else
-                        reason="scratch of the worker: $kind in $repo that the record names no deliverable"
-                    fi
+                        END { exit f ? 0 : 1 }' "$T/unit_files"
+                    [ $? = 1 ] && reason="scratch of the worker: $kind in $repo that the record names no deliverable"
                 fi ;;
         esac
         if [ -n "$reason" ]; then acc="${acc:+$acc; }$name: $reason"; else un="${un:+$un; }$name"; fi
