@@ -247,7 +247,12 @@ printf 'two\n' >"$IP/gadgets/a.txt"            # tracked, changed
 printf 'listed\n' >"$IP/gadgets/notes.txt"     # untracked, listed by the record
 printf 'stray\n' >"$IP/gadgets/scratch.txt"    # untracked, not listed
 printf 'gadgets/notes.txt\n' | koto context add "$SR" coord/unit_files/w5 >/dev/null
-PRE=$("$REAL_GIT" -C "$IP/gadgets" ls-files -s a.txt 2>&1; "$REAL_GIT" -C "$IP/gadgets" hash-object --no-filters a.txt 2>&1)
+PRE=$(d="$IP/gadgets"; R="$T/replay"; mkdir -p "$R"
+    "$GIT" -C "$d" ls-files -s -z 2>&1 | tr '\0' '\n' | awk -F'\t' '{ split($1, a, " "); if (a[3] == 0 && (a[1] == "100644" || a[1] == "100755")) print a[2] "\t" $2 }' >"$R/index"
+    : >"$R/present"; while IFS=$'\t' read -r sha p; do [ -f "$d/$p" ] && printf '%s\n' "$p" >>"$R/present"; done <"$R/index"
+    "$GIT" -C "$d" hash-object --no-filters --stdin-paths <"$R/present" >"$R/hashes" 2>"$R/hash.err"; echo "hash rc=$?"
+    : >"$R/changed"; paste "$R/hashes" "$R/present" | while IFS=$'\t' read -r sha p; do grep -qxF "$sha	$p" "$R/index" || printf '%s\n' "$p" >>"$R/changed"; done
+    for f in index present hashes hash.err changed; do printf '[%s] ' "$f"; od -c "$R/$f" | head -6 | tr -s ' '; done; : >"$STUB/gitlog")
 pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "niwa was asked twice" 2 "$(cleanup_calls)"
