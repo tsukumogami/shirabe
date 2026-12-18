@@ -1199,7 +1199,7 @@ grep -q -e 'SKIPPED' -e 'Build tree' "$ARCHD/README.md" "$ARCHD/MANIFEST" && bad
 eq_ "every tmp/ file is archived and in the MANIFEST, in find's order" \
     "$(cd "$JT" && find . -type f | sed 's|^\./|job/tmp/|')" "$(sed -n 's/^[^ ]* [^ ]* \(job\/tmp\/.*\)/\1/p' "$ARCHD/MANIFEST")"
 eq_ "the archive holds what a pass held before trees were left out" \
-    "LINKS|MANIFEST|MANIFEST.sha256|README.md|RESULT|claude-projects|job|koto|teardown.json|unit-cost.json" "$(LC_ALL=C ls "$ARCHD" | tr '\n' '|' | sed 's/|$//')"
+    "MANIFEST|MANIFEST.sha256|README.md|RESULT|claude-projects|job|koto|teardown.json|unit-cost.json" "$(LC_ALL=C ls "$ARCHD" | tr '\n' '|' | sed 's/|$//')"
 confirm_archive
 [ "$CRC" = 0 ] && [ "$COUT" = teardown-confirmed ] && ok "and confirm passes it" || bad "and confirm passes it" "exit $CRC: $COUT ($CWHY)"
 

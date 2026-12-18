@@ -243,8 +243,7 @@ ac_manifest() {
         printf '%s %s %s\n' "$h" "$(wc -c <"$1/$rel" | tr -d ' ')" "$rel" >>"$1/MANIFEST.new"
     done <"$2/copies"
     # A symbolic link is recorded as `link <sha256 of its text> <path>`, never
-    # read through: no file is hashed or copied for it. Its text is in LINKS
-    # when the caller copied <s>/linkrec there.
+    # read through: no file is hashed or copied for it.
     if [ -s "$2/linkrec" ]; then
         while IFS='	' read -r rel src; do
             printf 'link %s %s\n' "$(printf '%s' "$src" | ac_sha256)" "$rel" >>"$1/MANIFEST.new"

@@ -113,7 +113,7 @@
 #       which never follows a symbolic link: a link is skipped, and none is
 #       read through. Every link found in a project directory, a koto session
 #       or the job's tmp/ is recorded in the MANIFEST as `link <sha256 of its
-#       text> <path>` and in LINKS as `<path><TAB><its text>`. The README
+#       text> <path>`. The README
 #       lists every directory taken, every one skipped with its reason
 #       (`cwd outside the instance`, or a directory that is itself a link)
 #       and every link skipped inside one. The verdict's transcript must be
@@ -969,12 +969,9 @@ jq -n -c --arg topic "$TOPIC" --arg name "$INAME" --arg path "$IPATH" --arg job 
             elif $d == "invalid" then {dispatch_id: null, reason: "invalid input"}
             else {dispatch_id: $d, reason: null} end)}' >"$T/teardown.json" || refused "cannot write teardown.json"
 copy_file "$T/teardown.json" teardown.json
-# The links found, as their text: LINKS lists `<path><TAB><link text>`, and the
-# MANIFEST has a `link` line for each. Nothing a link points at is read.
-if [ -s "$T/linkrec" ]; then
-    say "recorded $(wc -l <"$T/linkrec" | tr -d ' ') symbolic links, not followed"
-    cp "$T/linkrec" "$T/LINKS.src" && copy_file "$T/LINKS.src" LINKS
-fi
+# The links found: the MANIFEST gets a `link` line for each. Nothing a link
+# points at is read.
+[ -s "$T/linkrec" ] && say "recorded $(wc -l <"$T/linkrec" | tr -d ' ') symbolic links, not followed"
 ac_manifest "$ARCH" "$T" || refused "$AC_WHY"
 # A reused archive keeps what an earlier pass copied that this one did not (a
 # file gone from the instance since): its old MANIFEST line stands, the file
