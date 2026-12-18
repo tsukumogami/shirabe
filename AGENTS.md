@@ -195,6 +195,46 @@ names the fields. A skip that is not expected gets fixed instead.
 `scripts/check-whole-suite-skip.sh` enforces all of this, and runs as the
 `check-whole-suite-skip` entry of `scripts/ci/static-checks.list`.
 
+## A Disabled Case
+
+When one case can't run until an issue is fixed (a race on loaded runners,
+an upstream bug), disable that case, not the suite, with `case_disabled`
+from `scripts/lib/case-disabled.sh`:
+
+```bash
+. "$(dirname "$0")/../../../scripts/lib/case-disabled.sh" || exit 1
+
+if case_disabled 15 tsukumogami/shirabe#2546 "the reconcile pass races on loaded runners"; then
+    :
+else
+    # ... the case, kept so re-enabling it is one edit ...
+fi
+```
+
+It prints one line, `DISABLED <case-id>: <issue-ref> <reason>`, and returns
+0. The case id is one word with no blank or colon, and the reason can't be
+empty. The ref is `#<n>` or `<owner>/<repo>#<n>`: `<n>` is digits with no
+leading zero, owner and repo start with a letter or digit and hold only
+letters, digits and `. _ -`, and the owner must be this repository's. Quote a
+`#<n>` ref, which the shell otherwise reads as a comment, and write it as a
+literal: a ref built from a variable fails the check below. Any other call
+ends the suite as a failure.
+
+Every launcher counts the marker in its summary's `disabled` column, whatever
+the suite's result. In CI, `scripts/check-disabled-cases.sh` looks up each
+named issue, and once one closes it prints a warning naming the case, the
+issue and the file and line; the job still passes. That warning means the
+fix has landed: re-enable the case. A ref it can't check (not a literal,
+outside the grammar, another owner's) or a lookup that fails (a deleted or
+transferred issue, a rate limit) fails the job. The check needs a token and
+runs as its own step of `ci-static.yml`; its offline test runs as the
+`check-disabled-cases` entry of `scripts/ci/static-checks.list`.
+
+Only `case_disabled` prints a `DISABLED` line: `check-whole-suite-skip.sh`
+refuses an echo, printf or heredoc that prints one by hand. Reviewers: read a
+change that adds, removes or edits a `case_disabled` call as a change to test
+policy, the same as a change to the case's assertions.
+
 ## Suites That Ask the Owner
 
 A skill that puts questions to the owner, such as `/pending`, is tested

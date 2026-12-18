@@ -8,7 +8,13 @@
 # a .py; suite_skip inside ( ), $( ) and a pipeline; suite_skip in a file that
 # sources neither helper; a whole-class Python skip without the shim; and a
 # list entry, in scripts/ci/ and in scripts/bash-floor/, whose skipping step is
-# not last, directly or through a test library it sources.
+# not last, directly or through a test library it sources; and a DISABLED
+# line printed by hand (echo, a printf format or argument, a line after a
+# newline in a format, one sent to stderr, a cat heredoc to stdout).
+#
+# Rule 7 passes the helper itself, a case_disabled call, a fixture heredoc or
+# print written to a file, and DISABLED text in a comment, in an assertion's
+# quoted text, or not at the start of the printed line.
 #
 # And what it passes: a migrated suite; a per-case SKIP followed by more
 # cases; a rest-of-suite SKIP that ends with the real result; the old pattern
@@ -131,6 +137,29 @@ refused "a suite that skips through a test library it sources" scripts/ci/x.list
 put a/py_test.py 'import suite_skip<NL>suite_skip.main()'
 put scripts/ci/x.list 'e | pr | * | - | python3 a/py_test.py && bash a/runs_test.sh'
 refused "a Python suite through the shim" scripts/ci/x.list "a step that can skip (a/py_test.py)"
+
+echo "== rule 7: a DISABLED line printed by hand =="
+CD='. "$(dirname "$0")/../scripts/lib/case-disabled.sh" || exit 1'
+root; put a/x_test.sh 'echo "DISABLED 3: #12 flaky"<NL>echo ok'
+refused "a stray DISABLED echo" a/x_test.sh "a/x_test.sh:1: a DISABLED line printed by hand"
+root; put a/x_test.sh "printf 'DISABLED %s: %s %s\n' 3 '#12' flaky"
+refused "a stray DISABLED printf format" a/x_test.sh "a/x_test.sh:1: a DISABLED line printed by hand"
+root; put a/x_test.sh "printf '%s\n' \"DISABLED 3: #12 flaky\""
+refused "a printf argument that is a DISABLED line" a/x_test.sh "a/x_test.sh:1: a DISABLED line"
+root; put a/x_test.sh "printf 'ok\nDISABLED 3: #12 flaky\n'"
+refused "a DISABLED line after a newline in a format" a/x_test.sh "a/x_test.sh:1: a DISABLED line"
+root; put a/x_test.sh 'echo "DISABLED 3: #12 flaky" >&2'
+refused "a DISABLED echo sent to stderr, which a launcher's log holds too" a/x_test.sh "a/x_test.sh:1: a DISABLED line"
+root; put a/tool.sh "cat <<EOF<NL>ok<NL>DISABLED 3: #12 flaky<NL>EOF"
+refused "a cat heredoc to stdout, even outside a suite" a/tool.sh "a/tool.sh:3: a DISABLED line printed by hand"
+root; put scripts/lib/case-disabled.sh "case_disabled() { printf 'DISABLED %s: %s %s\n' \"\$1\" \"\$2\" \"\$3\"; }"
+passed "the helper itself" scripts/lib/case-disabled.sh
+root; put a/x_test.sh "$CD<NL>if case_disabled 3 '#12' \"flaky on loaded runners\"; then<NL>    :<NL>else<NL>    echo ok<NL>fi"
+passed "a case_disabled call" a/x_test.sh
+root; put a/x_test.sh "cat > \"\$T/s.sh\" <<'EOF'<NL>DISABLED 3: #12 flaky<NL>EOF<NL>echo 'DISABLED 3: #12 flaky' > \"\$T/log\"<NL>printf '%s\n' 'DISABLED 4: #13 slow' >>\"\$T/log\""
+passed "a fixture heredoc or print written to a file" a/x_test.sh
+root; put a/x_test.sh '# was: echo "DISABLED 3: #12 flaky"<NL>has_line "the marker" "$out" "DISABLED 3: #12 flaky"<NL>echo "not DISABLED here"'
+passed "a comment, an assertion's quoted text, and DISABLED not starting the line" a/x_test.sh
 
 echo "== what passes =="
 root; put a/x_test.sh "$SRC<NL>command -v jq >/dev/null 2>&1 || suite_skip \"jq not on PATH\"<NL>echo ok"
