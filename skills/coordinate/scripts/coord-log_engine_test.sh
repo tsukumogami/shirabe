@@ -21,7 +21,7 @@
 # table's verdict as its exit status, and reads the table alone for a run with
 # no pair recorded or a pair for another structure.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, which CI asserts first.
+# Needs koto and jq; skips itself (exit 87) without koto, which CI asserts first.
 # Usage: bash skills/coordinate/scripts/coord-log_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -29,7 +29,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/coord-log-engine.XXXXXX") || exit 1

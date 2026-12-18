@@ -22,8 +22,9 @@
 # printing its own PASS/FAIL line and running `[ "$FAIL" -eq 0 ]`.
 
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
+. "$REPO_ROOT/scripts/lib/suite-skip.sh" || exit 1
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the

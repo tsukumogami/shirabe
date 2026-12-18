@@ -93,8 +93,7 @@ TEMPLATE="$(cd -P "$SCRIPT_DIR/.." && pwd -P)/koto-templates/skill-session.md"
 BASH_BIN=$(command -v "${BASH:-bash}")
 
 skip() {
-    echo "SKIP: $*; no case ran"
-    exit 0
+    suite_skip "$*; no case ran"
 }
 die() {
     echo "FAIL: $*" >&2

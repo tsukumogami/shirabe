@@ -524,8 +524,9 @@
 # `suites` is the summary the command left at $SHIRABE_SUITE_SUMMARY, which the
 # supervisor sets to <head dir>/<index>-<id>.suites.json for each command and
 # clears before it starts, so a file an earlier run left is never read: an
-# object of four string arrays, passed, failed, running and not_started, or
-# null when the command wrote none (or wrote something else).
+# object of four string arrays, passed, failed, running and not_started, with
+# a fifth, self_skipped, when the command wrote one, or null when the command
+# wrote none (or wrote something else).
 # check-verification.sh ranks the verdict on outcome (its header has the
 # order): a failed record exits 1, a timed-out one exits 5 when the
 # hosted-of-record route is open and 4 when it isn't.
@@ -1326,15 +1327,21 @@ consume_request() {
 # --- --supervise ---------------------------------------------------------------------
 
 # suites_of <file>: the suite summary a command left at <file>, compact, when
-# it is one object of the four string arrays; null otherwise (no file, a file
-# that doesn't parse, or one of another shape).
+# it is one object of the four string arrays, and of a fifth, self_skipped,
+# when it has one (check-skill.sh writes it for the suites that skipped
+# themselves); null otherwise (no file, a file that doesn't parse, or one of
+# another shape).
 suites_of() {
     local s
     [ -f "$1" ] || { echo null; return 0; }
-    s=$(jq -cs 'if length == 1 and (.[0] | type) == "object"
+    s=$(jq -cs 'def strs($o; $k): ($o[$k] | type) == "array" and all($o[$k][]; type == "string");
+                if length == 1 and (.[0] | type) == "object"
                    and ([.[0] as $o | ("passed", "failed", "running", "not_started") as $k
-                         | ($o[$k] | type) == "array" and all($o[$k][]; type == "string")] | all)
-                then .[0] | {passed, failed, running, not_started} else null end' "$1" 2>/dev/null)
+                         | strs($o; $k)] | all)
+                   and ((.[0] | has("self_skipped") | not) or strs(.[0]; "self_skipped"))
+                then .[0] | {passed, failed, running, not_started}
+                     + (if has("self_skipped") then {self_skipped} else {} end)
+                else null end' "$1" 2>/dev/null)
     printf '%s\n' "${s:-null}"
 }
 

@@ -22,12 +22,12 @@
 # pull requests, and a malformed or missing value is refused (64) with
 # nothing printed; with none of them the block is as before.
 #
-# Needs koto and jq; SKIPs (exit 0) without one, which run-tests.sh --engine
+# Needs koto and jq; skips itself (exit 87) without one, which run-tests.sh --engine
 # turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-for b in koto jq; do command -v "$b" >/dev/null 2>&1 || { echo "SKIP: $b not on PATH"; exit 0; }; done
+for b in koto jq; do command -v "$b" >/dev/null 2>&1 || suite_skip "$b not on PATH"; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/render-result-engine.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */render-result-engine.*) rm -rf "$T" ;; esac'

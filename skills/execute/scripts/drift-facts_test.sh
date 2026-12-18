@@ -45,7 +45,7 @@ NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 command -v jq  >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 [ -x "$SCRIPT" ] || { echo "FAIL: $SCRIPT is missing or not executable" >&2; exit 1; }
 

@@ -55,7 +55,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 export HOME="$T/home" XDG_STATE_HOME="$T/state" XDG_DATA_HOME="$T/data" KOTO_REQUESTS="$T/requests"
 unset TEARDOWN_ARCHIVE_DIR TEARDOWN_KOTO_SESSIONS TEARDOWN_CLAUDE_HOME NIWA_REAP_KEY NIWA_SESSION_ID NIWA_INSTANCE_PATH

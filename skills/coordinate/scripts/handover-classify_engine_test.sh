@@ -32,7 +32,7 @@
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME and KOTO_HOME,
 # every KOTO_SESSION_* name and KOTO_SESSIONS_BASE unset, and the store
-# asserted under the scratch directory. Needs koto, jq and git; SKIPs (exit 0)
+# asserted under the scratch directory. Needs koto, jq and git; skips itself (exit 87)
 # without one, which run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/handover-classify_engine_test.sh
 set -uo pipefail
