@@ -96,7 +96,7 @@ PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
 for f in teardown-ask.sh teardown-act.sh unit-files.sh; do cp "$HERE/$f" "$S/$f"; done
-for f in dispatch-common.sh archive-common.sh teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh \
+for f in dispatch-common.sh archive-common.sh teardown-inventory.sh inventory-common.sh github-refs.sh coord-log.sh \
     coord-verdict.sh teardown-handoff.sh teardown-locate.sh teardown-pass.sh teardown-defect.sh teardown-row-gate.sh unit-cost.sh; do
     cp "$HERE/$f" "$S/$f"
 done

@@ -77,9 +77,7 @@
 #               and `topic <topic>`, so the destroy acts on the instance that
 #               was inventoried and nothing else. The state's gate checks the
 #               stored verdict against the seal, so it can't be edited after
-#               the fact, and the destroy directive reads it through
-#               teardown-verdict.sh, which also refuses a destroy entered by a
-#               directed transition (koto#251). When niwa's listing was read
+#               the fact (no state reads it any more). When niwa's listing was read
 #               and parsed and holds no instance for the topic, the verdict is
 #               `absent`, `instance -`, `topic <topic>` and nothing more: the
 #               worker's instance is already gone. A listing that can't be

@@ -113,7 +113,7 @@ PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
 for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh leg-origin.sh origin-hold.sh \
-    teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh dispatch-worker.sh render-brief.sh \
+    teardown-inventory.sh inventory-common.sh github-refs.sh coord-log.sh dispatch-worker.sh render-brief.sh \
     state-common.sh; do
     cp "$HERE/$f" "$S/$f"
 done

@@ -528,11 +528,10 @@ if [ "${1-}" = read ]; then
 fi
 exec bash "$(dirname "$0")/teardown-handoff.real.sh" "$@"
 EOF
-# The inventory answers absent (5): niwa lists no instance for the topic.
-cat >"$TS/teardown-verdict.sh" <<'EOF'
+# The locator answers absent (5): niwa lists no instance for the topic.
+cat >"$TS/teardown-locate.sh" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = read ] || exit 64
-printf 'absent\ntopic %s\n' "$(cat "$TH_ST/topic")"
+printf 'absent\n'
 exit 5
 EOF
 # coord-log.sh: a file seal stores the file under ctx/<key>; a token seal is
