@@ -54,6 +54,11 @@ on:
       - 'scripts/session-role.sh'
       - 'scripts/doc-shadow-check.sh'
       - 'scripts/review-events.sh'
+      # The template-waits check, and the one template outside skills/ it
+      # reads.
+      - 'scripts/check-template-waits.sh'
+      - 'scripts/check-template-waits_test.sh'
+      - 'koto-templates/**'
       - 'references/**'
       - 'scripts/lib/**'
       - 'crates/**'

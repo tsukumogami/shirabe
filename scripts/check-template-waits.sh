@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# check-template-waits.sh -- hold every koto template state to its row in
+# references/template-waits.tsv.
+#
+# koto 0.56.0 lets a template state carry a `wait:` list, which koto records
+# as the session's declared wait on every tick that ends in the state. The TSV
+# classifies every state of shirabe's templates, one row per (template path,
+# state), and this check compiles each template the TSV names with the koto on
+# PATH and compares the compiled `.states` with the rows. It reads compiled
+# JSON rather than template source, so koto stays the only owner of the
+# template-to-JSON mapping, and compiling proves each template compiles on
+# that koto.
+#
+# The TSV starts with the header line
+#   template<TAB>state<TAB>category<TAB>wait_json<TAB>reason<TAB>agent_option
+# and every other non-blank line is a row:
+#   template      the template's path, relative to the root
+#   state         the state's name
+#   category      marked, listed or not-waiting
+#   wait_json     for a marked row, the state's compiled `.wait` as compact
+#                 JSON; empty otherwise
+#   reason        for a listed row, terminal or never-ticked; empty otherwise
+#   agent_option  3 or 4 on a state that waits on a target only the agent
+#                 knows; empty otherwise
+#
+# Rules, each reported as `check-template-waits: <rule>: <template> <state>`:
+#   unclassified       a compiled state has no row
+#   unknown-state      a row names no state of its template
+#   renamed            a template has exactly one unclassified state and
+#                      exactly one row naming no state: one rename, reported
+#                      once under the new name
+#   duplicate-row      a (template, state) pair has more than one row
+#   bad-category       the category is none of the three
+#   bad-json           a marked row's wait_json isn't a JSON list, or an
+#                      unmarked row has one
+#   bad-reason         a listed row's reason is neither terminal nor
+#                      never-ticked, or an unlisted row has a reason
+#   bad-option         agent_option is neither empty, 3 nor 4
+#   next-instruction   a row's list holds a next-instruction item beside
+#                      others: next-instruction is a person's reply, so it is
+#                      the whole list or absent
+#   signal             a row's item names a signal other than the watcher
+#                      wait-watch on /coordinate's wait and wait_leg
+#   marker-mismatch    a marked state's compiled wait differs from its row
+#   unexpected-marker  a state whose row isn't marked carries a wait
+#   not-terminal       a row listed as terminal names a state that isn't
+# A row that breaks the next-instruction or signal rule isn't compared with
+# its compiled wait as well, so one wrong row is one finding.
+#
+# Usage: scripts/check-template-waits.sh [--root <dir>]
+#
+# --root is the tree to check (default: the repository this script is in).
+# The TSV and every template path are read under it, so a test can run the
+# check on a mutated copy.
+#
+# Exit codes:
+#   0  every state agrees with its row
+#   1  a rule fails (one line per finding on stderr)
+#   2  the check couldn't decide: no koto or jq, a template that doesn't
+#      compile, or a TSV that can't be read or has the wrong header
+#   64 usage
+#
+# bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
+
+set -uo pipefail
+
+PROG=check-template-waits
+die2() { echo "$PROG: $*" >&2; exit 2; }
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --root)
+            [ $# -ge 2 ] || { echo "usage: $0 [--root <dir>]" >&2; exit 64; }
+            ROOT=$2; shift 2 ;;
+        *) echo "usage: $0 [--root <dir>]" >&2; exit 64 ;;
+    esac
+done
+
+TSV="$ROOT/references/template-waits.tsv"
+HEADER=$(printf 'template\tstate\tcategory\twait_json\treason\tagent_option')
+
+command -v jq >/dev/null 2>&1 || die2 "jq is not on PATH"
+command -v koto >/dev/null 2>&1 || die2 "koto is not on PATH; the check compiles the templates with it"
+[ -r "$TSV" ] || die2 "cannot read $TSV"
+[ "$(head -1 "$TSV")" = "$HEADER" ] || die2 "$TSV does not start with the header line"
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/check-template-waits.XXXXXX") || die2 "mktemp failed"
+trap 'rm -rf "$T"' EXIT
+
+# The rows as JSON objects, one per line.
+tail -n +2 "$TSV" | jq -R -c '
+    select(length > 0)
+    | split("\t")
+    | {t: .[0], s: (.[1] // ""), cat: (.[2] // ""), json: (.[3] // ""),
+       reason: (.[4] // ""), opt: (.[5] // ""), fields: length}
+' >"$T/rows.jsonl" || die2 "cannot parse the rows of $TSV"
+if [ "$(jq -s '[.[] | select(.fields != 6)] | length' "$T/rows.jsonl")" != 0 ]; then
+    die2 "$TSV has a row without exactly six tab-separated fields"
+fi
+
+# Every template the TSV names, compiled; its states as JSON objects.
+: >"$T/states.jsonl"
+for tpl in $(jq -r '.t' "$T/rows.jsonl" | sort -u); do
+    [ -r "$ROOT/$tpl" ] || die2 "cannot read the template $tpl"
+    compiled=$(cd "$ROOT" && koto template compile "$tpl" 2>"$T/compile.err") \
+        || die2 "$tpl does not compile: $(tail -1 "$T/compile.err")"
+    [ -r "$compiled" ] || die2 "koto template compile printed no readable path for $tpl"
+    jq -c --arg t "$tpl" '
+        .states | to_entries[]
+        | {t: $t, s: .key, wait: (.value.wait // null), terminal: (.value.terminal // false)}
+    ' "$compiled" >>"$T/states.jsonl" || die2 "cannot read the compiled states of $tpl"
+done
+
+jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" '
+    def find($rule; $t; $s): "\($rule)\t\($t)\t\($s)";
+    def allowed_signal($t; $s; $sig):
+        $sig == {kind: "watcher", name: "wait-watch"}
+        and $t == "skills/coordinate/koto-templates/coordinate.md"
+        and ($s == "wait" or $s == "wait_leg");
+
+    ($rows | map(.t) | unique) as $templates
+    | ($rows | group_by([.t, .s])) as $groups
+    # duplicates
+    | ($groups[] | select(length > 1) | .[0] | find("duplicate-row"; .t; .s)),
+    # coverage, per template
+    ( $templates[] as $t
+      | ([$states[] | select(.t == $t) | .s]) as $cs
+      | ([$rows[] | select(.t == $t) | .s] | unique) as $rs
+      | ($cs - $rs) as $un
+      | ($rs - $cs) as $stale
+      | if ($un | length) == 1 and ($stale | length) == 1 then
+            find("renamed"; $t; $un[0])
+        else
+            ($un[] | find("unclassified"; $t; .)),
+            ($stale[] | find("unknown-state"; $t; .))
+        end ),
+    # each classified state, by its first row
+    ( $groups[] | .[0] as $r
+      | ([$states[] | select(.t == $r.t and .s == $r.s)] | first) as $c
+      | select($c != null)
+      | if ($r.cat | IN("marked", "listed", "not-waiting") | not) then
+            find("bad-category"; $r.t; $r.s)
+        else
+            ( if $r.cat == "listed" then
+                  (if ($r.reason | IN("terminal", "never-ticked")) then empty
+                   else find("bad-reason"; $r.t; $r.s) end),
+                  (if $r.reason == "terminal" and ($c.terminal != true)
+                   then find("not-terminal"; $r.t; $r.s) else empty end)
+              elif $r.reason != "" then find("bad-reason"; $r.t; $r.s)
+              else empty end ),
+            ( if ($r.opt | IN("", "3", "4")) then empty
+              else find("bad-option"; $r.t; $r.s) end ),
+            ( if $r.cat == "marked" then
+                  ($r.json | try fromjson catch "\u0000bad") as $w
+                  | if ($w | type) != "array" then find("bad-json"; $r.t; $r.s)
+                    elif ([$w[] | select(.kind == "next-instruction")] | length) > 0
+                         and $w != [{kind: "next-instruction"}] then
+                        find("next-instruction"; $r.t; $r.s)
+                    elif ([$w[] | select(has("signal")) | .signal
+                           | select(allowed_signal($r.t; $r.s; .) | not)] | length) > 0 then
+                        find("signal"; $r.t; $r.s)
+                    elif $w != $c.wait then find("marker-mismatch"; $r.t; $r.s)
+                    else empty end
+              elif $r.json != "" then find("bad-json"; $r.t; $r.s)
+              elif $c.wait != null then find("unexpected-marker"; $r.t; $r.s)
+              else empty end )
+        end )
+' >"$T/findings.tsv" || die2 "the comparison failed"
+
+if [ -s "$T/findings.tsv" ]; then
+    while IFS="	" read -r rule tpl state; do
+        echo "$PROG: $rule: $tpl $state" >&2
+    done <"$T/findings.tsv"
+    exit 1
+fi
+exit 0
