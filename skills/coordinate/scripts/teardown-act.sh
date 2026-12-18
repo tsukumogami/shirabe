@@ -44,11 +44,15 @@
 #       record (state-entry.sh). The pass asks niwa once more when this exits 0.
 #
 # Output: progress lines, then one last line `teardown-act: acted: <what>`,
-# `teardown-act: no act: <why>` or `teardown-act: lineage: <why>`.
+# `teardown-act: no act: <why>`, `teardown-act: could not check: <why>` or
+# `teardown-act: lineage: <why>`.
 #
 # Exit codes: 0 at least one act ran and succeeded; 1 no act ran or none
-# succeeded; 13 the lineage doesn't match; 2 the answer could not be read or
-# the workspace root could not be found; 64 usage.
+# succeeded; 5 what a clone holds could not be checked (git ls-files,
+# hash-object or diff-index failed, the hashes don't match the files one for
+# one, or the unit's file list exists and can't be read), so no further act
+# ran; 13 the lineage doesn't match; 2 the answer
+# could not be read or the workspace root could not be found; 64 usage.
 #
 # Environment: NIWA, KOTO, GH and GIT name the tools (tests); TEARDOWN_ACT_SECS
 # (each git or niwa call's bound, default 120). bash 3.2.
@@ -209,6 +213,11 @@ clone_dir() {
 ACTED="" DONE=0
 note_act() { ACTED="${ACTED:+$ACTED; }$1"; DONE=$((DONE + 1)); entry "acted on $INSTANCE: $1."; say "$1"; }
 note_no() { ACTED="${ACTED:+$ACTED; }no act: $1"; entry "no act on $INSTANCE: $1."; say "no act: $1"; }
+# cannot_check <why>: a step that reads what the worker left failed, so what is
+# uncommitted is unknown. Reading every file as unchanged would treat real
+# work as clean, so the act stops here, with no further act and exit 5: the
+# pass leaves the unit live and removes nothing.
+cannot_check() { entry "no act on $INSTANCE: could not check: $1."; say "could not check: $1"; exit 5; }
 
 # commit_dirty <repo> <dir> <branch>: 0 committed (or nothing left to commit),
 # 1 refused or failed. Only plumbing that applies no filter runs on the
@@ -220,8 +229,11 @@ commit_dirty() {
     cur=$(hg "$d" symbolic-ref --short -q HEAD 2>/dev/null) || cur=""
     [ "$cur" = "$b" ] || { note_no "$repo has $cur checked out, not the unit's branch $b"; return 1; }
     # The tracked regular files, as the index has them: sha, then path.
-    hg "$d" ls-files -s -z 2>/dev/null | tr '\0' '\n' \
-        | awk -F'\t' '{ split($1, a, " "); if (a[3] == 0 && (a[1] == "100644" || a[1] == "100755")) print a[2] "\t" $2 }' >"$T/index"
+    hg "$d" ls-files -s -z >"$T/lsfiles0" 2>"$T/git.out" \
+        || cannot_check "git ls-files failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"
+    tr '\0' '\n' <"$T/lsfiles0" \
+        | awk -F'\t' '{ split($1, a, " "); if (a[3] == 0 && (a[1] == "100644" || a[1] == "100755")) print a[2] "\t" $2 }' >"$T/index" \
+        || cannot_check "the index of $repo could not be read"
     : >"$T/present"; : >"$T/deleted"
     while IFS=$'\t' read -r sha p; do
         case "$p" in '' | /* | ../* | */../* | .. | -*) continue ;; esac
@@ -232,22 +244,42 @@ commit_dirty() {
     # Tracked files whose content differs from the index entry.
     : >"$T/changed"
     if [ -s "$T/present" ]; then
-        hg_in "$d" hash-object --no-filters --stdin-paths <"$T/present" >"$T/hashes" 2>/dev/null || { note_no "git hash-object failed in $repo"; return 1; }
+        hg_in "$d" hash-object --no-filters --stdin-paths <"$T/present" >"$T/hashes" 2>"$T/git.out" \
+            || cannot_check "git hash-object failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"
+        [ "$(grep -c . "$T/hashes")" = "$(grep -c . "$T/present")" ] \
+            || cannot_check "git hash-object gave $(grep -c . "$T/hashes") hashes for $(grep -c . "$T/present") files in $repo"
         # The hashes come back one per line in the order of the paths; read
         # the two side by side (no paste: a host may not have it).
         while IFS= read -r sha <&3 && IFS= read -r p <&4; do
-            grep -qxF "$sha	$p" "$T/index" || printf '%s\n' "$p" >>"$T/changed"
+            grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$' <<<"$sha" || cannot_check "git hash-object gave no hash for a file in $repo"
+            grep -qxF "$sha	$p" "$T/index"
+            case $? in
+                0) ;;
+                1) printf '%s\n' "$p" >>"$T/changed" ;;
+                *) cannot_check "the hashes of $repo could not be compared" ;;
+            esac
         done 3<"$T/hashes" 4<"$T/present"
     fi
     # Untracked files the unit's record lists, when they are regular files.
-    "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null | sed -n "s|^$repo/||p" | sort -u >"$T/listed"
+    # A list that doesn't exist names none; one that exists and can't be read
+    # leaves what to add unknown.
+    : >"$T/uf"
+    "$KOTO" context exists "$SESSION" "coord/unit_files/$TOPIC" >/dev/null 2>&1
+    case $? in
+        0) "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" >"$T/uf" 2>/dev/null || cannot_check "the unit's file list can't be read" ;;
+        1) ;;
+        *) cannot_check "the unit's file list can't be checked" ;;
+    esac
+    sed -n "s|^$repo/||p" "$T/uf" | sort -u >"$T/listed"
     : >"$T/listed_ok"
     while IFS= read -r p; do
         case "$p" in '' | /* | ../* | */../* | .. | -*) refused="$refused $p"; continue ;; esac
         [ -f "$d/$p" ] && [ ! -L "$d/$p" ] && printf '%s\n' "$p" >>"$T/listed_ok"
     done <"$T/listed"
     # Paths already staged, which the commit takes as they stand.
-    hg "$d" diff-index --cached --name-only -z HEAD 2>/dev/null | tr '\0' '\n' >"$T/staged"
+    hg "$d" diff-index --cached --name-only -z HEAD >"$T/staged0" 2>"$T/git.out" \
+        || cannot_check "git diff-index failed in $repo: $(tail -n 1 "$T/git.out" | clean 200)"
+    tr '\0' '\n' <"$T/staged0" >"$T/staged"
     sort -u "$T/changed" "$T/deleted" "$T/listed_ok" "$T/staged" | sed '/^$/d' >"$T/paths"
     while IFS= read -r p; do
         secret_name "$p" && refused="$refused $p"

@@ -139,6 +139,19 @@ case " $* " in
         touch "$STUB/acted"
         exit 0 ;;
 esac
+# A git subcommand a case names in $STUB/git-fails fails, as on a host where
+# it can't run; $STUB/git-short makes hash-object --stdin-paths give one hash
+# however many paths it is handed.
+if [ -s "$STUB/git-fails" ]; then
+    case " $* " in *" $(cat "$STUB/git-fails") "*)
+        echo "git $* [failed]" >>"$STUB/gitlog"; echo "fatal: cannot run" >&2; exit 128 ;;
+    esac
+fi
+if [ -e "$STUB/git-short" ]; then
+    case " $* " in *" hash-object "*" --stdin-paths "*)
+        echo "git $* [short]" >>"$STUB/gitlog"; "$REAL_GIT" "$@" | head -n 1; exit 0 ;;
+    esac
+fi
 echo "git $*" >>"$STUB/gitlog"
 exec "$REAL_GIT" "$@"
 EOF
@@ -268,6 +281,24 @@ case "$PG" in *"--git-dir="*) ok "the push is made from a repository of the pass
 case "$PG" in *"$IP"*) bad "the push never names the clone" "$PG" ;; *) ok "the push never names the clone" ;; esac
 case "$PG" in *"http.proxy"*|*"evil.invalid"*) bad "the clone's own settings are not passed" "$PG" ;; *) ok "the clone's own settings are not passed" ;; esac
 case "$(entries)" in *"committed 2 path(s) of gadgets on feat/w5"*"pushed feat/w5 of gadgets"*) ok "the commit and the push are Teardown held entries" ;; *) bad "the commit and the push are Teardown held entries" "$(entries)" ;; esac
+
+echo "== a change check that can't run stops the pass, and nothing is removed =="
+for how in hash-object ls-files diff-index short; do
+    setup acme/gadgets '{"repo":"gadgets","kind":"uncommitted changes","detail":"1 file on feat/w5"}'
+    clone gadgets
+    printf 'two\n' >"$IP/gadgets/a.txt"
+    if [ "$how" = short ]; then touch "$STUB/git-short"; else printf '%s' "$how" >"$STUB/git-fails"; fi
+    pass
+    rm -f "$STUB/git-fails" "$STUB/git-short"
+    eq "$how: the pass exits 5, could not check, asked again later" 5 "$RC"
+    case "$LAST" in *"could not check"*) ok "$how: the last line says it could not check" ;; *) bad "$how: the last line says it could not check" "$LAST" ;; esac
+    eq "$how: no commit and no push ran, and niwa was asked once" "0 0 1" "$(grep -c ' commit-tree ' "$STUB/gitlog") $(grep -c ' push ' "$STUB/gitlog") $(cleanup_calls)"
+    eq "$how: no forced ask and no destroy" "0 0" "$(count_log 'discard-unpushed') $(count_log '^niwa destroy')"
+    eq "$how: nothing was committed in the clone" 1 "$("$REAL_GIT" -C "$IP/gadgets" rev-list --count HEAD)"
+    eq "$how: the change is still in the worktree" two "$(cat "$IP/gadgets/a.txt")"
+    case "$(entries)" in *"could not check"*) ok "$how: a Teardown held entry says it could not check" ;; *) bad "$how: a Teardown held entry says it could not check" "$(entries)" ;; esac
+    left_held "$how"
+done
 
 echo "== a path that looks like a secret refuses the commit =="
 for secret in .env server.pem api_key.txt credentials.json; do
