@@ -228,12 +228,13 @@ jq -e '(.states.destroy.directive | test("clear the Pull request cell of a merge
     && pass "destroy orders the cell, --retire, then destroyed, and names each pass exit" \
     || fail "destroy orders the cell, --retire, then destroyed, and names each pass exit"
 # The teardown is not gated on the posture: the template has no posture
-# teardown dimension, no `reserved-step ... teardown` need kind and no
-# --teardown-of read.
+# teardown dimension and no --teardown-of read. (A session whose grant lacks
+# the step still names `reserved-step teardown`; that is an authority need,
+# not a removal's refusal, which ends at teardown_defect.)
 jq -e '(.states.posture_ask.accepts | has("teardown") | not)
-       and ([.states | to_entries[] | (.value | tostring)] | map(select(test("reserved-step <merge\\|release\\|close\\|teardown>|teardown-of|steps\\.teardown"))) | length == 0)' "$J" >/dev/null \
-    && pass "the posture has no teardown dimension, and nothing names a teardown reserved-step need" \
-    || fail "the posture has no teardown dimension, and nothing names a teardown reserved-step need"
+       and ([.states | to_entries[] | (.value | tostring)] | map(select(test("teardown-of|steps\\.teardown"))) | length == 0)' "$J" >/dev/null \
+    && pass "the posture has no teardown dimension and nothing reads --teardown-of" \
+    || fail "the posture has no teardown dimension and nothing reads --teardown-of"
 
 # The design's decision states and changed edges, as from>to pairs.
 EDGES='decision_next>decision_carry decision_next>decision_open decision_next>decision_answer
@@ -324,7 +325,7 @@ jq -e '.states.surface_check.accepts == null and (.states.wait.directive | conta
 jq -e '(.states.wait.directive | contains("`dropped`") and contains("message the worker to go on"))
        and ((.states.surface.directive + (.states.surface.details // ""))
             | contains("`dropped`") and contains("for the person who started this run") and contains("`--root`")
-              and test("a merge,\\s+close or release goes there")
+              and test("a teardown\\s+goes there like a merge, close or release")
               and (contains("Only a root coordinator") | not))' "$J" >/dev/null \
     && pass "wait and surface word need routing as surface_check does: dropped, --root, a merge, close or release to the dispatcher" \
     || fail "wait and surface word need routing as surface_check does: dropped, --root, a merge, close or release to the dispatcher"
