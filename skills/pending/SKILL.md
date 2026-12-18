@@ -199,9 +199,11 @@ decision listed as awaiting review, so step 4 presents it with the rest:
 shirabe question provisional --review <session>:<id> [--in <session>]
 ```
 
-A second `--review` of the same decision returns the same question. A run
-holds at most twenty open questions waiting on a person: past that, the
-review is refused. Report the refusal and leave the decision for a later
+A second `--review` of the same decision returns the same question. The
+review records this session's own undecided attempt first and cites it,
+since koto refuses a question to a person that cites none. A run holds at
+most twenty open needs waiting on a person, every kind counted: past that,
+the review is refused. Report the refusal and leave the decision for a later
 pass. To see reviewed and reversed ones with their answers, run
 `shirabe question provisional [--in <session>]`, and name each session whose
 decision an answer overturned (`overturned` is true).
