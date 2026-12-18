@@ -221,9 +221,14 @@ grep -q -- "question raise --in $S --content .* --key need/credential-[0-9a-f]\{
     && ok "  ... raised in the coordinator's session under the need's own key" || bad "  ... raised under the need's key" "$(cat "$SHIRABE_LOG")"
 : > "$SHIRABE_LOG"; check "reserved-step teardown https://github.com/acme/widgets/pull/12"
 eq "a teardown (the #2667 row) is raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
-: > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z"
-eq "a forced --to on a run (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
-eq "  ... worded for its row" "transition coordinate-manager-a-20260926T080000Z, reserved for a person" "$(cell)"
+: > "$SHIRABE_LOG"; check "reserved-step transition coordinate-manager-a-20260926T080000Z verification"
+eq "a wedged run's way forward (#2633), naming the state it skips, is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
+eq "  ... worded for its row with the state it skips" "transition coordinate-manager-a-20260926T080000Z past verification, reserved for a person" "$(cell)"
+check "reserved-step transition coordinate-manager-a-20260926T080000Z"
+eq "a way forward that doesn't name the state it skips is refused" "refused" "$(w | cut -d' ' -f1)"
+grep -qF "the state its way forward skips" "$T/err" && ok "  ... saying it must name the state it skips" || bad "  ... saying it must name the state it skips" "$(cat "$T/err")"
+check "reserved-step transition coordinate-manager-a-20260926T080000Z Not-A-State"
+eq "a skipped state that isn't a state name is refused" "refused" "$(w | cut -d' ' -f1)"
 : > "$SHIRABE_LOG"; check "reserved-step host /srv/ws/instance-3"
 eq "a host change teardown refused (#2633) is a reserved step, raised as a need" "accepted reserved-step coord-sid/000000000007" "$(w) $(q_of)"
 for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "reserved-step transition 'x y'" "reserved-step transition"; do
@@ -232,8 +237,12 @@ for bad in "reserved-step host relative/path" "reserved-step host /a/../b" "rese
 done
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
 eq "a merge routed to the dispatcher raises nothing" "0 none" "$(raised) $(q_of)"
-: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z"
-eq "a forced --to stays a person's under a bound grant, and is raised" "transition coordinate-manager-a-20260926T080000Z, reserved for a person coord-sid/000000000007" "$(cell) $(q_of)"
+: > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step transition coordinate-manager-a-20260926T080000Z verification"
+eq "a wedged run's way forward goes to the dispatcher under a bound grant, nothing raised" "transition coordinate-manager-a-20260926T080000Z past verification, for dispatcher ws+lead-coord 0 none" "$(cell) $(raised) $(q_of)"
+eq "  ... and a report item names it for the dispatcher" "transition coordinate-manager-a-20260926T080000Z dispatcher ws+lead-coord" \
+    "$(items | jq -r '.[0] | "\(.step) \(.target) \(.for)"')"
+: > "$SHIRABE_LOG"; checkp "$ROOT" "reserved-step transition coordinate-manager-a-20260926T080000Z verification"
+eq "  ... and to the person who started the run when nothing dispatched it, raised" "transition coordinate-manager-a-20260926T080000Z past verification, for the person who started this run coord-sid/000000000007" "$(cell) $(q_of)"
 SHIRABE_FAIL=1; export SHIRABE_FAIL
 check "credential NPM_TOKEN"
 eq "a raise that fails doesn't refuse the need" "0 accepted credential" "$RC $(w)"
@@ -249,11 +258,34 @@ HELD_MERGE=$(jq -c '. + {steps: {merge: {verdict: "permit", why: "niwa authority
     release: {verdict: "confirm", why: "no rule; defaultMode default", source: "workspace"}}}' <<<"$BOUND")
 fresh "$HELD_MERGE"
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step merge acme/widgets#12"
-eq "bound, the grant holds merge: refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+eq "bound, the grant holds merge: refused as the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
 grep -q "refused: merge acme/widgets#12 is this session's own step: its grant holds it (merge-pr)" "$T/err" \
     && ok "  ... with a reason naming merge-pr" || bad "  ... with a reason naming merge-pr" "$(cat "$T/err")"
 eq "  ... nothing raised, no report item, no stored need" "0 [] absent" \
     "$(raised) $(items) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
+# A blocked report resolved within the grant (classify_report's own_grant)
+# comes here straight from classify_report, naming its step there: the need
+# is read from that evidence, never from an older visit to surface, and the
+# fresh read decides it.
+# checkc <need>: a session entered from classify_report with that need.
+checkc() {
+    N=$((N + 1))
+    S="coordinate-roadmap-feat-n$N-20260926T080000Z"
+    log_new "$S" "$(roadmap_vars feat)"
+    printf '%s' "$BOUND" | koto context add "$S" coord/posture.json
+    log_to "$S" start surface
+    log_evidence "$S" surface '{"surfaced":"blocker","need":"credential STALE"}'
+    log_to "$S" surface classify_report
+    log_evidence "$S" classify_report "$(jq -nc --arg n "$1" '{classification: "blocked", resolve: "own_grant", need: $n}')"
+    log_to "$S" classify_report surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+}
+: > "$SHIRABE_LOG"; checkc "reserved-step merge acme/widgets#12"
+eq "own_grant: the step classify_report named, held by the grant, is the session's own" "0 own-step" "$RC $(w | cut -d' ' -f1)"
+eq "  ... nothing raised, no stored need" "0 absent" \
+    "$(raised) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
+: > "$SHIRABE_LOG"; checkc "reserved-step close acme/widgets#34"
+eq "own_grant: a step the grant doesn't hold is routed to the dispatcher, not taken" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step close acme/widgets#34"
 eq "bound, the grant doesn't hold close: to the dispatcher" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
 eq "  ... and a report item for the dispatcher it was routed to, nothing raised" '0 [{"kind":"need","step":"close","target":"acme/widgets#34","message":"close acme/widgets#34, for dispatcher ws+lead-coord","for":"dispatcher ws+lead-coord"}]' \
@@ -395,7 +427,7 @@ export HANDOFF_VERDICT="$VERDICT_OK"
 for link in "https://github.com/acme/widgets/pull/12#issuecomment-9001" "https://github.com/acme/widgets/pull/12" \
     "acme/widgets#12" "#12"; do
     tdcheck "reserved-step teardown $link"
-    eq "bound, the verdict's own worker ($link): refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+    eq "bound, the verdict's own worker ($link): refused as the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
     grep -q "refused: teardown $link is this session's own step: its grant holds it (the own-worker teardown rule)" "$T/err" \
         && ok "  ... with a reason naming the own-worker teardown rule" || bad "  ... with a reason naming the own-worker teardown rule" "$(cat "$T/err")"
     eq "  ... the fresh read was asked about worker d-77" 1 "$(asked_for d-77)"
@@ -482,7 +514,7 @@ unset HANDOFF_VERDICT HANDOFF_SLEEP FRESH_SLEEP NEED_CHECK_BUDGET_SECONDS NEED_R
 echo "== a lease force push is the session's own step =="
 for link in "https://github.com/acme/widgets/pull/12" "acme/widgets#12" "#12"; do
     : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step force-push $link"
-    eq "a force push need ($link) is refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+    eq "a force push need ($link) is refused as the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
     grep -q "refused: force-push $link is this session's own step" "$T/err" \
         && ok "  ... as the session's own step" || bad "  ... as the session's own step" "$(cat "$T/err")"
     grep -q -- "--message-file <a file holding the hook's message, written with the Write tool>" "$T/err" \
@@ -496,7 +528,7 @@ for link in "https://github.com/acme/widgets/pull/12" "acme/widgets#12" "#12"; d
         "$(raised) $(items) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
 done
 : > "$SHIRABE_LOG"; checkp - "reserved-step force-push #12"
-eq "niwa absent: a force push need is refused too, never a person's" "0 refused 0" "$RC $(w | cut -d' ' -f1) $(raised)"
+eq "niwa absent: a force push need is the session's own step too, never a person's" "0 own-step 0" "$RC $(w | cut -d' ' -f1) $(raised)"
 for bad in "reserved-step force-push https://github.com/acme/widgets/issues/12" "reserved-step force-push main" \
     "reserved-step force-push https://github.com/acme/widgets/pull/12#issuecomment-1"; do
     check "$bad"

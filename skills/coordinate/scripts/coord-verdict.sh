@@ -106,7 +106,7 @@ case "$WORD" in
     # escalate, decision_withdraw, decision_reply, decision_redirect (with refused 62)
     message) exit 180 ;;
     # surface_check (with refused 62)
-    accepted) exit 190 ;;
+    accepted) exit 190 ;; own-step) exit 191 ;;
     # teardown_handoff
     handoff-ready) exit 200 ;; handoff-refused) exit 201 ;;
     # teardown_confirm

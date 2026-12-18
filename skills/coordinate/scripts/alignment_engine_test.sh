@@ -337,7 +337,7 @@ if role_wait_run dirworker director; then
     eq "5: --require on the first visit: uncalled, exit 3" "3 uncalled $H" "$? $(head -1 "$T/w.out")"
     eq "5: the refusal is written" 1 "$(refusals)"
     # The plan source's repository can't be read: no call, blocked, access.
-    eq "5: no call (a source unreadable) is classified blocked, to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "5: no call (a source unreadable) is classified blocked, to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "5: an access need is accepted, back to wait" wait \
         "$(at --with-data '{"surfaced":"blocker","need":"access acme/plans"}')"
     eq "5: rebrief is never entered" 0 "$(entered rebrief)"
@@ -351,7 +351,7 @@ if role_wait_run dirworker director; then
     eq "5: the call is recorded in place" 0 $?
     write_as_agent alignment-call.sh --require --on "$PRREF"
     eq "5: --require again passes, naming the called head" "0 pass $H" "$? $(head -1 "$T/w.out")"
-    eq "5: passing, blocked goes to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "5: passing, blocked goes to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "5: the reserved-step merge is accepted, back to wait" wait \
         "$(at --with-data "$(jq -nc --arg n "reserved-step merge $PRREF" '{surfaced: "blocker", need: $n}')")"
     eq "5: land is never entered" 0 "$(entered land)"
@@ -412,7 +412,7 @@ if snap_load dir-classify; then
     grep -qF "Alignment lift: $PRREF at $MOVED" "$T/w.out" && ok "6 failed lift: the lift message follows, for the manager" \
         || bad "6 failed lift: the lift message follows, for the manager" "$(cat "$T/w.out")"
     eq "6 failed lift: no refusal entry" 0 "$(refusals)"
-    eq "6 failed lift: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "6 failed lift: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "6 failed lift: the reserved-step merge reaches the reviewer, back at wait" wait \
         "$(at --with-data "$(jq -nc --arg n "reserved-step merge $PRREF" '{surfaced: "blocker", need: $n}')")"
     eq "6 failed lift: land is never entered" 0 "$(entered land)"
@@ -426,7 +426,7 @@ if snap_load dir-classify; then
     eq "6 unreadable head: --require is blocked, exit 13" "13 blocked access acme/widgets" "$? $(head -1 "$T/w.out")"
     headok
     eq "6 unreadable head: no refusal entry" 0 "$(refusals)"
-    eq "6 unreadable head: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "6 unreadable head: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "6 unreadable head: the access need is accepted, back at wait" wait \
         "$(at --with-data '{"surfaced":"blocker","need":"access acme/widgets"}')"
     eq "6 unreadable head: rebrief is never entered" 0 "$(entered rebrief)"
@@ -673,7 +673,7 @@ if ROADMAP_TEXT=$(roadmap_text Active | awk -v l="upstream: $UPS" '{print} NR==2
         *"cannot read acme/widgets $UPS file"*) ok "9: ... naming the missing file in a readable repository" ;;
         *) bad "9: ... naming the missing file in a readable repository" "$(cat "$T/w.err")" ;;
     esac
-    eq "9: no call, so blocked, to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "9: no call, so blocked, to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "9: a missing file is a decision, to decision_raise" decision_raise "$(at --with-data '{"surfaced":"decision"}')"
     Q9="$PRREF: the roadmap's upstream $UPS is missing; restore it, or point the roadmap at a readable strategy?"
     write_as_agent state-decision.sh --open --question "$Q9" \
