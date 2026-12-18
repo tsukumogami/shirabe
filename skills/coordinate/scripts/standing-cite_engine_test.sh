@@ -296,6 +296,32 @@ view() { jq "$@" "$T/view.json" 2>&1; }
 # sid <session>: the session id koto lists for it.
 sid() { koto session list 2> /dev/null | jq -r --arg n "$1" '[.[] | select(.id == $n) | .session_id][0] // empty'; }
 jstr() { jq -n --arg s "$1" '$s'; }
+# unfenced_continues <succ> <pred>: a continues relation from SUCC to PRED
+# with no fence, written straight into SUCC's store: the key
+# koto/links/continues/<pred> and its manifest entry, which is what
+# `context list --prefix koto/links/continues/` reads. koto no longer makes
+# one (`--continues` requires `--supersede`) and refuses `context add` under
+# koto/, so the suite writes it as an older koto's plain --continues left it:
+# no fence on PRED and no marker naming SUCC.
+unfenced_continues() {
+    local dir body hash size
+    dir=$(koto session dir "$1" 2> "$T/udir.err") && [ -d "$dir" ] \
+        || { needf "$1's session directory: $(cat "$T/udir.err")"; return 1; }
+    body=$(jq -nc --arg p "$2" --arg id "$(sid "$2")" --arg w "$WD" \
+        '{v: 1, session: $p, session_id: $id, workspace: $w, prefix: null, at: "2026-10-20T09:00:00.000Z"}')
+    mkdir -p "$dir/ctx/koto/links/continues" && printf '%s' "$body" > "$dir/ctx/koto/links/continues/$2" \
+        || { needf "cannot write $1's continues key"; return 1; }
+    if command -v sha256sum > /dev/null 2>&1; then hash=$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)
+    else hash=$(printf '%s' "$body" | shasum -a 256 | cut -d' ' -f1); fi
+    size=$(printf '%s' "$body" | wc -c | tr -d ' ')
+    { [ -f "$dir/ctx/manifest.json" ] && cat "$dir/ctx/manifest.json" || echo '{"keys": {}}'; } \
+        | jq --arg k "koto/links/continues/$2" --arg h "$hash" --argjson n "$size" \
+            '.keys[$k] = {created_at: "2026-10-20T09:00:00.000Z", size: $n, hash: $h, writer: "koto"}' \
+            > "$T/manifest.new" && mv "$T/manifest.new" "$dir/ctx/manifest.json" \
+        || { needf "cannot add $1's continues key to its manifest"; return 1; }
+    [ "$(cd "$WD" && koto context list "$1" --prefix koto/links/continues/ 2>/dev/null | jq -c .)" = "[$(jstr "koto/links/continues/$2")]" ] \
+        || needf "koto doesn't list $1's continues key to $2"
+}
 
 # The owner's answers (standing-provenance_engine_test.sh's harness records).
 RULE_YES="Merge nothing after Friday noon."
@@ -430,12 +456,14 @@ if ! (cd "$WD" && koto decisions show "$D" "$DID") > "$T/probe.out" 2> "$T/probe
 fi
 
 # D2 takes D over; D's decision REASON_REV is reversed from D2 through the
-# fence; D3 continues D2 with no fence.
+# fence; D3 continues D2 with no fence (unfenced_continues, since koto makes
+# no unfenced relation any more).
 koto init "$D2" --template "$T/t.md" --continues "$D" --supersede > /dev/null 2> "$T/init.err" || needf "D2 supersedes D: $(cat "$T/init.err")"
 decide "$D2" --by session --reason "$REASON_D2" --subject what=tag; D2ID=$DECID
 koto decisions reverse "$D" "$DREV" --in "$D2" --by session --reason "the freeze is lifted" > "$T/rev" 2> "$T/rev.err" \
     || needf "the reversal of $D $DREV from D2: $(cat "$T/rev" "$T/rev.err")"
-new_session "$D3" --continues "$D2"
+new_session "$D3"
+unfenced_continues "$D3" "$D2"
 decide "$D3" --by session --reason "$REASON_D3" --subject what=verdict; D3ID=$DECID
 [ -z "$WHY" ] || stop "the directors' chain is built" "${WHY#; }"
 
@@ -457,7 +485,7 @@ wtry "$M" --standing rule --what "$REASON_D2" --source "decision $D2 $D2ID"
 written "M's row citing D2's session decision, after D2 took D over"
 rules "$M" --id "$(last_id "$M")" > "$T/view.json" 2> "$T/view.err"
 need "  ... it reads dispatcher-said, in force, owner D2, as D's does" "dispatcher-said|in-force|$D2" "$(view -r '"\(.class)|\(.status)|\(.owner)"')"
-# Real koto writes no marker for a plain --continues, so the hop past D2 to
+# An unfenced continues relation has no marker, so the hop past D2 to
 # D3 is the wrapper's: one koto would follow and can't confirm.
 mode_clear
 jq -nc --arg d "$D" --arg d3 "$D3" '{successor: {name: $d3, id: "stand-in-successor"}, confirmed: false,

@@ -2681,7 +2681,7 @@ states:
         when:
           sent: sent
 
-  # A checks finish (docs/designs/DESIGN-cf1-manager-wait.md): checks-facts.sh
+  # A checks finish (docs/designs/current/DESIGN-cf1-manager-wait.md): checks-facts.sh
   # re-reads the pull request at the watcher's head and routes on its own read.
   # It records a finish it routes on in wait/checks_seen, so the watcher
   # doesn't wake on it again; stale, closed and unreadable go back to wait,

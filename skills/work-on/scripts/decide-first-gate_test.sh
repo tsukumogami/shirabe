@@ -420,7 +420,7 @@ expect "an attempt recorded in another session" 1
 
 open pred
 attempt pred --result decided --chosen SQLite --state implementation:1
-open succ --continues pred
+open succ --continues pred --supersede
 at succ implementation implementation:1
 gate succ
 expect "an attempt the predecessor recorded for the arrival it waited on" 1
@@ -536,7 +536,7 @@ put lap decide_origin analysis
 gate --laps lap
 expect "--laps after an agent's write of decide_origin" 1
 koto next lap --with-data '{"step":"done"}' --no-cleanup > "$T/tick.out" 2>"$T/tick.err" || fail "lap to end: $(cat "$T/tick.out" "$T/tick.err")"
-open lap2 --continues lap
+open lap2 --continues lap --supersede
 arrive lap2 implementation
 gate --arrive lap2
 [ "$RC:$G" = "0:implementation:6" ] && pass "a session continuing the run goes on counting: implementation:6" \
@@ -691,7 +691,7 @@ raise wa --content "$T/q.json" --attempt "$A" --state deferral_approval:1
 Q_WA=$Q
 manager_answers wa "$Q_WA"
 ANS_WA="manager:$ANS"
-open wb --continues wa --dispatched-by scratch
+open wb --continues wa --supersede --dispatched-by scratch
 put wb decide_question "$Q_WA"
 attempt wb --result decided --chosen "defer it" --basis "$ANS_WA" --state deferral_approval:1
 gate --approval wb
@@ -703,7 +703,7 @@ attempt wd --result undecided --state deferral_approval:1
 raise wd --content "$T/q.json" --attempt "$A" --state deferral_approval:1
 Q_WD=$Q
 manager_answers wd "$Q_WD"
-open we --continues wd --dispatched-by manager
+open we --continues wd --supersede --dispatched-by manager
 put we decide_question "$Q_WD"
 attempt we --result decided --chosen "defer it" --basis "manager:$ANS" --state deferral_approval:1
 gate --approval we
@@ -763,7 +763,7 @@ at worker4 implementation implementation:1
 attempt worker4 --result undecided --state implementation:1
 raise worker4 --content "$T/q.json" --attempt "$A" --state implementation:1
 Q4=$Q
-open worker4b --continues worker4 --dispatched-by manager
+open worker4b --continues worker4 --supersede --dispatched-by manager
 put worker4b decide_question "$Q4"
 gate --resume worker4b
 expect "--resume while the question is open" 1
@@ -784,14 +784,17 @@ raise worker5 --content "$T/q.json" --attempt "$A" --state analysis:1
 Q5=$Q
 "$SHIRABE" question withdraw "$Q5" --in worker5 --reason "the dependency landed" > "$T/wd.out" 2>"$T/wd.err" \
     || fail "withdraw: $(cat "$T/wd.out" "$T/wd.err")"
-open worker5b --continues worker5
+open worker5b --continues worker5 --supersede
 put worker5b decide_question "$Q5"
 gate --resume worker5b
 expect "--resume after the question was withdrawn" 1
 
 # An answer from a dispatcher linked only after the raise carries no authority:
 # the continuing run is not resumed on it, even once its attempt cites it.
-open lateb --continues late
+# late's own decide_question is written first, for the check further down:
+# once lateb takes late over, koto refuses every write to late.
+put late decide_question "$Q_LATE"
+open lateb --continues late --supersede
 put lateb decide_question "$Q_LATE"
 attempt lateb --result decided --chosen "defer it" --basis "manager:$ANS_LATE" --state deferral_approval:1
 gate --resume lateb
@@ -800,7 +803,6 @@ finding_says "--resume on an answer from a dispatcher linked after the raise" "c
 
 # The rewound session's check: its decide_question answered by a session with
 # no authority over it holds the gate, whatever it cites.
-put late decide_question "$Q_LATE"
 gate late
 expect "the check in a session whose question a late-linked dispatcher answered" 1
 finding_says "the check in a session whose question a late-linked dispatcher answered" "carries no authority"

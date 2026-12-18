@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # checks-route_engine_test.sh -- a checks finish from the wait, driven through
 # the shipped coordinate.md on real koto, from a run coordinate-open.sh opens
-# (testdata/coordinate-engine-lib.sh). docs/designs/DESIGN-cf1-manager-wait.md.
+# (testdata/coordinate-engine-lib.sh). docs/designs/current/DESIGN-cf1-manager-wait.md.
 #
 # From a run at wait whose one holding (feat-1) links acme/widgets#12, a
 # `checks` tick carrying the watcher's line goes to checks_facts, and:

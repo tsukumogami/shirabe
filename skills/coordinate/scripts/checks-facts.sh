@@ -2,7 +2,7 @@
 # checks-facts.sh -- the check action of checks_facts: the manager's watcher
 # (wait-watch.sh) saw a tracked pull request's checks reach a final result,
 # or saw GitHub refuse to show them, and the manager ticked `checks`. Is that
-# still current, and what does it ask for? docs/designs/DESIGN-cf1-manager-wait.md.
+# still current, and what does it ask for? docs/designs/current/DESIGN-cf1-manager-wait.md.
 #
 # Usage: checks-facts.sh --session S [--no-seal]
 #
