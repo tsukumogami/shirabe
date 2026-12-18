@@ -44,20 +44,32 @@
 #   marker-mismatch    a marked state's compiled wait differs from its row
 #   unexpected-marker  a state whose row isn't marked carries a wait
 #   not-terminal       a row listed as terminal names a state that isn't
+#   undocumented       a listed row has no row in the document's table
+#   not-listed         a row of the document's table names a state that no
+#                      listed row of the TSV does
+#   reason-mismatch    a listed row's reason differs from its table row's
 # A row that breaks the next-instruction or signal rule isn't compared with
 # its compiled wait as well, so one wrong row is one finding.
+#
+# The document is references/template-waits.md. Its table of the states that
+# can't carry a marker starts at the line
+#   | Template | State | Waits on | Reason |
+# and runs to the first line that doesn't start with `|`; each row gives the
+# template's path, the state in backticks, what the run waits on, and the
+# reason. The check holds that table to the TSV's listed rows.
 #
 # Usage: scripts/check-template-waits.sh [--root <dir>]
 #
 # --root is the tree to check (default: the repository this script is in).
-# The TSV and every template path are read under it, so a test can run the
-# check on a mutated copy.
+# The TSV, the document and every template path are read under it, so a test
+# can run the check on a mutated copy.
 #
 # Exit codes:
 #   0  every state agrees with its row
 #   1  a rule fails (one line per finding on stderr)
 #   2  the check couldn't decide: no koto or jq, a template that doesn't
-#      compile, or a TSV that can't be read or has the wrong header
+#      compile, a TSV that can't be read or has the wrong header, or a
+#      document that can't be read or has no table under its header
 #   64 usage
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -79,11 +91,14 @@ done
 
 TSV="$ROOT/references/template-waits.tsv"
 HEADER=$(printf 'template\tstate\tcategory\twait_json\treason\tagent_option')
+DOC="$ROOT/references/template-waits.md"
+DOC_HEADER='| Template | State | Waits on | Reason |'
 
 command -v jq >/dev/null 2>&1 || die2 "jq is not on PATH"
 command -v koto >/dev/null 2>&1 || die2 "koto is not on PATH; the check compiles the templates with it"
 [ -r "$TSV" ] || die2 "cannot read $TSV"
 [ "$(head -1 "$TSV")" = "$HEADER" ] || die2 "$TSV does not start with the header line"
+[ -r "$DOC" ] || die2 "cannot read $DOC"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-template-waits.XXXXXX") || die2 "mktemp failed"
 trap 'rm -rf "$T"' EXIT
@@ -99,6 +114,29 @@ if [ "$(jq -s '[.[] | select(.fields != 6)] | length' "$T/rows.jsonl")" != 0 ]; 
     die2 "$TSV has a row without exactly six tab-separated fields"
 fi
 
+# The document's table rows as JSON objects, one per line. awk exits 3 when
+# no line is the table's header.
+awk -v h="$DOC_HEADER" '
+    function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+    { line = $0; sub(/[ \t\r]+$/, "", line) }
+    !tbl && line == h { tbl = 1; found = 1; next }
+    tbl && line !~ /^\|/ { exit }
+    tbl {
+        if (line ~ /^\|[ :|-]+\|$/) next
+        n = split(line, f, "|")
+        s = trim(f[3]); gsub(/`/, "", s)
+        printf "%s\t%s\t%s\n", trim(f[2]), s, trim(f[5])
+    }
+    END { if (!found) exit 3 }
+' "$DOC" >"$T/doc.tsv"
+case $? in
+    0) ;;
+    3) die2 "$DOC has no table under the header $DOC_HEADER" ;;
+    *) die2 "cannot read the table in $DOC" ;;
+esac
+jq -R -c 'split("\t") | {t: .[0], s: .[1], reason: .[2]}' "$T/doc.tsv" >"$T/doc.jsonl" \
+    || die2 "cannot parse the table in $DOC"
+
 # Every template the TSV names, compiled; its states as JSON objects.
 : >"$T/states.jsonl"
 for tpl in $(jq -r '.t' "$T/rows.jsonl" | sort -u); do
@@ -112,7 +150,8 @@ for tpl in $(jq -r '.t' "$T/rows.jsonl" | sort -u); do
     ' "$compiled" >>"$T/states.jsonl" || die2 "cannot read the compiled states of $tpl"
 done
 
-jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" '
+jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" \
+    --slurpfile doc "$T/doc.jsonl" '
     def find($rule; $t; $s): "\($rule)\t\($t)\t\($s)";
     def allowed_signal($t; $s; $sig):
         $sig == {kind: "watcher", name: "wait-watch"}
@@ -165,7 +204,17 @@ jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" '
               elif $r.json != "" then find("bad-json"; $r.t; $r.s)
               elif $c.wait != null then find("unexpected-marker"; $r.t; $r.s)
               else empty end )
-        end )
+        end ),
+    # the table in the document against the listed rows
+    ( ([$rows[] | select(.cat == "listed")]) as $listed
+      | ( $listed[] as $r
+          | ([$doc[] | select(.t == $r.t and .s == $r.s)] | first) as $d
+          | if $d == null then find("undocumented"; $r.t; $r.s)
+            elif $d.reason != $r.reason then find("reason-mismatch"; $r.t; $r.s)
+            else empty end ),
+        ( $doc[] as $d
+          | select([$listed[] | select(.t == $d.t and .s == $d.s)] | length == 0)
+          | find("not-listed"; $d.t; $d.s) ) )
 ' >"$T/findings.tsv" || die2 "the comparison failed"
 
 if [ -s "$T/findings.tsv" ]; then

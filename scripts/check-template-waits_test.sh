@@ -18,12 +18,18 @@
 #       an agent option other than 3 or 4             bad-option
 #       a listed row's reason other than terminal     bad-reason
 #         or never-ticked
+#       a listed row dropped from the document's     undocumented
+#         table
+#       a table row for a state that isn't listed     not-listed
+#       a table row's reason changed                  reason-mismatch
 #   agent option 3, and reason never-ticked, each accepted: exit 0
 #   the check can't decide (exit 2): no koto on PATH, a template that doesn't
-#     compile, a TSV that is missing or has the wrong header
+#     compile, a TSV that is missing or has the wrong header, a document
+#     whose table header is gone
 #
-# Each copy holds only what the check reads: the TSV and the templates it
-# names, at their paths under a scratch root passed as --root.
+# Each copy holds only what the check reads: the TSV, the document and the
+# templates the TSV names, at their paths under a scratch root passed as
+# --root.
 #
 # Needs koto at shirabe's floor (it compiles the templates) and jq; without
 # koto the suite skips itself (exit 87).
@@ -53,6 +59,7 @@ cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
 ktg_on_exit cleanup
 
 TSV_REL=references/template-waits.tsv
+DOC_REL=references/template-waits.md
 DELIVER=skills/deliver/koto-templates/deliver.md
 WORKON=skills/work-on/koto-templates/work-on.md
 
@@ -71,6 +78,7 @@ mkcopy() {
     rm -rf "$root"
     mkdir -p "$root/references"
     cp "$REPO/$TSV_REL" "$root/$TSV_REL"
+    cp "$REPO/$DOC_REL" "$root/$DOC_REL"
     for tpl in $(tail -n +2 "$REPO/$TSV_REL" | cut -f1 | sort -u); do
         mkdir -p "$root/$(dirname "$tpl")"
         cp "$REPO/$tpl" "$root/$tpl"
@@ -206,17 +214,41 @@ fi
 
 R=$(mkcopy bad-reason)
 edit "$R/$TSV_REL" sed "s|^\($DELIVER	done	listed	\)	terminal	|\1	later	|"
+edit "$R/$DOC_REL" sed "s#^\(| $DELIVER | \`done\` | .* | \)terminal |\$#\1later |#"
 run_check "$R"
 expect_one "a listed row's reason other than terminal or never-ticked" bad-reason "$DELIVER" done
 
 R=$(mkcopy never-ticked)
 edit "$R/$TSV_REL" sed "s|^\($DELIVER	done	listed	\)	terminal	|\1	never-ticked	|"
+edit "$R/$DOC_REL" sed "s#^\(| $DELIVER | \`done\` | .* | \)terminal |\$#\1never-ticked |#"
 run_check "$R"
 if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
     pass "a listed row with reason never-ticked: exit 0, nothing on stderr"
 else
     fail "a listed row with reason never-ticked: want exit 0 and no stderr, got exit $RC and [$ERR]"
 fi
+
+# The document's table of listed states: skill-session's open dropped from it,
+# a row added for /deliver's confirm (a marked state), and the reason on
+# /execute's paused_for_review changed.
+SESSION=koto-templates/skill-session.md
+EXECUTE=skills/execute/koto-templates/execute.md
+R=$(mkcopy doc-dropped)
+edit "$R/$DOC_REL" grep -v "^| $SESSION | \`open\` |"
+run_check "$R"
+expect_one "a listed row dropped from the document's table" undocumented "$SESSION" open
+
+R=$(mkcopy doc-added)
+edit "$R/$DOC_REL" awk -v row="| $DELIVER | \`confirm\` | the author's proceed or stop | terminal |" '
+    { print }
+    $0 ~ /^\| --- \|/ { print row }'
+run_check "$R"
+expect_one "a table row for a state that isn't listed" not-listed "$DELIVER" confirm
+
+R=$(mkcopy doc-reason)
+edit "$R/$DOC_REL" sed "s#^\(| $EXECUTE | \`paused_for_review\` | .* | \)terminal |\$#\1never-ticked |#"
+run_check "$R"
+expect_one "a table row's reason changed" reason-mismatch "$EXECUTE" paused_for_review
 
 # --- can't decide ---------------------------------------------------------------
 
@@ -260,6 +292,15 @@ if [ "$RC" -eq 2 ] && case "$ERR" in *"header"*) true ;; *) false ;; esac; then
     pass "a TSV with the wrong header: exit 2"
 else
     fail "a TSV with the wrong header: want exit 2, got $RC and [$ERR]"
+fi
+
+R=$(mkcopy doc-no-header)
+edit "$R/$DOC_REL" grep -vxF '| Template | State | Waits on | Reason |'
+run_check "$R"
+if [ "$RC" -eq 2 ] && case "$ERR" in *"no table under the header"*) true ;; *) false ;; esac; then
+    pass "a document without the table header: exit 2"
+else
+    fail "a document without the table header: want exit 2, got $RC and [$ERR]"
 fi
 
 echo
