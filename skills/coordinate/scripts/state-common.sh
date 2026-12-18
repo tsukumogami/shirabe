@@ -158,7 +158,9 @@ lib_write_guard() {
         3) echo "$PROG: refused: several live $SLUG sessions; restart the run" >&2; exit 10 ;;
         *) lib_die2 "cannot find the live $SLUG session" ;;
     esac
-    out=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 2>/dev/null)
+    # --cited: the live run's owner may move its own run with `koto next --to`
+    # after recording the decision that names the state (SKILL.md).
+    out=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 --cited 2>/dev/null)
     rc=$?
     case $rc in
         0) ;;

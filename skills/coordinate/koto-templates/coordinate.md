@@ -1747,10 +1747,15 @@ states:
       resolve:
         type: enum
         values: [own_grant, escalate]
-        description: With blocked, who resolves it. own_grant when the step or the answer the worker waits on is within your own grant, which you take before submitting; escalate when it isn't, so it goes to surface.
-    # A blocked report names who resolves it (resolve): own_grant goes back to
-    # wait, the step taken, and never reaches surface; escalate goes to
-    # surface. blocked with no resolve matches no edge and holds here.
+        description: With blocked, who resolves it. own_grant when the step the worker waits on is within your own grant, named in need; surface_check reads the grant fresh and hands the step back to you only when it permits it. escalate when it isn't, so it goes to surface.
+      need:
+        type: string
+        description: With own_grant, the step, as reserved-step <merge|release|close|teardown> <link>.
+    # A blocked report names who resolves it (resolve): own_grant goes to
+    # surface_check, whose fresh posture read decides whether the step is the
+    # session's own (back to wait, never reaching surface) or a need routed
+    # like any other; escalate goes to surface. blocked with no resolve
+    # matches no edge and holds here.
     # report_pr reads report_facts' sealed verdict: `done` reaches verify only
     # with a pull request to verify (0); with none (1) it goes back to the
     # hub, since verify_board would have nothing to read. A capture it can't
@@ -1788,13 +1793,10 @@ states:
         context_assignments:
           worker_report: ""
           report_topic: ""
-      - target: wait
+      - target: surface_check
         when:
           classification: blocked
           resolve: own_grant
-        context_assignments:
-          worker_report: ""
-          report_topic: ""
       - target: surface
         when:
           classification: blocked
@@ -2410,23 +2412,20 @@ states:
   surface:
     # A blocker is sent only as one of the closed need kinds, which
     # surface_check reads from this visit's evidence; a choice is never a
-    # need, and goes to decision_raise as an entry of its own.
+    # need, and goes to decision_raise as an entry of its own. There is no
+    # edge to wait here: a step is the session's own only on surface_check's
+    # fresh read of the grant (its own-step refusal, 191), never on the
+    # coordinator's say-so.
     accepts:
       surfaced:
         type: enum
-        values: [merge_table, blocker, decision, own_step]
+        values: [merge_table, blocker, decision]
         required: true
-        description: merge_table after handing the merge-order table to the human; blocker when a blocked worker needs something only a person holds, named in need; decision when what blocks it is a choice; own_step after taking a step surface_check refused as your grant's, back to work.
+        description: merge_table after handing the merge-order table to the human; blocker when a blocked worker needs a step or something else it can't take, named in need, which surface_check routes (or hands back as your own step, when your grant holds it); decision when what blocks it is a choice.
       need:
         type: string
         description: With blocker, the need, as credential <name>, reserved-step <merge|release|close|teardown> <link>, reserved-step transition <session> <state> (a wedged run's way forward and the state it skips), reserved-step host <path>, or access <owner/repo>.
     transitions:
-      - target: wait
-        when:
-          surfaced: own_step
-        context_assignments:
-          worker_report: ""
-          report_topic: ""
       - target: record
         when:
           surfaced: merge_table
@@ -2451,6 +2450,14 @@ states:
       - target: wait
         when:
           gates.need_verdict.exit_code: 190  # accepted
+      # own-step: the fresh read of the grant holds the step, so it is this
+      # session's to take; back to work with nothing raised or stored.
+      - target: wait
+        when:
+          gates.need_verdict.exit_code: 191  # own-step
+        context_assignments:
+          worker_report: ""
+          report_topic: ""
       - target: surface
         when:
           gates.need_verdict.exit_code: 62  # refused
@@ -3582,7 +3589,8 @@ and ask once, with a recommendation; submit `recheck` after they resolve it, or
 
 This state is reached from a session record that doesn't read back as a record
 of this scope (`malformed`), or a record check that found a `koto next --to` in
-this run. It is also reached from the decision states: a message the workflow
+this run that cites no decision entry the run recorded first naming its target
+state. It is also reached from the decision states: a message the workflow
 refused to render (`refused`: the entry no longer owes it as recorded, so the
 record changed underneath). Don't repair a record by hand: the human decides.
 
@@ -4212,7 +4220,8 @@ If this state stays blocked, the record doesn't yet show what this state expects
 What that is depends on the state you came from: `koto context get <session>
 coord/record_confirm.json` names it (`expectation`) and why it isn't met yet
 (`reason`). Usually the rewrite hasn't reached GitHub: write it and tick again.
-A `koto next --to` anywhere in this run sends it to the human.
+A `koto next --to` anywhere in this run sends it to the human, unless the run
+recorded a decision entry naming the target state before the move.
 
 On a milestone roadmap, the `roadmap-status.sh --confirm` that clears a
 verdict's or a reopen's row also moves the milestone's recorded issue and
@@ -4937,18 +4946,17 @@ request is ready to verify, `blocked` when it needs a decision or a step that
 isn't its own, `needs_fix` when the work has a problem it can fix. The report is
 in `worker_report` and the facts about it in `coord/report.json`.
 
-A `blocked` report also names who resolves it, as `resolve`. When what the
-worker waits on is within your own grant (a merge, close or release your
-grant holds, a teardown of your own worker, or an answer that is yours to
-give), resolve it yourself: read the posture fresh with
-`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
-"{{SESSION_NAME}}" --no-seal`, take the step it permits or give the answer,
-message the worker to go on, and submit `resolve: own_grant`. The run goes
-back to `wait` and nothing reaches `surface`, the owner's pending list or a
-"Blocked on you" row. Only when it is not yours (the fresh posture doesn't
-permit the step, or the decision or need belongs to someone else) submit
-`resolve: escalate`, which goes to `surface`. `blocked` with no `resolve`
-holds here. This run's
+A `blocked` report also names who resolves it, as `resolve`. When the step the
+worker waits on is one your grant holds (a merge, close or release, or a
+teardown of your own worker), submit `resolve: own_grant` with the step as
+`need` (`reserved-step <merge|release|close|teardown> <link>`), before taking
+it. `surface_check` reads the posture fresh: when it permits the step, the
+step is yours, the run goes back to `wait`, and nothing reaches `surface`, the
+owner's pending list or a "Blocked on you" row; take the step then and message
+the worker to go on. When the fresh read doesn't permit it, the need is routed
+like any other and is not yours to take. When the report waits on a decision
+or on anything other than a step, submit `resolve: escalate`, which goes to
+`surface`. `blocked` with no `resolve` holds here. This run's
 roadmap form is `{{ROADMAP_FORM}}`. On a feature roadmap, `done` for a holding
 with no pull request goes back to the hub, since there is nothing to verify:
 message the worker to name its pull request, and pass it as `pull_request`
@@ -5758,12 +5766,12 @@ accepts it, report up at once, before anything else: the progress table with
 {{SESSION_NAME}}`, which words it in the "Blocked on you" rows. When the need
 it stores in `coord/need.json` carries `dropped`, its condition was already
 met: nothing was raised or routed, so report nothing for it and message the
-worker to go on. When `surface_check` refuses it, you are back here to name it
-again; when its reason says the step is this session's own because your grant
-holds it, take the step, message the worker to go on, and submit `surfaced:
-own_step`, which goes back to `wait` with nothing shown to anyone. When what
-blocks it is a choice, submit `surfaced: decision` and raise it as an entry
-instead.
+worker to go on. When `surface_check` finds the step is this session's own,
+because the fresh read of your grant holds it, the run goes back to `wait`
+with nothing shown to anyone: take the step then and message the worker to go
+on. When `surface_check` refuses it, you are back here to name it again. When
+what blocks it is a choice, submit `surfaced: decision` and raise it as an
+entry instead.
 Pull requests are links, workers are inline code, and no commit hash is shown,
 with one exception by kind: a head a director called is shown where the report
 names what was called. On a director's `reserved-step merge` that
@@ -5775,12 +5783,10 @@ so the merge is made at that head.
 <!-- details -->
 
 A merge, close or release a worker hands back because its grant doesn't cover
-it is yours first: read the posture fresh with
-`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
-"{{SESSION_NAME}}" --no-seal`, and when it permits the step, take it yourself
-and submit `surfaced: own_step` instead of surfacing it (better still,
-`classify_report`'s `resolve: own_grant` takes it before the run comes here).
-When it doesn't, `surface_check` words a reserved merge, close, release,
+it may be yours: name it as the need either way (better still, from
+`classify_report` with `resolve: own_grant`, before the run comes here), and
+`surface_check` reads the posture fresh. When the fresh read permits the step,
+it is yours and the run goes back to `wait`. When it doesn't, `surface_check` words a reserved merge, close, release,
 teardown or wedged run's way forward for your escalation target, and the
 progress table takes the flag that matches the words. Bound to your own
 dispatch, the need reads `for dispatcher <instance>` (or `for the
@@ -5797,15 +5803,20 @@ A wedged run is one whose workflow refuses every next step it offers: no
 evidence it can submit moves it, and no gate it waits on will pass. Its way
 forward moves it past the state it is stuck at, which skips that step, so the
 need names both: `reserved-step transition <session> <state>`, the state being
-the one skipped. It goes to your escalation target, who may take it. When it
+the one skipped. It goes to your escalation target, who decides it. When it
 reaches a person, the question they see asks for the outcome they want (go on
 past that state, or stop the run), never for an engine command to run: write
 nothing in the report that asks a person to run `koto` themselves. When the
 answer is to go on, message the session that owns the wedged run with the
-answer, the state to move past and who gave it: that session moves its own run
-past the state, citing the answer, since a run is moved only by the session
-that opened it. You never move another session's run yourself. Say in the next
-report up which step was skipped and on whose word.
+answer, the state to move past and who gave it. That session takes the move
+as its own step, on a run it opened itself: first it records a decision entry
+in that run naming the target state, `koto decisions record <its run> --kind
+judgment --outcome settled --subject "what=transition <target state>" --by
+session --reason "<the answer and who gave it>"`, then it runs `koto next <its
+run> --to <target state>`. The record checks pass a `--to` that cites such an
+entry and refuse one that cites none, or one on another session's run. You
+never move another session's run yourself. Say in the next report up which
+step was skipped and on whose word.
 
 A force push is never a need: `surface_check` refuses `reserved-step
 force-push <pull request>` whatever the grant says. The force push a session

@@ -528,7 +528,7 @@ for link in "https://github.com/acme/widgets/pull/12" "acme/widgets#12" "#12"; d
         "$(raised) $(items) $(koto context get "$S" coord/need.json >/dev/null 2>&1 && echo stored || echo absent)"
 done
 : > "$SHIRABE_LOG"; checkp - "reserved-step force-push #12"
-eq "niwa absent: a force push need is refused too, never a person's" "0 refused 0" "$RC $(w | cut -d' ' -f1) $(raised)"
+eq "niwa absent: a force push need is the session's own step too, never a person's" "0 own-step 0" "$RC $(w | cut -d' ' -f1) $(raised)"
 for bad in "reserved-step force-push https://github.com/acme/widgets/issues/12" "reserved-step force-push main" \
     "reserved-step force-push https://github.com/acme/widgets/pull/12#issuecomment-1"; do
     check "$bad"

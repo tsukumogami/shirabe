@@ -252,10 +252,12 @@ Merge what passes, with CI green, when your grant covers the merge. Tear down
 each finished worker once it has reported and its pull request is merged or
 closed, through the teardown states.
 
-A merge or teardown your grant doesn't cover goes to your escalation target,
-never to a person: name it as a need, and `surface_check` routes it there. Ask
-nothing at start about a merge, close or teardown your grant covers; the grant
-already answers it.
+A merge or teardown your grant doesn't cover goes to your escalation target:
+name it as a need, and `surface_check` routes it there, to whoever that is,
+the person who started you included. Ask nothing at start about a merge, close
+or teardown your grant covers; the grant already answers it. A brief line that
+explicitly narrows your grant, or your parent's word, still decides: a step
+either one takes away is no longer yours, whatever the grant holds.
 
 ## Before Dispatching an Issue
 

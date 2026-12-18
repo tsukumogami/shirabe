@@ -32,9 +32,14 @@
 #       with --any-visit at any real entry (a per-unit read, where later visits
 #       concern other units). Exit 0 found; 1 absent or its seal fails; 2 read
 #       failure.
-#   coord-log.sh directed-since --session S --from SEQ
+#   coord-log.sh directed-since --session S --from SEQ [--cited]
 #       Prints "seq from->to" per directed transition after SEQ. Exit 0 none;
-#       1 some; 2 read failure.
+#       1 some; 2 read failure. With --cited, a transition the run itself
+#       decided first is passed over: an in-effect settled judgment in S's own
+#       decisions, its decider S as koto observed it, in the state it moved from,
+#       recorded before it, whose subject is `what=transition <to>`. Only a
+#       check on the caller's own run passes --cited; a check on another
+#       session's run never does.
 #   coord-log.sh run-facts --session S
 #       Prints {"scope","name","repo"}. Exit 0; 1 no found record in the run
 #       (the find's sealed token is `found`, the run's own session holding the
@@ -462,7 +467,7 @@ default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
 SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT=
 WHERE='[]'
-ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0
+ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0 CITED=0
 CMD=${1-}
 [ -n "$CMD" ] || usage
 shift
@@ -496,6 +501,7 @@ while [ $# -gt 0 ]; do
             WHERE=$(jq -nc --argjson w "$WHERE" --arg f "${2%%=*}" --arg v "${2#*=}" '$w + [[$f, $v]]') || usage
             shift 2 ;;
         --any-visit) ANY=1; shift ;;
+        --cited) CITED=1; shift ;;
         --all) ALL=1; shift ;;
         --with-time) WITH_TIME=1; shift ;;
         --id) WANT_ID=1; shift ;;
@@ -599,6 +605,26 @@ directed-since)
     case "$FROM" in *[!0-9]*) usage ;; esac
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     OUT=$(jq -r --argjson q "$FROM" 'select(.type == "directed_transition" and .seq > $q) | "\(.seq) \(.payload.from)->\(.payload.to)"' "$LOG")
+    if [ -n "$OUT" ] && [ "$CITED" = 1 ]; then
+        # The run's own decisions, read from koto, never from an argument: a
+        # --to is cited by an in-effect settled judgment recorded in this run,
+        # its decider the run's session as koto observed it, in the state the
+        # move left, before the move, whose subject is `transition <the state
+        # it moved to>`.
+        DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || die "no readable decisions for $SESSION"
+        OUT=$(printf '%s\n' "$OUT" | while read -r seq edge; do
+            f=${edge%%->*} t=${edge#*->}
+            jq -e --arg s "$SESSION" --arg f "$f" --arg w "transition $t" --argjson n "$seq" '
+                [(.decisions // [])[]
+                 | select(.status == "in-effect" and .session == $s)
+                 | .decision
+                 | select(.kind == "judgment" and .outcome == "settled" and .state == $f and .subject.what == $w
+                     and .session.name == $s and .decider.kind == "session"
+                     and .decider.session.source == "observed" and .decider.session.value == $s
+                     and (.log_seq | type) == "number" and .log_seq < $n)]
+                | length > 0' <<<"$DEC" >/dev/null 2>&1 || printf '%s %s\n' "$seq" "$edge"
+        done)
+    fi
     [ -z "$OUT" ] && exit 0
     printf '%s\n' "$OUT"
     exit 1

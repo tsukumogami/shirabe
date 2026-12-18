@@ -45,7 +45,13 @@ named below are in `scripts/`.
 - A question addressed to you gets a decision entry before the run moves
   on; a typed reply or rule isn't the owner's word (`references/loop.md`).
 - Never run a cleanup or cancel verb against a session this run didn't open,
-  and never `koto next --to`. A takeover acts only on the run it took over.
+  and never `koto next --to`, except on a run this session opened, after a
+  decision entry recorded in that run names the state it moves to: `koto
+  decisions record <run> --kind judgment --outcome settled --subject
+  "what=transition <state>"`, its reason what settled it. That is the run
+  owner's own step for a wedged run, and the escalation target decides it;
+  every check refuses a `--to` that cites no such entry, or that lands on
+  another session's run. A takeover acts only on the run it took over.
 
 ## Starting
 

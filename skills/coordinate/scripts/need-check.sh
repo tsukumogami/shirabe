@@ -5,8 +5,10 @@
 #
 # Usage: need-check.sh --session S
 #
-# Reads the `need` field of the latest evidence submitted at surface
-# (coord-log.sh evidence), never an argument. A need is one of the closed
+# Reads the `need` field of the latest evidence submitted at the state this
+# visit was entered from (coord-log.sh entry and evidence), never an
+# argument: surface, or classify_report when a blocked report was resolved
+# `own_grant` there, naming the step it waits on. A need is one of the closed
 # kinds need-lib.sh reads: credential <name>, access <owner>/<repo>, or
 # reserved-step <merge|release|close|teardown> <link>, reserved-step
 # transition <session> <state> (a wedged run's way forward, naming the state
@@ -106,9 +108,9 @@
 #                    `grant` (the grant entry merge-pr, close-issue or
 #                    cut-release, or for a teardown the own-worker teardown
 #                    rule, read for its worker as above). Such a need is
-#                    refused, its reason naming the
-#                    grant, and nothing is shown to a person: the
-#                    coordinator takes the step. Any
+#                    refused as the session's own step, sealed `own-step`,
+#                    its reason naming the grant, and nothing is shown to a
+#                    person: the coordinator takes the step. Any
 #                    other step goes to the escalation target, the
 #                    coordinator that dispatched this one: the cell names that
 #                    dispatcher's instance (grant_check.parent.instance,
@@ -137,11 +139,12 @@
 # seat chosen here (`dispatcher <instance>`, `the dispatcher` or `the person
 # who started this run`). A wedged run's
 # way forward (transition) is routed as a teardown is: no grant entry holds
-# it, so it is never refused as held, and its escalation target may take it.
+# it, so it is never refused as held, and its escalation target decides it.
 # A host change is the workspace's, not the grant's, and stays reserved for a
 # person whatever the grant answers.
 #
 # Verdicts (sealed to this visit): `accepted <kind> keyseal:<seq>:<sha256>`,
+# `own-step` (a held step or a force push: the session's own, never a need),
 # or `refused`. Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
 set -uo pipefail
 
@@ -165,6 +168,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/need-check.XXXXXX") || die2 "cannot make a tempor
 trap 'rm -rf "$T"' EXIT
 seal() { bash "$HERE/coord-log.sh" seal --session "$SESSION" --state surface_check --token "$1" || die2 "cannot seal the verdict"; exit 0; }
 refuse() { echo "$PROG: refused: $*" >&2; seal refused; }
+# own_step: refused as a need because the step is this session's own; sealed
+# `own-step`, which surface_check routes back to wait with nothing raised.
+own_step() { echo "$PROG: refused: $*" >&2; seal own-step; }
 # reports_to_name: the name in the record's Run reports-to row (`<name> at
 # <address>`, or the name alone), read in a subshell so the record reader's
 # globals stay out of this script; empty, or non-zero, when it can't be read.
@@ -285,9 +291,14 @@ posture() {
     "$KOTO" context get "$SESSION" coord/posture.json > "$T/posture.json" || : > "$T/posture.json"
 }
 
-EV=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state surface)
-case $? in 0) ;; 1) refuse "no evidence was submitted at surface" ;; *) die2 "cannot read the session log" ;; esac
-NEED=$(printf '%s' "$EV" | jq -r '.fields.need // ""') || die2 "the surface evidence is not JSON"
+# The need comes from the state this visit was entered from: classify_report
+# (a blocked report resolved `own_grant`, its step named there) or surface.
+SRC=surface
+ENTRY=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state surface_check 2>/dev/null) || ENTRY=
+[ "${ENTRY#* }" != classify_report ] || SRC=classify_report
+EV=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state "$SRC")
+case $? in 0) ;; 1) refuse "no evidence was submitted at $SRC" ;; *) die2 "cannot read the session log" ;; esac
+NEED=$(printf '%s' "$EV" | jq -r '.fields.need // ""') || die2 "the $SRC evidence is not JSON"
 . "$HERE/need-lib.sh"
 need_parse "$NEED" || refuse "$NERR"
 KIND=$NK ARG=$NARG CELL=$NCELL ADDRESSEE= SEAT=
@@ -306,7 +317,7 @@ if [ "$KIND" = reserved-step ] && need_comment_link "$NTARGET"; then
 fi
 # A force push is never a need (the header's), whatever the grant answers.
 if [ "$KIND" = reserved-step ] && [ "$NSTEP" = force-push ]; then
-    refuse "force-push $NTARGET is this session's own step, never a need: the force push it takes is to the pull request's branch when that is a branch this session created and pushed, in the pull request's own repository, not protected, with --force-with-lease naming the commit this session last pushed. When a workspace hook stops that push, put it in the next report to the escalation target with report-item.sh add --kind hook-stop --step force-push --target $NTARGET --message-file <a file holding the hook's message, written with the Write tool>. Any other force push is not a step this run takes"
+    own_step "force-push $NTARGET is this session's own step, never a need: the force push it takes is to the pull request's branch when that is a branch this session created and pushed, in the pull request's own repository, not protected, with --force-with-lease naming the commit this session last pushed. When a workspace hook stops that push, put it in the next report to the escalation target with report-item.sh add --kind hook-stop --step force-push --target $NTARGET --message-file <a file holding the hook's message, written with the Write tool>. Any other force push is not a step this run takes"
 fi
 if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     set -- "$KIND" "$NSTEP" "$NTARGET"
@@ -325,7 +336,7 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         [ "$FRESH" != 1 ] \
             || HELD=$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)
         [ "$HELD" != permit/grant ] \
-            || refuse "$2 $3 is this session's own step: its grant holds it ($(need_grant_for "$2")), so take it; nothing is shown to a person"
+            || own_step "$2 $3 is this session's own step: its grant holds it ($(need_grant_for "$2")), so take it; nothing is shown to a person"
         DISP=$(printf '%s' "$GC" | jq -r '(.parent | objects | .instance) // "" | strings') || DISP=""
         if [[ $DISP =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
             SEAT="dispatcher $DISP"
