@@ -4,7 +4,7 @@
 # teardown-handoff.sh --seal runs this to find the unit's instance. It is a
 # lookup of one fact, not a keep rule: whether the instance may go is niwa's
 # answer to teardown-ask.sh and nothing here reads the instance's contents
-# (docs/designs/DESIGN-coordinator-teardown-question.md, Decision 5).
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md, Decision 5).
 #
 # Usage:
 #   teardown-locate.sh --session <s>

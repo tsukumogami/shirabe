@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-defect.sh -- the teardown's fail-closed path: a defect on the record,
-# never a question (docs/designs/DESIGN-coordinator-teardown-question.md).
+# never a question (docs/designs/current/DESIGN-coordinator-teardown-question.md).
 #
 # The `teardown_defect` state runs this as its action. The teardown states that
 # can't name a safe next step (a refused handoff verdict, a confirm that finds

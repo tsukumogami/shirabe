@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-ask_test.sh -- the teardown pass that asks niwa one question
-# (docs/designs/DESIGN-coordinator-teardown-question.md): `teardown-pass.sh
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md): `teardown-pass.sh
 # run --cleanup` over a finished worker, through teardown-ask.sh, in a scratch
 # workspace with a stand-in niwa, Claude Code and gh.
 #

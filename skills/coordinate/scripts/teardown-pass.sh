@@ -188,7 +188,7 @@
 #       says none. A branch line anywhere but beside `pr none` refuses.
 #   teardown-pass.sh run --cleanup --session <s> --keyseal <keyseal:seq:sha256>
 #       The same pass with niwa's own answer in place of the coordinator's
-#       (docs/designs/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
+#       (docs/designs/current/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
 #       and 4a are as above, and steps 5 to
 #       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
 #       and reads the removed, held or could-not-check answer. Removed (exit 0)

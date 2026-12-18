@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-ask.sh -- the one question a retired unit's teardown asks niwa, and
-# the answer read back (docs/designs/DESIGN-coordinator-teardown-question.md).
+# the answer read back (docs/designs/current/DESIGN-coordinator-teardown-question.md).
 #
 # Usage:
 #   teardown-ask.sh --session <s> --instance <name> [--after-acts]

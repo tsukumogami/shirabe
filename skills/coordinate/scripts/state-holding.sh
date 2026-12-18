@@ -66,7 +66,7 @@
 # it for a topic no holding has. --read and --list print it.
 #
 # A holding also carries a result kind, `pr` (the default, never written) or
-# `report` (docs/designs/DESIGN-coordinator-teardown-question.md, Decision 4,
+# `report` (docs/designs/current/DESIGN-coordinator-teardown-question.md, Decision 4,
 # shirabe#1270): a `report` unit is one that ends with a handoff comment and no
 # pull request, a spike or a survey. --result-kind sets it, or clears it back
 # to `pr`, and changes nothing else; a row file may carry it as `result_kind`.
@@ -218,7 +218,7 @@
 # refuse (65): no write could tell which one to put back.
 #
 # --check-row is the gate on destroy's `destroyed` evidence
-# (docs/designs/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
 # prints `no holding row for T` and exits 0 once the unit's row is gone, and
 # prints `the holding row for T still stands` and exits 1 while it stands, so
 # `destroyed` is accepted only after `--retire`. A record that can't be read

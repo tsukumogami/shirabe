@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-act.sh -- what a teardown pass does about the items niwa held a
-# retired unit's instance for (docs/designs/DESIGN-coordinator-teardown-question.md,
+# retired unit's instance for (docs/designs/current/DESIGN-coordinator-teardown-question.md,
 # Decision 3), once, before the pass asks niwa again.
 #
 # Usage:

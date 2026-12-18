@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-three_test.sh -- one teardown pass over three workers
-# (docs/designs/DESIGN-coordinator-teardown-question.md): `teardown-pass.sh run
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md): `teardown-pass.sh run
 # --cleanup` for each of a finished-and-merged worker (w5), a stopped worker
 # whose instance holds an unpushed commit (w6), and a worker still running (w7),
 # in one scratch workspace with a stand-in niwa, Claude Code and gh.

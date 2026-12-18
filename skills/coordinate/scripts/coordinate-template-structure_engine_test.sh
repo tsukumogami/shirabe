@@ -195,7 +195,7 @@ DISPATCH=$(jq -r '.states as $st
 DRC=$?
 [ "$DRC" -eq 0 ] && [ -z "$DISPATCH" ] && pass "the dispatch path's action states keep theirs" || fail "the dispatch path's action states keep theirs" "rc=$DRC $DISPATCH"
 
-# The teardown path (docs/designs/DESIGN-coordinator-teardown-question.md): the
+# The teardown path (docs/designs/current/DESIGN-coordinator-teardown-question.md): the
 # `teardown` state goes to teardown_handoff for stopped and removed, with no
 # inventory or promote state in between; every refusal ends at teardown_defect
 # and none at surface, handed_over or a reserved step; destroy routes each pass

@@ -2,7 +2,7 @@
 # teardown-rerun_test.sh -- a `teardown-pass.sh run --cleanup` stopped after
 # its archive was taken and before niwa answered finishes when it is run again,
 # on the same UTC day or a later one
-# (docs/designs/DESIGN-coordinator-teardown-question.md).
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md).
 #
 # One scratch workspace with a stand-in niwa, Claude Code and gh. The niwa
 # stand-in fails the ask for a unit that has an `ask-fails` file, and a stand-in

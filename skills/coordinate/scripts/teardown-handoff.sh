@@ -296,7 +296,7 @@ stopped_mode() {
             # the worker's Claude session by hand. That is a fact, not a
             # keep rule: the verdict says `job -` with the instance still
             # there, and niwa's own scan decides whether the instance may go
-            # (docs/designs/DESIGN-coordinator-teardown-question.md). A job
+            # (docs/designs/current/DESIGN-coordinator-teardown-question.md). A job
             # that is listed is still judged below, so a running one never
             # reaches here.
             JOB="" SID=""

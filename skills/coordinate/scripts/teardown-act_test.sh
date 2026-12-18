@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # teardown-act_test.sh -- a held answer from niwa leads to one round of acts and
-# one more ask (docs/designs/DESIGN-coordinator-teardown-question.md,
+# one more ask (docs/designs/current/DESIGN-coordinator-teardown-question.md,
 # Decision 3): `teardown-pass.sh run --cleanup` over a finished worker, through
 # teardown-ask.sh and teardown-act.sh, in a scratch workspace with stand-ins
 # for niwa, git's push, Claude Code and gh.
