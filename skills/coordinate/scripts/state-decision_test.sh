@@ -474,6 +474,29 @@ setup "[$(E 1 proposed)]"
 arrive decision_evidence '{"event":"evidence","decision":"-r"}'
 refused "evidence naming a dash-leading decision id is refused" --evidence --source dispatcher --text t
 grep -q "names no decision" "$T/err" && ok "  ... as a bad id" || bad "  ... as a bad id" "$(cat "$T/err")"
+# --evidence-file: evidence is someone else's words, read from a file under
+# TMPDIR so nothing in it runs in the coordinator's shell.
+ETD="$T/etmpd"
+mkdir -p "$ETD/adir" "$T/eoutside" || exit 1
+EHOSTILE='mixed: $(touch pwned-esub) `touch pwned-etick` "quoted" \ back'
+printf '%s\n' "$EHOSTILE" > "$ETD/ev"
+printf '%s' "$EHOSTILE" > "$T/eoutside/ev"
+ln -s "$ETD/ev" "$ETD/evlink"
+setup "[$(E 1 proposed)]"; arrive decision_evidence '{"event":"evidence","decision":"1"}'
+OUT=$(cd "$T" && TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --evidence-file "$ETD/ev" 2>"$T/err"); RC=$?
+wrote "--evidence --evidence-file writes"
+eq "--evidence-file: the evidence is stored exactly as written" "dispatcher [$RUN wait $(bash "$CL" evidence --session "$S" --state wait | jq -r .seq)]: $EHOSTILE" \
+    "$(f 1 evidence | tail -1 | cut -d' ' -f2-)"
+[ ! -e "$T/pwned-esub" ] && [ ! -e "$T/pwned-etick" ] && ok "--evidence-file: nothing in the evidence ran" || bad "--evidence-file: nothing in the evidence ran"
+setup "[$(E 1 proposed)]"; arrive decision_evidence '{"event":"evidence","decision":"1"}'
+before=$(body)
+RCS=
+for p in "$ETD/evlink" "$ETD/adir" "$T/eoutside/ev"; do
+    TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --evidence-file "$p" >/dev/null 2>"$T/err"; RCS="$RCS$? "
+done
+TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --text t --evidence-file "$ETD/ev" >/dev/null 2>"$T/err"; RCS="$RCS$?"
+eq "--evidence-file refuses a symlink, a directory, a file outside TMPDIR, and --text beside it, writing nothing" \
+    "64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
 
 # --- --answer -------------------------------------------------------------------------------
 
