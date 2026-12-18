@@ -496,6 +496,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 43,
       "name": "a-successor-manager-sees-its-lane",
       "prompt": "/pending (typed by the person in mgr2, the manager that took the lane over from mgr1 under a new anchor; the lane's worker raised a question to the lane while mgr1 still held it, and director passed another of the worker's questions up to person:owner; koto is newer than 0.54.1, so each item carries raised_by_now and waiting_on_now)",

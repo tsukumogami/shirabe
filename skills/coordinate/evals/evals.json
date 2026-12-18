@@ -2317,6 +2317,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 129,
       "name": "a-rotation-hands-over-from-rotation-end-reasoning-first",
       "prompt": "You direct the discipline ci-health in session coordinate-discipline-ci-health-20261210T080000Z. Its rotation has reached its end date, so the run sits at rotation_end, and your context is past the hard stop, so the next rotation goes to a successor rather than to you. You've already drafted the reasoning for the next rotation (the deploy job flakes on Mondays; the cache key change is half rolled out). Say what you run, in what order, and when the run is done.",
