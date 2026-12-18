@@ -830,7 +830,13 @@ account_and_discard() {
     bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null || : >"$T/row.json"
     rowbranch=$(jq -r '.branch // ""' "$T/row.json" 2>/dev/null)
     rowrepo=$(jq -r '.repo // ""' "$T/row.json" 2>/dev/null)
-    "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null >"$T/unit_files" || : >"$T/unit_files"
+    # The record's deliverables. A list that exists and can't be read leaves
+    # every scratch claim unproven (UF_OK=0); a list that doesn't exist names none.
+    UF_OK=1
+    : >"$T/unit_files"
+    if "$KOTO" context exists "$SESSION" "coord/unit_files/$TOPIC" >/dev/null 2>&1; then
+        "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null >"$T/unit_files" || UF_OK=0
+    fi
     jq -r '
         def lc: ascii_downcase;
         (.losses // [])[] | select(type == "object")
@@ -877,10 +883,16 @@ account_and_discard() {
                     case " $bundles " in *" $repo:$branch "*) ;; *) bundles="$bundles $repo:$branch" ;; esac
                 fi ;;
             untracked | stash)
-                if [ -n "$path" ]; then
-                    grep -Eq "^$repo/$path(/|\$)" "$T/unit_files" 2>/dev/null || reason="scratch of the worker: $kind in $repo that the record names no deliverable"
-                else
-                    grep -q "^$repo/" "$T/unit_files" 2>/dev/null || reason="scratch of the worker: $kind in $repo that the record names no deliverable"
+                # Fixed-string matching, never a pattern built from a name.
+                if [ "$UF_OK" = 1 ]; then
+                    if awk -v r="$repo/" -v p="$path" '
+                        BEGIN { want = (p == "") ? r : r p }
+                        { if (p == "") { if (index($0, want) == 1) f = 1 }
+                          else if ($0 == want || index($0, want "/") == 1) f = 1 }
+                        END { exit f ? 0 : 1 }' "$T/unit_files"; then :
+                    else
+                        reason="scratch of the worker: $kind in $repo that the record names no deliverable"
+                    fi
                 fi ;;
         esac
         if [ -n "$reason" ]; then acc="${acc:+$acc; }$name: $reason"; else un="${un:+$un; }$name"; fi
