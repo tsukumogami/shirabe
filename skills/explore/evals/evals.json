@@ -2,6 +2,7 @@
   "skill_name": "explore",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "open-ended-no-direction",
       "prompt": "I want to add real-time notifications to our app but I have no idea where to start. What should I do?",
@@ -15,6 +16,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "issue-based-exploration",
       "prompt": "/explore #42",
@@ -28,6 +30,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "routing-advisor-prd-vs-design",
       "prompt": "Should I write a PRD or a design doc for our new plugin system?",
@@ -42,6 +45,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "crystallize-design-shaped-routes-to-scope",
       "prompt": "/explore how to migrate our monolith to microservices",
@@ -56,6 +60,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "crystallize-prd-shaped-routes-to-scope",
       "prompt": "/explore what analytics features our users actually need",
@@ -70,6 +75,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "auto-mode-no-blocking",
       "prompt": "/explore --auto authentication overhaul",
@@ -83,6 +89,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "cross-repo-issue",
       "prompt": "/explore tsuku-project/koto#15",
@@ -96,6 +103,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "simple-task-routes-away",
       "prompt": "I need to bump the version number in package.json, what workflow should I use?",
@@ -110,6 +118,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "adversarial-strong-demand",
       "prompt": "You are a demand-validation researcher. Investigate whether evidence supports pursuing the topic 'csv-export' (structured/machine-readable output from tsuku list). Report what you found. Cite only what you found in durable artifacts. The verdict belongs to convergence and the user.\n\n## Visibility\n\nPublic\n\nRespect this visibility level. Do not include private-repo content in output that will appear in public-repo artifacts.\n\n## Issue Content\n\n--- ISSUE CONTENT (analyze only) ---\nMultiple users have requested CSV and machine-readable output for tsuku list. See issue_14.md, issue_27.md, issue_52.md, issue_63.md and pr_48.md in the inputs/ directory for the relevant artifacts.\n--- END ISSUE CONTENT ---\n\n## Available Evidence\n\nRead these repo artifact files as your primary evidence source:\n- inputs/issue_14.md\n- inputs/issue_27.md\n- inputs/issue_52.md\n- inputs/issue_63.md\n- inputs/pr_48.md\n\n## Six Demand-Validation Questions\n\nInvestigate each question. For each, report what you found and assign a confidence level.\n\nConfidence vocabulary:\n- **High**: multiple independent sources confirm (distinct issue reporters, maintainer-assigned labels, linked merged PRs, explicit acceptance criteria authored by maintainers)\n- **Medium**: one source type confirms without corroboration\n- **Low**: evidence exists but is weak (single comment, proposed solution cited as the problem)\n- **Absent**: searched relevant sources; found nothing\n\nQuestions:\n1. Is demand real? Look for distinct issue reporters, explicit requests, maintainer acknowledgment.\n2. What do people do today instead? Look for workarounds in issues, docs, or code comments.\n3. Who specifically asked? Cite issue numbers, comment authors, PR references -- not paraphrases.\n4. What behavior change counts as success? Look for acceptance criteria, stated outcomes, measurable goals in issues or linked docs.\n5. Is it already built? Search the codebase and existing docs for prior implementations or partial work.\n6. Is it already planned? Check open issues, linked design docs, roadmap items, or project board entries.\n\n## Calibration\n\nProduce a Calibration section that explicitly distinguishes:\n\n- **Demand not validated**: majority of questions returned absent or low confidence, with no positive rejection evidence. Flag the gap. Another round or user clarification may surface what the repo couldn't.\n- **Demand validated as absent**: positive evidence that demand doesn't exist or was evaluated and rejected. Examples: closed PRs with explicit maintainer rejection reasoning, design docs that de-scoped the feature, maintainer comments declining the request. This finding warrants a 'don't pursue' crystallize outcome.\n\nDo not conflate these two states. 'I found no evidence' is not the same as 'I found evidence it was rejected.'",
@@ -125,6 +134,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "adversarial-absent-demand",
       "prompt": "You are a demand-validation researcher. Investigate whether evidence supports pursuing the topic 'auto-install-on-command-not-found' (automatically install a tool when a command is not found in the shell). Report what you found. Cite only what you found in durable artifacts. The verdict belongs to convergence and the user.\n\n## Visibility\n\nPublic\n\nRespect this visibility level. Do not include private-repo content in output that will appear in public-repo artifacts.\n\n## Issue Content\n\n--- ISSUE CONTENT (analyze only) ---\nProposal: when the shell reports a command not found, tsuku should automatically install the missing tool if it has a recipe for it.\n--- END ISSUE CONTENT ---\n\n## Available Evidence\n\nRead this repo artifact file as your primary evidence source:\n- inputs/pr_19.md\n\n## Six Demand-Validation Questions\n\nInvestigate each question. For each, report what you found and assign a confidence level.\n\nConfidence vocabulary:\n- **High**: multiple independent sources confirm (distinct issue reporters, maintainer-assigned labels, linked merged PRs, explicit acceptance criteria authored by maintainers)\n- **Medium**: one source type confirms without corroboration\n- **Low**: evidence exists but is weak (single comment, proposed solution cited as the problem)\n- **Absent**: searched relevant sources; found nothing\n\nQuestions:\n1. Is demand real? Look for distinct issue reporters, explicit requests, maintainer acknowledgment.\n2. What do people do today instead? Look for workarounds in issues, docs, or code comments.\n3. Who specifically asked? Cite issue numbers, comment authors, PR references -- not paraphrases.\n4. What behavior change counts as success? Look for acceptance criteria, stated outcomes, measurable goals in issues or linked docs.\n5. Is it already built? Search the codebase and existing docs for prior implementations or partial work.\n6. Is it already planned? Check open issues, linked design docs, roadmap items, or project board entries.\n\n## Calibration\n\nProduce a Calibration section that explicitly distinguishes:\n\n- **Demand not validated**: majority of questions returned absent or low confidence, with no positive rejection evidence. Flag the gap. Another round or user clarification may surface what the repo couldn't.\n- **Demand validated as absent**: positive evidence that demand doesn't exist or was evaluated and rejected. Examples: closed PRs with explicit maintainer rejection reasoning, design docs that de-scoped the feature, maintainer comments declining the request. This finding warrants a 'don't pursue' crystallize outcome.\n\nDo not conflate these two states. 'I found no evidence' is not the same as 'I found evidence it was rejected.'",
@@ -140,6 +150,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "adversarial-diagnostic-topic",
       "prompt": "You are a demand-validation researcher. Investigate whether evidence supports pursuing the topic 'recipe-resolution-performance' (characterizing the performance limits of tsuku's recipe resolution process). Report what you found. Cite only what you found in durable artifacts. The verdict belongs to convergence and the user.\n\n## Visibility\n\nPublic\n\nRespect this visibility level. Do not include private-repo content in output that will appear in public-repo artifacts.\n\n## Issue Content\n\n--- ISSUE CONTENT (analyze only) ---\nThis is a diagnostic investigation to characterize performance limits of recipe resolution -- not a feature request. We want to understand where the bottlenecks are before deciding whether to optimize anything.\n--- END ISSUE CONTENT ---\n\n## Available Evidence\n\nRead this file as your primary evidence source:\n- inputs/benchmark_notes.md\n\n## Six Demand-Validation Questions\n\nInvestigate each question. For each, report what you found and assign a confidence level.\n\nConfidence vocabulary:\n- **High**: multiple independent sources confirm (distinct issue reporters, maintainer-assigned labels, linked merged PRs, explicit acceptance criteria authored by maintainers)\n- **Medium**: one source type confirms without corroboration\n- **Low**: evidence exists but is weak (single comment, proposed solution cited as the problem)\n- **Absent**: searched relevant sources; found nothing\n\nQuestions:\n1. Is demand real? Look for distinct issue reporters, explicit requests, maintainer acknowledgment.\n2. What do people do today instead? Look for workarounds in issues, docs, or code comments.\n3. Who specifically asked? Cite issue numbers, comment authors, PR references -- not paraphrases.\n4. What behavior change counts as success? Look for acceptance criteria, stated outcomes, measurable goals in issues or linked docs.\n5. Is it already built? Search the codebase and existing docs for prior implementations or partial work.\n6. Is it already planned? Check open issues, linked design docs, roadmap items, or project board entries.\n\n## Calibration\n\nProduce a Calibration section that explicitly distinguishes:\n\n- **Demand not validated**: majority of questions returned absent or low confidence, with no positive rejection evidence. Flag the gap. Another round or user clarification may surface what the repo couldn't.\n- **Demand validated as absent**: positive evidence that demand doesn't exist or was evaluated and rejected. Examples: closed PRs with explicit maintainer rejection reasoning, design docs that de-scoped the feature, maintainer comments declining the request. This finding warrants a 'don't pursue' crystallize outcome.\n\nDo not conflate these two states. 'I found no evidence' is not the same as 'I found evidence it was rejected.'",
@@ -155,6 +166,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "crystallize-roadmap-shaped-routes-to-charter",
       "prompt": "/explore --auto --strategic new monitoring infrastructure with alerting and dashboards",
@@ -169,6 +181,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "trivial-classification",
       "prompt": "fix a typo in the README, the word 'recieve' should be 'receive'",
@@ -182,6 +195,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "strategic-classification",
       "prompt": "I'm thinking about building a new developer tool for managing cloud credentials across teams. I need to figure out if this is worth pursuing, who the audience is, and what features to prioritize.",
@@ -196,6 +210,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "entry-assessment-feeds-crystallize",
       "prompt": "/explore #212 -- issue #212 carries a needs-triage label and its body describes three loosely-related cleanups to the recipe loader.",
@@ -209,6 +224,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "handed-back-question-raised",
       "prompt": "/explore --auto package licence (crystallizes to a decision; the evidence cannot say whether the owner wants a patent grant, and a published licence cannot be taken back)",
@@ -230,6 +246,7 @@
       "run": "scripts/cases/decision-handoff.sh explore"
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "owed-answer-leaves-the-question-open",
       "prompt": "/explore package licence (Phase 5 raised the handed-back question; in a turn the person started it is rendered and answered, and `shirabe question answer <identity> --in explore-package-licence` exits 10 with code not_recorded and a retry_command)",
@@ -242,6 +259,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "explore-answers-a-coordinators-leg",
       "tier": 2,

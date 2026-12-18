@@ -517,6 +517,7 @@ jobs:
       contents: read
       statuses: read
       checks: read
+      issues: read
     uses: ./.github/workflows/ci-static.yml
     with:
       inject-download-failure: ${{ inputs.inject-download-failure }}

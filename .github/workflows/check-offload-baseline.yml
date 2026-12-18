@@ -22,6 +22,9 @@ on:
       - '.github/workflows/check-offload-baseline.yml'
       # The macOS job reaches bash 3.2 through the runner.
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/offload-baseline.list'
   push:
     branches: [main]
@@ -32,6 +35,9 @@ on:
       - 'docs/measurement/offload-baseline/**'
       - '.github/workflows/check-offload-baseline.yml'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/offload-baseline.list'
 
 permissions:

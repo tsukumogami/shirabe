@@ -11,6 +11,13 @@
 #           gh can't answer. The stand-in answers with an unlabelled issue, so
 #           every issue-backed walk is a change and goes on to implementation,
 #           as before fix_determination existed.
+#       `gh issue view --repo <owner>/<repo> --json state,url -- <n>`
+#           the closed-issue check (scripts/check-disabled-cases.sh). It
+#           prints <dir>/issue-state/<owner>/<repo>/<n>.json, which
+#           gh_issue_state writes; with <n>.err there instead
+#           (gh_issue_state_fail) it prints that file's text on stderr and
+#           exits 1; with neither it fails as gh does for an issue that
+#           doesn't exist.
 #       `gh api graphql ...`
 #           the claim read (unit-claim.sh). It prints <dir>/claim.json, which
 #           gh_issue_claim writes; with none it prints an open issue in
@@ -67,6 +74,15 @@
 #       makes the claim read fail with that text, as a rate limit or a network
 #       error does.
 #
+#   gh_issue_state <dir> <owner/repo> <n> <state> [<url>]
+#       sets the answer to a state read of that issue: {"state": <state>,
+#       "url": <url>}, the url https://github.com/<owner/repo>/issues/<n>
+#       unless given (a transferred issue answers with another one).
+#
+#   gh_issue_state_fail <dir> <owner/repo> <n> <stderr text>
+#       makes a state read of that issue fail with that text, as a rate limit
+#       or a deleted issue does.
+#
 #   gh_issue_writes <dir>
 #       prints the logged calls that would change GitHub (an issue edit, a
 #       comment, a label, an api call with a method other than GET); empty
@@ -89,6 +105,27 @@ if [ "$1" = issue ] && [ "$2" = view ]; then
             exit 0
         fi
     done
+    repo="" num="" json="" prev=""
+    for a in "$@"; do
+        case "$prev" in
+            --repo) repo=$a ;;
+            --json) json=$a ;;
+            --) num=$a ;;
+        esac
+        prev=$a
+    done
+    if [ "$json" = state,url ]; then
+        f="$d/issue-state/$repo/$num"
+        if [ -f "$f.err" ]; then
+            cat "$f.err" >&2
+            exit 1
+        elif [ -f "$f.json" ]; then
+            cat "$f.json"
+            exit 0
+        fi
+        echo "GraphQL: Could not resolve to an issue or pull request with the number of $num. (repository.issue)" >&2
+        exit 1
+    fi
 fi
 default_claim() {
     echo '{"data":{"viewer":{"login":"me"},"repository":{"nameWithOwner":"acme/widgets","issue":{"state":"OPEN","updatedAt":"2026-12-01T00:00:00Z","assignees":{"pageInfo":{"hasNextPage":false},"nodes":[{"login":"me"}]},"closedByPullRequestsReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]}}}}}'
@@ -199,6 +236,18 @@ gh_issue_claim_json() {
 
 gh_issue_claim_fail() {
     printf '%s\n' "$2" > "$1/claim.fail"
+}
+
+gh_issue_state() {
+    mkdir -p "$1/issue-state/$2" || return 1
+    rm -f "$1/issue-state/$2/$3.err"
+    printf '{"state":"%s","url":"%s"}\n' "$4" "${5:-https://github.com/$2/issues/$3}" > "$1/issue-state/$2/$3.json"
+}
+
+gh_issue_state_fail() {
+    mkdir -p "$1/issue-state/$2" || return 1
+    rm -f "$1/issue-state/$2/$3.json"
+    printf '%s\n' "$4" > "$1/issue-state/$2/$3.err"
 }
 
 gh_issue_writes() {
