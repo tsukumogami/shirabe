@@ -170,6 +170,17 @@
 #       at all); a branch that gained a commit refuses. The rest of the pass
 #       is the one its mode runs, and the README's Merged pull request line
 #       says none. A branch line anywhere but beside `pr none` refuses.
+#   teardown-pass.sh run --cleanup --session <s> --keyseal <keyseal:seq:sha256>
+#       The same pass with niwa's own answer in place of the coordinator's
+#       (docs/designs/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
+#       and 4a are as above, step 3 (the inventory) is skipped, and steps 5 to
+#       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
+#       and reads the removed, held or could-not-check answer. Removed (exit 0)
+#       is confirmed against both listings, and RESULT says done. Held (10) and
+#       could-not-check (11) end the pass `incomplete at ask`, exit 2, the
+#       unit left live; so does a defect (12), which nothing yet returns.
+#       `niwa destroy` and `claude rm` are never run. With a removed verdict
+#       the flag changes nothing: that pass removes nothing.
 #   teardown-pass.sh confirm --session <s>
 #       The teardown_confirm state's default action: reads the verdict the
 #       same way, both listings, and the archive (RESULT says done, the
@@ -255,19 +266,20 @@ usage() { sed -n '/^# Usage:/,/^# Output (run)/p' "$0" | sed 's/^# \{0,1\}//' >&
 
 MODE="${1:-}"
 [ $# -gt 0 ] && shift
-SESSION="" WANT_KS="" WANT_TOPIC=""
+SESSION="" WANT_KS="" WANT_TOPIC="" CLEANUP=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION="$2"; shift 2 ;;
         --keyseal) [ $# -ge 2 ] || usage; WANT_KS="$2"; shift 2 ;;
         --topic) [ $# -ge 2 ] || usage; WANT_TOPIC="$2"; shift 2 ;;
+        --cleanup) CLEANUP=1; shift ;;
         *) usage ;;
     esac
 done
 case "$MODE" in
     run) [ -n "$WANT_KS" ] && [ -z "$WANT_TOPIC" ] || usage ;;
-    confirm) [ -z "$WANT_KS" ] && [ -z "$WANT_TOPIC" ] || usage ;;
-    check) [ -z "$WANT_KS" ] && dc_valid_topic "$WANT_TOPIC" || usage ;;
+    confirm) [ -z "$WANT_KS" ] && [ -z "$WANT_TOPIC" ] && [ "$CLEANUP" = 0 ] || usage ;;
+    check) [ -z "$WANT_KS" ] && [ "$CLEANUP" = 0 ] && dc_valid_topic "$WANT_TOPIC" || usage ;;
     *) usage ;;
 esac
 [ -n "$SESSION" ] || usage
@@ -557,14 +569,18 @@ else
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" '[.[] | select(.name == $n or .path == $p)] | length == 1 and .[0].name == $n and .[0].path == $p' >/dev/null \
         || refused "niwa no longer lists $INAME at $IPATH"
 
-    STEP=inventory
-    say "re-inventorying $IPATH"
-    bash "$HERE/teardown-inventory.sh" --topic "$TOPIC" --instance "$IPATH" >"$T/inv" 2>&1
-    case $? in
-        0) ;;
-        1) refused "the instance holds unique material now: $(grep -m1 '^unique' "$T/inv")" ;;
-        *) refused "the inventory reads an error: $(grep -m1 '^error' "$T/inv" || tail -1 "$T/inv")" ;;
-    esac
+    # With --cleanup niwa's own scan decides whether the instance may go, so
+    # the coordinator's inventory isn't asked.
+    if [ "$CLEANUP" = 0 ]; then
+        STEP=inventory
+        say "re-inventorying $IPATH"
+        bash "$HERE/teardown-inventory.sh" --topic "$TOPIC" --instance "$IPATH" >"$T/inv" 2>&1
+        case $? in
+            0) ;;
+            1) refused "the instance holds unique material now: $(grep -m1 '^unique' "$T/inv")" ;;
+            *) refused "the inventory reads an error: $(grep -m1 '^error' "$T/inv" || tail -1 "$T/inv")" ;;
+        esac
+    fi
 fi
 
 # send_retired: the retired event (step 4a's), from what the pass already
@@ -805,6 +821,34 @@ dc_with_deadline "$CAPTURE_SECS" bash "$HERE/unit-cost.sh" capture --session "$S
 if [ "$REMOVED" = 1 ]; then
     no_handoff_entry
     STEP=confirm
+    printf 'done %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$ARCH/RESULT"
+    say "done $ARCH"
+    exit 0
+fi
+if [ "$CLEANUP" = 1 ]; then
+    # One ask, and the answer decides. teardown-ask.sh prints its words on
+    # stdout, which are niwa's, cleaned and capped: they go into the reason as
+    # data. Its stdin is /dev/null for the same reason niwa's is.
+    STEP=ask
+    say "asking niwa to clean up $INAME"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    ARC=$?
+    ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
+    ASKLINE=${ASKLINE#teardown-ask: }
+    case $ARC in
+        0) ;;
+        10 | 11 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
+        *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
+    esac
+    if [ -e "$IPATH" ] || [ -L "$IPATH" ]; then
+        incomplete "niwa said removed but $IPATH is still there"
+    fi
+    STEP=confirm
+    NL=$(niwa_list) || incomplete "niwa list could not be read"
+    printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'any(.[]; .name == $n or .path == $p) | not' >/dev/null \
+        || incomplete "niwa still lists $INAME"
+    AG=$(agents) || incomplete "claude agents could not be read"
+    printf '%s' "$AG" | jq -e --arg j "$JOB" 'any(.[]; .id == $j) | not' >/dev/null || incomplete "claude agents still lists job $JOB"
     printf 'done %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$ARCH/RESULT"
     say "done $ARCH"
     exit 0

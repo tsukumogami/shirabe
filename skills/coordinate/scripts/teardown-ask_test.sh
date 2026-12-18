@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# teardown-ask_test.sh -- the teardown pass that asks niwa one question
+# (docs/designs/DESIGN-coordinator-teardown-question.md): `teardown-pass.sh
+# run --cleanup` over a finished worker, through teardown-ask.sh, in a scratch
+# workspace with a stand-in niwa, Claude Code and gh.
+#
+# Everything the run touches is under this test's own temporary directory: the
+# workspace, the instance, home, the Claude home, the koto store and the
+# archive root. The niwa stand-in logs every call and records a violation when
+# it is called from, or told about, a path outside that directory; the suite
+# fails if it records one.
+#
+# Covers:
+#   - a removed answer: the pass prints done and exits 0; the stand-in's call
+#     log shows exactly one cleanup call for the instance and no destroy; the
+#     unit's archive exists once, its MANIFEST checks (`check` confirms it),
+#     and the real `state-holding.sh --retire` takes the unit's row out of the
+#     record; the stored answer says removed; nobody is asked anything;
+#   - output the pass can't read (not JSON, an unknown schema, an unknown
+#     answer word, a success document that says held, a refusal that says
+#     removed, nothing at all): could-not-check, the instance and its job left
+#     live, no removal, a non-zero exit, RESULT incomplete at ask;
+#   - a held answer: the same, the held items kept in the stored answer;
+#   - `cleanup-incomplete` whose instance record reads removed and whose only
+#     failed record is the session record kept for a reap: read as removed,
+#     the pass done, the row retired; with the instance record failed: not.
+#   - a name that could be read as a flag is a usage error and niwa isn't run.
+#
+# Usage: bash skills/coordinate/scripts/teardown-ask_test.sh
+# Exit codes: 0 all pass; 1 a failure. bash 3.2.
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
+. "$HERE/testdata/test-lib.sh"
+T=$(cd -P "$T" && pwd -P)
+
+# The plugin tree: every script of the skill, with a stand-in reader for the
+# sealed verdict, which prints whatever the case put in $VERDICT_FILE.
+PLUGIN="$T/plugin/skills/coordinate/scripts"
+mkdir -p "$PLUGIN" "$T/bin" "$T/ws/.niwa"
+cp "$HERE"/*.sh "$HERE"/*.jq "$HERE"/*.tsv "$PLUGIN/"
+cp -R "$HERE/testdata" "$PLUGIN/testdata"
+# The shared libraries the record scripts source, where they look for them.
+mkdir -p "$T/plugin/scripts"
+cp -R "$HERE/../../../scripts/lib" "$T/plugin/scripts/lib"
+cat >"$PLUGIN/teardown-handoff.sh" <<'EOF'
+#!/usr/bin/env bash
+cat "$VERDICT_FILE"
+EOF
+# The cost capture is not under test; it is a child the pass ignores.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$PLUGIN/unit-cost.sh"
+: >"$T/ws/.niwa/workspace.toml"
+: >"$T/ws/.niwa/instance.json"
+
+export HOME="$T/home" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" XDG_CONFIG_HOME="$T/config"
+mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME"
+export STUB="$T/st" SCRATCH="$T" VERDICT_FILE="$T/verdict"
+export TEARDOWN_CLAUDE_HOME="$HOME/.claude" TEARDOWN_KOTO_SESSIONS="$T/ksess" TEARDOWN_ARCHIVE_DIR="$T/archive" KOTO_REQUESTS="$T/requests"
+
+# niwa: `list --json` prints $STUB/niwa.json; `cleanup` logs its call, checks it
+# stays in the scratch root, and answers as $STUB/mode says. Anything else, and
+# `destroy` in particular, is logged and fails.
+cat >"$T/bin/niwa" <<'EOF'
+#!/usr/bin/env bash
+violate() { echo "$*" >>"$SCRATCH/violations"; }
+case "$1" in
+    list) cat "$STUB/niwa.json" ;;
+    cleanup)
+        echo "niwa $*" >>"$STUB/log"
+        case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
+        shift
+        name="" ws=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json) ;;
+                --workspace) ws=$2; shift ;;
+                *) name=$1 ;;
+            esac
+            shift
+        done
+        case "$ws" in "$SCRATCH"/*) ;; *) violate "workspace $ws" ;; esac
+        [ "$name" = tsuku+w5 ] || violate "name $name"
+        removed() { rm -rf "$IP"; echo '[]' >"$STUB/niwa.json"; echo '[]' >"$STUB/agents.json"; }
+        case "$(cat "$STUB/mode")" in
+            removed)
+                removed
+                echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d2"},"records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
+            garbage) echo 'Error: tsuku+w5 could not be cleaned up' ;;
+            unknown-schema) echo '{"schema":"niwa.other/v9","removal_answer":"removed"}' ;;
+            unknown-word) echo '{"schema":"niwa.refusal/v1","reason":"unpushed-work","removal_answer":"maybe"}' ;;
+            success-held) echo '{"schema":"niwa.cleanup/v1","records":[],"removal_answer":"held"}' ;;
+            refusal-removed) echo '{"schema":"niwa.refusal/v1","reason":"unpushed-work","removal_answer":"removed"}'; exit 1 ;;
+            success-bad-status) removed; echo '{"schema":"niwa.cleanup/v1","records":[],"removal_answer":"removed"}'; exit 3 ;;
+            empty) exit 3 ;;
+            held)
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
+            partial-ok)
+                rm -rf "$IP"; echo '[]' >"$STUB/niwa.json"; echo '[]' >"$STUB/agents.json"
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"cleanup-incomplete","detail":"the on-reap command failed","records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"failed","reason":"kept for niwa reap"}],"removal_answer":"could-not-check"}'; exit 1 ;;
+            partial-bad)
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"cleanup-incomplete","detail":"removing the instance failed","records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"failed","reason":"permission denied"},{"name":"session-record","outcome":"not-attempted"}],"removal_answer":"could-not-check"}'; exit 1 ;;
+        esac ;;
+    *) echo "niwa $*" >>"$STUB/log"; echo "niwa $*" >>"$STUB/other"; exit 97 ;;
+esac
+EOF
+cat >"$T/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    agents) cat "$STUB/agents.json" ;;
+    *) echo "claude $*" >>"$STUB/log"; exit 97 ;;
+esac
+EOF
+# gh: the two reads the pass makes of the merged pull request and its handoff
+# comment; anything else goes to the record tests' own stand-in.
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    "pr view 600 --repo acme/widgets --json state,mergeCommit")
+        echo '{"state":"MERGED","mergeCommit":{"oid":"0123456789012345678901234567890123456789"}}' ;;
+    "api repos/acme/widgets/issues/comments/1") echo '{"body":"handed off"}' ;;
+    *) exec "$TESTDATA_GH" "$@" ;;
+esac
+EOF
+export TESTDATA_GH="$HERE/testdata/gh"
+chmod +x "$PLUGIN"/*.sh "$T/bin"/*
+PATH="$T/bin:$PATH"
+
+SR=coordinate-roadmap-plugin-system-20260926T070000Z
+KS=keyseal:7:0000000000000000000000000000000000000000000000000000000000000000
+export IP="$T/inst/w5"
+JID=4b3597d2
+SID=$JID-6184-4a48
+ENC=$(printf '%s' "$IP" | sed 's/[^A-Za-z0-9]/-/g')
+TR="$HOME/.claude/projects/$ENC/$SID.jsonl"
+W_RM=(--scope roadmap --name plugin-system --repo "$REPO" --skip-session-checks)
+hw() { RS_SESSION=$SR bash "$PLUGIN/state-holding.sh" "${W_RM[@]}" "$@"; }
+rows() { session_state "$SR" | jq -r '.holdings | map(.worker) | join(" ")'; }
+
+# setup <mode>: a fresh instance, finished job, transcript, both listings, the
+# sealed verdict, the record with the unit's merged row, and an empty log.
+setup() {
+    rm -rf "$T/archive" "$T/ksess" "$T/requests" "$HOME/.claude" "$IP" "$STUB"
+    mkdir -p "$STUB" "$IP" "$HOME/.claude/projects/$ENC" "$HOME/.claude/jobs/$JID" "$T/ksess"
+    : >"$STUB/log"
+    printf '%s\n' "$1" >"$STUB/mode"
+    printf '{"type":"assistant","cwd":"%s","timestamp":"2026-10-01T09:00:30.000Z","message":{"id":"m1","usage":{"input_tokens":1,"output_tokens":7}}}\n' "$IP" >"$TR"
+    printf '{"state":"done","createdAt":"2026-10-01T09:00:00.000Z","sessionId":"%s"}\n' "$SID" >"$HOME/.claude/jobs/$JID/state.json"
+    jq -nc --arg p "$IP" '[{name: "tsuku+w5", path: $p}]' >"$STUB/niwa.json"
+    jq -nc --arg p "$IP" --arg s "$SID" '[{id: "4b3597d2", cwd: $p, sessionId: $s, state: "done"}]' >"$STUB/agents.json"
+    printf 'topic w5\ninstance tsuku+w5 %s\njob %s %s\ntranscript %s\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nkeyseal %s\n' \
+        "$IP" "$JID" "$SID" "$TR" "$KS" >"$VERDICT_FILE"
+    db_init
+    seed_session "$SR" "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding w5 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" '.holdings = [$a]')"
+}
+# pass [flags]: one pass, with stdin holding a typed confirmation niwa must
+# not read. RC, OUT, LAST, ARCHD, RES.
+# shellcheck disable=SC2034 # ERR is there to read when a case fails
+pass() {
+    OUT=$(printf 'tsuku+w5\n' | (cd "$T/ws" && bash "$PLUGIN/teardown-pass.sh" run --cleanup --session "$SR" --keyseal "$KS" 2>"$STUB/err"))
+    RC=$?
+    ERR=$(cat "$STUB/err")
+    LAST=$(printf '%s\n' "$OUT" | tail -n 1)
+    ARCHD=$(ls -d "$T/archive"/*-w5-"$JID" 2>/dev/null | head -n 1)
+    RES=$(head -1 "$ARCHD/RESULT" 2>/dev/null)
+}
+cleanup_calls() { grep -c '^niwa cleanup ' "$STUB/log"; }
+retire() { (cd "$T/ws" && hw --topic w5 --retire) >"$T/retire.out" 2>"$T/retire.err"; }
+# left_live <label>: nothing was removed, the unit is still whole.
+left_live() {
+    [ -d "$IP" ] && ok "$1: the instance directory is still there" || bad "$1: the instance directory is still there" "$IP"
+    eq "$1: niwa still lists it" 1 "$(jq 'length' "$STUB/niwa.json")"
+    eq "$1: Claude Code still lists the job" 1 "$(jq 'length' "$STUB/agents.json")"
+    eq "$1: the row stays in the record" w5 "$(rows)"
+    eq "$1: niwa was asked once" 1 "$(cleanup_calls)"
+    grep -q '^claude rm\|^niwa destroy' "$STUB/log" && bad "$1: no rm and no destroy" "$(cat "$STUB/log")" || ok "$1: no rm and no destroy"
+}
+
+echo "== a removed answer =="
+setup removed
+pass
+eq "the pass prints done and exits 0" "0 teardown-pass: done $ARCHD" "$RC $LAST"
+eq "niwa was called once with cleanup, for that instance, and never with destroy" "1 0" \
+    "$(cleanup_calls) $(grep -c 'destroy' "$STUB/log")"
+eq "  ... the call is cleanup --json at the scratch workspace, the name last" "niwa cleanup --json --workspace $T/ws tsuku+w5" "$(grep '^niwa cleanup ' "$STUB/log")"
+eq "the unit has one archive directory" 1 "$(ls -d "$T/archive"/*-w5-"$JID" | wc -l | tr -d ' ')"
+[ -s "$ARCHD/MANIFEST" ] && [ -s "$ARCHD/MANIFEST.sha256" ] && ok "  ... with a MANIFEST and its digest" || bad "  ... with a MANIFEST and its digest" "$(ls "$ARCHD")"
+case "$RES" in done*) ok "  ... and RESULT says done" ;; *) bad "  ... and RESULT says done" "$RES" ;; esac
+(cd "$T/ws" && bash "$PLUGIN/teardown-pass.sh" check --session "$SR" --topic w5) >"$T/check.out" 2>&1
+eq "  ... and its MANIFEST checks" 0 $?
+[ ! -e "$IP" ] && ok "the instance is gone" || bad "the instance is gone" "$IP"
+eq "the stored answer says removed" "removed tsuku+w5" "$(jq -r '"\(.answer) \(.instance)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+eq "the row is in the record before the retire" w5 "$(rows)"
+retire; rc=$?
+eq "--retire takes the row out of the record" "0 []" "$rc [$(rows)]"
+[ -z "$(cat "$T/violations" 2>/dev/null)" ] && ok "nothing was called outside the scratch root" || bad "nothing was called outside the scratch root" "$(cat "$T/violations")"
+grep -q 'question\|surface\|person' <<<"$OUT" && bad "nobody is asked anything" "$OUT" || ok "nobody is asked anything"
+
+echo "== output the pass can't read is could-not-check =="
+for mode in garbage unknown-schema unknown-word success-held refusal-removed success-bad-status empty; do
+    setup "$mode"
+    pass
+    case "$mode" in
+        success-bad-status)
+            # niwa removed it and then exited non-zero: the answer is still
+            # could-not-check, since the pass can't tell what else failed; a
+            # later pass asks again and finds the instance already gone.
+            eq "$mode: the pass exits 2 at ask" "2" "$RC"
+            case "$LAST" in *"incomplete at ask: could-not-check"*) ok "$mode: says could-not-check at ask" ;; *) bad "$mode: says could-not-check at ask" "$LAST" ;; esac
+            continue ;;
+    esac
+    eq "$mode: the pass exits 2" 2 "$RC"
+    case "$LAST" in *"incomplete at ask: could-not-check"*) ok "$mode: the last line says could-not-check at ask" ;; *) bad "$mode: the last line says could-not-check at ask" "$LAST" ;; esac
+    case "$RES" in "incomplete at ask:"*) ok "$mode: RESULT says incomplete at ask" ;; *) bad "$mode: RESULT says incomplete at ask" "$RES" ;; esac
+    eq "$mode: the stored answer is could-not-check" could-not-check "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+    left_live "$mode"
+done
+
+echo "== a held answer =="
+setup held
+pass
+eq "the pass exits 2" 2 "$RC"
+case "$LAST" in *"incomplete at ask: held"*) ok "the last line says held at ask" ;; *) bad "the last line says held at ask" "$LAST" ;; esac
+eq "the stored answer keeps the held item" "held 1 unpushed commits" \
+    "$(jq -r '"\(.answer) \(.losses | length) \(.losses[0].kind)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+left_live "held"
+
+echo "== cleanup-incomplete =="
+setup partial-ok
+pass
+eq "the instance gone and only the session record kept: the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
+eq "  ... the stored answer says removed" removed "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+retire; rc=$?
+eq "  ... and the row is retired" "0 []" "$rc [$(rows)]"
+setup partial-bad
+pass
+eq "the instance record failed: the pass exits 2" 2 "$RC"
+eq "  ... the stored answer says could-not-check" could-not-check "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+left_live "partial-bad"
+
+echo "== a name read as a flag =="
+setup removed
+(cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance --force </dev/null >"$T/ask.out" 2>&1)
+eq "teardown-ask.sh refuses it as usage" 64 $?
+eq "  ... and niwa isn't run" 0 "$(cleanup_calls)"
+
+[ -z "$(cat "$T/violations" 2>/dev/null)" ] && ok "no case called anything outside the scratch root" || bad "no case called anything outside the scratch root" "$(cat "$T/violations")"
+done_tests teardown-ask_test
