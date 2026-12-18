@@ -68,9 +68,96 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions resume_read roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
+
+# The resume read (docs/designs/DESIGN-coordinator-authority-on-resume.md,
+# Decision 1): every wait edge goes to resume_read, writing the event it
+# matched as resume_event (the failure edge also its unit as resume_unit), and
+# keeps its own when and assignments. resume_read has no accepts; its action
+# is authority-refresh.sh --session over its own session, the one read; its
+# gates are resume_route (resume-route.sh over its own session) and
+# successor_kept. For every wait edge, resume_read has exactly one arm to that
+# edge's old target: the code resume-route.sh exits for the edge's event (run
+# here against a koto stand-in holding what the edge writes), with the edge's
+# variable conditions and gates and no others. The one arm left over is a
+# failure with a blank unit, back to wait. A missing arm would hold a run at
+# resume_read with no evidence to give, so a template with one arm dropped
+# fails the check. JH is the template with each wait edge resolved to its
+# arm's target, the assignments resume_read routes on dropped and resume_read
+# removed: the checks below that are about where an event goes read it.
+mkdir -p "$T/rr"
+cat > "$T/rr/koto" <<KEOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+    "context get") [ -f "$T/rr/key-\$4" ] && cat "$T/rr/key-\$4" && exit 0; exit 1 ;;
+    "context exists") [ -f "$T/rr/key-\$4" ] ;;
+    *) exit 9 ;;
+esac
+KEOF
+chmod +x "$T/rr/koto"
+# rr_code <event> [unit]: resume-route.sh's exit for what a wait edge writes.
+rr_code() {
+    rm -f "$T/rr/key-"*
+    printf '%s' "$1" > "$T/rr/key-resume_event"
+    [ $# -lt 2 ] || printf '%s' "$2" > "$T/rr/key-resume_unit"
+    KOTO_BIN="$T/rr/koto" bash "$HERE/resume-route.sh" --session coord-structure-test 2>/dev/null
+    echo $?
+}
+RRCODES=$(jq -r '.states.wait.accepts.event.values[]' "$J" | while read -r ev; do
+    printf '{"event":"%s","code":%s}\n' "$ev" "$(rr_code "$ev" unit-a)"
+done | jq -sc 'map({key: .event, value: .code}) | from_entries')
+RRBLANK=$(rr_code failure " ")
+# rr_check <compiled>: one line per way the hub and resume_read disagree.
+rr_check() {
+    jq -r --argjson c "$RRCODES" --argjson blank "$RRBLANK" '
+        .states.resume_read as $rr
+        | [.states.wait.transitions[] | . as $w
+            | ($w.when | with_entries(select(.key | test("^(vars|gates)\\.")))) as $cond
+            | [$rr.transitions | to_entries[]
+                | select(.value.when["gates.resume_route.exit_code"] == $c[$w.when.event]
+                         and ((.value.when | del(.["gates.resume_route.exit_code"])) == $cond))] as $m
+            | {w: $w, m: $m}] as $pairs
+        | ($pairs | map(.m[].key)) as $used
+        | (if $rr == null then "resume_read: missing" else empty end),
+          (if ($rr.accepts // null) != null then "resume_read: has accepts" else empty end),
+          (if $rr.default_action.command != "\"{{PLUGIN_ROOT}}/skills/coordinate/scripts/authority-refresh.sh\" --session \"{{SESSION_NAME}}\"" then "resume_read: its action is not authority-refresh.sh --session" else empty end),
+          (if ($rr.default_action.polling // null) != null or ($rr.default_action.requires_confirmation // false) then "resume_read: polls or confirms" else empty end),
+          (if (($rr.gates // {}) | keys) != ["resume_route", "successor_kept"] then "resume_read: gates other than resume_route and successor_kept" else empty end),
+          (if $rr.gates.resume_route.command != "\"{{PLUGIN_ROOT}}/skills/coordinate/scripts/resume-route.sh\" --session \"{{SESSION_NAME}}\"" then "resume_read: resume_route is not resume-route.sh --session" else empty end),
+          ($pairs[] | .w as $w
+            | (if $w.target != "resume_read" then "wait \($w.when.event) -> \($w.target): not to resume_read" else empty end),
+              (if ($w.context_assignments.resume_event // null) != $w.when.event then "wait \($w.when.event): resume_event is not its event" else empty end),
+              (if $w.when.event == "failure" and ($w.context_assignments.resume_unit // null) != "${evidence.unit}" then "wait failure: resume_unit is not its unit" else empty end),
+              (if ($c[$w.when.event] // 3) < 10 then "wait \($w.when.event): resume-route.sh gives it no code" else empty end),
+              (if (.m | length) != 1 then "wait \($w.when.event) \($w.when | tojson): \(.m | length) resume_read arms, not one" else empty end)),
+          ($rr.transitions | to_entries[] | select(.key as $k | $used | index($k) | not)
+            | select((.value.target == "wait" and .value.when == {"gates.resume_route.exit_code": $blank}) | not)
+            | "resume_read -> \(.value.target) \(.value.when | tojson): no wait edge"),
+          (if $blank < 10 or $blank == $c.failure then "resume-route.sh: a failure with a blank unit has no code of its own" else empty end),
+          (if [$rr.transitions[] | select(.target == "wait")] != [{target: "wait", when: {"gates.resume_route.exit_code": $blank}}] then "resume_read: back to wait other than on a blank failure" else empty end)' "$1"
+}
+RRBAD=$(rr_check "$J"); RRRC=$?
+[ "$RRRC" -eq 0 ] && [ -z "$RRBAD" ] && pass "every wait edge goes through resume_read to its own handler, with its own conditions and gates" \
+    || fail "every wait edge goes through resume_read to its own handler, with its own conditions and gates" "rc=$RRRC $RRBAD"
+jq '.states.resume_read.transitions |= map(select(.target != "leg_pick"))' "$J" > "$T/rr-missing.json"
+[ -n "$(rr_check "$T/rr-missing.json")" ] && pass "  ... and the check fails a template whose resume_read lacks the leg arm" \
+    || fail "  ... and the check fails a template whose resume_read lacks the leg arm"
+jq '(.states.resume_read.transitions[] | select(.target == "done_succeeded") | .when) |= del(.["gates.successor_kept.exists"])
+    | .states.resume_read.transitions |= map(select(.target != "release_roadmap_stopped"))' "$J" > "$T/rr-gate.json"
+[ -n "$(rr_check "$T/rr-gate.json")" ] && pass "  ... and one whose end arm drops the successor_kept gate" \
+    || fail "  ... and one whose end arm drops the successor_kept gate"
+JH="$T/hub.json"
+jq --argjson c "$RRCODES" '
+    .states.resume_read as $rr
+    | .states.wait.transitions |= map(. as $w
+        | ($w.when | with_entries(select(.key | test("^(vars|gates)\\.")))) as $cond
+        | .target = ([$rr.transitions[] | select(.when["gates.resume_route.exit_code"] == $c[$w.when.event]
+                       and ((.when | del(.["gates.resume_route.exit_code"])) == $cond)) | .target] | if length == 1 then .[0] else "unresolved" end)
+        | .context_assignments |= del(.resume_event, .resume_unit)
+        | if .context_assignments == {} then del(.context_assignments) else . end)
+    | del(.states.resume_read)' "$J" > "$JH" || { echo "FAIL: the hub couldn't be resolved"; exit 1; }
 
 # The GitHub record's states and its store choice are gone, and a rotation's
 # end and a roadmap's close no longer pass through a close-out on GitHub.
@@ -83,7 +170,7 @@ GONE=$(jq -r '[(.states | keys[] | select(test("^(record_move|predecessor_(hando
 jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdict.exit_code"] == 32) | .target] == ["rotation_end"])
        and ([.states.wait.transitions[] | select(.when.event == "end" and .when["vars.DISCIPLINE"].is_set == true) | .target] == ["rotation_end"])
        and ([.states.record_find.transitions[] | .when["gates.record_find_verdict.exit_code"] | select(. == 17 or . == 18 or . == 19)] == [])
-       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [range(7) | ["done", "closed"]] + [range(7) | ["done_succeeded", "handed_over"]])' "$J" >/dev/null \
+       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [range(7) | ["done", "closed"]] + [range(7) | ["done_succeeded", "handed_over"]])' "$JH" >/dev/null \
     && pass "a rotation's end goes straight to rotation_end and a roadmap's close ends the run" \
     || fail "a rotation's end goes straight to rotation_end and a roadmap's close ends the run"
 
@@ -95,7 +182,7 @@ jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdi
 # leg's origin with its action and waits on the owner's answer through
 # origin-hold.sh answer, accepting the raised question's identity
 # (shirabe#2682).
-DISPATCH_STATES='["leg_pick","wait_leg","origin_hold"]'
+DISPATCH_STATES='["leg_pick","wait_leg","origin_hold","resume_read"]'
 BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | select(.value.default_action != null) | select(.key as $k | ($skip | index($k)) | not) | .key as $s | .value as $v
   | [ (if $v.accepts != null then "\($s): has accepts" else empty end),
       (if ($v.default_action.polling // null) != null then "\($s): polls" else empty end),
@@ -259,7 +346,7 @@ wait_leg>origin_hold origin_hold>take_report origin_hold>leg_spent origin_hold>s
 roadmap_status>milestone_verdict milestone_verdict>record milestone_verdict>wait classify_report>roadmap_status
 wait>milestone_reopen milestone_reopen>record milestone_reopen>wait'
 MISSING=$(for e in $EDGES; do
-    jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null || echo "$e"
+    jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$JH" >/dev/null || echo "$e"
 done)
 [ -z "$MISSING" ] && pass "every decision state and edge the design names exists" || fail "every decision state and edge the design names exists" "$MISSING"
 for e in report_facts\>classify_report report_facts\>wait failure\>wait; do
@@ -306,7 +393,7 @@ jq -e '(.states.report_facts.transitions | any(.target == "report_link" and .whe
        and ([.states.classify_report.transitions[] | select(.when["gates.report_pr.exit_code"] == 1) | .context_assignments]
             | length == 2 and all(. == {report_topic: "", worker_report: ""}))
        and (.states.verify_board.transitions | any(.target == "wait" and .when["gates.verify_board_verdict.exit_code"] == 77))
-       and (.states.verify_board.transitions | any(.target == "wait" and .when["gates.verify_board_verdict.exit_code"] == 78))' "$J" >/dev/null \
+       and (.states.verify_board.transitions | any(.target == "wait" and .when["gates.verify_board_verdict.exit_code"] == 78))' "$JH" >/dev/null \
     && pass "report_link links a report's pull request; done needs one; verify_board leaves on no-pr" \
     || fail "report_link links a report's pull request; done needs one; verify_board leaves on no-pr"
 # The verdict arm waits on the entry decision-next.sh writes, as pick waits on pick_input.
@@ -337,7 +424,7 @@ jq -e '
   and any(.states.wait.transitions[]; .target == "decision_evidence" and .when.event == "evidence"
       and .when["evidence.decision"] == "present")
   and any(.states.escalate_send.transitions[]; .target == "decision_answer" and .when.sent == "answered"
-      and .when["evidence.decision"] == "present" and .when["evidence.round"] == "present")' "$J" >/dev/null \
+      and .when["evidence.decision"] == "present" and .when["evidence.round"] == "present")' "$JH" >/dev/null \
     && pass "an answer or evidence arm needs its decision (and round) present" \
     || fail "an answer or evidence arm needs its decision (and round) present"
 # A reply and a redirect go to the entry's source, never to whatever report
@@ -361,7 +448,7 @@ done
 jq -e '.states.wait.accepts.finding.field_type == "string" and .states.wait.accepts.ref.field_type == "string"
        and ([.states.wait.transitions[] | select(.when.event == "misbehavior") | [.target, .context_assignments]]
             == [["finding_facts", {finding: "${evidence.finding}", finding_input: "${evidence.report}",
-                                   finding_topic: "${evidence.unit}", finding_ref: "${evidence.ref}"}]])' "$J" >/dev/null \
+                                   finding_topic: "${evidence.unit}", finding_ref: "${evidence.ref}"}]])' "$JH" >/dev/null \
     && pass "wait's misbehavior edge assigns finding, finding_input, finding_topic and finding_ref" \
     || fail "wait's misbehavior edge assigns finding, finding_input, finding_topic and finding_ref" \
         "$(jq -c '[.states.wait.transitions[] | select(.when.event == "misbehavior")]' "$J")"
@@ -459,6 +546,16 @@ for c in $CHECKS; do
     bad=$(grep -n 'gh api' "$f" | grep -v -- '--method GET' | grep -v 'gh api graphql' | grep -v '^[0-9]*:[[:space:]]*#' || true)
     [ -z "$bad" ] && pass "$c: every gh api call is a GET or a GraphQL query" || fail "$c: every gh api call is a GET or a GraphQL query" "$bad"
     grep -qi 'mutation' "$f" && fail "$c: sends no GraphQL mutation" || pass "$c: sends no GraphQL mutation"
+    # authority-refresh.sh, resume_read's action, is the one writer of the
+    # record's authority entries (state-write-core.sh's core_write_authority,
+    # opened only by its AUTHORITY_WRITER=1), as the land check's and the
+    # start pass's own calls to it are; no other check script may source it.
+    if [ "$c" = authority-refresh.sh ]; then
+        [ "$(grep -cx 'AUTHORITY_WRITER=1' "$f")" = 1 ] && [ -z "$(grep -oE 'core_write_[a-z_]+' "$f" | grep -vx core_write_authority)" ] \
+            && pass "$c: sources the write core only for the authority entries" \
+            || fail "$c: sources the write core only for the authority entries"
+        continue
+    fi
     grep -qE '^[[:space:]]*(\.|source)[[:space:]]+[^#]*state-write-core' "$f" && fail "$c: sources no write core" || pass "$c: sources no write core"
 done
 grep -qE '^[[:space:]]*(\.|source)[[:space:]]+[^#]*state-write-core' "$HERE/state-common.sh" && fail "state-common.sh sources no write core" || pass "state-common.sh sources no write core"
@@ -1002,19 +1099,19 @@ SI=$(jq -r '.states.done_succeeded.result.successor_id // ""' "$J")
 # needs it absent, so a run that dispatched a successor never closes as closed
 # or stopped.
 SUCC_IN=$(jq -r '[.states | to_entries[] | . as $s | .value.transitions[]? | select(.target == "done_succeeded")
-    | select((.context_assignments.outcome // "") != "handed_over" or (.when["gates.successor_kept.exists"] // null) != true) | $s.key] | unique | join(",")' "$J")
+    | select((.context_assignments.outcome // "") != "handed_over" or (.when["gates.successor_kept.exists"] // null) != true) | $s.key] | unique | join(",")' "$JH")
 [ -z "$SUCC_IN" ] && pass "every edge into done_succeeded sets handed_over on a kept successor" || fail "every edge into done_succeeded sets handed_over on a kept successor" "$SUCC_IN"
-SUCC_FROM=$(jq -r '[.states | to_entries[] | select(any(.value.transitions[]?; .target == "done_succeeded")) | .key] | sort | join(",")' "$J")
+SUCC_FROM=$(jq -r '[.states | to_entries[] | select(any(.value.transitions[]?; .target == "done_succeeded")) | .key] | sort | join(",")' "$JH")
 [ "$SUCC_FROM" = "roadmap_close_step,rotation_end,wait" ] && pass "done_succeeded is reached from the hub, rotation_end and the roadmap close" || fail "done_succeeded is reached from the hub, rotation_end and the roadmap close" "$SUCC_FROM"
 CLOSE_OPEN=$(jq -r '[.states | to_entries[] | select(.key == "wait" or .key == "rotation_end" or .key == "roadmap_close_step") | . as $s
-    | .value.transitions[]? | select(.target == "done" or .target == "done_stopped") | select(.when["gates.successor_kept.exists"] != false) | $s.key] | unique | join(",")' "$J")
+    | .value.transitions[]? | select(.target == "done" or .target == "done_stopped") | select(.when["gates.successor_kept.exists"] != false) | $s.key] | unique | join(",")' "$JH")
 [ -z "$CLOSE_OPEN" ] && pass "a close to done or done_stopped needs no successor kept" || fail "a close to done or done_stopped needs no successor kept" "$CLOSE_OPEN"
 # wait's end edge with no successor kept stops the run through the release of
 # the roadmap issue (merged from main), and only the kept successor's twin
 # skips it: the run's successor holds the same login, so releasing the issue
 # would unassign the successor too (shirabe#2681 review).
 WEND=$(jq -r '[.states.wait.transitions[] | select(.when.event == "end" and (.when | has("gates.successor_kept.exists")))
-    | "\(.when["gates.successor_kept.exists"]):\(.target):\(.context_assignments.outcome // "")"] | sort | join(" ")' "$J")
+    | "\(.when["gates.successor_kept.exists"]):\(.target):\(.context_assignments.outcome // "")"] | sort | join(" ")' "$JH")
 [ "$WEND" = "false:release_roadmap_stopped:stopped true:done_succeeded:handed_over" ] \
     && pass "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" \
     || fail "wait's end edge: successor_kept false goes to release_roadmap_stopped, true to done_succeeded" "$WEND"
