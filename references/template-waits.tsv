@@ -159,7 +159,7 @@ skills/scope/koto-templates/scope.md	setup	not-waiting
 skills/scope/koto-templates/scope.md	waiting_record	not-waiting			
 koto-templates/skill-session.md	abandoned	not-waiting			
 koto-templates/skill-session.md	done	not-waiting			
-koto-templates/skill-session.md	open	not-waiting			
+koto-templates/skill-session.md	open	listed		never-ticked	4
 skills/coordinate/koto-templates/coordinate.md	align_call	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	ask_up	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	checks_facts	not-waiting			
