@@ -8,9 +8,12 @@
 #     green real tree is not a check that finds nothing):
 #       /deliver's scope_run marker removed           marker-mismatch
 #       /work-on's ci_monitor marker removed          marker-mismatch
-#       a lone next-instruction item on /work-on's    next-instruction
-#         verification, which keeps its agent
-#         option, template and row both edited
+#       agent option 3 on /work-on's                  next-instruction
+#         verification_ready, whose list is a lone
+#         next-instruction item
+#       an event item with no signal on /work-on's    unsignalled-event
+#         verification_ready, template and row both
+#         edited
 #       a marker added to a not-waiting state         unexpected-marker
 #       a state renamed in a template                 renamed
 #       a TSV row deleted                             unclassified
@@ -187,23 +190,30 @@ edit "$R/$WORKON" awk '
 run_check "$R"
 expect_one "ci_monitor's marker removed" marker-mismatch "$WORKON" ci_monitor
 
-# verification's event item replaced by a lone next-instruction item, in the
-# template and the row alike, with the row's agent option 3 kept. The list is
-# well formed and agrees with the template, so the one rule it breaks is that a
-# target only the agent knows is never a person's reply.
-R=$(mkcopy verification-next-instruction)
+# verification_ready's lone next-instruction item given agent option 3 in its
+# row. The list is well formed and agrees with the template, so the one rule it
+# breaks is that a target only the agent knows is never a person's reply.
+R=$(mkcopy verification-ready-option)
+edit "$R/$TSV_REL" sed "s|^\($WORKON	verification_ready	marked	.*\)	\$|\1	3|"
+run_check "$R"
+expect_one "a lone next-instruction item with agent option 3" next-instruction "$WORKON" verification_ready
+
+# verification_ready's next-instruction item replaced by an event item with no
+# signal, in the template and the row alike, with agent option 3: the marker
+# the state carried before, which koto refuses once it checks for a signal.
+R=$(mkcopy unsignalled-event)
 edit "$R/$WORKON" awk '
-    $0 == "      - kind: event" { held = $0; next }
-    held != "" {
-        if ($0 ~ /local verification suite being admitted/) print "      - kind: next-instruction"
-        else { print held; print }
-        held = ""
+    $0 == "  verification_ready:" { inside = 1 }
+    inside && $0 == "      - kind: next-instruction" {
+        print "      - kind: event"
+        print "        event: \"this host'"'"'s turn to run the local verification suite\""
+        inside = 0
         next
     }
     { print }'
-edit "$R/$TSV_REL" sed "s|^\($WORKON	verification	marked	\)[^	]*	|\1[{\"kind\":\"next-instruction\"}]	|"
+edit "$R/$TSV_REL" sed "s|^\($WORKON	verification_ready	marked	\)[^	]*		\$|\1[{\"kind\":\"event\",\"event\":\"this host's turn to run the local verification suite\"}]		3|"
 run_check "$R"
-expect_one "a lone next-instruction item on verification, agent option kept" next-instruction "$WORKON" verification
+expect_one "an event item with no signal" unsignalled-event "$WORKON" verification_ready
 
 # A template with no rows: a copy of /deliver's under another directory, with
 # a .mermaid.md diagram beside it that the check must not count as a template.
@@ -249,9 +259,9 @@ run_check "$R"
 expect_one "agent option 3 on a row with a session item only" option-mismatch "$DELIVER" scope_run
 
 R=$(mkcopy option-4-marked)
-edit "$R/$TSV_REL" sed "s|^\($WORKON	verification	.*\)	3\$|\1	4|"
+edit "$R/$TSV_REL" sed "s|^\($COORDINATE	wait_leg	.*\)	3\$|\1	4|"
 run_check "$R"
-expect_one "agent option 4 on a marked row" option-mismatch "$WORKON" verification
+expect_one "agent option 4 on a marked row" option-mismatch "$COORDINATE" wait_leg
 
 R=$(mkcopy good-option)
 edit "$R/$TSV_REL" sed "s|^\($DELIVER	done	listed	.*\)	\$|\1	4|"

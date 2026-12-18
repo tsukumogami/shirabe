@@ -2447,11 +2447,10 @@ states:
           failure_reason: ${evidence.failure_reason}
 
   verification_plan:
-    # A hold here waits on a fix nobody names in advance, so the wait is
-    # described in words (references/template-waits.tsv).
+    # A hold here ends when the map's owner fixes the map or the workflows and
+    # tells the run to go on (references/template-waits.tsv).
     wait:
-      - kind: event
-        event: "a fix to the verification map or the workflows that puts each declared hosted twin at the head"
+      - kind: next-instruction
     # Where an auto run decides, on each way into verification, whether hosted
     # CI is its build of record (VERIFICATION=auto, the default). Every edge
     # into verification_ready or verification_deferred from another state has a
@@ -2543,11 +2542,10 @@ states:
           failure_reason: "verification_plan blocked: ${evidence.detail}"
 
   verification_ready:
-    # The host's turn is handed out outside koto, so the wait is described in
-    # words (references/template-waits.tsv).
+    # The host's turn is handed out outside koto, by a person's or a
+    # coordinator's word to go on (references/template-waits.tsv).
     wait:
-      - kind: event
-        event: "this host's turn to run the local verification suite"
+      - kind: next-instruction
     # The go point in front of the local suite (shirabe#2485). koto runs a
     # state's default_action on entry, so the tick that enters verification
     # starts its suite. A host that runs one suite at a time needs a point
@@ -2597,11 +2595,9 @@ states:
           failure_reason: "verification not started: ${evidence.detail}"
 
   verification:
-    # The suite runs in a background supervisor whose id only the run knows,
-    # so the wait is described in words (references/template-waits.tsv).
-    wait:
-      - kind: event
-        event: "the local verification suite being admitted to the host's pool or finishing"
+    # No wait marker: the agent waits out the pool's queue and the running
+    # suite inside its turn, in bounded `run-verification.sh --hold` calls and
+    # re-ticks, so the state isn't a stop (references/template-waits.md).
     # The definition-of-done gate, run by koto rather than reported by the
     # agent (DESIGN-output-gates Decision 2). koto gives one command 30
     # seconds and a test suite takes minutes, so the work is split in two:

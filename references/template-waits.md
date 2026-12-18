@@ -56,7 +56,13 @@ koto session, a request leg, a question raised to a person, a person's next
 reply, or some other outside event. A state whose directive has the agent act
 and tick again in the same turn is not waiting: a default action, a state the
 run chains through, an in-turn sleep of a minute or less, a decider fallback
-the agent answers, or a question asked through an in-turn prompt.
+the agent answers, or a question asked through an in-turn prompt. A state
+whose directive has the agent hold in a bounded call and tick again isn't
+waiting either, however long the hold: the agent is still working in its
+turn, and only a crash leaves the session stopped there. `/work-on`'s
+`verification` (a `run-verification.sh --hold` call and a re-tick) and
+`/execute`'s `coord_loop` (a loop that polls checks and drives step agents
+in the foreground) are of this kind.
 
 When a waiting state waits on a target only the agent knows (a background
 task's id, a list of pull requests or sessions built at run time, a harness
@@ -69,7 +75,10 @@ the row's `agent_option` column:
    call (or one argument to a script that writes the key) to that step, and
    name it as `context:<key>`.
 3. Otherwise mark the state with an `event` item that describes the wait in
-   words.
+   words and names the signal that wakes the session. koto refuses an `event`
+   item with no signal, since nothing else can tell when a described event
+   happened; a wait that a person's word ends is a `next-instruction` item
+   instead, with no option.
 4. List the state only when the wait has no outside event to describe at all,
    for example because nobody ticks the session while it lasts.
 
@@ -100,4 +109,6 @@ The check also holds the rows to these rules:
 - `/coordinate`'s `wait` and `wait_leg` keep an `event` item carrying the
   signal `{"kind":"watcher","name":"wait-watch"}`, the watcher `/coordinate`
   starts to wake them, and no other state carries a signal.
+- Every `event` item carries a signal, so with the rule above only those two
+  states hold an `event` item.
 - A listed terminal state's block in its template has the comment above.

@@ -55,6 +55,9 @@
 #   missing-signal     /coordinate's wait or wait_leg row has no event item
 #                      carrying the watcher wait-watch, the one waking
 #                      mechanism a shirabe template starts
+#   unsignalled-event  a marked row's list holds an event item with no
+#                      signal: nothing could tell when a described event
+#                      happened, and koto refuses such an item
 #   missing-comment    a row listed as terminal names a state whose block in
 #                      the template source lacks the line
 #                      `# no wait: terminal (references/template-waits.md)`
@@ -255,6 +258,8 @@ jq -n -r --slurpfile rows "$T/rows.jsonl" --slurpfile states "$T/states.jsonl" \
                   elif watched($r.t; $r.s)
                        and ([$w[] | select(.kind == "event" and .signal == wait_watch)] | length) == 0
                   then find("missing-signal"; $r.t; $r.s)
+                  elif ([$w[] | select(.kind == "event" and (has("signal") | not))] | length) > 0
+                  then find("unsignalled-event"; $r.t; $r.s)
                   elif $w != $c.wait then find("marker-mismatch"; $r.t; $r.s)
                   else empty end
               elif $r.json != "" then find("bad-json"; $r.t; $r.s)

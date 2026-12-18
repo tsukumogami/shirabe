@@ -414,11 +414,9 @@ states:
           failure_reason: "coord_setup: the session is isolated in one repository's worktree and the PLAN has nodes in others: ${evidence.detail}"
 
   coord_loop:
-    # The pull requests and sessions waited on are known only at run time, so
-    # the wait is described in words (references/template-waits.tsv).
-    wait:
-      - kind: event
-        event: "a node pull request's checks finishing or a dispatched /work-on session reaching its end"
+    # No wait marker: the loop polls node checks and drives step agents in
+    # the foreground inside its turn, so the state isn't a stop
+    # (references/template-waits.md).
     # Agent-run. The agent runs coordinated-next.sh, performs exactly the
     # action it prints, and repeats. Evidence is accepted only when the script
     # printed a stopping line; which terminal the run reaches is decided by
