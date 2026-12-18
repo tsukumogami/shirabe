@@ -104,7 +104,34 @@ states, then the engine test that reads a recorded wait back from koto.
 
 ### Step 3: /coordinate's six waiting states carry markers while its compat table stays at 15
 
-The six markers land with the fingerprint ignoring `wait`, so a coordinator run started before the change keeps resuming.
+**Goal**: When a /coordinate run stops on something outside the session, koto's record names what it waits on: `wait` and `wait_leg` describe the wake in words with the `wait-watch` watcher signal, `origin_hold` names the raised question through its context key, and `record_conflict`, `reconcile` and `posture_ask` wait on a person's reply. `template-fingerprint.jq` leaves `wait` out of every state, so the marked template's fingerprint equals the unmarked one's, compat stays 15, and a coordinator run started before the change keeps resuming and importing. Steps 1 and 2 left every /coordinate row `not-waiting` in `references/template-waits.tsv`, and `scripts/check-template-waits.sh` already enforces the rows and allows the `wait-watch` signal only on `wait` and `wait_leg`; this step flips those six rows in the same commit as the markers and the fingerprint change.
+
+**Acceptance Criteria**:
+
+- [ ] The work lands as one commit. At it, `scripts/check-template-waits.sh` exits 0 with koto 0.56.0 on PATH and prints no `check-template-waits:` line.
+- [ ] In compiled /coordinate, `wait` and `wait_leg` each have one `event` item carrying `signal` `{"kind":"watcher","name":"wait-watch"}`. `wait`'s text is `a worker's message, a request leg resolving, a tracked pull request's checks finishing, or a person's word`; `wait_leg`'s is a fixed sentence about the leg being watched that names no leg. Each text equals its TSV row.
+- [ ] `origin_hold` has one `need` item naming `context:origin_question`. `record_conflict`, `reconcile` and `posture_ask` each carry `next-instruction` as the marker's only item.
+- [ ] The TSV gives agent option 3 for `wait` and `wait_leg`, and no other /coordinate row has an option. No /coordinate row is `listed`.
+- [ ] Across all seven compiled templates, `spawn_and_await` is still the only state with `children: true`, and `wait` and `wait_leg` are the only states whose items carry a `signal`.
+- [ ] `skills/coordinate/scripts/template-fingerprint.jq` strips `wait` from every state alongside the text fields, and its header comment says why (a marker records what a state waits on and changes nothing a run does). The fingerprint of compiled `coordinate.md` at this step's head equals the one at Step 2's head, and `coordinate.compat.json` keeps `compat` 15 and its 15 fingerprints unchanged.
+- [ ] `coordinate.compat.json`'s `gate_scripts` digest is re-recorded at compat 15 for the changed `.jq`, and `scripts/check-template-compat.sh` exits 0.
+- [ ] Compiled /coordinate at Step 2's head and at this step's head differ only in `.wait` once every state's `wait` is deleted.
+- [ ] `koto template export --check` reports `coordinate.mermaid.md` current, and `scripts/validate-template-mermaid.sh` exits 0.
+- [ ] `scripts/check-template-compat_test.sh` passes on koto 0.56.0, and the /coordinate engine suites in the `entry-floor-coordinate@1` to `@4` entries pass in the pull request's hosted entry-floor job (they run about fifty minutes, so they aren't run locally). Any /coordinate suite helper that reads a tick's stdout as JSON with stderr merged into it (`2>&1`) keeps stderr apart, since a tick that ends in `origin_hold` before `origin_question` is set prints koto's unresolved-target warning on stderr.
+
+**Check**: With koto 0.56.0 (or a koto built from main standing in for it) on PATH, from the repo root:
+
+1. `scripts/check-template-waits.sh; echo $?` prints `0` with no `check-template-waits:` lines.
+2. `jq -c '.states | to_entries[] | select(.value.wait) | [.key, .value.wait]' "$(koto template compile skills/coordinate/koto-templates/coordinate.md)"` shows exactly the six marked states, `wait` and `wait_leg` with the `wait-watch` signal.
+3. `jq -S -c -f skills/coordinate/scripts/template-fingerprint.jq` on the compiled template, hashed with sha256, gives the same digest at Step 2's head and at this head, and that digest is in `coordinate.compat.json`'s fingerprints.
+4. `scripts/check-template-compat.sh; echo $?` prints `0`, and `jq .compat skills/coordinate/koto-templates/coordinate.compat.json` prints `15`.
+5. `jq -S 'del(.states[].wait)' "$(koto template compile skills/coordinate/koto-templates/coordinate.md)"` at Step 2's head and at this head, and `diff` prints nothing.
+6. `koto template export skills/coordinate/koto-templates/coordinate.md --format mermaid --output skills/coordinate/koto-templates/coordinate.mermaid.md --check` exits 0.
+7. `bash scripts/run-suites.sh --list scripts/ci/entry-floor.list --only <entry>` passes for `entry-floor@template-waits` (the shirabe binary built from the checkout first on PATH from outside it), and `bash scripts/check-template-compat_test.sh` ends with no failures.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/scripts/template-fingerprint.jq`, `references/template-waits.tsv`, and any /coordinate engine-suite helper under `skills/coordinate/scripts/` that merges a tick's stderr into its JSON response
 
 ### Step 4: the fourteen unmarkable states are documented and the check fails when the document drifts from the TSV
 
