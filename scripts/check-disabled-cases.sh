@@ -242,7 +242,7 @@ if [ -s "$CALLS" ]; then
                 esac
             else
                 err=$(tr '\n' ' ' < "$errf")
-                if printf '%s' "$err" | grep -qi 'rate limit'; then
+                if grep -qi 'rate limit' <<<"$err"; then
                     state=bad; why="the lookup was rate limited: $err"
                 else
                     state=bad; why="the lookup failed: $err"
