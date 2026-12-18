@@ -77,7 +77,7 @@ while [ $# -gt 0 ]; do
         --step) [ $# -ge 2 ] || usage; STEP=$2; shift 2 ;;
         --target) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
         --message) [ $# -ge 2 ] && [ "$MSG_GIVEN" = 0 ] || usage; MESSAGE=$2; MSG_GIVEN=1; shift 2 ;;
-        --message-file) [ $# -ge 2 ] && [ "$MSG_GIVEN" = 0 ] || usage; MSG_FILE=$2; MSG_GIVEN=1; shift 2 ;;
+        --message-file) [ $# -ge 2 ] && [ "$MSG_GIVEN" = 0 ] && [ -n "$2" ] || usage; MSG_FILE=$2; MSG_GIVEN=1; shift 2 ;;
         --for) [ $# -ge 2 ] || usage; FOR=$2; FOR_GIVEN=1; shift 2 ;;
         *) usage ;;
     esac
@@ -105,7 +105,6 @@ one_line() {
 RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/((pull|issues)/[1-9][0-9]*(#issuecomment-[1-9][0-9]*)?|pull/[1-9][0-9]*(#discussion_r[1-9][0-9]*|#pullrequestreview-[1-9][0-9]*|/(files|changes)#r[1-9][0-9]*)|discussions/[1-9][0-9]*(#discussioncomment-[1-9][0-9]*)?|commit/[0-9a-f]{7,40}#commitcomment-[1-9][0-9]*|releases/tag/[A-Za-z0-9_.+-]+)|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*|#[1-9][0-9]*)$'
 if [ "$MODE" = add ]; then
     if [ -n "$MSG_FILE" ]; then
-        [ -e "$MSG_FILE" ] || [ -L "$MSG_FILE" ] || usage
         MESSAGE=$(tmp_input_read "$PROG" --message-file "$MSG_FILE") || exit 64
     fi
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage

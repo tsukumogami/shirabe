@@ -141,14 +141,14 @@
 #       Verdict hold, Reason what it waits on, a `hold` Evidence line.
 #   --evidence --source S (--text T | --evidence-file PATH)
 #                                                  decision_evidence
-#       --evidence-file reads the text from a regular file under TMPDIR
-#       (scripts/lib/tmp-input.sh), never beside --text: evidence is a
-#       worker's or a person's words, so it goes in a file the coordinator
-#       writes and never through its shell. Evidence on the entry this visit's `wait` evidence names. Clears the
+#       Evidence on the entry this visit's `wait` evidence names. Clears the
 #       Verdict (a hold or a queued escalation too) and moves the entry to
 #       coordinator-verdict; on a settled entry the old outcome and decider go
 #       to Evidence and an owed reply clears; on a sent escalation Owed
-#       becomes withdrawal, on an unsent one it clears.
+#       becomes withdrawal, on an unsent one it clears. --evidence-file reads
+#       the text from a regular file under TMPDIR (scripts/lib/tmp-input.sh),
+#       never beside --text: evidence is a worker's or a person's words, so
+#       it goes in a file the coordinator writes and never through its shell.
 #   --answer --outcome O [--reason R] [--final D]  decision_answer
 #       The answer to the entry and round the `wait` evidence (the message
 #       route) or the `escalate_send` evidence (the question-tool route) names.
@@ -256,6 +256,8 @@ while [ $# -gt 0 ]; do
         --question) [ $# -ge 2 ] || usage; Q=$2; shift 2 ;;
         --option) [ $# -ge 2 ] || usage; OPTS+=("$2"); shift 2 ;;
         --source) [ $# -ge 2 ] || usage; SRC=$2; shift 2 ;;
+        # --text-file is --open-from-report's JSON object, a file the
+        # coordinator assembles; it isn't one of the TMPDIR-checked text files.
         --text-file) [ $# -ge 2 ] || usage; TEXTF=$2; shift 2 ;;
         --text) [ $# -ge 2 ] && [ "$TEXT_GIVEN" = 0 ] || usage; TEXT=$2; TEXT_GIVEN=1; shift 2 ;;
         --evidence-file) [ $# -ge 2 ] && [ "$TEXT_GIVEN" = 0 ] && [ -n "$2" ] || usage; EV_FILE=$2; TEXT_GIVEN=1; shift 2 ;;
