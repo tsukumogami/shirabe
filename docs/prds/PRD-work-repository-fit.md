@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   shirabe users contribute to repositories whose own contributors don't run
   shirabe, such as open-source projects. There, shirabe has to fit the
@@ -29,7 +29,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-convention-page](docs/briefs/BRIEF-convention-page.md); carried in Absorbed Brief.
 
