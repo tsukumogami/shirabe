@@ -21,6 +21,9 @@
 #                                  is activity and isn't read; a live pid, a
 #                                  state file reading working or any other
 #                                  state, or no state file, refuses
+#                                  `job -` when Claude Code lists no job for
+#                                  the instance (the worker's session was
+#                                  removed by hand), with no transcript line
 #   transcript <path>              <claude home>/projects/*/<session id>.jsonl
 #   pr <owner/repo>#<n> <sha>      each pull request GitHub lists as merged
 #                                  from the holding's branch, with its merge
@@ -276,7 +279,18 @@ stopped_mode() {
     NJ=$(printf '%s' "$JOBS" | jq length)
     case "$NJ" in
         1) ;;
-        0) refuse "no Claude Code job runs in $IPATH" ;;
+        0)
+            # No job entry is left for the instance, as when someone removed
+            # the worker's Claude session by hand. That is a fact, not a
+            # keep rule: the verdict says `job -` with the instance still
+            # there, and niwa's own scan decides whether the instance may go
+            # (docs/designs/DESIGN-coordinator-teardown-question.md). A job
+            # that is listed is still judged below, so a running one never
+            # reaches here.
+            JOB="" SID=""
+            line "job -"
+            return 0
+            ;;
         *) refuse "$NJ Claude Code jobs ran in $IPATH ($(printf '%s' "$JOBS" | jq -r '[.[].id] | join(", ")')); name one by hand" ;;
     esac
     JOB=$(printf '%s' "$JOBS" | jq -r '.[0].id // ""')

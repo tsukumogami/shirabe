@@ -182,6 +182,12 @@
 #       A held answer is put on the record by teardown-ask.sh, naming each
 #       held item. A worker whose job is still running at step 2 is live:
 #       the pass records that, exits 3 and asks niwa nothing.
+#       A verdict that says `job -` beside a named instance (Claude Code
+#       lists no job for it: the worker's session was removed by hand) is
+#       run only with --cleanup. Nothing is archived; the ask goes ahead and
+#       niwa decides, so the answer is removed (its agent entry
+#       `already-gone`) or held, with the unpushed commit named, as for any
+#       other unit. A job listed in the instance by then refuses the pass.
 #       `niwa destroy` and `claude rm` are never run. With a removed verdict
 #       the flag changes nothing: that pass removes nothing.
 #   teardown-pass.sh confirm --session <s>
@@ -322,15 +328,19 @@ read_verdict() {
     DISPATCH=$(sed -n '/^dispatch /{s///p;q;}' <<<"$v")
     KS=$(printf '%s\n' "$v" | sed -n 's/^keyseal //p' | tail -1)
     # Removed mode: the verdict says the unit was torn down outside the pass.
-    # Only beside `removed yes` may the instance name be `-` and the job line
-    # be `job -`, and then the name must be `-`: nothing is destroyed, so no
-    # name is ever built into a command.
+    # Only beside `removed yes` may the instance name be `-`, and then the name
+    # must be `-`: nothing is destroyed, so no name is ever built into a
+    # command. `job -` stands beside either kind of verdict: for a removed one
+    # no session survived, and for one whose instance is still there (a worker
+    # whose Claude session was removed by hand) Claude Code lists no job for
+    # it. Such a unit is torn down by the one ask alone, so the pass runs it
+    # only with --cleanup (checked at the run's start).
     REMOVED=0 NOJOB=0 PR_NONE=0
     grep -qx 'removed yes' <<<"$v" && REMOVED=1
     if [ "$REMOVED" = 1 ]; then
         [ "$INAME" = - ] || { echo "a removed verdict names an instance [$INAME]; it must be -" >"$T/why"; return 1; }
-        grep -qx 'job -' <<<"$v" && { NOJOB=1 JOB="" SID=""; }
     fi
+    grep -qx 'job -' <<<"$v" && { NOJOB=1 JOB="" SID=""; }
     # `pr none`: nothing of the unit merged. It stands only as the one pr
     # line, either beside `removed yes` and `handoff none` (shirabe#1833),
     # or beside a handoff link and a `branch` line, for a unit that ended
@@ -458,8 +468,14 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'type == "array" and (any(.[]; .name == $n or .path == $p) | not)' >/dev/null \
         || verdict teardown-incomplete "niwa still lists $INAME"
     AG=$(agents) || { say "claude agents could not be read"; exit 2; }
-    printf '%s' "$AG" | jq -e --arg j "$JOB" 'type == "array" and (any(.[]; .id == $j) | not)' >/dev/null \
-        || verdict teardown-incomplete "claude agents still lists job $JOB"
+    if [ "$NOJOB" = 1 ]; then
+        # No job was ever listed for the instance: none may be listed in it now.
+        printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; .cwd | in_dir($p)) | not)' >/dev/null \
+            || verdict teardown-incomplete "claude agents lists a job in $IPATH"
+    else
+        printf '%s' "$AG" | jq -e --arg j "$JOB" 'type == "array" and (any(.[]; .id == $j) | not)' >/dev/null \
+            || verdict teardown-incomplete "claude agents still lists job $JOB"
+    fi
     # A `pr none` verdict's reason ends saying so, which state-holding.sh
     # --retire reads to say the pull request had not merged and to retire a
     # holding that ended with no pull request: the row alone can't tell,
@@ -478,6 +494,9 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
         # reason's prefix is the marker state-holding.sh --retire reads.
         [ "$NOJOB" = 1 ] && verdict teardown-confirmed "removed outside the run: the unit was removed outside the pass and no session of it survived to archive$NOMERGE"
     fi
+    # An instance that stood with no Claude Code job (its session was removed
+    # by hand) has nothing to archive and is gone: niwa removed it.
+    [ "$NOJOB" = 1 ] && [ "$REMOVED" = 0 ] && verdict teardown-confirmed "the instance is gone; it had no Claude Code job, so nothing was archived$NOMERGE"
     ls -d "$ARCHIVE_ROOT"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$TOPIC-$JOB" >"$T/arch" 2>/dev/null
     [ "$(wc -l <"$T/arch" | tr -d ' ')" = 1 ] || verdict teardown-incomplete "no single archive for $TOPIC and job $JOB under $ARCHIVE_ROOT; only this run's own teardown pass archive is read, an archive left by a teardown outside the run is not, and a removed verdict still needs the pass"
     ARCH=$(cat "$T/arch")
@@ -512,6 +531,9 @@ fi
 say "reading the verdict"
 read_verdict || refused "$(cat "$T/why")"
 [ "$KS" = "$WANT_KS" ] || refused "the key seal handed over is not the session's current verdict"
+# A verdict with no job beside a named instance has no job to remove: only the
+# one ask can tear it down.
+[ "$NOJOB" = 0 ] || [ "$REMOVED" = 1 ] || [ "$CLEANUP" = 1 ] || refused "a verdict with no job is torn down only with --cleanup"
 ROOT=$(dc_workspace_root) || refused "no workspace root found"
 
 STEP=facts
@@ -561,6 +583,17 @@ if [ "$REMOVED" = 1 ]; then
     AG=$(agents) || refused "claude agents could not be read"
     printf '%s' "$AG" | jq -e --arg p "$IPATH" --arg j "$JOB" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; (.cwd | in_dir($p)) or ($j != "" and .id == $j)) | not)' >/dev/null \
         || refused "claude agents lists a job for $IPATH"
+elif [ "$NOJOB" = 1 ]; then
+    # The instance stands and Claude Code lists no job for it, as when the
+    # worker's session was removed by hand. Only the one ask can remove it
+    # (the destroy path removes the job too), and niwa decides whether the
+    # instance may go. A job listed there now is not what the verdict read.
+    AG=$(agents) || refused "claude agents could not be read"
+    printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; .cwd | in_dir($p)) | not)' >/dev/null \
+        || refused "claude agents lists a job for $IPATH, which the verdict says has none"
+    NL=$(niwa_list) || refused "niwa list could not be read"
+    printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" '[.[] | select(.name == $n or .path == $p)] | length == 1 and .[0].name == $n and .[0].path == $p' >/dev/null \
+        || refused "niwa no longer lists $INAME at $IPATH"
 else
     AG=$(agents) || refused "claude agents could not be read"
     printf '%s' "$AG" | jq -e --arg j "$JOB" --arg p "$IPATH" --arg s "$SID" \
@@ -650,6 +683,44 @@ no_handoff_entry() {
     say "recorded the entry standing in for the handoff link"
 }
 
+# cleanup_ask: the one ask of --cleanup, and the answer decides. It ends the
+# pass: done (exit 0) only when niwa removed the instance and both listings
+# agree, otherwise incomplete (exit 2). With no job (NOJOB) there is no
+# archive, so nothing is written to RESULT.
+cleanup_ask() {
+    # One ask, and the answer decides. teardown-ask.sh prints its words on
+    # stdout, which are niwa's, cleaned and capped: they go into the reason as
+    # data. Its stdin is /dev/null for the same reason niwa's is.
+    STEP=ask
+    say "asking niwa to clean up $INAME"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    ARC=$?
+    ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
+    ASKLINE=${ASKLINE#teardown-ask: }
+    case $ARC in
+        0) ;;
+        10 | 11 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
+        *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
+    esac
+    if [ -e "$IPATH" ] || [ -L "$IPATH" ]; then
+        incomplete "niwa said removed but $IPATH is still there"
+    fi
+    STEP=confirm
+    NL=$(niwa_list) || incomplete "niwa list could not be read"
+    printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'any(.[]; .name == $n or .path == $p) | not' >/dev/null \
+        || incomplete "niwa still lists $INAME"
+    AG=$(agents) || incomplete "claude agents could not be read"
+    if [ "$NOJOB" = 1 ]; then
+        printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null || incomplete "claude agents lists a job in $IPATH"
+        say "done: the instance is gone; it had no Claude Code job, so nothing was archived"
+        exit 0
+    fi
+    printf '%s' "$AG" | jq -e --arg j "$JOB" 'any(.[]; .id == $j) | not' >/dev/null || incomplete "claude agents still lists job $JOB"
+    printf 'done %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$ARCH/RESULT"
+    say "done $ARCH"
+    exit 0
+}
+
 STEP=preserve
 # A unit removed outside the pass with no surviving session has nothing to
 # archive and no entry to post: its cost can't be read from anything. The
@@ -657,6 +728,12 @@ STEP=preserve
 if [ "$NOJOB" = 1 ]; then
     no_handoff_entry
     send_retired
+    if [ "$REMOVED" = 0 ]; then
+        # The instance stands with no Claude Code job: nothing to archive, and
+        # the one ask decides.
+        say "no Claude Code job is listed for $INAME; nothing archived"
+        cleanup_ask
+    fi
     say "done: the unit was removed outside the pass and no session of it survives; nothing archived"
     exit 0
 fi
@@ -848,32 +925,7 @@ if [ "$REMOVED" = 1 ]; then
     exit 0
 fi
 if [ "$CLEANUP" = 1 ]; then
-    # One ask, and the answer decides. teardown-ask.sh prints its words on
-    # stdout, which are niwa's, cleaned and capped: they go into the reason as
-    # data. Its stdin is /dev/null for the same reason niwa's is.
-    STEP=ask
-    say "asking niwa to clean up $INAME"
-    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" </dev/null >"$T/ask.out" 2>"$T/ask.err"
-    ARC=$?
-    ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
-    ASKLINE=${ASKLINE#teardown-ask: }
-    case $ARC in
-        0) ;;
-        10 | 11 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
-        *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
-    esac
-    if [ -e "$IPATH" ] || [ -L "$IPATH" ]; then
-        incomplete "niwa said removed but $IPATH is still there"
-    fi
-    STEP=confirm
-    NL=$(niwa_list) || incomplete "niwa list could not be read"
-    printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'any(.[]; .name == $n or .path == $p) | not' >/dev/null \
-        || incomplete "niwa still lists $INAME"
-    AG=$(agents) || incomplete "claude agents could not be read"
-    printf '%s' "$AG" | jq -e --arg j "$JOB" 'any(.[]; .id == $j) | not' >/dev/null || incomplete "claude agents still lists job $JOB"
-    printf 'done %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$ARCH/RESULT"
-    say "done $ARCH"
-    exit 0
+    cleanup_ask
 fi
 STEP=destroy
 # niwa alone decides whether the instance goes: the pass never forces, so

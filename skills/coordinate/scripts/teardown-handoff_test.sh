@@ -259,7 +259,19 @@ refused "two jobs under one instance, one at its path and one below it" "2 Claud
 
 fixture
 listed ".cwd = \"$INST-other\""
-refused "a job in a sibling directory that shares the instance path as a prefix" "no Claude Code job runs in $INST"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a job in a sibling directory that shares the instance path as a prefix is no job of the instance: ready" ;; *) bad "a job in a sibling directory that shares the instance path as a prefix is no job of the instance: ready" "$OUT $(cat "$T/seal.err") $(verdict)" ;; esac
+has "  ... and the verdict says job -" "$(verdict)" "job -"
+case "$(verdict)" in *$'\ntranscript '*) bad "  ... with no transcript line" "$(verdict)" ;; *) ok "  ... with no transcript line" ;; esac
+has "  ... and still names the instance" "$(verdict)" "instance "
+
+# A worker whose Claude session was removed by hand: Claude Code lists no job
+# at all, niwa still lists the instance. The verdict is ready with `job -`.
+fixture
+echo '[]' >"$ST/agents.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "no job listed at all is ready" ;; *) bad "no job listed at all is ready" "$OUT $(cat "$T/seal.err") $(verdict)" ;; esac
+has "  ... and the verdict says job -" "$(verdict)" "job -"
 
 # --- a pull request in another repository (shirabe#1581) ---------------------------------------
 #

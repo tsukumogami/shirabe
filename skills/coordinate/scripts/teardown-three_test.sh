@@ -79,6 +79,12 @@ case "$1" in
                 echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d2"},"records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
             tsuku+w6)
                 echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w6: 9f3c2ab1d4e5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
+            tsuku+w9)
+                rm -rf "$SCRATCH/inst/w9"
+                jq -c 'map(select(.name != "tsuku+w9"))' "$STUB/niwa.json" >"$STUB/niwa.tmp" && mv "$STUB/niwa.tmp" "$STUB/niwa.json"
+                echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"8f7931b6"},"records":[{"name":"agent-entry","outcome":"already-gone"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
+            tsuku+w10)
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w10: 7a1d3e5f9b20"}],"records":[{"name":"agent-entry","outcome":"already-gone"}],"removal_answer":"held"}'; exit 1 ;;
             *) violate "name $name" ;;
         esac ;;
     *) echo "niwa $*" >>"$STUB/log"; echo "niwa $*" >>"$STUB/other"; exit 97 ;;
@@ -130,6 +136,17 @@ unit() {
     UNITS="$UNITS $w"
 }
 
+# nojob_unit <topic> <comment>: a finished worker whose Claude Code job entry was
+# removed by hand: the instance and niwa's row stay, Claude Code lists nothing
+# for it, and the verdict says `job -` with no transcript.
+nojob_unit() {
+    local w=$1 cid=$2 ip="$T/inst/$1"
+    mkdir -p "$ip"
+    printf 'topic %s\ninstance tsuku+%s %s\njob -\npr acme/widgets#60%s 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/60%s#issuecomment-%s\nkeyseal %s\n' \
+        "$w" "$w" "$ip" "$((cid - 1))" "$((cid - 1))" "$cid" "$KS" >"$T/v-$w"
+    jq -c --arg n "tsuku+$w" --arg p "$ip" '. + [{name: $n, path: $p}]' "$STUB/niwa.json" >"$STUB/niwa.tmp" && mv "$STUB/niwa.tmp" "$STUB/niwa.json"
+}
+
 mkdir -p "$STUB" "$T/ksess"
 : >"$STUB/log"
 echo '[]' >"$STUB/niwa.json"
@@ -140,12 +157,16 @@ unit w7 6d5719f4 running 3
 # w7's listing row has a live pid, as a running Claude Code job's does: this
 # shell's own, so it is alive for as long as the test runs.
 jq -c --argjson pid "$$" 'map(if .id == "6d5719f4" then . + {pid: $pid} else . end)' "$STUB/agents.json" >"$STUB/agents.tmp" && mv "$STUB/agents.tmp" "$STUB/agents.json"
+nojob_unit w9 1
+nojob_unit w10 2
 db_init
 found_session "$SR" "$(roadmap_vars plugin-system)"
 seed_session "$SR" "$(record_json roadmap plugin-system | jq -c \
     --argjson a "$(holding w5 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" \
     --argjson b "$(holding w6 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" \
-    --argjson c "$(holding w7 '{"verified_head":"","pull_request":""}')" '.holdings = [$a, $b, $c]')"
+    --argjson c "$(holding w7 '{"verified_head":"","pull_request":""}')" \
+    --argjson d "$(holding w9 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" \
+    --argjson e "$(holding w10 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" '.holdings = [$a, $b, $c, $d, $e]')"
 
 # pass <topic>: one pass for that unit, with stdin holding a typed
 # confirmation niwa must not read. RC, OUT, LAST.
@@ -162,7 +183,7 @@ $ERR"
 ALL=""
 
 echo "== the three passes =="
-eq "before: the record holds all three rows" "w5 w6 w7" "$(rows)"
+eq "before: the record holds all five rows" "w5 w6 w7 w9 w10" "$(rows)"
 pass w5
 W5ANS=$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json" 2>/dev/null)
 case "$LAST" in "teardown-pass: done "*) ok "w5: the pass prints done"; eq "w5: exits 0" 0 "$RC" ;; *) bad "w5: the pass prints done" "$RC $LAST $ERR" ;; esac
@@ -190,7 +211,7 @@ eq "niwa was asked about it once" 1 "$(cleanup_calls tsuku+w5)"
 eq "its stored answer said removed" removed "$W5ANS"
 ls -d "$T/archive"/*-w5-4b3597d2 >/dev/null 2>&1 && ok "its archive is kept" || bad "its archive is kept" "$(ls "$T/archive" 2>&1)"
 (cd "$T/ws" && VERDICT_FILE="$T/v-w5" hw --topic w5 --retire) >"$T/retire.out" 2>"$T/retire.err"
-eq "--retire takes its row out of the record" "0 w6 w7" "$? $(rows)"
+eq "--retire takes its row out of the record" "0 w6 w7 w9 w10" "$? $(rows)"
 
 echo "== w6, the stopped worker with an unpushed commit =="
 [ -d "$T/inst/w6" ] && ok "the instance is still on disk" || bad "the instance is still on disk" ""
@@ -214,6 +235,37 @@ LIVE=$(entries | jq -r '[.[] | select(.text | startswith("Teardown live:"))] | m
 case "$LIVE" in *tsuku+w7*) ok "the record has a live entry for it" ;; *) bad "the record has a live entry for it" "$LIVE" ;; esac
 entries | jq -e '[.[] | select(.kind | test("defect"))] | length == 0' >/dev/null && ok "no entry is a defect" || bad "no entry is a defect" "$(entries)"
 case " $(rows) " in *" w7 "*) ok "its row stays in the record" ;; *) bad "its row stays in the record" "$(rows)" ;; esac
+
+echo "== w9, the hand-removed session with nothing left in the instance =="
+pass w9
+case "$LAST" in "teardown-pass: done"*) ok "w9: the pass prints done"; eq "w9: exits 0" 0 "$RC" ;; *) bad "w9: the pass prints done" "$RC $LAST $ERR" ;; esac
+eq "niwa was asked about it once" 1 "$(cleanup_calls tsuku+w9)"
+[ ! -e "$T/inst/w9" ] && ok "the instance is gone" || bad "the instance is gone" "$T/inst/w9"
+eq "its stored answer said removed" removed "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json" 2>/dev/null)"
+ls -d "$T/archive"/*-w9-* >/dev/null 2>&1 && bad "nothing was archived for it" "$(ls "$T/archive")" || ok "nothing was archived for it"
+(cd "$T/ws" && VERDICT_FILE="$T/v-w9" bash "$PLUGIN/teardown-pass.sh" check --session "$SR" --topic w9) >"$T/check.out" 2>&1
+eq "the check confirms its teardown" 0 "$?"
+(cd "$T/ws" && VERDICT_FILE="$T/v-w9" hw --topic w9 --retire) >"$T/retire.out" 2>"$T/retire.err"
+eq "--retire takes its row out of the record" "0 w6 w7 w10" "$? $(rows)"
+
+echo "== w10, the hand-removed session with an unpushed commit =="
+pass w10
+eq "w10: the pass exits 2 (held, left as it was)" 2 "$RC"
+case "$LAST" in *"incomplete at ask: held"*) ok "w10: the last line says held at ask" ;; *) bad "w10: the last line says held at ask" "$LAST" ;; esac
+[ -d "$T/inst/w10" ] && ok "the instance is still on disk" || bad "the instance is still on disk" ""
+eq "niwa was asked about it once" 1 "$(cleanup_calls tsuku+w10)"
+HELD10=$(entries | jq -r '[.[] | select(.text | startswith("Teardown held:"))] | map(.text) | join("\n")')
+case "$HELD10" in *7a1d3e5f9b20*) ok "the record entry names the unpushed commit" ;; *) bad "the record entry names the unpushed commit" "$HELD10" ;; esac
+eq "the held answer is stored with its item" "held 1" \
+    "$(jq -r '"\(.answer) \(.losses | length)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+case " $(rows) " in *" w10 "*) ok "its row stays in the record" ;; *) bad "its row stays in the record" "$(rows)" ;; esac
+
+echo "== a verdict with no job and a job now listed is refused =="
+unit_back=$(jq -c --arg p "$T/inst/w10" '. + [{id: "9a8b7c6d", cwd: $p, sessionId: "9a8b7c6d-6184-4a48", state: "done"}]' "$STUB/agents.json")
+printf '%s\n' "$unit_back" >"$STUB/agents.json"
+pass w10
+eq "a job listed for a no-job verdict: the pass refuses (exit 1)" 1 "$RC"
+eq "niwa was not asked again" 1 "$(cleanup_calls tsuku+w10)"
 
 echo "== nobody is asked =="
 grep -qi 'question\|surface\|reserved\|handed.over\|person' <<<"$ALL" && bad "no pass output routes anyone to a person" "$ALL" || ok "no pass output routes anyone to a person"

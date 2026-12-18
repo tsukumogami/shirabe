@@ -162,13 +162,15 @@ refused "a job id that isn't one" "job id is not a job id"
 verdict tsuku+w5 /i/w5 4b3597d2 'x y'
 refused "a session id that isn't one" "session id is not a session id"
 
-# Removed mode's two forms, `instance - <path>` and `job -`, stand only beside
-# `removed yes`, and beside it the instance name must be `-`.
+# `instance - <path>` stands only beside `removed yes`, and beside it the
+# instance name must be `-`. `job -` also stands beside a named instance (a
+# worker whose Claude session was removed by hand), but then only --cleanup
+# runs it.
 verdict - /i/w5 4b3597d2 4b3597d2-6184-4a48
 refused "instance - without removed yes" "instance name is not a plain name"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 sed -i.bak 's/^job .*/job -/' "$VERDICT_FILE"
-refused "job - without removed yes" "job id is not a job id"
+refused "job - without removed yes, without --cleanup" "a verdict with no job is torn down only with --cleanup"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 printf 'removed yes\n' >>"$VERDICT_FILE"
 refused "removed yes beside a named instance" "must be -"
