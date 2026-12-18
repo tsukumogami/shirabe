@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # validate-docs-run.sh - validate the documents a pull request changed, and
-# turn the validator's exit code into an error annotation with a fixed title
+# turn the validator's exit code into an annotation with a fixed title
 #
 # Usage:
 #   scripts/validate-docs-run.sh <base-sha> <head-sha>
@@ -18,17 +18,21 @@
 #   CUSTOM_STATUSES     passed as --custom-statuses when set
 #
 # Annotation titles, by the validator's exit code:
-#   2           Document violations
-#   3           Unreadable input
-#   4           Document not checked
-#   1, or >4    Validator could not run
+#   2           Document violations     (error)
+#   3           Unreadable input        (error)
+#   4           Document not checked    (notice; the script exits 0)
+#   1, or >4    Validator could not run (error)
+# Exit 4 means the validator skipped a document it couldn't check against a
+# format (a schema-less artifact) or was given nothing to check. That is
+# advisory: the validator's own output names the skipped files, and the job
+# doesn't fail on it.
 # The titles and messages are fixed strings; the script never prints a file
 # name itself. The validator's own annotations name the files.
 #
 # Exit codes:
 #   0   no document changed (the validator isn't run), or the validator
-#       exited 0
-#   N   the validator's exit code, when it was non-zero
+#       exited 0 or 4
+#   N   the validator's exit code, when it was non-zero and not 4
 #   1   git diff failed, or no temporary file could be made
 #   64  bad usage (not exactly two arguments)
 
@@ -81,7 +85,10 @@ case $rc in
     0) exit 0 ;;
     2) title="Document violations" ;;
     3) title="Unreadable input" ;;
-    4) title="Document not checked" ;;
+    4)
+        echo "::notice title=Document not checked::shirabe validate exited 4"
+        exit 0
+        ;;
     *) title="Validator could not run" ;;
 esac
 echo "::error title=$title::shirabe validate exited $rc"

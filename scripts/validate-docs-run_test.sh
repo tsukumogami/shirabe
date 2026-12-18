@@ -7,7 +7,7 @@
 # commits a base and a head, and runs the script there with a stub `shirabe`
 # first on PATH. The stub records each argument it gets on its own line and
 # exits the code in $STUB_EXIT. The cases cover the annotation title and exit
-# for validator codes 1, 2, 3, 4 and one above 4, a change set with no
+# for validator codes 1, 2, 3 and one above 4, the notice and exit 0 for 4, a change set with no
 # document (or only fixtures) that never calls the validator, a failing
 # git diff, and file names that start with `-` or hold a space.
 #
@@ -79,7 +79,7 @@ run_script() {
 
 # --- exit codes to annotation titles ---
 new_repo titles docs/DESIGN-a.md
-for pair in "2:Document violations" "3:Unreadable input" "4:Document not checked" \
+for pair in "2:Document violations" "3:Unreadable input" \
     "1:Validator could not run" "7:Validator could not run"; do
     code=${pair%%:*}
     title=${pair#*:}
@@ -90,6 +90,15 @@ for pair in "2:Document violations" "3:Unreadable input" "4:Document not checked
         fail "validator exit $code: want '$title' and exit $code, got rc=$RC out=$OUT"
     fi
 done
+
+# Exit 4 (a document skipped, or nothing checked) is advisory.
+run_script 4
+if [ "$RC" -eq 0 ] && grep -qxF "::notice title=Document not checked::shirabe validate exited 4" <<<"$OUT" \
+    && ! grep -q '::error' <<<"$OUT"; then
+    pass "validator exit 4: 'Document not checked' notice and exit 0"
+else
+    fail "validator exit 4: want a 'Document not checked' notice and exit 0, got rc=$RC out=$OUT"
+fi
 
 run_script 0
 if [ "$RC" -eq 0 ] && [ -e "$STUB_DIR/called" ] && ! grep -q '::error' <<<"$OUT"; then
