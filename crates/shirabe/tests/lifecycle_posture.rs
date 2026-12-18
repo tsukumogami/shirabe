@@ -609,3 +609,88 @@ fn draft_non_design_docs_unchanged() {
         }
     }
 }
+
+// ---- L12: a Planned design no PLAN names ----
+//
+// The design carries a PRD upstream so it is linked into a tactical chain and
+// the orphan rule (L02) stays quiet; the only finding left is L12, which is a
+// notice in both postures and so never moves the exit code.
+
+const L12_FOO: &str = "[L12] DESIGN at status 'Planned' but no PLAN names it as upstream; expected docs/plans/PLAN-foo.md";
+
+/// The `severity` of every L12 finding in a JSON envelope.
+fn l12_severities(json: &str) -> Vec<String> {
+    let envelope: serde_json::Value =
+        serde_json::from_str(json).unwrap_or_else(|e| panic!("invalid json ({}): {}", e, json));
+    envelope["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|f| f["code"] == "L12")
+        .map(|f| f["severity"].as_str().expect("severity").to_string())
+        .collect()
+}
+
+const L12_PRD: &str = "docs/prds/PRD-foo.md";
+const L12_DESIGN: &str = "docs/designs/DESIGN-foo.md";
+
+#[test]
+fn l12_planned_design_without_plan_is_a_notice_in_both_postures() {
+    let root = build_tree(&[
+        (L12_PRD, prd("Accepted", "")),
+        (L12_DESIGN, design("Planned", L12_PRD)),
+    ]);
+    for mode in ["ready", "draft"] {
+        let (code, json) = run_lifecycle(&root, mode);
+        assert_eq!(code, 0, "--lifecycle --mode {}: {}", mode, json);
+        assert_eq!(l12_severities(&json), vec!["notice"], "json: {}", json);
+        assert!(json.contains(L12_FOO), "json: {}", json);
+        assert!(json.contains("no PLAN"), "json: {}", json);
+        assert!(json.contains("\"outcome\": \"clean\""), "json: {}", json);
+
+        let (code, json) = run_lifecycle_chain(&root, L12_DESIGN, mode);
+        assert_eq!(code, 0, "--lifecycle-chain --mode {}: {}", mode, json);
+        assert_eq!(l12_severities(&json), vec!["notice"], "json: {}", json);
+        assert!(json.contains(L12_FOO), "json: {}", json);
+    }
+}
+
+#[test]
+fn l12_absent_when_a_plan_anywhere_names_the_design() {
+    let root = build_tree(&[
+        (L12_PRD, prd("Accepted", "")),
+        (L12_DESIGN, design("Planned", L12_PRD)),
+        (
+            "docs/plans/PLAN-other-name.md",
+            single_pr_plan("Active", L12_DESIGN, "- [ ] open\n"),
+        ),
+    ]);
+    for mode in ["ready", "draft"] {
+        let (_, json) = run_lifecycle(&root, mode);
+        assert!(l12_severities(&json).is_empty(), "json: {}", json);
+        let (_, json) = run_lifecycle_chain(&root, L12_DESIGN, mode);
+        assert!(l12_severities(&json).is_empty(), "json: {}", json);
+    }
+}
+
+#[test]
+fn l12_absent_for_designs_before_and_after_planned() {
+    for (rel, status) in [
+        ("docs/designs/DESIGN-foo.md", "Proposed"),
+        ("docs/designs/DESIGN-foo.md", "Accepted"),
+        ("docs/designs/current/DESIGN-foo.md", "Current"),
+    ] {
+        let root = build_tree(&[(rel, design(status, ""))]);
+        for mode in ["ready", "draft"] {
+            let (_, json) = run_lifecycle(&root, mode);
+            assert!(l12_severities(&json).is_empty(), "{}: {}", status, json);
+            let (_, json) = run_lifecycle_chain(&root, rel, mode);
+            assert!(l12_severities(&json).is_empty(), "{}: {}", status, json);
+        }
+    }
+    let root = build_tree(&[("docs/designs/DESIGN-foo.md", draft_design(""))]);
+    for mode in ["ready", "draft"] {
+        let (_, json) = run_lifecycle(&root, mode);
+        assert!(l12_severities(&json).is_empty(), "Draft: {}", json);
+    }
+}

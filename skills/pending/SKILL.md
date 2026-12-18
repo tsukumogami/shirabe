@@ -83,7 +83,10 @@ Then print the open questions under three headings, in this order, from
 
 Each group's `items` are identities from `questions`, `needs` and `held`.
 Show each question with its age (`age_seconds`), the `machine` it was raised
-on, what it waits on (`waiting_on`), the session that raised it (`raised_by`),
+on, what it waits on (`waiting_on_now`), the session that raised it
+(`raised_by_now`; after a lane was handed over these name the successor that
+stands for the superseded run or its anchor, and `raised_by` and
+`waiting_on` keep what koto recorded),
 its label and its waiting work items. A question raised with a `key`
 (`<unit>/<decision>`) shows it, and one whose `links` name another question
 is shown beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the

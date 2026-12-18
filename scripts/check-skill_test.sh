@@ -12,7 +12,8 @@
 #
 # Each case builds a throwaway skills/ tree and points the script at it through
 # its test-only CHECK_SKILL_ROOT. Stub shirabe and koto stand in for the real
-# tools: the shirabe stub rejects any file holding STUB-REJECT and logs its
+# tools: the shirabe stub rejects any file holding STUB-REJECT, exits 4 (a
+# skipped file) on one holding STUB-UNCHECKED, and logs its
 # arguments, the koto stub fails to compile any template holding STUB-BAD. A
 # recording claude stub sits on PATH too, and every case asserts it was never
 # called: the gate must not start a model session. Needs bash, git and python3,
@@ -67,6 +68,9 @@ for f in "$@"; do
     if grep -q STUB-REJECT "$f"; then
         echo "::error file=$f::stub rejection"
         rc=1
+    elif grep -q STUB-UNCHECKED "$f" && [ "$rc" -eq 0 ]; then
+        echo "::notice file=$f::stub skip"
+        rc=4
     fi
 done
 exit $rc
@@ -251,6 +255,14 @@ printf 'STUB-REJECT\n' > "$ROOT/skills/demo/references/bad.md"
 run_check
 expect "Markdown shirabe validate rejects fails, naming the file" 1 \
     "skills/demo/references/bad.md" "shirabe validate rejected"
+
+new_tree
+mkdir -p "$ROOT/skills/demo/references"
+printf 'STUB-UNCHECKED\n' > "$ROOT/skills/demo/references/DESIGN-example.md"
+run_check
+expect "Markdown shirabe validate leaves unchecked (exit 4) passes with a notice naming the file" 0 \
+    "skills/demo/references/DESIGN-example.md" "left some of the skill's Markdown unchecked (exit 4" \
+    "check-skill: demo passed"
 
 new_tree
 mkdir -p "$ROOT/skills/demo/koto-templates" "$ROOT/skills/demo/evals/fixtures"
