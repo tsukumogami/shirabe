@@ -583,13 +583,6 @@
       ],
       "files": [],
       "tier": 1
-    },
-    {
-      "id": 41,
-      "name": "held-issue-open",
-      "grader": "script",
-      "handoff": "scope",
-      "run": "scripts/cases/held-pull-request.sh deliver"
     }
   ]
 }

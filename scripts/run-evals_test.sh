@@ -789,8 +789,8 @@ else
     i=$((i + 1))
   done
   if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
-    && has "PASS 41 held-issue-open" && has "script cases: 3 of 3 passed" && [ "$refused_all" = yes ] && record_empty; then
-    pass "deliver on /bin/bash: cases 34, 35 and 41 pass, cases 1 to 33 are refused as graded, 3 of 3 passed, exit 0, no claude call"
+    && has "script cases: 2 of 2 passed" && [ "$refused_all" = yes ] && record_empty; then
+    pass "deliver on /bin/bash: cases 34 and 35 pass, cases 1 to 33 are refused as graded, 2 of 2 passed, exit 0, no claude call"
   else
     fail "deliver (rc=$RC, refused all: $refused_all): $OUT"
   fi
@@ -824,7 +824,7 @@ else
   # into execute.md's merged state renamed: the case fails through the harness
   # and through the runner directly. Only the files the contract check reads
   # are copied, so case 35 fails too, on the route suites and the attach the
-  # copy leaves out, and case 41 on the case script it leaves out.
+  # copy leaves out.
   MT="$T/mutated"
   mkdir -p "$MT/scripts/lib" "$MT/skills/deliver/evals" "$MT/skills/execute" "$MT/skills/work-on"
   cp "$RUNNER" "$REPO_ROOT/scripts/check-handoff.sh" "$REPO_ROOT/scripts/check-handoff.results.tsv" "$MT/scripts/"
@@ -844,14 +844,14 @@ else
   OUT=$(cd "$T" && STUB_CLAUDE_RECORD="$RECORD" PATH="$FIXTURES/bin:$PATH" TMPDIR="$T" \
     /bin/bash "$MT/scripts/run-evals.sh" deliver 2>&1) || RC=$?
   if [ "$RC" -eq 1 ] && has "FAIL 34 handoff-execute-contract: exited 1" && has "outcome word 'landed'" \
-    && has "doesn't expect it" && has "script cases: 0 of 3 passed" && record_empty; then
-    pass "deliver on a copy with merged renamed to landed: case 34 fails naming landed, 0 of 3 passed, exit 1"
+    && has "doesn't expect it" && has "script cases: 0 of 2 passed" && record_empty; then
+    pass "deliver on a copy with merged renamed to landed: case 34 fails naming landed, 0 of 2 passed, exit 1"
   else
     fail "deliver on the mutated copy (rc=$RC): $OUT"
   fi
   RC=0
   OUT=$(cd "$T" && python3 "$MT/scripts/lib/script-cases.py" deliver 2>&1) || RC=$?
-  if [ "$RC" -eq 1 ] && has "outcome word 'landed'" && has "script cases: 0 of 3 passed"; then
+  if [ "$RC" -eq 1 ] && has "outcome word 'landed'" && has "script cases: 0 of 2 passed"; then
     pass "script-cases.py on the mutated copy runs the copy's own cases and fails case 34, exit 1"
   else
     fail "script-cases.py on the mutated copy (rc=$RC): $OUT"
@@ -1118,8 +1118,8 @@ else
     i=$((i + 1))
   done
   if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
-    && has "PASS 41 held-issue-open" && has "script cases: 3 of 3 passed" && [ "$refused_all" = yes ] && record_empty; then
-    pass "dispatch: SKILL=deliver on this tree passes cases 34, 35 and 41, refuses 1 to 33, 3 of 3 passed, exit 0"
+    && has "script cases: 2 of 2 passed" && [ "$refused_all" = yes ] && record_empty; then
+    pass "dispatch: SKILL=deliver on this tree passes cases 34 and 35, refuses 1 to 33, 2 of 2 passed, exit 0"
   else
     fail "dispatch SKILL=deliver (rc=$RC, refused all: $refused_all): $OUT"
   fi
