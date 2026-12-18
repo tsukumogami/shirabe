@@ -35,7 +35,6 @@ chmod +x "$T/bin/koto"
 PATH="$T/bin:$PATH"
 
 CURRENT='      --continues <PRED>            Record that this session continues session PRED
-      --continues-from <WORKSPACE>  The workspace PRED lives in
       --supersede                   Take PRED'"'"'s work over: fence PRED'
 FLOOR='      --template <TEMPLATE>         Path to template file
       --var <KEY=VALUE>             Set a template variable (repeatable)'
