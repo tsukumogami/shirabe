@@ -61,8 +61,8 @@
 # A failed read is one of two kinds. A rate limit (HTTP 429, or a 403 whose
 # message names a rate limit), HTTP 5xx, or no HTTP status at all (the
 # network) never ends the wait: it doubles the read interval, up to fifteen
-# minutes, and a success sets it back to the paced interval; a failure that lasts to
-# the bound ends the wait with cause=bound. A refusal (HTTP 401, 404, a 403
+# minutes or the paced interval if that is longer, and a success sets it back
+# to the paced interval; a failure that lasts to the bound ends the wait with cause=bound. A refusal (HTTP 401, 404, a 403
 # that is no rate limit, any other 4xx) won't clear by waiting, so it is
 # never silent: the watcher exits with cause=checks-error, whose detail is
 # `gh-exit-<n>[,http-<code>]` and nothing more of gh's stderr, and whose head
@@ -155,15 +155,22 @@ SLICE=$(secs "${WAIT_WATCH_SLICE_SECS:-}" 60)
 READ_BASE=$(secs "${WAIT_WATCH_READ_SECS:-}" 60)
 READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 
-# paced: the read interval for the pull requests tracked now. A read costs
-# three requests a pull request, and 360 an hour at the one-minute base is six
-# a read, so each two tracked pull requests past the first two add a base
-# interval: READ_BASE * ceil(n / 2), never less than READ_BASE.
+# paced: the read interval for the pull requests tracked now ($T/tracked,
+# rewritten by each Holdings re-read). The budget is the design's: at most
+# 360 GitHub requests an hour from one watcher (DESIGN-cf1-manager-wait.md,
+# Decision Drivers). A read costs three requests a pull request, the three
+# routes cr_read calls in checks-read.sh; change PR_REQUESTS if that changes.
+# At the one-minute base, 360 an hour is six requests a read, two pull
+# requests, so the interval is READ_BASE * ceil(n / PRS_PER_READ), and
+# READ_BASE for two or fewer (which also keeps n=0 from giving 0). Above 30
+# tracked pull requests the pace passes READ_MAX, and the pace wins.
+PR_REQUESTS=3
+PRS_PER_READ=$((360 * 60 / 3600 / PR_REQUESTS))
 paced() {
     local n
     n=$(grep -c . "$T/tracked" 2> /dev/null) || n=0
-    [ "$n" -gt 2 ] || { echo "$READ_BASE"; return; }
-    echo $((READ_BASE * ((n + 1) / 2)))
+    [ "$n" -gt "$PRS_PER_READ" ] || { echo "$READ_BASE"; return; }
+    echo $((READ_BASE * ((n + PRS_PER_READ - 1) / PRS_PER_READ)))
 }
 REREAD=$(secs "${WAIT_WATCH_REREAD_SECS:-}" 600)
 

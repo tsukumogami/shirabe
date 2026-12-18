@@ -296,7 +296,7 @@ watch --bound-secs 6
 eq "  ... and once that finish is taken in, the refusal is the line" "0 cause=checks-error unit=alpha head=none" \
     "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2) $(printf '%s' "$OUT" | cut -d' ' -f4)"
 
-echo "== ten pull requests, one read a minute =="
+echo "== ten pull requests, one read inside the bound =="
 TEN=$(for i in 0 1 2 3 4 5 6 7 8 9; do holding "w$i" "{\"unit\": \"Feature 1$i\", \"pull_request\": \"[#2$i](https://github.com/acme/widgets/pull/2$i)\"}"; done | jq -sc .)
 fresh "$TEN"
 for i in 0 1 2 3 4 5 6 7 8 9; do pr "acme/widgets#2$i" OPEN "$SHA_HEAD" "$RUNNING"; done
@@ -311,7 +311,8 @@ echo "== ten pull requests, paced to the request budget =="
 # Three requests a pull request, a base interval per two of them: ten tracked
 # read every five base intervals, 360 an hour at the one-minute base. At a
 # one-second base over eight seconds that is two reads (60 calls), where an
-# unpaced watcher would make seven or eight (210 or more).
+# unpaced watcher would make seven or eight (210 or more). The floor of 30
+# allows one read, for a slow host whose second read lands past the bound.
 fresh "$TEN"
 for i in 0 1 2 3 4 5 6 7 8 9; do pr "acme/widgets#2$i" OPEN "$SHA_HEAD" "$RUNNING"; done
 watch --bound-secs 8
@@ -319,6 +320,9 @@ NPACED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
 [ "$RC" = 0 ] && [ "$NPACED" -ge 30 ] && [ "$NPACED" -le 60 ] \
     && ok "  ... at most two reads in eight one-second intervals ($NPACED calls)" \
     || bad "  ... at most two reads in eight one-second intervals" "rc $RC, $NPACED calls"
+# Two tracked keep the one-second base: up to five six-call reads in five
+# seconds. At least three (18 calls) rules out an interval of two seconds or
+# more (two reads at most), with one read of slack for a slow host.
 fresh "$TWO"
 pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 watch --bound-secs 5
