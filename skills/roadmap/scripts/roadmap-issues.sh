@@ -503,6 +503,9 @@ if [ "$CMD" = publish ] || [ "$CMD" = bind ]; then
         crc=$?
         cl() { sed -n "s/^$1=//p" "$T/claim" | sed -n 1p; }
         CLAIM=$(cl claim) VIA=$(cl via) PROPEN=$(cl pr_open) CHOLD=$(cl holders)
+        # Exit 14 is allowed on purpose: publish and bind never assign the
+        # original, which stays in the roadmap's repository, so an account
+        # that can't assign there loses nothing here.
         case "$crc:$CLAIM:$VIA:$PROPEN" in
             0:free:*:false|0:own:roadmap:false|14:free:*:false|14:own:roadmap:false) ;;
             2:*|64:*) refuse "unreadable -- the claim of $ORIG could not be read: $(cl reason)" ;;
@@ -512,6 +515,8 @@ if [ "$CMD" = publish ] || [ "$CMD" = bind ]; then
                 if [ "$VIA" = pr ] || [ "$PROPEN" = true ]; then
                     refuse "taken -- $ORIG has an open pull request: $(cl next)"
                 fi
+                # Assigned to the caller: the read may list no holder for it.
+                [ "$CLAIM" != own ] || refuse "taken -- $ORIG is assigned to @$RI_LOGIN"
                 refuse "taken -- $ORIG is assigned to $(printf '@%s ' $(printf '%s' "$CHOLD" | tr ',' ' ') | sed 's/ $//')" ;;
         esac
 

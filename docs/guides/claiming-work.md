@@ -52,7 +52,8 @@ assigned to you and hands it to no session until it is.
 A session adds nothing to the repository's process. It doesn't add
 comments or markers to its issues, keeps tool names out of the fixed text it
 writes into a pull request, and doesn't open or close issues there on a
-roadmap's behalf. The pull requests it opens follow the repository's own
+roadmap's behalf. The one exception is a `publish` you confirm, below;
+`bind` writes nothing there. The pull requests it opens follow the repository's own
 templates and checks, the same as yours would. When a roadmap closes, a milestone issue outside the
 roadmap's repository is left as it is, and `roadmap-issues.sh sync` prints a
 `left` line for it, so you can close it there the way that project closes
@@ -79,7 +80,10 @@ and accepts issues, and the text, then prints what it would do and writes
 nothing. Run it again with `--confirm` to do it: the original issue gets a
 `Tracked in <issue>.` comment and is closed as not planned, and the roadmap
 records the new issue. If a step fails, the message names what already ran,
-and running the same command again finishes the job.
+and running the same command again finishes the job. The exception is a
+failed comment: the re-run then refuses because the new issue already
+exists, and the message says to add the comment by hand or close the new
+issue before running it again.
 
 A published issue starts unassigned, so if you can't assign there, get it
 assigned to you before a session takes it, as above.

@@ -196,6 +196,7 @@ export SHIRABE_TEST_LOGIN=tester
 read_claim '{"assignees":["me"]}'
 eq "the test login stands in for the viewer: the token's own issue reads held" "10 tester held me" \
     "$RC $(line login) $(line claim) $(line holders)"
+# "viewer {" and not "viewer": the query now asks for viewerPermission too.
 case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"viewer {"*) bad "  ... the viewer is still asked" ;;
     *) ok "  ... the viewer is not asked" ;; esac
 read_claim '{"assignees":["me"]}' --login me

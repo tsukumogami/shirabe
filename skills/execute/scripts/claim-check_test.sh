@@ -13,7 +13,7 @@
 #   that read's next= on stderr, and exit 0 when every read decided
 #   needs-assignment: a free issue where the login can't assign issues is
 #   recorded so and left out, the read still exiting 0
-#   spawn: a held, contested, done or unreadable issue is left out, each named
+#   spawn: a held, contested, done, unreadable or needs-assignment issue is left out, each named
 #   on stderr with its holder and next=; the free and own issues are kept; a
 #   task waiting on a held issue is left out too, and one waiting on a done
 #   issue is kept with that wait dropped

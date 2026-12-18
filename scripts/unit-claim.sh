@@ -72,8 +72,8 @@
 #       or instead of it (verdict=take-crowded)
 #   11  contested (read)
 #   12  done (read)
-#   14  read: take-needs-assignment, with next= naming the repository and login
 #   13  verify-take: the login is still missing on the third read
+#   14  read: take-needs-assignment, with next= naming the repository and login
 #       (verdict=take-dropped); verify-release: the login is still assigned on
 #       the third read (verdict=release-pending)
 #   2   the read failed: network, rate limit, permission, an unreadable login,
