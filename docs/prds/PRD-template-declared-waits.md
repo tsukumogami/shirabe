@@ -2,18 +2,16 @@
 schema: prd/v1
 status: Draft
 problem: |
-  shirabe's workflow templates have more than thirty states where a run can end a
-  turn waiting on something outside it: CI on a pull request, sessions it
-  dispatched, a request leg, the owner's answer or next word. None of them
-  records that wait, so every such stop reads as idle and unarmed. koto 0.56.0
-  lets a template state declare its wait so koto records it on entry, but
-  shirabe's templates don't use it and shirabe's koto minimum is 0.49.0.
+  shirabe's workflow templates have about forty states where a run can stop
+  waiting on something outside it: CI, sessions it started, a request leg, the
+  owner's answer or next word. None records that wait, so every such stop reads
+  as idle and unarmed. koto 0.56.0 can record it from a `wait:` marker on the
+  template state, but shirabe's templates carry none and its koto minimum is 0.49.0.
 goals: |
-  Every shirabe template state where a run can stop waiting either records its
-  wait through a `wait:` marker on every tick that ends there, or appears on one
-  short documented list with the reason it can't. shirabe requires koto 0.56.0,
-  and tests keep the markers, the list and the templates in agreement as the
-  templates change.
+  Each of those states either records its wait through a `wait:` marker or
+  appears, with its reason, on one documented list of states that can't. shirabe
+  requires koto 0.56.0, and one test-enforced classification of every template
+  state keeps markers, list and templates in agreement as the templates change.
 upstream: docs/briefs/BRIEF-template-declared-waits.md
 ---
 
@@ -51,20 +49,22 @@ shirabe's declared minimum is 0.49.0, so a marked template wouldn't load for
 someone running the minimum. And some waiting stops can't carry a marker at
 all: koto refuses `wait:` on a terminal state, and several of shirabe's
 waiting stops end at one (`done_waiting`, `ready_awaiting_merge`,
-`paused_for_review`). Others wait on something only the agent knows at the
-time, such as which node pull request in a coordinated plan is still running.
-Those stops will read as unarmed whatever the templates do, and nothing tells a
-reader whether that's expected or a fault.
+`paused_for_review`). Those stops will read as unarmed whatever the templates
+do, and nothing tells a reader whether that's expected or a fault.
+
+The forty-state count is approximate; the inventory under Requirements is the
+authority.
 
 ## Goals
 
 - The owner, and any program acting for them, reads from koto what a stopped
   shirabe run waits on and whether something will wake it, for every waiting
   state a template can describe, with no step by the agent.
-- A waiting stop that can't be recorded is a known case: it's on one short
-  list, with its reason, that a reader can check.
-- The coverage holds as the templates change: a new waiting state without a
-  marker or a list entry fails a test.
+- A waiting stop that can't be recorded is a known case: it's on one list, with
+  its reason, that a reader can check.
+- The coverage holds as the templates change: a state added to any of the seven
+  templates fails a test until someone classifies it as marked, listed or not
+  waiting.
 
 ## User Stories
 
@@ -74,116 +74,188 @@ their spawned sessions to read as waiting on those things, so that I only open
 the run that actually needs me.
 
 **A stalled-session checker sweeps a coordinator.** As a program that checks
-stopped sessions for faults, I want a `/coordinate` run in its waiting hub to
-read as waiting on its watcher, and a run that ended at a terminal waiting
-state to be findable on shirabe's list of unmarkable stops, so that I can tell
-an expected unarmed stop from a stalled one.
+stopped sessions for faults, I want a `/coordinate` run in its `wait` state to
+read as waiting with its watcher named as the signal, and a run that ended at
+a terminal waiting state to be findable on shirabe's list of unmarkable stops,
+so that I can tell an expected unarmed stop from a stalled one.
 
 **A contributor adds a waiting state.** As a contributor adding a state where
-`/execute` waits on a review, I want the test suite to fail until the state
-carries a marker or joins the documented list with a reason, so that coverage
-doesn't decay.
+`/execute` waits on a review, I want the test suite to fail until the state is
+classified, and, if I classify it as waiting, until it carries a marker or
+joins the list with a reason, so that coverage doesn't decay.
 
 **An author answers a prompt.** As the author running `/scope` interactively,
 I want the run that stopped on its chain proposal to read as waiting on my next
 message, so that a watcher doesn't flag a run that's simply waiting for me.
 
+**A maintainer raises the floor.** As the maintainer cutting the change, I want
+every place that encodes shirabe's koto minimum to move to 0.56.0 together and
+a check to fail on any I missed, so that the minimum doesn't disagree with
+itself after the change.
+
 ## Requirements
 
 ### Functional
 
-**R1. Waiting states are identified.** A state is a *waiting state* when its
-directive or details tell the agent that a turn can end in it while the run
-waits on something outside the session: CI or another check on a pull request,
-a koto session (a child, a dispatched worker, a leg's session), a request leg,
-a question raised to a person, a person's next reply, or an outside event a
-watcher reports. A state the agent normally settles within the same turn
-(a default action, a chain-through state, a brief in-turn sleep, a decider
-fallback the agent answers) is not a waiting state. The set covers every state
-in `skills/work-on/koto-templates/work-on.md`,
+**R1. Waiting states.** A *waiting state* is a state whose directive tells the
+agent to end its turn, or to tick again later, while the run waits on something
+outside the session: pull request checks, a koto session, a request leg, a
+question raised to a person, a person's next reply, or an outside event. A
+state whose directive has the agent act and tick again in the same turn
+(default actions, chain-through states, in-turn sleeps of a minute or less, a
+decider fallback the agent answers, a question asked through an in-turn prompt)
+is not a waiting state. Applying that rule to the seven templates gives the
+inventory below, which is the authority for this change: the marked states
+are R3's, the listed states are R5's.
+
+| Template | State | Waits on | Outcome |
+|---|---|---|---|
+| work-on | `resume_waiting` | answer to the predecessor run's question | marked: `need`, `context:decide_question` |
+| work-on | `ci_monitor` | CI on the run's pull request | marked: `checks`, ref `context:pr_url` |
+| work-on | `hosted_record` | hosted jobs of record on the pull request | marked: `checks`, ref `context:pr_url` |
+| work-on | `verification` | the queued local verification suite | marked: `event` |
+| work-on | `verification_ready` | this host's suite turn | marked: `event` |
+| work-on | `verification_plan` | a fix to the verification map (its hold only) | marked: `event` |
+| work-on | `done_waiting` | its raised question | listed: terminal |
+| work-on | `done_blocked` | an outside blocker | listed: terminal |
+| work-on | `done` | review and merge of its pull request | listed: terminal |
+| execute | `spawn_and_await` | its spawned `/work-on` children | marked: `session`, `children: true` |
+| execute | `plan_completion` | hosted CI on the shared pull request | marked: `checks`, ref `context:home_pr` |
+| execute | `merge_route` | the pull request's checks or merge state | marked: `checks`, ref `context:home_pr` |
+| execute | `done_waiting` | its raised questions | listed: terminal |
+| execute | `paused_for_review` | the owner's review | listed: terminal |
+| execute | `ready_awaiting_merge` | a person's merge | listed: terminal |
+| execute | `done_blocked` | a person | listed: terminal |
+| execute-coordinated | `coord_loop` | node pull requests' checks and dispatched `/work-on` sessions | marked: `event` |
+| execute-coordinated | `ready_awaiting_merge` | a person's merge | listed: terminal |
+| execute-coordinated | `paused_awaiting_merges` | predecessor pull requests merging | listed: terminal |
+| execute-coordinated | `done_blocked` | a person | listed: terminal |
+| coordinate | `wait` | workers, request legs, tracked checks, people | marked: `event`, watcher signal `wait-watch` |
+| coordinate | `wait_leg` | one worker's request leg | marked: `event`, watcher signal `wait-watch` |
+| coordinate | `origin_hold` | the owner's answer to its raised question | marked: `need`, `context:origin_question` |
+| coordinate | `record_conflict` | a person resolving the record | marked: `next-instruction` |
+| coordinate | `reconcile` | a person's go-ahead or role answer | marked: `next-instruction` |
+| coordinate | `posture_ask` | a person's merge, close or teardown answer | marked: `next-instruction` |
+| deliver | `scope_run` | the `scope-{{TOPIC}}` leg session | marked: `session`, `scope-{{TOPIC}}` |
+| deliver | `execute_run` | the `execute-{{TOPIC}}` leg session | marked: `session`, `execute-{{TOPIC}}` |
+| deliver | `confirm` | the author's proceed or stop | marked: `next-instruction` |
+| deliver | `done_stopped` | a leg's questions, review or merges | listed: terminal |
+| deliver | `done` | a person's merge, when not merged | listed: terminal |
+| scope | `chain_proposal` | the author's reply | marked: `next-instruction` |
+| scope | `resume_stale` | the author's reply | marked: `next-instruction` |
+| scope | `resume_malformed` | the author's reply | marked: `next-instruction` |
+| scope | `resume_exit_set` | the author's reply | marked: `next-instruction` |
+| scope | `resume_draft` | the author's reply | marked: `next-instruction` |
+| scope | `resume_boundary` | the author's reply | marked: `next-instruction` |
+| scope | `bail` | the author's cancel or force choice | marked: `next-instruction` |
+| scope | `done_waiting` | its raised question | listed: terminal |
+| skill-session | `open` | whatever the skill using the store waits on | listed: never ticked while waiting |
+
+The templates are `skills/work-on/koto-templates/work-on.md`,
 `skills/execute/koto-templates/execute.md`,
 `skills/execute/koto-templates/execute-coordinated.md`,
 `skills/coordinate/koto-templates/coordinate.md`,
 `skills/deliver/koto-templates/deliver.md`,
-`skills/scope/koto-templates/scope.md`, and `koto-templates/skill-session.md`,
-terminal states included.
+`skills/scope/koto-templates/scope.md` and `koto-templates/skill-session.md`.
+Every other state in them is not a waiting state. If implementation finds that
+a state's directive contradicts its row here, the implementer may reclassify
+it, and must record the change and its reason in the change's description.
 
-**R2. Every waiting state is either marked or listed.** Each waiting state
-either carries a `wait:` marker (R3) or appears on the unmarkable list (R5).
-None is both, and none is neither.
+**R2. One classification covers every state.** A machine-readable file,
+`references/template-waits.tsv`, lists every state of the seven templates,
+terminal states included, with one category: `marked`, `listed` or
+`not-waiting`. A `marked` row gives the marker's item kinds and targets. A
+`listed` row gives the reason from R5's closed set. A row for a state whose
+target only the agent knows gives the R4 option it took. No state is missing
+from the file and none appears twice.
 
-**R3. Markers say what the state waits on.** A marker's items name what the
-state's directive waits on, using the kind that fits: `checks` for pull request
-checks, `session` for koto sessions (`children: true` only where the waited-on
-sessions are koto children of this one), `need` for a question this run raised,
-`next-instruction` for a person's next reply, and `event` for an outside event.
-A marker carries a `signal` only where shirabe actually starts or relies on
-something that will wake the session (for example `/coordinate`'s background
-watcher); it never names a signal nothing provides.
+**R3. Markers say what the state waits on.** Each `marked` state carries a
+`wait:` marker whose items match R1's row: `checks` items name the pull request
+through the context key that holds its URL; `session` items name sessions, with
+`children: true` only on `spawn_and_await`, the one state whose waited-on
+sessions are koto children of its own session; `need` items name the context
+key holding the raised question's identity; `next-instruction` is the marker's
+only item; `event` items describe the wait in a sentence. The only signal any
+marker names is the `watcher` signal `wait-watch`, on `/coordinate`'s `wait`
+and `wait_leg`, because `wait-watch.sh` is the only waking mechanism a shirabe
+template starts. The label list a `checks` item needs, and whether the
+`wait_leg` event can include the leg's identity, are left to the design.
 
-**R4. Targets the template can't see.** Where the target of a wait is known
-only to the agent, the template follows this order and records which option it
-took for each such state:
+**R4. Targets only the agent knows.** Where a wait's target is known only to
+the agent, the template takes the first option that applies, and R2's file
+records which one:
 
-1. Use a session variable or a context key that already holds the value at the
-   time the state is entered.
-2. Where the run already learns the value in an earlier step and writing it to
-   a context key there is a one-line addition to that step's directive or
-   script, write it there and read it with `context:<key>`.
+1. Use a session variable or a context key that already holds the value when
+   the state is entered.
+2. Where an earlier step already learns the value, add one `koto context add`
+   call (or one argument to a script that writes the key) to that step, and read
+   it with `context:<key>`.
 3. Otherwise mark the state with an `event` item that describes the wait in
-   words, so the stop is recorded and reads as unarmed (or armed, when a real
-   signal exists) instead of reading as nothing.
-4. List the state as unmarkable only when no item would be truthful.
+   words.
+4. List the state as unmarkable only when the wait has no outside event at all
+   to describe (for example, the session is never ticked while the wait lasts).
 
-A marker never uses `next-instruction` as a stand-in for a target the agent
-knows, since it tells readers the owner's message is what ends the wait.
+No marker uses `next-instruction` for a target the agent knows, since it tells
+readers the owner's next message is what ends the wait. `next-instruction`
+appears only on states whose row in R1 says a person's reply.
 
-**R5. The unmarkable list.** One document under `references/` lists every
-waiting state that carries no marker. Each entry names the template, the state,
-what the run waits on there, and the reason it can't be marked, drawn from a
-closed set: the state is terminal (koto refuses `wait:` on it); the run never
-ends a tick in the state, so a marker would never be recorded; or no item can
-describe the wait truthfully. The document also says, in a few sentences, how a
-contributor decides between a marker and a list entry for a new state. The list
-is short: it holds only states that fit one of those reasons.
+**R5. The unmarkable list.** `references/template-waits.md` lists every
+`listed` state: template, state, what the run waits on there, and one reason
+from a closed set. *Terminal*: koto refuses `wait:` on a terminal state. *Never
+ticked while waiting*: the run doesn't tick the session during the wait, so a
+marker would be recorded at most at its start and ended by the next tool call.
+The document has a section headed "Adding a state" that tells a contributor
+how to classify a new state (R1's rule, R4's order and R2's file). It also says
+how `/coordinate` runs started before the change behave (R8).
 
 **R6. shirabe requires koto 0.56.0.** `FLOOR` in `scripts/assert-koto-floor.sh`
-is 0.56.0, with a history sentence saying what 0.56.0 brings (the template
-`wait:` field). Every restatement `scripts/koto-minimum-consistency_test.sh`
-checks agrees, and so does every other place that encodes the minimum and that
-the consistency test doesn't read: the floor release's recorded download
-checksum, the koto contract suite's per-release setup, the Rust question
-client's minimum and its tests, the koto stand-in fixture's default version, and
-any test that asserts the floor's value.
+is 0.56.0, and its history paragraph gets a sentence saying 0.56.0 brings the
+template `wait:` field. Everything `scripts/koto-minimum-consistency_test.sh`
+compares agrees. These also move to 0.56.0: the Rust question client's minimum
+(`KOTO_MINIMUM`) and the tests that pin it, the koto stand-in fixture's default
+version, the floor release in `.github/workflows/build-and-test.yml` and its
+recorded download checksum, the floor names in
+`scripts/skill-session-koto-contract_test.sh`, and the floor assertion in
+`skills/work-on/scripts/probe-routes_test.sh`. After the change, a search for
+the literal `0.49.0` outside `docs/` and `CHANGELOG.md` finds only the
+history paragraph in `assert-koto-floor.sh`.
 
-**R7. Template checks run a koto that understands `wait:`.** Every CI job that
-compiles or exports shirabe's templates runs koto 0.56.0 or later, including the
-mermaid freshness job that calls koto's reusable workflow.
+**R7. Template checks run koto 0.56.0.** Every CI job that compiles or exports
+the templates installs a koto at or above 0.56.0. The mermaid freshness job
+passes `koto-version: v0.56.0` to koto's reusable workflow explicitly rather
+than relying on its default.
 
-**R8. `/coordinate`'s compatibility table.** Where a marker changes
-`/coordinate`'s template fingerprint, `coordinate.compat.json` records the new
-structure as its compatibility rules require, so the template-compat check
-passes. A coordinator run started before the change either still resumes, or
-the change says plainly that it doesn't and why.
+**R8. `/coordinate`'s compatibility table.** `coordinate.compat.json` gains an
+entry for the marked template's fingerprint as its rules require, and the
+template-compat check passes. `/coordinate` is the only template with such a
+table. Whether a coordinator run started on the old template resumes on the new
+one is stated in R5's document.
 
-**R9. Tests pin the markers and the list.**
+**R9. Tests.**
 - Each of the seven templates compiles with koto 0.56.0.
-- A test asserts, for each marked state, the marker's item kinds and targets.
-- A test asserts that every state on the unmarkable list exists in its template
-  and carries no `wait:`, and that every state carrying `wait:` is a state the
-  test expects to be marked, so a marker added or removed without updating the
-  expectation fails.
-- Each test includes a control: a deliberately altered copy that the test must
-  fail, so a test that matches nothing can't pass.
+- A test compiles each template and compares its states with R2's file: a state
+  missing from the file, or a file row naming a state that doesn't exist,
+  fails.
+- For each `marked` row, the compiled state's `wait` has the kinds and targets
+  the row gives; for each `listed` or `not-waiting` row, the compiled state has
+  no `wait`.
+- A test checks that `next-instruction` appears only on rows R1 gives a
+  person's reply, and that any `signal` is the `wait-watch` watcher on
+  `/coordinate`.
+- A test checks that every `listed` row appears in R5's document with its
+  reason, and that the document lists nothing else.
+- Each test has a control: a copy of a template or of R2's file with one
+  change (a marker added to a `not-waiting` state, a marker removed from a
+  `marked` state, a state renamed, a row deleted) that the test must reject.
 
-**R10. Workflows behave as before.** Transitions, gates, evidence schemas and
-default actions are unchanged. Directive changes are limited to what R4 option 2
-needs. A run that never stops in a waiting state does exactly what it did
-before.
+**R10. Workflows behave as before.** Transitions, gates, default actions and
+evidence schemas are unchanged. Directive text changes only where R4 option 2
+adds its one write. Waits are recorded where there were none, which is the
+point; nothing else a run does changes.
 
 ### Non-functional
 
-**R11. One change.** Markers, the unmarkable list, the floor raise and the
+**R11. One change.** Markers, R2's file, R5's document, the floor raise and the
 tests land in one pull request, since a marked template doesn't compile on the
 old minimum and a raised floor with no markers adopts nothing.
 
@@ -192,43 +264,47 @@ name no private repository, internal milestone code or tool-attribution line.
 
 ## Acceptance Criteria
 
-- [ ] A table of waiting states exists (in the R5 document or the test that
-      reads it) covering all seven templates, and every state in it is either
-      marked or on the unmarkable list, never both (R1, R2).
-- [ ] `/work-on`'s CI-monitoring state records a `checks` wait on the run's pull
-      request when a `koto next` ends there (R3).
-- [ ] `/execute`'s state that waits on its spawned `/work-on` sessions records a
-      `session` wait with `children: true` (R3).
-- [ ] `/deliver`'s scope and execute leg states record `session` waits naming
-      the leg sessions (R3).
-- [ ] `/coordinate`'s waiting hub records a wait whose signal names the watcher
-      the hub starts, and its owner-question hold records a `need` wait on the
-      question's identity (R3).
-- [ ] `/scope`'s chain-proposal prompt records a `next-instruction` wait (R3).
-- [ ] No marker names a signal kind or watcher that nothing in shirabe starts
-      or relies on (R3).
-- [ ] Every waiting state whose target is agent-only has its R4 option recorded
-      in the R5 document or a template comment, and no such state uses
-      `next-instruction` for a target the agent knows (R4).
-- [ ] The R5 document lists each unmarkable state with template, state, what
-      it waits on and one reason from the closed set, and includes the
-      marker-or-list guidance for contributors (R5).
-- [ ] Every waiting terminal state (for example each template's
-      `done_waiting`) is on the unmarkable list with reason "terminal" (R5).
-- [ ] `scripts/assert-koto-floor.sh --print-floor` prints 0.56.0 and
-      `scripts/koto-minimum-consistency_test.sh` passes (R6).
-- [ ] No file outside `docs/designs/`, `docs/prds/` and `docs/plans/` still
-      states 0.49.0 as shirabe's minimum, and the floor checksum row, contract
-      suite, Rust minimum and stand-in default all name 0.56.0 (R6).
-- [ ] The template freshness job and every template-compile job run koto 0.56.0
-      or later (R7).
+- [ ] `references/template-waits.tsv` exists and has exactly one row for every
+      state of the seven templates; the test that compares them passes, and its
+      control (one state renamed in a template copy) fails (R1, R2, R9).
+- [ ] The file's `marked` and `listed` rows match R1's inventory, or the change
+      description records each reclassification and its reason (R1).
+- [ ] Each of the 26 `marked` states in R1 compiles with a `wait` whose kinds
+      and targets match its row, and the 14 `listed` and every `not-waiting`
+      state compile with none; the controls (a marker removed, a marker added to
+      a `not-waiting` state) fail (R3, R9).
+- [ ] `spawn_and_await` is the only state with `children: true` (R3).
+- [ ] The only `signal` in any compiled template is `{kind: watcher, name:
+      wait-watch}`, on `/coordinate`'s `wait` and `wait_leg` (R3).
+- [ ] `next-instruction` appears only on the eleven person-reply rows of R1, as its
+      marker's only item (R3, R4).
+- [ ] `ci_monitor` and `hosted_record` take their `ref` from `context:pr_url`,
+      and `plan_completion` and `merge_route` from `context:home_pr` (R3).
+- [ ] `resume_waiting` and `origin_hold` name their question through
+      `context:decide_question` and `context:origin_question` (R3).
+- [ ] Every row whose target only the agent knows gives an R4 option, and
+      `coord_loop` gives option 3 (R4).
+- [ ] `references/template-waits.md` lists the 14 `listed` states, each with
+      template, state, what it waits on and one reason from R5's set, has an
+      "Adding a state" section, and states what happens to a `/coordinate` run
+      started before the change; the test comparing it with R2's file passes
+      (R5, R8, R9).
+- [ ] `scripts/assert-koto-floor.sh --print-floor` prints `0.56.0`,
+      `scripts/koto-minimum-consistency_test.sh` passes, and
+      `scripts/assert-koto-floor.sh` exits non-zero when the koto on PATH
+      reports 0.55.0 (R6).
+- [ ] `git grep -n '0\.49\.0' -- ':!docs' ':!CHANGELOG.md'` shows only the
+      history paragraph in `scripts/assert-koto-floor.sh` (R6).
+- [ ] Each workflow under `.github/workflows/` that compiles or exports a
+      template installs koto 0.56.0 or later, and the freshness job passes
+      `koto-version: v0.56.0` (R7).
 - [ ] The template-compat check passes for `coordinate.md` (R8).
 - [ ] All seven templates compile with koto 0.56.0 in a test (R9).
-- [ ] Adding a `wait:` to an unlisted, unexpected state, removing one from a
-      marked state, or adding a `wait:` to a listed state each makes the new
-      tests fail, and each test's control copy fails as designed (R9).
-- [ ] Each template's compiled transitions, gates and evidence schemas match
-      their pre-change form apart from the `wait` fields (R10).
+- [ ] For each template, the compiled JSON at the base commit and after the
+      change, with every state's `wait` field removed, differ only in
+      directive text of states named as R4 option 2 rows (R10).
+- [ ] `git grep` over the change's added lines and commit messages finds no
+      `Co-Authored-By` or tool-attribution line (R12).
 - [ ] The work lands as one pull request (R11).
 
 ## Out of Scope
@@ -242,22 +318,24 @@ name no private repository, internal milestone code or tool-attribution line.
   waits go on the list instead.
 - Putting the question's dialog tag into shirabe's owner prompts and declaring
   the wait right before the dialog (see Decisions and Trade-offs).
-- Skills that don't run on a koto template.
+- Waits inside skills that don't run on one of the seven templates, including a
+  skill's own waits while it holds a `skill-session` store.
 
 ## Known Limitations
 
 - koto 0.56.0 must be published before this change can pass CI: the floor job
-  installs the floor release by number and checks its recorded checksum, and
-  the suites install the newest koto 0.x and assert the floor.
+  installs the floor release by number and checks its recorded checksum.
 - A marker on a person-prompt state is recorded on every tick that ends there,
   including ticks an `--auto` run settles itself in the same turn. The wait
-  lasts only until the agent's next tool call, so a reader sees it briefly.
-- A wait whose target is an unset context key records nothing for that tick
-  (koto warns and moves on). `/deliver`'s leg states hit this on the first tick
-  of a fresh run, before the leg's session exists; later ticks record normally.
+  lasts only until the agent's next tool call.
+- A wait whose target is unset records nothing for that tick; koto warns on
+  stderr and the tick otherwise proceeds. `/deliver`'s `scope_run` and
+  `execute_run` hit this on the first tick of a fresh run, before the leg's
+  session exists, and `origin_hold` before its first question; later ticks
+  record normally. So "recorded on every tick" in the goals means every tick
+  whose targets resolve.
 - `event` items carry no check koto can run, so a state marked with one reads
-  armed only when a real signal is named, and unarmed otherwise. That's the
-  honest reading for those states.
+  armed only when a real signal is named, and unarmed otherwise.
 - Terminal waiting states stay unarmed. The list makes them a known case but
   doesn't make them armed.
 
@@ -270,30 +348,40 @@ the `shirabe question` binary and to the question procedure every skill
 follows, not to the templates. It also has an unsettled dependency: koto's
 answer check compares the dialog's header and question text byte for byte, so
 the tag can only ride in an option description, and whether a watcher reads
-the description is not yet decided on koto's side. Folding it in would double
-this change's surface and tie it to an open question. It's left for separate
-work. Alternative considered: include it, so the owner-question waits bind to
-their dialogs now; rejected for the reasons above.
+the description isn't settled on koto's side. Folding it in would roughly
+double this change's surface and tie it to an open question. Alternative
+considered: include it, so owner-question waits bind to their dialogs now;
+rejected for those reasons.
 
 **Agent-only targets follow a preference order (R4).** Considered: listing
 every agent-only state as unmarkable; always using a generic `event` item;
 always capturing the value into a context key earlier. Listing would leave the
-busiest waits (`/coordinate`'s hub, the coordinated plan loop) reading as
-nothing. Forcing a context-key capture everywhere would change several
-directives and scripts, against R10. The order keeps directive changes to the
-cases where they're nearly free and still records something for every stop
-that has a truthful description.
+busiest waits (`/coordinate`'s `wait` state, the coordinated plan loop) reading
+as nothing. Forcing a capture everywhere would change several directives and
+scripts, against R10. The order keeps directive changes to near-free cases and
+still records something for every stop that has an outside event to describe.
 
 **Person prompts get `next-instruction` markers.** The author prompts in
-`/scope` and `/coordinate` are real turn-ending waits in interactive runs. The
-cost is a brief false wait on ticks an unattended run settles in-turn, which
-the agent's next tool call ends. Leaving them unmarked would make the most
-common interactive stop read as unarmed.
+`/scope`, `/coordinate` and `/deliver` are real turn-ending waits in
+interactive runs. The cost is a brief false wait on ticks an unattended run
+settles in-turn, which the agent's next tool call ends. `reconcile` is marked
+on the same terms although most visits pass in-turn, so that the rule has no
+exceptions.
+
+**In-turn question states aren't waiting states.** `decide_first` (in
+`/work-on`, `/execute` and `/scope`) and `/work-on`'s `deferral_approval`
+either prompt in the same turn or submit and chain to `done_waiting`, which is
+listed. Marking them would record a wait on a tick the agent always continues
+from.
 
 **Terminal waits are listed, not restructured.** Moving a terminal wait onto a
 non-terminal state would mean the run no longer ends where it does today,
-which the brief rules out. The list states the gap instead.
+which the brief rules out.
+
+**The inventory is fixed here, with an escape.** Reviewers asked for a closed
+set they can check. The table in R1 is that set; an implementer who finds a
+directive contradicting its row reclassifies it in the open rather than
+silently.
 
 **The conversion order is the design's to settle.** All templates ship in one
-pull request, so order affects only how the work is built and reviewed, not
-what lands.
+pull request, so order affects only how the work is built and reviewed.
