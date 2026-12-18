@@ -337,6 +337,25 @@ QL=$(ask "$SL" "$H_OPEN"); answer "$SL" "$QL" "go on to done" "$H_BOSS"
 koto next "$SL" --to done --no-cleanup >/dev/null 2>&1
 judge "$SL" done "$H_OPEN" "$QL"
 cited "$SL"; eq "a decision recorded after the --to doesn't cite it" 1 $?
+# The answer itself must be in before the move: a --to taken on a judgment whose
+# question is still open is refused, and stays refused once the answer arrives.
+SR=coordinate-lateanswer-20260101T000028Z
+opened "$SR"
+QR=$(ask "$SR" "$H_OPEN"); judge "$SR" done "$H_OPEN" "$QR"
+koto next "$SR" --to done --no-cleanup >/dev/null 2>&1
+cited "$SR"; eq "a --to taken before its question is answered is refused" 1 $?
+answer "$SR" "$QR" "go on to done" "$H_BOSS" || fail "the late answer is recorded"
+cited "$SR"; eq "  ... and stays refused once the answer arrives after the move" 1 $?
+# The question belongs to the visit the move leaves: an answer from an earlier
+# wedge at the same state approves nothing once the run has left and come back.
+SV=coordinate-stalevisit-20260101T000029Z
+opened "$SV"
+QV=$(ask "$SV" "$H_OPEN"); answer "$SV" "$QV" "go on to done" "$H_BOSS"
+tick "$SV" --with-data '{"go":"again"}' >/dev/null
+eq "the stale-visit run is back at hold" hold "$(koto status "$SV" | jq -r '.current_state // .state // empty')"
+judge "$SV" done "$H_OPEN" "$QV"
+koto next "$SV" --to done --no-cleanup >/dev/null 2>&1
+cited "$SV"; eq "an answer to a question raised on an earlier visit doesn't cite the --to" 1 $?
 SO=coordinate-otherrun-20260101T000014Z
 SX=coordinate-decider-20260101T000015Z
 opened "$SO"; opened "$SX"
