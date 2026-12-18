@@ -2,11 +2,10 @@
 schema: brief/v1
 status: Draft
 problem: |
-  A shirabe workflow run that stops to wait on CI, a review, the sessions it
-  dispatched or the owner records nothing about that wait unless the agent
-  declares it by hand, which it usually doesn't. From outside, every such stop
-  reads as idle, and nobody can tell a stop something will end from one that
-  will sit until a person looks.
+  A shirabe run that stops to wait on CI, a review, its dispatched sessions or
+  the owner records nothing about that wait unless the agent declares it by
+  hand, which it rarely does. Every such stop reads as idle, and nobody can
+  tell a stop something will end from one that sits until a person looks.
 outcome: |
   Whoever looks at a stopped shirabe run, a person or a program, reads from
   koto what the run waits on and whether anything will wake it, without the
