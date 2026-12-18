@@ -223,13 +223,13 @@ A_OTHER=$(anchor "$H_OTHER" "$A_BOSS")
 opened() { # opened <session>: a run the opener's harness opened under its anchor
     CLAUDE_CODE_SESSION_ID=$H_OPEN KOTO_ANCHOR=$A_OPEN start "$1" "$TPL" "found 3" && tick "$1" >/dev/null
 }
-ask() { # ask <session> <harness>: the run raises its wedged question to its dispatcher; prints its id
+ask() { # ask <session> <harness> [recipient anchor]: the run raises its wedged question, to its dispatcher by default; prints its id
     CLAUDE_CODE_SESSION_ID=$2 koto decisions record "$1" --kind escalate --outcome escalated --subject question=wedged \
-        --subject "text=Run $1 is wedged at hold. Go on to done, or stop the run?" --subject "recipient=anchor:$A_BOSS" \
+        --subject "text=Run $1 is wedged at hold. Go on to done, or stop the run?" --subject "recipient=anchor:${3:-$A_BOSS}" \
         --reason "the run refuses every step hold offers" 2>/dev/null | jq -r '.id // empty'
 }
-answer() { # answer <session> <question id> <text> <harness>: an answer recorded in the boss's anchor
-    CLAUDE_CODE_SESSION_ID=$4 koto decisions answer "$1" "$2" --in "$A_BOSS" --by session --text "$3" >/dev/null 2>&1
+answer() { # answer <session> <question id> <text> <harness> [anchor]: an answer recorded in the boss's anchor, or <anchor>
+    CLAUDE_CODE_SESSION_ID=$4 koto decisions answer "$1" "$2" --in "${5:-$A_BOSS}" --by session --text "$3" >/dev/null 2>&1
 }
 judge() { # judge <session> <target> <harness> [question id]: the transition decision, citing the question
     set -- "$@" ""
@@ -278,6 +278,26 @@ cited "$SS"; eq "an answer to stop the run doesn't cite the --to" 1 $?
 SF=coordinate-forgedanswer-20260101T000023Z
 wedged "$SF" "go on to done" "$H_OTHER" "$H_OPEN" || fail "the forged-answer run is set up"
 cited "$SF"; eq "an answer another harness wrote in the target's anchor doesn't cite the --to" 1 $?
+# The addressee is the run's escalation target as koto links it: the opener
+# addressing its own anchor and answering itself, or a sibling anchor under
+# the same boss answering, approves nothing.
+selfask() { # selfask <session> <addressee anchor> <answering harness>
+    local q
+    opened "$1" || return 1
+    q=$(ask "$1" "$H_OPEN" "$2") && [ -n "$q" ] || return 1
+    answer "$1" "$q" "go on to done" "$3" "$2" || return 1
+    judge "$1" done "$H_OPEN" "$q"
+    koto next "$1" --to done --no-cleanup >/dev/null 2>&1
+}
+SE=coordinate-selfanswer-20260101T000025Z
+selfask "$SE" "$A_OPEN" "$H_OPEN" || fail "the self-answer run is set up"
+cited "$SE"; eq "the opener's answer to its own question doesn't cite the --to" 1 $?
+SG=coordinate-siblinganswer-20260101T000026Z
+selfask "$SG" "$A_OTHER" "$H_OTHER" || fail "the sibling-answer run is set up"
+cited "$SG"; eq "a sibling anchor's answer doesn't cite the --to" 1 $?
+SY=coordinate-hyphenanswer-20260101T000027Z
+wedged "$SY" "go on to done-now" "$H_BOSS" "$H_OPEN" || fail "the hyphen-answer run is set up"
+cited "$SY"; eq "an answer naming a longer, hyphenated state doesn't cite the --to" 1 $?
 # A person as the escalation target: the run raises its question to the owner
 # with shirabe question raise, and the owner's answer, picked from the rendered
 # prompt of a recorded harness session, is a verified person's answer.
