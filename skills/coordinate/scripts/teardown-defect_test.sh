@@ -86,6 +86,11 @@ case "$1" in
         echo "niwa $*" >>"$STUB/log"
         case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
         touch "$STUB/acted" ;;
+    reap)
+        # The removal question: removable, logged apart from the cleanup calls.
+        echo "niwa reap $*" >>"$STUB/reap.log"
+        for last; do :; done
+        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: {scan: [], hand: [], gate: [], session: [], liveness: []}, units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         echo "niwa $*" >>"$STUB/log"
         case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
