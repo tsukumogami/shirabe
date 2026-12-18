@@ -685,5 +685,47 @@ has "seal: the verdict's word goes to stderr" "$(cat "$T/seal.err")" "durable"
 if grep -Eq '^[A-Za-z0-9 :/_.@-]*$' <<<"$TOK"; then ok "seal: the captured line is capture-safe"; else bad "seal: the captured line is capture-safe" "$TOK"; fi
 printf '%s\n' "$TOK" >"$ST/capture"
 
+# --- an instance niwa doesn't list: absent, and its routes ---------------------------------
+#
+# A niwa stand-in whose listing the case picks: a listing with no instance for
+# the topic (read and parsed), one that fails, one that isn't JSON.
+NBIN="$T/niwabin"
+mkdir -p "$NBIN"
+cat >"$NBIN/niwa" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = list ] || exit 64
+case "$(cat "$ST/niwa-mode")" in
+    other) printf '[{"name":"x","path":"/elsewhere","session_name":"another-topic-1a2b3c4d"}]\n' ;;
+    empty) printf '[]\n' ;;
+    fails) echo "niwa: cannot read the workspace" >&2; exit 1 ;;
+    garbled) printf 'not json\n' ;;
+esac
+EOF
+chmod +x "$NBIN/niwa"
+seal_in_ws() { (cd "$WS" && PATH="$NBIN:$PATH" bash "$S" --seal --session coord 2>"$T/seal.err"); }
+printf 'plugin-api' >"$ST/ctx/teardown_topic"
+for mode in other empty; do
+    rm -f "$ST/ctx/teardown_verdict"
+    printf '%s' "$mode" >"$ST/niwa-mode"
+    TOK=$(seal_in_ws); RC=$?
+    eq  "absent ($mode listing): the seal exits 0" 0 "$RC"
+    case "$TOK" in sealed:7:*) ok "absent ($mode listing): prints the bare token" ;; *) bad "absent ($mode listing): prints the bare token" "$TOK" ;; esac
+    eq  "absent ($mode listing): the sealed verdict is the word, no instance and the topic" \
+        "absent|instance -|topic plugin-api" "$(tr '\n' '|' <"$ST/ctx/teardown_verdict" | sed 's/|$//')"
+    has "absent ($mode listing): the word goes to stderr" "$(cat "$T/seal.err")" "absent"
+done
+for mode in fails garbled; do
+    rm -f "$ST/ctx/teardown_verdict"
+    printf '%s' "$mode" >"$ST/niwa-mode"
+    TOK=$(seal_in_ws); RC=$?
+    eq  "a listing that $mode: exit 2" 2 "$RC"
+    eq  "a listing that $mode: prints no token" "" "$TOK"
+    [ -e "$ST/ctx/teardown_verdict" ] && bad "a listing that $mode: nothing is sealed" "$(cat "$ST/ctx/teardown_verdict")" \
+        || ok "a listing that $mode: nothing is sealed"
+done
+printf 'empty' >"$ST/niwa-mode"
+(cd "$WS" && PATH="$NBIN:$PATH" bash "$S" --topic plugin-api >/dev/null 2>&1)
+eq  "unsealed: no instance is still exit 2 (no verdict to route)" 2 "$?"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
