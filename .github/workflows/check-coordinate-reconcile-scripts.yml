@@ -20,6 +20,9 @@ on:
       # reconcile-deps.sh sources /execute's validators.
       - 'skills/execute/scripts/coord-common.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/coordinate-reconcile.list'
       - '.github/workflows/check-coordinate-reconcile-scripts.yml'
   push:
@@ -34,6 +37,9 @@ on:
       - 'skills/coordinate/scripts/coord-verdict.sh'
       - 'skills/execute/scripts/coord-common.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/coordinate-reconcile.list'
       - '.github/workflows/check-coordinate-reconcile-scripts.yml'
 

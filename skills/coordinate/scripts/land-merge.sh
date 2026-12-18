@@ -9,7 +9,9 @@
 #   1. provenance: coord-log.sh provenance (the session came from this
 #      plugin's coordinate.md);
 #   2. no directed transition anywhere in the run (coord-log.sh
-#      directed-since 0), since before koto 0.14.0 `koto next --to` skipped gates (koto#251);
+#      directed-since 0), since before koto 0.14.0 `koto next --to` skipped gates (koto#251),
+#      but one the run's opener made citing its own recorded decision on its
+#      escalation target's answer (--cited);
 #   3. the check's own capture, read from the log here, never taken as an
 #      argument: LAND, sealed at the latest entry into land, reading
 #      `permit <pr> <sha>`;
@@ -76,7 +78,7 @@ bl_session_ok "$SESSION" || usage
 
 bash "$HERE/coord-log.sh" provenance --session "$SESSION" >/dev/null 2>&1 \
     || refuse "the session's provenance doesn't check (coord-log.sh provenance)"
-DIRECTED=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 2>/dev/null)
+DIRECTED=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 --cited 2>/dev/null)
 case $? in
     0) ;;
     1) refuse "the run has a directed transition ($(head -1 <<<"$DIRECTED")); restart the run" ;;

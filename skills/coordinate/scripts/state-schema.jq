@@ -49,6 +49,31 @@ def re_name: "^[A-Za-z0-9._-]+$";
 # grammar every bash script holds a topic to.
 def re_topic: "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 
+# A holding's worker identity, kept beside its row in record/holdings like its
+# pushed head and never part of the state: niwa's dispatch id (a version-4
+# UUID), its session name (`<slug>-<8 hex>`, the slug dispatch-common.sh
+# dc_niwa_slug makes), its instance name (`<config>+<session name>`), the
+# Claude session id (dispatch-common.sh DC_RE_HARNESS_ID) and the workspace
+# root it was dispatched from (an absolute path with no control character).
+# identity_clean keeps the members that hold their shape and drops the rest,
+# so a value that fails is absent rather than refused; anything that isn't an
+# object is {}. worker-join.sh pairs a holding with niwa's listing by these.
+# The shapes anchor on \A and \z, never ^ and $, so no regex build can let a
+# value with a trailing newline through.
+def identity_shapes: {
+    dispatch_id: "\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z",
+    session_name: "\\A[a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}\\z",
+    instance_name: "\\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}[+][a-z0-9]([a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}\\z",
+    session_id: "\\A[0-9a-f][0-9a-f-]{7,63}\\z",
+    workspace_root: "\\A/[^\u0000-\u001f\u007f]{0,4095}\\z"
+};
+def identity_clean:
+    if type == "object" then
+        identity_shapes as $s
+        | with_entries(select(($s[.key] // null) as $r
+            | $r != null and (.value | type) == "string" and (.value | test($r))))
+    else {} end;
+
 # pr_link_parts: a Pull request cell `[#a](https://github.com/o/r/pull/b)` as
 # {a, r, b}, or nothing for any other value. The one jq parser of the cell
 # (state-common.sh lib_pr_link is the bash one); a script reaches it with
@@ -160,10 +185,21 @@ def check_cell($key; $private):
       | if $hit != null then refuse("\($key): names \($hit), a repository that isn't public") else . end
     else . end;
 
+# A Holdings row may carry a result kind beside its columns (the teardown
+# question's design, Decision 4): `pr`, the default and never written, or
+# `report`, a unit that ends with a handoff comment and no pull request. It is
+# no column (the legacy table has none), so a row with no kind reads as it
+# always did and only a report row holds the key.
+def check_result_kind:
+  if type != "string" then refuse("result_kind: not a string")
+  elif . == "" or . == "pr" then null
+  elif . == "report" then .
+  else refuse("result_kind: not pr or report") end;
+
 def check_row($sec; $private):
   . as $row
   | if type != "object" then refuse("\($sec.key): a row that isn't an object") else . end
-  | ($sec.cols | map(.[0])) as $keys
+  | ($sec.cols | map(.[0]) + (if $sec.key == "holdings" then ["result_kind"] else [] end)) as $keys
   | ([keys[] | . as $k | select(any($keys[]; . == $k) | not)]) as $extra
   | if ($extra | length) > 0 then
       ($extra[0] | ascii_downcase | gsub("[-_ ]"; "")) as $n
@@ -171,7 +207,10 @@ def check_row($sec; $private):
         then refuse("\($sec.key).\($extra[0]): status, CI and merge-state columns are read from GitHub, never recorded")
         else refuse("\($sec.key).\($extra[0]): not a column of this section") end
     else . end
-  | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") | check_cell($c[0]; $private)));
+  | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") | check_cell($c[0]; $private)))
+  | if $sec.key == "holdings" and ($row | has("result_kind"))
+    then (($row.result_kind | check_result_kind) as $k | if $k == null then . else . + {result_kind: $k} end)
+    else . end;
 
 def holds_cols: [
   ["hold", "Hold"], ["on", "On"], ["until", "Until"], ["set_by", "Set by"],
@@ -229,6 +268,8 @@ def check_holds($h; $private):
 #            successor
 #   Value    arguments: the run's arguments as given; cap: a number;
 #            parked-bound: a number, the parked bound over PARKED_BOUND;
+#            silent-hours: 0 to 999999, the hours a unit another account
+#            holds goes untouched before it reads silent (168 without it);
 #            coordinator: the address messages to the coordinator reach;
 #            told: a party that has been sent that address; pending: a worker
 #            that can't be sent it yet (its session is gone while its instance
@@ -365,7 +406,7 @@ def state_secs: [
 # dispatch-failed or stranded, the topic in the dispatch topic's grammar, the
 # date the day it was written. Only state-stored-set.sh --successor writes or
 # removes it, and its Set by is the run that dispatched the successor.
-def run_keys: ["arguments", "cap", "parked-bound", "coordinator", "told", "pending", "missing", "store", "rules", "briefs", "briefs-read", "friction", "reports-to", "role", "successor"];
+def run_keys: ["arguments", "cap", "parked-bound", "silent-hours", "coordinator", "told", "pending", "missing", "store", "rules", "briefs", "briefs-read", "friction", "reports-to", "role", "successor"];
 def re_successor: "^(dispatching|dispatched|dispatch-failed|stranded) [a-z0-9][a-z0-9-]{0,63} [0-9]{4}-[0-9]{2}-[0-9]{2}$";
 def run_roles: ["manager", "director"];
 def re_label: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
@@ -733,6 +774,7 @@ def check_srow($sec; $private):
   | if $sec.key == "run" then
       (if .key == "cap" then (if .value | test("^[1-9][0-9]?$") then . else refuse("run.value: a cap is a number from 1 to 99") end)
        elif .key == "parked-bound" then (if .value | test("^[1-9][0-9]?$") then . else refuse("run.value: a parked bound is a number from 1 to 99") end)
+       elif .key == "silent-hours" then (if .value | test("^(0|[1-9][0-9]{0,5})$") then . else refuse("run.value: silent-hours is a whole number from 0 to 999999") end)
        elif .key == "coordinator" or .key == "told" or .key == "pending" or .key == "missing" then (.value | check_worker) as $_ | .
        elif .key == "store" then (if .value == "session" then . else refuse("run.value: the store is the session; a store row reads session, never \(.value)") end)
        elif .key == "rules" or .key == "briefs" then

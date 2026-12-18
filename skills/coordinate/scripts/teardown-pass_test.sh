@@ -64,6 +64,12 @@
 # sends none; and a helper that exits non-zero or is missing leaves the exit
 # code, output, stderr and RESULT as they were.
 #
+# And removed mode's read of the worker, worker-join.sh's: a worker niwa
+# lists, a listing that fails, the instance path or an instance directory
+# for the topic still on disk, a paired Claude Code job unfinished, and an
+# agents read that fails with a paired job each refuse the pass, nothing
+# destroyed; gone, off the disk and every paired job finished is done.
+#
 # And `confirm` over an archive of 3,000 files: it confirms inside its
 # archive read's bound, reading sizes with a few wc runs rather than one
 # process per file; a file cut short, gone or replaced by a link, a MANIFEST
@@ -101,7 +107,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-pass-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */teardown-pass-test.*) rm -rf "$T" ;; esac'
@@ -116,7 +122,7 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 # prints whatever verdict the case put in $T/verdict.
 S="$T/plugin/skills/coordinate/scripts"
 mkdir -p "$S" "$T/bin" "$T/ws/.niwa"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/"
 cat >"$S/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash
 cat "$VERDICT_FILE"
@@ -162,13 +168,15 @@ refused "a job id that isn't one" "job id is not a job id"
 verdict tsuku+w5 /i/w5 4b3597d2 'x y'
 refused "a session id that isn't one" "session id is not a session id"
 
-# Removed mode's two forms, `instance - <path>` and `job -`, stand only beside
-# `removed yes`, and beside it the instance name must be `-`.
+# `instance - <path>` stands only beside `removed yes`, and beside it the
+# instance name must be `-`. `job -` also stands beside a named instance (a
+# worker whose Claude session was removed by hand), but then only --cleanup
+# runs it.
 verdict - /i/w5 4b3597d2 4b3597d2-6184-4a48
 refused "instance - without removed yes" "instance name is not a plain name"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 sed -i.bak 's/^job .*/job -/' "$VERDICT_FILE"
-refused "job - without removed yes" "job id is not a job id"
+refused "job - without removed yes, without --cleanup" "a verdict with no job is torn down only with --cleanup"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 printf 'removed yes\n' >>"$VERDICT_FILE"
 refused "removed yes beside a named instance" "must be -"
@@ -183,7 +191,7 @@ refused "removed yes with a job id that isn't one" "job id is not a job id"
 # Whole passes, and the cost capture inside them.
 #
 # A second plugin tree with the real pass, its libraries and
-# unit-cost.sh; stand-ins for the verdict reader, the inventory and the record
+# unit-cost.sh; stand-ins for the verdict reader and the record
 # scripts the capture calls (run facts, the Holdings row, the entry list and
 # the post, which goes through the stand-in gh). niwa, claude and gh log every
 # call to one file, so the order of the POST and the destroy can be read.
@@ -192,9 +200,8 @@ mkdir -p "$ST"
 P2="$T/plugin2/skills/coordinate/scripts"
 B2="$T/bin2"
 mkdir -p "$P2" "$B2"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$P2/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$P2/"
 cp "$S/teardown-handoff.sh" "$P2/"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$P2/teardown-inventory.sh"
 cat >"$P2/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = run-facts ] || exit 64
@@ -407,7 +414,7 @@ run_pass() {
     RC=$?
     ERR=$(cat "$ST/err")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1)
-    ARCHD=$(ls -d "$T/archive"/*-w5-4b3597d2 2>/dev/null | head -n 1)
+    ARCHD=$(ls -d "$T/archive"/w5-4b3597d2 2>/dev/null | head -n 1)
     RES=$(cut -d' ' -f1 "$ARCHD/RESULT" 2>/dev/null)
 }
 line_of() { grep -n -- "$1" "$ST/log" | head -n 1 | cut -d: -f1; }
@@ -493,6 +500,7 @@ coord_request() {
 # removed_verdict [job-line]: the verdict of a unit torn down outside the
 # pass, its instance and job gone from both listings.
 removed_verdict() {
+    rm -rf "$IP"
     echo '[]' >"$ST/niwa.json"
     echo '[]' >"$ST/agents.json"
     printf 'topic w5\ninstance - %s\n%s\n%s\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nremoved yes\nkeyseal %s\n' \
@@ -578,6 +586,53 @@ run_pass
 [ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: claude agents lists a job for $IP" ] \
     && ok "removed mode, a job still listed under the instance path: refused" \
     || bad "removed mode, a job still listed under the instance path: refused" "exit $RC: $LAST"
+
+echo "== removed mode reads the worker as worker-join.sh does =="
+# rrefused <label> <reason>: the removed pass refuses, exit 1, nothing destroyed.
+rrefused() {
+    run_pass
+    [ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: $2" ] && [ -z "$(line_of 'niwa destroy')" ] \
+        && ok "removed mode, $1: refused" || bad "removed mode, $1: refused" "exit $RC: $LAST"
+}
+PJOB="$TEARDOWN_CLAUDE_HOME/jobs/""77aa77aa"
+# pjob <state>: a Claude Code job named for the worker's session, in <state>.
+pjob() {
+    mkdir -p "$PJOB"
+    printf '{"state":"%s","name":"w5-1a2b3c4d","sessionId":"77aa77aa-''0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
+}
+setup_run
+removed_verdict
+echo '[{"name":"ws+w5-''1a2b3c4d","path":"/elsewhere","session_name":"w5-1a2b3c4d"}]' >"$ST/niwa.json"
+rrefused "the worker reads live" "niwa lists an instance for w5 (session w5-1a2b3c4d, instance ws+w5-""1a2b3c4d)"
+setup_run
+removed_verdict
+: >"$ST/list-fails"
+rrefused "the worker reads unknown (the listing fails)" "whether the worker of w5 is gone can't be told from niwa's listing (listing-failed)"
+setup_run
+removed_verdict
+mkdir -p "$IP"
+rrefused "gone, but the instance path is still a directory" "niwa lists no instance for w5, but $IP is still on disk"
+setup_run
+removed_verdict
+mkdir -p "$T/ws/ws+w5-""1a2b3c4d"
+rrefused "gone, but an instance directory for the topic is still on disk" "niwa lists no instance for w5, but its instance directory $T/ws/ws+w5-""1a2b3c4d is still on disk"
+rm -rf "$T/ws/ws+w5-""1a2b3c4d"
+setup_run
+removed_verdict
+pjob working
+rrefused "gone, but a paired job is unfinished" "a Claude Code job of w5's worker is still running on this host"
+setup_run
+removed_verdict
+pjob done
+: >"$ST/agents-fails"
+rrefused "gone, but the agents read fails with a paired job" "the Claude Code jobs of w5's worker could not be read"
+setup_run
+removed_verdict
+pjob done
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ -z "$(line_of 'niwa destroy')" ] \
+    && ok "removed mode, gone, off the disk, every paired job finished: the pass is done" \
+    || bad "removed mode, gone, off the disk, every paired job finished: the pass is done" "exit $RC: $OUT $ERR"
 
 echo "== a job niwa destroy already removed =="
 setup_run
@@ -867,7 +922,8 @@ case "$ERR" in *"(status 124)"*) ok "  ... the warning names the deadline" ;; *)
 # ---------------------------------------------------------------------------
 # confirm over an archive of a few thousand files (shirabe#999: a per-file
 # check outran koto's 30-second action bound). The real pass and library;
-# stand-ins for the verdict reader, coord-log's seal (it prints the token),
+# stand-ins for the verdict reader, coord-log (it records each call and
+# prints the token),
 # koto's context add (it keeps the detail), the two listings, and a wc
 # that logs each run and can be made slow, so a case can count the processes
 # the size check starts and hold it past its deadline.
@@ -876,9 +932,10 @@ P3="$T/plugin3/skills/coordinate/scripts"
 B3="$T/bin3"
 C3="$T/c3"
 mkdir -p "$P3" "$B3" "$C3"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/teardown-handoff.sh" "$P3/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/teardown-handoff.sh" "$P3/"
 cat >"$P3/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >>"$C3/coord-log.calls"
 while [ $# -gt 0 ]; do [ "$1" = --token ] && echo "$2"; shift; done
 EOF
 cat >"$B3/koto" <<'EOF'
@@ -909,6 +966,7 @@ setup_confirm() {
     rm -rf "$T/carchive" "$C3/slow" "$C3/fails" "$C3/detail.json"
     mkdir -p "$CA/job/tmp"
     : >"$C3/wc.log"
+    : >"$C3/coord-log.calls"
     echo '[]' >"$C3/niwa.json"
     echo '[]' >"$C3/agents.json"
     printf 'topic w5\ninstance tsuku+w5 /i/w5\njob 4b3597d2 4b3597d2-6184-4a48\ntranscript /t/x.jsonl\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nkeyseal %s\n' \
@@ -1022,10 +1080,13 @@ unconfirmed() {
     [ "$KRC" = 1 ] && ok "$1: not confirmed" || bad "$1: not confirmed" "exit $KRC: $KOUT"
     case "$KOUT" in *"$2"*) ok "  ... says why" ;; *) bad "  ... says why" "$KOUT" ;; esac
 }
-# wrote_nothing <label>: no context key stored and no verdict sealed.
+# wrote_nothing <label>: no context key stored and no verdict sealed. The seal
+# is read from the stand-in's call record, not from the output, so a seal
+# call whose word never reaches stdout still fails (third item of shirabe#1626).
 wrote_nothing() {
-    [ ! -e "$C3/detail.json" ] && ! grep -qx 'teardown-\(confirmed\|incomplete\)' <<<"$KOUT" \
-        && ok "$1" || bad "$1" "$KOUT $(cat "$C3/detail.json" 2>/dev/null)"
+    [ ! -e "$C3/detail.json" ] && [ -f "$C3/coord-log.calls" ] && ! grep -q '^seal' "$C3/coord-log.calls" \
+        && ! grep -qx 'teardown-\(confirmed\|incomplete\)' <<<"$KOUT" \
+        && ok "$1" || bad "$1" "$KOUT $(cat "$C3/detail.json" 2>/dev/null) calls: $(cat "$C3/coord-log.calls" 2>/dev/null)"
 }
 
 setup_check
@@ -1169,7 +1230,7 @@ for f in notes.md "sub/scratch file.txt" repo/src/main.rs web/src/app.js notes/t
     [ -f "$ARCHD/job/tmp/$f" ] && ok "kept: job/tmp/$f" || bad "kept: job/tmp/$f" "$(cd "$ARCHD" && find job | sort)"
 done
 grep -q ' SKIPPED$' "$ARCHD/MANIFEST" && ok "SKIPPED is in the MANIFEST" || bad "SKIPPED is in the MANIFEST" "$(cat "$ARCHD/MANIFEST")"
-eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -c ' job/tmp/' "$ARCHD/MANIFEST")"
+eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -v '^link ' "$ARCHD/MANIFEST" | grep -c ' job/tmp/')"
 eq_ "MANIFEST.sha256 records the MANIFEST's digest" "$(sha256 <"$ARCHD/MANIFEST")  MANIFEST" "$(cat "$ARCHD/MANIFEST.sha256" 2>&1)"
 eq_ "the README lists each tree left out" \
     "- Build tree skipped (.package-cache, 300 bytes): job/tmp/ch|- Build tree skipped (CACHEDIR.TAG, 154 bytes): job/tmp/ct|- Build tree skipped (.cargo-lock, 40 bytes): job/tmp/debug|- Build tree skipped (.rustc_info.json, 237 bytes): job/tmp/repo/target|- Build tree skipped (node_modules, 75 bytes): job/tmp/web/node_modules" \
@@ -1374,7 +1435,7 @@ eq_ "a removed handoff none verdict with no pr line: refused" \
 # ---------------------------------------------------------------------------
 # A stopped unit that ended with no pull request (shirabe#1075): the verdict
 # says `pr none` beside a handoff link on the unit's issue and a branch line.
-# The pass re-reads the comment and the branch, re-inventories, archives and
+# The pass re-reads the comment and the branch, archives and
 # destroys as for any stopped unit; check confirms it with a reason that ends
 # saying nothing merged and naming the handoff, which --retire reads.
 echo "== a stopped unit that ended with no pull request =="

@@ -10,3 +10,5 @@ scripts/lib/koto-legacy-env_test.sh
 scripts/assert-koto-floor_test.sh
 scripts/koto-minimum-consistency_test.sh
 scripts/check-koto-release_test.sh
+scripts/held-setting_test.sh
+scripts/fleet-id_test.sh

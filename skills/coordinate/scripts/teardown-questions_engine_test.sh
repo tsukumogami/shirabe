@@ -25,11 +25,10 @@
 #     waits on anchor:anchor-wk2; retiring anchor-wk2 to anchor-mgr2 carries
 #     it to anchor:anchor-mgr2 (exit 0)
 #   a cancelled and a fenced raiser: w2 is cancelled (koto cancel) and w3 is
-#     replaced (koto init --replaces w3, or --continues w3 --supersede where
-#     this koto has no --replaces) before teardown; each one's question is
-#     still carried to coord, which koto takes from coord as a session on
-#     the raiser's dispatcher chain. A koto with neither fence leaves w3 out
-#     with a line saying so
+#     taken over (koto init --continues w3 --supersede) before teardown; each
+#     one's question is still carried to coord, which koto takes from coord
+#     as a session on the raiser's dispatcher chain. A koto whose init lacks
+#     --continues with --supersede leaves w3 out with a line saying so
 #   a carry outside the tree: --to other refuses (exit 1), naming w4's
 #     question and koto's recipient_outside_tree, and the question's koto
 #     history is byte-for-byte what it was
@@ -39,7 +38,7 @@
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
-#   target/release/shirabe, else PATH. SKIPs (exit 0) without koto, which
+#   target/release/shirabe, else PATH. skips itself (exit 87) without koto, which
 #   run-tests.sh --engine turns into a failure.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -63,7 +62,7 @@ finish() {
     exit $?
 }
 
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH -- the engine cases did not run"; exit 0; }
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- the engine cases did not run"
 command -v jq >/dev/null 2>&1 || { fail "jq is not on PATH"; finish; }
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
@@ -231,16 +230,15 @@ RC=$?
 
 INIT_HELP=$(koto init --help) || INIT_HELP=
 case "$INIT_HELP" in
-    *--replaces*) FENCE="--replaces w3" ;;
     *--continues*--supersede*) FENCE="--continues w3 --supersede" ;;
     *) FENCE="" ;;
 esac
 if [ -z "$FENCE" ]; then
-    echo "left out w3, fenced: this koto's init has neither --replaces nor --continues with --supersede"
+    echo "left out w3, fenced: this koto's init has no --continues with --supersede"
 else
     raise w3 runner "Which runner should the nightly jobs move to?" --to person:owner || finish
     Q5=$QID
-    # shellcheck disable=SC2086 # FENCE is two or three words, split on purpose
+    # shellcheck disable=SC2086 # FENCE is three words, split on purpose
     start w3b --dispatched-by coord $FENCE
     KOTO=koto bash "$TQ" --to coord --reason "$REASON" w3 >"$T/tq.out" 2>"$T/tq.err"
     RC=$?

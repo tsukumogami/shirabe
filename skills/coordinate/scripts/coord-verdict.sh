@@ -53,6 +53,8 @@ case "$WORD" in
     foreign) exit 14 ;; ambiguous) exit 15 ;; malformed) exit 16 ;;
     # record_find (a discipline rotation, with unreadable 172)
     first) exit 205 ;; predecessor-session) exit 206 ;;
+    # teardown_defect (the teardown's fail-closed end: a defect entry, no question)
+    defect-recorded) exit 204 ;;
     # start, start_posture
     active) exit 20 ;; discipline) exit 21 ;; not-active) exit 22 ;;
     readable) exit 25 ;; unread) exit 26 ;;
@@ -106,7 +108,7 @@ case "$WORD" in
     # escalate, decision_withdraw, decision_reply, decision_redirect (with refused 62)
     message) exit 180 ;;
     # surface_check (with refused 62)
-    accepted) exit 190 ;;
+    accepted) exit 190 ;; own-step) exit 191 ;;
     # teardown_handoff
     handoff-ready) exit 200 ;; handoff-refused) exit 201 ;;
     # teardown_confirm
@@ -120,7 +122,7 @@ case "$WORD" in
     # off_path_facts (with unreadable 172)
     landed) exit 240 ;; open-pr) exit 241 ;; ended) exit 242 ;; handled) exit 243 ;; bad-decision) exit 244 ;;
     unmerged-work) exit 245 ;;
-    # checks_facts (with closed 135, unreadable 172)
+    # checks_facts (with refused 62, closed 135, unreadable 172)
     failed) exit 250 ;; passed-early) exit 251 ;; passed-ready) exit 252 ;; stale) exit 253 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;

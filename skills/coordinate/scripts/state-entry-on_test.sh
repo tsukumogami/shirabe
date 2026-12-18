@@ -50,7 +50,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RA="$HERE/state-entry.sh"
 # The opt-in reader's stand-in: it answers what $T/opt-in holds, else omit,
@@ -92,7 +92,7 @@ nentries() { koto context list --prefix record/entries/ "$SE" | jq length; }
 ncomments() { jq '.comments // [] | length' "$GH_DB"; }
 posted() { koto context get "$SE" "record/posted/$1" 2>/dev/null; }
 body_of() { jq -r --argjson i "$1" '.comments[] | select(.id == $i) | .body' "$GH_DB"; }
-STAMP_LINE='^\*\*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\*\* \(host clock\) cost$'
+STAMP_LINE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 
 echo "== a cost entry on a pull request, on an issue, and nowhere =="
 seed
@@ -101,8 +101,8 @@ entry "Cost of feat-a: 3 sessions."
 O=$(ra --kind cost --on acme/widgets#12 --text-file "$T/entry.txt" 2>"$T/err"); rc=$?
 eq "a cost entry is posted on the pull request" "0 https://github.com/acme/widgets/pull/12#issuecomment-1001" "$rc $O"
 B=$(body_of 1001)
-eq "  ... with today's marker line" "<!-- coordinator-record-entry v1 kind=cost -->" "$(printf '%s\n' "$B" | sed -n 1p)"
-grep -Eq "$STAMP_LINE" <<<"$(printf '%s\n' "$B" | sed -n 2p)" && ok "  ... today's stamp line" || bad "  ... today's stamp line" "$B"
+grep -Eq "$STAMP_LINE" <<<"$(printf '%s\n' "$B" | sed -n 1p)" && ok "  ... its stamp line first" || bad "  ... its stamp line first" "$B"
+eq "  ... then the kind as a word" "Cost" "$(printf '%s\n' "$B" | sed -n 2p)"
 eq "  ... and the text" "Cost of feat-a: 3 sessions." "$(printf '%s\n' "$B" | sed -n '4,$p')"
 eq "  ... on pull request 12" "12" "$(jq -r '.comments[0].number' "$GH_DB")"
 eq "  ... its URL kept" "https://github.com/acme/widgets/pull/12#issuecomment-1001" "$(posted 000001)"
@@ -163,6 +163,32 @@ eq "  ... posted once the row names that pull request and the entry" "0 https://
 entry "Failure: MV1"
 ra --kind milestone-failure --on none --text-file "$T/entry.txt" >/dev/null 2>"$T/err"
 ra --repost 2 --on acme/widgets#8 >/dev/null 2>"$T/err"; eq "a failure entry isn't posted on a verdict's row" 65 $?
+
+echo "== every outward kind is posted as a plain comment =="
+seed
+pr acme/widgets 9
+entry "Cost of feat-a: 3 sessions."
+ra --kind cost --on acme/widgets#12 --text-file "$T/entry.txt" >/dev/null 2>"$T/err"
+printf 'Goal fit: acme/widgets#12 -- MV1\nFit: fits\nClauses: 1\nRationale: it ships the list.\n' > "$T/gf.txt"
+ra --kind goal-fit --on acme/widgets#12 --text-file "$T/gf.txt" >/dev/null 2>"$T/err"
+entry "Verdict: MV1 -- verified"
+ra --kind milestone-verdict --on none --text-file "$T/entry.txt" >/dev/null 2>"$T/err"
+entry "Failure: MV1"
+ra --kind milestone-failure --on none --text-file "$T/entry.txt" >/dev/null 2>"$T/err"
+jq -nc '[{action: "milestone-done", target: "MV1 [#8](https://github.com/acme/widgets/pull/8)", verified_head: "", attempted: "2026-10-12T09:00Z",
+          how_to_confirm: "the roadmap on main reads MV1 Done (entry 3)"},
+         {action: "milestone-reopen", target: "MV1 [#9](https://github.com/acme/widgets/pull/9)", verified_head: "", attempted: "2026-10-12T09:00Z",
+          how_to_confirm: "the roadmap on main reads MV1 In progress (entry 4)"}]' | koto context add "$SE" record/side-effects
+ra --repost 3 --on acme/widgets#8 >/dev/null 2>"$T/err"
+ra --repost 4 --on acme/widgets#9 >/dev/null 2>"$T/err"
+eq "  ... four comments, one per outward kind" 4 "$(ncomments)"
+eq "  ... each its stamp line first, then the kind as a word" \
+    "STAMP|Cost STAMP|Goal fit STAMP|Verdict STAMP|Failure" \
+    "$(jq -r '.comments[] | .body | split("\n") | "\(.[0] | sub("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"; "STAMP"))|\(.[1])"' "$GH_DB" | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... a blank line, then the text" "Verdict: MV1 -- verified" "$(jq -r '.comments[2].body' "$GH_DB" | sed -n '3p;4,$p' | tr -d '\n')"
+HITS=$(jq -r '.comments[].body' "$GH_DB" | grep -nE -i -e '<!--' -e 'coordinator-record-entry' -e 'shirabe' -e 'koto' -e 'niwa' \
+    -e '[0-9a-f]{32}' -e "$SE" || true)
+eq "  ... no body holds a marker, a tool name, a session id or a run id" "" "$HITS"
 
 echo "== the text, scanned against the destination when it is posted =="
 seed
@@ -296,6 +322,18 @@ ra --repost 5 --on acme/widgets#12 >/dev/null 2>"$T/err"; rc=$?
 eq "a login gh api user can't answer exits 2" 2 "$rc"
 eq "  ... posting nothing" "$N0 none" "$(ncomments) $(posted 000005 || echo none)"
 db '.fail = []'
+# The crash retry over today's plain comment: stamp, the kind's word, the text.
+mke 6 2026-10-12T19:00:00Z
+db '.comments += [{repo: "acme/widgets", number: 12, id: 1700, user: "coord", created_at: $c, updated_at: $c,
+    body: "2026-10-12T19:00:00Z\nCost\n\nthe same cost"}]' --arg c 2026-10-12T19:00:03Z
+db '.now = "2026-10-12T19:00:10Z"'
+N0=$(ncomments)
+reset_calls
+O=$(ra --repost 6 --on acme/widgets#12 2>"$T/err"); rc=$?
+eq "a plain comment posted before a crash is found, with no new comment" \
+    "0 https://github.com/acme/widgets/pull/12#issuecomment-1700 $N0" "$rc $O $(ncomments)"
+eq "  ... zero POSTs made" 0 "$(grep -c 'method POST' "$GH_DB.calls")"
+eq "  ... its URL kept" "https://github.com/acme/widgets/pull/12#issuecomment-1700" "$(posted 000006)"
 
 echo "== usage =="
 seed

@@ -122,7 +122,7 @@ milestone roadmap ends is left to the roadmap's own lifecycle.
   gate, so no check can be skipped that way. The seal stays as defence in depth:
   each check's verdict is sealed to the visit that produced it, and every write
   script and later reader scans the session log and refuses after any directed
-  transition. The teardown inventory is sealed the same way, and the destroy
+  transition. The teardown handoff verdict is sealed the same way, and the destroy
   step's reader refuses after a directed entry.
 - **Checks run in the coordinator's own environment (koto#261).** koto runs
   every action and gate with the environment of the `koto next` call that
@@ -195,20 +195,31 @@ milestone roadmap ends is left to the roadmap's own lifecycle.
   by walking up from the working directory, guarded against a repository's own
   workspace configuration; a coordinator started outside the workspace can't
   dispatch.
-- **The teardown pass never forces `niwa destroy` (shirabe#2451).** The pass
-  runs `niwa destroy <name>` with stdin from `/dev/null`, so niwa's own loss
-  scan and running-session check decide and niwa refuses rather than waiting
-  on a typed confirmation. A refusal ends the pass `incomplete at destroy`,
-  the instance and the job left in place, with niwa's whole output as the
-  reason: labelled as niwa's words, data only, blank lines and the
-  confirmation prompt dropped, control characters removed, capped at 400
-  characters. Nothing retries with `--force`. The remove step reads no
-  `claude rm` wording: on any rm failure it is done only when niwa no longer
-  lists the instance by name or path, the job's directory is gone (a dangling
-  link is not) and `claude agents` has no row for the job. `posture-read.sh`
-  keeps its `niwa destroy --force x` probe on purpose: that list tests
-  permission rules and calls nothing, and a deny rule should still catch a
-  hand-typed forced call.
+- **The teardown asks niwa once and forces nothing it can't account for
+  (shirabe#2209, shirabe#1270).** The coordinate template runs `teardown-pass.sh
+  run --cleanup`: after the archive it asks `niwa cleanup --json` about the one
+  instance, with stdin from `/dev/null`, and niwa's own answer decides:
+  removed, held, or could not check. There is no inventory script, no
+  `promote` state, no `teardown-verdict.sh` and no route to a person: every
+  outcome ends on a record entry and the run goes on (`destroy` takes
+  `destroyed`, `live`, `kept`, `retry` or `defect`, and a refusal ends at
+  `teardown_defect`). A held answer gets one round of acts for what this run
+  caused and one more ask; `--discard-unpushed` is asked only once each held
+  item is accounted for (a merged pull request, a handoff comment, a
+  cancellation, or a unit record that names no deliverable for it) and its
+  unpushed commits are bundled into the archive. Niwa's words are quoted into a
+  reason as data, labelled, capped and stripped of control characters, and
+  nothing retries with `--force`. `destroyed` is accepted only once
+  `state-holding.sh --check-row` says the row is gone. A stopped worker whose
+  instance niwa no longer lists seals as a removal (niwa's `already-gone`
+  record at the ask reads the same way). A unit whose holding has result kind
+  `report` (`state-holding.sh --result-kind report`) is sealed by its handoff
+  comment alone: posted by the coordinator's own login after the holding was
+  dispatched, in the holding's repository, with no identifying string, no
+  instance path and no token-shaped string, and refused when its row links a
+  pull request. `posture-read.sh` keeps its `niwa destroy --force x` probe on
+  purpose: that list tests permission rules and calls nothing, and a deny rule
+  should still catch a hand-typed forced call.
 - **A verdict check proves the entry, not the looking.** `milestone.sh
   check-verdict` proves a verdict's lines are well formed and agree with
   each other and with the Evidence; whether the checker ran each clause is

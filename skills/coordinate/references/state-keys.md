@@ -326,7 +326,7 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
 `record/work`, each once it has a row:
 
 ```json
-{"run": [{"key": "<arguments, cap, parked-bound, coordinator, told, pending, missing, rules, briefs, friction, reports-to, role or successor>",
+{"run": [{"key": "<arguments, cap, parked-bound, silent-hours, coordinator, told, pending, missing, rules, briefs, friction, reports-to, role or successor>",
           "value": "<the value>", "set_by": "<who set it>", "set": "<YYYY-MM-DDTHH:MMZ>"}],
  "standing": [{"standing": "<s<n>>", "kind": "<pause, go-ahead, approval, answer, assignment or rule>",
                "on": "<a pause's or go-ahead's scope, an assignment's unit, or empty>",
@@ -345,7 +345,10 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
 **Run** holds the run's arguments, the cap in force (the readers of the cap
 take it over the `--cap` the session was opened with), the parked bound in
 force when one was set (a `parked-bound` row, taken over `--parked-bound` the
-same way), this coordinator's
+same way), the silence threshold when one was set (a `silent-hours` row, a
+whole number from 0 to 999999: how many hours a unit another account holds
+goes untouched before the pick and the status name it silent, 168 without
+one), this coordinator's
 address (its messaging address: the session name a worker can message, which
 may hold `_`, or a dispatch topic; never a session id, a path or an instance
 name), one `told` row per party
@@ -498,8 +501,8 @@ state-stored-set.sh --session S --rule-files <file> --by <session>    (the start
 state-stored-set.sh --session S --told <topic> --by <who>
 state-stored-set.sh --session S --pending <topic> --by <who>
 state-stored-set.sh --session S --missing <topic> --by <who>
-state-stored-set.sh --session S --standing <kind> [--on <scope>] [--until <condition>] --what <text> --owner <who> [--relayed-by <who>]
-state-stored-set.sh --session S --standing rule --what <text> --source <form>
+state-stored-set.sh --session S --standing <kind> [--on <scope>] [--until <condition>] (--what <text> | --what-file <file>) --owner <who> [--relayed-by <who>]
+state-stored-set.sh --session S --standing rule (--what <text> | --what-file <file>) --source <form>
 state-stored-set.sh --session S --end <s<n>> --by <who>
 state-stored-set.sh --session S --intake <label> --by <who>
 state-stored-set.sh --session S --work <item> --kind holding|local-agent|decision|follow-up --who <who> --next <text>
@@ -515,7 +518,11 @@ exits 10; on a record the schema refuses (a Standing row of a kind this
 plugin doesn't know, as a newer plugin's row looks to it, among others) it
 exits 65 with nothing on stdout and the schema's reason on stderr, so a reader
 can tell a record it can't read from a missing one. A write mode refuses
-either one with 10. `coordinate-open.sh` reads the coordinator row this way:
+either one with 10. `--what-file` stands in for `--what` wherever it is taken,
+reading the text from a regular file under `$TMPDIR`
+(`scripts/lib/tmp-input.sh`): a person's words, relayed or typed, are written
+there with the Write tool, never into the command, where quotes, `$(...)` or
+backticks would run in your shell. `coordinate-open.sh` reads the coordinator row this way:
 a 65 stops a takeover at `failed=takeover_read`, before the fence, and the run
 keeps its driver.
 
@@ -648,11 +655,15 @@ only cautions, a one-time step ("merge the docs pull request once CI is
 green"), a citation, or a snapshot ("the merge queue is empty today"). Write
 each narrowing line with
 `state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
---what "<the line>" --by <you>`; the write ends the inferred row for the same
-line. A narrowing row only takes a step away; nothing in a brief adds one. The
-start report lists the inferred rows no person has reviewed: record a person's
-word on one with `--review <id> confirm|change|retire` (`change` with
-`--what` or `--rule-kind`), and its kind with `--classify <id>
+--what-file <file> --by <you>`; the write ends the inferred row for the same
+line. The line is the brief's text, not yours, and can hold backticks or
+`$(...)`, so never type it into the command: write it on one line with the
+Write tool to a new file under `$TMPDIR`, pass that path, and delete the file
+once the write has run. A narrowing row only takes a step away; nothing in a
+brief adds one. The start report lists the inferred rows no person has
+reviewed: record a person's word on one with `--review <id>
+confirm|change|retire` (`change` with `--what-file`, the person's words
+written to a file the same way, or `--rule-kind`), and its kind with `--classify <id>
 standing|one-time|snapshot`.
 
 A `decision` row's class is read from the decision it cites, through
@@ -867,8 +878,11 @@ item a line:
                "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
 
-Accepts is set only on a settled entry, by `--settle --accepts "<pr> <head>
-<check name>"` (repeatable), and cleared when new evidence reopens it. Each
+Accepts is set only on a settled entry, by `--settle --accepts-file <file>`,
+one `<pr> <head> <check name>` per line in a file under `$TMPDIR` (a check
+name is a workflow job's, which the pull request can name, so it never goes
+through the shell; `--accepts "<pr> <head> <check name>"`, repeatable, still
+takes a line from a caller that wrote it), and cleared when new evidence reopens it. Each
 line names a red job or required check the decision ruled non-blocking at one
 pull request and head; `board-record.sh` reads a board whose every red is
 such a check, at that pull request and head, as verified. A new head
@@ -997,17 +1011,22 @@ reason on stderr), and `--repost` is refused (exit 65), the entry staying in
 the session. `--on none` writes the session entry and posts it nowhere; a
 `milestone-verdict` or `milestone-failure` entry is written that way and
 reaches its roadmap pull request only through `roadmap-status.sh`, under the
-same opt-in (The roadmap edits). A posted entry reads:
+same opt-in (The roadmap edits). A posted entry is a plain comment:
 
 ```markdown
-<!-- coordinator-record-entry v1 kind=<kind> -->
-**<YYYY-MM-DDTHH:MM:SSZ>** (host clock) <kind>
+<YYYY-MM-DDTHH:MM:SSZ>
+<the kind as a word: Cost, Goal fit, Verdict or Failure>
 
 <the text>
 ```
 
-and the comment's URL is kept in `record/posted/<n>`, so a retry posts it
-once. Before it posts, the text is scanned against the destination's
+It carries no marker and names no tool, session or run. The comment's URL is
+kept in `record/posted/<n>`, and that key, not anything in the comment, is
+what says the comment is the entry's: a retry finds a comment by the
+coordinator's login, at or after the entry's stamp, whose second line is the
+kind's word and whose text is the entry's, and posts it once. A comment from
+before this shape, opening with `<!-- coordinator-record-entry v1
+kind=<kind> -->`, is still read. Before it posts, the text is scanned against the destination's
 visibility: on a public destination it may name no private repository,
 home-directory path or token-shaped string, and `@` is written encoded, so an
 entry never mentions anyone.
@@ -1234,7 +1253,13 @@ which the opener calls after an import, and `--rule-files`, which keeps the
 beside its row in `record/holdings` (`pushed_head`, 40 hex), set with
 `state-holding.sh --topic T --pushed-head <sha>`, by `holding-link.sh` when it
 links a pull request and by the report check when a report reads a new head;
-`rs_record` hands it over apart from the state. The keys move with the session: a resume
+`rs_record` hands it over apart from the state. A holding also keeps its
+result kind beside its row (`result_kind`, only `report` is stored; the
+default is `pr`), set with `state-holding.sh --topic T --result-kind
+pr|report`: a report unit ends with a handoff comment and no pull request,
+and that comment alone seals its teardown and retires its row. It is a key
+beside the row, not a column, so the legacy table parser's column count holds.
+The keys move with the session: a resume
 keeps them, a carry copies every `record/` and `legs/` key into the new run,
 and an import brings them all from the other host.
 

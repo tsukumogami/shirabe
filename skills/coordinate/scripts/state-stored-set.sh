@@ -36,13 +36,21 @@
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                                  (tests)
 #
+# Wherever --what TEXT is taken, --what-file PATH may stand in its place
+# (never both): the text read from a regular file under TMPDIR
+# (scripts/lib/tmp-input.sh). A person's relayed words go in a file the
+# coordinator writes, so nothing in them runs in the coordinator's shell.
+#
 # The session gives the scope, name and host (coord-log.sh vars), and must
 # have a found record (coord-log.sh run-facts); the override flags exist for
 # tests only, with RS_SESSION naming the session that holds the record.
 #
 # --run sets one Run key: arguments (the run's arguments as given), cap (a
 # number), parked-bound (a number: how many parked workers may wait before pick
-# dispatches nothing new, over the PARKED_BOUND variable), coordinator (the address messages to this coordinator reach: a
+# dispatches nothing new, over the PARKED_BOUND variable), silent-hours (a
+# whole number from 0 to 999999: how many hours a unit another account holds
+# goes untouched before the pick and the status name it silent, over the
+# default of 168), coordinator (the address messages to this coordinator reach: a
 # session name a worker can message, `_` allowed, or a dispatch topic; never
 # an id or a path). `store` is no Run key here (65): the record's store is
 # always the coordinator's session, and the legacy `store session` row a session
@@ -543,7 +551,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= MODE=
 # --successor's status and topic.
 SSTATUS= STOPIC=
-KEY= VALUE= BY= WHO= KIND= WHAT= OWNER= RELAYED= ID= ITEM= NEXT= ON= UNTIL= RFILE=
+KEY= VALUE= BY= WHO= KIND= WHAT= WHAT_FILE= WHAT_GIVEN=0 OWNER= RELAYED= ID= ITEM= NEXT= ON= UNTIL= RFILE=
 # --intake's and --narrowing's brief label.
 ILABEL=
 # --review's action, and the Rule kind --classify or --review change sets.
@@ -605,7 +613,8 @@ while [ $# -gt 0 ]; do
         --id) [ $# -ge 2 ] || usage; RIDS="$RIDS$2"$'\n'; shift 2 ;;
         --by) [ $# -ge 2 ] || usage; BY=$2; shift 2 ;;
         --intervention) [ $# -ge 2 ] && [ "$HAS_INTERVENTION" = 0 ] || usage; HAS_INTERVENTION=1; INTERVENTION=$2; shift 2 ;;
-        --what) [ $# -ge 2 ] || usage; WHAT=$2; shift 2 ;;
+        --what) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] || usage; WHAT=$2; WHAT_GIVEN=1; shift 2 ;;
+        --what-file) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] && [ -n "$2" ] || usage; WHAT_FILE=$2; WHAT_GIVEN=1; shift 2 ;;
         --source) [ $# -ge 2 ] && [ "$HAS_SOURCE" = 0 ] || usage; HAS_SOURCE=1; SOURCE=$2; shift 2 ;;
         --inferred) [ $# -ge 2 ] && [ "$HAS_INFERRED" = 0 ] || usage; HAS_INFERRED=1; INFERRED=$2; shift 2 ;;
         --owner) [ $# -ge 2 ] || usage; OWNER=$2; shift 2 ;;
@@ -620,11 +629,17 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
+if [ -n "$WHAT_FILE" ]; then
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+    WHAT=$(tmp_input_read "$PROG" --what-file "$WHAT_FILE") || exit 64
+    # A file that holds nothing is a --what left out, which each mode judges.
+fi
 case "$MODE" in
     run) [ "$KEY" != store ] || { echo "$PROG: refused: run.key: store is not a Run key this script sets; the record's store is always the coordinator's session" >&2; exit 65; }
          [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
-         case "$KEY" in arguments|cap|parked-bound|coordinator|rules|briefs|friction|reports-to|role) ;;
-             *) echo "$PROG: --run takes arguments, cap, parked-bound, coordinator, rules, briefs, friction, reports-to or role" >&2; exit 64 ;; esac ;;
+         case "$KEY" in arguments|cap|parked-bound|silent-hours|coordinator|rules|briefs|friction|reports-to|role) ;;
+             *) echo "$PROG: --run takes arguments, cap, parked-bound, silent-hours, coordinator, rules, briefs, friction, reports-to or role" >&2; exit 64 ;; esac ;;
     host) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     successor) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
                case "$SSTATUS" in dispatching|dispatched|dispatch-failed|stranded|clear) ;;

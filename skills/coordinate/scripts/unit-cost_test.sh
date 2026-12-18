@@ -65,7 +65,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # Its own HOME and koto home, inside the suite's scratch directory, so suites
 # run side by side share no path.
@@ -110,7 +110,7 @@ compute() { bash "$UC" compute --archive "$A" --topic feat-x --prs-file "$T/prs"
 capture() { bash "$UC" capture --session "$S" --archive "$A" --topic feat-x --prs-file "$T/prs" 2>"$T/cap.err"; }
 # posted: the bodies of the cost entries on the verdict's pull request, #21,
 # as a JSON array.
-cost_bodies() { jq -c '[.comments // [] | .[] | select(.number == 21) | .body | select(startswith("<!-- coordinator-record-entry v1 kind=cost -->"))]' "$GH_DB"; }
+cost_bodies() { jq -c '[.comments // [] | .[] | select(.number == 21) | .body | select(split("\n")[1] == "Cost")]' "$GH_DB"; }
 last_entry() { cost_bodies | jq -c '.[-1] | split("\n") | .[6] | fromjson'; }
 block() { sed -n '/^```json$/,/^```$/p' | sed '1d;$d'; }
 q() { printf '%s' "$1" | jq -r "$2"; }
@@ -138,9 +138,9 @@ capture; eq "the capture posts" 0 $?
 POSTED=$((POSTED + 1))
 eq "  ... one cost entry" 1 "$(cost_bodies | jq length)"
 BODY=$(cost_bodies | jq -r '.[0]')
-norm() { sed '2s/^\*\*[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z\*\*/**STAMP**/'; }
+norm() { sed '1s/^[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/STAMP/'; }
 if [ "${UNIT_COST_REGEN:-}" = 1 ]; then
-    printf '%s\n' "$BODY" | sed '2s/^\*\*[0-9TZ:-]*\*\*/**2026-10-01T12:00:00Z**/' >"$FX/example-comment.md"
+    printf '%s\n' "$BODY" | sed '1s/^[0-9TZ:-]*$/2026-10-01T12:00:00Z/' >"$FX/example-comment.md"
     jq . "$A/unit-cost.json" >"$FX/example-entry.json"
     echo "regenerated example-entry.json and example-comment.md"
 fi

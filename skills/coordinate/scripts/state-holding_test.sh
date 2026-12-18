@@ -26,13 +26,16 @@
 # the check); --retire refusing a withdrawn row; an ended outcome withdrawn
 # by its entry alone; and partial writes (exit 14) finished by a re-run that
 # reads GitHub again, or refused with no entry when GitHub changed.
+# --by-session printing the Worker of the one holding whose kept session name
+# is the one given, exiting 1 for none or a holding with no kept identity and
+# 3 for two, a name with regex characters matching only itself.
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 H="$HERE/state-holding.sh"
 
@@ -53,6 +56,12 @@ seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding zeta)" 
 eq "--list keeps record order" "zeta alpha mid" "$(h --list | jq -r 'map(.worker) | join(" ")')"
 eq "--read prints the topic's row as compact JSON" "$(holding alpha)" "$(h --topic alpha --read)"
 h --topic beta --read >/dev/null 2>&1; eq "--read for an absent topic exits 1" 1 $?
+h --topic alpha --check-row >/dev/null 2>&1; eq "--check-row exits 1 while the topic's row stands" 1 $?
+eq "--check-row says the row stands" "the holding row for alpha still stands" "$(h --topic alpha --check-row 2>&1)"
+h --topic beta --check-row >/dev/null 2>&1; eq "--check-row exits 0 for a topic with no row" 0 $?
+eq "--check-row says the row is gone" "no holding row for beta" "$(h --topic beta --check-row 2>&1)"
+h --check-row >/dev/null 2>&1; eq "--check-row without --topic is a usage error" 64 $?
+eq "--check-row writes nothing and reads nothing on GitHub" "" "$(calls)"
 eq "reads write nothing, and read nothing on GitHub" "" "$(calls)"
 h --topic 'a/b' --read >/dev/null 2>&1; eq "a topic outside the worker grammar is a usage error" 64 $?
 h --read >/dev/null 2>&1; eq "--read without --topic is a usage error" 64 $?
@@ -173,6 +182,67 @@ shw --topic beta --row-file "$T/beta-row.json" >/dev/null 2>"$T/err"; eq "a row 
 eq "  ... which lands beside the row, alpha's kept" "$HEAD1|$HEAD2" "$(koto context get "$SH" record/holdings | jq -r 'map(.pushed_head) | join("|")')"
 shw --topic alpha --pushed-head nothex >/dev/null 2>"$T/err"; eq "a malformed head is refused" 65 $?
 shw --topic gamma --pushed-head "$HEAD1" >/dev/null 2>"$T/err"; eq "a topic with no holding is refused" 65 $?
+
+echo "== a worker identity kept beside its row =="
+# niwa's identity for a holding's worker (dispatch-worker.sh --identity),
+# kept beside the row the way a pushed head is: cleaned to the members that
+# hold their shape, read back with the row, replaced whole, and cleared by {}.
+DIDA=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+jq -nc --arg d "$DIDA" '{dispatch_id: $d, session_name: "alpha-0000abcd", instance_name: "ws+alpha-''0000abcd",
+    session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba", workspace_root: "/ws", extra: "x"}' > "$T/id-alpha.json"
+ROWS_BEFORE=$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')
+shw --topic alpha --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "--identity sets alpha's identity" 0 $?
+eq "  ... --read prints it, its extra member dropped" "$DIDA alpha-0000abcd ws+alpha-""0000abcd /ws null" \
+    "$(shr --topic alpha --read | jq -r '.identity | "\(.dispatch_id) \(.session_name) \(.instance_name) \(.workspace_root) \(.extra)"')"
+eq "  ... --list prints it beside its row only" "$DIDA|null" "$(shr --list | jq -r 'map(.identity.dispatch_id) | map(tostring) | join("|")')"
+eq "  ... the pushed heads are kept" "$HEAD1|$HEAD2" "$(shr --list | jq -r 'map(.pushed_head) | join("|")')"
+eq "  ... and no row cell changed" "$ROWS_BEFORE" "$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+jq -nc '{dispatch_id: "not-a-uuid", session_name: "Bad Name", workspace_root: "relative", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba"}' > "$T/id-bad.json"
+shw --topic alpha --identity "$T/id-bad.json" >/dev/null 2>"$T/err"; eq "an identity with malformed members is written" 0 $?
+eq "  ... keeping only the members that hold their shape, the earlier ones replaced" '["session_id"]' \
+    "$(shr --topic alpha --read | jq -c '.identity | keys')"
+jq -nc --arg d "$DIDA" '{dispatch_id: ($d + "\n"), session_name: "alpha-0000abcd\n", instance_name: "ws+alpha-''0000abcd\n",
+    workspace_root: "/ws\n", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba\n"}' > "$T/id-nl.json"
+shw --topic alpha --identity "$T/id-nl.json" >/dev/null 2>"$T/err"; eq "an identity whose members end in a newline is written" 0 $?
+eq "  ... dropping every one of them" '{}' "$(shr --topic alpha --read | jq -c '.identity // {}')"
+shr --topic beta --read | jq -c --arg d "$DIDA" 'del(.pushed_head) | .identity = {dispatch_id: $d}' > "$T/beta-id.json"
+shw --topic beta --row-file "$T/beta-id.json" >/dev/null 2>"$T/err"; eq "a row file may carry identity" 0 $?
+eq "  ... which lands beside the row, as --identity keeps it" "$DIDA $DIDA" \
+    "$(shr --topic beta --read | jq -r .identity.dispatch_id) $(koto context get "$SH" record/holdings | jq -r .[1].identity.dispatch_id)"
+echo '{}' > "$T/id-none.json"
+shw --topic alpha --identity "$T/id-none.json" >/dev/null 2>"$T/err"; eq "{} clears alpha's identity" 0 $?
+eq "  ... --read prints none, beta's kept" "null $DIDA" "$(shr --topic alpha --read | jq -c .identity) $(shr --topic beta --read | jq -r .identity.dispatch_id)"
+echo '"x"' > "$T/id-str.json"
+shw --topic alpha --identity "$T/id-str.json" >/dev/null 2>"$T/err"; eq "an identity that isn't an object is refused" 65 $?
+shw --topic gamma --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "an identity for a topic with no holding is refused" 65 $?
+shw --topic alpha --identity "$T/no-such.json" >/dev/null 2>"$T/err"; eq "an identity file that can't be read is a usage error" 64 $?
+
+echo "== --by-session: the holding a report's sender keeps =="
+# A report names its unit by its sender: the niwa session name a holding's
+# kept identity carries. One match prints the worker; none (no identity, or
+# another name) exits 1; two exit 3, naming both. The name is data.
+jq -nc '{session_name: "alpha-0000abcd"}' > "$T/id-sa.json"
+jq -nc '{session_name: "beta-0000abcd"}' > "$T/id-sb.json"
+shw --topic alpha --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+shw --topic beta --identity "$T/id-sb.json" >/dev/null 2>"$T/err"
+reset_calls
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "a session name one holding keeps prints its worker" "0 alpha" "$RC $OUT"
+OUT=$(shr --by-session gamma-0000abcd 2>"$T/err"); RC=$?
+eq "a name no holding keeps exits 1, printing nothing" "1 " "$RC $OUT"
+OUT=$(shr --by-session 'alpha-0000....' 2>"$T/err"); RC=$?
+eq "a name holding regex characters matches only itself" "1 " "$RC $OUT"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+shw --topic beta --identity "$T/id-none.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session beta-0000abcd 2>"$T/err"); RC=$?
+eq "a holding with no kept identity never matches" "1 " "$RC $OUT"
+shw --topic beta --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "two holdings keeping the name exit 3, printing nothing" "3 " "$RC $OUT"
+grep -qF 'alpha, beta' "$T/err"; eq "  ... and say which on stderr" 0 $?
+shr --by-session alpha-0000abcd --topic alpha >/dev/null 2>&1; eq "--by-session with a topic is a usage error" 64 $?
+shr --by-session '' >/dev/null 2>&1; eq "an empty name is a usage error" 64 $?
 
 echo "== stranded (PRD R15; shirabe#732) =="
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" --argjson b "$(holding beta '{"return_path": "leg req_1:deliver"}')" \
@@ -367,11 +437,64 @@ eq "  ... with the entry alone" "entry|Holding eta (unit $(holding eta | jq -r .
     "$(koto context get "$SR" record/entries/000002 | jq -r '"\(.kind)|\(.text)"')"
 : >"$CHECK_MSG"
 
+echo "== a report holding (result kind, shirabe#1270) =="
+# A holding carries a result kind, `pr` (the default, never written) or
+# `report`. --result-kind sets it beside the row; a report row is sealed by its
+# handoff comment alone, so --retire confirms it with no pull request on the
+# row, and --check-row says its row is gone once it is retired. A report row
+# that has since linked a pull request is refused until put back to `pr`.
+REPORT_ENTRY="retired after its teardown pass: the unit ended as a report, and its handoff comment is on GitHub."
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson r "$(holding rho '{"branch": "", "pull_request": ""}')" '.holdings = [$a, $r]')"
+eq "a row has no result kind to begin with" "" "$(h --topic rho --read | jq -r '.result_kind // ""')"
+hw --topic rho --result-kind bogus >/dev/null 2>&1; eq "--result-kind refuses a kind that isn't pr or report" 64 $?
+hw --topic rho --result-kind report >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ok "--result-kind report sets the kind" || bad "--result-kind report sets the kind" "exit $rc: $(cat "$T/err")"
+eq "  ... --read prints it" "report" "$(h --topic rho --read | jq -r '.result_kind')"
+eq "  ... --list prints it" "report" "$(h --list | jq -r '.[] | select(.worker == "rho") | .result_kind')"
+eq "  ... and the other row has none" "" "$(h --topic alpha --read | jq -r '.result_kind // ""')"
+eq "  ... and its other cells are as they were" "$(holding rho '{"branch": "", "pull_request": ""}')" "$(h --topic rho --read | jq -c 'del(.result_kind)')"
+hw --topic nobody --result-kind report >/dev/null 2>&1; eq "--result-kind refuses a topic with no row" 65 $?
+echo 0 >"$CHECK_RC"
+echo "teardown-pass: teardown-confirmed: the instance and the job are gone and the archive is whole; no pull request of it merged; handoff $HLINK" >"$CHECK_MSG"
+h --topic rho --check-row >/dev/null 2>&1; eq "--check-row says a report row stands while it does" 1 $?
+hr --topic rho --retire >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ok "--retire removes a report row with no pull request on it" \
+    || bad "--retire removes a report row with no pull request on it" "exit $rc: $(cat "$T/err")"
+eq "  ... and only it" "alpha" "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
+eq "  ... and its entry says the unit ended as a report" \
+    "entry|Holding rho (unit $(holding rho | jq -r .unit)) $REPORT_ENTRY" \
+    "$(for N in 1 2 3 4 5 6 7 8; do koto context get "$SR" "record/entries/$(printf '%06d' "$N")" 2>/dev/null | jq -r '"\(.kind)|\(.text)"'; done | grep -F 'Holding rho' | tail -1)"
+h --topic rho --check-row >/dev/null 2>&1; eq "--check-row says it is gone once retired" 0 $?
+# A row written with the kind in its row file keeps it, and `pr` writes none.
+ROWF="$T/rho-row.json"
+holding sigma '{"branch": "", "pull_request": "", "result_kind": "report"}' >"$ROWF"
+hw --topic sigma --row-file "$ROWF" >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ok "a row file carrying result_kind report is written" || bad "a row file carrying result_kind report is written" "exit $rc: $(cat "$T/err")"
+eq "  ... and read back as a report" "report" "$(h --topic sigma --read | jq -r '.result_kind')"
+holding sigma '{"branch": "", "pull_request": "", "result_kind": "pr"}' >"$ROWF"
+hw --topic sigma --row-file "$ROWF" >/dev/null 2>&1
+eq "  ... and a row file saying pr leaves no kind" "" "$(h --topic sigma --read | jq -r '.result_kind // ""')"
+holding sigma '{"branch": "", "pull_request": "", "result_kind": "other"}' >"$ROWF"
+hw --topic sigma --row-file "$ROWF" >/dev/null 2>&1; eq "  ... and an unknown kind is refused" 65 $?
+# A report unit that expects a pull request can't be a report.
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson m "$(holding mu "$MERGED")" '.holdings = [$a, $m]')"
+hw --topic mu --result-kind report >/dev/null 2>"$T/err"; eq "--result-kind report refuses a row with a verified head" 65 $?
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson r "$(holding rho '{"branch": "", "pull_request": "", "result_kind": "report", "verified_head": "3333333333333333333333333333333333333333"}')" '.holdings = [$a, $r]')"
+SNAP=$(session_snapshot "$SR")
+hr --topic rho --retire >/dev/null 2>"$T/err"; eq "--retire refuses a report row that holds a verified head" 65 $?
+grep -q 'result kind back to pr' "$T/err" && ok "  ... and says to put the kind back" || bad "  ... and says to put the kind back" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
+: >"$CHECK_MSG"
+
 echo "== a dispatch-failed holding retired (shirabe#1612) =="
 # A failed launch's row goes through --retire only when no worker exists for
-# its topic: niwa lists no session for it, and no unfinished Claude job carries
-# its session name. Either one found refuses it, and a listing that can't be
-# read writes nothing. The runs start in a stand-in workspace root, with
+# its topic: niwa's listing reads its worker gone (worker-join.sh
+# wj_liveness), and no unfinished Claude job carries its session name. Either
+# one found refuses it, and a listing that reads unknown (failed, not JSON,
+# two rows pairing) exits 2 and writes nothing. The runs start in a stand-in workspace root, with
 # stand-ins for niwa's listing and the Claude job directory.
 WS="$T/ws"
 mkdir -p "$WS/.niwa" "$T/claude/jobs"
@@ -397,8 +520,18 @@ grep -q "niwa lists delta's session delta-0123abcd" "$T/err" && ok "  ... and sa
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 : >"$NIWA_FAIL"
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing can't be read" 2 $?
+grep -q "listing-failed), so delta's worker can't be ruled out" "$T/err" && ok "  ... reading it unknown, not gone" || bad "  ... reading it unknown, not gone" "$(cat "$T/err")"
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 rm -f "$NIWA_FAIL"
+# worker-join.sh wj_liveness reads these unknown too: never gone.
+echo 'not json' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing isn't JSON" 2 $?
+grep -q "listing-invalid" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+echo '[{"name": "tsuku+delta", "session_name": "delta-0123abcd", "path": "/ws/tsuku+delta"},
+       {"name": "tsuku+delta-b", "session_name": "delta-89abcdef", "path": "/ws/tsuku+delta-b"}]' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when two listing rows pair with it" 2 $?
+grep -q "ambiguous" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 echo '[{"name": "tsuku+deltav2", "session_name": "deltav2-0123abcd", "path": "/ws/tsuku+deltav2"}]' >"$NIWA_OUT"
 job 0a1b2c3d delta-89abcdef working
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire refuses a dispatch-failed holding while an unfinished job carries its session" 65 $?
@@ -509,7 +642,7 @@ TW="$TT/ws"
 mkdir -p "$TS" "$TB" "$TW/.niwa" "$TT/home" "$TT/claude" "$TT/koto-sessions"
 : >"$TW/.niwa/workspace.toml"
 : >"$TW/.niwa/instance.json"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$TS/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$TS/"
 cp "$HERE/teardown-handoff.sh" "$TS/teardown-handoff.real.sh"
 cat >"$TS/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -522,11 +655,10 @@ if [ "${1-}" = read ]; then
 fi
 exec bash "$(dirname "$0")/teardown-handoff.real.sh" "$@"
 EOF
-# The inventory answers absent (5): niwa lists no instance for the topic.
-cat >"$TS/teardown-verdict.sh" <<'EOF'
+# The locator answers absent (5): niwa lists no instance for the topic.
+cat >"$TS/teardown-locate.sh" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = read ] || exit 64
-printf 'absent\ntopic %s\n' "$(cat "$TH_ST/topic")"
+printf 'absent\n'
 exit 5
 EOF
 # coord-log.sh: a file seal stores the file under ctx/<key>; a token seal is

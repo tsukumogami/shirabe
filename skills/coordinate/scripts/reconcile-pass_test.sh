@@ -26,7 +26,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -44,7 +44,7 @@ mkdir -p "$T/tmp" && export TMPDIR="$T/tmp"
 
 SC="$T/tree/skills/coordinate/scripts"
 mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/bin"
-for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh; do cp "$HERE/$f" "$SC/"; done
+for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh worker-join.sh; do cp "$HERE/$f" "$SC/"; done
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 P="$SC/reconcile-pass.sh"
 G="$SC/reconcile-report-get.sh"
@@ -1346,6 +1346,24 @@ printf '%s\n' '{"kind":"leg","status":"not_verified","reason":"request not found
 pass
 while case "$LINE" in pending:*) true ;; *) false ;; esac; do tick 31; pass; done
 [ -e "$CASE/legs" ] && bad "a holding still dispatching gets no legs classification" "$(cat "$CASE/legs")" || ok "a holding still dispatching gets no legs classification"
+
+echo "== a linked holding whose leg was spent early (shirabe#2759) =="
+# A holding that links a pull request has its worker read only when its leg
+# was spent before the worker reported; found, the report offers replace_leg.
+new_case linked-spent
+record "[$(hold linked "$PR12" '{"return_path": "leg req_1:deliver", "verified_head": ""}')]"
+printf '%s\n' '{"kind":"leg","status":"ok","disposition":"resolved","source":"refused","result":"refused:origin-mismatch","read_at":"t"}' > "$CASE/check.leg"
+pass
+while case "$LINE" in pending:*) true ;; *) false ;; esac; do tick 31; pass; done
+[ "$(grep -c ' host --topic linked ' "$CASE/checks")" = 1 ]; check "a linked holding with a spent leg has its worker read" $? "$(cat "$CASE/checks")"
+[ "$(grep -c ' inventory ' "$CASE/checks")" = 0 ]; check "  ... and no inventory taken for it" $? "$(cat "$CASE/checks")"
+ctx reconcile/report.json | jq -e '.holdings[0].next_code == "replace_leg"' >/dev/null
+check "  ... and the report offers replace_leg" $? "$(ctx reconcile/report.json | jq -c '.holdings[0]')"
+new_case linked-open
+record "[$(hold linked "$PR12" '{"return_path": "leg req_1:deliver", "verified_head": ""}')]"
+pass
+while case "$LINE" in pending:*) true ;; *) false ;; esac; do tick 31; pass; done
+[ "$(grep -c ' host ' "$CASE/checks")" = 0 ]; check "a linked holding whose leg is still open has no worker read" $? "$(cat "$CASE/checks")"
 
 echo "== koto calls per tick (shirabe#844) =="
 # On koto's cloud backend each context call costs seconds against the action's

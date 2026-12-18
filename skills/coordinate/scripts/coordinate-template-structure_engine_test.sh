@@ -20,9 +20,8 @@
 # merge-exec.sh; no check script calls `gh api` without --method GET (GraphQL
 # queries aside) or sends a GraphQL mutation; nothing says the human merges;
 # every reference file is named by a state; the three deciders are declared
-# with their inputs gated; teardown takes `removed` into the inventory, whose
-# gate passes --absent-route and routes exit 5 to teardown_handoff and exit 6
-# back to teardown with teardown_topic kept. The GitHub record is gone
+# with their inputs gated; teardown takes `removed` and `stopped` to
+# teardown_handoff. The GitHub record is gone
 # (docs/designs/current/DESIGN-coordinator-record-teardown.md): no STORE
 # variable, no move, predecessor close-out or rotation close-out state, a
 # rotation's end (pick_facts's rotation-over and the hub's `end`) goes straight
@@ -61,7 +60,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # COORD_STRUCTURE_TPL points the checks at another copy of the template, to
 # show a new check failing on an older revision.
 TPL="${COORD_STRUCTURE_TPL:-$HERE/../koto-templates/coordinate.md}"
-for b in koto jq; do command -v "$b" >/dev/null 2>&1 || { echo "SKIP: $b not on PATH"; exit 0; }; done
+for b in koto jq; do command -v "$b" >/dev/null 2>&1 || suite_skip "$b not on PATH"; done
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
@@ -69,7 +68,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -92,13 +91,11 @@ jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdi
 # DISPATCH below: leg_pick routes on a context-matches gate over the
 # wait_target its own action writes; wait_leg reads one leg through a
 # request-leg gate and accepts rescan or back while the leg is open, so the
-# hub is never held by one worker; teardown_inventory's verdict is sealed as a
-# file through coord-log.sh seal --file --key and read by teardown-verdict.sh,
-# which coord-verdict.sh's token form can't carry. origin_hold records a
+# hub is never held by one worker. origin_hold records a
 # leg's origin with its action and waits on the owner's answer through
 # origin-hold.sh answer, accepting the raised question's identity
 # (shirabe#2682).
-DISPATCH_STATES='["leg_pick","wait_leg","origin_hold","teardown_inventory"]'
+DISPATCH_STATES='["leg_pick","wait_leg","origin_hold"]'
 BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | select(.value.default_action != null) | select(.key as $k | ($skip | index($k)) | not) | .key as $s | .value as $v
   | [ (if $v.accepts != null then "\($s): has accepts" else empty end),
       (if ($v.default_action.polling // null) != null then "\($s): polls" else empty end),
@@ -189,9 +186,7 @@ DISPATCH=$(jq -r '.states as $st
             | [.target, .when["gates.report_present.matches"], (.when.withdrawn // null), (.context_assignments // null)]]
            != [["origin_hold", true, null, null], ["wait", false, "withdrawn", {"worker_report": "", "report_topic": ""}]])
           then "take_report: a message whose request is not on this host (exit 5) not to origin_hold with text, withdrawn to wait without" else empty end),
-      (if ($st.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session") | not) then "teardown_inventory: not teardown-verdict.sh gate" else empty end),
-      (if $st.teardown_inventory.accepts != null then "teardown_inventory: has accepts" else empty end),
-      ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold" or .key == "teardown_inventory") | .key as $s | .value
+      ($st | to_entries[] | select(.key == "leg_pick" or .key == "wait_leg" or .key == "origin_hold") | .key as $s | .value
         | (if (.default_action.polling // null) != null then "\($s): polls" else empty end),
           (if (.default_action.requires_confirmation // false) then "\($s): requires confirmation" else empty end),
           ((.gates // {}) | to_entries[] | select(.value.overridable != false) | "\($s).\(.key): overridable")) ] | .[]' "$J")
@@ -200,49 +195,46 @@ DISPATCH=$(jq -r '.states as $st
 DRC=$?
 [ "$DRC" -eq 0 ] && [ -z "$DISPATCH" ] && pass "the dispatch path's action states keep theirs" || fail "the dispatch path's action states keep theirs" "rc=$DRC $DISPATCH"
 
-# The removed route: teardown takes `removed` into the same inventory as
-# `stopped`; the inventory's gate passes --absent-route, and its two absent
-# routes go to the handoff (5, after removed) and back to teardown (6, after
-# stopped) with teardown_topic kept, while 2 and 3 still go to surface.
+# The teardown path (docs/designs/current/DESIGN-coordinator-teardown-question.md): the
+# `teardown` state goes to teardown_handoff for stopped and removed, with no
+# inventory or promote state in between; every refusal ends at teardown_defect
+# and none at surface, handed_over or a reserved step; destroy routes each pass
+# exit to a named state, with a gate on `destroyed` that holds while the row
+# stands.
 jq -e '(.states.teardown.accepts.teardown.values | index("removed")) != null
-       and any(.states.teardown.transitions[]; .target == "teardown_inventory" and .when.teardown == "removed")
-       and any(.states.teardown.transitions[]; .target == "teardown_inventory" and .when.teardown == "stopped")
-       and (.states.teardown_inventory.gates.inventory_durable.command | test("teardown-verdict\\.sh\" gate --session \"\\{\\{SESSION_NAME\\}\\}\" --absent-route$"))
-       and ([.states.teardown_inventory.transitions[] | select(.when["gates.inventory_durable.exit_code"] == 5) | .target] == ["teardown_handoff"])
-       and ([.states.teardown_inventory.transitions[] | select(.when["gates.inventory_durable.exit_code"] == 6) | [.target, (.context_assignments // null)]] == [["teardown", null]])
-       and ([.states.teardown_inventory.transitions[] | select(.when["gates.inventory_durable.exit_code"] == 2 or .when["gates.inventory_durable.exit_code"] == 3) | .target] | unique) == ["surface"]' "$J" >/dev/null \
-    && pass "teardown takes removed; the inventory routes absent to the handoff (5) or back to teardown (6), the topic kept" \
-    || fail "teardown takes removed; the inventory routes absent to the handoff (5) or back to teardown (6), the topic kept"
+       and ([.states.teardown.transitions[] | select(.when.teardown == "stopped" or .when.teardown == "removed") | .target] == ["teardown_handoff","teardown_handoff"])
+       and (.states | has("teardown_inventory") or has("promote") | not)
+       and ([.states.teardown_handoff.transitions[] | select(.when["gates.handoff_verdict.exit_code"] == 201) | .target] == ["teardown_defect"])
+       and ([.states.teardown_confirm.transitions[] | select(.when["gates.confirm_verdict.exit_code"] == 203) | .target] == ["teardown_defect"])
+       and ([.states.teardown_defect.transitions[] | [.target, .when["gates.defect_verdict.exit_code"], .context_assignments.teardown_topic]] == [["record", 204, ""]])
+       and ([.states.destroy.transitions[] | [.target, .when.destroyed]] == [["teardown_confirm","destroyed"],["record","live"],["record","kept"],["record","retry"],["teardown_defect","defect"]])
+       and (.states.destroy.accepts.destroyed.values == ["destroyed","live","kept","retry","defect"])
+       and ([.states.destroy.transitions[] | select(.when.destroyed == "destroyed") | .when["gates.row_gone.exit_code"]] == [0])
+       and (.states.destroy.gates.row_gone.overridable == false)
+       and (.states.destroy.gates.row_gone.command | test("teardown-row-gate\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\"$"))
+       and ([.states | to_entries[] | select(.key | test("^(teardown|destroy|teardown_handoff|teardown_confirm|teardown_defect)$")) | .value.transitions[] | select(.target == "surface" or .target == "handed_over")] | length == 0)' "$J" >/dev/null \
+    && pass "teardown goes to the handoff; every refusal ends at teardown_defect; destroy routes each exit to a named state, destroyed behind the row gate" \
+    || fail "teardown goes to the handoff; every refusal ends at teardown_defect; destroy routes each exit to a named state, destroyed behind the row gate"
 jq -e '(.states.teardown.directive + .states.teardown.details | contains("`removed`"))
-       and (.states.teardown_inventory.details | contains("absent"))
        and (.states.teardown_handoff.details | contains("removed yes"))
        and (.states.destroy.details | contains("removed yes"))' "$J" >/dev/null \
-    && pass "the teardown, inventory, handoff and destroy directives explain removed" \
-    || fail "the teardown, inventory, handoff and destroy directives explain removed"
-# destroy removes the holding with --retire after any done pass, not only a
-# removed one (shirabe#1148): the directive names the call for both, and the
-# details say it holds for an ordinary pass too.
-jq -e '(.states.destroy.directive | test("state-holding\\.sh\" --session\\s+\"\\{\\{SESSION_NAME\\}\\}\" --topic <topic> --retire`, whether or not the verdict says\\s+`removed yes`"))
-       and (.states.destroy.details | test("For any pass, removed\\s+or not, on `done` remove the holding row with `state-holding\\.sh --retire`"))' "$J" >/dev/null \
-    && pass "destroy names state-holding.sh --retire for every done pass, removed or not" \
-    || fail "destroy names state-holding.sh --retire for every done pass, removed or not"
-# The worker stop under a bound grant: the teardown state reads the posture
-# with --detail, and the grant's "also go on" holds only when no deny/ask rule
-# (the detail's steps.teardown.why prefix) and no in-force teardown narrowing
-# row (state-stored-set.sh --rules) holds the step; the grant never lifts
-# either.
-TD=$(jq -r '.states.teardown.directive + "\n" + (.states.teardown.details // "")' "$J")
-td_says() {
-    grep -Eq "$2" <<<"$(tr '\n' ' ' <<<"$TD" | tr -s ' ')" && pass "teardown's directive $1" || fail "teardown's directive $1"
-}
-td_says "passes --detail to posture-read.sh" \
-    'posture-read\.sh" --session "\{\{SESSION_NAME\}\}" --no-seal --detail <file>'
-td_says "excludes a teardown why starting with deny or ask" \
-    "\`steps\.teardown\.why\` doesn't start with \`deny \` or \`ask \`"
-td_says "checks state-stored-set.sh --rules for an in-force teardown narrowing row" \
-    'state-stored-set\.sh" --session "\{\{SESSION_NAME\}\}" --rules` lists no in-force `narrowing` row with step `teardown`'
-td_says "says the grant never lifts a rule or narrowing row" \
-    'A rule or a narrowing row always holds it; the grant never lifts either'
+    && pass "the teardown, handoff and destroy directives explain removed" \
+    || fail "the teardown, handoff and destroy directives explain removed"
+# destroy orders its steps: clear a merged row's Pull request cell, then
+# --retire, then submit destroyed; and it names the exit for each outcome.
+jq -e '(.states.destroy.directive | test("clear the Pull request cell of a merged holding.*then remove the worker.s holding with\\s+`\"[^`]*state-holding\\.sh\" --session\\s+\"\\{\\{SESSION_NAME\\}\\}\" --topic <topic> --retire`, then submit `destroyed:\\s+destroyed`"; "p"))
+       and (.states.destroy.directive | test("exit 3 \\(live\\).*exit 4 \\(kept\\).*exit 5 \\(retry\\).*any other exit"; "p"))
+       and (.states.destroy.details | test("For any pass, removed\\s+or not, on `done` remove the\\s+holding row with `state-holding\\.sh --retire`"))' "$J" >/dev/null \
+    && pass "destroy orders the cell, --retire, then destroyed, and names each pass exit" \
+    || fail "destroy orders the cell, --retire, then destroyed, and names each pass exit"
+# The teardown is not gated on the posture: the template has no posture
+# teardown dimension and no --teardown-of read. (A session whose grant lacks
+# the step still names `reserved-step teardown`; that is an authority need,
+# not a removal's refusal, which ends at teardown_defect.)
+jq -e '(.states.posture_ask.accepts | has("teardown") | not)
+       and ([.states | to_entries[] | (.value | tostring)] | map(select(test("teardown-of|steps\\.teardown"))) | length == 0)' "$J" >/dev/null \
+    && pass "the posture has no teardown dimension and nothing reads --teardown-of" \
+    || fail "the posture has no teardown dimension and nothing reads --teardown-of"
 
 # The design's decision states and changed edges, as from>to pairs.
 EDGES='decision_next>decision_carry decision_next>decision_open decision_next>decision_answer
@@ -270,10 +262,24 @@ MISSING=$(for e in $EDGES; do
     jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null || echo "$e"
 done)
 [ -z "$MISSING" ] && pass "every decision state and edge the design names exists" || fail "every decision state and edge the design names exists" "$MISSING"
-for e in report_facts\>classify_report report_facts\>wait failure\>wait surface\>wait; do
+for e in report_facts\>classify_report report_facts\>wait failure\>wait; do
     jq -e --arg f "${e%%>*}" --arg t "${e#*>}" 'any(.states[$f].transitions[]?; .target == $t)' "$J" >/dev/null \
         && fail "the edge the design replaced is gone: $e" || pass "the edge the design replaced is gone: $e"
 done
+# A need never goes from surface to wait without surface_check, and a step is
+# the session's own only on surface_check's fresh read: surface has no edge
+# to wait at all, surface_check's own-step refusal (191) is its one way back
+# there besides an accepted need (190), and classify_report's own_grant goes
+# to surface_check, never straight to wait.
+jq -e '[.states.surface.transitions[] | select(.target == "wait")] == []' "$J" >/dev/null \
+    && pass "the edge the design replaced is gone: surface>wait" \
+    || fail "the edge the design replaced is gone: surface>wait"
+jq -e '[.states.surface_check.transitions[] | select(.target == "wait") | .when["gates.need_verdict.exit_code"]] | sort == [190, 191]' "$J" >/dev/null \
+    && pass "surface_check goes to wait on an accepted need or its own-step refusal, and nothing else" \
+    || fail "surface_check goes to wait on an accepted need or its own-step refusal, and nothing else"
+jq -e '[.states.classify_report.transitions[] | select(.when.resolve == "own_grant") | .target] == ["surface_check"]' "$J" >/dev/null \
+    && pass "own_grant goes to surface_check, where the fresh read decides" \
+    || fail "own_grant goes to surface_check, where the fresh read decides"
 # pick's two routes (shirabe#549, #550): a unit waiting on a person goes to
 # decision_raise with the unit it parks and never to a dispatch, and a unit
 # scoped alone is a dispatch like any other, its topic passed on.
@@ -312,6 +318,17 @@ jq -e '.states.decision_next.gates.decision_input == {type: "context-exists", ke
 jq -e '.states.surface_check.accepts == null and (.states.wait.directive | contains("coord/need.json") and contains("--blocked"))' "$J" >/dev/null \
     && pass "wait's directive says to report an accepted need, since surface_check is passed through" \
     || fail "wait's directive says to report an accepted need, since surface_check is passed through"
+# The words surface_check routes a need by are the words the agent is told to
+# act on: a dropped need is reported by no one (wait and surface both say so),
+# a need for the person who started the run takes --root, and a merge, close
+# or release goes to the dispatcher.
+jq -e '(.states.wait.directive | contains("`dropped`") and contains("message the worker to go on"))
+       and ((.states.surface.directive + (.states.surface.details // ""))
+            | contains("`dropped`") and contains("for the person who started this run") and contains("`--root`")
+              and test("a teardown\\s+goes there like a merge, close or release")
+              and (contains("Only a root coordinator") | not))' "$J" >/dev/null \
+    && pass "wait and surface word need routing as surface_check does: dropped, --root, a merge, close or release to the dispatcher" \
+    || fail "wait and surface word need routing as surface_check does: dropped, --root, a merge, close or release to the dispatcher"
 # The arms that reach decision_answer and decision_evidence need the fields
 # state-decision.sh reads: koto has no conditional required, so the arm does.
 jq -e '

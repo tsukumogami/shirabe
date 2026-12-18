@@ -47,11 +47,9 @@
 #                   passed explicitly by the caller from the session's MERGE
 #                   variable. The script reads no koto variable or environment
 #                   for it; a missing or other value is a usage error.
-#   --run-id        this run's identity (`run-id.sh get <session>`),
-#                   ^[0-9a-f]{32}$. Every owned-PR lookup carries it, so a PR
-#                   another run opened on a node or coordination branch is
-#                   never adopted. Omitted only on a hand run, where the
-#                   lookups match by login and branch alone.
+#   --run-id        accepted for one release and no longer read: every
+#                   owned-PR lookup names --session (held/held-own.sh), so
+#                   the fleet's record decides which PR is the run's.
 #   --attempts      the session's `merge_attempts` record:
 #                   `<id>:merge-not-observed` or `<id>:merge-call-failed`
 #                   for a merge this run already called and did not see land,
@@ -132,7 +130,7 @@
 # Exit codes: 0 a line was printed (an error: line included); 64 usage error
 # (nothing printed, no gh call made).
 #
-# Requires: bash 3.2+, jq, gh (through owned-pr.sh and merge-verdict.sh),
+# Requires: bash 3.2+, jq, gh (through held-own.sh and merge-verdict.sh),
 # koto (the run record's reads).
 set -uo pipefail
 

@@ -23,7 +23,7 @@
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME and KOTO_HOME,
 # every KOTO_SESSION_* name and KOTO_SESSIONS_BASE unset, and the store
-# asserted under the scratch directory. Needs koto and jq; SKIPs (exit 0)
+# asserted under the scratch directory. Needs koto and jq; skips itself (exit 87)
 # without one, which run-tests.sh --engine turns into a failure where it
 # requires the suite. On a koto without --supersede (the entry floor) no run
 # can be taken over, so every case needs one: it prints a line for each case it
@@ -31,8 +31,8 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH"; exit 0; }
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH"
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/takeover-flags.sh"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/resolve-coordinator.XXXXXX") || exit 1

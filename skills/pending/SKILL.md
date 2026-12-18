@@ -83,7 +83,10 @@ Then print the open questions under three headings, in this order, from
 
 Each group's `items` are identities from `questions`, `needs` and `held`.
 Show each question with its age (`age_seconds`), the `machine` it was raised
-on, what it waits on (`waiting_on`), the session that raised it (`raised_by`),
+on, what it waits on (`waiting_on_now`), the session that raised it
+(`raised_by_now`; after a lane was handed over these name the successor that
+stands for the superseded run or its anchor, and `raised_by` and
+`waiting_on` keep what koto recorded),
 its label and its waiting work items. A question raised with a `key`
 (`<unit>/<decision>`) shows it, and one whose `links` name another question
 is shown beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
@@ -199,9 +202,11 @@ decision listed as awaiting review, so step 4 presents it with the rest:
 shirabe question provisional --review <session>:<id> [--in <session>]
 ```
 
-A second `--review` of the same decision returns the same question. A run
-holds at most twenty open questions waiting on a person: past that, the
-review is refused. Report the refusal and leave the decision for a later
+A second `--review` of the same decision returns the same question. The
+review records this session's own undecided attempt first and cites it,
+since koto refuses a question to a person that cites none. A run holds at
+most twenty open needs waiting on a person, every kind counted: past that,
+the review is refused. Report the refusal and leave the decision for a later
 pass. To see reviewed and reversed ones with their answers, run
 `shirabe question provisional [--in <session>]`, and name each session whose
 decision an answer overturned (`overturned` is true).

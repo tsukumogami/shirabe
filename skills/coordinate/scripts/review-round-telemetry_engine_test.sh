@@ -19,7 +19,7 @@
 # KOTO_SESSIONS_BASE and KOTO_HOME and sets HOME under its own directory, and
 # `koto session dir` must name a directory there before the first case.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, or with a koto that has no
+# Needs koto and jq; skips itself (exit 87) without koto, or with a koto that has no
 # `koto review record code-round`, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/review-round-telemetry_engine_test.sh
@@ -29,11 +29,11 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 case "$(koto review record --help 2>&1)" in
     *code-round*) ;;
-    *) echo "SKIP: this koto has no \`koto review record code-round\` -- the engine cases did not run"; exit 0 ;;
+    *) suite_skip "this koto has no \`koto review record code-round\` -- the engine cases did not run" ;;
 esac
 if command -v sha256sum >/dev/null 2>&1; then sha() { sha256sum | cut -d' ' -f1; }
 else sha() { shasum -a 256 | cut -d' ' -f1; }; fi

@@ -24,6 +24,9 @@ on:
       - 'scripts/skill-preflight.sh'
       - 'scripts/lib/**'
       - 'skills/execute/scripts/owned-pr.sh'
+      - 'skills/execute/scripts/held/**'
+      - 'scripts/held-setting.sh'
+      - 'scripts/fleet-id.sh'
       - 'skills/execute/scripts/run-id.sh'
       - 'skills/execute/scripts/merge-verdict.sh'
       - 'skills/scope/scripts/publish-scoping-pr.sh'
@@ -45,6 +48,9 @@ on:
       # The job reaches bash 3.2 through the runner, which reads this
       # suite's scripts from its list, so a change to either has to re-run it.
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/deliver.list'
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
@@ -59,6 +65,9 @@ on:
       - 'scripts/skill-preflight.sh'
       - 'scripts/lib/**'
       - 'skills/execute/scripts/owned-pr.sh'
+      - 'skills/execute/scripts/held/**'
+      - 'scripts/held-setting.sh'
+      - 'scripts/fleet-id.sh'
       - 'skills/execute/scripts/run-id.sh'
       - 'skills/execute/scripts/merge-verdict.sh'
       - 'skills/scope/scripts/publish-scoping-pr.sh'
@@ -72,6 +81,9 @@ on:
       - 'skills/coordinate/scripts/testdata/cloud-hosts.sh'
       - 'skills/coordinate/scripts/testdata/fake-s3.py'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/deliver.list'
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'

@@ -38,6 +38,9 @@ on:
       - 'skills/execute/scripts/merge-verdict.sh'
       - '.github/workflows/check-coordinate-scripts.yml'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/coordinate.list'
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
