@@ -28,11 +28,25 @@
 #              recorded while it reads on); closed (6); merged (7); open but
 #              no longer among the issue's open closing pull requests as
 #              held-read.sh prints them (8). Then held-check.sh, whose
-#              withdraw (its exit 4) is declined (3). Prints held=ok.
+#              withdraw (its exit 4) is declined (3). Last, the refresh: a
+#              refresh still pending is a note (refresh=pending), not a
+#              stop; a moved head or a conflict is refused (4). Prints
+#              held=ok.
+#   refresh    keeps the held branch current without a rebase or a force
+#              push: when the default branch's head isn't in the held head's
+#              history (GitHub's compare reads behind or diverged), GitHub's
+#              update-branch merges it in, pinned to expected_head_sha, and
+#              the head is polled until it moves, bounded. Prints
+#              refreshed=<sha>. A head that doesn't move in time exits 11; a
+#              422 (the head moved under the call, or the merge conflicts)
+#              exits 4 with next= naming the pull request for a person to
+#              restore; a 403 or 404 exits 2 with next= naming the access the
+#              login needs. Nothing is retried. Runs check's reads first.
 #
 # Usage:
-#   roadmap-held.sh take  --session S [--seal]
-#   roadmap-held.sh check --session S [--seal]
+#   roadmap-held.sh take    --session S [--seal]
+#   roadmap-held.sh check   --session S [--seal]
+#   roadmap-held.sh refresh --session S
 #
 # Output: key=value lines on stdout, held=<word> first; every non-zero exit
 # prints one next= line. With --seal the lines go to stderr, the detail to
@@ -43,20 +57,25 @@
 #   take   roadmap_held_take    held-off, held-taken, held-declined
 #   check  roadmap_held_check   held-off, held-ok, held-declined, held-closed,
 #                               held-merged-early, held-unlinked,
-#                               held-setting-changed
+#                               held-setting-changed, held-blocked
 # A token is the word, then the pull request as owner/repo/n when there is
 # one (a koto capture can't hold `#`).
 #
 # Exit codes: 0 success; 2 a read failed or a value didn't check, nothing
-# written; 3 declined; 6 the held pull request was closed; 7 it was merged
-# before close-out; 8 it no longer closes the roadmap's issue; 9 the setting
-# changed; 64 usage. With --seal, 3 and 6 to 9 print their token and exit 0;
-# 2 and 64 stay as they are, so the state's fallback names the failure.
+# written; 3 declined; 4 refused, or a state a person must restore; 6 the
+# held pull request was closed; 7 it was merged before close-out; 8 it no
+# longer closes the roadmap's issue; 9 the setting changed; 11 the refresh is
+# still pending; 64 usage. With --seal, 3, 4 and 6 to 9 print their token and
+# exit 0; 2 and 64 stay as they are, so the state's fallback names the
+# failure.
 #
-# GitHub: gh pr view (state, draft, head, url) and what the held scripts call.
+# GitHub: gh pr view (state, draft, head, url); GET repos/R (default branch)
+# and repos/R/compare/<default>...<head>; PUT repos/R/pulls/N/update-branch
+# with expected_head_sha; and what the held scripts call.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
-# held-read.sh and held-check.sh.
+# held-read.sh and held-check.sh; ROADMAP_HELD_WAIT_SECONDS (60) and
+# ROADMAP_HELD_POLL_SECONDS (5) bound the refresh's wait for the head to move.
 #
 # Requires: bash 3.2+, gh, jq, koto.
 set -uo pipefail
@@ -65,6 +84,8 @@ PROG=roadmap-held
 HERE=$(cd "$(dirname "$0")" && pwd)
 HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
 SETTING="$HERE/../../../scripts/held-setting.sh"
+WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
+POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
 # and lib_emit read them under set -u: they must be set before it is sourced.
 SESSION= SCOPE= NAME= REPO=
@@ -74,7 +95,7 @@ SUB=${1-}
 
 usage() {
     sed -n '/^# Usage:/,/^# Output:/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
-    echo "next=run roadmap-held.sh take|check --session S [--seal]"
+    echo "next=run roadmap-held.sh take|check|refresh --session S [--seal]"
     exit 64
 }
 while [ $# -gt 0 ]; do
@@ -88,8 +109,10 @@ done
 case "$SUB" in
     take) STATE=roadmap_held_take ;;
     check) STATE=roadmap_held_check ;;
+    refresh) [ "$SEAL" = 0 ] || usage; STATE= ;;
     *) usage ;;
 esac
+[[ $WAIT =~ ^[0-9]+$ ]] && [[ $POLL =~ ^[0-9]+$ ]] || usage
 . "$HERE/state-common.sh"
 lib_facts
 
@@ -236,6 +259,60 @@ check_reads() {
     esac
 }
 
+# refresh_core: merge the default branch into the held branch when its head
+# isn't in the held head's history. Returns 0 (REFRESHED, PR_HEAD the head
+# now), 4 (RF_NEXT for a person) or 11 (RF_NEXT); a failed read or a refused
+# call fails 2.
+refresh_core() {
+    local st rc=0 now waited=0
+    RF_NEXT=
+    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+    st=$(gh api --method GET "repos/$REPO/compare/$DEFAULT_BRANCH...$PR_HEAD" --jq .status 2> "$T/cmp.err" < /dev/null) \
+        || fail "the compare of $DEFAULT_BRANCH with $PR's head failed: $(lib_scrub < "$T/cmp.err" | tr '\n' ' ')" "check gh's access to $REPO and tick again"
+    case "$st" in
+        identical|ahead) REFRESHED=$PR_HEAD; return 0 ;;
+        behind|diverged) ;;
+        *) fail "the compare of $DEFAULT_BRANCH with $PR's head read [$st]" "tick again" ;;
+    esac
+    gh api --method PUT "repos/$REPO/pulls/$PRN/update-branch" -f "expected_head_sha=$PR_HEAD" \
+        > /dev/null 2> "$T/upd.err" < /dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if grep -q 'HTTP 422' "$T/upd.err"; then
+            RF_NEXT="the held branch of $PR_URL moved, or can't take $DEFAULT_BRANCH without a conflict; a person restores it to a merge of $DEFAULT_BRANCH, with no force push, and the run goes on"
+            return 4
+        fi
+        grep -Eq 'HTTP (403|404)' "$T/upd.err" \
+            && fail "GitHub refused the update of $PR's branch" "the login needs write access to contents and pull requests on $REPO to update $PR_URL"
+        fail "the update of $PR's branch failed: $(lib_scrub < "$T/upd.err" | tr '\n' ' ')" "tick again"
+    fi
+    while :; do
+        now=$(gh pr view "$PRN" --repo "$REPO" --json headRefOid --jq .headRefOid 2> /dev/null < /dev/null) || now=
+        if [[ $now =~ $RE_SHA ]] && [ "$now" != "$PR_HEAD" ]; then
+            PR_HEAD=$now REFRESHED=$now
+            return 0
+        fi
+        [ "$POLL" -gt 0 ] && [ "$waited" -lt "$WAIT" ] || break
+        sleep "$POLL"
+        waited=$((waited + POLL))
+    done
+    RF_NEXT="GitHub hasn't finished updating $PR_URL; the next check runs the refresh again"
+    return 11
+}
+
+# refresh_step: refresh_core for check (pending is a note) and refresh.
+refresh_step() {
+    local rc=0
+    refresh_core || rc=$?
+    case "$rc" in
+        0) say "refreshed=$REFRESHED" ;;
+        4) finish held-blocked 4 "$RF_NEXT" ;;
+        11)
+            [ "$SUB" = check ] || finish held-refresh-pending 11 "$RF_NEXT"
+            say "refresh=pending"
+            ;;
+    esac
+}
+
 # ---- take -------------------------------------------------------------------
 do_take() {
     local rc=0 pr url
@@ -270,7 +347,17 @@ do_check() {
     [ -n "$RMI" ] || finish held-off 0
     check_reads
     [ "$PR_STATE" = MERGED ] && finish held-merged-early 7 "$PR_URL merged before the roadmap's close-out; a person checks the roadmap on the default branch, and the run stops"
+    refresh_step
     finish held-ok 0
+}
+
+# ---- refresh ----------------------------------------------------------------
+do_refresh() {
+    [ -n "$RMI" ] || finish held-off 0
+    check_reads
+    [ "$PR_STATE" = MERGED ] && finish held-merged-early 7 "$PR_URL merged before the roadmap's close-out; a person checks the roadmap on the default branch, and the run stops"
+    refresh_step
+    finish held-refreshed 0
 }
 
 setting_read
@@ -279,4 +366,5 @@ held_pr
 case "$SUB" in
     take) do_take ;;
     check) do_check ;;
+    refresh) do_refresh ;;
 esac

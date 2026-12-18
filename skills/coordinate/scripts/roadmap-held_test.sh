@@ -56,9 +56,12 @@ file_at() { db '.files["acme/widgets"][$k] = $t' --arg k "$1:$2" --arg t "$3"; }
 pr_add() { # pr_add <n> <state> <draft> [<head-branch>]
     db '.prs += [{repo: "acme/widgets", number: $n, title: "Plugin system", body: "Closes #100.", state: $s, isDraft: $d,
         isCrossRepository: false, baseRefName: "main", headRefName: $h, headRefOid: $o, author: "coord", editor: null}]
-        | .branches["acme/widgets"][$h] = $o' \
-        --argjson n "$1" --arg s "$2" --argjson d "$3" --arg h "${4:-docs/roadmap-100}" --arg o "$SHA_HEAD"
+        | .branches["acme/widgets"][$h] = $o | .history["acme/widgets"] = [$m]' \
+        --argjson n "$1" --arg s "$2" --argjson d "$3" --arg h "${4:-docs/roadmap-100}" --arg o "$SHA_HEAD" --arg m "$SHA_MAIN"
 }
+# behind: the held head no longer has the default branch's tip in its history.
+behind() { db 'del(.history)'; }
+writes() { grep -E '^(issue|pr) (edit|create|close|ready|merge)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls"; }
 # fresh [<scope>]: a new run, the setting on, the roadmap's issue stored.
 fresh() {
     rm -rf "$KOTO_STORE/sessions/$S" "$KOTO_STORE/context/$S"
@@ -109,7 +112,7 @@ run take
 eq "take resumes: run again it passes held-open's reuse through" "0 taken" "$RC $(out held)"
 eq "  ... keeping a milestone's entry beside the roadmap's" '{"acme/widgets#101":"acme/widgets#201","acme/widgets#100":"acme/widgets#200"}' \
     "$(ctx coord/held.json | jq -c .)"
-eq "  ... and makes no GitHub write of its own" "" "$(grep -E '^(issue|pr) (edit|create|close|ready|merge)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls")"
+eq "  ... and makes no GitHub write of its own" "" "$(writes)"
 
 for rc in 3 4; do
     fresh
@@ -223,7 +226,7 @@ eq "a failed held read is 2, with its next=" "2 check gh and tick again" "$RC $(
 db '.fail = [{match: "pr view", rc: 1, stderr: "gh: HTTP 502"}]'
 run check
 eq "a failed pull request read is 2" 2 "$RC"
-eq "  ... and nothing was written" "" "$(grep -E '^(issue|pr) (edit|create|close|ready|merge)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls")"
+eq "  ... and nothing was written" "" "$(writes)"
 
 fresh; held; pr_add 200 CLOSED true
 log_to "$S" dispatch_check roadmap_held_check
@@ -231,6 +234,43 @@ run check --seal
 TOK=$(cat "$T/out")
 eq "a closed pull request seals held-closed" "held-closed acme/widgets/200" "${TOK% sealed:*}"
 case "$(ctx failure_reason)" in "roadmap_held_check: https://github.com/acme/widgets/pull/200 was closed"*) ok "  ... and writes failure_reason" ;; *) bad "  ... and writes failure_reason" "$(ctx failure_reason)" ;; esac
+
+echo "== refresh =="
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+fresh; held; pr_add 200 OPEN true
+stand held-read 0 "$LINKED"
+run check
+eq "a held head that has the default branch is current: no update-branch" "0 ok $SHA_HEAD" "$RC $(out held) $(out refreshed)"
+eq "  ... and nothing written" "" "$(writes)"
+behind
+run check
+NEW=$(jq -r '.prs[] | select(.number == 200) | .headRefOid' "$GH_DB")
+eq "a behind head is merged into through update-branch, and check reads ok" "0 ok $NEW" "$RC $(out held) $(out refreshed)"
+eq "  ... pinned to the head it read" 1 "$(grep -c "^api repos/acme/widgets/pulls/200/update-branch --method PUT -f expected_head_sha=$SHA_HEAD\$\|^api --method PUT repos/acme/widgets/pulls/200/update-branch -f expected_head_sha=$SHA_HEAD\$" "$GH_DB.calls")"
+eq "  ... a merge: the new head's parents are the old head and the default branch's tip" "$SHA_HEAD $SHA_MAIN" "$(jq -r --arg s "$NEW" '.commits[$s].parents | join(" ")' "$GH_DB")"
+run refresh
+eq "refresh run again on a current head changes nothing" "0 refreshed $NEW 1" "$RC $(out held) $(out refreshed) $(grep -c update-branch "$GH_DB.calls")"
+fresh; held; pr_add 200 OPEN true; behind
+stand held-read 0 "$LINKED"
+db '.update_branch = "slow"'
+run refresh
+eq "a head that doesn't move in the wait: refresh exits 11" "11 refresh-pending" "$RC $(out held)"
+case "$(out next)" in *"next check runs the refresh again"*) ok "  ... next= says the next check refreshes" ;; *) bad "  ... next= says the next check refreshes" "$(cat "$T/out")" ;; esac
+run check
+eq "  ... and check reads ok with refresh=pending" "0 ok pending" "$RC $(out held) $(out refresh)"
+db 'del(.update_branch) | .fail = [{match: "update-branch", rc: 1, stderr: "gh: merge conflict between base and head (HTTP 422)"}]'
+run check
+eq "a 422 from update-branch is refused: 4, for a person" "4 blocked" "$RC $(out held)"
+case "$(out next)" in *"https://github.com/acme/widgets/pull/200"*"no force push"*) ok "  ... next= names the pull request to restore" ;; *) bad "  ... next= names the pull request to restore" "$(cat "$T/out")" ;; esac
+run refresh
+eq "  ... refresh too" 4 "$RC"
+db '.fail = [{match: "update-branch", rc: 1, stderr: "gh: Resource not accessible by integration (HTTP 403)"}]'
+run refresh
+eq "a 403 is exit 2" 2 "$RC"
+case "$(out next)" in *"write access to contents and pull requests on acme/widgets"*) ok "  ... next= names the access the login needs" ;; *) bad "  ... next= names the access the login needs" "$(cat "$T/out")" ;; esac
+eq "no call forces or rebases" "" "$(grep -iE 'force|rebase|\+refs' "$GH_DB.calls")"
+bash "$RH" refresh --session "$S" --seal > /dev/null 2>&1; eq "refresh has no sealed form" 64 $?
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
 echo "== no identifying text =="
 HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)
