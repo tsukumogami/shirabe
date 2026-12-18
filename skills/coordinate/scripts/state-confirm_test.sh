@@ -395,17 +395,24 @@ echo "== destroy (the dispatch path's teardown) =="
 # destroy became due at DUE, after BEFORE; MID falls between it and the evidence.
 DUE=2026-09-26T09:56:00.000Z
 MID=2026-09-26T09:58:00Z
+# seal_handoff <topic>: the teardown_handoff verdict as the engine holds it,
+# sealed to its key, captured as `handoff-ready keyseal:<seq>:<sha256>`.
+seal_handoff() {
+    printf 'topic %s\ninstance tsuku+%s /x/instances/alpha\n' "$1" "$1" > "$T/inv"
+    local sealed
+    sealed=$(bash "$HERE/coord-log.sh" seal --session "$S" --state teardown_handoff --file "$T/inv" --key teardown_handoff)
+    log_capture "$S" TEARDOWN_HANDOFF "handoff-ready keyseal:${sealed#sealed:}"
+}
 destroy_run() { # destroy_run <outcome> <sealed topic>
     session
     # The teardown became due at the hub, when the retire arrived.
     log_to "$S" pick_facts wait "$DUE"
     log_evidence "$S" wait '{"event":"retire","unit":"alpha"}' "$DUE"
     log_to "$S" wait teardown
-    log_to "$S" teardown teardown_inventory
-    printf 'topic %s\ninstance /x/instances/alpha\n' "$2" > "$T/inv"
-    log_capture "$S" TEARDOWN_SEAL "$(bash "$HERE/coord-log.sh" seal --session "$S" --state teardown_inventory --file "$T/inv" --key teardown_verdict)"
-    log_to "$S" teardown_inventory destroy "$DUE"
-    log_evidence "$S" destroy "{\"outcome\":\"$1\"}" "$EVT"
+    log_to "$S" teardown teardown_handoff
+    seal_handoff "$2"
+    log_to "$S" teardown_handoff destroy "$DUE"
+    log_evidence "$S" destroy "{\"destroyed\":\"$1\"}" "$EVT"
     log_to "$S" destroy record "$EVT"
 }
 destroy_run destroyed alpha
@@ -413,45 +420,37 @@ body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')"
 eq "destroy destroyed: no row for the sealed topic confirms" confirmed "$(confirm)"
 body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
 eq "destroy destroyed: the topic's row still there waits" waiting "$(confirm)"
+# live, kept and retry leave the unit in place: its row stays, and that confirms.
+for o in live kept retry; do
+    destroy_run "$o" alpha
+    body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
+    eq "destroy $o: the unit left in place, its row kept, confirms" confirmed "$(confirm)"
+done
 destroy_run handed_over alpha
-SEH='[{"action":"destroy","target":"instance of alpha","verified_head":"","attempted":"2026-09-26T09:58Z","how_to_confirm":"the instance is gone"}]'
-body "$(rec | jq -c --argjson se "$SEH" '.side_effects = $se')"
-eq "destroy handed_over: a Side effects row naming the topic confirms" confirmed "$(confirm)"
 body "$(rec)"
-eq "destroy handed_over: without the Side effects row it waits" waiting "$(confirm)"
-destroy_run handed_over alpha
-body "$(rec | jq -c '.side_effects = [{"action":"destroy","target":"instance of alpha-2","verified_head":"","attempted":"2026-09-26T09:58Z","how_to_confirm":"gone"}]')"
-eq "destroy handed_over: a row naming alpha-2 does not name alpha" waiting "$(confirm)"
-# The directive writes the record before it submits either outcome
+eq "destroy handed_over: no longer an outcome, a conflict" conflict "$(confirm)"
+# The directive writes the record before it submits the evidence
 # (shirabe#1148), so a write made after the step became due, though before
 # the evidence, confirms.
 destroy_run destroyed alpha
 body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')" "$MID"
 eq "destroy destroyed: a record written after the step became due, before the evidence, confirms" confirmed "$(confirm)"
-destroy_run handed_over alpha
-body "$(rec | jq -c --argjson se "$SEH" '.side_effects = $se')" "$MID"
-eq "destroy handed_over: a record written after the step became due, before the evidence, confirms" confirmed "$(confirm)"
-# Both outcomes are this run's writes, so they keep the time ordering.
+# A destroyed is this run's write, so it keeps the time ordering.
 destroy_run destroyed alpha
 body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')" "$BEFORE"
 eq "destroy destroyed: a record written before the evidence waits" waiting "$(confirm)"
-destroy_run handed_over alpha
-body "$(rec | jq -c --argjson se "$SEH" '.side_effects = $se')" "$BEFORE"
-eq "destroy handed_over: a record written before the evidence waits" waiting "$(confirm)"
 destroy_run destroyed alpha
-printf 'topic beta\ninstance /x\n' > "$KOTO_STORE/context/$S/teardown_verdict"
+printf 'topic beta\ninstance /x\n' > "$KOTO_STORE/context/$S/teardown_handoff"
 body "$(rec)"
-eq "destroy: an inventory edited after sealing is a conflict" conflict "$(confirm)"
+eq "destroy: a handoff edited after sealing is a conflict" conflict "$(confirm)"
 # A destroyed now passes through teardown_confirm before record; that entry
 # is read as destroy's.
 confirm_run() { # confirm_run <sealed topic>
     session
     log_evidence "$S" wait '{"event":"retire","unit":"alpha"}' 2026-09-26T09:50:00.000Z
     log_to "$S" wait teardown
-    log_to "$S" teardown teardown_inventory
-    printf 'topic %s\ninstance /x/instances/alpha\n' "$1" > "$T/inv"
-    log_capture "$S" TEARDOWN_SEAL "$(bash "$HERE/coord-log.sh" seal --session "$S" --state teardown_inventory --file "$T/inv" --key teardown_verdict)"
-    log_to "$S" teardown_inventory teardown_handoff
+    log_to "$S" teardown teardown_handoff
+    seal_handoff "$1"
     log_to "$S" teardown_handoff destroy
     log_evidence "$S" destroy '{"destroyed":"destroyed"}' "$EVT"
     log_to "$S" destroy teardown_confirm "$EVT"
@@ -462,6 +461,12 @@ body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')"
 eq "teardown_confirm: no row for the sealed topic confirms" confirmed "$(confirm)"
 body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
 eq "teardown_confirm: the topic's row still there waits" waiting "$(confirm)"
+# A teardown that ended in a defect entry confirms at once, from either state.
+session
+log_to "$S" teardown_handoff teardown_defect
+log_to "$S" teardown_defect record
+body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
+eq "teardown_defect: the defect entry is its own record, confirmed" confirmed "$(confirm)"
 
 echo "== decision_apply =="
 REV='{"date":"2026-09-26T10:00Z","reversed":"merge on green","now":"hold","reason":"freeze","from":"the human"}'

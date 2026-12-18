@@ -146,7 +146,7 @@ C123	skills/coordinate/koto-templates/coordinate.md	land	A denial covers the ste
 C124	skills/coordinate/koto-templates/coordinate.md	land	person's confirmation is reserved for a person too
 C125	skills/coordinate/koto-templates/coordinate.md	land	Never ask the human for a
 C126	skills/coordinate/koto-templates/coordinate.md	start_posture	The skill carries no permission rule of its own
-C127	skills/coordinate/koto-templates/coordinate.md	teardown	Don't tear down what you haven't inventoried
+C127	skills/coordinate/koto-templates/coordinate.md	teardown	Tear down only what the next state read
 C128	skills/coordinate/koto-templates/coordinate.md	teardown	form that names one instance or session
 C129	skills/coordinate/koto-templates/coordinate.md	teardown	A worker is finished only when its work is merged
 C130	skills/coordinate/koto-templates/coordinate.md	teardown	ask the worker what exists only in its head

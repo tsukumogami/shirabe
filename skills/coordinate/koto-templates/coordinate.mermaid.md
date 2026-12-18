@@ -56,10 +56,11 @@ stateDiagram-v2
     decision_withdraw --> record_conflict : gates.decision_withdraw_verdict.exit_code: 62
     decision_withdraw_send --> decision_next : sent: sent
     deferral_dispose --> dispatch_check : rewritten: rewritten
-    destroy --> teardown_confirm : destroyed: destroyed
-    destroy --> surface : destroyed: incomplete
-    destroy --> record : destroyed: handed_over
-    destroy --> surface : destroyed: refused
+    destroy --> teardown_confirm : destroyed: destroyed, gates.row_gone.exit_code: 0
+    destroy --> record : destroyed: live
+    destroy --> record : destroyed: kept
+    destroy --> record : destroyed: retry
+    destroy --> teardown_defect : destroyed: defect
     director_hold --> rebrief : copied: rework
     director_hold --> verify : copied: reverify
     director_hold --> wait : copied: wait
@@ -171,8 +172,6 @@ stateDiagram-v2
     posture_ask --> record : merge: reserved
     predecessor_carry --> record_find : carry: carried
     predecessor_carry --> record_conflict : carry: refused
-    promote --> teardown_inventory : promoted: promoted
-    promote --> surface : promoted: escalate
     quiet_check --> wait : gates.quiet_check_verdict.exit_code: 100
     quiet_check --> status_message : gates.quiet_check_verdict.exit_code: 101
     quiet_check --> failure : gates.quiet_check_verdict.exit_code: 102
@@ -297,19 +296,14 @@ stateDiagram-v2
     take_roadmap_write --> start_posture : gates.take_roadmap_write_verdict.exit_code: 29
     take_roadmap_write --> release_roadmap_declined : gates.take_roadmap_write_verdict.exit_code: 56
     take_roadmap_write --> done_declined : gates.take_roadmap_write_verdict.exit_code: 57
-    teardown --> teardown_inventory : teardown: stopped
-    teardown --> teardown_inventory : teardown: removed
+    teardown --> teardown_handoff : teardown: stopped
+    teardown --> teardown_handoff : teardown: removed
     teardown --> record : teardown: kept
     teardown_confirm --> record : gates.confirm_verdict.exit_code: 202
-    teardown_confirm --> surface : gates.confirm_verdict.exit_code: 203
+    teardown_confirm --> teardown_defect : gates.confirm_verdict.exit_code: 203
+    teardown_defect --> record : gates.defect_verdict.exit_code: 204
     teardown_handoff --> destroy : gates.handoff_verdict.exit_code: 200
-    teardown_handoff --> surface : gates.handoff_verdict.exit_code: 201
-    teardown_inventory --> teardown_handoff : gates.inventory_durable.exit_code: 0
-    teardown_inventory --> teardown_handoff : gates.inventory_durable.exit_code: 5
-    teardown_inventory --> teardown : gates.inventory_durable.exit_code: 6
-    teardown_inventory --> promote : gates.inventory_durable.exit_code: 1
-    teardown_inventory --> surface : gates.inventory_durable.exit_code: 2
-    teardown_inventory --> surface : gates.inventory_durable.exit_code: 3
+    teardown_handoff --> teardown_defect : gates.handoff_verdict.exit_code: 201
     verified_confirm --> land : gates.verified_confirm_verdict.exit_code: 50
     verified_confirm --> record_conflict : gates.verified_confirm_verdict.exit_code: 52
     verified_confirm --> verify : gates.verified_confirm_verdict.exit_code: 53
@@ -384,6 +378,9 @@ stateDiagram-v2
     end note
     note left of decision_withdraw
         gate: decision_withdraw_verdict
+    end note
+    note left of destroy
+        gate: row_gone
     end note
     note left of dispatch
         gate: holding_recorded
@@ -532,11 +529,11 @@ stateDiagram-v2
     note left of teardown_confirm
         gate: confirm_verdict
     end note
+    note left of teardown_defect
+        gate: defect_verdict
+    end note
     note left of teardown_handoff
         gate: handoff_verdict
-    end note
-    note left of teardown_inventory
-        gate: inventory_durable
     end note
     note left of verified_confirm
         gate: verified_confirm_verdict
