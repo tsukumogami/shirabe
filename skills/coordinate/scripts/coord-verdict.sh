@@ -93,6 +93,21 @@ case "$WORD" in
     merged) exit 90 ;; unconfirmed) exit 91 ;; not-merged) exit 92 ;;
     # quiet_check
     quiet-none) exit 100 ;; first-silence) exit 101 ;; second-silence) exit 102 ;;
+    # roadmap_held_take, roadmap_held_check, roadmap_held_close (roadmap-held.sh)
+    held-off) exit 110 ;; held-declined) exit 112 ;;
+    # roadmap_held_take
+    held-taken) exit 111 ;;
+    # roadmap_held_check
+    held-ok) exit 113 ;;
+    # roadmap_held_check, roadmap_held_close
+    held-closed) exit 114 ;; held-merged-early) exit 115 ;; held-unlinked) exit 116 ;;
+    held-setting-changed) exit 117 ;;
+    # roadmap_held_check, roadmap_held_close, roadmap_hand_back
+    held-blocked) exit 118 ;;
+    # roadmap_held_close
+    held-merged) exit 119 ;; held-ready-waiting) exit 120 ;; held-refresh-pending) exit 121 ;;
+    # roadmap_hand_back
+    held-clear) exit 122 ;;
     # roadmap_close
     ready) exit 130 ;; features-open) exit 131 ;; holdings) exit 132 ;;
     side-effects) exit 133 ;; deferrals) exit 134 ;; closed) exit 135 ;; decisions) exit 136 ;;

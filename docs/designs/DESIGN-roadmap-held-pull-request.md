@@ -312,6 +312,9 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
 - `hand-back`: refuses (4, one `blocker=` line each) while the run's record
   holds a Work row of kind `verdict-owed` or a side effect in flight, read as
   `closeout-read.sh` reads them; otherwise prints `held=clear` and exits 0.
+  With no held pull request to hand back (the setting off and none
+  recorded, or a roadmap naming no issue) it prints `held=clear` without
+  reading the record, so a run with the setting off hands back as before.
   It closes nothing; the release state after it does. It touches no
   milestone's held pull request.
 
@@ -349,17 +352,22 @@ four check states, each a default action running `roadmap-held.sh <sub>
   `held-ok` go to `take_milestone`; `held-declined` to
   `release_roadmap_declined`; `held-closed`, `held-merged-early`,
   `held-unlinked`, `held-setting-changed` and `held-blocked` to
-  `roadmap_blocked`, which reports and waits.
+  `roadmap_held_blocked`, which reports and waits.
 - `roadmap_held_close`, after `roadmap_close`'s ready: `held-off` and
   `held-merged` go to `roadmap_close_step`; `held-declined` to
   `release_roadmap_declined`; every other verdict, `held-ready-waiting`
-  included, to `roadmap_blocked`. A pull request left ready for a person
+  included, to `roadmap_held_blocked`. A pull request left ready for a person
   waits there rather than going to `roadmap_close_step`, whose hand-over
   route runs the release that would close it; once the person merges,
   the next close-out reads `held-merged`.
 - `roadmap_hand_back`, on `roadmap_close_step`'s `handed_over` routes:
   `held-clear` goes to `release_roadmap_handed_over`; `held-blocked` to
-  `roadmap_blocked`.
+  `roadmap_held_blocked`.
+- `roadmap_held_blocked`, a new evidence state shaped like
+  `roadmap_blocked` (`noted: noted` goes to `wait`), whose directive reports
+  the lines of `coord/roadmap_held.json`. `roadmap_blocked` itself can't take
+  these stops: its directive reads `roadmap_close`'s capture, which a run
+  stopped before a dispatch hasn't delivered, and koto refuses to render it.
 
 `take_milestone`, `take_milestone_write`, the release states,
 `dispatch_check`, `roadmap_close` and `roadmap_close_step` keep every

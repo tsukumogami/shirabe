@@ -31,6 +31,17 @@ goes to `milestone_verdict`, where you check the shipped work against each
 Evidence clause and record the verdict. Until that verdict's roadmap edit is
 confirmed, pick never offers the milestone and dependents stay blocked.
 
+With held pull requests on (`SHIRABE_HELD_PR`) and the roadmap naming an
+issue, the roadmap has a held pull request of its own: a draft on
+`docs/roadmap-<n>` that closes the roadmap's issue, opened at
+`roadmap_held_take`. The milestones' held pull requests and their verdict
+edits keep merging to the default branch while it's open, as above. The
+roadmap's own pull request carries only the move to Done, and it merges
+after them, at `roadmap_held_close`, once every milestone closes and every
+sub-issue of the roadmap's issue is closed. Before each dispatch,
+`roadmap_held_check` brings its branch up to date with the default branch
+through GitHub's update-branch, so it never meets a conflict of its own.
+
 ## The milestone's issue follows the confirmed verdict
 
 When the milestone has an issue recorded (`**Issue:** owner/repo#n`), that

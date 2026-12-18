@@ -764,6 +764,13 @@ milestone closes); a roadmap whose milestones are all Dropped may read
 Done too. A Completed milestone still owes its verdict, so a roadmap with
 one isn't finished.
 
+With held pull requests on in a coordinated run, the move to Done is the
+one commit the roadmap's held pull request carries: the coordinator writes
+it at close-out, only once every milestone closes, and the pull request
+merges under the merge grant or waits, ready, for the person who merges
+roadmap changes. A milestone that reopens before then sends the pull
+request back to a draft, and the move to Done is undone on its branch.
+
 #### Validation on roadmap/v4
 
 FC21 runs on a v4 roadmap as on v3, with the five statuses in place of
