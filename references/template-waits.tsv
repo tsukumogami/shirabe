@@ -209,19 +209,19 @@ skills/coordinate/koto-templates/coordinate.md	merged_facts	not-waiting
 skills/coordinate/koto-templates/coordinate.md	milestone_reopen	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	milestone_verdict	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	off_path_facts	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	origin_hold	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	origin_hold	marked	[{"kind":"need","needs":["context:origin_question"]}]		
 skills/coordinate/koto-templates/coordinate.md	pick	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	pick_facts	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	posture_ask	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	posture_ask	marked	[{"kind":"next-instruction"}]		
 skills/coordinate/koto-templates/coordinate.md	predecessor_carry	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	promote	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	quiet_check	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	rebrief	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	rebrief_record	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	reconcile	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	reconcile	marked	[{"kind":"next-instruction"}]		
 skills/coordinate/koto-templates/coordinate.md	reconcile_pass	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	record	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	record_conflict	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	record_conflict	marked	[{"kind":"next-instruction"}]		
 skills/coordinate/koto-templates/coordinate.md	record_find	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	record_open	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	release_milestone	not-waiting			
@@ -253,5 +253,5 @@ skills/coordinate/koto-templates/coordinate.md	teardown_inventory	not-waiting
 skills/coordinate/koto-templates/coordinate.md	verified_confirm	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	verify	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	verify_board	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	wait	not-waiting			
-skills/coordinate/koto-templates/coordinate.md	wait_leg	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	wait	marked	[{"kind":"event","event":"a worker's message, a request leg resolving, a tracked pull request's checks finishing, or a person's word","signal":{"kind":"watcher","name":"wait-watch"}}]		3
+skills/coordinate/koto-templates/coordinate.md	wait_leg	marked	[{"kind":"event","event":"the request leg being watched resolving","signal":{"kind":"watcher","name":"wait-watch"}}]		3

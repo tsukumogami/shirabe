@@ -354,6 +354,10 @@ states:
           opened: opened
 
   record_conflict:
+    # The run waits on a person resolving the record
+    # (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     accepts:
       resolution:
         type: enum
@@ -416,6 +420,11 @@ states:
           gates.reconcile_pass_verdict.exit_code: 140  # reconciled
 
   reconcile:
+    # The run waits on a person's go-ahead or role answer; most visits pass
+    # in-turn, and the marker stays so the rule has no exceptions
+    # (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     gates:
       reconcile_posture:
         type: command
@@ -459,6 +468,10 @@ states:
           gates.reconcile_handover.exit_code: 0
 
   posture_ask:
+    # The run waits on a person's merge, close or teardown answer
+    # (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     accepts:
       merge:
         type: enum
@@ -757,6 +770,12 @@ states:
     # gate-only edge here could match beside an event's edge and take the run
     # away with the event unhandled. The directive asks it on every visit, and
     # a skipped check costs only a later reconcile.
+    # What wakes the hub is known only to the agent and wait-watch.sh, so the
+    # wait is described in words (references/template-waits.tsv).
+    wait:
+      - kind: event
+        event: "a worker's message, a request leg resolving, a tracked pull request's checks finishing, or a person's word"
+        signal: {kind: watcher, name: wait-watch}
     accepts:
       event:
         type: enum
@@ -996,6 +1015,12 @@ states:
     # Every edge that consumes the leg sets leg_consumed, and leg_pick marks
     # the leg taken from it: an evidence tick here doesn't run the action, so
     # the action alone can't mark a leg that resolved between two ticks.
+    # The leg is named only at run time, so the wait is a fixed sentence that
+    # names no leg (references/template-waits.tsv).
+    wait:
+      - kind: event
+        event: "the request leg being watched resolving"
+        signal: {kind: watcher, name: wait-watch}
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-target.sh" leg --session "{{SESSION_NAME}}"'
       capture_stdout_as: WAIT_LEG
@@ -1116,6 +1141,11 @@ states:
     # (the leg key's origin_answer refuse lets it replace a promoted leg).
     # The wording never goes past "not confirmed as the delegate's" or
     # "origin unchecked".
+    # The run waits on the answer to the question it raised, whose identity is
+    # in origin_question (references/template-waits.tsv).
+    wait:
+      - kind: need
+        needs: ["context:origin_question"]
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" enter --session "{{SESSION_NAME}}"'
       fallback: >-
