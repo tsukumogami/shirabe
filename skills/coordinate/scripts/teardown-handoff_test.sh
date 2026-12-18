@@ -890,6 +890,124 @@ case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "merged, a handoff on the i
 eq  "merged: the verdict names the pull request, no branch line" "$OHEAD|pr acme/widgets#600 $MERGE|$OTAIL" "$(verdict | tr '\n' '|' | sed 's/|$//')"
 export GH="$BIN/gh"
 
+# --- a stopped worker whose instance is already gone reads as removed -------------------------
+#
+# The coordinator submitted `teardown: stopped`, but by the time of the seal
+# niwa lists no instance for the topic (the locator answers 5): the worker was
+# removed first, which niwa records as `already-gone` at the ask. That is a
+# removal, sealed in removed mode like a hand-removed one beside it, not a
+# refusal that ends at teardown_defect. A job Claude Code still lists in the
+# instance's path refuses, as it does for `removed`.
+echo "== a stopped worker whose instance is already gone =="
+rfixture
+printf '{"teardown":"stopped","handoff":"%s"}' "$URL" >"$ST/teardown-ev"
+header wk-rm "$RINST/public/repo"
+cseal
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "stopped, no instance niwa lists: ready" ;; *) bad "stopped, no instance niwa lists: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+eq  "stopped, no instance niwa lists: the verdict reads as a removal, as a hand-removed one does" \
+    "ready|topic w5|removed yes|instance - $RINST|job -|pr acme/widgets#600 $MERGE|handoff $URL|dispatch -" \
+    "$(verdict | tr '\n' '|' | sed 's/|$//')"
+rfixture
+printf '{"teardown":"stopped","handoff":"%s"}' "$URL" >"$ST/teardown-ev"
+header wk-rm "$RINST/public/repo"
+printf '[{"id":"9c9c9c9c","cwd":"%s","sessionId":"%s","name":"w5-1a2b3c4d","state":"working"}]\n' "$RINST" "$SID" >"$ST/agents.json"
+refused "stopped, no instance niwa lists, a job still listed in its path" "Claude Code lists job 9c9c9c9c in $RINST; it was not removed"
+
+# The locator's answer 3 (the topic is not a dispatch topic) is a refusal the
+# run takes to teardown_defect, not a failed read the run would tick again.
+fixture
+printf '3' >"$ST/inventory-rc"
+refused "the locator finds teardown_topic is not a dispatch topic" "the locator says teardown_topic is not a dispatch topic"
+
+# --- a report unit seals on its handoff comment alone (shirabe#1270) ---------------------------
+#
+# The holding's result kind is `report`: no pull request, no verified head,
+# and a handoff comment on GitHub. This gh answers `api user` with the
+# coordinator's login and reads the comment's author and time from the
+# comment file.
+echo "== a report unit =="
+BIN4="$T/bin-report"
+mkdir -p "$BIN4"
+cat >"$BIN4/gh" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1 $2" = "pr list" ]; then cat "$ST/merged.json"; exit 0; fi
+case "$1 ${2-}" in
+    "api user")
+        cat "$ST/me"; exit 0 ;;
+    "api repos/"*/issues/comments/*)
+        printf '%s\n' "$2" >>"$ST/reads"
+        f="$ST/comment-${2##*/}.json"
+        [ -f "$f" ] && { cat "$f"; exit 0; }
+        echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+printf 'gh %s\n' "$*" >>"$ST/calls"; exit 64
+EOF
+chmod +x "$BIN4/gh"
+export GH="$BIN4/gh"
+RURL="https://github.com/acme/widgets/issues/700#issuecomment-1007"
+RKROW='{"worker":"w5","unit":"#591","repo":"acme/widgets","branch":"","result_kind":"report","dispatched":"2026-09-26","pull_request":"","verified_head":""}'
+# kfixture: a stopped w5 holding of result kind report, dispatched
+# 2026-09-26, nothing merged, with a comment by the coordinator after that.
+kfixture() {
+    fixture
+    printf '[]\n' >"$ST/merged.json"
+    printf 'coordinator-bot\n' >"$ST/me"
+    printf '%s\n' "$RKROW" >"$ST/row.json"
+    printf '{"teardown":"stopped","handoff":"%s"}' "$RURL" >"$ST/teardown-ev"
+    printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Findings: the parser is slow, and why."}\n' >"$ST/comment-1007.json"
+    : >"$ST/reads"
+}
+kfixture
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a report unit, its comment on an issue that isn't its own: ready" ;; *) bad "a report unit, its comment on an issue that isn't its own: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+eq  "a report unit: the verdict says branch none and pr none beside the handoff" \
+    "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|branch none|pr none|handoff $RURL|dispatch dsp-01" "$(verdict | tr '\n' '|' | sed 's/|$//')"
+kfixture
+printf '%s\n' "$RKROW" | jq -c '.branch = "feat/w5"' >"$ST/row.json"
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a report unit with a branch: ready, the branch unread" ;; *) bad "a report unit with a branch: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+kfixture
+printf '{"teardown":"stopped"}' >"$ST/teardown-ev"
+refused "a report unit with no handoff link" "the holding is a report, and teardown: stopped carried no handoff link"
+kfixture
+printf '{"teardown":"removed"}' >"$ST/teardown-ev"
+refused "a report unit with no link, its instance still listed" "teardown: removed, but niwa still lists the instance"
+# The unit's record expects a pull request: a report can't leave without one.
+kfixture
+printf '%s\n' "$RKROW" | jq -c '.pull_request = "[#600](https://github.com/acme/widgets/pull/600)"' >"$ST/row.json"
+refused "a report unit whose row links a pull request" "its row links a pull request or holds a verified head"
+kfixture
+printf '%s\n' "$RKROW" | jq -c '.branch = "feat/w5"' >"$ST/row.json"
+printf '[{"number":600,"mergeCommit":{"oid":"%s"},"headRepositoryOwner":{"login":"acme"}}]\n' "$MERGE" >"$ST/merged.json"
+refused "a report unit whose branch has a merged pull request" "a pull request from feat/w5 in acme/widgets merged"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"someone-else"},"created_at":"2026-09-27T10:00:00Z","body":"Findings."}\n' >"$ST/comment-1007.json"
+refused "a report comment posted by another login" "was not posted by the coordinator's own login"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-20T10:00:00Z","body":"Findings."}\n' >"$ST/comment-1007.json"
+refused "a report comment posted before the holding was dispatched" "posted before the holding was dispatched on 2026-09-26"
+kfixture
+printf '{"teardown":"stopped","handoff":"https://github.com/acme/gadgets/issues/700#issuecomment-1007"}' >"$ST/teardown-ev"
+refused "a report comment in another repository" "the handoff comment is in acme/gadgets, not the holding's acme/widgets"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Ran it in %s and found nothing."}\n' "$INST" >"$ST/comment-1007.json"
+refused "a report comment naming the instance path" "the handoff comment names the instance's path"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Used ghp_abcdefghijklmnopqrstuvwx to read it."}\n' >"$ST/comment-1007.json"
+refused "a report comment holding a token-shaped string" "holds a token-shaped string"
+kfixture
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Handoff for worker `w5`."}\n' >"$ST/comment-1007.json"
+refused "a report comment naming the worker's topic" "the handoff comment names [w5]"
+kfixture
+rm "$ST/comment-1007.json"
+refused "a report comment that doesn't exist" "the handoff comment doesn't exist"
+# A pull request unit is unchanged: the report checks don't apply to it, and
+# the coordinator's login is never asked for.
+fixture
+OUT=$(seal); RC=$?
+case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a pull request unit: the report checks don't apply" ;; *) bad "a pull request unit: the report checks don't apply" "$OUT $(cat "$T/seal.err")" ;; esac
+export GH="$BIN/gh"
+
 # --- ready: the holding read doesn't grow with the entries (shirabe#1315) ---------------------
 #
 # The holding comes from the real state-holding.sh, reading the record the

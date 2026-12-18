@@ -61,9 +61,23 @@
 # holds in stopped and removed mode alike; a removed unit with no link takes
 # the `pr none` / `handoff none` route below instead, branch or none.
 #
+# A report unit (result kind `report`, shirabe#1270). The holding says its unit
+# ends with a handoff comment and no pull request: a spike, a survey. The
+# verdict is ready on that comment alone. The row's Pull request and Verified
+# head cells must be blank and no pull request of the unit's branch may have
+# merged, since a unit that should have produced one can't leave as a report.
+# The comment may be on any issue or pull request of the holding's repository;
+# it must exist, have been posted by the coordinator's own login (`gh api
+# user`) at or after the day the holding was dispatched, and, beyond the names
+# every handoff comment is held to, hold neither the instance's path nor a
+# token-shaped string. The verdict says `branch none` and `pr none`, and a
+# removed unit needs the comment too: the `handoff none` route is for a pull
+# request unit's gone worker only.
+#
 # Removed mode. When niwa lists no instance for the topic (teardown-locate.sh
-# answers 5) and the latest teardown
-# evidence is `teardown: removed`, the unit was torn down outside the pass,
+# answers 5), the unit was torn down outside the pass, whether the latest
+# teardown evidence says `teardown: removed` or `teardown: stopped` (a stopped
+# worker whose instance is already gone reads as removed, not as a defect),
 # and the verdict describes what is left of it instead:
 #
 #   removed yes
@@ -507,6 +521,10 @@ case $? in
     # 5: niwa lists no instance for the topic; only this seal, in removed
     # mode, can admit it.
     5) REMOVED=1 ;;
+    # 3: the topic is not a dispatch topic. Reading it again won't change that,
+    # so it is a refusal, which reaches teardown_defect, not a retry the run
+    # would hold forever.
+    3) refuse "the locator says teardown_topic is not a dispatch topic: $(tail -1 "$T/inv.err")" ;;
     *) die2 "the instance can't be located: $(tail -1 "$T/inv.err")" ;;
 esac
 
@@ -518,7 +536,11 @@ case $? in 0) ;; 1) refuse "no teardown: stopped or removed evidence at the late
 EVWORD=$(printf '%s' "$EV" | jq -r '.fields.teardown // ""')
 
 if [ "$REMOVED" = 1 ]; then
-    [ "$EVWORD" = removed ] || refuse "niwa lists no instance for $TOPIC, but the latest teardown evidence is $EVWORD, not removed"
+    # A stopped unit whose instance niwa no longer lists is a removal too: the
+    # worker's instance went before the pass could ask about it (niwa's own
+    # `already-gone` record says the same at the ask). Removed mode refuses
+    # unless Claude Code lists no job there either, so a worker still running
+    # is never read as gone.
     removed_mode
 else
     # A `removed` that finds the instance still listed is refused here: the
@@ -552,6 +574,7 @@ if [ -n "$BRANCH" ]; then
         | select((.mergeCommit.oid // "") | test("^[0-9a-f]{40}$")) | "\(.number) \(.mergeCommit.oid)"' "$T/prs" >"$T/merged" \
         || die2 "the merged pull requests are not readable JSON"
 fi
+RKIND=$(printf '%s' "$ROW" | jq -r '.result_kind // "pr"')
 # The handoff: the link submitted at the latest visit to teardown.
 URL=$(printf '%s' "$EV" | jq -r '.fields.handoff // ""')
 # A unit removed outside the pass before any pull request of it merged, with
@@ -559,7 +582,7 @@ URL=$(printf '%s' "$EV" | jq -r '.fields.handoff // ""')
 # Once its sessions are shown to be over, the verdict says `pr none` beside
 # `handoff none`, so the pass can confirm it and the holding can end. A stopped
 # unit, or a removed one whose evidence carries a link, is still refused.
-if [ ! -s "$T/merged" ] && [ -z "$URL" ] && [ "$REMOVED" = 1 ]; then
+if [ ! -s "$T/merged" ] && [ -z "$URL" ] && [ "$REMOVED" = 1 ] && [ "$RKIND" != report ]; then
     no_handoff_checks
     line "pr none"
     line "handoff none"
@@ -611,7 +634,16 @@ fi
 # <name>` when it names one with nothing beyond its base, which the pass
 # reads again. A branch with a commit beyond its base, an unmerged pull
 # request's included, is still refused, as is a link anywhere but the issue.
-if [ ! -s "$T/merged" ]; then
+if [ "$RKIND" = report ]; then
+    [ ! -s "$T/merged" ] || refuse "the holding is a report, but a pull request from ${BRANCH:-its branch} in $PR_REPO merged; a unit that produced one is not a report"
+    printf '%s' "$ROW" | jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' >/dev/null \
+        || refuse "the holding is a report, but its row links a pull request or holds a verified head; the unit's record expects a pull request"
+    [ -n "$URL" ] || refuse "the holding is a report, and teardown: $EVWORD carried no handoff link"
+    [[ $URL =~ $RE_URL ]] || refuse "the handoff link is not a GitHub comment link"
+    [ "${BASH_REMATCH[1]}" = "$REPO" ] || refuse "the handoff comment is in ${BASH_REMATCH[1]}, not the holding's $REPO"
+    line "branch none"
+    line "pr none"
+elif [ ! -s "$T/merged" ]; then
     if [ -n "$BRANCH" ]; then WHAT="no pull request from $BRANCH in $PR_REPO is merged"; else WHAT="the holding names no branch"; fi
     [ -n "$URL" ] || refuse "$WHAT, and teardown: $EVWORD carried no handoff link"
     [ -n "$INUM" ] || refuse "$WHAT, and the unit names no issue in $REPO for its handoff comment"
@@ -687,6 +719,24 @@ IDS=$(jq -nc --arg a "$TOPIC" --arg b "${JOB:-}" --arg c "${SID:-}" --arg d "${D
 NAMED=$(jq -r --argjson ids "$IDS" '[(.body // "") | [scan("[A-Za-z0-9._:-]+")][] | sub("[.:]+$"; "")] as $w
     | [$ids[] | select(. as $i | $w | index([$i]))] | first // ""' "$T/comment" 2>>"$T/jq.err") \
     || die2 "the handoff comment is not readable JSON"
+if [ "$RKIND" = report ]; then
+    # Posted by the coordinator, after the holding opened, and free of the
+    # instance's path and of anything shaped like a token.
+    ME=$(dc_with_deadline "$FETCH_SECS" "$GH" api user --jq .login 2>"$T/gh.err") \
+        || die2 "the coordinator's login could not be read: $(tail -1 "$T/gh.err")"
+    [ -n "$ME" ] || die2 "the coordinator's login could not be read"
+    jq -e --arg me "$ME" '((.user.login // "") | ascii_downcase) == ($me | ascii_downcase)' "$T/comment" >/dev/null \
+        || refuse "the handoff comment was not posted by the coordinator's own login"
+    DISPATCHED=$(printf '%s' "$ROW" | jq -r '.dispatched // ""')
+    [[ $DISPATCHED =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || refuse "the holding has no dispatch date to hold the comment's time against"
+    jq -e --arg d "${DISPATCHED}T00:00:00Z" '((.created_at // "") | strings) as $t | ($t | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and $t >= $d' "$T/comment" >/dev/null \
+        || refuse "the handoff comment was posted before the holding was dispatched on $DISPATCHED"
+    if [ -n "${IPATH:-}" ] && jq -e --arg p "$IPATH" '(.body // "") | contains($p)' "$T/comment" >/dev/null; then
+        refuse "the handoff comment names the instance's path; edit the comment to say what the work found and what remains"
+    fi
+    jq -e '(.body // "") | test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|Bearer [A-Za-z0-9._~+/=-]{20,}") | not' "$T/comment" >/dev/null \
+        || refuse "the handoff comment holds a token-shaped string; edit it out"
+fi
 [ -z "$NAMED" ] || refuse "the handoff comment names [$NAMED], which identifies the run behind it; edit the comment to say what the work found and what remains, in the repository's own terms"
 line "handoff $URL"
 line "dispatch $DISPATCH"

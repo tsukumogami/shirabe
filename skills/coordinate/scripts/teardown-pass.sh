@@ -21,8 +21,9 @@
 #            stopped or failed, and the listing shows no live pid; the
 #            listing's state isn't read), niwa still
 #            listing the instance by that name and path;
-#         3. re-inventory the instance (teardown-inventory.sh, unsealed);
-#            anything but durable refuses;
+#         3. (no inventory: niwa decides whether the instance may go, at the
+#            ask under --cleanup and at `niwa destroy`'s own loss scan
+#            otherwise);
 #         4. preserve, into <archive>/<topic>-<job id>/: every
 #            Claude Code project directory of the instance, whole, into
 #            claude-projects/<directory name>/ (below), the job's
@@ -186,7 +187,7 @@
 #   teardown-pass.sh run --cleanup --session <s> --keyseal <keyseal:seq:sha256>
 #       The same pass with niwa's own answer in place of the coordinator's
 #       (docs/designs/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
-#       and 4a are as above, step 3 (the inventory) is skipped, and steps 5 to
+#       and 4a are as above, and steps 5 to
 #       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
 #       and reads the removed, held or could-not-check answer. Removed (exit 0)
 #       is confirmed against both listings, and RESULT says done. Could-not-
@@ -650,7 +651,7 @@ fi
 if [ "$REMOVED" = 1 ]; then
     # Removed mode: the unit is already gone. Check that it is (neither
     # listing names it; a listing that can't be read refuses), then preserve
-    # what survives. There is no job to check and no instance to inventory,
+    # what survives. There is no job to check and no instance to read,
     # and nothing below this branch destroys or removes anything.
     NL=$(niwa_list) || refused "niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg p "$IPATH" 'type == "array" and (any(.[]; .path == $p) | not)' >/dev/null \
@@ -702,19 +703,9 @@ else
     NL=$(niwa_list) || refused "niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" '[.[] | select(.name == $n or .path == $p)] | length == 1 and .[0].name == $n and .[0].path == $p' >/dev/null \
         || refused "niwa no longer lists $INAME at $IPATH"
-
-    # With --cleanup niwa's own scan decides whether the instance may go, so
-    # the coordinator's inventory isn't asked.
-    if [ "$CLEANUP" = 0 ]; then
-        STEP=inventory
-        say "re-inventorying $IPATH"
-        bash "$HERE/teardown-inventory.sh" --topic "$TOPIC" --instance "$IPATH" >"$T/inv" 2>&1
-        case $? in
-            0) ;;
-            1) refused "the instance holds unique material now: $(grep -m1 '^unique' "$T/inv")" ;;
-            *) refused "the inventory reads an error: $(grep -m1 '^error' "$T/inv" || tail -1 "$T/inv")" ;;
-        esac
-    fi
+    # niwa's own scan decides whether the instance may go: the ask under
+    # --cleanup, `niwa destroy`'s loss scan otherwise. The coordinator reads
+    # no inventory of its own.
 fi
 
 # send_retired: the retired event (step 4a's), from what the pass already

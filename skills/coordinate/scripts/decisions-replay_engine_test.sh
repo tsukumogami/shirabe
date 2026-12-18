@@ -41,8 +41,7 @@
 # decision_evidence and not straight to escalate is pinned by
 # coordinate-template-structure_engine_test.sh; the teardown's removed route
 # is driven by teardown-pass_engine_test.sh, its routes pinned by the
-# structure suite and the gate's exits (with and without --absent-route) by
-# teardown-inventory_test.sh.
+# structure suite.
 #
 # Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.

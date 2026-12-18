@@ -4,7 +4,7 @@
 # The skeleton template is cut from coordinate.md: teardown,
 # teardown_handoff, destroy, teardown_confirm and teardown_defect unchanged,
 # with record and surface as terminal stand-ins. koto, its session
-# store and coord-log.sh are real, and so are the inventory, the verdict, the
+# store and coord-log.sh are real, and so are the locator, the verdict, the
 # pass and the confirm check. niwa, claude, gh and the record's
 # state-holding.sh are stand-ins over a stand-in instance (a clone of a local
 # origin) and a stand-in Claude Code job (a job directory, a transcript and a
@@ -25,8 +25,7 @@
 # removes nothing. teardown_handoff refuses to surface, nothing removed and
 # teardown_topic cleared, when the pull request isn't merged (the seal's other
 # refusals are teardown-handoff_test.sh's). The pass refuses a key seal that
-# isn't the verdict's, a pull request no longer merged, unique material
-# since the inventory, and a job that since the verdict took a live pid, whose state file
+# isn't the verdict's, a pull request no longer merged, and a job that since the verdict took a live pid, whose state file
 # reads working, or that left the listing (the listing's state alone, which Claude Code
 # 2.1.309 reports as working for every job, changes nothing); it
 # reports incomplete when the removal fails after the destroy; and
@@ -37,7 +36,7 @@
 # entry.
 #
 # A unit torn down outside the pass (`teardown: removed`, its instance and
-# job gone): the inventory seals absent and the run reaches destroy with a
+# job gone): the locator answers absent and the run reaches destroy with a
 # `removed yes` verdict whose instance path comes from the worker's koto
 # session, or from a transcript's cwd when there is none; the pass archives
 # the surviving project directory (transcript and subagents) and the koto
@@ -96,7 +95,7 @@ PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
 for f in teardown-ask.sh teardown-act.sh unit-files.sh; do cp "$HERE/$f" "$S/$f"; done
-for f in dispatch-common.sh archive-common.sh teardown-inventory.sh inventory-common.sh github-refs.sh coord-log.sh \
+for f in dispatch-common.sh archive-common.sh github-refs.sh coord-log.sh \
     coord-verdict.sh teardown-handoff.sh teardown-locate.sh teardown-pass.sh teardown-defect.sh teardown-row-gate.sh unit-cost.sh; do
     cp "$HERE/$f" "$S/$f"
 done
@@ -457,14 +456,6 @@ has "and says which" "$(tail -1 "$T/pass.out")" "acme/widgets#600 is not merged"
 nothing_removed "a pull request no longer merged"
 tick --with-data '{"destroyed":"defect","pass_exit":"1","pass_last":"teardown-pass: refused"}'
 eq  "a refused pass is a defect: it goes to record by way of teardown_defect" "record 1" "$(at) $(visits_to teardown_defect | grep -c .)"
-
-fixture
-start
-stopped
-KSEAL=$(handover | sed -n 's/^keyseal //p')
-printf 'x\n' >>"$INST/repo/a.txt"
-eq  "unique material since the inventory: the pass refuses" 1 "$(agent_pass "$KSEAL")"
-nothing_removed "unique material since the inventory"
 
 fixture
 start

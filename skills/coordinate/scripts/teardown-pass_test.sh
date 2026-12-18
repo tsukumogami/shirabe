@@ -185,7 +185,7 @@ refused "removed yes with a job id that isn't one" "job id is not a job id"
 # Whole passes, and the cost capture inside them.
 #
 # A second plugin tree with the real pass, its libraries and
-# unit-cost.sh; stand-ins for the verdict reader, the inventory and the record
+# unit-cost.sh; stand-ins for the verdict reader and the record
 # scripts the capture calls (run facts, the Holdings row, the entry list and
 # the post, which goes through the stand-in gh). niwa, claude and gh log every
 # call to one file, so the order of the POST and the destroy can be read.
@@ -196,7 +196,6 @@ B2="$T/bin2"
 mkdir -p "$P2" "$B2"
 cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$P2/"
 cp "$S/teardown-handoff.sh" "$P2/"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$P2/teardown-inventory.sh"
 cat >"$P2/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = run-facts ] || exit 64
@@ -1382,7 +1381,7 @@ eq_ "a removed handoff none verdict with no pr line: refused" \
 # ---------------------------------------------------------------------------
 # A stopped unit that ended with no pull request (shirabe#1075): the verdict
 # says `pr none` beside a handoff link on the unit's issue and a branch line.
-# The pass re-reads the comment and the branch, re-inventories, archives and
+# The pass re-reads the comment and the branch, archives and
 # destroys as for any stopped unit; check confirms it with a reason that ends
 # saying nothing merged and naming the handoff, which --retire reads.
 echo "== a stopped unit that ended with no pull request =="

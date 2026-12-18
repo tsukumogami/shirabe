@@ -52,7 +52,6 @@ class	engine	skills/coordinate/scripts/report-questions.sh
 class	engine	skills/coordinate/scripts/report-source.sh
 class	engine	skills/coordinate/scripts/start-check.sh
 class	engine	skills/coordinate/scripts/teardown-handoff.sh
-class	engine	skills/coordinate/scripts/teardown-inventory.sh
 class	engine	skills/coordinate/scripts/teardown-pass.sh
 class	engine	skills/coordinate/scripts/take-check.sh
 class	engine	skills/coordinate/scripts/teardown-questions.sh

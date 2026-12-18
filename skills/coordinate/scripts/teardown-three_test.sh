@@ -83,6 +83,16 @@ case "$1" in
                 rm -rf "$SCRATCH/inst/w9"
                 jq -c 'map(select(.name != "tsuku+w9"))' "$STUB/niwa.json" >"$STUB/niwa.tmp" && mv "$STUB/niwa.tmp" "$STUB/niwa.json"
                 echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"8f7931b6"},"records":[{"name":"agent-entry","outcome":"already-gone"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
+            tsuku+w11)
+                # What the pass wrote before it asked: the unit's file list.
+                if [ -f "$KOTO_STORE/context/$SR/coord/unit_files/w11" ]; then
+                    echo "unit_files at the ask: $(tr '\n' ' ' <"$KOTO_STORE/context/$SR/coord/unit_files/w11")" >>"$STUB/log"
+                else
+                    echo "unit_files at the ask: none" >>"$STUB/log"
+                fi
+                rm -rf "$SCRATCH/inst/w11"
+                jq -c 'map(select(.name != "tsuku+w11"))' "$STUB/niwa.json" >"$STUB/niwa.tmp" && mv "$STUB/niwa.tmp" "$STUB/niwa.json"
+                echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"3c2d1e0f"},"records":[{"name":"agent-entry","outcome":"already-gone"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
             tsuku+w10)
                 echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w10: 7a1d3e5f9b20"}],"records":[{"name":"agent-entry","outcome":"already-gone"}],"removal_answer":"held"}'; exit 1 ;;
             *) violate "name $name" ;;
@@ -103,6 +113,8 @@ case "$*" in
     "pr view 600 --repo acme/widgets --json state,mergeCommit"|"pr view 601 --repo acme/widgets --json state,mergeCommit"|"pr view 602 --repo acme/widgets --json state,mergeCommit")
         echo '{"state":"MERGED","mergeCommit":{"oid":"0123456789012345678901234567890123456789"}}' ;;
     "api repos/acme/widgets/issues/comments/"[123]) echo '{"body":"handed off"}' ;;
+    "pr list --repo acme/widgets --head feat/w11 "*)
+        echo '[{"headRepositoryOwner":{"login":"acme"},"files":[{"path":"notes/w11.md"},{"path":"docs/w11.md"}]}]' ;;
     *) exec "$TESTDATA_GH" "$@" ;;
 esac
 EOF
@@ -259,6 +271,30 @@ case "$HELD10" in *7a1d3e5f9b20*) ok "the record entry names the unpushed commit
 eq "the held answer is stored with its item" "held 1" \
     "$(jq -r '"\(.answer) \(.losses | length)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 case " $(rows) " in *" w10 "*) ok "its row stays in the record" ;; *) bad "its row stays in the record" "$(rows)" ;; esac
+
+echo "== w11, a stopped worker the pass lists files for before it asks =="
+# The pass writes coord/unit_files/<topic> (unit-files.sh) before the first
+# ask, so an act that has to commit a held unit's work finds the list; niwa's
+# stand-in records what the key held when it was asked. The same pass is the
+# hand-removed case beside w9: niwa's own answer says the agent entry was
+# already gone, and the row retires like a removal.
+nojob_unit w11 3
+holding w11 '{"branch":"feat/w11","verified_head":"3333333333333333333333333333333333333333","pull_request":""}' >"$T/w11-row.json"
+hw --topic w11 --row-file "$T/w11-row.json" >/dev/null 2>&1
+export SR KOTO_STORE
+eq "before: no file list exists for it" "" "$(ls "$KOTO_STORE/context/$SR/coord/unit_files" 2>/dev/null | grep -x w11)"
+pass w11
+case "$LAST" in "teardown-pass: done"*) ok "w11: the pass prints done"; eq "w11: exits 0" 0 "$RC" ;; *) bad "w11: the pass prints done" "$RC $LAST $ERR" ;; esac
+eq "w11: the file list was there when niwa was asked, one line per file of its pull requests" \
+    "unit_files at the ask: widgets/docs/w11.md widgets/notes/w11.md " "$(grep '^unit_files at the ask' "$STUB/log")"
+eq "w11: the list stays in the record after the pass" "widgets/docs/w11.md widgets/notes/w11.md" \
+    "$(koto context get "$SR" coord/unit_files/w11 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+eq "w11: niwa's already-gone agent entry reads as a removal, not a defect" removed \
+    "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json" 2>/dev/null)"
+(cd "$T/ws" && VERDICT_FILE="$T/v-w11" bash "$PLUGIN/teardown-pass.sh" check --session "$SR" --topic w11) >"$T/check.out" 2>&1
+eq "w11: the check confirms its teardown" 0 "$?"
+(cd "$T/ws" && VERDICT_FILE="$T/v-w11" hw --topic w11 --retire) >"$T/retire.out" 2>"$T/retire.err"
+eq "w11: --retire takes its row out of the record" "0 w6 w7 w10" "$? $(rows)"
 
 echo "== a verdict with no job and a job now listed is refused =="
 unit_back=$(jq -c --arg p "$T/inst/w10" '. + [{id: "9a8b7c6d", cwd: $p, sessionId: "9a8b7c6d-6184-4a48", state: "done"}]' "$STUB/agents.json")

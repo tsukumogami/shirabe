@@ -83,7 +83,6 @@ cost	decision-archive_test.sh	191
 cost	state-decision_test.sh	186
 cost	decisions-replay_engine_test.sh	176
 cost	unit-cost_test.sh	164
-cost	teardown-inventory_test.sh	154
 cost	land-check_test.sh	141
 cost	state-confirm_test.sh	157
 cost	roadmap-status_test.sh	135
