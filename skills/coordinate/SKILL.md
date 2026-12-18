@@ -45,13 +45,9 @@ named below are in `scripts/`.
 - A question addressed to you gets a decision entry before the run moves
   on; a typed reply or rule isn't the owner's word (`references/loop.md`).
 - Never run a cleanup or cancel verb against a session this run didn't open,
-  and never `koto next --to`, except on a run this session opened, after a
-  decision entry recorded in that run names the state it moves to: `koto
-  decisions record <run> --kind judgment --outcome settled --subject
-  "what=transition <state>"`, its reason what settled it. That is the run
-  owner's own step for a wedged run, and the escalation target decides it;
-  every check refuses a `--to` that cites no such entry, or that lands on
-  another session's run. A takeover acts only on the run it took over.
+  and never `koto next --to`, except on a run you opened, after a decision
+  entry in it names the target state; the escalation target decides it. A
+  takeover acts only on the run it took over.
 
 ## Starting
 
@@ -81,8 +77,7 @@ host; add `--trust-template` only when the operator says so.
 3. **Open.**
    `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh --plugin-root ${CLAUDE_PLUGIN_ROOT} "$ARGS_DIR/args.json"`.
    It prints `key=value` lines; keep `session=` and `role=`. Keep its stderr:
-   a takeover, import, carry or refusal prints there what to do before the
-   first tick. `ask=<setting>` means ask the person once (for `role`, with no
+   it says what to do before the first tick. `ask=<setting>` means ask the person once (for `role`, with no
    recommendation) and start again with it, from step 2: the opener consumes
    the args file.
 
@@ -124,8 +119,7 @@ holds your role; read its list and the shared one.
 - Run one lane: the roadmap's features or the rotation your scope names.
   Anything outside it goes to your reviewer as a proposal.
 - Dispatch and brief the workers your lane's units need.
-- Review your workers' pull requests at your land step, then merge and tear
-  down per `references/loop.md`, "The Manager's Standing Procedure".
+- Follow "The Manager's Standing Procedure" (`references/loop.md`).
 - Send every pull request you author to your reviewer before it merges.
 - Report your lane's worker pull requests to your reviewer by link: ready
   ones in your verify report, every one merged since your last report.

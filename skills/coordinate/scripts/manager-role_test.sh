@@ -71,7 +71,7 @@ has "a brief's explicit narrowing or the parent's word still decides" "$SECTION"
 # move on a run it opened, citing its own recorded decision naming the state.
 RULES=$(tr '\n' ' ' < "$SKILL" | tr -s ' ')
 has "SKILL.md allows only a --to on a run this session opened that cites its decision" "$RULES" \
-    "except on a run this session opened, after a decision entry recorded in that run names the state it moves to"
+    "except on a run you opened, after a decision entry in it names the target state"
 has "  ... and says the escalation target decides it" "$RULES" \
     "the escalation target decides it"
 

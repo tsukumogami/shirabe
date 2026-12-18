@@ -104,9 +104,9 @@ one_line() {
 under_tmpdir() {
     local base dir links
     [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] || return 1
-    # GNU stat first: its `-f` is filesystem status, so BSD's `-f %l` would
-    # succeed there with the wrong number. BSD stat has no -c.
-    links=$(stat -c %h "$1" 2> /dev/null || stat -f %l "$1" 2> /dev/null) || return 1
+    # The link count is `ls -l`'s second field (POSIX), the same on GNU and
+    # BSD, where stat's flags differ.
+    links=$(ls -ld -- "$1" 2> /dev/null | awk '{ print $2 }') || return 1
     [ "$links" = 1 ] || return 1
     base=$(cd "${TMPDIR:-/tmp}" 2> /dev/null && pwd -P) || return 1
     dir=$(cd "$(dirname "$1")" 2> /dev/null && pwd -P) || return 1

@@ -611,7 +611,8 @@ directed-since)
         # its decider the run's session as koto observed it, in the state the
         # move left, before the move, whose subject is `transition <the state
         # it moved to>`.
-        DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || die "no readable decisions for $SESSION"
+        # Decisions that can't be read cite nothing: every --to is reported.
+        DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || DEC='{}'
         OUT=$(printf '%s\n' "$OUT" | while read -r seq edge; do
             f=${edge%%->*} t=${edge#*->}
             jq -e --arg s "$SESSION" --arg f "$f" --arg w "transition $t" --argjson n "$seq" '
