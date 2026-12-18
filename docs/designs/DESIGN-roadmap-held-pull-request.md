@@ -4,32 +4,32 @@ status: Planned
 problem: |
   With the one-login setting on, a claim counts only while a pull request
   closing the unit's issue is open, and the coordinator opens no such pull
-  request for the roadmap it drives. Its start reads only the roadmap's
-  status and this host's sessions, its roadmap edits are short-lived pull
-  requests that close nothing, and its close-out writes nothing on GitHub.
-  The coordinator needs a take step, a held pull request kept current for
-  weeks, a close-out that ends in that pull request merging, and a hand-back
-  that ends it, all built from the per-unit held pull request's parts.
+  request for the roadmap it drives. Its take assigns the roadmap's issue
+  and opens a held pull request for each milestone it takes, but none for
+  the roadmap itself, and its close-out writes nothing on GitHub. The
+  coordinator needs a held pull request for the roadmap, opened at the take,
+  kept current for weeks, merged last at close-out, and guarded at the
+  hand-back, all built from the held pull request scripts already in place.
 decision: |
-  The roadmap's held pull request is the per-unit held pull request opened
-  at roadmap level. It opens empty when a manager takes the roadmap, is
-  refreshed by GitHub merging the default branch into it after each
-  confirmed roadmap edit, gets the roadmap's move to Done at close-out, and
-  merges last under a merge grant once the roadmap at the default branch's
-  head shows every milestone closed and every milestone's held pull request,
-  beside it in the same repository, has merged. Each milestone's done edit
-  rides that milestone's held pull request; reopens keep their own pull
-  requests. One new script, roadmap-held.sh (take, check, refresh,
-  close-out, hand-back), composes the per-unit and assignment scripts and is
-  called from narrow additions to the coordinator's template.
+  The roadmap's held pull request is opened by the same opener the
+  milestones use, on branch docs/roadmap-<n> in the roadmap's repository,
+  right after the roadmap's take, and recorded in coord/held.json as the
+  milestones' are. It stays an empty draft, is refreshed by GitHub merging
+  the default branch into it, gets the roadmap's move to Done at close-out,
+  and merges last under the run's merge grant once every milestone closes
+  and every milestone's held pull request has merged. One new script,
+  roadmap-held.sh (take, check, refresh, close-out, hand-back), composes the
+  held scripts and is called from four new check states in the
+  coordinator's template; the existing release states close the pull
+  request at a hand-back unchanged.
 rationale: |
   An empty diff can't conflict and keeps milestone progress on the default
   branch, while the Done move is the one roadmap edit that is only correct at
   the end, so carrying it makes the merge record the roadmap's end and close
   its issue. GitHub's update-branch merges without a clone or a force push,
-  pinned to the expected head. A separate script keeps the shared files this
-  effort's other milestones edit to added states and calls, and reusing the
-  per-unit scripts keeps one mechanism.
+  pinned to the expected head. Reusing the opener, the closing-link read,
+  the race check, the release and the record keeps one mechanism, and check
+  states that seal a verdict keep every route deterministic.
 upstream: docs/prds/PRD-roadmap-held-pull-request.md
 decision_provenance: inline-resolved
 ---
@@ -42,119 +42,88 @@ Planned
 
 ## Context and Problem Statement
 
-A manager is a `/coordinate` session at roadmap scope. Today its start runs
-`start-check.sh`, which only checks that the roadmap on the default branch
-reads `status: Active`; it then finds its record among this host's koto
-sessions and job files. Nothing it does is visible on GitHub until it opens
-its first roadmap edit, and those edits (`roadmap-status.sh`, on
-`coordinate/roadmap-status-*`, `-verdict-*` and `-reopen-*` branches) are
-one pull request each that merges when reviewed and closes no issue. Its
-close-out (`roadmap_close`, `closeout-read.sh`) reads blockers and ends the
-run; "closing writes nothing on GitHub", and the roadmap's own move to Done
-has been left to the author.
+A manager is a `/coordinate` session at roadmap scope. Its start runs
+`start-check.sh`, which checks the roadmap on the default branch reads
+`status: Active` and stores the roadmap's own issue (its frontmatter
+`issue:`) as the session key `coord/roadmap_issue`. Its take,
+`take-check.sh roadmap` in the `take_roadmap` state, reads that issue
+through `scripts/unit-claim.sh` and, with the setting on, through
+`skills/execute/scripts/held/held-read.sh`, so a roadmap another fleet's
+pull request holds is already declined there (`take-held`, to
+`done_declined`). A free issue is assigned in `take_roadmap_write`.
 
-The earlier work this design rests on changes three things. Roadmaps and
-milestones get issues. Assignment becomes the claim: a manager taking a
-roadmap assigns the roadmap's issue, and a clean hand-back unassigns it.
-And with the one-login setting on, the per-unit held pull request work
-makes a claim count only while a pull request closing the issue is open,
-gives each fleet a record of the pull requests it opened (held, withdrawn,
-released, merged, keyed by issue), opens an early draft pull request with
-an empty commit when a unit is taken, settles two openers by number (the
-lower number keeps the unit), and turns the plan's coordination pull
-request into that held pull request, merging after the plan's other pull
-requests.
+Milestones are held already. With the setting on (`scripts/held-setting.sh`
+prints `held=on`), `take_milestone_write` runs `held-open.sh` on branch
+`docs/milestone-<n>` once the milestone's assignment is confirmed, and
+records the pull request in `coord/held.json` (`{"<issue ref>": "<pr
+ref>"}`). Every release state (`release_roadmap_stopped`,
+`release_roadmap_handed_over`, `release_roadmap_declined`,
+`release_milestone`) runs `take-check.sh release`, which, once the login is
+off the issue and the setting reads on, closes the pull request
+`coord/held.json` names for that issue through `held-release.sh`. A
+milestone with no claim of its own reads its parent's: `held-read.sh`
+follows the issue's sub-issue parent and prints the roadmap's closing pull
+requests with ` via=roadmap`. A milestone's done edit rides its held pull
+request through `roadmap-status.sh`'s `held_confirm`, which commits the edit
+onto that pull request and marks it ready.
 
-Milestones are already held that way. A milestone's issue lives in the
-repository that holds the roadmap, as a GitHub sub-issue of the roadmap's
-issue. With the setting on, taking a milestone opens a draft pull request in
-that repository which closes the milestone's issue, touches only that
-milestone's section of the roadmap until the end, then carries the
-milestone's done edit and merges when the milestone is done. A milestone
-with no claim of its own reads its parent's: the per-unit reading follows
-the issue's parent and reports the roadmap's held pull request as the claim.
+What's missing is the roadmap level: no pull request closes the roadmap's
+issue, so nothing on GitHub holds the roadmap and a milestone's inherited
+reading has nothing to read. The requirements this design answers:
 
-What's missing is the roadmap level. The requirements this design answers:
-
-- With the setting on, taking a roadmap assigns its issue and opens one
-  draft pull request in the roadmap's repository that closes it, listed as
-  held in the fleet's record, before any dispatch; a failure part way
-  through is finished by running the take again (PRD R2).
+- With the setting on, taking a roadmap opens one draft pull request in the
+  roadmap's repository that closes its issue, listed as held in the fleet's
+  record, before any dispatch; running the take again finishes a take that
+  failed part way (PRD R2).
 - A closing pull request the record doesn't list means the roadmap is held
-  elsewhere: decline, print its URL, write nothing (R3). One the record
-  lists is resumed, which is how a successor in the same fleet inherits it
-  (R4). Two takers settle by number, re-read right after opening and before
-  the first dispatch (R5). An unreadable record, a failed read or an issue
-  assigned to another account all count as not this fleet's (R6, R16).
-- The held pull request carries the per-unit early content and nothing that
+  elsewhere, and two openers settle by number (R3, R5). `take_roadmap`'s
+  held read and `held-open.sh`'s own reuse and race read already do both;
+  a successor in the same fleet resumes the recorded pull request (R4).
+- The held pull request carries the opener's early content and nothing that
   names a tool, fleet, run or session, and its diff stays empty until
-  close-out (R7).
-- Milestone status keeps changing only through checked verdicts: a
-  milestone's done edit lands when its held pull request merges, and
-  reopens and drops land as their own pull requests. The roadmap's held
-  pull request carries none of them and touches only the roadmap's own
-  status (R8).
-- After each confirmed merge of a milestone's held pull request or a roadmap
-  edit, and before close-out, the default branch is merged into the held
-  branch, never rebased or force-pushed (R9).
-- Close-out, once every milestone closes, no milestone's held pull request
-  is open and no edit is pending, commits the
-  roadmap's own move to Done on the held branch, marks it ready, and merges
-  it through the capstone's merge-last step under a recorded merge grant,
-  else leaves it ready for whoever merges roadmap changes (R10). A ready
-  pull request that stops qualifying goes back to draft (R12). The held pull
-  request is never ready without the Done commit on its branch: it stays a
-  draft from the take until close-out has committed the move to Done, and
-  `check` returns it to draft before it writes the revert. A ready held pull
-  request is therefore always a finished one, so shirabe's lifecycle check,
-  which reads a ready pull request carrying a plan as finished work, never
-  sees one still in flight.
-- The manager reads the held pull request before each dispatch, after each
-  confirmed edit and at close-out, and stops if it was closed, merged early
-  or no longer closes the issue (R11).
-- A clean hand-back, refused while a verdict is owed or an edit is pending,
-  closes the held pull request without a comment, marks it released, and
-  unassigns the issue, in that order, resumable (R13); the next manager
-  needs only GitHub (R14).
-- One mechanism: every pull request open, read, withdrawal, release and
-  merge goes through the per-unit work's scripts (R15). Each step is a
-  script with documented exits, `key=value` output and a `next=` line on
-  failure (R17). Nothing else is written to GitHub (R18).
-- With the setting off nothing changes, and a manager that sees the setting
-  change mid-roadmap stops and says so (R1).
+  close-out (R7). It touches only the roadmap's own frontmatter `status` and
+  `## Status` section (R8).
+- The default branch is merged into the held branch, never rebased or
+  force-pushed (R9).
+- Close-out, once every milestone closes and no milestone's held pull
+  request is open, commits the Done move on the held branch, marks it
+  ready, and merges it under the merge grant, else leaves it ready for a
+  person (R10). A ready pull request that stops qualifying goes back to
+  draft (R12), and it is never ready without the Done commit.
+- The manager reads the held pull request before each dispatch and at
+  close-out, and stops if it was closed, merged early or no longer closes
+  the issue (R11).
+- A clean hand-back is refused while a verdict is owed or a roadmap edit is
+  pending (R13).
+- Every step is a script with documented exits, `key=value` output and a
+  `next=` line on failure (R17), and nothing else is written to GitHub
+  (R18). With the setting off nothing changes (R1).
 
 ## Decision Drivers
 
-- **Reuse, not a second mechanism.** Opening, reading, withdrawing,
-  releasing and merging a held pull request already exist in the per-unit
-  work; the roadmap adds a gate input and call sites, nothing parallel.
-- **Narrow shared-file changes.** `koto-templates/coordinate.md`,
-  `pick-facts.sh` and `roadmap-status.sh` are edited by every milestone of
-  this effort. This change adds states and calls; it removes or renames no
-  state, evidence field, script output line or pick-facts field, and it
-  sits on the take and hand-back states the assignment work adds.
+- **Reuse, not a second mechanism.** Opening, reading, the race check,
+  release and the merged mark already exist under
+  `skills/execute/scripts/held/`; the roadmap adds call sites, nothing
+  parallel.
+- **Narrow template changes.** `koto-templates/coordinate.md` gains states;
+  it removes or renames no state, evidence field or script output line, and
+  `pick-facts.sh`, `roadmap-status.sh`, `take-check.sh` and
+  `closeout-read.sh` are not edited.
 - **Progress stays on the default branch.** The milestones' held pull
   requests and the reopen edits keep their flow; the roadmap's held pull
   request must not delay them, and it shares their repository.
-- **Deterministic on the happy path.** Each step a script whose exit code a
-  template gate routes on, with no agent judgement unless something fails.
+- **Deterministic on the happy path.** Each step a check state whose sealed
+  verdict a gate routes on, with no agent judgement unless something fails.
 - **Fail toward not working.** Anything unknown is someone else's.
 - **Nothing names the toolkit on GitHub.** No body lines, markers or
-  comments, so the gate can't read GitHub text: it reads the record and the
-  roadmap file.
-- **No local clone needed.** The coordinator works through the GitHub API
-  for roadmap edits today; the held branch should be kept the same way.
+  comments; the commits this work writes carry fixed plain messages.
+- **No local clone needed.** Every write goes through the GitHub API.
 
 ## Considered Options
 
 ### Decision 1: what the held pull request carries, and when
 
 Resolved inline.
-
-The held pull request is opened by the per-unit opener with its early
-content (title from the issue, a body saying it closes the issue, one empty
-commit). The question is what it carries afterwards. This was resolved
-inline.
 
 **Chosen: nothing until close-out, then the roadmap's own move to Done.**
 The diff stays empty while milestones land, so it can't conflict and its
@@ -167,74 +136,70 @@ in one place, reviewed like any other roadmap edit.
 
 - *Carry the Done move from the start.* Rejected: the roadmap's own
   validation flags a roadmap at Done while a milestone is open, so the held
-  pull request's checks would fail for the roadmap's whole life and it
-  would never read as mergeable.
-- *Carry every milestone's done edit.* Rejected: each milestone's own held
-  pull request already carries it and merges when that milestone is done;
-  moving it here would hold milestone progress back until the end, which R8
-  forbids.
+  pull request's checks would fail for the roadmap's whole life.
+- *Carry every milestone's done edit.* Rejected: each milestone's held pull
+  request already carries it through `held_confirm` and merges when that
+  milestone is done; moving it here would hold milestone progress back.
 - *Stay empty and merge empty.* Rejected: the roadmap's end would be
-  recorded nowhere, and the roadmap's status would still need a separate
-  edit after the issue closed.
+  recorded nowhere.
 
 ### Decision 2: how the held branch is kept current
 
 Resolved inline.
 
-The held branch must be mergeable over weeks while milestones' held pull
-requests and reopen edits land on the default branch.
+**Chosen: GitHub's update-branch call, pinned to the expected head, run
+when the branch is behind.** `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch`
+with `expected_head_sha` merges the default branch into the held branch.
+It's a merge, never a rebase, needs no clone, and a head that moved under
+it is refused (422) rather than overwritten. The refresh first compares the
+default branch with the held head and calls nothing when the head already
+contains it; otherwise it calls update-branch and polls the pull request's
+head until it moves or a bounded wait runs out, and a timeout is a
+way-forward line, not a stop.
 
-**Chosen: GitHub's update-branch call, pinned to the expected head.** After
-each confirmed merge of a milestone's held pull request or a roadmap edit,
-and once more before the close-out commit, the
-manager asks GitHub to merge the default branch into the held branch
-(`PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` with
-`expected_head_sha`). It's a merge, never a rebase, needs no clone, and a
-head that moved under it is refused (422) rather than overwritten. The call
-is asynchronous; the refresh step polls the pull request's head until it
-moves or a bounded wait runs out, and a timeout is a way-forward line, not a
-failure that stops the roadmap.
+The refresh runs at every held check before a dispatch and once more at
+close-out. A milestone's done edit is confirmed by `roadmap-status.sh
+--confirm`, which the agent runs from directive prose, not from a template
+state, so there is no confirm state to hang a refresh on; the next dispatch
+or the close-out, whichever comes first, is the next point a deterministic
+step runs, and comparing first makes the call free when nothing landed.
 
 **Alternatives considered:**
 
 - *Merge locally and push.* Rejected: the coordinator holds no clone of the
-  roadmap's repository today, and a push from a stale clone is the route to
-  the force push R9 rules out.
-- *Refresh only at close-out.* Rejected: an empty diff never conflicts, but
-  a repository that requires branches to be up to date reports the pull
-  request as behind the whole time, which reads as not mergeable to a
-  reviewer following progress; refreshing after each edit costs one check
-  run per edit and keeps it current.
-- *`gh pr update-branch --rebase`.* Rejected: it rewrites the branch on
-  GitHub's side, and a rebase drops an empty commit.
+  roadmap's repository, and a push from a stale clone is the route to the
+  force push R9 rules out.
+- *Refresh only at close-out.* Rejected: a repository that requires
+  branches to be up to date reports the pull request as behind the whole
+  time.
+- *Update-branch with rebase.* Rejected: it rewrites the branch on GitHub's
+  side.
 
 ### Decision 3: where the steps live
 
 Resolved inline.
 
-The take, the reads, the refresh, the close-out and the hand-back need a
-home.
+**Chosen: one new coordinator script,
+`skills/coordinate/scripts/roadmap-held.sh`, with one subcommand per step,
+run as the default action of four new check states.** Its subcommands are
+`take`, `check`, `refresh`, `close-out` and `hand-back`. Each composes the
+held scripts and adds only the roadmap-specific parts: the roadmap's issue
+from `coord/roadmap_issue`, the milestone predicate, the sub-issue read and
+the Done commit. With `--seal` it prints one sealed verdict token, the
+template's check-state pattern; without it, it prints `key=value` lines and
+exits with the codes below, which is how tests and a person run it.
 
-**Chosen: one new coordinator script, `roadmap-held.sh`, with one
-subcommand per step, called from narrow template additions.** Its
-subcommands are `take`, `check`, `refresh`, `close-out` and `hand-back`.
-Each composes the per-unit scripts (setting read, record read and write,
-opener, closing-pull-request read, withdraw, release, merge-last step) and
-the assignment scripts, and adds only the roadmap-specific parts: locating
-the roadmap's issue and repository, the milestone predicate, and the Done
-commit. The template gains a `roadmap_held_take` state after the assignment
-work's `take_roadmap_write`, a held check in `dispatch_check` and after
-`roadmap_status`'s confirm, a `roadmap_held_close` state between
-`roadmap_close` and `roadmap_close_step`, and a hand-back gate in
-`teardown_handoff` before the assignment work's release.
+`take-check.sh` already closes the roadmap's held pull request at every
+roadmap release state, because it releases whatever `coord/held.json` names
+for the roadmap's issue. So `hand-back` closes nothing: it is only the gate
+that refuses a hand-back while a verdict is owed or an edit is pending.
 
 **Alternatives considered:**
 
-- *Fold the steps into `roadmap-status.sh` and `closeout-read.sh`.*
-  Rejected: both are shared with the other milestones of this effort, and
-  growing them widens every concurrent change; `closeout-read.sh` is a
-  read whose output other states route on, and adding writes to it changes
-  its contract.
+- *Fold the steps into `take-check.sh` and `closeout-read.sh`.* Rejected:
+  `closeout-read.sh` is a read other states route on, and adding writes to
+  it changes its contract; `take-check.sh` is the assignment's script, and
+  the refresh, close-out and return to draft are not assignment.
 - *Prose steps the agent runs.* Rejected: R17 needs scripts whose exits a
   gate routes on.
 
@@ -242,363 +207,268 @@ work's `take_roadmap_write`, a held check in `dispatch_check` and after
 
 Resolved inline.
 
-Close-out must know every milestone closes and every milestone's held pull
-request has merged, and must write one file change onto the held branch.
-
-**Chosen: close-out runs after `closeout-read.sh` reads ready, re-reads
-milestone statuses from the roadmap at the default branch's head, and
-writes the Done move through the contents API.** `closeout-read.sh`'s ready
-already means no verdict owed, no feature open, no side effect pending; the
-close-out repeats the milestone check against the file at the default
-branch's head (the same reading `roadmap-status.sh` uses: Done or Dropped on
-v2 and v3, Verified or Dropped on v4) so the predicate is the roadmap's own,
-not the record's, and lists the roadmap issue's sub-issues and reads each
-one's closing pull requests through the per-unit reader (`held-read.sh`),
-so there is one reader of closing pull requests, and a milestone whose held pull request hasn't merged
-holds the roadmap open even when the file already reads it closed. It then refreshes the branch, reads the roadmap file at
-the held branch's head, applies `shirabe transition`'s Active-to-Done change
-to that content, and writes it with one contents-API `PUT` carrying the
+**Chosen: close-out runs after `closeout-read.sh` reads ready, re-reads the
+milestones from the roadmap at the default branch, reads the roadmap issue's
+sub-issues, and writes the Done move through the contents API.**
+`closeout-read.sh`'s ready already means no verdict owed, no milestone
+open, no side effect pending. Close-out repeats the milestone check against
+the file on the default branch (`lib_roadmap_features`, the reading
+`closeout-read.sh` uses) and lists the roadmap issue's sub-issues: an open
+one refuses, named with its own open closing pull request from
+`held-read.sh`, so a milestone whose held pull request hasn't merged holds
+the roadmap open even when the file already reads it closed. It then
+refreshes, reads the roadmap at the held head, and writes the Done move with
+`held-lib.sh`'s `hl_contents_commit`, one contents-API `PUT` carrying the
 file's blob sha, so a concurrent change is refused rather than overwritten.
-The merge-last step then runs with that predicate as its "merged after
-everything else" condition: every milestone's held pull request in the same
-repository has merged before the roadmap's does.
 
 **Alternatives considered:**
 
 - *Trust the record's verdict list.* Rejected: the record can be stale or
   missing for a successor, and the roadmap file is what reviewers read.
 - *Open a separate Done edit through `roadmap-status.sh`.* Rejected: it
-  would land the roadmap's end on a pull request that closes nothing and
-  leave the held pull request merging empty.
+  would land the roadmap's end on a pull request that closes nothing.
 
 ## Decision Outcome
 
-The roadmap's held pull request is the per-unit held pull request opened at
-roadmap level: opened empty at take, refreshed by merging the default branch
-into it after each confirmed merge, given the roadmap's move to Done
-at close-out, and merged last through the capstone's merge-last step once
-the roadmap file at the default branch's head shows every milestone closed
-and every milestone's held pull request has merged. It sits in the roadmap's
-repository beside the milestones' held pull requests: each of those closes
-one milestone's sub-issue, carries that milestone's done edit and merges
-when the milestone is done; the roadmap's closes the parent issue, carries
-only the roadmap's own move to Done, and merges after all of them. Reopens
-keep their own pull requests. All of it runs from one new script,
-`roadmap-held.sh`, whose subcommands compose the per-unit and assignment
-scripts, called from five narrow additions to the coordinator's template.
+The roadmap's held pull request is opened at the take by `held-open.sh` on
+`docs/roadmap-<n>`, beside the milestones' held pull requests in the
+roadmap's repository, and recorded in `coord/held.json` under the roadmap's
+issue. It stays an empty draft, refreshed by GitHub merging the default
+branch into it before each dispatch when it is behind, carries only the
+roadmap's move to Done from close-out, and merges after every milestone's
+held pull request under the run's merge grant. Each milestone's held pull
+request closes one sub-issue, carries that milestone's done edit and merges
+when the milestone is done; reopens keep their own pull requests.
 
-This answers the three questions the work was framed around. The held pull
-request contains nothing until the last milestone closes, then the
-roadmap's status line moving to Done. It stays mergeable because its diff
-is empty and GitHub merges the default branch into it after each edit. And
-the next manager inherits: in the same fleet, the held pull request itself,
-through the fleet's record; after a clean hand-back, nothing but GitHub
-state, since the pull request is closed and released and the issue is
-unassigned.
+The merge order is fixed: a milestone's work pull requests merge in their
+own repositories, then that milestone's held pull request merges with its
+done edit and closes its sub-issue, and once every sub-issue is closed the
+roadmap's held pull request merges and closes the parent. A Dropped
+milestone's issue is closed as not planned by the roadmap issue sync.
 
 ## Solution Architecture
 
 ### Overview
 
 ```
-start ──> take_roadmap ──> take_roadmap_write ──> roadmap_held_take ──> start_posture ──> ... loop ...
-              │                                     │
-              │  (setting off: assignment only)     ├─ before dispatch:   roadmap-held.sh check
-              │                                     ├─ after roadmap_status confirm:
-              │                                     │                      roadmap-held.sh check + refresh
-              │                                     ├─ roadmap_close (closeout-read ready)
-              │                                     │   └─ roadmap_held_close: roadmap-held.sh close-out
-              │                                     │       └─ roadmap_close_step
-              │                                     └─ teardown_handoff:  roadmap-held.sh hand-back
+take_roadmap ─┬─ take-free ─> take_roadmap_write ─ take-confirmed ─┐
+              └─ take-own ─────────────────────────────────────────┴─> roadmap_held_take ─> start_posture ...
+dispatch_check ─ ok ─> roadmap_held_check ─> take_milestone ...
+roadmap_close ─ ready ─> roadmap_held_close ─> roadmap_close_step
+roadmap_close_step ─ handed_over ─> roadmap_hand_back ─> release_roadmap_handed_over
 ```
 
 ### Components
 
 **`skills/coordinate/scripts/roadmap-held.sh`** (new). Every subcommand
-takes `--session <s>`, reads the roadmap path from the session's start
-capture and the fleet's record through the per-unit record script, and
-reads the setting first. Subcommands:
+takes `--session <s>` and reads, in order and before any GitHub call: the
+run's facts (`coord-log.sh vars`), the setting (`scripts/held-setting.sh`),
+`coord/roadmap_issue`, and the roadmap's entry in `coord/held.json`. Every
+value is checked against its grammar first, and the roadmap's issue must be
+in the roadmap's own repository. A discipline run, or a roadmap that names
+no issue, is a pass-through for every subcommand (`held=off`, exit 0).
 
-- `take`: setting off runs the assignment take alone and prints
-  `held=off`. Otherwise it locates the roadmap's issue and repository from
-  the roadmap file and reads the issue. An assignee other than the login
-  declines. A closing pull request the record lists as held resumes
-  (`held=resumed pr=<url>`); any other closing pull request declines
-  (`held=elsewhere pr=<url>`). Otherwise it checks that the assignment
-  take landed (the login is the issue's assignee; the template's
-  `take_roadmap_write` wrote it, so `take` never writes it again), then runs
-  the per-unit opener, and the race read: a lower-numbered foreign closing pull
-  request makes it call the per-unit withdraw and decline. Success prints
-  `held=taken pr=<url>`.
-- `check`: reads the held pull request and the setting. When the run has
-  recorded no dispatch yet, it repeats the race read first (the second race
-  read). When the held branch carries the Done move (the roadmap file at
-  the held branch's head reads Done, which a completed revert undoes; the
-  pull request ready, or a draft left by an interrupted return) and the roadmap at the
-  default branch's head no longer has every milestone closed, or a required
-  check failed on the Done commit, it returns the pull request to draft first and
-  then writes the revert commit, and prints `held=back-to-draft`; a failure
-  between the two leaves a draft still carrying Done, which the next `check`
-  finishes; that is a success, and
-  the run keeps going. When the second race read finds a lower-numbered
-  foreign closing pull request, it withdraws its own through the per-unit
-  withdraw and exits 3. Otherwise it prints `held=ok`. `check` is not a pure
-  read: the revert, the return to draft and the withdraw are its only
-  writes, and each is one the run would otherwise make on the next tick.
-- `refresh`: calls update-branch with the expected head and waits, bounded,
-  for the head to move. Prints `refreshed=<sha>`. Each failure has its own
-  way forward and none stops the roadmap's progress edits, which land on the
-  default branch through their own pull requests either way: a timeout
-  exits 11 (`next=` re-run refresh on the next confirm); a head that moved
-  (422), which only someone else's push to the held branch causes, and a
-  merge conflict, which an empty diff can't produce, both exit 4 with
-  `next=` naming the pull request for a person to restore, and the
-  template runs `check` next, which reports a closed or unlinked pull
-  request as 6 or 8; a permission
-  refusal (403 or 404) exits 2 with `next=` naming the access the login
-  needs. No failure is retried by rebasing or force-pushing, and close-out
-  refuses until a refresh lands.
-- `close-out [--merge-grant]`: refuses while any milestone at the default
-  branch's head doesn't close, any sub-issue of the roadmap's issue is open
-  (naming its open closing pull request, a milestone's held pull request
-  not yet merged, when it has one; a Dropped milestone's issue is closed as
-  not planned by the milestone issue work's sync, whose run `next=` names
-  when it is still open), an edit is pending, or the last refresh
-  didn't land (it runs one and needs it to succeed). Then it writes the Done
-  move, skipping the write when the roadmap file at the held branch's head
-  already reads Done, checks the diff is exactly that move, marks the pull request ready,
-  and with the grant re-checks the milestones and the diff and calls the
-  per-unit merge-last step pinned to the head it checked; the roadmap has no
-  other pull requests in that step's merge-after set, so the milestone check
-  run just before it is the roadmap's whole merge-last condition. Without
-  the grant, or when the coordinator can't merge on the roadmap's
-  repository (a merge refused for permission, a repository that allows only
-  rebase merges, a branch rule it can't satisfy), it exits 10
-  (`held=ready-waiting`; a merge prints `held=merged`) and leaves the pull request ready for a person,
-  naming the reason in `next=`. The roadmap issue still agrees: it stays
-  open and assigned while the pull request is open, and the person's merge
-  closes it; until then the roadmap file reads Done only on the held
-  branch, so the default branch, the issue and the pull request all say the
-  roadmap is finishing, not finished.
-- `hand-back`: refuses while the manager's record shows a verdict owed or
-  an edit pending, read from the record as `closeout-read.sh` reads them;
-  otherwise calls the per-unit release (close without comment, mark
-  released) and the assignment release, skipping any step already done, and
-  lists milestones still in flight, printing `held=released` and
-  `in_flight=<n>`. With the setting off it still closes and releases any
-  held pull request the record lists, then runs the assignment release. A
-  pull request already closed, merged or no longer closing the issue counts
-  as released, so `hand-back` never exits 3 or 6 to 9. It touches no
-  milestone issue and no milestone's held pull request: delegated milestones
-  keep their own held pull requests and assignees and stay with their
-  delegates, and the claims milestones inherited from the roadmap lapse
-  because the held pull request they read through is closed.
+- `take`: with the setting off, prints `held=off` and exits 0. Otherwise it
+  runs `held-open.sh --issue <roadmap issue> --branch docs/roadmap-<n>
+  --session <s>`, which reuses a pull request the record holds and runs the
+  race read itself. Exit 0 records the pull request in `coord/held.json`
+  in `held_open`'s shape and prints `held=taken pr=<ref> url=<url>`; exit 3
+  or 4 is declined (exit 3).
+- `check`: reports the held pull request's state. With the setting off and
+  a pull request recorded, or on and none recorded, the setting changed
+  under the run (9). Otherwise it reads the pull request: closed (6), merged
+  before close-out (7), or no longer among the issue's open closing pull
+  requests as `held-read.sh` prints them (8). It then runs `held-check.sh`,
+  whose exit 4 (withdrew to a lower number) becomes declined (3). When the
+  roadmap at the held head reads Done and a milestone on the default branch
+  no longer closes, it returns the pull request to draft (`gh pr ready
+  --undo`) first and then writes the revert commit, `Return the roadmap to
+  active`, so a ready pull request always carries Done. Last, it runs the
+  refresh; a refresh still pending is a note (`refresh=pending`), not a
+  stop. Prints `held=ok`.
+- `refresh`: compares the default branch with the held head and, when the
+  head is behind, calls update-branch with `expected_head_sha` and polls the
+  head, bounded. Prints `refreshed=<sha>`. A timeout exits 11; a moved head
+  or a conflict exits 4 with `next=` naming the pull request for a person to
+  restore; a permission refusal exits 2 with `next=` naming the access the
+  login needs. Nothing is retried by rebasing or force-pushing.
+- `close-out`: runs `check`'s reads, then refuses (4, one `blocker=` line
+  each) while a milestone on the default branch doesn't close or a sub-issue
+  of the roadmap's issue is open, naming that sub-issue's own open closing
+  pull request when it has one. It refreshes and needs the refresh to land
+  (11 otherwise). It then writes the Done move with `hl_contents_commit`
+  and the fixed message `Mark the roadmap done`, pinned to the blob at the
+  held head, skipping the write when the head already carries it, and checks
+  the pull request's diff against the default branch is exactly that move:
+  one file, the roadmap, whose content at the head is the default branch's
+  with the status moved. Then `gh pr ready`, then, when the run's posture
+  reads `merge:permit` (`posture-read.sh --no-seal`), `gh pr merge --squash
+  --match-head-commit <the checked head>`, then `held-mark.sh --state
+  merged`, and prints `held=merged`. Without the grant, or when the merge is
+  refused, it exits 10 (`held=ready-waiting`) with `next=` naming why. A
+  pull request already merged with the roadmap reading Done on the default
+  branch is the merge a person made: it is marked merged and reads
+  `held=merged`.
+- `hand-back`: refuses (4, one `blocker=` line each) while the run's record
+  holds a Work row of kind `verdict-owed` or a side effect in flight, read as
+  `closeout-read.sh` reads them; otherwise prints `held=clear` and exits 0.
+  It closes nothing; the release state after it does. It touches no
+  milestone's held pull request.
 
-Exit codes, shared by every subcommand: 0 success; 2 a read failed, nothing
-written, and the unit is treated as not this fleet's until a read succeeds;
-3 declined, held elsewhere or ownership can't be shown; 4 refused, each
-blocker listed, or a state a person must restore (a moved head or a conflict on
-the held branch); 5 a write failed part way, run it again to finish; 6 the
-held pull request was closed; 7 it was merged before close-out; 8 it no
-longer closes the roadmap's issue; 9 the setting changed; 10 ready and
-waiting for whoever merges roadmap changes; 11 refresh still pending. Every
-non-zero exit prints `next=`.
+Exit codes, shared by every subcommand: 0 success; 2 a read failed or a
+value didn't check, nothing written; 3 declined; 4 refused, each blocker
+listed, or a state a person must restore; 5 a write failed part way, run it
+again to finish; 6 the held pull request was closed; 7 it was merged before
+close-out; 8 it no longer closes the roadmap's issue; 9 the setting changed;
+10 ready and waiting for whoever merges roadmap changes; 11 refresh still
+pending; 64 usage. Every non-zero exit prints `next=`.
+
+With `--seal`, exits 0, 3, 4 and 6 to 11 print one sealed token instead
+and exit 0; 2, 5 and 64 stay non-zero, so the state's fallback names the
+failure and a tick re-runs it. The detail goes to the context key
+`coord/roadmap_held.json`, and a declined or refused verdict's reason to
+`failure_reason`.
+
+**Verdict words** (`coord-verdict.sh`, codes 110 to 122): `held-off` 110,
+`held-taken` 111, `held-declined` 112, `held-ok` 113, `held-closed` 114,
+`held-merged-early` 115, `held-unlinked` 116, `held-setting-changed` 117,
+`held-blocked` 118, `held-merged` 119, `held-ready-waiting` 120,
+`held-refresh-pending` 121, `held-clear` 122.
 
 **Template additions** (`skills/coordinate/koto-templates/coordinate.md`),
-each a state or gate that routes on the exits above with no catch-all.
-Each follows the template's existing gate pattern: the default action
-captures `roadmap-held.sh`'s output, and a gate runs `coord-verdict.sh` over
-the capture, which maps the script's exits into a verdict range of their own
-so they never collide with another state's codes. The new verdict codes join
-the template's registries (`coord-verdict.sh`'s table and the shape tests
-that read it). The routes below name the script's exits for readability:
+four check states, each a default action running `roadmap-held.sh <sub>
+--session --seal` and one `coord-verdict.sh` gate:
 
-- `roadmap_held_take`, a new state between the assignment work's
-  `take_roadmap_write` and `start_posture`, entered at roadmap scope only.
-  `take_roadmap`'s take-own route, which today goes straight to
-  `start_posture`, is retargeted here too, so a successor on the same login
-  resumes or checks the held pull request; take-done keeps its route, since a
-  roadmap already Done has nothing to hold.
-  Its default action runs `take`; 0 goes on, 3 goes to the assignment
-  work's `done_declined` terminal through its `release_roadmap_declined`
-  release, 2 and 5 retry with the action's `next=`, and 4 and 6 to 9 also
-  end the run through `release_roadmap_declined` to `done_declined`, with
-  the exit named, since the run hasn't reached the dispatch loop that
-  `roadmap_blocked` waits in. `take` never exits 10 or 11.
-- A gate in `dispatch_check` running `check`: 0 goes on; 3 goes to
-  `done_declined`; 4 and 6 to 9 go to `roadmap_blocked` with the exit
-  named; 2 and 5 hold the dispatch and retry.
-- After `roadmap_status`'s confirm, `check` with the same routes, then
-  `refresh`: 0 and 11 go on (11 with a note); 2 and 4 go to
-  `roadmap_blocked`, while the next edit still lands on the default branch.
-  This one confirm covers both kinds of merge: `roadmap-status.sh` puts a
-  milestone's done edit on that milestone's held pull request and its
-  `--confirm` runs after that pull request merges, just as it runs after a
-  reopen or drop edit merges, so every merge that changes the roadmap on the
-  default branch passes through it.
-- `roadmap_held_close`, a new state between `roadmap_close`'s ready route
-  and `roadmap_close_step`. Its default action runs `close-out` with the
-  merge grant when the run holds one; 0 and 10 go to `roadmap_close_step`;
-  2, 5 and 11 retry the state; 4 and 6 to 9 go to `roadmap_blocked`.
-  `close-out` never exits 3.
-- In `teardown_handoff`, a gate running `hand-back` before the assignment
-  work's `release_roadmap_handed_over`: 0 goes on; 4 stays in the state
-  with the blockers; 2 and 5 retry.
+- `roadmap_held_take`, after `take_roadmap_write`'s take-confirmed and
+  `take_roadmap`'s take-own, which both went to `start_posture` before:
+  `held-off` and `held-taken` go to `start_posture`; `held-declined` goes to
+  `release_roadmap_declined` (outcome `held`), which hands the assignment
+  back and ends at `done_declined`. Take-done keeps its route: a roadmap
+  already Done has nothing to hold.
+- `roadmap_held_check`, after `dispatch_check`'s ok: `held-off` and
+  `held-ok` go to `take_milestone`; `held-declined` to
+  `release_roadmap_declined`; `held-closed`, `held-merged-early`,
+  `held-unlinked`, `held-setting-changed` and `held-blocked` to
+  `roadmap_blocked`, which reports and waits.
+- `roadmap_held_close`, after `roadmap_close`'s ready: `held-off` and
+  `held-merged` go to `roadmap_close_step`; `held-declined` to
+  `release_roadmap_declined`; every other verdict, `held-ready-waiting`
+  included, to `roadmap_blocked`. A pull request left ready for a person
+  waits there rather than going to `roadmap_close_step`, whose hand-over
+  route runs the release that would close it; once the person merges,
+  the next close-out reads `held-merged`.
+- `roadmap_hand_back`, on `roadmap_close_step`'s `handed_over` routes:
+  `held-clear` goes to `release_roadmap_handed_over`; `held-blocked` to
+  `roadmap_blocked`.
 
-The milestone take (`take_milestone`) gains nothing here: the per-unit
-reading it already runs follows the milestone issue's parent, so a
-milestone with no claim of its own reads as held by the roadmap's held pull
-request without a gate of this work's.
-
-`roadmap_close`, `roadmap_close_step`, `dispatch_check` and the others keep
-every state, evidence field and exit they have; the new routes are
-additions, and the one existing route that moves is `take_roadmap`'s
-take-own route, retargeted to `roadmap_held_take`.
+`take_milestone`, `take_milestone_write`, the release states,
+`dispatch_check`, `roadmap_close` and `roadmap_close_step` keep every
+state, evidence field and route they have, except the routes named above,
+retargeted to the new states.
 
 **What the held pull request carries on GitHub.** Its title, body, head
-branch and commit messages come from the per-unit opener's early content,
-and this design adds no line of its own to any of them: no declaration, no
-`key=value` line, no index, no marker. The two commits this design writes
-itself carry fixed plain messages: `Mark the roadmap done` for the Done move
-and `Return the roadmap to active` for the revert. Whatever the per-unit work puts in
-place of the coordination pull request's rendered body, and however it
-names branches, the roadmap's held pull request takes unchanged.
+branch and start commit are `held-open.sh`'s early content: the issue's
+title, the body `Closes #N.` with its fixed second line, the branch
+`docs/roadmap-<n>` and the commit `chore: start work on #N`. The two commits
+this work writes carry fixed plain messages, `Mark the roadmap done` and
+`Return the roadmap to active`, and no line of its own goes into any body.
 
-**Beside the milestones' held pull requests.** Every pull request in this
-picture lives in the roadmap's repository, so their numbers are one total
-order and the race rule compares like with like. The milestones' held pull
-requests and the roadmap's never edit the same lines: a milestone's touches
-only its own section of the roadmap file, and the roadmap's touches only the
-frontmatter `status` and the `## Status` line, so update-branch never meets a
-conflict between them. The merge order is fixed: a milestone's work merges
-in its work repositories, then that milestone's held pull request merges
-with its done edit and closes its sub-issue, and once every sub-issue is
-closed the roadmap's held pull request merges and closes the parent. Work
-pull requests in the work repositories close no milestone or roadmap issue.
+**The Done move.** The frontmatter `status: Active` becomes
+`status: Done`, and the first line of the `## Status` section, when the
+roadmap has one and it reads Active, becomes Done. Nothing else changes, so
+the milestones' held pull requests, which touch only their own sections,
+never meet a conflict with it.
 
-**Reference updates.** `references/landing-milestone-roadmap.md` says the
-milestones' held pull requests keep merging while the roadmap's is open,
-and that the roadmap's merges after them;
-`references/loop.md` "Handing over" names the hand-back and says a
-successor in the same fleet inherits the held pull request;
+**Reference updates.** `skills/coordinate/references/landing-milestone-roadmap.md`
+says the milestones' held pull requests keep merging while the roadmap's is
+open, and that the roadmap's merges after them;
+`skills/coordinate/references/loop.md` "Handing over" says a successor in
+the same fleet inherits the held pull request and that a hand-back is
+refused while a verdict is owed or an edit is pending;
 `skills/roadmap/references/roadmap-format.md` "The roadmap's own Done" says
 that with the setting on the move to Done lands on the held pull request.
 
 ### Key Interfaces
 
-The script's interface is its stdout `key=value` lines and exit codes, as
-above. Its inputs are the session (for the record, the merge grant and the
-roadmap path) and GitHub. It relies on these interfaces from earlier work:
+The script's interface is its stdout `key=value` lines and exit codes, and
+with `--seal` its sealed token. It relies on:
 
-- the roadmap's issue number, readable from the roadmap file, and its
-  milestone issues as GitHub sub-issues of it in the same repository
-  (milestone issue work, `skills/roadmap/scripts/roadmap-issues.sh`); both
-  read plain files and GitHub state, never a marker;
-- the unit reading and the take and release states (`take_roadmap`,
-  `take_roadmap_write`, `take_milestone`, `release_roadmap_declined`,
-  `release_roadmap_handed_over`) of the assignment work;
-- the setting read, the record read and write keyed by issue, the opener,
-  the closing-pull-request read (including its parent-following milestone
-  reading), the withdraw and release steps, and the merge-last step
-  (per-unit held pull request work), which that work names
-  `held-setting.sh`, `held-read.sh`, `held-open.sh`, `held-withdraw.sh`,
-  `held-release.sh` and `held-own.sh`; the assignment work's take and
-  release run through `unit-claim.sh`.
-
-Opening, withdrawing, releasing and merging go only through those scripts.
-`roadmap-held.sh`'s own GitHub writes are the narrow roadmap additions: the
-update-branch call, the Done and revert contents writes, and marking the
-held pull request ready or back to draft. None of them opens, closes or
-merges a pull request.
+- `coord/roadmap_issue` (stored by `start-check.sh`) and `coord/held.json`
+  (written by `take-check.sh`'s `held_open` and by `take`);
+- `scripts/held-setting.sh`; `held-open.sh`, `held-read.sh`,
+  `held-check.sh` and `held-mark.sh` under `skills/execute/scripts/held/`,
+  named by the test hook `HELD_SCRIPTS_DIR`; `held-lib.sh`'s
+  `hl_contents_commit`;
+- `posture-read.sh --no-seal` for the merge grant, named by the test hook
+  `ROADMAP_HELD_POSTURE_BIN`;
+- `state-common.sh` and `state-read.sh` for the facts, the roadmap reading
+  and the record.
 
 ### Data Flow
 
 The roadmap file on the default branch is the source of milestone state;
-the fleet's record is the source of ownership; GitHub is the source of the
-pull request's and issue's state. `roadmap-held.sh` writes only to GitHub
-through the per-unit and assignment scripts, plus update-branch, the
-ready and draft flips, and the Done and revert
-commits on the held branch, and to the record through the per-unit record
-script.
+the fleet's record and `coord/held.json` are the source of ownership;
+GitHub is the source of the pull request's and issues' state.
+`roadmap-held.sh` writes to GitHub only through `held-open.sh`, the
+update-branch call, the Done and revert contents writes, the ready and draft
+flips and the merge, and to the fleet's record only through `held-open.sh`,
+`held-check.sh` and `held-mark.sh`.
 
 ## Implementation Approach
 
 ### Phase 1: the script and its tests
 
-Add `roadmap-held.sh` with `take`, `check` and `hand-back`, and
-`roadmap-held_test.sh` running them against a gh stub that records calls.
-These depend only on the earlier work's scripts.
+Add `roadmap-held.sh` with every subcommand and `roadmap-held_test.sh`,
+running against the coordinate gh stand-in, which gains the calls the
+script makes (sub-issues, update-branch, `pr merge`, `pr ready --undo`),
+with the held scripts and the posture read stood in.
 
-### Phase 2: refresh and close-out
+### Phase 2: template wiring and references
 
-Add `refresh` and `close-out`, and the return to draft in `check`, with
-tests for the update-branch call and its timeout, the Done commit, the merge
-with and without a grant, and the revert. These run against the gh stub;
-the return to draft is exercised end to end only once Phase 3 wires the
-template.
-
-Add close-out's sub-issue read with tests for a milestone whose held pull
-request is still open, every milestone's merged, and a hand-back that leaves
-milestones' held pull requests open.
-
-### Phase 3: template wiring and references
-
-Add the template states and gates, an engine test for the new routes, and
-the three reference updates.
+Add the verdict words to `coord-verdict.sh` and its table test, the four
+states, `coordinate.compat.json`, the template's registries, an engine test
+for the new routes, the eval cases and the three reference updates.
 
 ## Security Considerations
 
 **External input.** The script reads GitHub objects another fleet or a
-person may have written: pull request titles, bodies, branch names, issue
-assignees. It routes only on structured fields (numbers, states, logins,
-`closingIssuesReferences`, merge state, head sha) and never interpolates a
-title or body into a command, a koto key or a commit. URLs it prints come
-from GitHub's own `url` field. Branch names it writes come from the
-per-unit opener, not from GitHub input.
-
-The roadmap file is input too: the issue number it names must parse as an
-integer, and the issue's repository must be the roadmap's own repository,
-where its milestone sub-issues live too, so an edited roadmap can't aim
-writes at an unrelated issue. `next=` lines carry only fixed text,
-numbers and GitHub URLs, never a title or body.
+person may have written: pull request states, branch names, sub-issue
+states and the roadmap file. It routes only on structured fields (numbers,
+states, shas, file names) and never interpolates a title or body into a
+command, a koto key or a commit. The roadmap's issue must parse as
+`owner/repo#n` in the roadmap's own repository, so an edited roadmap can't
+aim writes at an unrelated issue. `next=` lines carry only fixed text,
+numbers, refs and GitHub URLs.
 
 **Permissions.** It uses the login's existing `gh` authentication and the
-same scopes the coordinator already needs for roadmap edits (contents and
-pull requests write on the roadmap's repository, issues write for
-assignment). It adds no token, setting or credential, reads no settings
-file, and never prints the environment. The setting is read through the
-per-unit work's reader, by named key.
+scopes the coordinator already needs (contents and pull requests write on
+the roadmap's repository). It adds no token, setting or credential. The
+setting is read through `held-setting.sh` by named key.
 
 **Write safety.** Every write that could race is pinned: update-branch
 carries `expected_head_sha`, the Done and revert commits carry the file's
-blob sha, the merge carries the checked head, so a concurrent change is
-refused rather than overwritten. No write uses a force option, and nothing
-it writes deletes a branch. A read that fails writes nothing; ownership
-that can't be shown is treated as someone else's. Anyone with write access can
-push to the held branch, so close-out checks the diff against the default
-branch is exactly the Done move before it marks the pull request ready and
-again before it merges; a stale `expected_head_sha` on refresh or on the
-revert ends in exit 4, not a retry that could overwrite. The merge grant is
-the only authority for the manager to merge.
+blob sha, the merge carries `--match-head-commit`. No write uses a force
+option, and nothing it writes deletes a branch. Anyone with write access can
+push to the held branch, so close-out checks the diff is exactly the Done
+move before it marks the pull request ready and merges the head it checked.
+The run's posture is the only authority for the manager to merge.
 
 **Accepted residual risk.** Anyone who can open a pull request in the
 roadmap's repository can open one that closes the roadmap's issue, which
 makes managers decline, and a low-numbered one wins the race rule. That is
-the claim protocol working as designed (an unknown closing pull request is
-someone else's claim), bounded by who can open pull requests there, and the
-silent-claim report puts it in front of a person.
+the claim protocol working as designed, and the silent-claim reading puts
+it in front of a person.
 
 **Data exposure.** Nothing it writes to GitHub carries a run, session or
-fleet identifier, a tool name or a marker; the identifying data stays in
-the fleet's record and the koto session. Its stdout carries pull request
-URLs and numbers, which are already public on the repository.
+fleet identifier, a tool name or a marker.
 
 ## Consequences
 
 ### Positive
 
 - A roadmap's claim is visible on GitHub and survives a second machine.
-- Progress reads on the default branch and milestone issues as it happens.
+- A milestone's inherited claim reads through the roadmap's held pull
+  request.
 - The roadmap's end and its issue's close land in one reviewed change.
 
 ### Negative
@@ -606,13 +476,12 @@ URLs and numbers, which are already public on the repository.
 - One check run per refresh on the held pull request.
 - The roadmap's own Done moves from the author's hand to the held pull
   request when the setting is on.
-- A manager that stops without a clean hand-back leaves the roadmap held
-  until a person closes the pull request.
+- A run whose close-out left the pull request ready for a person waits
+  until that person merges it, and a stop from there closes it.
 
 ### Mitigations
 
-- Refreshes happen only after confirmed merges, a handful per milestone.
-- The Done move still goes to a reviewer before it merges, and a manager
-  without a merge grant leaves it for whoever merges roadmap changes.
-- A held pull request left open is the silent-claim case the assignment
-  work already reports to a person.
+- Refreshes call GitHub only when the held branch is behind.
+- The Done move still goes to a reviewer before it merges.
+- A stop closes the pull request and hands the issue back, so the next
+  manager starts from GitHub as R14 requires.

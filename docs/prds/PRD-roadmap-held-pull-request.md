@@ -163,8 +163,9 @@ the workspace. With it off, a manager takes, holds, hands back and closes a
 roadmap by assignment alone, exactly as before this work, and opens no held
 pull request. The setting is read at each take, refresh, close-out and
 hand-back; a manager that finds it changed mid-roadmap stops dispatching and
-reports it with a way-forward line. A hand-back still closes and releases
-a held pull request the record lists, whatever the setting reads.
+reports it with a way-forward line. With the setting off a hand-back only
+unassigns: a held pull request recorded while it was on is reported by the
+manager's next check, which stops the run, rather than closed.
 
 **R2. Taking a roadmap opens its held pull request.** When a manager takes a
 roadmap whose issue is free, it takes the issue by assignment and opens one
@@ -264,9 +265,9 @@ and keeps driving the roadmap; R10 runs again once its condition holds.
 
 **R13. A clean hand-back closes the pull request and unassigns the issue.**
 A manager's clean hand-back of a roadmap (its run ends without closing the
-roadmap) closes the held pull request without a comment, marks it released
-in the fleet's record, and removes the login from the roadmap's issue, in
-that order. It runs only when the manager's record shows no verdict owed and
+roadmap) removes the login from the roadmap's issue, then closes the held
+pull request without a comment and marks it released in the fleet's record,
+in that order. It runs only when the manager's record shows no verdict owed and
 no roadmap edit pending. It reads both from that record, since a verdict
 owed that hasn't yet reached a milestone's held pull request and a pending
 roadmap edit are known nowhere else; while either is
@@ -413,8 +414,9 @@ record file.
   record.
 - [ ] A hand-back with a milestone in flight lists it and leaves that
   milestone's issue assignees and pull request unchanged.
-- [ ] A hand-back made to fail after closing the pull request and before
-  unassigning, run again, ends with the issue unassigned and no other change.
+- [ ] A hand-back made to fail after unassigning and before closing the
+  pull request, run again, ends with the pull request closed and released and
+  no other change.
 - [ ] After a hand-back, a take from a second fleet with an empty record of
   its own succeeds, and its first pick offers no milestone the default
   branch's roadmap shows finished.
