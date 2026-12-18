@@ -241,7 +241,7 @@ independence requirement asks.
 because it reads every session in the local store each minute and only sees
 this host's store, while a ring is one append the raiser's koto already
 knows how to do. It stays possible as a fallback if the koto change slips,
-and the PLAN doesn't depend on it.
+and the chosen path doesn't depend on it.
 
 **The raiser messages the manager as well**: the worker sends a message
 alongside the raise. Rejected because the message path is what a leg-bound
