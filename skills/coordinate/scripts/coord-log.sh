@@ -485,15 +485,18 @@ escalation_chain() {
 # is the only text read; the citing decision's text is never read. Returns 0
 # cited, 1 otherwise, a koto read failure included: reads fail closed.
 target_said() {
-    local s=$1 q=$2 openers=$3 to=$4 chain=$5 raise raised ident hist kind name as aid shown want text held
+    local s=$1 q=$2 openers=$3 to=$4 chain=$5 raise ident hist kind name as aid shown want text held
     case "$q" in '' | *[!0-9]*) return 1 ;; esac
     raise=$("$KOTO" decisions show "$s" "$q" </dev/null) || return 1
     jq -e --argjson o "$openers" '(.status == null or .status == "in-effect")
         and .decision.kind == "escalate" and .decision.outcome == "escalated"
         and .decision.decider.harness.source == "observed"
         and (.decision.decider.harness.value as $h | $o | index($h)) != null' <<<"$raise" >/dev/null || return 1
-    raised=$("$KOTO" decisions raised "$s" </dev/null) || return 1
-    ident=$(jq -r --arg q "$q" '[.needs[]? | select(.id == $q) | .identity | strings] | if length == 1 then .[0] else empty end' <<<"$raised") || return 1
+    # The question's identity is koto's `<raiser's session id>/<decision id>`,
+    # the raiser's id read from the raise itself (koto 0.49.0, the floor, has
+    # no `decisions raised` to list it).
+    ident=$(jq -r --arg s "$s" --arg q "$q" '.decision.session
+        | if .name == $s and (.id | type) == "string" and (.id | length) > 0 then "\(.id)/\($q)" else empty end' <<<"$raise") || return 1
     [ -n "$ident" ] || return 1
     hist=$("$KOTO" decisions history "$ident" </dev/null) || return 1
     jq -e '.open == false and .answer.outcome == "answered"' <<<"$hist" >/dev/null || return 1
