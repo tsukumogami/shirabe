@@ -4304,8 +4304,11 @@ directly). What the person said is text you didn't write, so never paste it
 into the command: it can hold quotes, `$(...)` or backticks your shell would
 run. Write it with the Write tool to a new file under `$TMPDIR` (or a `mktemp`
 path), pass that path as `--what-file`, and delete the file once the write
-has run; every `--what` below goes the same way. Then `--end <id> --by
-"<who>"` when it stops binding, `--run cap <n> --by "<who>"` for a cap. A pause also takes `--on <all or the unit>` and `--until
+has run; every `--what` below goes the same way. A name you pass to
+`--owner`, `--relayed-by` or `--by` is one you write yourself: a login, a
+session name or plain words such as `the owner`, never a display name copied
+with a quote, `$` or a backtick in it. Then `--end <id> --by "<who>"` when it
+stops binding, `--run cap <n> --by "<who>"` for a cap. A pause also takes `--on <all or the unit>` and `--until
 <lifted | time YYYY-MM-DDTHH:MMZ | merged owner/repo#n | tag owner/repo
 TAG>`, the time in UTC (convert a person's local time); a go-ahead that lets
 one unit through a wider pause takes `--on <the unit>`, and you end it after
@@ -4839,9 +4842,11 @@ for a new verdict. A reversal goes on to `decision_apply`, which records it.
 
 ## decision_evidence
 
-Record the evidence: run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh"
---session {{SESSION_NAME}} --evidence --source <who> --text <what it says>`,
-then submit `recorded: recorded`.
+Record the evidence. It is someone else's words, so never paste it into the
+command: write it with the Write tool to a new file under `$TMPDIR` (or a
+`mktemp` path), run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh"
+--session {{SESSION_NAME}} --evidence --source <who> --evidence-file <that file>`,
+delete the file, then submit `recorded: recorded`.
 
 <!-- details -->
 

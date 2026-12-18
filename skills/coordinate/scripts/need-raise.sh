@@ -52,7 +52,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --need) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] || usage; NEED=$2; NEED_GIVEN=1; shift 2 ;;
-        --need-file) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] || usage; NEED_FILE=$2; NEED_GIVEN=1; shift 2 ;;
+        --need-file) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] && [ -n "$2" ] || usage; NEED_FILE=$2; NEED_GIVEN=1; shift 2 ;;
         --cell) [ $# -ge 2 ] || usage; CELL=$2; shift 2 ;;
         --waiting) [ $# -ge 2 ] || usage; WAITING=$2; shift 2 ;;
         *) usage ;;

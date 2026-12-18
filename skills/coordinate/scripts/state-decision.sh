@@ -139,8 +139,12 @@
 #       undecided --basis <raiser>:<decision id>.
 #   --hold --reason R                              decision_verdict
 #       Verdict hold, Reason what it waits on, a `hold` Evidence line.
-#   --evidence --source S --text T                 decision_evidence
-#       Evidence on the entry this visit's `wait` evidence names. Clears the
+#   --evidence --source S (--text T | --evidence-file PATH)
+#                                                  decision_evidence
+#       --evidence-file reads the text from a regular file under TMPDIR
+#       (scripts/lib/tmp-input.sh), never beside --text: evidence is a
+#       worker's or a person's words, so it goes in a file the coordinator
+#       writes and never through its shell. Evidence on the entry this visit's `wait` evidence names. Clears the
 #       Verdict (a hold or a queued escalation too) and moves the entry to
 #       coordinator-verdict; on a settled entry the old outcome and decider go
 #       to Evidence and an owed reply clears; on a sent escalation Owed
@@ -233,7 +237,7 @@ set -uo pipefail
 PROG=state-decision
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= MODE= ENTRY=
-Q= SRC= TEXTF= TEXT= OUTC= REASON= REC= CTX= PROB= GROUNDS= FINAL= ROUTE= ATTEMPT= QID=
+Q= SRC= TEXTF= TEXT= TEXT_GIVEN=0 EV_FILE= OUTC= REASON= REC= CTX= PROB= GROUNDS= FINAL= ROUTE= ATTEMPT= QID=
 OPTS=() ACCEPTS=() ACC_FILE=
 SKIP_CHECKS=0 STATE_FILE=
 
@@ -253,7 +257,8 @@ while [ $# -gt 0 ]; do
         --option) [ $# -ge 2 ] || usage; OPTS+=("$2"); shift 2 ;;
         --source) [ $# -ge 2 ] || usage; SRC=$2; shift 2 ;;
         --text-file) [ $# -ge 2 ] || usage; TEXTF=$2; shift 2 ;;
-        --text) [ $# -ge 2 ] || usage; TEXT=$2; shift 2 ;;
+        --text) [ $# -ge 2 ] && [ "$TEXT_GIVEN" = 0 ] || usage; TEXT=$2; TEXT_GIVEN=1; shift 2 ;;
+        --evidence-file) [ $# -ge 2 ] && [ "$TEXT_GIVEN" = 0 ] && [ -n "$2" ] || usage; EV_FILE=$2; TEXT_GIVEN=1; shift 2 ;;
         --outcome) [ $# -ge 2 ] || usage; OUTC=$2; shift 2 ;;
         --reason) [ $# -ge 2 ] || usage; REASON=$2; shift 2 ;;
         --recommendation) [ $# -ge 2 ] || usage; REC=$2; shift 2 ;;
@@ -275,16 +280,22 @@ case "$MODE" in
     '') usage ;;
     *) [ -z "$SCOPE$NAME$REPO" ] || { echo "$PROG: the write modes take no override flags" >&2; exit 64; } ;;
 esac
-# --accepts: the red checks a settle accepts, each `<pr> <head> <check name>`,
-# kept as Accepts lines `#<pr> <head> <check name>` (board-record.sh reads
-# them). Only a settle written here takes them. The same line shape is
-# state-schema.jq's re_accepts_line, which checks every stored line; keep the
-# two in step.
+# The text flags that read a file under TMPDIR (scripts/lib/tmp-input.sh).
+# shellcheck source=../../../scripts/lib/tmp-input.sh
+. "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+if [ -n "$EV_FILE" ]; then
+    [ "$MODE" = evidence ] || { echo "$PROG: --evidence-file goes with --evidence only" >&2; exit 64; }
+    TEXT=$(tmp_input_read "$PROG" --evidence-file "$EV_FILE") || exit 64
+fi
+# --accepts and --accepts-file: the red checks a settle accepts, each
+# `<pr> <head> <check name>`, from one --accepts each or one line each of the
+# --accepts-file, kept as Accepts lines `#<pr> <head> <check name>`
+# (board-record.sh reads them). Only a settle written here takes them. The
+# same line shape is state-schema.jq's re_accepts_line, which checks every
+# stored line; keep the two in step.
 ACC=
 if [ -n "$ACC_FILE" ]; then
     [ "$MODE" = settle ] || { echo "$PROG: --accepts-file goes with --settle only" >&2; exit 64; }
-    # shellcheck source=../../../scripts/lib/tmp-input.sh
-    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
     ACC_TEXT=$(tmp_input_read "$PROG" --accepts-file "$ACC_FILE") || exit 64
     while IFS= read -r a; do
         [ -n "$a" ] && ACCEPTS+=("$a")
@@ -295,7 +306,7 @@ if [ "${#ACCEPTS[@]}" -gt 0 ]; then
     [ "$MODE" = settle ] || { echo "$PROG: --accepts goes with --settle only" >&2; exit 64; }
     for a in "${ACCEPTS[@]}"; do
         [[ $a =~ ^#?([1-9][0-9]*)\ ([0-9a-f]{40})\ ([^[:cntrl:]]*[^[:cntrl:][:space:]])$ ]] \
-            || { echo "$PROG: --accepts \`$a\` is not \`<pr> <40-hex head> <check name>\`" >&2; exit 64; }
+            || { echo "$PROG: the --accepts or --accepts-file line \`$a\` is not \`<pr> <40-hex head> <check name>\`" >&2; exit 64; }
         ACC="${ACC:+$ACC$'\n'}#${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
     done
 fi

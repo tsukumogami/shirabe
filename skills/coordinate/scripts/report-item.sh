@@ -90,10 +90,10 @@ done
 one_line() {
     jq -en --arg v "$1" '$v | length > 0 and length <= 500 and (test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not)' > /dev/null 2>&1
 }
-# under_tmpdir <path> (scripts/lib/tmp-input.sh, shared with need-raise.sh,
-# state-stored-set.sh and misbehavior.sh): a regular file with one link, not
-# a symlink, under ${TMPDIR:-/tmp}. It stops accidents, not a hostile caller;
-# the library says why.
+# tmp_input_read (scripts/lib/tmp-input.sh, shared with the other scripts
+# that take outside text by file): a regular file with one link, not a
+# symlink, under ${TMPDIR:-/tmp}, its first 64 KiB read. It stops accidents,
+# not a hostile caller; the library says why.
 # shellcheck source=../../../scripts/lib/tmp-input.sh
 . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
 # A hook stop's target: a link on github.com to a pull request, an issue, a
@@ -106,11 +106,7 @@ RE_LINK='^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/((pull|issues)/[1
 if [ "$MODE" = add ]; then
     if [ -n "$MSG_FILE" ]; then
         [ -e "$MSG_FILE" ] || [ -L "$MSG_FILE" ] || usage
-        under_tmpdir "$MSG_FILE" || {
-            echo "$PROG: --message-file must be a regular file with one link, not a symlink, FIFO or directory, under TMPDIR (${TMPDIR:-/tmp}, not /), where the message is written for it" >&2
-            exit 64
-        }
-        MESSAGE=$(head -c 65536 "$MSG_FILE") || usage
+        MESSAGE=$(tmp_input_read "$PROG" --message-file "$MSG_FILE") || exit 64
     fi
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage
     if [ "$KIND" = hook-stop ]; then

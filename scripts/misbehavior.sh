@@ -149,7 +149,8 @@
 # --observed-file reads the observation from a regular file under TMPDIR
 # (lib/tmp-input.sh), never from a shell argument: text from outside the
 # coordinator goes in a file it writes, so nothing in it runs in its shell.
-# It takes the place of --observed, never both. open prints `opened=<n>`; open --security writes nothing and refuses,
+# It takes the place of --observed, never both.
+# open prints `opened=<n>`; open --security writes nothing and refuses,
 # since a security finding is never filed publicly; a host with issues off
 # refuses with
 # `refused=issues-disabled`. Session names reach the issue only as 16-hex
@@ -278,7 +279,7 @@ while [ $# -gt 0 ]; do
                    case "$2" in */*=?*) printf '%s\n' "$2" >>"$T/running" ;; *) usage ;; esac
                    shift 2 ;;
         --observed) [ $# -ge 2 ] && [ "$OBS_GIVEN" = 0 ] || usage; OBSERVED=$2; OBS_GIVEN=1; shift 2 ;;
-        --observed-file) [ $# -ge 2 ] && [ "$OBS_GIVEN" = 0 ] || usage; OBS_FILE=$2; OBS_GIVEN=1; shift 2 ;;
+        --observed-file) [ $# -ge 2 ] && [ "$OBS_GIVEN" = 0 ] && [ -n "$2" ] || usage; OBS_FILE=$2; OBS_GIVEN=1; shift 2 ;;
         --role) [ $# -ge 2 ] || usage; ROLE=$2; shift 2 ;;
         --subject) [ $# -ge 2 ] || usage; SUBJECT=$2; shift 2 ;;
         --opener) [ $# -ge 2 ] || usage; OPENER=$2; shift 2 ;;

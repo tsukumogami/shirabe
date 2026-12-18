@@ -614,7 +614,7 @@ while [ $# -gt 0 ]; do
         --by) [ $# -ge 2 ] || usage; BY=$2; shift 2 ;;
         --intervention) [ $# -ge 2 ] && [ "$HAS_INTERVENTION" = 0 ] || usage; HAS_INTERVENTION=1; INTERVENTION=$2; shift 2 ;;
         --what) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] || usage; WHAT=$2; WHAT_GIVEN=1; shift 2 ;;
-        --what-file) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] || usage; WHAT_FILE=$2; WHAT_GIVEN=1; shift 2 ;;
+        --what-file) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] && [ -n "$2" ] || usage; WHAT_FILE=$2; WHAT_GIVEN=1; shift 2 ;;
         --source) [ $# -ge 2 ] && [ "$HAS_SOURCE" = 0 ] || usage; HAS_SOURCE=1; SOURCE=$2; shift 2 ;;
         --inferred) [ $# -ge 2 ] && [ "$HAS_INFERRED" = 0 ] || usage; HAS_INFERRED=1; INFERRED=$2; shift 2 ;;
         --owner) [ $# -ge 2 ] || usage; OWNER=$2; shift 2 ;;

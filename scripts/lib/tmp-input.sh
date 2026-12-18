@@ -6,7 +6,9 @@
 # passes by path, so nothing in it ($(...), backticks, quotes, a backslash)
 # passes through the coordinator's shell. The scripts that take such a file
 # are report-item.sh (--message-file), need-raise.sh (--need-file),
-# state-stored-set.sh (--what-file) and misbehavior.sh (--observed-file).
+# state-stored-set.sh (--what-file), state-decision.sh (--evidence-file and
+# --accepts-file) and misbehavior.sh (--observed-file). Each reads at most the
+# file's first 64 KiB; a longer file is cut there, silently.
 #
 # under_tmpdir <path>: 0 when the path is a regular, readable file, not a
 # symlink, with one link (a hard link from elsewhere has two), and its
