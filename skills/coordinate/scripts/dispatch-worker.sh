@@ -1552,7 +1552,7 @@ EOF
 # leg_state <request> <leg>: how koto holds a worker's leg, one word: open
 # (open, nobody attached), bound (open, the worker's session attached),
 # superseded (bound, and koto says the bound session was superseded by one
-# that can't answer the leg: koto 0.49.0's bound_superseded, which an older
+# that can't answer the leg: the floor koto's bound_superseded, which an older
 # koto doesn't report, so there the leg reads bound),
 # promoted (the worker's own result), succeeded (resolved by hand as a
 # success), spent (resolved otherwise: cancelled, refused at preflight; or
