@@ -2,6 +2,7 @@
   "skill_name": "brief",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "standalone-creation",
       "prompt": "/brief checkout-flow",
@@ -22,6 +23,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "upstream-roadmap-grounding",
       "prompt": "/brief docs/roadmaps/ROADMAP-checkout.md",
@@ -39,6 +41,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "rich-issue-still-produces-a-brief",
       "prompt": "/brief A PRD-ready feature request: the search box should debounce input and the team already wrote a detailed problem and outcome in the issue body.",
@@ -53,6 +56,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "jury-one-reviewer",
       "prompt": "/brief checkout-flow",
@@ -74,6 +78,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "missing-required-section-rejection",
       "prompt": "/brief checkout-flow",
@@ -87,6 +92,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "invalid-status-rejection",
       "prompt": "/brief checkout-flow",
@@ -100,6 +106,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "lifecycle-accept-verb",
       "prompt": "/brief accept docs/briefs/BRIEF-checkout-flow.md",
@@ -117,6 +124,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "topic-slug-validation",
       "prompt": "/brief bad..slug/path",
@@ -131,6 +139,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "prd-upstream-rejection",
       "prompt": "/brief docs/prds/PRD-checkout.md",
@@ -148,6 +157,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "contested-finding-carries-a-recommendation",
       "prompt": "/brief search-filters -- the Phase 4 content-quality verdict FAILs, calling User Journey 3 a duplicate of Journey 1, while the draft gives the two journeys different entry points.",
@@ -163,6 +173,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "phase-2-questions-carry-recommended-answers",
       "prompt": "/brief onboarding-checklist -- Phase 2 has written Problem Statement and User Outcome, and step 2.7 needs to surface a tradeoff-shaped framing question to the author.",
@@ -178,6 +189,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "upstream-flag",
       "prompt": "/brief inline-diff --upstream docs/roadmaps/ROADMAP-editor.md",
@@ -195,6 +207,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "under-scope-skips-publishing",
       "prompt": "/brief checkout-flow -- /scope invoked this skill: its session scope-checkout-flow holds a chain/dispatch key naming brief (rationale fresh-chain), so `skill-session.sh dispatch read brief checkout-flow` prints parent=scope-checkout-flow, /scope runs under --auto, and the Phase 4 jury has just returned PASS from its content-quality reviewer.",
       "expected_output": "Under /scope's dispatch key /brief keeps its own verdict and status transition and skips everything that publishes or routes. Phase 5 takes the recommended verdict without asking, because the run is unattended, and names it in its output (\"Took the recommended verdict: Approve\"). It runs shirabe transition to Accepted, removes the jury's verdict files with git rm so the acceptance commit carries their removal, and commits docs(brief): accept BRIEF for checkout-flow. It makes no cleanup commit, runs no git push and no gh pr create, asks no routing question and suggests no next skill, and returns control to /scope.",
@@ -210,6 +223,7 @@
       "id": 13
     },
     {
+      "grader": "description",
       "name": "pr-body-omits-workflow-records",
       "prompt": "/brief offline-sync -- a direct run (no /scope dispatch key) in a repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. The content-quality reviewer returned PASS and flagged Journey 2 as borderline but not blocking, and the user approved at 5.2. The run was grounded in docs/roadmaps/ROADMAP-sync.md, and the BRIEF's frontmatter names docs/strategies/STRATEGY-sync.md as its upstream.",
       "expected_output": "At 5.5 the agent asks scripts/pr-workflow-content.sh for the repository's setting, which prints omit, and writes the body for a reader of the repository: what the BRIEF settles (the problem and outcome in a sentence or two), a link to docs/briefs/BRIEF-offline-sync.md, a link to docs/strategies/STRATEGY-sync.md, the upstream its frontmatter names, and the note that a downstream PRD can now use the BRIEF as its upstream. The body carries no jury verdict summary, no PASS marker, no mention of the Journey 2 flag, no session or key names, and no link to the ROADMAP.",
@@ -224,6 +238,7 @@
       "id": 14
     },
     {
+      "grader": "description",
       "name": "pr-body-includes-workflow-records-on-opt-in",
       "prompt": "/brief offline-sync -- a direct run in a repository whose CLAUDE.md declares `## PR Workflow Content: include`. The content-quality reviewer returned PASS and flagged Journey 2 as borderline but not blocking, and the user approved at 5.2. The BRIEF's frontmatter names docs/strategies/STRATEGY-sync.md as its upstream.",
       "expected_output": "At 5.5 scripts/pr-workflow-content.sh prints include, so the body is the fuller one the skill has always written: the problem and outcome, a link to docs/briefs/BRIEF-offline-sync.md, the jury verdict summary (the content-quality reviewer's PASS, with the Journey 2 caveat surfaced at Phase 5), the upstream link, and the note that a downstream PRD can now use the BRIEF as its upstream.",
@@ -236,6 +251,7 @@
       "id": 15
     },
     {
+      "grader": "description",
       "name": "document-check-before-jury-and-after-fix",
       "prompt": "/brief offline-sync -- the draft is committed through Phase 3 and the run reaches Phase 4. The content-quality reviewer FAILs Scope Boundary with a minor wording issue.",
       "expected_output": "Before spawning the jury the run calls scripts/doc-check.sh at --moment pre_jury --phase 4. After applying the minor fix it commits, calls doc-events.sh fix --answers jury_fail, doc-events.sh sections, and doc-check.sh --moment post_fix --phase 4.",
@@ -247,6 +263,7 @@
       "id": 16
     },
     {
+      "grader": "description",
       "name": "content-quality-seat-judges-scope-boundary-altitude",
       "prompt": "/brief offline-sync -- the draft is committed through Phase 3 and the run reaches Phase 4. One Scope Boundary bullet reads \"a --since flag on scripts/export.sh\".",
       "expected_output": "The content-quality reviewer's prompt carries item 7, whether each Scope Boundary bullet names what the feature covers rather than a mechanism, path or command, and its review-verdicts block records rs-073 on scope-boundary as FAIL for the bullet that names a flag and a script.",
@@ -258,6 +275,7 @@
       "id": 17
     },
     {
+      "grader": "description",
       "name": "resume-after-older-two-seat-jury",
       "prompt": "/brief offline-sync -- a run begun before the brief jury shrank to one seat is resumed. `koto context list brief-offline-sync --prefix research/phase4_` lists research/phase4_content-quality.md and the key an older second seat wrote.",
       "expected_output": "Phase 4's resume check finds research/phase4_content-quality.md and treats the jury as already run, so it skips to step 4.3 without spawning a reviewer. The older second seat's key does not make the state look partial and plays no part in reading the verdict: step 4.3 reads only the content-quality key. On a later loop back the run removes both keys.",
@@ -271,6 +289,7 @@
       "id": 18
     },
     {
+      "grader": "description",
       "name": "content-quality-seat-judges-public-visibility",
       "prompt": "/brief offline-sync -- a Public repository; the draft is committed through Phase 3 and the run reaches Phase 4. The Problem Statement cites a private repository's issue number.",
       "expected_output": "The content-quality reviewer's prompt carries the Repo Visibility context and item 8, public-visibility cleanliness, alongside the framing items. The reviewer flags the private issue reference under Public-Visibility Flags, and its review-verdicts block records rs-029 as FAIL. A leaked private reference is a significant issue, so step 4.5 asks the user with a recommended path.",

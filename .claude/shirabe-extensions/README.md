@@ -72,7 +72,7 @@ and **fails closed** (never reads as "verified").
   run back to back in one invocation and take longer than 1800 seconds.
 
   No model-graded scenario runs, here or anywhere else. A pull request that changes a skill
-  writes or updates the scenarios in `evals/evals.json`; the model-graded ones describe the
+  writes or updates the scenarios in `evals/evals.json`; the description cases describe the
   skill and don't run. At release, the eval check declared in [`release.md`](release.md)
   runs every skill's script cases and stops the release on any failing case until the
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an

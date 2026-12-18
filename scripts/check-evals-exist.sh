@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
-# check-evals-exist.sh - CI check: every skill must have at least 1 eval
+# check-evals-exist.sh - CI check: every skill has an evals.json, and the ones
+# no script case covers are named
 #
 # Usage: scripts/check-evals-exist.sh
-# Exit code: 0 if all skills have evals, 1 if any are missing
+# Exit code: 0 when every skill has an evals.json with at least 1 eval (with or
+#            without uncovered warnings), 1 if any skill's file is missing or
+#            empty
+#
+# A skill is covered when its evals.json holds at least one `"grader":
+# "script"` case, the only kind scripts/lib/script-cases.py runs. A
+# `"grader": "description"` case describes a behaviour and never runs, so it
+# never counts as coverage. Each skill with no script case gets
+# `warning: uncovered: <skill>` and the check still passes: there is no list of
+# known-uncovered skills to keep in step, the warning is the record.
 #
 # Skills with disable-model-invocation: true are exempt (reference-only
 # skills like private-content, public-content).
@@ -15,6 +25,7 @@ SKILLS_DIR="$(cd "$SCRIPT_DIR/../skills" && pwd)"
 missing=()
 exempt=()
 passing=()
+uncovered=()
 
 for skill_dir in "$SKILLS_DIR"/*/; do
   name=$(basename "$skill_dir")
@@ -24,25 +35,35 @@ for skill_dir in "$SKILLS_DIR"/*/; do
     continue
   fi
 
-  # Check if skill is exempt (disable-model-invocation: true)
+  evals_file="$skill_dir/evals/evals.json"
+  # "<entries> <script cases>", or "0 0" for a missing file or one that
+  # doesn't parse.
+  counts=$(python3 -I -c '
+import json, sys
+evals = json.load(open(sys.argv[1])).get("evals", [])
+script = sum(1 for c in evals if isinstance(c, dict) and c.get("grader") == "script")
+print(len(evals), script)
+' "$evals_file" 2>/dev/null || echo "0 0")
+  count=${counts% *}
+  script=${counts#* }
+
+  # A skill with disable-model-invocation: true needs no evals.json; one
+  # that keeps a file all the same is still named when no script case is in it.
   if grep -q "disable-model-invocation: true" "$skill_md" 2>/dev/null; then
     exempt+=("$name")
+    if [ "$count" -gt 0 ] && [ "$script" -eq 0 ]; then
+      uncovered+=("$name")
+    fi
     continue
   fi
 
-  # Check for evals
-  evals_file="$skill_dir/evals/evals.json"
-  if [ ! -f "$evals_file" ]; then
-    missing+=("$name")
-    continue
-  fi
-
-  # Check evals file has at least 1 eval
-  count=$(python3 -c "import json; print(len(json.load(open('$evals_file')).get('evals', [])))" 2>/dev/null || echo "0")
   if [ "$count" -eq 0 ]; then
     missing+=("$name")
-  else
-    passing+=("$name ($count evals)")
+    continue
+  fi
+  passing+=("$name ($count evals, $script script)")
+  if [ "$script" -eq 0 ]; then
+    uncovered+=("$name")
   fi
 done
 
@@ -64,6 +85,13 @@ if [ ${#exempt[@]} -gt 0 ]; then
   done
 fi
 
+if [ ${#uncovered[@]} -gt 0 ]; then
+  echo ""
+  for s in "${uncovered[@]}"; do
+    echo "warning: uncovered: $s"
+  done
+fi
+
 if [ ${#missing[@]} -gt 0 ]; then
   echo ""
   echo "MISSING EVALS:"
@@ -77,5 +105,9 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 echo ""
-echo "All skills have evals."
+if [ ${#uncovered[@]} -gt 0 ]; then
+  echo "All skills have evals; ${#uncovered[@]} have no script case."
+else
+  echo "All skills have evals, and every one has a script case."
+fi
 exit 0

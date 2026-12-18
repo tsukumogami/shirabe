@@ -15,13 +15,14 @@ use saphyr::{LoadableYamlNode, Yaml};
 use shirabe_validate::rules::{load_rules, resolve_rules_path, Rules};
 use shirabe_validate::visibility::resolve_prose_vocabulary_from_dir;
 use shirabe_validate::{
-    check_coordination_body, check_pr_body, check_slug_prefix, detect_format, detect_pr_draft,
-    explain_advisory, format_error, format_notice, is_known_check_code, is_notice, parse_doc,
-    render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
+    applicable_checks, check_coordination_body, check_pr_body, check_slug_prefix, detect_format,
+    detect_pr_draft, explain_advisory, format_error, format_notice, is_known_check_code, is_notice,
+    parse_doc, render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
     root_has_artifact_dirs, run_lifecycle_chain_check, run_lifecycle_check, run_merge_gate,
     run_transition, validate_file, walk_chain_mode, AdvisoryReport, Config, Flags,
-    GhSubprocessClient, GhVisibilityResolver, MergeGateOutcome, Mode, ParseError, PrPosture,
-    ReviewPosture, SlugPrefixCheck, ValidationError, ARTIFACT_DIRS, SCHEMA_SKIP_CODE,
+    GhSubprocessClient, GhVisibilityResolver, InputTally, MergeGateOutcome, Mode, ParseError,
+    PrPosture, ReviewPosture, RunSummary, SlugPrefixCheck, ValidationError, ARTIFACT_DIRS,
+    SCHEMA_SKIP_CODE,
 };
 use shirabe_validate::{check_pr_writing_style, suppressed_terms};
 
@@ -314,7 +315,7 @@ struct ValidateArgs {
     /// Repeatable and comma-splittable (e.g. `--check FC01 --check R7` or
     /// `--check FC01,R7`). Codes are the per-file checks: `SCHEMA`,
     /// `FC01`-`FC26`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
-    /// `L01`-`L11` come from `--lifecycle` and `--lifecycle-chain` and are not
+    /// `L01`-`L12` come from `--lifecycle` and `--lifecycle-chain` and are not
     /// selectable. An unknown code is a tool error. A valid but
     /// format-inapplicable code is a clean no-op.
     #[arg(long, value_delimiter = ',')]
@@ -586,10 +587,13 @@ fn main() -> ExitCode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValidateOutcome {
     Clean,
-    /// Exit code `4`. At least one input was accepted and then NOT checked:
-    /// its format was detected from the filename prefix, but the `schema`
-    /// field was missing or out of range, so the structural pass returned the
-    /// SCHEMA notice and ran nothing else.
+    /// Exit code `4`. The run checked less than it was asked to, in one of
+    /// two ways. At least one input was accepted and then NOT checked: its
+    /// format was detected from the filename prefix, but the `schema` field
+    /// was missing or out of range, so the structural pass returned the
+    /// SCHEMA notice and ran nothing else. Or the run was given no files at
+    /// all, so it checked nothing and says `no files given: nothing was
+    /// checked`.
     ///
     /// This is deliberately not a violation. What is known about such a
     /// document is that it was never examined, which is a different claim from
@@ -606,12 +610,121 @@ enum ValidateOutcome {
     Incomplete,
     Violations,
     ToolError,
-    /// Exit code `3`. Reserved to complete the shared contract with
-    /// `transition`/`finalize-chain`; `validate` only reads files and prints,
-    /// so it does not currently emit an I/O failure, but the variant keeps the
-    /// vocabulary identical across commands.
-    #[allow(dead_code)]
+    /// Exit code `3`. At least one named input could not be read: it doesn't
+    /// exist, isn't a regular file (a directory, a FIFO, a socket or a
+    /// device), or opening it failed. Such an input was never checked, and
+    /// the run says so ahead of everything else it found.
     Io,
+}
+
+/// What happened to one input named on the command line of a per-file run.
+/// Each path gets exactly one, decided before any `--check` filtering, so a
+/// subset run can't turn a skipped input into a checked one. The
+/// dispositions decide the `inputs` tally and their part of the outcome (see
+/// [`Disposition::outcome`]); violations and a frontmatter that won't parse
+/// still reach the outcome through what `validate_one_input` merges.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Disposition {
+    /// Read and run through its checks.
+    Validated,
+    /// A regular file with no artifact prefix that isn't Markdown: nothing
+    /// applies to it.
+    NotApplicable,
+    /// Routed to a format, then not checked against it: the SCHEMA gate
+    /// fired, or its frontmatter wouldn't parse. The parse failure also
+    /// merges a tool error, which outranks this, so it exits 1, not 4.
+    NotChecked,
+    /// Missing, not a regular file, or not readable. Never read.
+    Unreadable,
+}
+
+impl Disposition {
+    /// The part of the run's outcome the disposition decides by itself. An
+    /// unreadable input makes the run exit 3 whatever else it found, and an
+    /// input that wasn't checked keeps it from exiting 0; the other
+    /// dispositions leave the outcome to the findings.
+    fn outcome(self) -> ValidateOutcome {
+        match self {
+            Disposition::Unreadable => ValidateOutcome::Io,
+            Disposition::NotChecked => ValidateOutcome::Incomplete,
+            Disposition::Validated | Disposition::NotApplicable => ValidateOutcome::Clean,
+        }
+    }
+
+    /// Counts this disposition in `tally`.
+    fn count(self, tally: &mut InputTally) {
+        tally.given += 1;
+        match self {
+            Disposition::Validated => tally.validated += 1,
+            Disposition::NotApplicable => tally.not_applicable += 1,
+            Disposition::NotChecked => tally.not_checked += 1,
+            Disposition::Unreadable => tally.unreadable += 1,
+        }
+    }
+}
+
+/// The message a per-file run given no files prints, on stderr in the
+/// annotation and human formats and as the envelope's `message` in JSON.
+const NO_FILES_MESSAGE: &str = "no files given: nothing was checked";
+
+/// Pushes an error-level `IO` finding for `path`. `IO` findings are added
+/// outside the `--check` filter, so every run reports them.
+fn push_io_finding(findings: &mut Vec<ValidationError>, path: &str, message: String) {
+    findings.push(ValidationError {
+        file: path.to_string(),
+        line: 1,
+        code: "IO".to_string(),
+        message,
+    });
+}
+
+/// Checks a path's metadata before anything reads it. Returns `None` for a
+/// regular file (links followed), else the message of the `IO` finding that
+/// says why the path can't be checked. Nothing but a regular file is ever
+/// opened, so a FIFO or a device can't block or flood the run.
+fn unreadable_reason(path: &str) -> Option<String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Some(format!("{path}: no such file or directory"));
+        }
+        Err(err) => return Some(format!("{path}: {err}")),
+    };
+    let file_type = meta.file_type();
+    if file_type.is_file() {
+        return None;
+    }
+    if file_type.is_dir() {
+        return Some(format!(
+            "{path} is a directory; pass files (for example: {path}/**/*.md)"
+        ));
+    }
+    Some(format!(
+        "{path} is not a regular file ({}); pass files",
+        special_file_kind(&file_type)
+    ))
+}
+
+/// Names the kind of a non-regular, non-directory file for the `IO` message.
+#[cfg(unix)]
+fn special_file_kind(file_type: &std::fs::FileType) -> &'static str {
+    use std::os::unix::fs::FileTypeExt;
+    if file_type.is_fifo() {
+        "a FIFO"
+    } else if file_type.is_socket() {
+        "a socket"
+    } else if file_type.is_block_device() {
+        "a block device"
+    } else if file_type.is_char_device() {
+        "a character device"
+    } else {
+        "a special file"
+    }
+}
+
+#[cfg(not(unix))]
+fn special_file_kind(_file_type: &std::fs::FileType) -> &'static str {
+    "a special file"
 }
 
 impl ValidateOutcome {
@@ -686,9 +799,11 @@ fn resolve_posture(strict: bool, mode: PostureMode) -> ReviewPosture {
 
 /// Runs the `validate` subcommand. Returns the multi-level exit code per
 /// the `ValidateOutcome` contract: `0` clean, `1` tool-error (bad
-/// invocation, unreadable or unparseable file), `2` violations found
-/// (any error-level result), `3` I/O. Notice-level results never make a
-/// run non-clean. Across multiple documents the most-severe outcome wins.
+/// invocation or unparseable frontmatter), `2` violations found (any
+/// error-level result), `3` an input couldn't be read, `4` an input (or the
+/// whole run, given no files) wasn't checked. Other notice-level results
+/// never make a run non-clean. Across inputs the most severe outcome wins,
+/// in the order 3, 1, 2, 4, 0.
 /// The annotation output bytes are unchanged from the prior behavior.
 fn run_validate(args: &ValidateArgs) -> ExitCode {
     // The two lifecycle modes (whole-tree `--lifecycle <ROOT>` and
@@ -740,7 +855,7 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     for code in &args.check {
         if !is_known_check_code(code) {
             eprintln!(
-                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC26, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L11 come from --lifecycle and --lifecycle-chain and are not selectable)",
+                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC26, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L12 come from --lifecycle and --lifecycle-chain and are not selectable)",
                 code
             );
             return ValidateOutcome::ToolError.exit();
@@ -790,10 +905,6 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
         );
     }
 
-    if args.files.is_empty() {
-        return ValidateOutcome::Clean.exit();
-    }
-
     let custom_statuses = match parse_custom_statuses(&args.custom_statuses) {
         Ok(map) => map,
         Err(msg) => {
@@ -819,124 +930,44 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     // used, so its output bytes are unchanged.
     let mut worst = ValidateOutcome::Clean;
     let mut findings: Vec<ValidationError> = Vec::new();
+    let mut summary = RunSummary::default();
+    // The checks that apply to what the run validated, gathered only for a
+    // `--check` run: the ones it didn't select become `checks_not_run`.
+    let mut applicable: std::collections::BTreeSet<&'static str> = Default::default();
     for path in &args.files {
-        // A directory argument matched no artifact prefix and was silently
-        // skipped, so `shirabe validate -- docs` reported success at exit 0
-        // having read nothing, while the same corpus passed as files
-        // reported 5 errors and 139 notices. Reject it: a checking surface
-        // that reports success without having checked is the failure this
-        // capability exists to end. CI passes changed files individually,
-        // so nothing depends on the old behavior.
-        if std::path::Path::new(path).is_dir() {
-            findings.push(ValidationError {
-                file: path.clone(),
-                line: 1,
-                code: "IO".to_string(),
-                message: format!("{path} is a directory; pass files (for example: {path}/**/*.md)"),
-            });
-            worst = worst.merge(ValidateOutcome::ToolError);
-            continue;
+        let disposition = validate_one_input(
+            path,
+            args,
+            posture,
+            &explicit_visibility,
+            &custom_statuses,
+            &mut findings,
+            &mut worst,
+        );
+        worst = worst.merge(disposition.outcome());
+        disposition.count(&mut summary.inputs);
+        if !args.check.is_empty() && disposition == Disposition::Validated {
+            let spec = detect_format(basename(path));
+            applicable.extend(applicable_checks(spec.as_ref()));
         }
+    }
+    if !args.check.is_empty() {
+        summary.checks_not_run = Some(
+            applicable
+                .into_iter()
+                .filter(|code| !args.check.iter().any(|c| c == code))
+                .map(str::to_string)
+                .collect(),
+        );
+    }
 
-        let spec = detect_format(basename(path));
-
-        // A file carrying no artifact prefix still gets the prose family.
-        // Only Markdown: the reusable workflow passes the PR's whole
-        // changed-file set, so a non-Markdown path reaching prose checking
-        // would be a new way to produce nonsense findings.
-        let is_markdown = std::path::Path::new(path)
-            .extension()
-            .map(|e| e.eq_ignore_ascii_case("md"))
-            .unwrap_or(false);
-        if spec.is_none() && !is_markdown {
-            continue;
-        }
-
-        let doc = match parse_doc(path) {
-            Ok(d) => d,
-            Err(err) if spec.is_none() => {
-                // Frontmatter that will not parse is not a tool error on a
-                // non-artifact file. Two of shirabe's own skill files fail
-                // here today, and they are exactly the class R3 exists to
-                // cover; treating the failure as fatal would turn CI red on
-                // the change that adds the coverage. Fall back to scanning
-                // the raw file as prose.
-                match std::fs::read_to_string(path) {
-                    Ok(text) => shirabe_validate::Doc {
-                        path: path.clone(),
-                        schema: String::new(),
-                        status: String::new(),
-                        fields: Default::default(),
-                        sections: Vec::new(),
-                        body: text.lines().map(str::to_string).collect(),
-                        body_start_line: 1,
-                    },
-                    Err(_) => {
-                        findings.push(ValidationError {
-                            file: path.clone(),
-                            line: 1,
-                            code: "IO".to_string(),
-                            message: format!("could not read file: {}", io_error_text(&err)),
-                        });
-                        worst = worst.merge(ValidateOutcome::ToolError);
-                        continue;
-                    }
-                }
-            }
-            Err(err) => {
-                // An unreadable or unparseable input is a tool error: the
-                // run could not complete for this file. Exit code 1, not a
-                // violation.
-                findings.push(ValidationError {
-                    file: path.clone(),
-                    line: 1,
-                    code: "IO".to_string(),
-                    message: format!("could not read file: {}", io_error_text(&err)),
-                });
-                worst = worst.merge(ValidateOutcome::ToolError);
-                continue;
-            }
-        };
-
-        let visibility = match &explicit_visibility {
-            Some(v) => v.clone(),
-            None => resolve_doc_visibility(std::path::Path::new(path)),
-        };
-        let cfg = Config {
-            custom_statuses: custom_statuses.clone(),
-            visibility,
-            allow_untracked_acs: args.allow_untracked_acs,
-        };
-
-        let file_findings = match &spec {
-            Some(s) => validate_file(&doc, s, &cfg),
-            None => shirabe_validate::validate::validate_prose(&doc, &cfg),
-        };
-
-        for ve in file_findings {
-            // When --check selects a subset, skip any finding whose code was
-            // not requested: it is neither reported nor counted toward the
-            // outcome (so selecting only a check that passes is a clean run,
-            // even if an unselected check would have failed). The IO/parse
-            // tool-error above is orthogonal and always surfaces.
-            if !args.check.is_empty() && !args.check.iter().any(|c| c == &ve.code) {
-                continue;
-            }
-            if !is_notice(&ve, posture) {
-                worst = worst.merge(ValidateOutcome::Violations);
-            } else if ve.code == SCHEMA_SKIP_CODE {
-                // The schema gate fired, so `validate_structural` returned
-                // this finding and ran nothing else: the document was routed
-                // to a format and then not checked against it. Reporting
-                // clean here is what #276 is about.
-                //
-                // This sits inside the retained-finding branch on purpose, so
-                // `--check` selection drives the outcome exactly as it drives
-                // reporting: a run that deselected SCHEMA has not been told to
-                // care about the skip and stays clean.
-                worst = worst.merge(ValidateOutcome::Incomplete);
-            }
-            findings.push(ve);
+    // No files is a run that checked nothing, not a clean one. It renders
+    // like any other run, with an empty findings list and a zero tally.
+    if args.files.is_empty() {
+        worst = worst.merge(ValidateOutcome::Incomplete);
+        summary.message = Some(NO_FILES_MESSAGE.to_string());
+        if args.format != Format::Json {
+            eprintln!("{NO_FILES_MESSAGE}");
         }
     }
 
@@ -954,19 +985,164 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
             let advisory = compute_advisory(&findings, posture);
             print!(
                 "{}",
-                render_json_with_advisory(&findings, worst.label(), posture, Some(&advisory))
+                render_json_with_advisory(
+                    &findings,
+                    worst.label(),
+                    posture,
+                    Some(&advisory),
+                    Some(&summary),
+                )
             )
         }
         Format::Human => {
             let advisory = compute_advisory(&findings, posture);
             print!(
                 "{}",
-                render_human_with_advisory(&findings, worst.label(), posture, Some(&advisory))
+                render_human_with_advisory(
+                    &findings,
+                    worst.label(),
+                    posture,
+                    Some(&advisory),
+                    Some(&summary),
+                )
             )
         }
     }
 
     worst.exit()
+}
+
+/// Checks one input of a per-file run and returns its [`Disposition`].
+/// Findings go to `findings`, and the outcomes the findings decide (a
+/// violation, a schema skip, a frontmatter that won't parse) are merged into
+/// `worst`; the caller merges the disposition's own part.
+///
+/// The path's metadata is checked before anything else, so a missing path, a
+/// directory or any other non-regular file is unreadable whatever its name,
+/// and is never opened. A directory used to be skipped in silence, so
+/// `shirabe validate -- docs` reported success having read nothing; a missing
+/// non-Markdown path was skipped the same way.
+fn validate_one_input(
+    path: &str,
+    args: &ValidateArgs,
+    posture: ReviewPosture,
+    explicit_visibility: &Option<String>,
+    custom_statuses: &HashMap<String, Vec<String>>,
+    findings: &mut Vec<ValidationError>,
+    worst: &mut ValidateOutcome,
+) -> Disposition {
+    if let Some(message) = unreadable_reason(path) {
+        push_io_finding(findings, path, message);
+        return Disposition::Unreadable;
+    }
+
+    let spec = detect_format(basename(path));
+
+    // A file carrying no artifact prefix still gets the prose family.
+    // Only Markdown: the reusable workflow passes the PR's whole
+    // changed-file set, so a non-Markdown path reaching prose checking
+    // would be a new way to produce nonsense findings.
+    let is_markdown = std::path::Path::new(path)
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("md"))
+        .unwrap_or(false);
+    if spec.is_none() && !is_markdown {
+        return Disposition::NotApplicable;
+    }
+
+    let doc = match parse_doc(path) {
+        Ok(d) => d,
+        Err(err @ ParseError::Io(_)) => {
+            // The metadata said a regular file, and opening or reading it
+            // still failed (no read permission, say). The OS error text
+            // says why.
+            push_io_finding(
+                findings,
+                path,
+                format!("could not read file: {}", io_error_text(&err)),
+            );
+            return Disposition::Unreadable;
+        }
+        Err(_) if spec.is_none() => {
+            // Frontmatter that will not parse is not a tool error on a
+            // non-artifact file. Two of shirabe's own skill files fail
+            // here today, and they are exactly the class R3 exists to
+            // cover; treating the failure as fatal would turn CI red on
+            // the change that adds the coverage. Fall back to scanning
+            // the raw file as prose.
+            match std::fs::read_to_string(path) {
+                Ok(text) => shirabe_validate::Doc {
+                    path: path.to_string(),
+                    schema: String::new(),
+                    status: String::new(),
+                    fields: Default::default(),
+                    sections: Vec::new(),
+                    body: text.lines().map(str::to_string).collect(),
+                    body_start_line: 1,
+                },
+                Err(read_err) => {
+                    push_io_finding(
+                        findings,
+                        path,
+                        format!("could not read file: read {path}: {read_err}"),
+                    );
+                    return Disposition::Unreadable;
+                }
+            }
+        }
+        Err(err) => {
+            // Frontmatter that won't parse on an artifact file is a tool
+            // error: the run could not check this file. Exit code 1, not a
+            // violation.
+            push_io_finding(
+                findings,
+                path,
+                format!("could not read file: {}", io_error_text(&err)),
+            );
+            *worst = worst.merge(ValidateOutcome::ToolError);
+            return Disposition::NotChecked;
+        }
+    };
+
+    let visibility = match explicit_visibility {
+        Some(v) => v.clone(),
+        None => resolve_doc_visibility(std::path::Path::new(path)),
+    };
+    let cfg = Config {
+        custom_statuses: custom_statuses.clone(),
+        visibility,
+        allow_untracked_acs: args.allow_untracked_acs,
+    };
+
+    let file_findings = match &spec {
+        Some(s) => validate_file(&doc, s, &cfg),
+        None => shirabe_validate::validate::validate_prose(&doc, &cfg),
+    };
+
+    let mut disposition = Disposition::Validated;
+    for ve in file_findings {
+        if ve.code == SCHEMA_SKIP_CODE {
+            // The schema gate fired, so `validate_structural` returned this
+            // finding and ran nothing else: the document was routed to a
+            // format and then not checked against it. The disposition, not
+            // the finding, makes the run incomplete, so `--check` can't
+            // take the fact away, and the finding itself is exempt from
+            // the filter below so the envelope's `skipped` list keeps it.
+            disposition = Disposition::NotChecked;
+        } else if !args.check.is_empty() && !args.check.iter().any(|c| c == &ve.code) {
+            // When --check selects a subset, skip any finding whose code
+            // was not requested: it is neither reported nor counted toward
+            // the outcome (so selecting only a check that passes is a clean
+            // run, even if an unselected check would have failed). The IO
+            // findings above and the SCHEMA skip always surface.
+            continue;
+        }
+        if !is_notice(&ve, posture) {
+            *worst = worst.merge(ValidateOutcome::Violations);
+        }
+        findings.push(ve);
+    }
+    disposition
 }
 
 /// Runs the `validate --merge-gate` mode: the coordination merge-last gate
@@ -1428,14 +1604,14 @@ fn render_lifecycle(
             let advisory = compute_advisory(findings, posture);
             print!(
                 "{}",
-                render_json_with_advisory(findings, worst.label(), posture, Some(&advisory))
+                render_json_with_advisory(findings, worst.label(), posture, Some(&advisory), None)
             )
         }
         Format::Human => {
             let advisory = compute_advisory(findings, posture);
             print!(
                 "{}",
-                render_human_with_advisory(findings, worst.label(), posture, Some(&advisory))
+                render_human_with_advisory(findings, worst.label(), posture, Some(&advisory), None)
             )
         }
     }

@@ -688,12 +688,16 @@ STUB_RC=0
 
 # The gate's canary needs a validator with FC23 to FC25; an older one fails
 # every case at the canary, so it counts as missing. `--check FC23` is the
-# probe: an older validator refuses it as an unknown code.
+# probe: an older validator refuses it as an unknown code (exit 1), and a
+# current one given no files exits 4 (nothing was checked), or 0 before it had
+# that code.
 run_real=0
 real_new=0
 if [ -n "$REAL_SHIRABE" ]; then
     mkdir -p "$WORKDIR/probe"
-    (cd "$WORKDIR/probe" && shirabe validate --check FC23 >/dev/null 2>&1) && real_new=1
+    probe=0
+    (cd "$WORKDIR/probe" && shirabe validate --check FC23 >/dev/null 2>&1) || probe=$?
+    if [ "$probe" -eq 0 ] || [ "$probe" -eq 4 ]; then real_new=1; fi
 fi
 if [ "$real_new" -eq 1 ]; then
     run_real=1
