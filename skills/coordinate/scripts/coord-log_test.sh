@@ -10,7 +10,8 @@
 # found tokens it accepts, no record number, and no run-store subcommand),
 # run-start, vars, entered, entry, evidence (--where, --has), captures, unit
 # (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
-# wake-record (each cause, a ring resolved to report or question, the unit
+# wake-record (each cause, a ring resolved to report or question, causes naming a
+# question that arrived beside a report, the unit
 # from the holding on the leg, every non-acting path, and that it writes nothing),
 # result-line (a report's or progress message's last result block, the latest
 # carrying the key, never another unit's, a merged event's, a line outside a
@@ -421,14 +422,40 @@ wr_path 2026-09-26T09:25:01.000Z wait decision_apply wait
 log_evidence "$WR" wait '{"event":"leg"}' 2026-09-26T09:26:00.000Z
 log_to "$WR" wait leg_pick 2026-09-26T09:26:01.000Z
 log_to "$WR" leg_pick wait 2026-09-26T09:26:01.000Z
+# 09:30 a worker's report by message that arrived with a question the worker
+# raised to the run in the same moment: report_questions read it.
+log_evidence "$WR" wait '{"event":"report","unit":"alpha","report":"ready","wake":"message"}' 2026-09-26T09:30:00.000Z
+wr_path 2026-09-26T09:30:01.000Z wait take_report report_facts report_questions
+log_capture "$WR" QUESTIONS "questions 1 keyseal:80:abc sealed:80:abc" 2026-09-26T09:30:02.000Z
+wr_path 2026-09-26T09:30:03.000Z report_questions decision_open wait
+# 09:35 a ring whose follow-up leg ticks took in one leg result with a question
+# and one without.
+log_evidence "$WR" wait '{"event":"leg","wake":"ring"}' 2026-09-26T09:35:00.000Z
+log_to "$WR" wait leg_pick 2026-09-26T09:35:01.000Z
+log_capture "$WR" WAIT_REQ req_a 2026-09-26T09:35:01.000Z
+wr_path 2026-09-26T09:35:02.000Z leg_pick wait_leg take_report report_facts report_questions
+log_capture "$WR" QUESTIONS "none sealed:90:abc" 2026-09-26T09:35:03.000Z
+wr_path 2026-09-26T09:35:04.000Z report_questions classify_report wait
+log_evidence "$WR" wait '{"event":"leg"}' 2026-09-26T09:36:00.000Z
+wr_path 2026-09-26T09:36:01.000Z wait leg_pick wait_leg take_report report_facts report_questions
+log_capture "$WR" QUESTIONS "questions 1 keyseal:91:abc sealed:91:abc" 2026-09-26T09:36:02.000Z
+wr_path 2026-09-26T09:36:03.000Z report_questions decision_open wait
 
 BEFORE_LOG=$(cat "$KOTO_STORE/sessions/$WR/koto-$WR.state.jsonl")
 BEFORE_CTX=$(session_snapshot "$WR")
 REC=$(bash "$CL" wake-record --session "$WR"); eq "wake-record exits 0" 0 $?
 # wr_line <n>: the n-th wake (1-based) as "time cause unit acted".
 wr_line() { printf '%s\n' "$REC" | sed -n "${1}p" | jq -r '"\(.time) \(.cause) [\(.unit)] \(.acted)"'; }
-eq "one line per wake: the follow-up leg tick, the decision and the unmarked leg tick are none" 12 "$(printf '%s\n' "$REC" | grep -c .)"
-eq "every line is {time, cause, unit, acted}" true "$(printf '%s\n' "$REC" | jq -s 'all(keys == ["acted", "cause", "time", "unit"])')"
+eq "one line per wake: the follow-up leg ticks, the decision and the unmarked leg tick are none" 14 "$(printf '%s\n' "$REC" | grep -c .)"
+eq "every line is {time, cause, causes, unit, acted}" true "$(printf '%s\n' "$REC" | jq -s 'all(keys == ["acted", "cause", "causes", "time", "unit"])')"
+# wr_causes <n>: the n-th wake's causes, space-joined.
+wr_causes() { printf '%s\n' "$REC" | sed -n "${1}p" | jq -r '.causes | join(" ")'; }
+eq "causes starts with cause, so a one-arrival wake lists just it" "report|question|report|checks|bound|report|message" \
+    "$(for n in 1 2 3 4 8 10 11; do wr_causes "$n"; done | tr '\n' '|' | sed 's/|$//')"
+eq "a report that arrived with a question raised in the same moment is a report wake naming the question too" \
+    "2026-09-26T09:30:00.000Z report [alpha] true|report question" "$(wr_line 13)|$(wr_causes 13)"
+eq "a ring that took in a leg result with a question and one without names both, the question first" \
+    "2026-09-26T09:35:00.000Z question [alpha] true|question report" "$(wr_line 14)|$(wr_causes 14)"
 eq "a ring that took in a leg result is a report, its unit the holding on the leg it read, acted" \
     "2026-09-26T08:10:00.000Z report [alpha] true" "$(wr_line 1)"
 eq "a ring that entered a question (QUESTIONS read questions) is a question; no holding on its request, so leg <request>" \
