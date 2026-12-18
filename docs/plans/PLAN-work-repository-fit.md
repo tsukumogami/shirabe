@@ -43,17 +43,17 @@ repository names.
 
 **Acceptance Criteria**:
 
-- [ ] `claim-state_test.sh` has cases where a milestone with no assignee and
+- [x] `claim-state_test.sh` has cases where a milestone with no assignee and
   no closing pull request under an assigned roadmap reads free when the
   parent is in another repository, inherits when it is the same repository
   in different case, and inherits when either name is missing.
-- [ ] `unit-claim.sh read --parent` reads `nameWithOwner` for both
+- [x] `unit-claim.sh read --parent` reads `nameWithOwner` for both
   repositories; a cross-repository case in `unit-claim_test.sh` reads free and
   the existing `via=roadmap` cases still pass with the fixture's default
   parent moved into the issue's repository.
-- [ ] `pick-facts.sh` reads the parent's `nameWithOwner`, and a
+- [x] `pick-facts.sh` reads the parent's `nameWithOwner`, and a
   cross-repository case in its suite reads free.
-- [ ] The `unit-claim` CI entry's commands and the pick-facts suite pass.
+- [x] The `unit-claim` CI entry's commands and the pick-facts suite pass.
 
 **Check**: `bash scripts/lib/claim-state_test.sh && bash scripts/unit-claim_test.sh && bash skills/coordinate/scripts/pick-facts_test.sh`.
 
@@ -69,23 +69,23 @@ can't assign, with no write and a reason the person can act on.
 
 **Acceptance Criteria**:
 
-- [ ] The classifier's output carries `assignable`, false for READ, true for
+- [x] The classifier's output carries `assignable`, false for READ, true for
   TRIAGE, WRITE, MAINTAIN, ADMIN and a missing value.
-- [ ] `unit-claim.sh read` prints `assignable=`; a free issue or a milestone
+- [x] `unit-claim.sh read` prints `assignable=`; a free issue or a milestone
   owned through its roadmap in a READ repository prints
   `verdict=take-needs-assignment`, a `next=` naming the repository and login,
   and exits 14; an issue assigned to the login alone there exits 0 take-own.
-- [ ] `issue-take.sh read` stores `declined` with the reason on exit 14, and
+- [x] `issue-take.sh read` stores `declined` with the reason on exit 14, and
   the /work-on take engine test shows no assignment written.
-- [ ] `take-check.sh` finishes take-held with the reason on exit 14, and the
+- [x] `take-check.sh` finishes take-held with the reason on exit 14, and the
   coordinate take engine test shows no write.
-- [ ] `work-on-open.sh` refuses with `refused=needs-assignment`; `claim-check.sh`
+- [x] `work-on-open.sh` refuses with `refused=needs-assignment`; `claim-check.sh`
   records `needs-assignment` with the next step.
-- [ ] `pick-facts.sh` reads `viewerPermission`, marks such a unit
+- [x] `pick-facts.sh` reads `viewerPermission`, marks such a unit
   `claim: "needs-assignment"` with a reason, doesn't offer it, and counts it
   with held units in the all-held verdict; `progress-view.sh` lists it with a
   reason.
-- [ ] With no permission returned, every path takes as before.
+- [x] With no permission returned, every path takes as before.
 
 **Check**: the Step 1 suites plus `bash skills/execute/scripts/claim-check_test.sh`,
 `bash skills/work-on/scripts/take-release_engine_test.sh`,
@@ -104,13 +104,13 @@ nothing to an issue outside the roadmap's repository.
 
 **Acceptance Criteria**:
 
-- [ ] `ci-relevant.sh`'s comment no longer says "This run".
-- [ ] `no-tool-content_test.sh` greps every title, body and write argument
+- [x] `ci-relevant.sh`'s comment no longer says "This run".
+- [x] `no-tool-content_test.sh` greps every title, body and write argument
   for the word list and the phrase "this run" (the list kept in
   `scripts/lib/tool-words-testlib.sh`), covers `held-open.sh`, and fails
   when a planted capture carries one of the words; `ci-relevant_test.sh`
   holds the outside-check comment to the same list.
-- [ ] `roadmap-issues.sh sync` prints `left <ref> -- outside <repo>` for a
+- [x] `roadmap-issues.sh sync` prints `left <ref> -- outside <repo>` for a
   disagreeing issue outside the roadmap's repository and the stub's log
   shows no write to it; `check` still prints `disagree` for it, and prints
   `awaiting-verdict` for one closed by a merged pull request in its own
@@ -131,22 +131,22 @@ re-run after a partial failure without a second issue.
 
 **Acceptance Criteria**:
 
-- [ ] Over the stubbed `gh`, a confirmed publish prints `published`,
+- [x] Over the stubbed `gh`, a confirmed publish prints `published`,
   `commented`, `closed ... not-planned` and `recorded` in order; the log
   shows the issue created with exactly the supplied title and body and no
   label, the one comment, and the close with reason not planned; the record
   names the new issue and nothing else in the roadmap changed.
-- [ ] One refusal case each, with an empty write log: roadmap issue held by
+- [x] One refusal case each, with an empty write log: roadmap issue held by
   another, unassigned, or shared; milestone assigned to another or to the
   caller; an open closing pull request; done; contested; unreadable; a work
   repository missing, archived, issues off, the roadmap's own in another case,
   or private under a public roadmap; each text pattern of R15, with the
   accepted near-misses; a same-title open issue by the caller.
-- [ ] Without `--confirm`, the preview prints and the log shows no write.
-- [ ] A failed close, and separately a failed record change, after the
+- [x] Without `--confirm`, the preview prints and the log shows no write.
+- [x] A failed close, and separately a failed record change, after the
   comment: the re-run finishes without a second create; a failed comment: the
   re-run refuses, naming the issue.
-- [ ] Without `--no-pr`, the record change goes through the pointer pull
+- [x] Without `--no-pr`, the record change goes through the pointer pull
   request.
 
 **Check**: `bash skills/roadmap/scripts/roadmap-issues_test.sh`.
@@ -164,14 +164,14 @@ gains a section on publishing and binding.
 
 **Acceptance Criteria**:
 
-- [ ] A confirmed bind prints `bound`, `commented`, `closed ... not-planned`
+- [x] A confirmed bind prints `bound`, `commented`, `closed ... not-planned`
   and `recorded`; the stub's log shows no write of any kind to the work
   repository.
-- [ ] Bind refuses a pull request, a closed issue, a missing issue, an issue
+- [x] Bind refuses a pull request, a closed issue, a missing issue, an issue
   in the roadmap's repository and one another milestone records, and the
   same taken milestones and holders publish refuses, each with an empty log.
-- [ ] The preview writes nothing; a re-run after a failed close finishes it.
-- [ ] `skills/roadmap/SKILL.md` says when a holder publishes or binds, that
+- [x] The preview writes nothing; a re-run after a failed close finishes it.
+- [x] `skills/roadmap/SKILL.md` says when a holder publishes or binds, that
   the preview is shown to the holder before `--confirm`, and what is
   checked; `scripts/check-skill.sh --changed roadmap` passes with the new
   eval scenarios.
@@ -180,7 +180,7 @@ gains a section on publishing and binding.
 
 **Dependencies**: Step 4
 
-**Files**: `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh`, `skills/roadmap/SKILL.md`, `skills/roadmap/evals/evals.json`
+**Files**: `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh`, `skills/roadmap/SKILL.md`, `skills/roadmap/evals/evals.json`, `scripts/cases/roadmap-publish-bind.sh`
 
 ### Step 6: shirabe users can read how claiming works in other repositories
 
@@ -190,11 +190,11 @@ README links it.
 
 **Acceptance Criteria**:
 
-- [ ] `docs/guides/claiming-work.md` covers assignment as the claim,
+- [x] `docs/guides/claiming-work.md` covers assignment as the claim,
   inheritance within the roadmap's repository, getting assigned where the
   account can't assign, that a session adds nothing to a work repository's
   process, and publishing and binding; it links the held pull request guide.
-- [ ] `README.md` links the guide.
+- [x] `README.md` links the guide.
 
 **Check**: read the guide against the PRD's Documentation criteria.
 

@@ -319,6 +319,16 @@ koto 0.13.0, so it has no older sessions of its own, but it resumes a topic thro
 `/scope` and `/execute` and can't pick up their old sessions either. There is
 no automatic migration.
 
+## Claiming work
+
+A session's claim on an issue is the issue's assignment on GitHub, so a
+session leaves anyone else's assigned issue alone, whatever tools they use. In
+a repository where your account can't assign issues, get the issue assigned
+to you first and then start the session. See
+[`docs/guides/claiming-work.md`](docs/guides/claiming-work.md) for how
+claiming works there and how to give a roadmap's milestone its issue in a
+repository that doesn't use shirabe.
+
 ## What pull requests carry
 
 The pull request titles, bodies and commit messages shirabe's skills write
