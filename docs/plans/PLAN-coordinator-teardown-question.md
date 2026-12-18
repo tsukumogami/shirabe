@@ -79,7 +79,20 @@ named, and live.
 
 ### Step 3: A worker whose Claude session was removed by hand is recorded as done
 
-Seal `job -` when no job is listed, and accept an already-gone agent entry from niwa, so the unit retires as done and not failed.
+**Goal**: A teardown pass over a finished worker whose Claude Code job entry was removed by hand ends done when the instance holds nothing, and ends held when the instance still holds an unpushed commit, with no question to anyone.
+
+**Acceptance Criteria**:
+
+- [ ] With the finished worker's job entry gone from `claude agents --json --all` and from the Claude home, the sealed verdict reads `job -` and `teardown-pass.sh run --cleanup` ends done: niwa's cleanup answers removed with the agent-entry record `already-gone`, and the unit's row is retired.
+- [ ] The same worker with an unpushed commit in its instance is not recorded done: niwa's held answer is stored, the "Teardown held:" record entry names the commit, and the pass exits 2 with the instance left on disk.
+- [ ] A job whose state file can't be read is still refused and never recorded live; only a job reading running or working is live (exit 3, landed in step 2).
+- [ ] No pass output or record entry routes either case to a person.
+
+**Check**: Run the hand-removed-session scratch test and see two outcomes: done with the row retired, and held with the commit named.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`
 
 ### Step 4: A pass stopped after its archive finishes when run again, on any day
 
