@@ -51,8 +51,7 @@ fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 [ -f "$TEMPLATE" ] || { echo "template not found: $TEMPLATE" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "jq is required to run this suite" >&2; exit 2; }
 if ! command -v koto >/dev/null 2>&1; then
-    echo "SKIP: koto is not on PATH; the engine cases did not run"
-    exit 0
+    suite_skip "koto is not on PATH; the engine cases did not run"
 fi
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/verification-stale-run.XXXXXX") || exit 2

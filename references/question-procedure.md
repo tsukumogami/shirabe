@@ -194,7 +194,7 @@ undecided --basis <raiser>:<question id>`), one koto still lists in effect:
 the raiser's attempt does not count for the session passing it up, a
 reversed attempt doesn't count, and an attempt that decided is settled with
 `settle`, not passed up. When the raiser's run already holds twenty open
-questions waiting on a person, koto refuses a pass-up to `person:owner`, and
+needs waiting on a person, every kind counted, koto refuses a pass-up to `person:owner`, and
 the refusal comes back as exit 4 with koto's own code and message. A need passes up with no attempt. The recipient
 is the session's own dispatcher, the default, or `person:owner`, and nothing
 else. `--ground` is one of the four grounds above (`contradicts-answer`,

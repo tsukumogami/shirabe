@@ -24,7 +24,7 @@
 #        with a `note:` line, and the cases that record nothing still run.
 #
 # Every koto call runs on a store under this suite's scratch directory (the
-# guard in scripts/lib/koto-test-guard.sh). Needs koto and jq; SKIPs (exit 0)
+# guard in scripts/lib/koto-test-guard.sh). Needs koto and jq; skips itself (exit 87)
 # without koto.
 # Usage: bash skills/coordinate/scripts/review-round-audit_engine_test.sh
 set -uo pipefail
@@ -33,7 +33,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/review-round-audit.XXXXXX") || exit 1

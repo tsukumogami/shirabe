@@ -17,7 +17,8 @@
 # repository secret is involved, and stops it on the way out. The server
 # binds ports 9000 and 9001, which is why the list entry is `alone`.
 #
-# The suite skips with exit 0 when an input is missing. So before it runs,
+# The suite skips itself (exit 87) when an input is missing, which this script
+# reports as a failure, like any other non-zero exit. So before it runs,
 # this script checks that each release's binary reports the release it is
 # named for, printing each, and that the bucket answers a listing; and after
 # it, requires one clean summary line per release of KOTO_RELEASES.

@@ -46,9 +46,10 @@
 #
 # Usage: bash skills/coordinate/scripts/entry-ceiling_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 # cap_of reads this line at the merge base as a bare CAP=<digits>: put any
 # note about a raise on a line above it, never after the number.
 # Raised from 8400 to fit the Glossary's Coordinator, Manager and Director

@@ -21,7 +21,7 @@
 #      it the same way (an older koto applies the file untrusted, so the case
 #      is not run there).
 #
-# Needs koto and python3; SKIPs (exit 0) without one, which
+# Needs koto and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/cloud-hosts_engine_test.sh
 set -uo pipefail
@@ -29,7 +29,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 for bin in koto python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 T=$(mktemp -d "${TMPDIR:-/tmp}/cloud-hosts-test.XXXXXX") || { echo "FAIL: no temporary directory"; exit 1; }
 T=$(cd -P "$T" && pwd -P) || exit 1
