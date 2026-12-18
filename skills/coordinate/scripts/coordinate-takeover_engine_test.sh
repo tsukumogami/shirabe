@@ -94,6 +94,14 @@
 #      keeps its holder; and the opener run again resumes, carrying nothing.
 #      Left out, with a line saying so, without a shirabe that has the
 #      question commands.
+#  15. a worker's question to the anchor that held the run: with the run
+#      held by a lane's anchor under a top anchor, a worker under that anchor
+#      asking it a question, and the takeover opened under a new anchor the
+#      top dispatched, the takeover prints questions_carried=1 and no
+#      questions_left, the question waits on the new run with one `carried`
+#      entry from the old anchor, and the opener run again resumes, carrying
+#      nothing. Left out on a koto whose read doesn't follow a lane to its
+#      successor.
 # And the run chain a takeover carries: B holds A's telemetry/cuts-sent byte
 # for byte, record/meta.sessions [A's, B's] with B's once, and the lineage A
 # lacked filled with A's header session_id; a resume, and a start with no
@@ -104,7 +112,7 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. The Claude job directory is a fixture
-# (DC_CLAUDE_HOME). Needs koto, jq and git; SKIPs (exit 0) without one, which
+# (DC_CLAUDE_HOME). Needs koto, jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure. On a koto without --supersede it
 # runs case 0 alone: the opener refuses the takeover and writes nothing.
 set -uo pipefail
@@ -965,6 +973,66 @@ elif to_reconciled carryq "$(two_holdings carryq)"; then
     export CLAUDE_CODE_SESSION_ID=$A_ID
 else
     bad "14: the seventh run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+# ---- 15. a worker's question to the anchor that held the run is carried ------
+# A lane as an agent harness lays it out: a top anchor, the lane's anchor
+# under it holding run QC, a worker under the lane's anchor whose question to
+# its manager is addressed to that anchor, and the takeover opened under a
+# new anchor dispatched by the top. koto's read at the new run lists the
+# worker's question once it reads the old anchor as taken over, and the
+# opener carries it to the new run. Left out, with a line saying so, on a
+# koto whose combined read doesn't name the session standing for a raiser now
+# (`raised_by_now`): that koto lists nothing waiting on the old anchor at the
+# new run, so nothing is carried.
+lane_anchor() { # lane_anchor <harness> [dispatcher anchor]: open an agent-session anchor, print its name
+    (cd "$T/work" && if [ -n "${2:-}" ]; then KOTO_DISPATCHER_ANCHOR=$2 koto session anchor open --harness-session="$1" --source=startup
+    else koto session anchor open --harness-session="$1" --source=startup; fi) 2>"$T/q.err" | sed -n 's/^anchor=//p'
+}
+export CLAUDE_CODE_SESSION_ID=$A_ID
+WD=$T/work
+if ! q_have; then
+    echo "left out 15: no shirabe with the question commands (SHIRABE_BIN or target/release/shirabe)"
+elif ! L_TOP=$(lane_anchor lane-top) || [ -z "$L_TOP" ] || ! L_OLD=$(lane_anchor lane-old "$L_TOP") || [ -z "$L_OLD" ]; then
+    bad "15: the top and lane anchors open" "$(cat "$T/q.err")"
+elif KOTO_ANCHOR=$L_OLD to_reconciled anchorq "$(two_holdings anchorq)"; then
+    QC_RUN=$S
+    # A lane manager has a dispatcher, and koto's origin then names no anchor
+    # (`via` is null): the opener reads the anchor from QC's held-by link.
+    (cd "$T/work" && koto session link --dispatched-by lane-reviewer "$QC_RUN") > /dev/null 2>&1
+    eq "15: QC has a dispatcher, so koto's origin names no anchor for it" "lane-reviewer null" \
+        "$( (cd "$T/work" && koto context list "$QC_RUN" --prefix koto/links/dispatched-by/) 2>/dev/null | jq -r '.[0] | ltrimstr("koto/links/dispatched-by/")') $( (cd "$T/work" && koto session origin "$QC_RUN") 2>/dev/null | jq -c '.via')"
+    mkdir -p "$T/qw15"
+    if L_W=$(lane_anchor lane-worker "$L_OLD") && [ -n "$L_W" ] \
+        && KOTO_ANCHOR=$L_W q_session "$T/qw15" qw15 \
+        && q_raise "$T/qw15" qw15 "anchor:$L_OLD" "Which retry budget should the fetcher keep?" retry-budget "three" "five" && QW15_Q=$QI \
+        && L_NEW=$(lane_anchor lane-new "$L_TOP") && [ -n "$L_NEW" ]; then
+        ok "15: QC runs under the lane's anchor, and its worker asks the anchor a question"
+        export CLAUDE_CODE_SESSION_ID=$B_ID
+        KOTO_ANCHOR=$L_NEW opener anchorq "$T/work2"
+        QD_RUN=$(line session)
+        eq "15: the new run takes QC over" "0 continued $QC_RUN" "$ORC $(line outcome) $(line predecessor)"
+        if ! (cd "$T/work2" && koto decisions open --person owner --at "$QD_RUN" --format v1) 2>/dev/null \
+                | jq -e '.items | arrays | any(has("raised_by_now"))' > /dev/null 2>&1; then
+            echo "left out 15: this koto's read doesn't follow a lane to its successor (raised_by_now), so the opener carries nothing waiting on the old anchor"
+        else
+            eq "15: questions_carried=1, no questions_left" "1 " "$(line questions_carried) $(line questions_left)"
+            eq "15: the worker's question now waits on the new run, carried once from the old anchor" \
+                "true session:$QD_RUN 1 anchor:$L_OLD" \
+                "$( (cd "$T/work2" && koto decisions history "$QW15_Q") | jq -r '"\(.open) \(.addressee.kind):\(.addressee.name) \([.entries[] | select(.entry == "carried")] | length) \([.entries[] | select(.entry == "carried")][0].from)"')"
+            (cd "$T/work2" && "$SHIRABE_BIN" question pending --in "$QD_RUN") > "$T/qpending15.json" 2>"$T/q.err"
+            eq "15: shirabe question pending at the new run lists the lane's question once, waiting on it" \
+                "1 session:$QD_RUN" \
+                "$(jq -r --arg q "$QW15_Q" '[.questions[]? | select(.identity == $q)] | "\(length) \(.[0].waiting_on_now // .[0].waiting_on)"' "$T/qpending15.json")"
+            opener anchorq "$T/work2"
+            eq "15: the opener run again from the new run's session resumes, carrying nothing" "resumed " "$(line outcome) $(line questions_carried)"
+        fi
+    else
+        bad "15: QC runs under the lane's anchor, and its worker asks the anchor a question" "$(cat "$T/q.err")"
+    fi
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+else
+    bad "15: the eighth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 echo; echo "coordinate-takeover engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

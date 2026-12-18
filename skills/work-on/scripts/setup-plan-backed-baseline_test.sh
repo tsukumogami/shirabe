@@ -46,8 +46,7 @@ fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 if ! command -v git >/dev/null 2>&1 || ! command -v koto >/dev/null 2>&1 \
     || ! command -v jq >/dev/null 2>&1; then
-    echo "SKIP: koto, jq or git not on PATH -- no case ran"
-    exit 0
+    suite_skip "koto, jq or git not on PATH -- no case ran"
 fi
 
 WORKDIR=$(mktemp -d) || exit 1

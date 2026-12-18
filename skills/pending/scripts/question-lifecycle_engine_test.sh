@@ -64,7 +64,7 @@
 #      successor with its raiser and age, not at the fenced predecessor.
 #
 # Needs koto, jq, python3 and a built shirabe (SHIRABE_BIN, else
-# target/release/shirabe, else target/debug/shirabe); SKIPs (exit 0)
+# target/release/shirabe, else target/debug/shirabe); skips itself (exit 87)
 # without one.
 # Usage: bash skills/pending/scripts/question-lifecycle_engine_test.sh
 set -uo pipefail
@@ -74,13 +74,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 CH="$ROOT/skills/coordinate/scripts"
 for bin in koto jq python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 SH="${SHIRABE_BIN:-}"
 [ -n "$SH" ] || for c in "$ROOT/target/release/shirabe" "$ROOT/target/debug/shirabe"; do
     [ -x "$c" ] && { SH=$c; break; }
 done
-[ -n "$SH" ] && [ -x "$SH" ] || { echo "SKIP: no built shirabe -- the engine cases did not run"; exit 0; }
+[ -n "$SH" ] && [ -x "$SH" ] || suite_skip "no built shirabe -- the engine cases did not run"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/question-lifecycle.XXXXXX") || { echo "FAIL: no temporary directory"; exit 1; }
 T=$(cd -P "$T" && pwd -P) || exit 1

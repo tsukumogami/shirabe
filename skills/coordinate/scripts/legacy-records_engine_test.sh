@@ -32,7 +32,7 @@
 #      branch where it was; the only writes are one note on each imported
 #      record and none on the moved one.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/legacy-records_engine_test.sh
 set -uo pipefail

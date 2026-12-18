@@ -120,7 +120,15 @@ LPKT="sha256:$( (sha256sum 2> /dev/null || shasum -a 256) < "$T/legacy.bytes" | 
 LID=$(koto decisions record --kind=escalate --outcome=escalated --subject=question=q "--subject=text=Will you tear it down?" \
     --subject=recipient=person:owner "--subject=label=reserved-step teardown #14" --subject=need=reserved-step \
     "--subject=packet=$LPKT" "--subject=key=$KO" --by=session -- coord 2>> "$T/stderr.log" | jq -r '.id // empty')
-QO=$(koto decisions content write "--file=$T/legacy.bytes" -- coord "$LID" 2>> "$T/stderr.log" | jq -r '.question // empty')
+koto decisions content write "--file=$T/legacy.bytes" -- coord "$LID" > "$T/legacy.out" 2>> "$T/stderr.log"
+QO=$(jq -r '.question // empty' "$T/legacy.out" 2>> "$T/stderr.log")
+# koto 0.55.0 and later store no need without options (ask_incomplete on
+# options), so one can't be made here: the escalate is withdrawn and the
+# checks on it are left out. A store an older koto wrote still holds them.
+if [ -z "$QO" ] && [ "$(jq -r '.code // .error.code // empty' "$T/legacy.out" 2>> "$T/stderr.log")" = ask_incomplete ]; then
+    koto decisions answer --in coord --outcome withdrawn --reason "koto refused the legacy content" --by session coord "$LID" > /dev/null 2>> "$T/stderr.log"
+    echo "left out: a need stored with no options (this koto refuses to store one; ask_incomplete)"
+else
 "$SHIRABE" question render --need "$QO" > "$T/old.json" 2> /dev/null; RC=$?
 [ -n "$QO" ] && [ "$RC" = 5 ] && [ "$(jq -r '.error.code' "$T/old.json")" = need_without_options ] \
     && [ "$(pending | jq -r --arg q "$QO" '[.needs[] | select(.identity == $q) | .unanswerable][0]')" = "raised before needs carried options; the raiser must raise it again" ] \
@@ -138,6 +146,7 @@ pending > "$T/pending-old.json"
 "$SHIRABE" question render --need "$IDO" > "$T/new.json" 2> /dev/null
 eq "  ... and the person is shown its options" '["I tore it down","Keep it","Do it another way"]' \
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/new.json" 2> /dev/null)"
+fi
 
 # --- the two cases of #2633 ---------------------------------------------------
 TO="reserved-step transition manager-a"
@@ -174,12 +183,16 @@ for pair in "fv2-worker $ID1" "manager-a $IDT" "manager-b $IDH"; do
 done
 row fv2-worker | grep -qF "| teardown https://github.com/acme/widgets/pull/12, reserved for a person |" \
     && ok "  ... and keeps its need's words" || bad "  ... and keeps its need's words" "$(row fv2-worker)"
-row plugin-cli | grep -qF "| blocked; not yet backed (no open need under $(. "$HERE/need-lib.sh"; need_key "credential NPM_TOKEN"); raise it with need-raise.sh) |" \
-    && ok "a row with no need behind it is printed, marked not yet backed" || bad "a row with no need behind it is marked" "$(row plugin-cli)"
-# Every person-bound row the table prints is backed or says it isn't.
+# A row no recorded need backs is left out of Blocked on you, and named on
+# stderr: the table never shows a person a block nothing records.
+row plugin-cli | grep -qF '| Blocked on you |' \
+    && bad "a row with no need behind it is left out of Blocked on you" "$(row plugin-cli)" || ok "a row with no need behind it is left out of Blocked on you"
+grep -qF "refused: plugin-cli: no recorded need under $(. "$HERE/need-lib.sh"; need_key "credential NPM_TOKEN")" "$T/view.err" \
+    && ok "  ... and named on stderr" || bad "  ... and named on stderr" "$(cat "$T/view.err")"
+# Every person-bound row the table prints is backed by a listed need.
 BLOCKED_ROWS=$(printf '%s\n' "$OUT" | grep -c '^| Blocked on you |')
-MARKED=$(printf '%s\n' "$OUT" | grep '^| Blocked on you |' | grep -c '| blocked; \(question `\|not yet backed (\)')
-eq "every Blocked on you row is backed by a listed need or says it isn't" "4 4" "$BLOCKED_ROWS $MARKED"
+MARKED=$(printf '%s\n' "$OUT" | grep '^| Blocked on you |' | grep -c '| blocked; question `')
+eq "every Blocked on you row is backed by a listed need" "3 3" "$BLOCKED_ROWS $MARKED"
 
 # A queue read that fails, or that runs past its deadline, never refuses the
 # table: its rows say why they couldn't be confirmed.

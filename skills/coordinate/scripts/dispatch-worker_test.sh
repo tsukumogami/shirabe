@@ -119,7 +119,7 @@ section() {
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/dispatch-worker-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1

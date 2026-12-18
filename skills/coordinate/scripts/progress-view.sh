@@ -74,7 +74,9 @@
 #                            tag it will have (#2660). The cell is worded
 #                            from the kind; anything else is refused. A row a
 #                            person is asked to act on (every need but a
-#                            merge, release or close --dispatcher routes) is
+#                            merge, release, close or teardown --dispatcher
+#                            routes, or a merge, release or close
+#                            --reports-to routes) is
 #                            looked up in the question queue under the need's
 #                            key (need-lib.sh need_key, the key need-raise.sh
 #                            raised it under): its Status reads `blocked;
@@ -85,7 +87,13 @@
 #                            `met`), and `blocked; not yet backed (<why>)`
 #                            when the read can't confirm one (no queue
 #                            session, a read that failed, timed out or came
-#                            back partial, no such need). The table is never
+#                            back partial). A complete read that finds no
+#                            need under the key, open or met, leaves the row
+#                            out of Blocked on you (the holding reads as
+#                            Ongoing) and names it on stderr, `refused: <T>:
+#                            no recorded need under <key>`: a row with no
+#                            recorded question or need behind it is never
+#                            shown as blocking a person. The table is never
 #                            refused for it. One `shirabe question pending`
 #                            read (SHIRABE_BIN when set), bounded by
 #                            PROGRESS_QUEUE_DEADLINE seconds (default 8,
@@ -105,12 +113,23 @@
 #                            by session name or unit (repeatable); refused
 #                            when it reads as a decision (phrasing-lib.sh)
 #   --dispatcher NAME        this coordinator is bound to its dispatch, so a
-#                            reserved merge, close or release goes to the
-#                            coordinator that dispatched it, not a person:
+#                            reserved merge, close, release or teardown goes
+#                            to its escalation target, the coordinator that
+#                            dispatched it, not a person:
 #                            the cell reads `for dispatcher NAME` (an instance
 #                            name), or `for the dispatcher` with NAME `-`,
 #                            the same words surface_check's need carries. A
-#                            teardown stays reserved for a person
+#                            forced transition and a host change stay
+#                            reserved for a person
+#   --root                   nothing dispatched this coordinator (its grant
+#                            lookup answered not-dispatched), so a reserved
+#                            merge, close, release or teardown goes to its
+#                            escalation target, the person who started the
+#                            run: the cell reads `for the person who started
+#                            this run`, the words surface_check's need
+#                            carries, and the row is looked up in the
+#                            question queue like any person's.
+#                            --dispatcher wins when both are given
 #   --reports-to NAME        surface_check took the reports-to fallback, so a
 #                            reserved merge, close or release goes to the
 #                            seat this coordinator reports to, not a person:
@@ -184,7 +203,7 @@ PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 KOTO=${KOTO_BIN:-koto}
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE=''
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE='' ROOT=0
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -208,6 +227,7 @@ while [ $# -gt 0 ]; do
             [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]] || usage
             [[ $2 =~ ^[0-9a-f]{7,40}$ ]] && usage
             REPORTS_TO=$2; shift 2 ;;
+        --root) ROOT=1; shift ;;
         --session)
             [ $# -ge 2 ] || usage
             [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
@@ -279,9 +299,11 @@ while IFS= read -r k; do
             STEP="$STEP at $CH"
         fi
         CELL="$STEP, reserved for a person"
-        if [ -n "$DISPATCHER" ] && ! need_person_step "$NSTEP"; then
+        if [ -n "$DISPATCHER" ] && ! need_workspace_step "$NSTEP"; then
             OWNER_BOUND=0
             if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
+        elif [ "$ROOT" = 1 ] && ! need_workspace_step "$NSTEP"; then
+            CELL="$STEP, for the person who started this run"
         elif [ -n "$REPORTS_TO" ] && ! need_person_step "$NSTEP"; then
             OWNER_BOUND=0 CELL="$STEP, for $REPORTS_TO (reports-to)"
         fi
@@ -338,8 +360,19 @@ if [ "$PERSON" != '{}' ]; then
                         elif $id != null then {question: $id}
                         elif $met != null then {question: $met, met: true}
                         elif $part != "" then {why: "\($part); no open need under \($key) was seen"}
-                        else {why: "no open need under \($key); raise it with need-raise.sh"} end))') \
+                        else {absent: true} end))') \
         || refuse "the question queue's backing could not be read"
+    # A complete read that finds no need under a row's key, open or met:
+    # nothing recorded backs the row, so it is left out of Blocked on you
+    # and named here. A read that failed, timed out or came back partial
+    # can't tell, and its rows stay, marked not yet backed.
+    while IFS='	' read -r k key; do
+        [ -n "$k" ] || continue
+        echo "$PROG: refused: $k: no recorded need under $key; its Blocked on you row is left out (raise it with need-raise.sh)" >&2
+        BLOCKED=$(jq -c --arg k "$k" 'del(.[$k])' <<< "$BLOCKED")
+        CALLED=$(jq -c --arg k "$k" 'del(.[$k])' <<< "$CALLED")
+        BACKING=$(jq -c --arg k "$k" 'del(.[$k])' <<< "$BACKING")
+    done < <(jq -r 'to_entries[] | select(.value.absent == true) | "\(.key)\t\(.value.key)"' <<< "$BACKING")
 fi
 K=$(jq -r --argjson b "$BLOCKED" '[keys[] | select(in($b) | not)][0] // empty' <<< "$CALLED")
 [ -z "$K" ] || refuse "$K: --called names a session --blocked doesn't"

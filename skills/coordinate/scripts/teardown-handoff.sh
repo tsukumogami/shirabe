@@ -34,7 +34,9 @@
 #                                  at the latest visit to teardown,
 #                                  read back from GitHub: a comment on one of
 #                                  those pull requests or on the holding's
-#                                  issue, with a body
+#                                  issue, with a body that names none of the
+#                                  worker's topic, job id, session id or
+#                                  dispatch id, nor this session's name
 #   dispatch <id>|-|invalid        niwa's dispatch_id on the matched listing
 #                                  row: `-` when the row has none, `invalid`
 #                                  when it isn't ^[A-Za-z0-9._:-]{1,128}$
@@ -50,7 +52,10 @@
 # instance durable). It then says `pr none`, with `branch none` or `branch
 # <owner/repo> <name>` before it. A branch with a commit beyond its base, an
 # unmerged pull request's included, is refused, as is a stopped unit with no
-# link, a unit that names no issue, and a link anywhere but the issue. This
+# link, a unit that names no issue, and a link anywhere but the issue. A unit
+# named by its milestone tag names the issue the pick's facts list for that
+# tag, so a manager can hand back a milestone dropped before its pull request
+# opened. This
 # holds in stopped and removed mode alike; a removed unit with no link takes
 # the `pr none` / `handoff none` route below instead, branch or none.
 #
@@ -560,6 +565,33 @@ case "$UNIT" in
     \#[0-9]*) INUM=${UNIT#\#} ;;
     "$REPO#"[0-9]*) INUM=${UNIT#"$REPO#"} ;;
 esac
+# A unit named by its milestone tag (`Milestone 1`, or `Milestone 1: title`)
+# names no issue itself; the pick's facts (coord/pick.json, read from the
+# roadmap's `**Issue:**` lines) give the issue its tag stands for. Only an
+# issue in the holding's repository counts, as above. No pick facts, or a tag
+# they don't list, leaves the unit with no issue. koto's context exists
+# answers 1 for an absent key; any other failure is a read that failed.
+PICK_RC=1
+if [ -z "$INUM" ] && [ -n "$UNIT" ]; then
+    PICK_RC=0
+    "$KOTO" context exists "$SESSION" coord/pick.json >/dev/null 2>"$T/pick-exists.err" || PICK_RC=$?
+    [ "$PICK_RC" -le 1 ] || die2 "the pick's facts could not be checked: $(head -c 200 "$T/pick-exists.err" | tr '\n' ' ')"
+fi
+if [ "$PICK_RC" -eq 0 ]; then
+    "$KOTO" context get "$SESSION" coord/pick.json >"$T/pick.json" 2>"$T/pick.err" || die2 "the pick's facts could not be read"
+    # Tags compare by state-common.sh's tag_key, as pick-facts.sh compares
+    # them, so `Feature 1` and `Milestone 1` name the same unit; a title after
+    # the tag is set aside first.
+    TAG_KEY=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>"$T/tag-key.err"; printf '%s' "${JQ_TAG_KEY:-}")
+    [ -n "$TAG_KEY" ] || die2 "state-common.sh's tag rule could not be read (it needs scripts/lib/claim-state.sh): $(head -c 200 "$T/tag-key.err" | tr '\n' ' ')"
+    PISSUE=$(jq -r --arg u "$UNIT" "$TAG_KEY"'
+        ($u | if index(": ") then .[:index(": ")] else . end) as $ut
+        | [.units[]? | .unit as $x | select($x != null and ($x == $u or ($u | startswith($x + ": "))
+              or ($x | tag_key) == ($ut | tag_key)))][0].issue // ""' \
+        "$T/pick.json" 2>>"$T/jq.err") || die2 "the pick's facts are not readable JSON"
+    case "$PISSUE" in "$REPO#"[1-9]*) INUM=${PISSUE#"$REPO#"} ;; esac
+    [[ $INUM =~ ^[1-9][0-9]*$ ]] || INUM=""
+fi
 
 # A unit that ends with no pull request (shirabe#1075): a report-only spike,
 # a worker stopped before it pushed, an open that failed. Nothing of it
@@ -638,6 +670,17 @@ case $? in
 esac
 jq -e --arg n "$U_NUM" '(.issue_url // "" | endswith("/issues/" + $n)) and ((.body // "") | test("[^[:space:]]"))' "$T/comment" >/dev/null \
     || refuse "the handoff comment is empty or not on #$U_NUM"
+# The comment is public text on GitHub, so it names nothing that identifies
+# the run behind it: not the worker's topic, its job or session id, its
+# dispatch id, or this session's name. Each is matched as a whole word, the
+# word ending at anything but a letter, digit, `_` or `-` (a trailing `.` or
+# `:` is punctuation). A comment that names one is refused until it's edited.
+IDS=$(jq -nc --arg a "$TOPIC" --arg b "${JOB:-}" --arg c "${SID:-}" --arg d "${DISPATCH:-}" --arg e "$SESSION" \
+    '[$a, $b, $c, $d, $e] | map(select(. != "" and . != "-" and . != "invalid")) | unique')
+NAMED=$(jq -r --argjson ids "$IDS" '[(.body // "") | [scan("[A-Za-z0-9._:-]+")][] | sub("[.:]+$"; "")] as $w
+    | [$ids[] | select(. as $i | $w | index([$i]))] | first // ""' "$T/comment" 2>>"$T/jq.err") \
+    || die2 "the handoff comment is not readable JSON"
+[ -z "$NAMED" ] || refuse "the handoff comment names [$NAMED], which identifies the run behind it; edit the comment to say what the work found and what remains, in the repository's own terms"
 line "handoff $URL"
 line "dispatch $DISPATCH"
 line "inventory $INV_TOKEN"

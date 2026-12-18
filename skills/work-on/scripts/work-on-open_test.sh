@@ -818,6 +818,20 @@ holder=someone-else
 issue=acme/widgets#7
 next=ask @someone-else to unassign acme/widgets#7, or reassign it on GitHub, then re-run"
 
+# A milestone's issue with no assignee of its own, under a roadmap issue
+# another account holds, is declined through the roadmap.
+gh_issue_claim "$CLAIM_GH" '{"issue_parent":{"number":3,"assignees":["someone-else"]}}'
+claim_open
+declined "a milestone under a roadmap another account holds" "refused=held
+holder=someone-else
+issue=acme/widgets#7
+next=acme/widgets#7 is held through its roadmap issue acme/widgets#3 by @someone-else; ask them to unassign acme/widgets#3, then re-run"
+eq "the read asks for the issue's parent" 1 "$(grep -c -- 'parent { number' "$CLAIM_GH/calls.log")"
+gh_issue_claim "$CLAIM_GH" '{"issue_parent":{"number":3,"assignees":["me"]}}'
+claim_open
+eq "a milestone under the session's own roadmap is not declined: koto init is reached" 1 "$(grep -c '^init issue_7' "$WORK/stub.log")"
+
+gh_issue_claim "$CLAIM_GH" '{"assignees":["someone-else"]}'
 claim_open --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7 --var ISSUE_REPO=acme/tracker
 eq "an issue in another repository is read there" 1 \
     "$(grep -c -- '-f owner=acme -f repo=tracker' "$CLAIM_GH/calls.log")"
@@ -862,7 +876,7 @@ claim_open
 declined "a rate-limited read" "refused=unreadable
 issue=#7
 reason=GitHub's rate limit refused the read: GraphQL: API rate limit exceeded for user ID 1. 
-next=re-run after the rate limit resets (gh api rate_limit shows when): unit-claim.sh read --issue 7"
+next=re-run after the rate limit resets (gh api rate_limit shows when): unit-claim.sh read --issue 7 --issue-parent"
 case "$OUT" in *claim=free*|*session=*) fail "a rate-limited read opened or read free: [$OUT]" ;;
     *) pass "a rate-limited read is never free and opens nothing" ;; esac
 
@@ -892,8 +906,8 @@ if ! command -v koto >/dev/null 2>&1 || ! koto init --help 2>/dev/null | grep -q
     echo "SKIP: no koto with --koto-leg on PATH -- the engine-backed cases did not run"
     echo "SKIP: the reason check's agreement with koto's value allowlist did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 
 k() { (cd "$FIXREPO" && koto "$@"); }
