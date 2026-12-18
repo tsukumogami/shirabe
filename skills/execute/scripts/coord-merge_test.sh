@@ -32,6 +32,11 @@
 #   the coordination PR's own visibility, read live: a public home's gate
 #     runs without --visibility, a private home's with --visibility private,
 #     and a failed read exits 72 with no gate call and no merge
+#   held pull requests on                a node unmerged, or none recorded,
+#     is merge-refused:nodes-unmerged with waiting= lines and one next=, no
+#     ready, merge or edit call, recorded; every node merged marks the held
+#     draft ready before its merge and the record reads it merged; a failed
+#     ready call is merge-refused:not-ready; off, no ready call
 #   merge_attempts keeps one entry per node
 #   the squash message                   every pr merge (node, coordination)
 #     carries --subject <title> and --body-file holding Part 1; the
@@ -211,6 +216,20 @@ if [ "$OUT" = "merge-refused:awaiting:head-moved" ] && [ "$(merges)" -eq 0 ] && 
     pass "a live head that differs from the recorded one: awaiting:head-moved, no pr merge, recorded merge-refused"
 else
     fail "head-moved: out=[$OUT] merges=$(merges) attempts=[$(attempts)]"
+fi
+
+# held=on, and the node's PR is by the login but not in the fleet's record:
+# the fleet can't tell it is its own, so nothing is merged or written, and
+# held-own.sh's next= line is relayed.
+node_case cant-tell
+export SHIRABE_HELD_PR=on
+run_merge "$CT_CORE"
+unset SHIRABE_HELD_PR
+if [ "$RC" -eq 73 ] && [ "$(merges)" -eq 0 ] && ! ct_calls | grep -q '^pr edit' && [ -z "$(attempts)" ] \
+    && grep -q '^next=' <<<"$OUT"; then
+    pass "held=on, a node PR the fleet can't tell is its own: 73, next= relayed, no merge, no edit, no attempt"
+else
+    fail "cant-tell: rc=$RC out=[$OUT] merges=$(merges) attempts=[$(attempts)] $(tail -2 "$CASE/stderr")"
 fi
 
 # --- the squash message -----------------------------------------------------------------
@@ -403,6 +422,81 @@ if [ "$RC_UNREAD" -eq 72 ] && [ "$(merges)" -eq 0 ] && ! grep -q -- '--merge-gat
 else
     fail "home unread: rc=$RC_UNREAD merges=$(merges) shirabe=[$(cat "$CASE/shirabe-calls.log")]"
 fi
+
+# --- held pull requests on: the coordination PR is the held draft ------------------------
+
+# held_coord_case <name> [state of #12] -- coord_case with the coordination
+# PR a draft the fleet's record holds, and a plan entry listing #11 and #12.
+HELD_ENTRY() { printf '%s' "$CASE/ctx/fleet-$CT_FLEET/held/$CT_REPO/10.json"; }
+held_coord_case() {
+    coord_case "$1"
+    if [ "${2:-MERGED}" != MERGED ]; then
+        CT_PRS=$(printf '%s' "$CT_PRS" | jq -c --arg s "$2" 'map(if .number == 12 then .state = $s else . end)')
+    fi
+    CT_COORD_DRAFT=true
+    ct_write_db
+    mkdir -p "$(dirname "$(HELD_ENTRY)")" "$CASE/ctx/fleet-$CT_FLEET/plan/$CT_REPO"
+    jq -nc --arg b "$CT_CB" '{branch: $b, issue: null, number: 10, plan: "acme/repo-a#10", repo: "acme/repo-a", state: "held"}' \
+        > "$(HELD_ENTRY)"
+    jq -nc --arg a "impl/t-$CT_CORE" --arg c "impl/t-$CT_CLI" '{repo: "acme/repo-a", number: 10,
+        nodes: [{repo: "acme/repo-a", number: 11, head: $a}, {repo: "acme/repo-a", number: 12, head: $c}]}' \
+        > "$CASE/ctx/fleet-$CT_FLEET/plan/$CT_REPO/10.json"
+}
+run_held_merge() { SHIRABE_HELD_PR=on run_merge coordination; }
+
+# A node still open: nothing marked ready, nothing merged, the waiting node
+# and one next= line printed, the refusal recorded.
+held_coord_case held-waiting OPEN
+run_held_merge
+if [ "$RC" -eq 0 ] && [ "$(head -1 <<<"$OUT")" = merge-refused:nodes-unmerged ] \
+    && grep -qx "waiting=acme/repo-a#12" <<<"$OUT" && ! grep -q "waiting=acme/repo-a#11" <<<"$OUT" \
+    && [ "$(grep -c '^next=' <<<"$OUT")" -eq 1 ] \
+    && [ "$(merges)" -eq 0 ] && ! ct_calls | grep -q '^pr ready' && ! ct_calls | grep -q '^pr edit' \
+    && [ "$(attempts)" = coordination:merge-refused ]; then
+    pass "held=on, a node unmerged: merge-refused:nodes-unmerged, waiting= and next=, no ready, no merge, no edit"
+else
+    fail "held-waiting: rc=$RC out=[$OUT] merges=$(merges) calls=[$(ct_calls | grep -E '^pr (ready|edit|merge)' | tr '\n' ';')] attempts=[$(attempts)]"
+fi
+[ "$(jq -r .state "$(HELD_ENTRY)")" = held ] && pass "held=on, a node unmerged: the record still holds the coordination PR" \
+    || fail "held-waiting: the entry reads $(jq -r .state "$(HELD_ENTRY)")"
+
+# No node recorded yet: the same refusal, with merge-ready's next= line.
+held_coord_case held-empty
+printf '%s' '{"nodes":[],"number":10,"repo":"acme/repo-a"}' > "$CASE/ctx/fleet-$CT_FLEET/plan/$CT_REPO/10.json"
+run_held_merge
+[ "$RC" -eq 0 ] && [ "$(head -1 <<<"$OUT")" = merge-refused:nodes-unmerged ] && grep -q '^next=no node pull request' <<<"$OUT" \
+    && [ "$(merges)" -eq 0 ] \
+    && pass "held=on, no node recorded: merge-refused:nodes-unmerged with merge-ready's next=" \
+    || fail "held-empty: rc=$RC out=[$OUT]"
+
+# Every node merged: the draft is marked ready, then merged, then the record
+# marks it merged.
+held_coord_case held-ready
+run_held_merge
+READY_AT=$(ct_calls | awk '/^pr ready 10 / && !n {print NR; n=1}')
+MERGE_AT=$(ct_calls | awk '/^pr merge 10 / && !n {print NR; n=1}')
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$CT_HEAD
+merged" ] && [ -n "$READY_AT" ] && [ -n "$MERGE_AT" ] && [ "$READY_AT" -lt "$MERGE_AT" ]; then
+    pass "held=on, every node merged: the held draft is marked ready, then merged"
+else
+    fail "held-ready: rc=$RC out=[$OUT] ready@$READY_AT merge@$MERGE_AT $(tail -3 "$CASE/stderr")"
+fi
+[ "$(jq -r .state "$(HELD_ENTRY)")" = merged ] && pass "held=on: the merged coordination PR reads merged in the record" \
+    || fail "held-ready: the entry reads [$(cat "$(HELD_ENTRY)")] $(tail -2 "$CASE/stderr")"
+
+# A ready call that fails: no merge, a next= line, the refusal recorded.
+held_coord_case held-ready-fails
+GH_SHIM_FAIL='^pr ready 10 ' run_held_merge
+[ "$RC" -eq 0 ] && grep -qx merge-refused:not-ready <<<"$OUT" && [ "$(grep -c '^next=' <<<"$OUT")" -eq 1 ] \
+    && [ "$(merges)" -eq 0 ] && [ "$(attempts)" = coordination:merge-refused ] \
+    && pass "held=on, a ready call that fails: merge-refused:not-ready with a next= line, no merge" \
+    || fail "held-ready-fails: rc=$RC out=[$OUT] merges=$(merges)"
+
+# held=off: the draft coordination PR is never marked ready by this script.
+held_coord_case held-off
+SHIRABE_HELD_PR=off run_merge coordination
+! ct_calls | grep -q '^pr ready' && [ "$(jq -r .state "$(HELD_ENTRY)")" = held ] \
+    && pass "held=off: no merge-ready, no ready call, the record untouched" || fail "held-off: out=[$OUT]"
 
 # --- follow-ups ----------------------------------------------------------------------------
 

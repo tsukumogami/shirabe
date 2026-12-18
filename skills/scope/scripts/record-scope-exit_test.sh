@@ -7,7 +7,7 @@
 # JSON per case and logs every call. Asserts the PLAN facts per mode (the next
 # command R10 and R23 name, and the PLAN path for a multi-pr plan/v2 step
 # plan), the startable list on multi-pr, the PR on intent
-# runs through owned-pr.sh, no gh call at all on a no-intent run, exit_record
+# runs through held-own.sh, no gh call at all on a no-intent run, exit_record
 # error when the lookup cannot name exactly one owned PR, and stale keys
 # cleared. Needs bash, git and jq.
 set -uo pipefail
@@ -84,7 +84,7 @@ fixture() { # fixture <pr-list-json>
     : >"$GHF/calls"
 }
 pr() { # pr <url> <cross> <author>
-    printf '{"url":"%s","state":"OPEN","isCrossRepository":%s,"author":{"login":"%s"},"baseRefName":"main","headRefName":"docs/topic"}' "$1" "$2" "$3"
+    printf '{"number":%s,"url":"%s","state":"OPEN","isCrossRepository":%s,"author":{"login":"%s"},"baseRefName":"main","headRefName":"docs/topic"}' "${1##*/}" "$1" "$2" "$3"
 }
 plan() { # plan <mode>
     cat >"$R/docs/plans/PLAN-topic.md" <<EOF
@@ -105,9 +105,8 @@ execution_mode: $1
 | [#22: feat: c](#issue-22) | None | simple |
 EOF
 }
-run() { # run <session> <intent> <stage> -- the session carries the run_id scope-open.sh mints
+run() { # run <session> <intent> <stage> -- the session names no fleet, so the setting decides
     mkdir -p "$STORE/$1"
-    [ -f "$STORE/$1/run_id" ] || printf '%s' 00112233445566778899aabbccddeeff >"$STORE/$1/run_id"
     (cd "$R" && PATH="$SHIM:$PATH" GHF="$GHF" bash "$S" --session "$1" --topic topic --intent "$2" --stage "$3" >/dev/null 2>"$T/err")
     RC=$?
 }
@@ -185,7 +184,7 @@ run x-one continue exit
 eq "one owned PR: pr" "$URL" "$(key x-one pr)"
 eq "one owned PR: exit_record ok" "ok" "$(key x-one exit_record)"
 eq "one owned PR: no wip_paths key written" "no" "$(has x-one wip_paths && echo yes || echo no)"
-if grep -q -- '--state open' "$GHF/calls"; then ok "the lookup is owned-pr.sh --state open"; else bad "the lookup is owned-pr.sh --state open" "$(cat "$GHF/calls")"; fi
+if grep -q -- '--state open' "$GHF/calls"; then ok "the lookup is held-own.sh --state open"; else bad "the lookup is held-own.sh --state open" "$(cat "$GHF/calls")"; fi
 if grep -E '^pr (create|edit|merge)' "$GHF/calls" >/dev/null; then bad "no GitHub write"; else ok "no GitHub write"; fi
 
 fixture "[$(pr "https://github.com/fork/widgets/pull/9" true me)]"
@@ -196,6 +195,15 @@ eq "a foreign-only branch: no foreign URL" "" "$(key x-foreign pr)"
 fixture "[$(pr "$URL" false me),$(pr "https://github.com/acme/widgets/pull/6" false me)]"
 run x-several continue exit
 eq "several owned PRs: exit_record error" "error" "$(key x-several exit_record)"
+
+# held=on: the login's PR is not in a fleet's record, so the fleet can't tell
+# it is its own. No URL is recorded and held-own.sh's next= line is relayed.
+fixture "[$(pr "$URL" false me)]"
+SHIRABE_HELD_PR=on run x-cant-tell continue exit
+eq "held=on, can't tell: exit_record error" "error" "$(key x-cant-tell exit_record)"
+eq "held=on, can't tell: no URL recorded" "" "$(key x-cant-tell pr)"
+if grep -q '^next=' "$T/err"; then ok "held=on, can't tell: next= relayed on stderr"; else bad "held=on, can't tell: next= relayed on stderr" "$(cat "$T/err")"; fi
+if grep -E '^pr (create|edit|merge)' "$GHF/calls" >/dev/null; then bad "held=on, can't tell: no GitHub write"; else ok "held=on, can't tell: no GitHub write"; fi
 
 fixture "[]"; echo 1 >"$GHF/pr-list.rc"
 run x-fail continue exit

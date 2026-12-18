@@ -76,7 +76,17 @@ if [ "$1 ${2:-}" = "session list" ]; then
         done | jq -sc .
     exit 0
 fi
-[ "$1" = context ] || { echo "koto stub: only context and session list are served" >&2; exit 9; }
+# status and init: a session exists once it was initialized or holds context
+# (the fleet record's session, which held-lib.sh opens with init).
+if [ "$1" = status ]; then
+    [ -d "$store/ctx/${2:-}" ] || [ -f "$store/init/${2:-}" ]
+    exit
+fi
+if [ "$1" = init ]; then
+    mkdir -p "$store/init"; : > "$store/init/${2:?}"
+    exit 0
+fi
+[ "$1" = context ] || { echo "koto stub: only context, status, init and session list are served" >&2; exit 9; }
 # The session the call names: list [--prefix <p>] <session>, the flag on
 # either side; every other verb's third word.
 bound_s="${3:-}"
@@ -125,8 +135,9 @@ case "$2" in
 esac
 STUB
 chmod +x "$CT_BIN/koto"
-# A shirabe stub: --coordination-body passes a body carrying the declaration
-# marker and fails one without it (the check the real validator makes first);
+# A shirabe stub: --coordination-body passes unless CT_BODY_FAIL is set (a
+# plain body carries no declaration, and the real validator no longer asks
+# for one);
 # --pr-body passes a body with exactly one top-level `---` line (outside
 # fences) and text above it, and a --pr-title of the form <type>[(scope)]: <x>,
 # and fails otherwise or when CT_PR_BODY_FAIL is set; --merge-gate passes
@@ -137,7 +148,6 @@ printf '%s\n' "$*" >> "${KOTO_STORE:?}/shirabe-calls.log"
 case "$1 $2" in
     "validate --coordination-body")
         [ -n "${CT_BODY_FAIL:-}" ] && exit 2
-        grep -qF 'This is a **coordination PR**' "$3" || exit 2
         exit 0
         ;;
     "validate --pr-body")
@@ -164,6 +174,7 @@ unset SHIRABE_BIN
 export EVAL_SCENARIO=coord-test
 export MERGE_CONFIRM_WAIT_SECS=0
 
+CT_FLEET=00112233445566778899aabbccddeeff
 CT_HEAD=1111111111111111111111111111111111111111
 CT_OTHER=2222222222222222222222222222222222222222
 CT_REPO=acme/repo-a
@@ -178,10 +189,10 @@ ct_case() {
     CASE="$CT_WORK/cases/$1"
     rm -rf "$CASE"
     mkdir -p "$CASE/scenario/gh" "$CASE/ctx/execute-t"
-    # The run identity record-coord-setup.sh mints when it seals a new run,
-    # for the execute-t session the tests drive; the other scripts under test
-    # only read it.
-    printf '%s' 00112233445566778899aabbccddeeff > "$CASE/ctx/execute-t/run_id"
+    # The fleet the execute-t session belongs to, as execute-open.sh leaves
+    # it (fleet-id.sh): held-own.sh reads its record, and node-push.sh writes
+    # each node PR it opens there. The record starts empty.
+    printf '%s' "$CT_FLEET" > "$CASE/ctx/execute-t/fleet_id"
     : > "$CASE/koto-calls.log"
     : > "$CASE/shirabe-calls.log"
     : > "$CASE/order.log"

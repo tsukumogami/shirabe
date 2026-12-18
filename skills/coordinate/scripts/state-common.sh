@@ -101,8 +101,12 @@ lib_valid_date() {
     [ "$d" -le "$max" ]
 }
 
-# ENTRY_MARKER_PREFIX: an outward entry's first line up to its kind, the one
-# definition the entry's poster (state-entry.sh) and its readers share.
+# ENTRY_MARKER_PREFIX: the first line, up to its kind, of an outward entry
+# posted before entries were plain comments. Read only: nothing writes it any
+# more. state-entry.sh's retry, roadmap-status.sh's read of a row from the
+# record's time on GitHub and the legacy importer recognize old comments by
+# it; the coordinator knows its own new comments by the URLs its session
+# keeps under record/posted/<n>.
 ENTRY_MARKER_PREFIX='<!-- coordinator-record-entry v1 kind='
 
 # lib_emit <state> <token> <context-key> <detail-file>: finish a check. Under

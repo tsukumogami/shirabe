@@ -15,22 +15,22 @@
 # coord_compute and coord-merge.sh read them from there, never from the
 # coordination PR's body.
 #
-# The coordination PR's body is the record's rendering, built and posted by
-# coord-render.sh through scripts/lib/coordination-body.sh, the one codec of
-# its PR index. Nothing here reads or writes the index.
+# The coordination PR's body is plain prose: coord-render.sh writes a summary
+# with no declaration, run lines, PR index or merge order. The coordination PR
+# is recognized by the number the run recorded at setup and by the fleet's
+# record, never by its body. Nothing here reads or writes a body's index.
 #
 # Callers set COORD_SELF_DIR (this directory) before sourcing.
 #
-# Every owned-PR lookup here goes through coord_owned, which carries the run's
-# identity (owned-pr.sh --run-id) when the caller set COORD_RUN_ID: from its
-# own --run-id flag (coordinated-next.sh, coordination-verdict.sh,
-# node-push.sh), or from its session through run-id.sh (coord-merge.sh,
-# record-coordination-verdict.sh). Empty means a hand run, and owned-pr.sh then
-# matches by login and branch alone. record-coord-setup.sh's recovery empties
-# it on purpose for its node-branch lookups, so a PR another run marked is
-# found and its marker read rather than refused.
+# Every owned-PR lookup here goes through coord_owned, which runs
+# held/held-own.sh naming the caller's session, so the fleet's record decides
+# which PR is the run's: COORD_SESSION when the caller set it, else
+# coord_compute's CC_SESSION, else the caller's SESSION. With none (a hand
+# run) held-own.sh reads no record, and with held pull requests off it
+# matches by login and branch. COORD_RUN_ID is still parsed from --run-id by
+# the scripts that accept it, for one release, and is no longer read.
 #
-# Requires: bash 3.2+, jq, gh (through owned-pr.sh and the reads below), koto
+# Requires: bash 3.2+, jq, gh (through held-own.sh and the reads below), koto
 # (the run record's reads).
 
 # The run record's reader. The coordinate skill's reconcile scripts source
@@ -43,6 +43,7 @@ fi
 
 COORD_MARKER='This is a **coordination PR**'
 COORD_RUN_ID=""
+COORD_SESSION="${COORD_SESSION:-}"
 RE_COORD_RUN_ID='^[0-9a-f]{32}$'
 # The cross-skill paths the coordinated scripts share: the PLAN's node list,
 # from /plan's script, and a PR's checks, from work-on's one check read.
@@ -249,14 +250,22 @@ coord_node_visibility() {
     return 0
 }
 
-# coord_owned <repo> <head> <state> -- owned-pr.sh, carrying COORD_RUN_ID.
-# Prints its output and returns its exit code.
+# coord_session -- the session coord_owned names: COORD_SESSION, else
+# CC_SESSION, else SESSION; empty for a hand run.
+coord_session() {
+    printf '%s' "${COORD_SESSION:-${CC_SESSION:-${SESSION:-}}}"
+}
+
+# coord_owned <repo> <head> <state> -- held/held-own.sh, naming
+# coord_session's session. Prints its output and returns its exit code.
 coord_owned() {
-    if [ -n "$COORD_RUN_ID" ]; then
-        "$BASH" "$COORD_SELF_DIR/owned-pr.sh" --repo "$1" --head "$2" --state "$3" \
-            --run-id "$COORD_RUN_ID" </dev/null
+    local s
+    s=$(coord_session)
+    if [ -n "$s" ]; then
+        "$BASH" "$COORD_SELF_DIR/held/held-own.sh" --repo "$1" --head "$2" --state "$3" \
+            --session "$s" </dev/null
     else
-        "$BASH" "$COORD_SELF_DIR/owned-pr.sh" --repo "$1" --head "$2" --state "$3" </dev/null
+        "$BASH" "$COORD_SELF_DIR/held/held-own.sh" --repo "$1" --head "$2" --state "$3" </dev/null
     fi
 }
 
@@ -264,10 +273,9 @@ coord_owned() {
 # by the ownership lookup. Only record-coord-setup.sh calls it, once, on a new
 # run; every later step reads the number the run recorded (coord_recorded_pr).
 # Sets C_URL, C_NUM, C_JSON (state,isDraft,body,title,headRefOid,url), and C_WHY to
-# why it failed: none (no owned PR), several (several, or an ambiguous
-# lookup), foreign (another run's PR), marker (the declaration marker
-# missing), or read (a failed read). Returns 0 on success, 2 on a failed
-# read, 3 when no single owned PR carries the marker.
+# why it failed: none (no owned PR), several (several owned PRs), foreign (a
+# PR the fleet can't tell is its own), or read (a failed read). Returns 0 on
+# success, 2 on a failed read, 3 when there is no single owned PR.
 coord_find_pr() {
     local out rc
     C_URL=""; C_NUM=""; C_JSON=""; C_WHY=""
@@ -276,9 +284,10 @@ coord_find_pr() {
     case "$rc" in
         0) [ -n "$out" ] || { C_WHY=none; echo "$PROG: no owned coordination PR on $1 head $2" >&2; return 3; } ;;
         2) C_WHY=read; echo "$PROG: the coordination PR lookup failed" >&2; return 2 ;;
-        3|4) C_WHY=several; echo "$PROG: several owned PRs on $1 head $2, or an ambiguous lookup (owned-pr.sh exit $rc); refusing to pick one" >&2; return 3 ;;
-        5) C_WHY=foreign; echo "$PROG: the PR on $1 head $2 was opened by another run" >&2; return 3 ;;
-        *) C_WHY=read; echo "$PROG: owned-pr.sh exited $rc" >&2; return 2 ;;
+        3) C_WHY=several; echo "$PROG: several owned PRs on $1 head $2 (held-own.sh exit 3); refusing to pick one" >&2; return 3 ;;
+        5) C_WHY=foreign; echo "$PROG: a PR on $1 head $2 this fleet can't tell is its own" >&2
+           sed -n '/^next=/p' <<<"$out" >&2; return 3 ;;
+        *) C_WHY=read; echo "$PROG: held-own.sh exited $rc" >&2; return 2 ;;
     esac
     C_URL="$out"
     C_NUM="${out##*/}"
@@ -287,23 +296,16 @@ coord_find_pr() {
 }
 
 # coord_view_pr <home-repo> -- read the coordination PR #C_NUM into C_JSON and
-# check it is a PR object carrying the declaration marker. Returns 2 on a
-# failed read (C_WHY read), 3 when the marker is missing (C_WHY marker).
+# check it is a PR object. The PR is the coordination PR because the run
+# recorded its number (or the fleet's record lists it), not because of
+# anything in its body: a plain body, and an old one carrying the
+# declaration, both pass. Returns 2 on a failed read (C_WHY read).
 coord_view_pr() {
     coord_gh_read C_JSON pr view "$C_NUM" --repo "$1" --json url,state,isDraft,body,title,headRefOid \
         || { C_WHY=read; echo "$PROG: gh pr view of the coordination PR failed" >&2; return 2; }
     printf '%s' "$C_JSON" | jq -e 'type == "object" and (.state | type) == "string"' >/dev/null \
         || { C_WHY=read; echo "$PROG: the coordination PR read is not a PR object" >&2; return 2; }
     [ -n "$C_URL" ] || C_URL=$(printf '%s' "$C_JSON" | jq -r '.url // ""')
-    # A here-string, not a pipe into grep -q: under pipefail an early grep
-    # exit can SIGPIPE the producer and fail a match that succeeded.
-    local c_body
-    c_body=$(printf '%s' "$C_JSON" | jq -r '.body // ""')
-    if ! grep -qF "$COORD_MARKER" <<<"$c_body"; then
-        C_WHY=marker
-        echo "$PROG: $C_URL does not carry the coordination PR declaration marker" >&2
-        return 3
-    fi
     return 0
 }
 
@@ -312,7 +314,7 @@ coord_view_pr() {
 # with `gh pr view`: no lookup, so the loop makes no owned-PR read for it.
 # Sets C_URL, C_NUM, C_JSON as coord_find_pr does. Returns 0 on success, 2 on
 # a failed read (the record's or GitHub's), 3 when `open` was asked and the PR
-# is not OPEN, or it no longer carries the marker, and 4 when the session has
+# is not OPEN, and 4 when the session has
 # no run/setup.
 coord_recorded_pr() {
     local setup rc
@@ -485,6 +487,10 @@ cc_pr_node() {
     case "$rc" in
         0) ;;
         2) CC_ACTION="error:execute:status-read"; return 1 ;;
+        5) # A PR the fleet can't tell is its own: relay held-own.sh's next=.
+           echo "$PROG: a PR on $n_repo $node_branch this fleet can't tell is its own" >&2
+           sed -n '/^next=/p' <<<"$out" >&2
+           CC_ACTION="error:execute:pr-adopt"; return 1 ;;
         *) CC_ACTION="error:execute:pr-adopt"; return 1 ;;
     esac
     if [ -z "$out" ] || [ "${out##*/}" != "$n_pr" ]; then
@@ -599,7 +605,7 @@ cc_deferral_record() {
     # --body: a node PR's body carries the record whatever the repository's
     # PR Workflow Content setting.
     args+=(--body -- --repo "$3" --head "$4" --state open)
-    [ -n "$COORD_RUN_ID" ] && args+=(--run-id "$COORD_RUN_ID")
+    [ -n "$(coord_session)" ] && args+=(--session "$(coord_session)")
     # Its stderr is shown only when it holds the node: a node with no
     # deferral prints nothing new.
     err=$("$BASH" "$COORD_SELF_DIR/shared-deferral-record.sh" "${args[@]}" </dev/null 2>&1 >/dev/null)
@@ -664,7 +670,7 @@ cc_rerun_record() {
         args+=(--recorded "$item")
     done <<< "$recorded"
     args+=(-- --repo "$3" --head "$4" --state open)
-    [ -n "$COORD_RUN_ID" ] && args+=(--run-id "$COORD_RUN_ID")
+    [ -n "$(coord_session)" ] && args+=(--session "$(coord_session)")
     # Its stderr is shown only when it holds the node: a node with no re-run
     # prints nothing new.
     rerun_gate="$COORD_SELF_DIR/shared-rerun-record.sh"

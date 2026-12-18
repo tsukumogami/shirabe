@@ -15,6 +15,7 @@
 #                                     appends an owned OPEN PR (fails with the
 #                                     status in $GHF/pr-create.rc when present)
 #   gh pr edit <url> --body-file <f>  replaces that PR's body
+#   gh pr ready <url>                 marks that PR ready (isDraft false)
 #
 # Every call's argument list is appended to $GHF/calls first. A key file
 # $GHF/<key>.rc (pr-list, pr-view, repo-view) makes that call fail.
@@ -82,7 +83,8 @@ case "${1:-} ${2:-}" in
         url="https://github.com/$REPO/pull/$n"
         jq --arg u "$url" --arg h "$head" --arg b "$base" --arg l "$LOGIN" \
            --rawfile body "$bodyf" --argjson d "$draft" \
-           '. + [{url: $u, state: "OPEN", isCrossRepository: false, author: {login: $l},
+           --argjson n "$n" \
+           '. + [{url: $u, number: $n, state: "OPEN", isCrossRepository: false, author: {login: $l},
                   baseRefName: $b, headRefName: $h, body: $body, isDraft: $d}]' \
            "$PRS" >"$PRS.new" && mv "$PRS.new" "$PRS"
         printf '%s\n' "$url"
@@ -91,6 +93,11 @@ case "${1:-} ${2:-}" in
         url="${3:-}"
         bodyf=$(argval --body-file "$@") || exit 2
         jq --arg u "$url" --rawfile body "$bodyf" 'map(if .url == $u then .body = $body else . end)' \
+            "$PRS" >"$PRS.new" && mv "$PRS.new" "$PRS"
+        ;;
+    "pr ready")
+        url="${3:-}"
+        jq --arg u "$url" 'map(if .url == $u then .isDraft = false else . end)' \
             "$PRS" >"$PRS.new" && mv "$PRS.new" "$PRS"
         ;;
     *) echo "gh stub: unexpected call: $*" >&2; exit 9 ;;

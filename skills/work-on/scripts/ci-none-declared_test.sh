@@ -6,7 +6,7 @@
 # Two parts:
 #
 #   script   ci-none-declared.sh, with and without --owned (against the real
-#            owned-pr.sh), in a throwaway git repository, and without --owned
+#            held-own.sh), in a throwaway git repository, and without --owned
 #            in a fork clone whose first remote isn't the PR's repository,
 #            with the gh calls each path costs
 #   wiring   work-on.md's ci_passing and execute.md's owned_ci_passing
@@ -64,6 +64,8 @@ OTHER=fedcba9876543210fedcba9876543210
 BRANCH=impl/x
 HEAD_SHA=1111111111111111111111111111111111111111
 FIX="$T/fixture"
+# The held pull request setting is off: with no fleet record, the login match decides.
+export SHIRABE_HELD_PR=off
 DECL_PATH=.claude/shirabe-extensions/hosted-ci.json
 REASON="Documents only: nothing in this repository builds or tests."
 RECORD="## Hosted CI
@@ -221,7 +223,6 @@ fixture() {
     echo '[]' > "$FIX/prs.json"
     printf '%s' "$R" > "$FIX/ctx-repos"
     printf '%s' "$BRANCH" > "$FIX/ctx-settled_branch"
-    printf '%s' "$MINE" > "$FIX/ctx-run_id"
     : > "$FIX/gh.log"
     : > "$FIX/koto.log"
 }
@@ -235,22 +236,21 @@ declare_ci() { declare_ci_in "$R" "$1"; }
 declare_ci_on() { printf '%s' "$1" > "$FIX/decl-host" && declare_ci_in "$2" "$3"; }
 DECLARED=$(jq -cn --arg r "$REASON" '{hosted_ci: "none", reason: $r}')
 
-# pr <n> <state> <run-id> <body> -- [none | <check-json>...]: one PR on the
-# run's branch, owned by $ME and marked with <run-id>, with its view and its
-# checks. `none` is gh's answer for no checks (stderr, exit 1); no check
+# pr <n> <state> <owner> <body> -- [none | <check-json>...]: one PR on the
+# run's branch, with its view and its checks. <owner> $MINE is a PR $ME
+# authored, which the run owns (no fleet record, the held pull request setting
+# off: the login match decides); $OTHER is someone else's. The body is the
+# text given, nothing added: ownership never comes from it. `none` is gh's answer for no checks (stderr, exit 1); no check
 # arguments at all is an empty JSON list. An OPEN PR is the current branch's.
 # Its URL is under $PR_BASE, the repository's URL on github.com unless a case
 # moves it to another host.
 PR_BASE="$REPO_URL"
 pr() {
-    local n="$1" state="$2" mark="$3" text="$4" body
+    local n="$1" state="$2" mark="$3" body="$4" author="$ME"
     shift 4
     [ "${1:-}" = -- ] && shift
-    body="$text
-
-<!-- shirabe-run: $mark -->
-"
-    jq --argjson n "$n" --arg u "$PR_BASE/pull/$n" --arg s "$state" --arg me "$ME" \
+    [ "$mark" = "$OTHER" ] && author=someone-else
+    jq --argjson n "$n" --arg u "$PR_BASE/pull/$n" --arg s "$state" --arg me "$author" \
         --arg b "$body" --arg h "$BRANCH" '. + [{number: $n, url: $u, state: $s,
             isCrossRepository: false, author: {login: $me}, baseRefName: "main",
             headRefName: $h, body: $b}]' \
@@ -273,7 +273,7 @@ pr() {
 # Assertions
 # ---------------------------------------------------------------------------
 
-LOOKUP=(--repo "$R" --head "$BRANCH" --state open-else-merged --run-id "$MINE")
+LOOKUP=(--repo "$R" --head "$BRANCH" --state open-else-merged --session execute-x)
 
 # run_script [env assignments...] -- [args...]: the script, in $CLONE (the
 # repository unless a case says otherwise), with the stubs on PATH. Sets GOT,
@@ -693,10 +693,10 @@ if grep -qx "repos/$R/contents/$DECL_PATH" "$FIX/contents.log" 2>/dev/null; then
 else
     fail "--owned: the declaration was read from: $(cat "$FIX/contents.log" 2>/dev/null)"
 fi
-# --repo carries no host, and owned-pr.sh looks it up on gh's default host, so
+# --repo carries no host, and held-own.sh looks it up on gh's default host, so
 # the declaration read leaves the host to gh too.
 if [ "$(gh_calls "^api repos/$R/contents/")" = 1 ] && [ "$(gh_calls "^api .*--hostname")" = 0 ]; then
-    pass "--owned: the declaration is read from gh's default host, the one owned-pr.sh searches"
+    pass "--owned: the declaration is read from gh's default host, the one held-own.sh searches"
 else
     fail "--owned: unexpected declaration read: $(grep '^api' "$FIX/gh.log")"
 fi
@@ -710,9 +710,22 @@ fixture
 declare_ci "$DECLARED"
 pr 7 OPEN "$OTHER" "$RECORD" -- none
 run_script -- execute-x --owned "${LOOKUP[@]}"
-expect_exit "--owned: another run's PR is never the one judged" 1
-if [ "$(gh_calls "pr checks")" = 0 ]; then pass "--owned: another run's PR's checks are never read"
-else fail "--owned: another run's PR's checks were read: $(cat "$FIX/gh.log")"; fi
+expect_exit "--owned: another author's PR is never the one judged" 1
+if [ "$(gh_calls "pr checks")" = 0 ]; then pass "--owned: another author's PR's checks are never read"
+else fail "--owned: another author's PR's checks were read: $(cat "$FIX/gh.log")"; fi
+
+# held=on: the login's PR is in no fleet's record, so the fleet can't tell it
+# is its own. Not green, nothing recorded, held-own.sh's next= relayed.
+fixture
+declare_ci "$DECLARED"
+pr 7 OPEN "$MINE" "$RECORD" -- none
+run_script SHIRABE_HELD_PR=on -- execute-x --owned "${LOOKUP[@]}"
+expect_exit "--owned, held=on: a PR the fleet can't tell is its own is not green" 1
+expect_no_note "--owned, held=on: the can't-tell PR records no note"
+grep -q '^next=' <<<"$ERR" && pass "--owned, held=on: held-own.sh's next= line is relayed on stderr" \
+    || fail "--owned, held=on: no next= on stderr: $ERR"
+if [ "$(gh_calls "pr checks")" = 0 ]; then pass "--owned, held=on: the can't-tell PR's checks are never read"
+else fail "--owned, held=on: the PR's checks were read: $(cat "$FIX/gh.log")"; fi
 
 fixture
 pr 7 OPEN "$MINE" "$RECORD" -- none
@@ -762,7 +775,7 @@ for entry in "$WORK_ON:ci_passing" "$EXECUTE:owned_ci_passing"; do
             ;;
         owned_ci_passing)
             case "$CMD" in
-                *'|| "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --run-id '*'|| exit 1')
+                *'|| "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit 1')
                     pass "$gate falls back to ci-none-declared.sh --owned last, and ends in || exit 1" ;;
                 *) fail "$gate does not end in the ci-none-declared.sh --owned fallback: $CMD" ;;
             esac

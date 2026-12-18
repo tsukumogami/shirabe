@@ -1011,17 +1011,22 @@ reason on stderr), and `--repost` is refused (exit 65), the entry staying in
 the session. `--on none` writes the session entry and posts it nowhere; a
 `milestone-verdict` or `milestone-failure` entry is written that way and
 reaches its roadmap pull request only through `roadmap-status.sh`, under the
-same opt-in (The roadmap edits). A posted entry reads:
+same opt-in (The roadmap edits). A posted entry is a plain comment:
 
 ```markdown
-<!-- coordinator-record-entry v1 kind=<kind> -->
-**<YYYY-MM-DDTHH:MM:SSZ>** (host clock) <kind>
+<YYYY-MM-DDTHH:MM:SSZ>
+<the kind as a word: Cost, Goal fit, Verdict or Failure>
 
 <the text>
 ```
 
-and the comment's URL is kept in `record/posted/<n>`, so a retry posts it
-once. Before it posts, the text is scanned against the destination's
+It carries no marker and names no tool, session or run. The comment's URL is
+kept in `record/posted/<n>`, and that key, not anything in the comment, is
+what says the comment is the entry's: a retry finds a comment by the
+coordinator's login, at or after the entry's stamp, whose second line is the
+kind's word and whose text is the entry's, and posts it once. A comment from
+before this shape, opening with `<!-- coordinator-record-entry v1
+kind=<kind> -->`, is still read. Before it posts, the text is scanned against the destination's
 visibility: on a public destination it may name no private repository,
 home-directory path or token-shaped string, and `@` is written encoded, so an
 entry never mentions anyone.
