@@ -19,9 +19,11 @@
 # stops. Two workers whose topics share their first 40 characters (one
 # 40-character niwa slug), each with its kept identity: the one whose Claude
 # job finished reads stopped and the other live, alike in reconcile-check
-# host, pick-facts and the handover. With no kept identity and two finished
-# jobs under the shared slug, the holding reads not stopped (ambiguous) in
-# reconcile-check host and pick-facts.
+# host, pick-facts and the handover, and the locator finds each one's own
+# instance, and only the listed one when its sibling is gone. With no kept
+# identity and two finished jobs under the shared slug, the holding reads not
+# stopped (ambiguous) in reconcile-check host and pick-facts, and the locator
+# stops rather than pick a row.
 #
 # The listing comes from testdata/niwa (NIWA_LISTING), read from a workspace
 # made here; Claude jobs from a DC_CLAUDE_HOME made here, their agents
@@ -232,6 +234,13 @@ eq "pick-facts: the stopped one holds no slot, the live one does" "live stopped:
     "$(pick "$P40-one")|$(pick "$P40-two")"
 eq "the handover: the stopped one pending, the live one live" "live $P40-two lane-coord|pending $P40-one" \
     "$(handover | tr '|' '\n' | LC_ALL=C sort | tr '\n' '|' | sed 's/|$//')"
+eq "the locator: each topic finds its own instance" "0 found instance $W/ws+$SA topic $P40-one|0 found instance $W/ws+$SB topic $P40-two" \
+    "$(locate "$P40-one")|$(locate "$P40-two")"
+# Only the first is listed: its sibling's shared slug must not find it.
+listing "$(lrow "$SA" "$DID")"
+eq "the locator, one listed: it is found, its sibling absent" "0 found instance $W/ws+$SA topic $P40-one|5 absent instance - topic $P40-two" \
+    "$(locate "$P40-one")|$(locate "$P40-two")"
+listing "$(lrow "$SA" "$DID")" "$(lrow "$SB" "$DID2")"
 
 echo "== no kept identity: two finished jobs under the shared slug =="
 nojobs; cjob c1c1c1c1 "$SA" "done"; cjob c2c2c2c2 "$SB" "done"
@@ -239,5 +248,9 @@ HN=$(hrow "$P40-one" 72)
 new_run "[$HN]"
 eq "reconcile host: ambiguous and not stopped" "ambiguous false" "$(rc host "$P40-one" "$HN" | jq -r '"\(.state) \(.stopped)"')"
 eq "pick-facts: unknown and not stopped, the slot kept" "unknown stopped:false active:1" "$(pick "$P40-one")"
+case "$(locate "$P40-one")" in
+    "2 niwa list does not say which instance is the worker of $P40-one"*) ok "the locator: ambiguous, it stops rather than pick a row" ;;
+    *) bad "the locator: ambiguous, it stops rather than pick a row" "$(cat "$T/loc.out" "$T/loc.err")" ;;
+esac
 
 done_tests reader-agreement

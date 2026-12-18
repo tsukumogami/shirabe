@@ -9,13 +9,17 @@
 # Usage:
 #   teardown-locate.sh --session <s>
 #       Reads teardown_topic from the session and the instance niwa lists for
-#       it (`niwa list --json` at the workspace root, paired with the
-#       holding by worker-join.sh's wj_liveness, the read the cap count
-#       makes: by the holding's kept identity, else the topic). Prints `found`, `instance <path>`, `topic <t>` and exits
-#       0 for an instance; prints `absent`, `instance -`, `topic <t>` and exits
-#       5 when niwa lists none (a unit torn down outside the pass, or a stop that
+#       it (`niwa list --json` at the workspace root). The holding is paired
+#       with the listing by worker-join.sh's wj_liveness, the same pairing the
+#       cap count uses: by the holding's kept identity, else by the topic.
+#       Prints `found`, `instance <path>`, `topic <t>` and exits 0 for an
+#       instance; prints `absent`, `instance -`, `topic <t>` and exits 5 when
+#       niwa lists none (a unit torn down outside the pass, or a stop that
 #       found nothing). Exit 2 when teardown_topic or the listing can't be
-#       read; 3 when teardown_topic is not a dispatch topic; 64 usage.
+#       read, and when the listing can't say which row is the worker's (two
+#       rows match a holding that keeps no identity, or a dispatch is still
+#       in flight); the caller reads it again later rather than pick a row.
+#       Exit 3 when teardown_topic is not a dispatch topic; 64 usage.
 #
 # Environment: KOTO and NIWA name the tools (tests). Read-only. bash 3.2.
 set -uo pipefail
@@ -53,5 +57,10 @@ case "$(printf '%s' "$LIVE" | jq -r '.liveness // ""')" in
         printf '%s: niwa lists no instance for %s\n' "$PROG" "$TOPIC" >&2
         printf 'absent\ninstance -\ntopic %s\n' "$TOPIC"; exit 5 ;;
     *)
-        printf '%s: niwa list could not be read (%s)\n' "$PROG" "$(printf '%s' "$LIVE" | jq -r '.reason // ""')" >&2; exit 2 ;;
+        WHY=$(printf '%s' "$LIVE" | jq -r '.reason // ""')
+        case "$WHY" in
+            listing-*) printf '%s: niwa list could not be read (%s)\n' "$PROG" "$WHY" >&2 ;;
+            *) printf '%s: niwa list does not say which instance is the worker of %s (%s)\n' "$PROG" "$TOPIC" "$WHY" >&2 ;;
+        esac
+        exit 2 ;;
 esac
