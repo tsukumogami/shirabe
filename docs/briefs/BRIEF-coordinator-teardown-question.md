@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Done
+status: Accepted
 problem: |
   A coordinator retiring a worker it dispatched has no single answer to act on. The teardown pass runs its own
   inventory, then niwa destroy, then claude rm, and reads their wording; a refusal ends the pass and the template
@@ -15,7 +15,7 @@ outcome: |
 
 ## Status
 
-Done
+Accepted
 
 ## Problem Statement
 
