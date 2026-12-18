@@ -190,11 +190,12 @@ which also proves every template compiles at the floor.
 
 `scripts/template-waits_engine_test.sh` ticks scratch sessions in a temporary
 `HOME`: one into `/scope`'s `chain_proposal`, reading back a recorded
-`next-instruction` wait with `koto wait` (or `koto status`, whichever
-exposes it), and one into `/coordinate`'s `origin_hold` with
+`next-instruction` wait with `koto wait show`, and one into `/coordinate`'s `origin_hold` with
 `origin_question` unset, checking that the tick exits 0 and records no wait.
 It registers in `scripts/ci/build-and-test.list` beside the other engine
-suites.
+suites. The check goes in `entry-floor.list` rather than
+`static-checks.list` because the static job has no koto, and the check needs
+one to compile the templates.
 
 #### Alternatives Considered
 
@@ -260,9 +261,9 @@ Key assumptions:
 1. Floor raise (Decision 3).
 2. The check and its test, with a TSV that classifies every state as
    `not-waiting` and no `listed` rows, so the check passes on the unmarked
-   tree.
-3. One commit per template, each adding its markers and flipping its TSV rows
-   together, in this order: `/deliver` (three markers), `/execute` (three),
+   tree. The document comparison isn't in the check yet.
+3. One commit per template, each adding its markers and flipping its
+   `marked` and `listed` rows (terminal states included) together, in this order: `/deliver` (three markers), `/execute` (three),
    `/execute` coordinated (one), `/work-on` (six), `/scope` (seven),
    `skill-session` (one `listed` row, no markers), then `/coordinate` (six,
    with Decision 1's fingerprint change and the re-recorded digest).
@@ -276,7 +277,7 @@ carries the only change outside a template.
 #### Alternatives Considered
 
 **One commit for everything.** Simplest to produce, hardest to review: forty
-rows and twenty-six markers in one diff. Rejected.
+flipped rows and twenty-six markers in one diff. Rejected.
 
 **Markers before the harness.** Nothing would check the markers while they
 land. Rejected.
@@ -336,18 +337,26 @@ consume them.
   ```
 
   A one-line YAML comment on each terminal state that the list names says
-  `# no wait: terminal (references/template-waits.md)`.
+  `# no wait: terminal (references/template-waits.md)`. The comment is for a
+  reader of the template; the TSV row is what the check enforces.
 - **`references/template-waits.tsv`**: header line, then one row per (template
   path, state), columns `template`, `state`, `category`, `wait_json`,
   `reason`, `agent_option`. 256 rows today across the seven templates, since
   every state is classified.
-- **`references/template-waits.md`**: what a template wait is, the table of
-  the 14 `listed` states (template, state, what it waits on, reason), the
+- **`references/template-waits.md`**: what a template wait is, a Markdown
+  table of the 14 `listed` states with the header
+  `| Template | State | Waits on | Reason |` (template as its path, state in
+  backticks, reason exactly `terminal` or `never-ticked`), which the check
+  reads by that header, the
   "Adding a state" section (the waiting-state rule, the agent-only order, and
   how to edit the TSV), and one sentence that coordinator runs started before
   the change keep resuming because the fingerprint ignores `wait`.
 - **`scripts/check-template-waits.sh`** and its `_test.sh`, registered in
-  `scripts/ci/entry-floor.list`.
+  `scripts/ci/entry-floor.list`. The check takes `--root <dir>` (default: the
+  repository root), reads the seven template paths from the TSV's `template`
+  column relative to that root, and reads `references/template-waits.tsv` and
+  `references/template-waits.md` under it, so the test runs it on a mutated
+  copy of those files in a temporary directory.
 - **`scripts/template-waits_engine_test.sh`**, registered in
   `scripts/ci/build-and-test.list`.
 - **`skills/coordinate/scripts/template-fingerprint.jq`**: `wait` joins the
@@ -423,19 +432,29 @@ Deliverables:
 
 **New koto download in CI.** The entry-floor job installs koto v0.56.0 by
 number, checked against a sha256 row in `.github/workflows/build-and-test.yml`.
-The row is filled from the published asset, and the install step refuses a
-mismatch as it does for every existing release. Nothing else the change runs
-reads anything from outside the checkout.
+The implementer fills the row only after koto v0.56.0 is published as a final
+release, from the checksum koto's release publishes beside the asset, and
+confirms it against a local download of the same asset; a pre-release or a
+locally built binary is never the source. The install step refuses a mismatch
+as it does for every existing release.
+
+**The freshness job's koto.** `.github/workflows/check-templates.yml` calls
+koto's reusable freshness workflow at `@main` and gains a `koto-version`
+input. That workflow downloads koto on its own, outside shirabe's sha256 rows.
+This trust path exists today and the change doesn't widen it: the publisher
+is the same, and the job only compiles and exports templates, with read-only
+permissions and no secrets. Pinning the reusable workflow to a commit is a
+reasonable hardening but is outside this change; it is accepted as is.
 
 **Permissions.** The check and its test read templates and the TSV and write
 only to a temporary directory. The engine test points `HOME` at a temporary
-directory, so a local run never touches the developer's own koto sessions. No
-network access or elevated permission is added.
+directory, the same isolation the existing engine suites use, so a local run
+doesn't touch the developer's own koto sessions; it runs whichever koto is on
+PATH, as those suites do. No network access or elevated permission is added.
 
 **Dependency trust.** shirabe now requires a newer koto from the same
-publisher and release channel, hash-pinned in CI. The freshness job keeps
-calling koto's reusable workflow by its pinned reference and only gains a
-`koto-version` input.
+publisher and release channel, hash-pinned in the jobs that install it from
+shirabe's rows.
 
 **Data in the recorded wait.** A marker makes koto store kinds, targets and
 event sentences in the session's record. Every target (a pull request URL, a
@@ -443,12 +462,28 @@ session name, a question identity) is already in that session's context keys
 or variables, and every event sentence is fixed template text, so anyone who
 can read the record could already read the same data.
 
+**The recorded wait as input to other tools.** Owner tools and session
+checkers read the record and may act on it. Two things follow. First, a
+`context:` target is whatever the agent stored in that key, so a reader must
+treat targets as data, never as instructions or commands; that's already the
+rule for context values, and the design adds no reader. Second, person-prompt
+markers record a brief false wait on ticks an unattended run settles itself.
+A tool that wakes or retasks sessions on a `next-instruction` wait could act
+on one; the wait ends at the agent's next tool call, so such a tool should
+wait for a wait to persist before acting. The `wait-watch` signal is a name
+only: koto records it, and nothing resolves it to a process or a command.
+
 **Fingerprint narrowing (residual risk).** `/coordinate`'s compat check stops
 seeing the `wait` field. That's safe while `wait` only records, which is true
 in koto 0.56.0. If a later koto gave the field behaviour, a change to it could
-pass the compat check unnoticed. The comment on the `.jq` line states the
-assumption, and the `gate_scripts` digest makes any later edit to that program
-a reviewed change.
+pass the compat check unnoticed, and editing nothing in shirabe would surface
+it. So the trigger is tied to the koto upgrade itself: the sentence the floor
+raise adds to `scripts/assert-koto-floor.sh`'s history paragraph names this
+assumption, so the next floor raise, which is the only way shirabe adopts a
+newer koto's semantics, re-reads it beside koto's release notes. The check's
+exact comparison of each marker's compiled JSON also fails if koto starts
+emitting new fields in a `wait` item. The `.jq` line carries the same
+comment.
 
 ## Consequences
 
@@ -484,8 +519,8 @@ a reviewed change.
   release; everything else can be reviewed and merged-ready before it exists.
 - The false waits end at the agent's next tool call, and readers already
   treat a short-lived wait as noise.
-- The `.jq` comment says why `wait` is stripped, so a later change to koto's
-  `wait` semantics is a deliberate edit to that line, reviewed with the compat
-  table.
+- The floor script's history sentence and the `.jq` comment both state that
+  `wait` is record-only, so the next floor raise re-checks it against koto's
+  release notes, and the check's exact JSON comparison catches new fields.
 - `event` text is pinned in the TSV, so it can't drift silently, and `/coordinate`'s
   two busiest waits carry the `wait-watch` signal.
