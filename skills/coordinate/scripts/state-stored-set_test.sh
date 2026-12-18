@@ -1357,4 +1357,28 @@ eq "a successor row outside its grammar is refused" 65 $?
 grep -q 'a successor row is' "$T/err" && ok "  ... naming the grammar" || bad "  ... naming the grammar" "$(cat "$T/err")"
 eq "no successor write reached GitHub" "" "$(gh_writes)"
 
+echo "== --what-file =="
+# A person's relayed words read from a file the coordinator wrote, so they
+# never pass through its shell: $(...), backticks, quotes and a backslash are
+# stored as written and never run. Only a regular file under TMPDIR is read.
+seed "$TWO"
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 1
+HOSTILE='hold merges: $(touch pwned-sub) `touch pwned-tick` "quoted" \ back'
+printf '%s\n' "$HOSTILE" > "$TD/what"
+printf '%s' "$HOSTILE" > "$T/outside/what"
+ln -s "$TD/what" "$TD/whatlink"
+(cd "$T" && TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/what" --owner "the human" >/dev/null 2>"$T/err")
+eq "--what-file records a standing answer" 0 $?
+eq "  ... storing the words exactly as written" "$HOSTILE" "$(live | jq -r '.standing[-1].what')"
+[ ! -e "$T/pwned-sub" ] && [ ! -e "$T/pwned-tick" ] && ok "  ... and nothing in them ran" || bad "  ... and nothing in them ran"
+SNAP=$(session_snapshot "$SR")
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/whatlink" --owner "the human" >/dev/null 2>"$T/err"; rc=$?
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/adir" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$T/outside/what" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what x --what-file "$TD/what" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+eq "--what-file refuses a symlink, a directory, a file outside TMPDIR, --what beside it and an empty path" "64 64 64 64 64" "$rc"
+eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
+
 done_tests state-stored-set_test

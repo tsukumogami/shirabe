@@ -149,6 +149,16 @@ for mf in "$T/outside/msg" "$T/tmpd/link" "$T/tmpd/../outside/msg"; do
     eq "a --message-file outside TMPDIR is refused: [${mf#"$T"/}]" "64 1" "$? $(list | jq length)"
 done
 grep -q 'TMPDIR' "$T/terr" && ok "  ... and the refusal names TMPDIR" || bad "  ... and the refusal names TMPDIR" "$(cat "$T/terr")"
+# An empty path is refused as a usage error, not read as the flag left out.
+fresh_run
+tadd --kind hook-stop --step merge --target "#8" --message-file "" > /dev/null
+eq "an empty --message-file is refused" "64 0" "$? $(list | jq length)"
+# A relative path whose name starts with a dash, given from inside TMPDIR, is
+# a file like any other: dirname must not read it as an option.
+printf 'dash named\n' > "$T/tmpd/-note"
+eq "a --message-file named with a leading dash is read" "added dash named" \
+    "$(cd "$T/tmpd" && tadd --kind hook-stop --step merge --target "#9" --message-file -note) $(list | jq -r '.[0].message')"
+eq "  ... with nothing on stderr" "" "$(cat "$T/terr")"
 # The check stops accidents, not a hostile caller, who sets TMPDIR: a hard
 # link in TMPDIR to a file elsewhere (a link count above 1), a TMPDIR of /,
 # a FIFO and a directory are refused too, each naming TMPDIR; a TMPDIR that

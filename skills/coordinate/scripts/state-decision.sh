@@ -67,13 +67,18 @@
 #       there, so a re-report opens nothing and releases nothing twice.
 #   --take                                         decision_take
 #       The routed proposed entry to coordinator-verdict.
-#   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]...
+#   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]... | [--accepts-file PATH]
 #                                                  decision_verdict
 #       Each --accepts names a red job or required check the settle rules
 #       non-blocking at one pull request and 40-hex head; it is kept as an
 #       Accepts line, and verify (board-record.sh) reads a board whose every
 #       red is such a check as verified. A settle replaces Accepts, so a
-#       settle without --accepts leaves none.
+#       settle without --accepts leaves none. --accepts-file PATH stands in
+#       for every --accepts (never beside one): one `<pr> <head> <check>`
+#       per line, read from a regular file under TMPDIR
+#       (scripts/lib/tmp-input.sh). A check name is a workflow job's, which
+#       the pull request itself can name, so it goes in a file the
+#       coordinator writes and never through its shell.
 #       Settles the routed entry: Outcome `<O>; reason: <R>`, Decided by
 #       `the coordinator`, Owed reply when the Source is a worker, a
 #       coordinator or the dispatcher and the latest evidence isn't that
@@ -134,12 +139,16 @@
 #       undecided --basis <raiser>:<decision id>.
 #   --hold --reason R                              decision_verdict
 #       Verdict hold, Reason what it waits on, a `hold` Evidence line.
-#   --evidence --source S --text T                 decision_evidence
+#   --evidence --source S (--text T | --evidence-file PATH)
+#                                                  decision_evidence
 #       Evidence on the entry this visit's `wait` evidence names. Clears the
 #       Verdict (a hold or a queued escalation too) and moves the entry to
 #       coordinator-verdict; on a settled entry the old outcome and decider go
 #       to Evidence and an owed reply clears; on a sent escalation Owed
-#       becomes withdrawal, on an unsent one it clears.
+#       becomes withdrawal, on an unsent one it clears. --evidence-file reads
+#       the text from a regular file under TMPDIR (scripts/lib/tmp-input.sh),
+#       never beside --text: evidence is a worker's or a person's words, so
+#       it goes in a file the coordinator writes and never through its shell.
 #   --answer --outcome O [--reason R] [--final D]  decision_answer
 #       The answer to the entry and round the `wait` evidence (the message
 #       route) or the `escalate_send` evidence (the question-tool route) names.
@@ -228,8 +237,8 @@ set -uo pipefail
 PROG=state-decision
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= MODE= ENTRY=
-Q= SRC= TEXTF= TEXT= OUTC= REASON= REC= CTX= PROB= GROUNDS= FINAL= ROUTE= ATTEMPT= QID=
-OPTS=() ACCEPTS=()
+Q= SRC= TEXTF= TEXT= TEXT_GIVEN=0 EV_FILE= OUTC= REASON= REC= CTX= PROB= GROUNDS= FINAL= ROUTE= ATTEMPT= QID=
+OPTS=() ACCEPTS=() ACC_FILE=
 SKIP_CHECKS=0 STATE_FILE=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -247,8 +256,11 @@ while [ $# -gt 0 ]; do
         --question) [ $# -ge 2 ] || usage; Q=$2; shift 2 ;;
         --option) [ $# -ge 2 ] || usage; OPTS+=("$2"); shift 2 ;;
         --source) [ $# -ge 2 ] || usage; SRC=$2; shift 2 ;;
+        # --text-file is --open-from-report's JSON object, a file the
+        # coordinator assembles; it isn't one of the TMPDIR-checked text files.
         --text-file) [ $# -ge 2 ] || usage; TEXTF=$2; shift 2 ;;
-        --text) [ $# -ge 2 ] || usage; TEXT=$2; shift 2 ;;
+        --text) [ $# -ge 2 ] && [ "$TEXT_GIVEN" = 0 ] || usage; TEXT=$2; TEXT_GIVEN=1; shift 2 ;;
+        --evidence-file) [ $# -ge 2 ] && [ "$TEXT_GIVEN" = 0 ] && [ -n "$2" ] || usage; EV_FILE=$2; TEXT_GIVEN=1; shift 2 ;;
         --outcome) [ $# -ge 2 ] || usage; OUTC=$2; shift 2 ;;
         --reason) [ $# -ge 2 ] || usage; REASON=$2; shift 2 ;;
         --recommendation) [ $# -ge 2 ] || usage; REC=$2; shift 2 ;;
@@ -258,7 +270,8 @@ while [ $# -gt 0 ]; do
         --final) [ $# -ge 2 ] || usage; FINAL=$2; shift 2 ;;
         --route) [ $# -ge 2 ] || usage; ROUTE=$2; shift 2 ;;
         --attempt) [ $# -ge 2 ] || usage; ATTEMPT=$2; shift 2 ;;
-        --accepts) [ $# -ge 2 ] || usage; ACCEPTS+=("$2"); shift 2 ;;
+        --accepts) [ $# -ge 2 ] && [ -z "$ACC_FILE" ] || usage; ACCEPTS+=("$2"); shift 2 ;;
+        --accepts-file) [ $# -ge 2 ] && [ -z "$ACC_FILE" ] && [ "${#ACCEPTS[@]}" = 0 ] && [ -n "$2" ] || usage; ACC_FILE=$2; shift 2 ;;
         --identity) [ $# -ge 2 ] || usage; mode identity; QID=$2; shift 2 ;;
         *) usage ;;
     esac
@@ -269,17 +282,36 @@ case "$MODE" in
     '') usage ;;
     *) [ -z "$SCOPE$NAME$REPO" ] || { echo "$PROG: the write modes take no override flags" >&2; exit 64; } ;;
 esac
-# --accepts: the red checks a settle accepts, each `<pr> <head> <check name>`,
-# kept as Accepts lines `#<pr> <head> <check name>` (board-record.sh reads
-# them). Only a settle written here takes them. The same line shape is
-# state-schema.jq's re_accepts_line, which checks every stored line; keep the
-# two in step.
+# The text flags that read a file under TMPDIR (scripts/lib/tmp-input.sh),
+# sourced only when one is given.
+if [ -n "$EV_FILE$ACC_FILE" ]; then
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+fi
+if [ -n "$EV_FILE" ]; then
+    [ "$MODE" = evidence ] || { echo "$PROG: --evidence-file goes with --evidence only" >&2; exit 64; }
+    TEXT=$(tmp_input_read "$PROG" --evidence-file "$EV_FILE") || exit 64
+fi
+# --accepts and --accepts-file: the red checks a settle accepts, each
+# `<pr> <head> <check name>`, from one --accepts each or one line each of the
+# --accepts-file, kept as Accepts lines `#<pr> <head> <check name>`
+# (board-record.sh reads them). Only a settle written here takes them. The
+# same line shape is state-schema.jq's re_accepts_line, which checks every
+# stored line; keep the two in step.
 ACC=
+if [ -n "$ACC_FILE" ]; then
+    [ "$MODE" = settle ] || { echo "$PROG: --accepts-file goes with --settle only" >&2; exit 64; }
+    ACC_TEXT=$(tmp_input_read "$PROG" --accepts-file "$ACC_FILE") || exit 64
+    while IFS= read -r a; do
+        [ -n "$a" ] && ACCEPTS+=("$a")
+    done <<< "$ACC_TEXT"
+    [ "${#ACCEPTS[@]}" -gt 0 ] || { echo "$PROG: --accepts-file holds no check" >&2; exit 64; }
+fi
 if [ "${#ACCEPTS[@]}" -gt 0 ]; then
     [ "$MODE" = settle ] || { echo "$PROG: --accepts goes with --settle only" >&2; exit 64; }
     for a in "${ACCEPTS[@]}"; do
         [[ $a =~ ^#?([1-9][0-9]*)\ ([0-9a-f]{40})\ ([^[:cntrl:]]*[^[:cntrl:][:space:]])$ ]] \
-            || { echo "$PROG: --accepts \`$a\` is not \`<pr> <40-hex head> <check name>\`" >&2; exit 64; }
+            || { echo "$PROG: the --accepts or --accepts-file line \`$a\` is not \`<pr> <40-hex head> <check name>\`" >&2; exit 64; }
         ACC="${ACC:+$ACC$'\n'}#${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
     done
 fi
