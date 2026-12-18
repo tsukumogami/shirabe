@@ -585,10 +585,12 @@ behind them (`docs/designs/DESIGN-cf1-manager-wait.md`).
 One watcher, `scripts/wait-watch.sh --session <run>`, waits for the whole
 run while any holding is in flight, leg-bound or message-path alike. It
 blocks in short koto slices on the run's wake file and, between slices,
-reads GitHub once a minute for every pull request a holding in flight
-links, on the REST routes `scripts/checks-read.sh` reads (the pull request,
-its head's check runs and its head's combined status), the same read
-`checks_facts` makes. It prints one line and exits on the first of a ring (a
+reads GitHub for every pull request a holding in flight links, on the REST
+routes `scripts/checks-read.sh` reads (the pull request, its head's check
+runs and its head's combined status), the same read `checks_facts` makes.
+That is three requests a pull request, so the read comes once a minute for
+up to two pull requests and a minute per two beyond that, five minutes at
+ten: never more than 360 requests an hour. It prints one line and exits on the first of a ring (a
 leg result, a question raised to the run, a takeover), a checks finish not
 yet in `wait/checks_seen`, a checks read GitHub refused that isn't there
 either, the bound, or a takeover koto refused. The harness's

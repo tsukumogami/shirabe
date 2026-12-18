@@ -7,9 +7,12 @@
 #
 # Blocking mode loops on koto slices: one `koto request watch --session S
 # --timeout-secs 60 --since <cursor>` at a time. Between slices, once the read
-# interval (a minute) has passed, it reads every tracked pull request on
-# GitHub's REST routes (checks-read.sh): its state, its head and that head's
-# check runs and statuses. It exits 0 on the first of:
+# interval has passed, it reads every tracked pull request on GitHub's REST
+# routes (checks-read.sh): its state, its head and that head's check runs and
+# statuses, three requests a pull request. The interval is a minute for up to
+# two tracked pull requests and a minute per two beyond that (five minutes at
+# ten), so a watcher stays within 360 requests an hour however many it
+# tracks. It exits 0 on the first of:
 #
 #   cause=ring cursor=<c>          the run's wake file rang (a leg result, a
 #                                  question raised to the run)
@@ -58,7 +61,7 @@
 # A failed read is one of two kinds. A rate limit (HTTP 429, or a 403 whose
 # message names a rate limit), HTTP 5xx, or no HTTP status at all (the
 # network) never ends the wait: it doubles the read interval, up to fifteen
-# minutes, and a success sets it back to a minute; a failure that lasts to
+# minutes, and a success sets it back to the paced interval; a failure that lasts to
 # the bound ends the wait with cause=bound. A refusal (HTTP 401, 404, a 403
 # that is no rate limit, any other 4xx) won't clear by waiting, so it is
 # never silent: the watcher exits with cause=checks-error, whose detail is
@@ -151,6 +154,17 @@ secs() { if [[ ${1:-} =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else echo "$2"; fi; }
 SLICE=$(secs "${WAIT_WATCH_SLICE_SECS:-}" 60)
 READ_BASE=$(secs "${WAIT_WATCH_READ_SECS:-}" 60)
 READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
+
+# paced: the read interval for the pull requests tracked now. A read costs
+# three requests a pull request, and 360 an hour at the one-minute base is six
+# a read, so each two tracked pull requests past the first two add a base
+# interval: READ_BASE * ceil(n / 2), never less than READ_BASE.
+paced() {
+    local n
+    n=$(grep -c . "$T/tracked" 2> /dev/null) || n=0
+    [ "$n" -gt 2 ] || { echo "$READ_BASE"; return; }
+    echo $((READ_BASE * ((n + 1) / 2)))
+}
 REREAD=$(secs "${WAIT_WATCH_REREAD_SECS:-}" 600)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/wait-watch.XXXXXX") || lib_die2 "cannot make a temporary directory"
@@ -390,12 +404,15 @@ while :; do
         NEXT_REREAD=$((SECONDS + REREAD))
     fi
     if [ "$SECONDS" -ge "$NEXT_READ" ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
+        PACE=$(paced)
         if read_checks; then
-            INTERVAL=$READ_BASE
+            INTERVAL=$PACE
         else
             INTERVAL=$((INTERVAL * 2))
             [ "$INTERVAL" -gt "$READ_MAX" ] && INTERVAL=$READ_MAX
         fi
+        # The pace is a floor the backoff's ceiling never undercuts.
+        [ "$INTERVAL" -ge "$PACE" ] || INTERVAL=$PACE
         NEXT_READ=$((SECONDS + INTERVAL))
     fi
 done

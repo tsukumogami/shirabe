@@ -307,6 +307,25 @@ eq "  ... each pull request read on its own route" "10" "$(grep -c ' repos/acme/
 eq "  ... and each head's check runs and status, every page" "10 10" \
     "$(grep -c "/commits/$SHA_HEAD/check-runs?per_page=100\$" "$WW/gh.calls") $(grep -c "/commits/$SHA_HEAD/status?per_page=100\$" "$WW/gh.calls")"
 
+echo "== ten pull requests, paced to the request budget =="
+# Three requests a pull request, a base interval per two of them: ten tracked
+# read every five base intervals, 360 an hour at the one-minute base. At a
+# one-second base over eight seconds that is two reads (60 calls), where an
+# unpaced watcher would make seven or eight (210 or more).
+fresh "$TEN"
+for i in 0 1 2 3 4 5 6 7 8 9; do pr "acme/widgets#2$i" OPEN "$SHA_HEAD" "$RUNNING"; done
+watch --bound-secs 8
+NPACED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
+[ "$RC" = 0 ] && [ "$NPACED" -ge 30 ] && [ "$NPACED" -le 60 ] \
+    && ok "  ... at most two reads in eight one-second intervals ($NPACED calls)" \
+    || bad "  ... at most two reads in eight one-second intervals" "rc $RC, $NPACED calls"
+fresh "$TWO"
+pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
+watch --bound-secs 5
+NTWO=$(wc -l < "$WW/gh.calls" | tr -d ' ')
+[ "$NTWO" -ge 18 ] && ok "  ... while two pull requests keep the base interval ($NTWO calls in 5s)" \
+    || bad "  ... while two pull requests keep the base interval" "$NTWO calls"
+
 echo "== check runs over several pages =="
 fresh "$ONE"; touch "$WW/paged"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$RUNNING"
