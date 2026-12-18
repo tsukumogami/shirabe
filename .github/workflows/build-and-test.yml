@@ -365,10 +365,7 @@ jobs:
             0.37.0) KOTO_SHA256=35fbb66349d45e84c4854bf2b6bdeec8add9d3730a5107c86db8a160f2a07205 ;;
             0.42.0) KOTO_SHA256=e4974d96fa3b66ac5e553f9a289aac852e557ad24e38e4ddc9e8ad19c02388be ;;
             0.48.0) KOTO_SHA256=f7a1585e1f37e275dcbbd24b7e82dfbda038012d4a5addef7cc04b28fc387ec8 ;;
-            # PLACEHOLDER: replace with the sha256 the published koto v0.56.0
-            # release lists for koto-linux-amd64; never from a pre-release or a
-            # local build. Until then this row fails the checksum on purpose.
-            0.56.0) KOTO_SHA256=PLACEHOLDER-koto-v0.56.0-sha256-not-yet-published ;;
+            0.56.0) KOTO_SHA256=57fed1fb7e4614288e301f70528d8a9ac118d4e6ce338e06a660b9d48b41bfbc ;;
             *) echo "no recorded sha256 for koto $KOTO_FLOOR_RELEASE, the repository floor; add one here" >&2; exit 1 ;;
           esac
           dir="$SHIRABE_KOTO_PINS/floor"
