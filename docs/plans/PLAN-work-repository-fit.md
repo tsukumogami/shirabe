@@ -106,8 +106,10 @@ nothing to an issue outside the roadmap's repository.
 
 - [ ] `ci-relevant.sh`'s comment no longer says "This run".
 - [ ] `no-tool-content_test.sh` greps every title, body and write argument
-  for the word list and the phrase "this run", covers `held-open.sh` and
-  `ci-relevant.sh`, and fails when a fixture writer adds one of the words.
+  for the word list and the phrase "this run" (the list kept in
+  `scripts/lib/tool-words-testlib.sh`), covers `held-open.sh`, and fails
+  when a planted capture carries one of the words; `ci-relevant_test.sh`
+  holds the outside-check comment to the same list.
 - [ ] `roadmap-issues.sh sync` prints `left <ref> -- outside <repo>` for a
   disagreeing issue outside the roadmap's repository and the stub's log
   shows no write to it; `check` still prints `disagree` for it, and prints
@@ -118,7 +120,7 @@ nothing to an issue outside the roadmap's repository.
 
 **Dependencies**: None
 
-**Files**: `skills/work-on/scripts/ci-relevant.sh`, `skills/execute/scripts/held/no-tool-content_test.sh`, `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh`
+**Files**: `skills/work-on/scripts/ci-relevant.sh`, `skills/work-on/scripts/ci-relevant_test.sh`, `scripts/lib/tool-words-testlib.sh`, `skills/execute/scripts/held/no-tool-content_test.sh`, `skills/roadmap/SKILL.md`, `skills/roadmap/scripts/roadmap-issues.sh`, `skills/roadmap/scripts/roadmap-issues_test.sh`, `skills/roadmap/scripts/testdata/gh`
 
 ### Step 4: a free milestone publishes to a work repository
 

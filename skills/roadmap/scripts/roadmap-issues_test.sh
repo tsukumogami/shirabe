@@ -52,7 +52,9 @@
 # 1) that sync reopens; a Done roadmap's own issue closes. A link that failed
 # after the create is made on the next ensure or sync, and a second run
 # prints unchanged; a recorded older pointer in another repository, of the
-# same owner or not, is left unlinked and still synced. A failed read exits 4
+# same owner or not, is reported by check (disagree, or awaiting-verdict once
+# a merged pull request in its own repository closed it) and left by sync
+# (`left ... -- outside`), with no call naming it and nothing linked. A failed read exits 4
 # naming the sync that redoes it.
 #
 # Adoption: an issue made and not recorded (open or closed, a milestone's or
@@ -537,9 +539,9 @@ echo internal > "$RI_GH/vis/acme_vault"
 OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
 eq "  ... or the roadmap's repository reads internal" "0 " "$RC $OUT"
 OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
-eq "sync on it prints only unchanged lines" "0 unchanged acme/vault#2
+eq "sync on it changes nothing, and leaves the issue outside the roadmap's repository" "0 unchanged acme/vault#2
 unchanged acme/vault#3
-unchanged acme/build-kit#5
+left acme/build-kit#5 -- outside acme/vault
 unchanged acme/vault#1" "$RC $OUT"
 eq "across ensure, check and sync no call reads a repository's visibility" "" "$(repo_reads)"
 
@@ -643,12 +645,22 @@ for r in acme/tools other/tools; do
     status "In progress"
     sed "s|^\*\*Issue:\*\* acme/widgets#2\$|**Issue:** $r#4|" "$RM" > "$T/st" && cat "$T/st" > "$RM"
     eq "[$r] M1 records the older pointer" "**Issue:** $r#4" "$(m_issue M1)"
+    OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+    eq "[$r] check still reads it and reports it" "1 disagree M1 $r#4 open closed" "$RC $OUT"
+    : > "$RI_GH/calls"
     OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
-    eq "[$r] sync reopens it and links nothing" "0 reopened $r#4
+    eq "[$r] sync leaves it, outside the roadmap's repository" "0 left $r#4 -- outside acme/widgets
 unchanged acme/widgets#1" "$RC $OUT"
-    eq "  ... no sub-issue add" "" "$(grep 'sub_issues' "$RI_GH/calls")"
+    eq "  ... with no call naming it, no write to it and no sub-issue add" "|CLOSED" \
+        "$(grep -e "$r" -e 'sub_issues' "$RI_GH/calls")|$(cat "$RI_GH/issues/$(printf '%s' "$r" | tr '/' '_')_4.state")"
     eq "  ... the links as ensure left them" "acme/widgets#1 acme/widgets#2" "$(cat "$RI_GH/links")"
+    # Its own repository's merged pull request closed it: awaiting the verdict.
+    echo merged > "$RI_GH/issues/$(printf '%s' "$r" | tr '/' '_')_4.closer"
+    OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+    eq "[$r] closed by a merged pull request in its own repository, check reads it awaiting its verdict" \
+        "0 awaiting-verdict M1 $r#4" "$RC $OUT"
 done
+
 
 echo "== an older roadmap whose populate table lists issues =="
 world ROADMAP-legacy.md

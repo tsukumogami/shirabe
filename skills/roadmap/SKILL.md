@@ -418,7 +418,10 @@ Each verb also keeps the roadmap's GitHub issues in step, through
 - **`done`** runs `roadmap-issues.sh sync <roadmap-path>` after the
   transition, and reports its lines: the roadmap's own issue closes as
   completed, and each milestone issue still open closes with the reason its
-  milestone's status names.
+  milestone's status names. A milestone issue outside the roadmap issue's
+  repository belongs to that repository: sync prints `left <issue> --
+  outside <repo>` and writes nothing to it, and the author closes it there
+  the way that repository closes issues, if at all.
 
 The coordinator's reconcile runs the same `ensure` without `--no-pr` on an
 Active roadmap missing a pointer; that path records the pointers in a pull

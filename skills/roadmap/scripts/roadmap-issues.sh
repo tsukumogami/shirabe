@@ -79,7 +79,7 @@
 # The roadmap's own issue is open while the frontmatter `status:` reads
 # Active and closed as completed once it reads Done. One case is agreement
 # although the states differ: a milestone the table keeps open whose issue a
-# merged pull request in the roadmap's repository closed (the issue's last
+# merged pull request closed, in any repository (the issue's last
 # ClosedEvent names a merged pull request as its closer). That merge closed
 # it ahead of the milestone's verdict, which is still owed.
 #
@@ -102,7 +102,12 @@
 # of a milestone the table keeps open is left closed, unless --confirmed
 # says the milestone's verdict has landed since (roadmap-status.sh --confirm
 # passes it): a milestone still open after a confirmed verdict had a
-# changes-needed verdict or a reopen, and its issue reopens.
+# changes-needed verdict or a reopen, and its issue reopens. An issue outside
+# the repository of the roadmap's own issue (frontmatter `issue:`, compared
+# case-insensitively) is left as it is, with no read and no write: sync prints
+# `left <owner/repo#n> -- outside <owner/repo>`. check still reads and reports
+# it. A roadmap with no frontmatter issue names no repository, so nothing is
+# left.
 #
 # resolve prints a milestone's recorded issue, or exits 3 when it has none.
 #
@@ -117,7 +122,7 @@
 # <TAG|roadmap> ambiguous -- <edit>`, `awaiting-verdict <TAG>
 # <owner/repo#n>`, `disagree <TAG|roadmap> <owner/repo#n> <want> <have>`,
 # `missing <TAG>`, `closed <owner/repo#n> completed|not-planned`, `reopened
-# <owner/repo#n>` and `failed <operation> <detail> -- <command>`.
+# <owner/repo#n>`, `left <owner/repo#n> -- outside <owner/repo>` and `failed <operation> <detail> -- <command>`.
 #
 # Exit codes: 0 all done (for check, agreement); 1 check found disagreement
 # (a disagree or missing line); 2 a refusal on at least one milestone, the
@@ -252,6 +257,13 @@ if [ "$CMD" = check ] || [ "$CMD" = sync ]; then
     # one <TAG|roadmap> <owner/repo#n> <want>: check or sync one issue.
     one() {
         local label=$1 iss=$2 want=$3 w h r=${2%%#*} n=${2##*#}
+        # An issue outside the roadmap issue's repository is that
+        # repository's: sync writes nothing to it.
+        if [ "$CMD" = sync ] && [ -n "$PARENT" ] \
+            && [ "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "${PARENT%%#*}" | tr '[:upper:]' '[:lower:]')" ]; then
+            echo "left $iss -- outside ${PARENT%%#*}"
+            return
+        fi
         if ! ri_issue_read "$iss"; then
             echo "failed read $iss -- $RERUN"
             FAILED=1; return

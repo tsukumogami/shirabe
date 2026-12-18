@@ -217,12 +217,14 @@ Resolved inline.
 #### Chosen: reword the one comment and widen the existing test
 
 `ci-relevant.sh`'s comment becomes "A check outside the ones this change can
-reach failed, and it wasn't waited on." `no-tool-content_test.sh` already
+reach failed, and it was not waited on." `no-tool-content_test.sh` already
 collects every title, body and `gh` write argument its writers make; it
 gains a whole-word, case-insensitive grep for shirabe, koto, niwa, fleet,
 session, agent, coordinator, manager and skill and the phrase "this run",
-and two more writers: `held-open.sh` (the held draft) and `ci-relevant.sh`
-(the outside-check comment). Text a repository opts into through
+kept in `scripts/lib/tool-words-testlib.sh`, and one more writer,
+`held-open.sh` (the held draft). `ci-relevant.sh`'s outside-check comment is
+captured by its own suite, whose `gh` stand-in already records the body, and
+held to the same list there. Text a repository opts into through
 `## PR Workflow Content: include` is out of the grep, because that
 repository chose it.
 
