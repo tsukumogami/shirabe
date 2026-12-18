@@ -84,13 +84,22 @@
 # (a Verified head and its Pull request cell cleared by a confirmed merge,
 # waiting for its worker's teardown; or a linked pull request GitHub reads
 # merged, when state-common.sh lib_link_merge_frees says its worker has
-# nothing left), stopped (its worker's Claude jobs on this host are all
-# finished, dispatch-common.sh dc_topic_stopped: kept until its pull request
-# merges, draft or not, with nothing running for it) or active; only active
+# nothing left), stopped (the Claude jobs on this host paired with its worker,
+# by its kept session name or id or else its full topic, are all finished,
+# worker-join.sh wj_jobs_finished: kept until its pull request merges, draft
+# or not, with nothing running for it) or active; only active
 # ones count against the cap (shirabe#1419). Stopped is a mark beside the
 # others, not an exclusive class: it takes a row out of the active count
 # only, so a stopped row that is also parked still counts as parked toward
-# PARKED_BOUND. Local agents have no holding and
+# PARKED_BOUND. Each holding also carries its worker's liveness (live, gone
+# or unknown) and its reason, from niwa's listing (worker-join.sh
+# wj_liveness, read once for the visit): a gone worker, one a good listing no
+# longer shows, holds no slot, and one whose listing couldn't be read keeps
+# its slot. A holding with no kept identity pairs by its topic, the rows
+# other holdings' identities pair with left out; when it pairs with one row
+# worker-join.sh wj_storable takes, that row's identity is kept beside it
+# (state-holding.sh --identity), the visit's one write to the record, so the
+# next visit pairs it by dispatch id. Local agents have no holding and
 # are never counted. The counts sit beside CAP and
 # PARKED_BOUND from the session's variables, each from the record's Run
 # section when it has a `cap` or `parked-bound` row.
@@ -157,9 +166,36 @@
 #    follow_up, verdict_owed, rework, assigned?, issue?, claim?, holders?,
 #    claim_via?, pr_open?, last_activity?, age_hours?, silent?, claim_reason?}],
 #    unpaired (roadmap only), holdings: [{worker, unit, phase,
-#    dispatch_status, parked, merged, stopped, pull_request, paused}], decisions: [{decision, question,
+#    dispatch_status, parked, merged, stopped, liveness, reason, session_name,
+#    branch, pull_request, pr_state, is_draft, stale, conflict, route, paused}],
+#    decisions: [{decision, question,
 #    state, round, verdict, reason, recommendation, target, owed, identity}], active,
-#    parked, cap, parked_bound, pauses, go_aheads, paused_all}
+#    parked, cap, parked_bound, pauses, go_aheads, paused_all, orphans?}
+# A holding's session_name is its worker's kept niwa session name (the one
+# this visit stored, for a holding paired by its topic), or null when none is
+# kept. orphans is the manager's own workers that no holding names
+# (worker-join.sh wj_orphans: listing rows whose parent fields name
+# NIWA_DISPATCH_ID or CLAUDE_CODE_SESSION_ID), each {dispatch_id?,
+# session_name?, instance_name?}, taken from the listing the visit already
+# read; the key is absent when that listing isn't good or neither id is set.
+# A holding's GitHub fields come from the refresh (worker-join.sh
+# wj_pr_refresh, run by lib_parked): pull_request is the cell after any link
+# or replace this visit wrote, pr_state OPEN, MERGED, CLOSED or "" (none
+# read), is_draft its draft flag or null, stale true when a read it needed
+# failed, was late or wasn't made (its stored values kept), conflict the
+# "#n" of every candidate when two or more could be linked (else null), and
+# route "off-path" when the unit's pull request merged outside the run, or
+# closed unmerged with no replacement while its worker reads gone (else
+# null): the loop sends such a unit through the off-path event.
+# The refresh writes only on drift. link (nothing linked, one open pull
+# request from the holding's branch) and replace (the linked one closed
+# unmerged, one open candidate) write the row's Pull request, Branch and
+# Pushed head through state-holding.sh --row-file after holding-link.sh's
+# checks, with one `entry` entry (state-entry.sh) naming the unit, the field,
+# the old and new values and why; merged-outside writes only its entry, once,
+# unless a Side effects merge row says the run merged it. A write that fails
+# is said on stderr and leaves the facts on the stored cell; nothing else
+# about the visit changes.
 # decisions is the record's unsettled entries (state-decision.sh --list),
 # the rows the progress table renders.
 # Their slice goes to context key coord/pick_slice.json, pick's decider input:
@@ -185,8 +221,11 @@
 # one gh api graphql (query pickClaims) for every roadmap unit's issue, the
 # roadmap's issue and the login, when a unit names an issue;
 # one gh api graphql (query pickAssigned) for every assigned issue's number,
-# title and state; gh pr view <n> --repo <repo> --json state,isDraft per
-# verified holding.
+# title and state; and the refresh's, under the step's read budget: one
+# gh pr list --repo <repo> --state open --limit 1000 per repository the
+# holdings with a branch name, and gh pr view <n> --repo <repo> per linked
+# pull request those lists leave out. A refresh read that fails is never a
+# failed visit: the holdings it covers read stale.
 set -uo pipefail
 
 PROG=pick-facts
@@ -242,7 +281,153 @@ printf '%s\n' "$l1" > "$T/holdings.json"
 printf '%s\n' "$l2" > "$T/state.json"
 printf '%s\n' "$l3" > "$T/decisions.json"
 printf '%s\n' "$l4" > "$T/landed.json"
-lib_parked "$T/holdings.json" "$T/counted.json" || lib_die2 "a holding's pull request read failed"
+[ -s "$T/rec.json.identity" ] || echo '{}' > "$T/rec.json.identity"
+lib_parked "$T/holdings.json" "$T/counted.json" "$T/rec.json.identity" || lib_die2 "the holdings could not be counted"
+# A holding paired by its topic alone with one storable row keeps that row's
+# identity from now on (lib_parked's <out>.store), so the next read pairs it
+# by dispatch id rather than by a topic a sibling may share. A write that
+# fails is said on stderr and changes nothing this visit reports.
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    w=$(printf '%s' "$line" | jq -r '.worker')
+    printf '%s' "$line" | jq -c '.identity' > "$T/store-identity.json" || continue
+    bash "$HERE/state-holding.sh" --session "${RS_SESSION:-$SESSION}" --topic "$w" --identity "$T/store-identity.json" \
+        > /dev/null 2> "$T/store.err" \
+        || printf '%s: the identity niwa lists for %s was not kept: %s\n' "$PROG" "$w" "$(head -1 "$T/store.err" | lib_scrub)" >&2
+done < "$T/counted.json.store"
+# Each holding's session name, {worker: name}: the kept identity's, or the
+# one this visit stored for a holding paired by its topic. The progress table
+# shows it, and the manager resolves a report's sender with it
+# (state-holding.sh --by-session).
+jq -c -L "$HERE" -n --slurpfile c "$T/counted.json" --slurpfile s "$T/counted.json.store" 'include "state-schema";
+    ([$s[] | objects | {key: (.worker // ""), value: (.identity | identity_clean | .session_name)}]
+     | map(select(.value != null)) | from_entries) as $stored
+    | [$c[0][] | (.worker // "") as $w
+       | {key: $w, value: (((.identity // {}) | identity_clean | .session_name) // $stored[$w])}
+       | select(.value != null)] | from_entries' > "$T/sessions.json" || lib_die2 "jq failed"
+# The manager's own workers no holding names (worker-join.sh wj_orphans),
+# from the listing the step already read: its dispatch id (NIWA_DISPATCH_ID)
+# and Claude session id (CLAUDE_CODE_SESSION_ID) are what a worker's parent
+# fields name. A listing that isn't good, or no id to know the manager's
+# workers by, gives no orphans list (null) rather than an empty one. Display
+# only: an orphan changes no count and no record cell.
+echo null > "$T/orphans.json"
+if [ -n "${NIWA_DISPATCH_ID:-}${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${WJ_OWN_ROOT:-}" ]; then
+    wj_listing "$WJ_OWN_ROOT" > /dev/null
+    if [ "$WJ_OUTCOME" = good ]; then
+        wj_orphans "$WJ_LISTING" \
+            "$(jq -nc --arg d "${NIWA_DISPATCH_ID:-}" --arg s "${CLAUDE_CODE_SESSION_ID:-}" '{dispatch_id: $d, session_id: $s}')" \
+            "$(jq -c --slurpfile s "$T/counted.json.store" '[.[] | {worker} + (if (.identity | type) == "object" then {identity} else {} end)]
+                + [$s[] | objects | {worker, identity}]' "$T/counted.json")" > "$T/orphans.json.new" \
+            && mv "$T/orphans.json.new" "$T/orphans.json" || echo null > "$T/orphans.json"
+    fi
+fi
+
+# Drift: where GitHub disagrees with the record (lib_parked's refresh,
+# worker-join.sh wj_pr_refresh). A merged-outside verdict the run's own merge
+# explains (a Side effects merge row for that pull request at the row's
+# Verified head, a merge not confirmed yet) reads same. merged-outside, and
+# closed when the worker reads gone, are routed to the off-path exit, which
+# closes the unit; nothing here closes or retires one.
+jq -c -L "$HERE" --slurpfile r "$T/rec.json" 'include "state-schema"; '"$LIB_MERGE_ROW_JQ"'
+    (($r[0].side_effects // []) | map(objects)) as $se
+    | map(. as $h
+        | ([(.pull_request // "") | pr_link][0]) as $p
+        | if .refresh.verdict == "merged-outside" and $p != null
+             and any($se[]; merge_row(($p.repo | gsub("\\."; "\\.")); $p.number; ($h.verified_head // "")))
+          then .refresh.verdict = "same" else . end
+        | .route = (if .refresh.verdict == "merged-outside" or (.refresh.verdict == "closed" and .liveness == "gone")
+                    then "off-path" else null end))' "$T/counted.json" > "$T/counted2.json" \
+    && mv "$T/counted2.json" "$T/counted.json" || lib_die2 "jq failed"
+DRIFT_SESSION=${RS_SESSION:-$SESSION}
+# drift_entry <text-file>: one `entry` entry, said on stderr when it fails.
+drift_entry() {
+    bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --kind entry --text-file "$1" > /dev/null 2> "$T/entry.err" \
+        || printf '%s: the entry for a drift was not written: %s\n' "$PROG" "$(head -1 "$T/entry.err" | lib_scrub)" >&2
+}
+jq -c '.[] | select(.refresh.verdict | IN("link", "replace", "merged-outside"))' "$T/counted.json" > "$T/drift.lines" \
+    || lib_die2 "jq failed"
+# With no session (a test run) nothing is written.
+[ -n "$DRIFT_SESSION" ] || jq -r '.worker' "$T/drift.lines" > "$T/drift.unwritten" || lib_die2 "jq failed"
+if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
+    HAVE_ENTRIES=
+    while IFS= read -r line; do
+        w=$(printf '%s' "$line" | jq -r '.worker')
+        vd=$(printf '%s' "$line" | jq -r '.refresh.verdict')
+        unit=$(printf '%s' "$line" | jq -r '.unit // ""')
+        old=$(printf '%s' "$line" | jq -r '.pull_request // ""')
+        if [ "$vd" = merged-outside ]; then
+            # Only its entry, and only once: the cell stays for the off-path
+            # exit, so every visit until then reads the same drift.
+            printf 'Holding %s (unit %s): Pull request %s merged on GitHub outside the run; the cell is unchanged and the unit goes to the off-path exit.\n' \
+                "$w" "$unit" "$old" > "$T/drift-entry"
+            if [ -z "$HAVE_ENTRIES" ]; then
+                bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list > "$T/entries.json" 2> /dev/null || echo null > "$T/entries.json"
+                HAVE_ENTRIES=1
+            fi
+            if jq -e --rawfile x "$T/drift-entry" 'type == "array" and any(.[]; .kind == "entry" and .text == ($x | rtrimstr("\n")))' \
+                "$T/entries.json" > /dev/null 2>&1; then
+                continue
+            fi
+            # A list that can't be read writes nothing rather than repeat it.
+            jq -e 'type == "array"' "$T/entries.json" > /dev/null 2>&1 || {
+                printf '%s: the entries could not be listed; the merged-outside entry for %s waits for the next visit\n' "$PROG" "$w" >&2
+                continue
+            }
+            drift_entry "$T/drift-entry"
+            continue
+        fi
+        # link and replace: the candidate checked as holding-link.sh checks a
+        # report's pull request, then the row written through state-holding.sh.
+        new=$(printf '%s' "$line" | jq -r '.refresh.pr')
+        br=$(printf '%s' "$line" | jq -r '.branch // ""')
+        cand=$(printf '%s' "$line" | jq -c --arg c "$new" '[.refresh.candidates[] | select(.cell == $c)][0] // empty')
+        why=
+        if [ -z "$cand" ] || ! lib_pr_link "$new"; then
+            why="the candidate is not a pull request link"
+        elif ! lib_in_scope "$LINK_REPO" "$T/holdings.json"; then
+            why="$LINK_REPO is neither the host nor the repository of any holding"
+        elif lib_pr_held "$LINK_REPO" "$LINK_NUM" "$w" "$T/holdings.json"; then
+            why="another holding links $LINK_REPO#$LINK_NUM"
+        elif [ "$(printf '%s' "$cand" | jq -r '.head_branch')" != "$br" ]; then
+            why="$LINK_REPO#$LINK_NUM's head branch is not the holding's Branch"
+        elif ! [[ $(printf '%s' "$cand" | jq -r '.head_oid') =~ ^[0-9a-f]{40}$ ]]; then
+            why="$LINK_REPO#$LINK_NUM's head commit is not a sha"
+        fi
+        if [ -n "$why" ]; then
+            printf '%s: %s for %s was not written: %s\n' "$PROG" "$vd" "$w" "$why" >&2
+            printf "%s\n" "$w" >> "$T/drift.unwritten"
+            continue
+        fi
+        jq -c --arg w "$w" --arg p "$new" --arg b "$(printf '%s' "$cand" | jq -r '.head_branch')" \
+            --arg h "$(printf '%s' "$cand" | jq -r '.head_oid')" \
+            '[.[] | select(.worker == $w)][0] // empty | .pull_request = $p | .branch = $b | .pushed_head = $h' \
+            "$T/holdings.json" > "$T/drift-row.json" || lib_die2 "jq failed"
+        [ -s "$T/drift-row.json" ] || { printf '%s\n' "$w" >> "$T/drift.unwritten"; continue; }
+        if ! bash "$HERE/state-holding.sh" --session "$DRIFT_SESSION" --topic "$w" --row-file "$T/drift-row.json" \
+            > /dev/null 2> "$T/drift.err"; then
+            printf '%s: %s for %s was not written: %s\n' "$PROG" "$vd" "$w" "$(head -1 "$T/drift.err" | lib_scrub)" >&2
+            printf "%s\n" "$w" >> "$T/drift.unwritten"
+            continue
+        fi
+        if [ "$vd" = link ]; then
+            printf 'Holding %s (unit %s): Pull request [none] -> %s; GitHub lists it as the one open pull request from its branch %s.\n' \
+                "$w" "$unit" "$new" "$br" > "$T/drift-entry"
+        else
+            printf 'Holding %s (unit %s): Pull request %s -> %s; the linked pull request closed without a merge and this is the one open pull request from its branch %s.\n' \
+                "$w" "$unit" "$old" "$new" "$br" > "$T/drift-entry"
+        fi
+        drift_entry "$T/drift-entry"
+    done < "$T/drift.lines"
+fi
+# A link or replace that wasn't written leaves the record as it was: the
+# facts show the stored cell, and the next visit tries again.
+if [ -s "$T/drift.unwritten" ]; then
+    jq -c --rawfile u "$T/drift.unwritten" '($u | split("\n") | map(select(. != ""))) as $ws
+        | map(if (.worker | IN($ws[])) and (.refresh.verdict | IN("link", "replace"))
+              then .refresh.verdict = "same" else . end)' "$T/counted.json" > "$T/counted2.json" \
+        && mv "$T/counted2.json" "$T/counted.json" || lib_die2 "jq failed"
+fi
 # The cap and parked bound a person set in the record's Run section win over
 # the session's.
 lib_bounds "$T/state.json"
@@ -511,7 +696,8 @@ if [ -n "$SESSION" ]; then
 fi
 
 jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$LOGIN" --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --slurpfile d "$T/decisions.json" \
-    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY"'
+    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --slurpfile sn "$T/sessions.json" --slurpfile orph "$T/orphans.json" \
+    --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY$LIB_JQ_ACTIVE"'
     $pz[0] as $p
     | ($st[0].work // []) as $w
     | def row($k; $x): [$w[] | select(.kind == $k and ((.item | tag_key) == ($x | tag_key) or .item == ($host + $x)))][0];
@@ -525,16 +711,21 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$L
                      + {follow_up: (row("follow-up"; .unit) | if . == null then null else {after: .who, next: .next} end)}
                      + {verdict_owed: (row("verdict-owed"; .unit) != null)}
                      + {rework: (row("rework"; .unit) | if . == null then null else .next end)}],
-     holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, pull_request, paused: ($p.covers[.unit] // null)}],
+     holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, liveness, reason,
+         session_name: ($sn[0][.worker] // null), branch: (.branch // ""), pull_request: (if .refresh.verdict | IN("link", "replace") then .refresh.pr else .pull_request end),
+         pr_state: .refresh.pr_state, is_draft: .refresh.is_draft, stale: .refresh.stale,
+         conflict: (if .refresh.verdict == "conflict" then [.refresh.candidates[] | "#\(.number)"] else null end),
+         route, paused: ($p.covers[.unit] // null)}],
      decisions: [$d[0].entries[] | select(.state != "settled")
                  | {decision, question, state, round, verdict: (.verdict // ""), reason: (.reason // ""),
                     recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // ""),
                     identity: ([(.source // "") | capture("^question (?<id>[^ ]+)") | .id][0])}],
-     active: ([$h[0][] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length), parked: ([$h[0][] | select(.parked)] | length),
+     active: ([$h[0][] | select(lib_active)] | length), parked: ([$h[0][] | select(.parked)] | length),
      cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}
     + (if $scope == "roadmap"
        then {unpaired: [$u[0][] | select(has("issue") and .issue == null and (.done | not)) | .unit]}
-       else {} end)' > "$T/pick.json" || lib_die2 "jq failed"
+       else {} end)
+    + (if $orph[0] == null then {} else {orphans: $orph[0]} end)' > "$T/pick.json" || lib_die2 "jq failed"
 # A milestone this run took or adopted, still assigned to the login, with no
 # holding and paused in the record, is owed back (release-owed <issue>). A
 # unit assigned with no holding and no pause, which a crash leaves, is not:

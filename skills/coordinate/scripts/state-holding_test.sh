@@ -26,6 +26,9 @@
 # the check); --retire refusing a withdrawn row; an ended outcome withdrawn
 # by its entry alone; and partial writes (exit 14) finished by a re-run that
 # reads GitHub again, or refused with no entry when GitHub changed.
+# --by-session printing the Worker of the one holding whose kept session name
+# is the one given, exiting 1 for none or a holding with no kept identity and
+# 3 for two, a name with regex characters matching only itself.
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
@@ -179,6 +182,67 @@ shw --topic beta --row-file "$T/beta-row.json" >/dev/null 2>"$T/err"; eq "a row 
 eq "  ... which lands beside the row, alpha's kept" "$HEAD1|$HEAD2" "$(koto context get "$SH" record/holdings | jq -r 'map(.pushed_head) | join("|")')"
 shw --topic alpha --pushed-head nothex >/dev/null 2>"$T/err"; eq "a malformed head is refused" 65 $?
 shw --topic gamma --pushed-head "$HEAD1" >/dev/null 2>"$T/err"; eq "a topic with no holding is refused" 65 $?
+
+echo "== a worker identity kept beside its row =="
+# niwa's identity for a holding's worker (dispatch-worker.sh --identity),
+# kept beside the row the way a pushed head is: cleaned to the members that
+# hold their shape, read back with the row, replaced whole, and cleared by {}.
+DIDA=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+jq -nc --arg d "$DIDA" '{dispatch_id: $d, session_name: "alpha-0000abcd", instance_name: "ws+alpha-''0000abcd",
+    session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba", workspace_root: "/ws", extra: "x"}' > "$T/id-alpha.json"
+ROWS_BEFORE=$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')
+shw --topic alpha --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "--identity sets alpha's identity" 0 $?
+eq "  ... --read prints it, its extra member dropped" "$DIDA alpha-0000abcd ws+alpha-""0000abcd /ws null" \
+    "$(shr --topic alpha --read | jq -r '.identity | "\(.dispatch_id) \(.session_name) \(.instance_name) \(.workspace_root) \(.extra)"')"
+eq "  ... --list prints it beside its row only" "$DIDA|null" "$(shr --list | jq -r 'map(.identity.dispatch_id) | map(tostring) | join("|")')"
+eq "  ... the pushed heads are kept" "$HEAD1|$HEAD2" "$(shr --list | jq -r 'map(.pushed_head) | join("|")')"
+eq "  ... and no row cell changed" "$ROWS_BEFORE" "$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+jq -nc '{dispatch_id: "not-a-uuid", session_name: "Bad Name", workspace_root: "relative", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba"}' > "$T/id-bad.json"
+shw --topic alpha --identity "$T/id-bad.json" >/dev/null 2>"$T/err"; eq "an identity with malformed members is written" 0 $?
+eq "  ... keeping only the members that hold their shape, the earlier ones replaced" '["session_id"]' \
+    "$(shr --topic alpha --read | jq -c '.identity | keys')"
+jq -nc --arg d "$DIDA" '{dispatch_id: ($d + "\n"), session_name: "alpha-0000abcd\n", instance_name: "ws+alpha-''0000abcd\n",
+    workspace_root: "/ws\n", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba\n"}' > "$T/id-nl.json"
+shw --topic alpha --identity "$T/id-nl.json" >/dev/null 2>"$T/err"; eq "an identity whose members end in a newline is written" 0 $?
+eq "  ... dropping every one of them" '{}' "$(shr --topic alpha --read | jq -c '.identity // {}')"
+shr --topic beta --read | jq -c --arg d "$DIDA" 'del(.pushed_head) | .identity = {dispatch_id: $d}' > "$T/beta-id.json"
+shw --topic beta --row-file "$T/beta-id.json" >/dev/null 2>"$T/err"; eq "a row file may carry identity" 0 $?
+eq "  ... which lands beside the row, as --identity keeps it" "$DIDA $DIDA" \
+    "$(shr --topic beta --read | jq -r .identity.dispatch_id) $(koto context get "$SH" record/holdings | jq -r .[1].identity.dispatch_id)"
+echo '{}' > "$T/id-none.json"
+shw --topic alpha --identity "$T/id-none.json" >/dev/null 2>"$T/err"; eq "{} clears alpha's identity" 0 $?
+eq "  ... --read prints none, beta's kept" "null $DIDA" "$(shr --topic alpha --read | jq -c .identity) $(shr --topic beta --read | jq -r .identity.dispatch_id)"
+echo '"x"' > "$T/id-str.json"
+shw --topic alpha --identity "$T/id-str.json" >/dev/null 2>"$T/err"; eq "an identity that isn't an object is refused" 65 $?
+shw --topic gamma --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "an identity for a topic with no holding is refused" 65 $?
+shw --topic alpha --identity "$T/no-such.json" >/dev/null 2>"$T/err"; eq "an identity file that can't be read is a usage error" 64 $?
+
+echo "== --by-session: the holding a report's sender keeps =="
+# A report names its unit by its sender: the niwa session name a holding's
+# kept identity carries. One match prints the worker; none (no identity, or
+# another name) exits 1; two exit 3, naming both. The name is data.
+jq -nc '{session_name: "alpha-0000abcd"}' > "$T/id-sa.json"
+jq -nc '{session_name: "beta-0000abcd"}' > "$T/id-sb.json"
+shw --topic alpha --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+shw --topic beta --identity "$T/id-sb.json" >/dev/null 2>"$T/err"
+reset_calls
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "a session name one holding keeps prints its worker" "0 alpha" "$RC $OUT"
+OUT=$(shr --by-session gamma-0000abcd 2>"$T/err"); RC=$?
+eq "a name no holding keeps exits 1, printing nothing" "1 " "$RC $OUT"
+OUT=$(shr --by-session 'alpha-0000....' 2>"$T/err"); RC=$?
+eq "a name holding regex characters matches only itself" "1 " "$RC $OUT"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+shw --topic beta --identity "$T/id-none.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session beta-0000abcd 2>"$T/err"); RC=$?
+eq "a holding with no kept identity never matches" "1 " "$RC $OUT"
+shw --topic beta --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "two holdings keeping the name exit 3, printing nothing" "3 " "$RC $OUT"
+grep -qF 'alpha, beta' "$T/err"; eq "  ... and say which on stderr" 0 $?
+shr --by-session alpha-0000abcd --topic alpha >/dev/null 2>&1; eq "--by-session with a topic is a usage error" 64 $?
+shr --by-session '' >/dev/null 2>&1; eq "an empty name is a usage error" 64 $?
 
 echo "== stranded (PRD R15; shirabe#732) =="
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" --argjson b "$(holding beta '{"return_path": "leg req_1:deliver"}')" \
@@ -427,9 +491,10 @@ eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 
 echo "== a dispatch-failed holding retired (shirabe#1612) =="
 # A failed launch's row goes through --retire only when no worker exists for
-# its topic: niwa lists no session for it, and no unfinished Claude job carries
-# its session name. Either one found refuses it, and a listing that can't be
-# read writes nothing. The runs start in a stand-in workspace root, with
+# its topic: niwa's listing reads its worker gone (worker-join.sh
+# wj_liveness), and no unfinished Claude job carries its session name. Either
+# one found refuses it, and a listing that reads unknown (failed, not JSON,
+# two rows pairing) exits 2 and writes nothing. The runs start in a stand-in workspace root, with
 # stand-ins for niwa's listing and the Claude job directory.
 WS="$T/ws"
 mkdir -p "$WS/.niwa" "$T/claude/jobs"
@@ -455,8 +520,18 @@ grep -q "niwa lists delta's session delta-0123abcd" "$T/err" && ok "  ... and sa
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 : >"$NIWA_FAIL"
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing can't be read" 2 $?
+grep -q "listing-failed), so delta's worker can't be ruled out" "$T/err" && ok "  ... reading it unknown, not gone" || bad "  ... reading it unknown, not gone" "$(cat "$T/err")"
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 rm -f "$NIWA_FAIL"
+# worker-join.sh wj_liveness reads these unknown too: never gone.
+echo 'not json' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing isn't JSON" 2 $?
+grep -q "listing-invalid" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+echo '[{"name": "tsuku+delta", "session_name": "delta-0123abcd", "path": "/ws/tsuku+delta"},
+       {"name": "tsuku+delta-b", "session_name": "delta-89abcdef", "path": "/ws/tsuku+delta-b"}]' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when two listing rows pair with it" 2 $?
+grep -q "ambiguous" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 echo '[{"name": "tsuku+deltav2", "session_name": "deltav2-0123abcd", "path": "/ws/tsuku+deltav2"}]' >"$NIWA_OUT"
 job 0a1b2c3d delta-89abcdef working
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire refuses a dispatch-failed holding while an unfinished job carries its session" 65 $?
@@ -567,7 +642,7 @@ TW="$TT/ws"
 mkdir -p "$TS" "$TB" "$TW/.niwa" "$TT/home" "$TT/claude" "$TT/koto-sessions"
 : >"$TW/.niwa/workspace.toml"
 : >"$TW/.niwa/instance.json"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$TS/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$TS/"
 cp "$HERE/teardown-handoff.sh" "$TS/teardown-handoff.real.sh"
 cat >"$TS/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash

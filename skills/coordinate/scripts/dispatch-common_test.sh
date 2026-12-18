@@ -599,26 +599,11 @@ eq  "settle: ... a refused confirm too, the row printed as read" \
 unset STW_RC
 eq  "settle: a row that can't be read returns 2" "2" "$(DC_RECORD_STATE=/bin/false dc_successor_settle coord "$SS/root" >/dev/null 2>&1; echo $?)"
 
-# --- a stopped topic reads the listing row too (shirabe#2080) --------------------
-# dc_topic_stopped applies dc_session_live's listing-row pid check: a worker
-# whose state file reads done while the listing shows its live pid is not
-# stopped, so its holding stays in the live set.
-SH="$T/stop-home"
-SJ=$(printf '%s%s' 6d57 19f4)
-SN=$(printf 'stopq-%s%s' 1e2d 3c4b)
-mkdir -p "$SH/jobs/$SJ"
-jq -n --arg n "$SN" '{name: $n, state: "done"}' >"$SH/jobs/$SJ/state.json"
-stopped() { DC_CLAUDE_CLI="$LCLI" dc_topic_stopped "$SH" stopq; }
-jq -n --arg j "$SJ" --argjson p "$LIVE" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
-stopped; eq "stopped: a done job listed idle with a live pid is not stopped" 1 $?
-jq -n --arg j "$SJ" --argjson p "$DEAD" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
-stopped; eq "stopped: a done job listed with no live pid is stopped" 0 $?
-
 # --- an unreadable listing is a failed read, not an empty row (shirabe#2134) ----
 # A listing call that exits non-zero, runs past its 10-second deadline or
 # prints something other than a JSON array can't show the job's pid, so a job
 # whose state file reads done can't be called finished: dc_session_live can't
-# tell (2) and dc_topic_stopped doesn't call the topic stopped.
+# tell (2).
 UCLI="$T/claude-stub-unreadable"
 UMODE="$T/claude-stub-mode"
 printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in\n  fail) exit 1 ;;\n  slow) exec sleep 30 ;;\n  object) printf "{\\"id\\": \\"x\\"}\\n" ;;\n  *) cat "%s" ;;\nesac\n' \
@@ -626,7 +611,6 @@ printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in\n  fail) exit 1 ;;\n  slow) e
 chmod +x "$UCLI"
 jq -n --arg n "$LN" '{name: $n, state: "done", pid: null}' >"$LH/jobs/$LJ/state.json"
 ulive() { DC_CLAUDE_HOME="$LH" DC_CLAUDE_CLI="$UCLI" dc_session_live "" "" "$LN"; }
-ustopped() { DC_CLAUDE_CLI="$UCLI" dc_topic_stopped "$SH" stopq; }
 for mode in fail slow object; do
     case "$mode" in
         fail) what="exits non-zero" ;;
@@ -637,14 +621,11 @@ for mode in fail slow object; do
     eq  "unreadable: a done job whose listing $what can't be told live or finished" \
         "2 $LN's Claude job $LJ reads finished by its state file, but the claude agents listing can't be read to check its pid" \
         "$(out=$(ulive); echo "$? $out")"
-    ustopped; eq "unreadable: a done job whose listing $what is not stopped" 1 $?
 done
 printf 'rows\n' >"$UMODE"
 jq -n --arg j "$LJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
 eq  "unreadable: the same job listed with a live pid is live" \
     "0 $LN is a running Claude job: job $LJ is still running (pid $LIVE)" "$(out=$(ulive); echo "$? $out")"
-jq -n --arg j "$SJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
-ustopped; eq "unreadable: the same topic listed with a live pid is not stopped" 1 $?
 jq -n --arg n "$LN" '{name: $n, state: "working"}' >"$LH/jobs/$LJ/state.json"
 printf 'fail\n' >"$UMODE"
 eq  "unreadable: a working job is live with the listing unreadable" \

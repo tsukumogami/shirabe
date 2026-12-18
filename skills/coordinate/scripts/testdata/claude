@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# A Claude CLI stand-in for /coordinate's script tests. Not shipped behaviour:
+# a test names this file in DC_CLAUDE_CLI, so dispatch-common.sh dc_job_row
+# never runs the host's real CLI.
+#
+# `agents --json --all` prints the listing in the file CLAUDE_AGENTS names, or
+# `[]` when CLAUDE_AGENTS is unset: no job shows a pid, so each job's state
+# file alone says whether it finished. CLAUDE_AGENTS_MODE=fail fails it
+# (exit 1), as a listing that can't be read does. Any other call exits 2.
+set -uo pipefail
+case "${1:-} ${2:-} ${3:-}" in
+    "agents --json --all")
+        [ "${CLAUDE_AGENTS_MODE:-}" != fail ] || { echo "claude stand-in: agents failed" >&2; exit 1; }
+        if [ -n "${CLAUDE_AGENTS:-}" ]; then cat "$CLAUDE_AGENTS"; else echo '[]'; fi
+        ;;
+    *) echo "claude stand-in: unexpected call: $*" >&2; exit 2 ;;
+esac
