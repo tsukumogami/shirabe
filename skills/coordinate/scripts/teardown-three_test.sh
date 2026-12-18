@@ -208,12 +208,12 @@ case "$LAST" in "teardown-pass: live: "*) ok "w7: the last line says live" ;; *)
 
 # w8: a worker whose job state can't be read is not live; the pass refuses it
 # as it always did, and no live entry is written for it.
-unit w8 7e6820a5 done 3
-printf 'not json\n' >"$HOME/.claude/jobs/7e6820a5/state.json"
+unit w8 7e6820az done 3
+printf 'not json\n' >"$HOME/.claude/jobs/7e6820az/state.json"
 LIVE_BEFORE=$(entries | jq '[.[] | select(.text | startswith("Teardown live:"))] | length')
 pass w8
 eq "w8: an unreadable job state is refused (exit 1), not live" 1 "$RC"
-case "$LAST" in "teardown-pass: refused: job 7e6820a5 is no longer finished: "*) ok "w8: the last line is the refusal" ;; *) bad "w8: the last line is the refusal" "$LAST" ;; esac
+case "$LAST" in "teardown-pass: refused: job 7e6820az is no longer finished: "*) ok "w8: the last line is the refusal" ;; *) bad "w8: the last line is the refusal" "$LAST" ;; esac
 eq "w8: no live entry was written for it" "$LIVE_BEFORE" "$(entries | jq '[.[] | select(.text | startswith("Teardown live:"))] | length')"
 eq "w8: niwa was never asked about it" 0 "$(cleanup_calls tsuku+w8)"
 

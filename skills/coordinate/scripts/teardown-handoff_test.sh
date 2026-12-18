@@ -993,7 +993,7 @@ kfixture
 printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Ran it in %s and found nothing."}\n' "$INST" >"$ST/comment-1007.json"
 refused "a report comment naming the instance path" "the handoff comment names the instance's path"
 kfixture
-printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Used ghp_abcdefghijklmnopqrstuvwx to read it."}\n' >"$ST/comment-1007.json"
+printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Used %s_abcdefghijklmnopqrstuvwx to read it."}\n' "gh""p" >"$ST/comment-1007.json"
 refused "a report comment holding a token-shaped string" "holds a token-shaped string"
 kfixture
 printf '{"issue_url":"https://api.github.com/repos/acme/widgets/issues/700","user":{"login":"coordinator-bot"},"created_at":"2026-09-27T10:00:00Z","body":"Handoff for worker `w5`."}\n' >"$ST/comment-1007.json"

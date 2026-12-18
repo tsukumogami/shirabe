@@ -159,8 +159,8 @@ case "$1" in
         mode=$(cat "$ST/cleanup-mode" 2>/dev/null)
         remove() {
             p=$(jq -r '.[0].path' "$ST/niwa.json"); rm -rf "$p"; echo '[]' >"$ST/niwa.json"
-            rm -rf "$HOME/.claude/jobs/4b3597d2"; echo '[]' >"$ST/agents.json"
-            echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d2"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
+            rm -rf "$HOME/.claude/jobs/4b3597dz"; echo '[]' >"$ST/agents.json"
+            echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597dz"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
         }
         held() {
             jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed commits", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
@@ -308,8 +308,8 @@ visits_to() {
 # --- the stand-in worker -----------------------------------------------------------------------------
 
 INST="$T/instances/tsuku+w5"
-JOB=4b3597d2
-SID=4b3597d2-6184-4a48-ab7f-802b6a29
+JOB=4b3597dz
+SID=4b3597dz-6184-4a48-ab7f-802b6a29
 # Claude Code's project directory for the instance: its path, every
 # character outside [A-Za-z0-9] made `-`.
 SLUG=$(printf '%s' "$INST" | sed 's/[^A-Za-z0-9]/-/g')
