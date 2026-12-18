@@ -181,7 +181,26 @@ named, and live.
 
 ### Step 8: A report-only unit retires on its handoff comment, and the inventory and person routes are gone
 
-Fold in shirabe#1270: a holding's result kind, `pr` or `report`, where a report unit's handoff comment alone seals it. Then delete `teardown-inventory.sh` and its test, and update the teardown agent's charter, MAINTAINING and the coordinate designs.
+**Goal**: Finish what step 7 left. A holding gets a result kind, `pr` or `report`, and a report unit's handoff comment alone seals it, so a unit with no pull request can be torn down. Then remove the inventory path that step 7 orphaned and bring the charter, MAINTAINING and the coordinate designs in line with the cleanup-ask teardown.
+
+Step 7 landed: the coordinate template runs `teardown` -> `teardown_handoff` -> `destroy` -> `teardown_confirm`, with `teardown_defect` as the one sink for refusals (`record` after it). `teardown_inventory`, `promote`, the posture's teardown dimension and the `reserved-step ... teardown` need are gone from the template. `destroy` takes `destroyed` (behind the `row_gone` gate, `teardown-row-gate.sh` -> `state-holding.sh --check-row`), `live`, `kept`, `retry` or `defect`. `teardown-pass.sh run --cleanup` exits 0 done, 2 defect, 3 live, 4 kept, 5 could-not-check. `teardown-locate.sh` finds the instance, `unit-files.sh` writes `coord/unit_files/<topic>` before the ask, and the compat table is at 15. `teardown-verdict.sh` is already deleted.
+
+**Acceptance Criteria**:
+
+- [ ] A holding carries a result kind, `pr` or `report`. A `report` holding is sealed by its handoff comment alone: `state-holding.sh` and the handoff check accept it with no pull request on the row, and the `--check-row` gate and `--retire` treat it the same way.
+- [ ] `teardown-inventory.sh` and `teardown-inventory_test.sh` are deleted, with their rows in `check-skill.tsv`, `scripts/bash-floor/coordinate.list` and `.claude/shirabe-extensions/review-level-rules.tsv`. `inventory-common.sh` stays while `reconcile-check.sh` sources it.
+- [ ] `teardown-pass.sh` no longer calls `teardown-inventory.sh`: its non-cleanup path (the re-inventory at step 3, near line 710) is removed or the pass is cleanup-only, and the pass tests that stub the inventory (`teardown-pass_test.sh`) are updated to match. The stale mentions in `teardown-pass.sh`, `github-refs.sh`, `reconcile-deps.sh`, `reconcile-check.sh` and the `coordinate-open.wording.tsv` teardown line no longer name the inventory as a live part of teardown.
+- [ ] A test shows `coord/unit_files/<topic>` is written by the pass before the act (step 7 wired `unit-files.sh` in without a test of its own).
+- [ ] A stopped worker whose instance is already gone reads as removed, not as a defect: niwa's `already-gone` instance record (or a locator that finds no instance for a stopped unit whose job is gone) retires the row like a removal, and a test pins it beside the step 3 hand-removed case.
+- [ ] `teardown-handoff.sh --seal` turns the locator's exit 3 (a topic that is not a dispatch topic) into a refusal that reaches `teardown_defect`, not a held retry, with a test.
+- [ ] The teardown agent's charter (`skills/coordinate/references/teardown-agent.md`), `skills/coordinate/MAINTAINING.md` and the coordinate designs (`DESIGN-coordinate-dispatch-path.md`, `DESIGN-coordinate-teardown-agent.md`, `DESIGN-coordinator-record-teardown.md`) describe the cleanup-ask teardown: no inventory, no `promote`, no `teardown-verdict.sh`, no person route.
+- [ ] `koto template compile` passes, `scripts/check-skill.sh --changed coordinate` passes, and the compat table is raised if the template's structure or a gate script changes again.
+
+**Check**: Run the report-unit, already-gone and unit-files tests, then `scripts/check-skill.sh --changed coordinate`. A report holding should retire on its comment, a stopped worker with no instance should read removed, the inventory should be gone with nothing referring to it, and the suites should pass.
+
+**Dependencies**: Step 7
+
+**Files**: `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/koto-templates/coordinate.md`, the deleted inventory script and test, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, the three coordinate designs
 
 ## Implementation Sequence
 
