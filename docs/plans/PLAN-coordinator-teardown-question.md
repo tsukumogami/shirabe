@@ -96,7 +96,23 @@ named, and live.
 
 ### Step 4: A pass stopped after its archive finishes when run again, on any day
 
-Name the archive by topic and job id, reuse a whole one across UTC days while adding what changed, and rebuild a broken one beside the old.
+**Goal**: A teardown pass with `--cleanup` interrupted after its archive is taken and before niwa is asked finishes when run again, on the same day or a later one. It reuses a whole archive, adds only what changed, and rebuilds a broken one beside the old.
+
+**Acceptance Criteria**:
+
+- [ ] The archive directory is `<archive root>/<topic>-<job id>`, with no UTC date in the name. The date the archive was first taken goes in its README, and the job id is recorded there too.
+- [ ] A pass stopped after the archive and before the cleanup ask (simulated by a stub that fails or is killed at the ask), run again with the clock moved to a later UTC day, reuses the same directory: no second archive exists, the one niwa ask runs, the answer is removed and the row is retired.
+- [ ] On reuse, a file that grew since the MANIFEST (a transcript with more lines) is copied again and the MANIFEST and MANIFEST.sha256 are rewritten, so the archive holds the larger file and still checks.
+- [ ] A directory that fails the check (a MANIFEST file at the wrong size, or a MANIFEST.sha256 mismatch) is moved to `<name>.partial-<n>` and a fresh archive is built. Nothing in the moved directory is deleted.
+- [ ] Copies never follow a symlink: a link in the instance is recorded in the MANIFEST as a link, and its target is not read.
+- [ ] A unit with no Claude Code job (step 3) still takes no archive, and `check` still confirms it as terminal.
+- [ ] An archive from before this change (date-prefixed name) is found and reused for the same topic and job id, not taken again.
+
+**Check**: Run the rerun scratch test, which stops a pass at the ask, advances the date and runs it again. It should show one archive directory, a manifest that checks, and the row retired.
+
+**Dependencies**: Step 3
+
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-pass_test.sh` or a new `teardown-rerun_test.sh`
 
 ### Step 5: A held answer leads to release by proof, a push, or ending the unit's own worker
 
