@@ -119,12 +119,13 @@ holds your role; read its list and the shared one.
 - Run one lane: the roadmap's features or the rotation your scope names.
   Anything outside it goes to your reviewer as a proposal.
 - Dispatch and brief the workers your lane's units need.
-- Follow "The Manager's Standing Procedure" (`references/loop.md`).
+- Review your workers' pull requests at your land step (loop.md,
+  "The Manager's Standing Procedure").
 - Send every pull request you author to your reviewer before it merges.
 - Report your lane's worker pull requests to your reviewer by link: ready
   ones in your verify report, every one merged since your last report.
-  Run `render-result.sh` for every report to your director, and name its
-  standing hold in each until it lifts (loop.md has the flags).
+  Run `render-result.sh` for each director report, naming its standing hold
+  until it lifts (flags: loop.md).
 
 **Director**
 
