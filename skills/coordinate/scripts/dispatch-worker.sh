@@ -17,10 +17,18 @@
 #
 # Inputs, read from the session's context (never from arguments):
 #
-#   dispatch_topic     the topic pick chose; written fresh on the edge into
-#                      dispatch_check and passed through to dispatch
+#   coord/dispatch_check.json
+#                      the detail dispatch_check sealed (deferral-check.sh):
+#                      its `topic` is the topic a new dispatch takes, read
+#                      only when its `verdict` is `ok`. Not dispatch_topic,
+#                      which only the edge from pick writes, so a redispatch
+#                      from failure would find the last unit pick chose there
+#                      (shirabe#2756). A detail that is missing, unreadable,
+#                      not a passing verdict or names no valid topic exits 2
+#                      with nothing written
 #   brief_input.json   the brief input (see render-brief.sh); its topic must
-#                      equal dispatch_topic, or report_topic under --rebrief.
+#                      equal that sealed topic, or report_topic under
+#                      --rebrief and --releg.
 #                      Its optional `grant` is what the worker is dispatched
 #                      holding: the authorities for the landing steps the
 #                      brief hands it (merge-pr, close-issue, cut-release),
@@ -218,6 +226,18 @@
 #      re-brief and a sent execution move the same worker, so rebind copies
 #      both ids to the new key (carry_identity); a new worker's dispatch
 #      writes its own. Neither id goes into the brief or the holding row.
+#      When `niwa dispatch --help` lists --json, the launch passes it and
+#      takes the session name and both ids from niwa's niwa.dispatch/v1
+#      document, and the document's dispatch id, session name, instance
+#      name, session id and workspace root are kept beside the holding
+#      (state-holding.sh --identity), where worker-join.sh pairs the holding
+#      with niwa's listing by them. A niwa without --json gives the same
+#      values another way, on either return path: the session id from the
+#      `Dispatched session` line, the session name from the `session name:`
+#      line, and the dispatch id and instance name from the one listing row
+#      whose session name is exactly that one; a value it can't find is left
+#      out, never kept empty. A handover's re-leg replaces the kept identity
+#      whole with the successor's (handover_identity).
 #      A confirmed launch also sends one `dispatched` event through
 #      scripts/emit-event.sh (docs/designs/DESIGN-fleet-cost-emit.md), run as
 #      a child whose output and status are ignored: the leg's request and
@@ -231,10 +251,16 @@
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
 #      sends it.
 #
-# A topic's session is matched by its whole name, never by prefix (see
-# dc_session_matches). niwa doesn't yet report the launched handle
-# machine-readably (niwa#325), so the name comes from the `session name:` line
-# of its output, or from `niwa list --json`'s session_name.
+# A holding's worker is found in niwa's listing as worker-join.sh pairs it
+# (find_worker): by its kept identity, or before one is kept by its topic's
+# slug as niwa cuts it at 40 characters, with the rows every other holding's
+# identity pairs with left out. So a sibling whose topic shares its first 40
+# characters neither blocks a launch nor is taken for this topic's worker,
+# and two rows that still pair with the topic are ambiguous: a new dispatch
+# refuses beside them (exit 5) and a settle stays `dispatching` (exit 6). A
+# successor's session is matched by its whole name, never by prefix (see
+# dc_session_matches). The name comes from the document --json prints, the
+# `session name:` line of niwa's output, or the listing row's session_name.
 #
 # --rebrief re-renders a held worker's brief after a report that needs a fix.
 # It reads report_topic, takes the repository, entry point and flags from that
@@ -295,8 +321,13 @@
 #
 # --releg replaces a leg spent before its worker reported (shirabe#506): one
 # cancelled, refused at the entry point's preflight, abandoned, or missing,
-# with no promoted result on it. The holding must be `dispatched` on a leg,
-# with no pull request. Its entry point, repository and flags come from the
+# with no promoted result on it. The holding must be `dispatched` on a leg.
+# A holding that links a pull request is re-legged only when its leg was
+# resolved with a result its worker's session did not promote, or abandoned
+# (koto's refused init, a retired batch's cancellation; shirabe#2759), and
+# its worker reads live in niwa's listing (worker-join.sh wj_liveness); its
+# Pull request cell is kept. A worker gone, unread or ambiguous, or any other
+# leg state, is exit 9 with nothing written for it. Its entry point, repository and flags come from the
 # holding; the brief input supplies the rest of the brief, as for --rebrief.
 # Every request still open under the topic's coordinator is abandoned, a new
 # one-leg request is opened, the brief is rendered with the new
@@ -356,7 +387,7 @@
 # the run over (docs/designs/DESIGN-coordinate-successor-role.md). The
 # coordinator runs it from the hub, or at discipline scope from rotation_end,
 # at any unit state: it reads no pick fact, no coord/pick.json, no
-# dispatch_topic and no brief_input.json, so an owed verdict, a pause, a
+# coord/dispatch_check.json and no brief_input.json, so an owed verdict, a pause, a
 # parked decision or an empty scope doesn't stop it. Its
 # input is successor_input.json, from the session's context: a brief input
 # (render-brief.sh) with its topic, authority, goal, checkpoints, acceptance
@@ -491,8 +522,8 @@
 #      in the run log): the run must restart before it writes again
 #   9  --releg on a leg that isn't spent early (still open, holding the
 #      worker's promoted result, or resolved by hand as a success), on a
-#      holding that links a pull request, or for an entry point that takes no
-#      leg; a send_execution whose scoping leg a worker is still bound to;
+#      holding that links a pull request unless its leg is spent and its
+#      worker reads live, or for an entry point that takes no leg; a send_execution whose scoping leg a worker is still bound to;
 #      a --rebrief of a unit whose leg's result waits on a question koto
 #      still reads open; nothing written. --releg-imported refused: the holding isn't
 #      dispatched on a leg, its leg key is missing, names another worker or
@@ -528,6 +559,8 @@ PROG=dispatch-worker
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dispatch-common.sh
 . "$HERE/dispatch-common.sh"
+# shellcheck source=worker-join.sh
+. "$HERE/worker-join.sh"
 
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
@@ -584,12 +617,32 @@ read_inputs() {
     INPUT="$WORK/brief_input.json"
     ctx brief_input.json >"$INPUT" || die 2 "cannot read brief_input.json from the session's context"
     jq -e 'type == "object"' "$INPUT" >/dev/null || die 2 "brief_input.json is not a JSON object"
-    IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
 
     if [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
+        IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
         TOPIC=$(ctx report_topic) || die 2 "cannot read report_topic from the session's context"
     else
-        TOPIC=$(ctx dispatch_topic) || die 2 "cannot read dispatch_topic from the session's context"
+        # The topic dispatch_check passed, never dispatch_topic: the pick edge
+        # alone writes that key, so a redispatch reached from failure still
+        # holds the last unit pick chose there (shirabe#2756). On a visit from
+        # pick the sealed topic is the one pick just wrote, so the one read
+        # covers both paths. The input's topic and the sealed one come from one
+        # jq, separated by \037 and ended by a `.` field: `!bad` in the second
+        # field (never a valid topic) is a detail that isn't JSON, and an
+        # empty one, or an empty detail, passed nothing.
+        local seal
+        ctx coord/dispatch_check.json >"$WORK/dispatch_check.json" 2>/dev/null ||
+            die 2 "cannot read coord/dispatch_check.json from the session's context"
+        seal=$(jq -nj --rawfile d "$WORK/dispatch_check.json" '
+            (if ($d | test("^\\s*$")) then {} else (try ($d | fromjson) catch "!bad") end) as $s
+            | [(input | .topic // "" | strings // ""),
+               (if $s == "!bad" then $s
+                elif ($s | type) == "object" and $s.verdict == "ok" then ($s.topic // "" | strings // "")
+                else "" end), "."] | join("\u001f")' "$INPUT" 2>/dev/null) ||
+            die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
+        IFS=$'\037' read -r -d '' IN_TOPIC TOPIC _ <<<"$seal" || :
+        [ "$TOPIC" != '!bad' ] || die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
+        [ -n "$TOPIC" ] || die 2 "coord/dispatch_check.json records no passed topic: dispatch_check did not pass this dispatch"
     fi
     dc_valid_topic "$TOPIC" || die 2 "the topic in context isn't a valid topic: $TOPIC"
     [ "$IN_TOPIC" = "$TOPIC" ] || die 2 "brief_input.json names topic [$IN_TOPIC], not [$TOPIC]"
@@ -882,7 +935,13 @@ resolve_grant() {
 # of its line, so neither a longer flag nor another flag's text naming it
 # counts.
 help_lists() {
-    grep -Eq -- "^[[:space:]]*(-[A-Za-z], )?$1([[:space:]=]|\$)" <<<"$HELP"
+    # The help's lines matched with bash's own regex, not grep: a launch asks
+    # this for several flags, and each grep is a process.
+    local re="^[[:space:]]*(-[A-Za-z], )?$1([[:space:]=]|\$)" line
+    while IFS= read -r line; do
+        [[ $line =~ $re ]] && return 0
+    done <<<"$HELP"
+    return 1
 }
 
 # launch_flag <flag> <argument...>: add the arguments to LAUNCH_ARGS when the
@@ -1003,15 +1062,65 @@ dispatch_prompt() {
 # take, the launch runs once more without it (niwa then applies the
 # workspace's `default_dispatch_profile`), since niwa refuses a profile
 # before it provisions anything.
+#
+# A worker's launch (not a successor's) also passes --json when the help lists
+# it: niwa then prints a niwa.dispatch/v1 document in place of its report, and
+# launch_read reads the worker's identity from it (the confirm's name, and
+# keep_identity for the record).
 LOG=""
 RC=0
+JSON_ARGS=()
+
+# What the launch reported, read once from LOG by launch_read when the launch
+# ends, since the confirm, keep_identity and send_dispatched each ask for it:
+# the `session` object of the niwa.dispatch/v1 document, compact
+# (LAUNCH_DOC), and the session name, session id and dispatch id it names,
+# or, with no document, the name and id from niwa's report lines. All empty
+# before a launch and on a resumed run, which launches nothing.
+LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
+launch_read() {
+    local _ out line name=0 hid=0 re_name='^[[:space:]]*session name: (.*)$'
+    LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
+    [ -n "${LOG:-}" ] && [ -f "$LOG" ] || return 0
+    out=$(<"$LOG")
+    # Only output that names the document's schema can hold one; niwa's
+    # report lines are read without starting jq.
+    case "$out" in
+        *niwa.dispatch/v1*)
+            LAUNCH_DOC=$(jq -cn 'first(inputs | select(type == "object" and .schema == "niwa.dispatch/v1"
+                and (.session | type) == "object") | .session)' "$LOG" 2>/dev/null) ;;
+    esac
+    if [ -z "$LAUNCH_DOC" ]; then
+        # The first `session name:` line and the first `Dispatched session`
+        # line, the id without carriage returns or trailing whitespace.
+        while IFS= read -r line; do
+            if [ "$name" = 0 ] && [[ $line =~ $re_name ]]; then
+                LAUNCH_NAME=${BASH_REMATCH[1]} name=1
+            fi
+            if [ "$hid" = 0 ] && [[ $line == "Dispatched session "* ]]; then
+                LAUNCH_HID=${line#Dispatched session } hid=1
+            fi
+        done <<<"$out"
+        LAUNCH_HID=${LAUNCH_HID//$'\r'/}
+        while [[ $LAUNCH_HID == *[[:space:]] ]]; do LAUNCH_HID=${LAUNCH_HID%?}; done
+        return 0
+    fi
+    # The three values separated by \037, ended by a `.` field so the last
+    # keeps its own newlines; a value that isn't a string is empty.
+    IFS=$'\037' read -r -d '' LAUNCH_NAME LAUNCH_HID LAUNCH_DID _ <<EOF || :
+$(printf '%s' "$LAUNCH_DOC" | jq -j '[.session_name, .session_id, .dispatch_id, "."]
+    | map(if type == "string" then . else "" end) | join("\u001f")')
+EOF
+}
+
 launch_niwa() {
     local prompt=$1 topic=$2
     shift 2
     LOG="$WORK/niwa.out"
     (cd "$ROOT" && dc_with_deadline "$DEADLINE" "$NIWA" dispatch "$prompt" --name "$topic" --detach \
         ${1+"$@"} ${GRANT_ARGS[@]+"${GRANT_ARGS[@]}"} ${PARENT_ARGS[@]+"${PARENT_ARGS[@]}"} \
-        ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"}) >"$LOG" 2>"$WORK/niwa.err"
+        ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"} \
+        ${JSON_ARGS[@]+"${JSON_ARGS[@]}"}) >"$LOG" 2>"$WORK/niwa.err"
     RC=$?
     cat "$WORK/niwa.err" >&2
     if [ "$RC" -ne 0 ] && [ "$DEFAULT_PROFILE" = 1 ] &&
@@ -1020,7 +1129,9 @@ launch_niwa() {
         PROFILE_ARGS=()
         DEFAULT_PROFILE=0
         launch_niwa "$prompt" "$topic" ${1+"$@"}
+        return
     fi
+    launch_read
 }
 
 if [ -n "$IMPORTED" ]; then
@@ -1093,6 +1204,70 @@ find_session() {
     rm -f "$WORK/listed.json"
     found=$(dc_find_session "$ROOT" "$TOPIC" "$WORK/listed.json") || return $?
     printf '%s\n' "${found%%	*}"
+}
+
+# open_step: the worker-join step, opened in this main shell before a read
+# from `$(find_worker)`, so this run's reads share one step (one private
+# directory and one idle pipe) rather than each subshell opening its own. A
+# step that can't be opened here is left to find_worker, which then answers 2.
+open_step() {
+    wj_open "$WORK" "$ROOT" || :
+}
+
+# find_worker: the holding's worker, as worker-join.sh wj_liveness reads it
+# from a fresh `niwa list --json`, for every check on a holding (a successor
+# has none, and keeps find_session). It prints the paired row's session name
+# and leaves the row in $WORK/listed.json, as find_session does. The holding
+# is the topic's row with its kept identity (just the topic before one is
+# written), its dispatch status left out so a resumed `dispatching` row is
+# read rather than answered `dispatching`; the identities every other holding
+# keeps are passed as claimed, so a sibling whose topic shares its first 40
+# characters is never taken for this topic's worker. 0 live, 1 gone, 2 the
+# listing couldn't be read, 3 two or more rows pair (ambiguous).
+find_worker() {
+    local rows claimed out verdict row name id keyed root
+    [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+    wj_open "$WORK" "$ROOT" || return 2
+    wj_fresh
+    rows=${ALL_ROWS:-}
+    [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+    # The holding read as wj_liveness reads it, and the identities the other
+    # holdings keep, in one jq: the cleaned identity, whether it is keyed, its
+    # workspace root and the claims, separated by \037 and ended by a `.`
+    # field, so wj_pair takes them without a second read of the holding. A
+    # row that isn't a holding fails the read (2); records that can't be read
+    # claim nothing.
+    out=$(printf '%s' "$rows" | jq -jRs -L "$WJ_HERE" --arg t "$TOPIC" --argjson row "${ROW:-null}" 'include "state-schema";
+        . as $rows
+        | (if $row == null then {}
+           elif ($row.identity | type) == "object" then $row.identity | identity_clean
+           else {} end) as $id
+        | [($id | tojson),
+           (if ($id | has("dispatch_id") or has("instance_name")) then "keyed" else "topic" end),
+           ($id.workspace_root // "" | tostring),
+           (try ($rows | fromjson | [.[]? | select(.worker != $t) | .identity | objects]) catch [] | tojson),
+           "."] | join("\u001f")') || return 2
+    IFS=$'\037' read -r -d '' id keyed root claimed _ <<< "$out" || :
+    # The answer's verdict, its row and the row's session name, one per line,
+    # the last line a `.` so a name ending in a newline keeps it: wj_pair
+    # prints it so itself (WJ_ANSWER_FORM=lines).
+    out=$(WJ_ANSWER_FORM=lines wj_pair "$id" "$keyed" "$root" "$TOPIC" "$claimed") || return 2
+    out=${out%.}
+    verdict=${out%%$'\n'*}
+    out=${out#*$'\n'}
+    row=${out%%$'\n'*}
+    name=${out#*$'\n'}
+    name=${name%$'\n'}
+    case "$verdict" in
+        live\ *)
+            printf '%s\n' "$row" >"$WORK/listed.json" || rm -f "$WORK/listed.json"
+            [ -z "$name" ] || printf '%s\n' "$name"
+            return 0
+            ;;
+        gone\ *) return 1 ;;
+        'unknown ambiguous') return 3 ;;
+        *) return 2 ;;
+    esac
 }
 
 # write_row <json>: write the topic's row; maps the writer's refusal to exit 8.
@@ -1645,10 +1820,17 @@ rebind() {
         *) die 2 "rendering the brief failed" ;;
     esac
     write_row "$(printf '%s' "$ROW" | jq -c --arg rp "$(dc_rp_to_row "$RETURN_PATH")" --arg ep "$ep" --arg mode "$mode" --arg d "$TODAY" "$rowjq")"
+    # A handover moves the holding to another worker: its identity is
+    # replaced after the row is written, which keeps the identity it carries.
+    case "$LEG_IDENTITY" in
+        '' | none) ;;
+        *) handover_identity "$LEG_IDENTITY" "${SUCC_TOPIC:-}" ;;
+    esac
     mark_leg "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" replaced
     printf 'brief=%s\n' "$brief"
     [ "$RETURN_PATH" = message ] || printf 'leg=%s\n' "$RETURN_PATH"
-    if name=$(find_session); then printf 'session=%s\n' "$name"; fi
+    open_step
+    if name=$(find_worker); then printf 'session=%s\n' "$name"; fi
     exit 0
 }
 
@@ -1662,6 +1844,43 @@ keep_successor_identity() {
         key=$(dc_leg_field "$key" harness_id "$1") &&
         dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$key" && return 0
     printf '%s: could not keep the successor'"'"'s identity in the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
+}
+
+# handover_identity <harness id> <successor topic>: the holding's kept
+# identity replaced whole by its successor's, so no value of the worker that
+# handed over is left to pair the holding with a row that is gone. The
+# session id is the result's. The dispatch id, session name and instance name
+# come from the one listing row the successor's topic pairs with (rows other
+# holdings keep left out), and only when wj_storable takes it: a parent field
+# may name this manager or the worker that handed over (its kept session id or
+# dispatch id), which is the session that dispatched the successor. With no
+# such row the identity holds the session id alone. ROW gets the new identity
+# too, so the session= line reads the successor. Failures are reported,
+# never fatal.
+SUCC_TOPIC=""
+handover_identity() {
+    local sid=$1 st=$2 old_sid old_did id rows claimed ans row
+    old_sid=$(printf '%s' "$ROW" | jq -r '.identity.session_id // "" | strings' 2>/dev/null) || old_sid=""
+    old_did=$(printf '%s' "$ROW" | jq -r '.identity.dispatch_id // "" | strings' 2>/dev/null) || old_did=""
+    id=$(jq -nc -L "$HERE" --arg s "$sid" 'include "state-schema"; {session_id: $s} | identity_clean') || id='{}'
+    if [ -n "$st" ] && wj_open "$WORK" "$ROOT"; then
+        wj_fresh
+        rows=${ALL_ROWS:-}
+        [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+        claimed=$(printf '%s' "$rows" | jq -c --arg t "$TOPIC" '[.[]? | select(.worker != $t) | .identity | objects]' 2>/dev/null) || claimed='[]'
+        ans=$(wj_liveness "$(jq -nc --arg t "$st" '{worker: $t}')" "$claimed") || ans=""
+        row=$(printf '%s' "$ans" | jq -c 'select(.liveness == "live") | .row' 2>/dev/null) || row=""
+        if [ -n "$row" ] && wj_storable "$row" "${CLAUDE_CODE_SESSION_ID:-}" "$old_sid" "$old_did"; then
+            id=$(printf '%s' "$id" | jq -c --argjson r "$(wj_row_identity "$row" "$WJ_OWN_ROOT")" '$r + .') || id='{}'
+        fi
+    fi
+    printf '%s\n' "$id" >"$WORK/identity.json"
+    if bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err"; then
+        ROW=$(printf '%s' "$ROW" | jq -c --argjson i "$id" 'if $i == {} then del(.identity) else .identity = $i end')
+    else
+        printf '%s: the successor'"'"'s identity for %s was not kept beside its holding: %s\n' "$PROG" "$TOPIC" \
+            "$(head -1 "$WORK/identity.err" 2>/dev/null)" >&2
+    fi
 }
 
 # --- --releg-imported -------------------------------------------------------------------------
@@ -1921,8 +2140,8 @@ fi
 if [ "$RELEG" = 1 ]; then
     [ "$HAVE_ROW" = 1 ] || die 2 "no holding for $TOPIC to re-bind"
     [ "$STATUS" = dispatched ] || die 2 "the holding for $TOPIC is $STATUS, not dispatched"
-    [ -z "$(printf '%s' "$ROW" | jq -r '.pull_request // "" | strings')" ] ||
-        die 9 "the holding for $TOPIC links a pull request: its worker produced something, so its leg isn't spent early"
+    LINKED=0
+    [ -z "$(printf '%s' "$ROW" | jq -r '.pull_request // "" | strings')" ] || LINKED=1
     OLD_RP=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     case "$OLD_RP" in
         message | '') die 9 "the holding for $TOPIC reports by message: it has no leg to replace" ;;
@@ -1947,6 +2166,25 @@ if [ "$RELEG" = 1 ]; then
         esac
     fi
     RELEG_WHY="the leg $OLD_RP of $TOPIC was spent before the worker reported; it is replaced"
+    # A holding that links a pull request is re-legged only when its leg was
+    # spent early (resolved with a result its worker's session did not
+    # promote, or abandoned: koto's refused init, a retired batch's
+    # cancellation) and its worker reads live (wj_liveness, through
+    # find_worker). The pull request it linked stays linked: the rebind
+    # rewrites only the Return path and Dispatched. Every other leg state
+    # (open, bound, promoted, a hand-made success, superseded, missing) and a
+    # worker gone, unread or ambiguous refuse, with nothing written.
+    if [ "$LINKED" = 1 ]; then
+        [ "$SPENT" = spent ] ||
+            die 9 "the holding for $TOPIC links a pull request and its leg $OLD_RP is $SPENT, not spent before the worker reported: nothing to replace"
+        find_worker >/dev/null
+        case "$?" in
+            0) ;;
+            1) die 9 "the holding for $TOPIC links a pull request and its worker is gone: its leg isn't replaced" ;;
+            3) die 9 "the holding for $TOPIC links a pull request and more than one worker pairs with it: its leg isn't replaced" ;;
+            *) die 9 "the holding for $TOPIC links a pull request and its worker could not be read: its leg isn't replaced" ;;
+        esac
+    fi
     case "$SPENT" in
         open | bound) die 9 "the leg $OLD_RP of $TOPIC is still open: nothing to replace" ;;
         # A bound session superseded by one nobody dispatched, for any
@@ -2192,7 +2430,7 @@ REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 
 confirm() {
     write_row "$(with_status "$ROW" dispatched)"
-    keep_identity
+    keep_identity "$1"
     clear_rework "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     clear_follow_up "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     retire_stranded
@@ -2210,33 +2448,91 @@ confirm() {
 # has no `Dispatched session` line is reported, and its key keeps no harness
 # id. A resumed run has no niwa output to read. A holding on the message path
 # has no key, and a key that can't be read or written is reported, never
-# fatal: the worker is launched either way.
+# fatal: the worker is launched either way. A launch that printed niwa's
+# niwa.dispatch/v1 document (--json) gives both ids from its `session` object
+# instead, and its dispatch id, session name, instance name, session id and
+# workspace root go beside the holding too (state-holding.sh --identity), on
+# either return path; a write that fails is reported the same way.
+#
+# An older niwa with no --json (or a confirm from the listing) gives the same
+# identity another way: the session id from the `Dispatched session` line,
+# the session name the confirm names (<name>), the dispatch id and instance
+# name from the one listing row whose session_name is exactly that name, never
+# a row matching only the topic, and the workspace root the dispatch ran from.
+# A value it can't find is left out (identity_clean drops an empty one), so the
+# holding keeps what is known and nothing in its place.
 keep_identity() {
-    local rp hid="" did="" key rc
+    local name=${1:-} rp hid="" did="" key rc doc
+    doc=$LAUNCH_DOC
+    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+        hid=$LAUNCH_HID
+    fi
+    # niwa's document names the worker whole: its five values go beside the
+    # holding (state-holding.sh --identity, which keeps those that hold their
+    # shape), so every reader pairs the holding with niwa's listing by them.
+    # An identity with nothing in it is no file at all, which the write below
+    # skips as it skips an empty one.
+    if [ -n "$doc" ]; then
+        printf '%s' "$doc" | jq -c '{dispatch_id, session_name, instance_name, session_id, workspace_root}
+            | with_entries(select(.value | type == "string")) | if . == {} then empty else . end' \
+            >"$WORK/identity.json" || rm -f "$WORK/identity.json"
+    else
+        # The listing row named exactly by the confirmed session name: the
+        # one find_worker kept when it names it, else one fresh read. The
+        # build checks the kept row itself, so the usual case, a kept row
+        # that names it, costs one jq: with a name to match, a missing,
+        # unreadable or other row exits non-zero (3 for a row that doesn't
+        # match), and only then is the listing read again and the identity
+        # built from what that read paired.
+        identity_build() {
+            jq -nc -L "$HERE" --arg n "$name" --arg h "$hid" --arg r "$ROOT" --arg need "${1:-}" \
+                --argjson row "$( [ -f "$WORK/listed.json" ] && printf '%s' "$(<"$WORK/listed.json")" || echo null)" 'include "state-schema";
+                (($row | type) == "object" and $row.session_name == $n) as $m
+                | if $need == "1" and ($m | not) then "no kept row\n" | halt_error(3) else . end
+                | {session_name: $n, session_id: $h, workspace_root: $r}
+                + (if $m then {dispatch_id: $row.dispatch_id, instance_name: $row.name} else {} end)
+                | identity_clean | if . == {} then empty else . end' >"$WORK/identity.json" 2>/dev/null
+        }
+        if [ -n "$name" ] && ! { [ -f "$WORK/listed.json" ] && identity_build 1; }; then
+            [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+            if wj_open "$WORK" "$ROOT"; then
+                wj_fresh
+                wj_listing "$WJ_OWN_ROOT" >/dev/null
+                [ "$WJ_OUTCOME" = good ] &&
+                    jq -c --arg n "$name" '[.[] | objects | select(.session_name == $n)] | if length == 1 then .[0] else empty end' \
+                        "$WJ_LISTING" >"$WORK/listed.json" 2>/dev/null && [ -s "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+            fi
+            identity_build || rm -f "$WORK/identity.json"
+        elif [ -z "$name" ]; then
+            identity_build || rm -f "$WORK/identity.json"
+        fi
+    fi
+    if [ -s "$WORK/identity.json" ]; then
+        bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err" ||
+            printf '%s: the worker identity for %s was not kept beside its holding: %s\n' "$PROG" "$TOPIC" \
+                "$(head -1 "$WORK/identity.err" 2>/dev/null)" >&2
+    fi
     rp=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     case "$rp" in message | '') return 0 ;; esac
     if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        if ! grep -q '^Dispatched session ' "$LOG"; then
+        if [ -z "$hid" ]; then
             printf '%s: niwa printed no harness id for %s: its leg key keeps no worker identity\n' "$PROG" "$TOPIC" >&2
-        else
-            hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//')
-            [[ $hid =~ $DC_RE_HARNESS_ID ]] || {
-                printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
-                hid=""
-            }
+        elif ! [[ $hid =~ $DC_RE_HARNESS_ID ]]; then
+            printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
+            hid=""
         fi
     fi
-    # A launch confirmed from niwa's own output hasn't read the listing, which
-    # is where the dispatch id is: read it once here. A listing that can't be
-    # read, or has no row for the topic, leaves the dispatch id absent.
-    if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
-        find_session >/dev/null ||
-            printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
-    fi
-    if [ -f "$WORK/listed.json" ]; then
+    # The document names the dispatch id; otherwise it is the exact row's
+    # above. A listing that can't be read, or has no row of that name, leaves
+    # the dispatch id absent.
+    if [ -n "$doc" ]; then
+        did=$LAUNCH_DID
+    elif [ -f "$WORK/listed.json" ]; then
         did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || did=""
-        [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
+    elif [ -n "${LOG:-}" ]; then
+        printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
     fi
+    [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
     [ -n "$hid$did" ] || return 0
     key=$(dc_leg_get "$SESSION" "${rp%%:*}" "${rp#*:}")
     rc=$?
@@ -2281,11 +2577,16 @@ EOF
         name=$(jq -r 'select(.scope == "roadmap") | .name // empty | strings' "$UNITS_FILE") || name=""
         [ -z "$name" ] || roadmap="ROADMAP-$name"
     fi
-    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
-    fi
-    if [ -f "$WORK/listed.json" ]; then
-        wd=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || wd=""
+    if [ -n "$LAUNCH_DOC" ]; then
+        ws=$LAUNCH_HID
+        wd=$LAUNCH_DID
+    else
+        if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+            ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
+        fi
+        if [ -f "$WORK/listed.json" ]; then
+            wd=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || wd=""
+        fi
     fi
     slug=$(dc_scope_slug "$SESSION") || slug=""
     # The row's mode is its flags (`--auto --no-merge`); the event carries them
@@ -2431,18 +2732,23 @@ if [ "$STRANDED" != '[]' ]; then
         die 2 "cannot add the stranded worker's branch to the brief input"
 fi
 
+open_step
 if [ "$STATUS" = dispatching ]; then
-    NAME=$(find_session)
+    NAME=$(find_worker)
     case "$?" in
         0) confirm "$NAME" ;;
         1) RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
+        3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;
     esac
 else
-    NAME=$(find_session)
+    NAME=$(find_worker)
     case "$?" in
         0) die 5 "a live session already uses $TOPIC: $NAME" ;;
         1) ;;
+        # Two rows pair with the topic: one of them may be its worker, so
+        # nothing is launched beside it.
+        3) die 5 "two or more listed sessions pair with $TOPIC (ambiguous): nothing launched beside them" ;;
         *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
     esac
     RETURN_PATH=""
@@ -2616,10 +2922,11 @@ case "$HELP" in
         ;;
 esac
 
-# Launch (launch_niwa).
+# Launch (launch_niwa), asking for niwa's document when it can print one.
+help_lists --json && JSON_ARGS=(--json)
 launch_niwa "$PROMPT" "$TOPIC" ${LINEAGE[@]+"${LINEAGE[@]}"}
 if [ "$RC" -eq 0 ]; then
-    NAME=$(sed -n 's/^[[:space:]]*session name: //p' "$LOG" | head -1)
+    NAME=$LAUNCH_NAME
     if dc_session_matches "$TOPIC" "$NAME"; then
         confirm "$NAME"
     fi
@@ -2627,9 +2934,14 @@ if [ "$RC" -eq 0 ]; then
     # the listing like any other unclear outcome.
 fi
 
-NAME=$(find_session)
+# The settle reads niwa afresh (find_worker), the rows other holdings' kept
+# identities pair with left out, so the row it confirms is this launch's
+# worker's and never a sibling's whose topic shares its first 40 characters.
+open_step
+NAME=$(find_worker)
 case "$?" in
     0) confirm "$NAME" ;;
+    3) die 6 "niwa dispatch exited $RC and two or more listed sessions pair with $TOPIC (ambiguous); $TOPIC stays dispatching" ;;
     1)
         write_row "$(with_status "$ROW" dispatch-failed)"
         case "$RETURN_PATH" in

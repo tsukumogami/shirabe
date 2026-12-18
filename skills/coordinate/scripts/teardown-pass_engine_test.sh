@@ -96,7 +96,7 @@ S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
 for f in teardown-ask.sh teardown-act.sh unit-files.sh; do cp "$HERE/$f" "$S/$f"; done
 for f in dispatch-common.sh archive-common.sh github-refs.sh coord-log.sh \
-    coord-verdict.sh teardown-handoff.sh teardown-locate.sh teardown-pass.sh teardown-defect.sh teardown-row-gate.sh unit-cost.sh; do
+    coord-verdict.sh teardown-handoff.sh teardown-locate.sh teardown-pass.sh teardown-defect.sh teardown-row-gate.sh unit-cost.sh worker-join.sh state-schema.jq; do
     cp "$HERE/$f" "$S/$f"
 done
 # The worker sessions below are hand-written state files koto can't read
