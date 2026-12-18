@@ -98,7 +98,8 @@ itself after the change.
 ### Functional
 
 **R1. Waiting states.** A *waiting state* is a state whose directive tells the
-agent to end its turn, or to tick again later, while the run waits on something
+agent to end its turn, or to tick again after more than a minute or on a
+notification, while the run waits on something
 outside the session: pull request checks, a koto session, a request leg, a
 question raised to a person, a person's next reply, or an outside event. A
 state whose directive has the agent act and tick again in the same turn
@@ -161,29 +162,41 @@ Every other state in them is not a waiting state. If implementation finds that
 a state's directive contradicts its row here, the implementer may reclassify
 it, and must record the change and its reason in the change's description.
 
-**R2. One classification covers every state.** A machine-readable file,
-`references/template-waits.tsv`, lists every state of the seven templates,
-terminal states included, with one category: `marked`, `listed` or
-`not-waiting`. A `marked` row gives the marker's item kinds and targets. A
-`listed` row gives the reason from R5's closed set. A row for a state whose
-target only the agent knows gives the R4 option it took. No state is missing
-from the file and none appears twice.
+**R2. One classification covers every state.** A tab-separated file,
+`references/template-waits.tsv`, has one row per state of the seven templates,
+terminal states included, keyed by the pair (template path, state name); state
+names repeat across templates, so the pair is the key. Its columns are:
+template path, state, category (`marked`, `listed` or `not-waiting`), the
+marker's items as compact JSON exactly as the compiled template holds them
+(empty unless `marked`), the R5 reason (empty unless `listed`), and the R4
+option (empty unless the state is one of R4's agent-only states). No
+(template, state) pair is missing from the file and none appears twice.
 
 **R3. Markers say what the state waits on.** Each `marked` state carries a
 `wait:` marker whose items match R1's row: `checks` items name the pull request
-through the context key that holds its URL; `session` items name sessions, with
-`children: true` only on `spawn_and_await`, the one state whose waited-on
-sessions are koto children of its own session; `need` items name the context
-key holding the raised question's identity; `next-instruction` is the marker's
-only item; `event` items describe the wait in a sentence. The only signal any
-marker names is the `watcher` signal `wait-watch`, on `/coordinate`'s `wait`
-and `wait_leg`, because `wait-watch.sh` is the only waking mechanism a shirabe
-template starts. The label list a `checks` item needs, and whether the
-`wait_leg` event can include the leg's identity, are left to the design.
+through the context key that holds its URL; their check labels are `["ci"]` on `ci_monitor`, `plan_completion` and
+`merge_route` and `["hosted-of-record"]` on `hosted_record`, because koto
+requires a non-empty label list and the real check names are known only at
+run time. `session` items name sessions, with `children: true` only on
+`spawn_and_await`, the one state whose waited-on sessions are koto children of
+its own session. `need` items name the context key holding the raised
+question's identity. `next-instruction` is the marker's only item. `event`
+items carry one sentence naming what ends the wait (for `wait_leg`, a fixed
+sentence about the leg being watched; it doesn't name the leg, since koto
+expanding capture variables in wait targets isn't confirmed). The only signal
+any marker names is the `watcher` signal `wait-watch`, on `/coordinate`'s
+`wait` and `wait_leg`, because `wait-watch.sh` is the only waking mechanism a
+shirabe template starts.
 
-**R4. Targets only the agent knows.** Where a wait's target is known only to
-the agent, the template takes the first option that applies, and R2's file
-records which one:
+**R4. Targets only the agent knows.** Seven states wait on a target only the
+agent knows (a background task's id, a runtime list of pull requests or
+sessions, a harness task): `/work-on`'s `verification`, `verification_ready`
+and `verification_plan`, `/execute`'s coordinated `coord_loop`, `/coordinate`'s
+`wait` and `wait_leg`, and the `skill-session` `open` state. Each takes the
+first option below that applies, and R2's file records which one. Applying the
+order gives option 3 for the first six and option 4 for `open`; no state needs
+option 2. A state added later that waits on an agent-only target follows the
+same order.
 
 1. Use a session variable or a context key that already holds the value when
    the state is entered.
@@ -225,11 +238,17 @@ the templates installs a koto at or above 0.56.0. The mermaid freshness job
 passes `koto-version: v0.56.0` to koto's reusable workflow explicitly rather
 than relying on its default.
 
-**R8. `/coordinate`'s compatibility table.** `coordinate.compat.json` gains an
-entry for the marked template's fingerprint as its rules require, and the
-template-compat check passes. `/coordinate` is the only template with such a
-table. Whether a coordinator run started on the old template resumes on the new
-one is stated in R5's document.
+**R8. Coordinator runs keep resuming.** A `/coordinate` run started before the
+change resumes on the changed template. `/coordinate` is the only template with
+a compatibility table (`coordinate.compat.json`, checked by
+`scripts/check-template-compat.sh`), and its fingerprint today includes every
+state field except description, directive and details text, so a marker would
+change it and lock older runs out. A marker records a wait and changes nothing
+a run does, so `template-fingerprint.jq` leaves the `wait` field out too: the
+marked template's fingerprint equals the unmarked one's, the compat number
+stays 15, and only the `gate_scripts` digest is re-recorded if the changed
+`.jq` file is among the scripts it covers. R5's document says so in one
+sentence.
 
 **R9. Tests.**
 - Each of the seven templates compiles with koto 0.56.0.
@@ -244,6 +263,11 @@ one is stated in R5's document.
   `/coordinate`.
 - A test checks that every `listed` row appears in R5's document with its
   reason, and that the document lists nothing else.
+- One koto-backed test ticks a scratch session into a marked state (for
+  example `/scope`'s `chain_proposal` or `/deliver`'s `confirm`) and reads the
+  wait koto recorded, and one ticks `/coordinate`'s `origin_hold` with
+  `origin_question` unset and checks that the tick succeeds and records no
+  wait.
 - Each test has a control: a copy of a template or of R2's file with one
   change (a marker added to a `not-waiting` state, a marker removed from a
   `marked` state, a state renamed, a row deleted) that the test must reject.
@@ -268,7 +292,8 @@ name no private repository, internal milestone code or tool-attribution line.
       state of the seven templates; the test that compares them passes, and its
       control (one state renamed in a template copy) fails (R1, R2, R9).
 - [ ] The file's `marked` and `listed` rows match R1's inventory, or the change
-      description records each reclassification and its reason (R1).
+      description records each reclassification and its reason; the counts in
+      the criteria below follow any such recorded reclassification (R1).
 - [ ] Each of the 26 `marked` states in R1 compiles with a `wait` whose kinds
       and targets match its row, and the 14 `listed` and every `not-waiting`
       state compile with none; the controls (a marker removed, a marker added to
@@ -282,8 +307,14 @@ name no private repository, internal milestone code or tool-attribution line.
       and `plan_completion` and `merge_route` from `context:home_pr` (R3).
 - [ ] `resume_waiting` and `origin_hold` name their question through
       `context:decide_question` and `context:origin_question` (R3).
-- [ ] Every row whose target only the agent knows gives an R4 option, and
-      `coord_loop` gives option 3 (R4).
+- [ ] R2's file gives option 3 for `verification`, `verification_ready`,
+      `verification_plan`, `coord_loop`, `wait` and `wait_leg`, option 4 for
+      `skill-session`'s `open`, and no option on any other row (R4).
+- [ ] Each compiled `event` item's text equals the text in its R2 row, and
+      `checks` items carry the labels R3 names (R3, R9).
+- [ ] The koto-backed test reads a recorded wait for the marked state it ticks
+      into, and the unset-`origin_question` tick exits 0 with no wait recorded
+      (R9).
 - [ ] `references/template-waits.md` lists the 14 `listed` states, each with
       template, state, what it waits on and one reason from R5's set, has an
       "Adding a state" section, and states what happens to a `/coordinate` run
@@ -295,16 +326,23 @@ name no private repository, internal milestone code or tool-attribution line.
       reports 0.55.0 (R6).
 - [ ] `git grep -n '0\.49\.0' -- ':!docs' ':!CHANGELOG.md'` shows only the
       history paragraph in `scripts/assert-koto-floor.sh` (R6).
+- [ ] `.github/workflows/build-and-test.yml` records a sha256 for the koto
+      v0.56.0 release asset equal to the published asset's, and the floor job
+      that installs it passes in the pull request's CI (R6).
 - [ ] Each workflow under `.github/workflows/` that compiles or exports a
       template installs koto 0.56.0 or later, and the freshness job passes
       `koto-version: v0.56.0` (R7).
-- [ ] The template-compat check passes for `coordinate.md` (R8).
+- [ ] The template-compat check passes for `coordinate.md`, `compat` is still 15,
+      and the fingerprint computed for the marked template equals the one the
+      table lists at 15 (R8).
 - [ ] All seven templates compile with koto 0.56.0 in a test (R9).
 - [ ] For each template, the compiled JSON at the base commit and after the
       change, with every state's `wait` field removed, differ only in
       directive text of states named as R4 option 2 rows (R10).
-- [ ] `git grep` over the change's added lines and commit messages finds no
-      `Co-Authored-By` or tool-attribution line (R12).
+- [ ] The change's added lines and commit messages contain no `Co-Authored-By`
+      line and no "Generated with" line, checked with `git log` and `git diff`
+      against the base; a reviewer confirms they name no private repository or
+      internal milestone code (R12).
 - [ ] The work lands as one pull request (R11).
 
 ## Out of Scope
@@ -331,9 +369,10 @@ name no private repository, internal milestone code or tool-attribution line.
 - A wait whose target is unset records nothing for that tick; koto warns on
   stderr and the tick otherwise proceeds. `/deliver`'s `scope_run` and
   `execute_run` hit this on the first tick of a fresh run, before the leg's
-  session exists, and `origin_hold` before its first question; later ticks
-  record normally. So "recorded on every tick" in the goals means every tick
-  whose targets resolve.
+  session exists, `origin_hold` before its first question, and
+  `resume_waiting` once its question is answered or withdrawn; later ticks
+  record normally where the target becomes valid. A marked state records its
+  wait on every tick that ends there and whose targets resolve.
 - `event` items carry no check koto can run, so a state marked with one reads
   armed only when a real signal is named, and unarmed otherwise.
 - Terminal waiting states stay unarmed. The list makes them a known case but
