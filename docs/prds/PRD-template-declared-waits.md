@@ -12,7 +12,8 @@ goals: |
   appears, with its reason, on one documented list of states that can't. shirabe
   requires koto 0.56.0, and one test-enforced classification of every template
   state keeps markers, list and templates in agreement as the templates change.
-upstream: docs/briefs/BRIEF-template-declared-waits.md
+absorbed:
+  - docs/briefs/BRIEF-template-declared-waits.md
 ---
 
 # PRD: Template-Declared Waits
@@ -20,6 +21,38 @@ upstream: docs/briefs/BRIEF-template-declared-waits.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-template-declared-waits](docs/briefs/BRIEF-template-declared-waits.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a shirabe run that stops waiting on CI, on a worker
+it dispatched, on a child session or on the owner's answer leaves no record of
+that wait, so it reads exactly like a run that stopped with work left and
+nothing coming. That costs most when the owner isn't watching: one person
+running many sessions has to find the few stopped runs that need them, and a
+stalled run nobody will wake holds work up until someone happens to look. koto
+can now record the wait from the template itself, but shirabe's templates
+don't use it and its declared koto minimum predates it. Some stops can't be
+recorded at all, because they end at a terminal state or wait on something
+only the agent knows, and nothing yet tells a reader that such a gap is
+expected. This document's Problem Statement states that in full.
+
+The outcome it asked for has three sides. The owner scanning stopped sessions
+tells from koto alone which shirabe runs are parked on something that will
+wake them and which are stuck, and stops opening sessions just to find out. A
+program that checks stopped sessions gets a fact instead of a guess, and for
+the stops that can't carry a record it finds the gap listed with its reason. A
+contributor who adds a waiting stop with no record and no listed reason finds
+out from a failing test before the change merges. The user stories below
+follow those three people.
+
+Its boundary carries into this document unchanged: the work records waits and
+lists the gaps, raises the koto minimum, and adds the tests; it settles how a
+template handles a target only the agent knows and whether the owner's
+question dialogs are tagged. It leaves out waking or reporting stalled
+sessions, how waits are displayed, changes to koto, skills that don't run on a
+template, and any change to what a workflow does when it waits.
 
 ## Problem Statement
 
@@ -415,7 +448,7 @@ from.
 
 **Terminal waits are listed, not restructured.** Moving a terminal wait onto a
 non-terminal state would mean the run no longer ends where it does today,
-which the brief rules out.
+which R10 rules out.
 
 **The inventory is fixed here, with an escape.** Reviewers asked for a closed
 set they can check. The table in R1 is that set; an implementer who finds a
