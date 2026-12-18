@@ -26,7 +26,7 @@
 #                           [--running OWNER/REPO=VERSION]...
 #
 #   Writers, each with [--writer coordinator|run] (coordinator by default):
-#   misbehavior.sh open --repo R --observed TEXT --subject NAME --opener NAME
+#   misbehavior.sh open --repo R (--observed TEXT | --observed-file PATH) --subject NAME --opener NAME
 #                       [--role worker|coordinator|run] [--subject-opens]
 #                       [--recurs N] [--security]
 #   misbehavior.sh asked --repo R --finding N --to worker|self|dispatcher|person
@@ -146,7 +146,10 @@
 # comment count or the last comment changed since its first read. Only then
 # does it replace the body and post one audit comment. open has no earlier
 # issue to read or re-read: it scans the new issue's text and creates it.
-# open prints `opened=<n>`; open --security writes nothing and refuses,
+# --observed-file reads the observation from a regular file under TMPDIR
+# (lib/tmp-input.sh), never from a shell argument: text from outside the
+# coordinator goes in a file it writes, so nothing in it runs in its shell.
+# It takes the place of --observed, never both. open prints `opened=<n>`; open --security writes nothing and refuses,
 # since a security finding is never filed publicly; a host with issues off
 # refuses with
 # `refused=issues-disabled`. Session names reach the issue only as 16-hex
@@ -207,6 +210,8 @@ PROG=misbehavior.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN_ROOT=$(cd "$HERE/.." && pwd)
 LIB="$HERE/lib"
+# shellcheck source=lib/tmp-input.sh
+. "$LIB/tmp-input.sh" || exit 64
 BAR=0.25
 LABEL=misbehavior-finding
 TOOL_REPOS="tsukumogami/koto tsukumogami/niwa"
@@ -252,7 +257,7 @@ gh_get() {
 MODE=$1
 shift
 REPO= OWNER= FINDING= SINCE= UNTIL= JSON=0 RULES= SESSION=
-OBSERVED= ROLE=worker SUBJECT= OPENER= SUBJECT_OPENS=0 RECURS= SECURITY=0 WRITER=coordinator
+OBSERVED= OBS_FILE= OBS_GIVEN=0 ROLE=worker SUBJECT= OPENER= SUBJECT_OPENS=0 RECURS= SECURITY=0 WRITER=coordinator
 RECORD=0 SELF=0 TO= TO_REF= ASK= SLOTS= IN= BLOCK= REF= READING= SOURCE= FROM= PR=
 PRODUCT=0 LOCAL=0 DRY_RUN=0 ANSWER= REASON= STOPGAP= END_REFUSED= WHY= LEVEL=0 OUTCOME=
 QUESTION= ANSWERS= VIA=relay OPEN=0 OWED=0
@@ -272,7 +277,8 @@ while [ $# -gt 0 ]; do
         --running) [ $# -ge 2 ] || usage
                    case "$2" in */*=?*) printf '%s\n' "$2" >>"$T/running" ;; *) usage ;; esac
                    shift 2 ;;
-        --observed) [ $# -ge 2 ] || usage; OBSERVED=$2; shift 2 ;;
+        --observed) [ $# -ge 2 ] && [ "$OBS_GIVEN" = 0 ] || usage; OBSERVED=$2; OBS_GIVEN=1; shift 2 ;;
+        --observed-file) [ $# -ge 2 ] && [ "$OBS_GIVEN" = 0 ] || usage; OBS_FILE=$2; OBS_GIVEN=1; shift 2 ;;
         --role) [ $# -ge 2 ] || usage; ROLE=$2; shift 2 ;;
         --subject) [ $# -ge 2 ] || usage; SUBJECT=$2; shift 2 ;;
         --opener) [ $# -ge 2 ] || usage; OPENER=$2; shift 2 ;;
@@ -325,6 +331,8 @@ writer_args() {
     case "$WRITER" in coordinator|run) ;; *) usage ;; esac
 }
 
+# The observation's file is open's alone.
+[ -z "$OBS_FILE" ] || [ "$MODE" = open ] || usage
 case "$MODE" in
     read)
         [ "$OPEN$OWED" != 11 ] || usage
@@ -350,6 +358,7 @@ case "$MODE" in
         [ -z "$RULES" ] || [ -z "$SESSION" ] || usage ;;
     open)
         valid_repo "$REPO" && [ -z "$FINDING$OWNER$SINCE$UNTIL" ] || usage
+        if [ -n "$OBS_FILE" ]; then OBSERVED=$(tmp_input_read "$PROG" --observed-file "$OBS_FILE") || exit 64; fi
         [ -n "$OBSERVED" ] && valid_session "$SUBJECT" && valid_session "$OPENER" || usage
         case "$ROLE" in worker|coordinator|run) ;; *) usage ;; esac
         case "$WRITER" in coordinator|run) ;; *) usage ;; esac

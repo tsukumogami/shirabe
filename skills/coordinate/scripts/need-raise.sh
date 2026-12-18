@@ -3,10 +3,15 @@
 # the question queue, so `/shirabe:pending` lists what the progress table's
 # "Blocked on you" row says. The row and the queue come from this one raise.
 #
-# Usage: need-raise.sh --session S --need "<need>" [--cell TEXT] [--waiting ITEM]
+# Usage: need-raise.sh --session S (--need "<need>" | --need-file PATH) [--cell TEXT] [--waiting ITEM]
 #
 #   --session S   the coordinator's koto session, which raises the need
 #   --need NEED   the need, in the closed grammar of need-lib.sh
+#   --need-file PATH
+#                 the need read from a regular file under TMPDIR
+#                 (scripts/lib/tmp-input.sh), in place of --need: a need a
+#                 worker reported goes in a file the coordinator writes, so
+#                 nothing in it runs in the coordinator's shell
 #   --cell TEXT   the words the progress table's row gives the need (the
 #                 need's `needed`); need-lib.sh's wording when left out
 #   --waiting I   the work item waiting on it (the blocked holding's session)
@@ -41,17 +46,23 @@ set -uo pipefail
 PROG=need-raise
 HERE=$(cd "$(dirname "$0")" && pwd)
 SHIRABE=${SHIRABE_BIN:-shirabe}
-SESSION= NEED= CELL= WAITING=
+SESSION= NEED= NEED_FILE= NEED_GIVEN=0 CELL= WAITING=
 usage() { sed -n '/^# Usage:/,/^# The need is raised/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
-        --need) [ $# -ge 2 ] || usage; NEED=$2; shift 2 ;;
+        --need) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] || usage; NEED=$2; NEED_GIVEN=1; shift 2 ;;
+        --need-file) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] || usage; NEED_FILE=$2; NEED_GIVEN=1; shift 2 ;;
         --cell) [ $# -ge 2 ] || usage; CELL=$2; shift 2 ;;
         --waiting) [ $# -ge 2 ] || usage; WAITING=$2; shift 2 ;;
         *) usage ;;
     esac
 done
+if [ -n "$NEED_FILE" ]; then
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+    NEED=$(tmp_input_read "$PROG" --need-file "$NEED_FILE") || exit 64
+fi
 [ -n "$SESSION" ] && [ -n "$NEED" ] || usage
 . "$HERE/need-lib.sh"
 . "$HERE/phrasing-lib.sh"

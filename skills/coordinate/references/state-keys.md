@@ -501,8 +501,8 @@ state-stored-set.sh --session S --rule-files <file> --by <session>    (the start
 state-stored-set.sh --session S --told <topic> --by <who>
 state-stored-set.sh --session S --pending <topic> --by <who>
 state-stored-set.sh --session S --missing <topic> --by <who>
-state-stored-set.sh --session S --standing <kind> [--on <scope>] [--until <condition>] --what <text> --owner <who> [--relayed-by <who>]
-state-stored-set.sh --session S --standing rule --what <text> --source <form>
+state-stored-set.sh --session S --standing <kind> [--on <scope>] [--until <condition>] (--what <text> | --what-file <file>) --owner <who> [--relayed-by <who>]
+state-stored-set.sh --session S --standing rule (--what <text> | --what-file <file>) --source <form>
 state-stored-set.sh --session S --end <s<n>> --by <who>
 state-stored-set.sh --session S --intake <label> --by <who>
 state-stored-set.sh --session S --work <item> --kind holding|local-agent|decision|follow-up --who <who> --next <text>
@@ -518,7 +518,11 @@ exits 10; on a record the schema refuses (a Standing row of a kind this
 plugin doesn't know, as a newer plugin's row looks to it, among others) it
 exits 65 with nothing on stdout and the schema's reason on stderr, so a reader
 can tell a record it can't read from a missing one. A write mode refuses
-either one with 10. `coordinate-open.sh` reads the coordinator row this way:
+either one with 10. `--what-file` stands in for `--what` wherever it is taken,
+reading the text from a regular file under `$TMPDIR`
+(`scripts/lib/tmp-input.sh`): a person's words, relayed or typed, are written
+there with the Write tool, never into the command, where quotes, `$(...)` or
+backticks would run in your shell. `coordinate-open.sh` reads the coordinator row this way:
 a 65 stops a takeover at `failed=takeover_read`, before the fence, and the run
 keeps its driver.
 
@@ -870,8 +874,11 @@ item a line:
                "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
 
-Accepts is set only on a settled entry, by `--settle --accepts "<pr> <head>
-<check name>"` (repeatable), and cleared when new evidence reopens it. Each
+Accepts is set only on a settled entry, by `--settle --accepts-file <file>`,
+one `<pr> <head> <check name>` per line in a file under `$TMPDIR` (a check
+name is a workflow job's, which the pull request can name, so it never goes
+through the shell; `--accepts "<pr> <head> <check name>"`, repeatable, still
+takes a line from a caller that wrote it), and cleared when new evidence reopens it. Each
 line names a red job or required check the decision ruled non-blocking at one
 pull request and head; `board-record.sh` reads a board whose every red is
 such a check, at that pull request and head, as verified. A new head

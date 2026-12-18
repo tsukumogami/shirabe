@@ -90,30 +90,12 @@ done
 one_line() {
     jq -en --arg v "$1" '$v | length > 0 and length <= 500 and (test("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]") | not)' > /dev/null 2>&1
 }
-# under_tmpdir <path>: 0 when the path is a regular, readable file, not a
-# symlink, with one link (a hard link from elsewhere has two), and its
-# directory, every link in it resolved (pwd -P), is ${TMPDIR:-/tmp} or under
-# it, read the same way, TMPDIR resolving to something other than /. A ..
-# that climbs out resolves out, so it is refused too; a TMPDIR that is itself
-# a symlink (as /tmp is on macOS) is read through.
-#
-# This stops accidents, not a hostile caller: the caller sets TMPDIR and can
-# point it anywhere. It keeps a coordinator from passing a path it didn't
-# write for this, such as a file in the work tree or a link to one, so the
-# message read is the one it wrote.
-under_tmpdir() {
-    local base dir links
-    [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] || return 1
-    # The link count is `ls -l`'s second field (POSIX), the same on GNU and
-    # BSD, where stat's flags differ.
-    links=$(ls -ld -- "$1" 2> /dev/null | awk '{ print $2 }') || return 1
-    [ "$links" = 1 ] || return 1
-    base=$(cd "${TMPDIR:-/tmp}" 2> /dev/null && pwd -P) || return 1
-    dir=$(cd "$(dirname "$1")" 2> /dev/null && pwd -P) || return 1
-    [ -n "$base" ] && [ "$base" != / ] || return 1
-    case "$dir/" in "${base%/}/"*) return 0 ;; esac
-    return 1
-}
+# under_tmpdir <path> (scripts/lib/tmp-input.sh, shared with need-raise.sh,
+# state-stored-set.sh and misbehavior.sh): a regular file with one link, not
+# a symlink, under ${TMPDIR:-/tmp}. It stops accidents, not a hostile caller;
+# the library says why.
+# shellcheck source=../../../scripts/lib/tmp-input.sh
+. "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
 # A hook stop's target: a link on github.com to a pull request, an issue, a
 # comment on either, or a release; owner/repo#n; or #n. A comment link takes
 # any anchor GitHub gives a comment: #issuecomment-<n> and, on a pull

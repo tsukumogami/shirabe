@@ -531,8 +531,10 @@ raise --to person:owner`, marked standing (`standing: true`), its option
 that adopts the rule carrying the owner's wording and scope as its `rule`,
 and present it in that turn. Once `shirabe question answer` exits 0 with
 that option chosen, write the row with `state-stored-set.sh --standing rule
---what "<the option's rule>" --source "decision <answer session> <answer
-id>"`, citing that answer. A rule row reads owner-said only from the
+--what-file <that file> --source "decision <answer session> <answer id>"`,
+citing that answer: the option's rule is the owner's wording, so write it with
+the Write tool to a new file under `$TMPDIR`, never into the command, and
+delete the file once the write has run. A rule row reads owner-said only from the
 owner's verified answer, still in effect, choosing a marked option whose
 rule its What says; a "No" sets no rule. Being the top coordinator doesn't
 make your own record of the owner's words the owner's, and a rule relayed

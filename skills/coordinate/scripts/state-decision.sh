@@ -67,13 +67,18 @@
 #       there, so a re-report opens nothing and releases nothing twice.
 #   --take                                         decision_take
 #       The routed proposed entry to coordinator-verdict.
-#   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]...
+#   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]... | [--accepts-file PATH]
 #                                                  decision_verdict
 #       Each --accepts names a red job or required check the settle rules
 #       non-blocking at one pull request and 40-hex head; it is kept as an
 #       Accepts line, and verify (board-record.sh) reads a board whose every
 #       red is such a check as verified. A settle replaces Accepts, so a
-#       settle without --accepts leaves none.
+#       settle without --accepts leaves none. --accepts-file PATH stands in
+#       for every --accepts (never beside one): one `<pr> <head> <check>`
+#       per line, read from a regular file under TMPDIR
+#       (scripts/lib/tmp-input.sh). A check name is a workflow job's, which
+#       the pull request itself can name, so it goes in a file the
+#       coordinator writes and never through its shell.
 #       Settles the routed entry: Outcome `<O>; reason: <R>`, Decided by
 #       `the coordinator`, Owed reply when the Source is a worker, a
 #       coordinator or the dispatcher and the latest evidence isn't that
@@ -229,7 +234,7 @@ PROG=state-decision
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= MODE= ENTRY=
 Q= SRC= TEXTF= TEXT= OUTC= REASON= REC= CTX= PROB= GROUNDS= FINAL= ROUTE= ATTEMPT= QID=
-OPTS=() ACCEPTS=()
+OPTS=() ACCEPTS=() ACC_FILE=
 SKIP_CHECKS=0 STATE_FILE=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -258,7 +263,8 @@ while [ $# -gt 0 ]; do
         --final) [ $# -ge 2 ] || usage; FINAL=$2; shift 2 ;;
         --route) [ $# -ge 2 ] || usage; ROUTE=$2; shift 2 ;;
         --attempt) [ $# -ge 2 ] || usage; ATTEMPT=$2; shift 2 ;;
-        --accepts) [ $# -ge 2 ] || usage; ACCEPTS+=("$2"); shift 2 ;;
+        --accepts) [ $# -ge 2 ] && [ -z "$ACC_FILE" ] || usage; ACCEPTS+=("$2"); shift 2 ;;
+        --accepts-file) [ $# -ge 2 ] && [ -z "$ACC_FILE" ] && [ "${#ACCEPTS[@]}" = 0 ] && [ -n "$2" ] || usage; ACC_FILE=$2; shift 2 ;;
         --identity) [ $# -ge 2 ] || usage; mode identity; QID=$2; shift 2 ;;
         *) usage ;;
     esac
@@ -275,6 +281,16 @@ esac
 # state-schema.jq's re_accepts_line, which checks every stored line; keep the
 # two in step.
 ACC=
+if [ -n "$ACC_FILE" ]; then
+    [ "$MODE" = settle ] || { echo "$PROG: --accepts-file goes with --settle only" >&2; exit 64; }
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+    ACC_TEXT=$(tmp_input_read "$PROG" --accepts-file "$ACC_FILE") || exit 64
+    while IFS= read -r a; do
+        [ -n "$a" ] && ACCEPTS+=("$a")
+    done <<< "$ACC_TEXT"
+    [ "${#ACCEPTS[@]}" -gt 0 ] || { echo "$PROG: --accepts-file holds no check" >&2; exit 64; }
+fi
 if [ "${#ACCEPTS[@]}" -gt 0 ]; then
     [ "$MODE" = settle ] || { echo "$PROG: --accepts goes with --settle only" >&2; exit 64; }
     for a in "${ACCEPTS[@]}"; do
