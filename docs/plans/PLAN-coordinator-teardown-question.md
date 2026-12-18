@@ -134,9 +134,24 @@ named, and live.
 
 **Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, a new `skills/coordinate/scripts/teardown-act_test.sh`
 
-### Step 6: A could-not-check answer is retried on later passes and a surviving refusal is recorded once as a defect
+### Step 6: Held after the acts is discarded only when accounted for, could-not-check is retried, and a surviving refusal is one defect
 
-Count consecutive could-not-check answers across passes, discard only on a unit this coordinator dispatched whose every held item is accounted for (merged with the same content, or the worker's scratch), keep any unit with unaccounted work and write it as a finding in the report up, and write one defect entry per unit and cause.
+**Goal**: The three answers step 5 leaves open each end the pass without a person. A second held answer after the acts is discarded with `--discard-unpushed` only when every held item is accounted for and the unit is this coordinator's own. Otherwise the unit is kept and its unaccounted items become a finding in the report up. A could-not-check answer leaves the unit live and is asked again on a later pass, and the third one in a row is a defect. Every refusal that survives is written as one defect entry per unit and cause.
+
+**Acceptance Criteria**:
+
+- [ ] After a second held answer, each held item gets one of two reasons in the record, item by item: its pull request merged with the same content (the merged diff carries the item's changes, squash included), or it's the worker's scratch (an untracked file or a stash under the instance that no record entry, pull request or handoff names as a deliverable). When every item has a reason, the pass records the accounting and asks with `--discard-unpushed`. A removed answer retires the row.
+- [ ] When any held item has no reason, nothing is discarded and the unit stays on disk. The pass writes a "Teardown kept:" finding naming each unaccounted item and exits with a code distinct from defect. No question is raised and no reserved step is added.
+- [ ] The forced ask runs only when the archive already holds a bundle of the unit's unpushed commits and the unit's dispatch lineage from `niwa list --json` matches its row. A lineage mismatch exits 13 and asks nothing. A forced ask that niwa refuses, or that leaves items the flag can't clear, exits 12 and records a defect.
+- [ ] A could-not-check answer (exit 11) leaves the unit live and adds to a count in the record. Two answers in one pass count once, any other answer resets the count, and the third consecutive one is recorded as a defect.
+- [ ] A defect entry carries a stable key of unit and niwa's reason. A later pass that finds the same key appends nothing and doesn't ask that unit again unless its answer changed.
+- [ ] No outcome in this step routes to a person: no question, no reserved step, no hand-over.
+
+**Check**: Run the defect scratch test. It should show four outcomes: a fully accounted held unit discarded and retired, an unaccounted one kept with the finding, three could-not-check passes ending in exactly one defect entry, and a rerun that adds no second entry.
+
+**Dependencies**: Step 5
+
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, a new `skills/coordinate/scripts/teardown-defect_test.sh`
 
 ### Step 7: A report-only unit retires on its handoff comment and `destroyed` is refused while the row stands
 
