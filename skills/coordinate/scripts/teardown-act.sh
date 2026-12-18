@@ -233,9 +233,11 @@ commit_dirty() {
     : >"$T/changed"
     if [ -s "$T/present" ]; then
         hg_in "$d" hash-object --no-filters --stdin-paths <"$T/present" >"$T/hashes" 2>/dev/null || { note_no "git hash-object failed in $repo"; return 1; }
-        paste "$T/hashes" "$T/present" | while IFS=$'\t' read -r sha p; do
+        # The hashes come back one per line in the order of the paths; read
+        # the two side by side (no paste: a host may not have it).
+        while IFS= read -r sha <&3 && IFS= read -r p <&4; do
             grep -qxF "$sha	$p" "$T/index" || printf '%s\n' "$p" >>"$T/changed"
-        done
+        done 3<"$T/hashes" 4<"$T/present"
     fi
     # Untracked files the unit's record lists, when they are regular files.
     "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null | sed -n "s|^$repo/||p" | sort -u >"$T/listed"
