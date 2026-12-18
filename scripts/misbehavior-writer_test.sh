@@ -101,15 +101,16 @@ case "$out" in opened=[0-9]*) ok "open --observed-file opens a finding" ;; *) ba
 [ "$("$SCRIPT" read --repo "$W" --finding "$NF" --json 2>/dev/null | jq -r '.finding.observed')" = "$HOSTILE" ] \
     && ok "open --observed-file: the observation is stored exactly as written" \
     || bad "open --observed-file: the observation is stored exactly as written" "$("$SCRIPT" read --repo "$W" --finding "$NF" --json 2>&1 | jq -r '.finding.observed')"
-[ ! -e pwned-sub ] && [ ! -e pwned-tick ] && ok "open --observed-file: nothing in the observation ran" \
+[ ! -e "$T/work/pwned-sub" ] && [ ! -e "$T/work/pwned-tick" ] && [ ! -e "$TD/pwned-sub" ] && [ ! -e "$TD/pwned-tick" ] && ok "open --observed-file: nothing in the observation ran" \
     || bad "open --observed-file: nothing in the observation ran"
 before=$(mbt_writes)
 TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$TD/obslink" --subject worker-one --opener coord-one >/dev/null 2>&1; rc=$?
 TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$TD/adir" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
 TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "$T/outside/obs" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
 TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed x --observed-file "$TD/obs" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
-[ "$rc" = "64 64 64 64" ] && [ "$before" = "$(mbt_writes)" ] \
-    && ok "open --observed-file refuses a symlink, a directory, a file outside TMPDIR, and --observed beside it, writing nothing" \
+TMPDIR="$TD" "$SCRIPT" open --repo "$W" --observed-file "" --subject worker-one --opener coord-one >/dev/null 2>&1; rc="$rc $?"
+[ "$rc" = "64 64 64 64 64" ] && [ "$before" = "$(mbt_writes)" ] \
+    && ok "open --observed-file refuses a symlink, a directory, a file outside TMPDIR, --observed beside it and an empty path, writing nothing" \
     || bad "open --observed-file refusals" "rc=[$rc]"
 
 # ---- the outward text scan ---------------------------------------------------------

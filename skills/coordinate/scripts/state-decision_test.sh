@@ -262,12 +262,12 @@ setup "[$(E 1 coordinator-verdict)]"
 route "verdict 1" decision_verdict
 before=$(body)
 RCS=
-for f in "$TD/acclink" "$TD/adir" "$T/outside/acc"; do
+for f in "$TD/acclink" "$TD/adir" "$T/outside/acc" ""; do
     TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts-file "$f" >/dev/null 2>"$T/err"; RCS="$RCS$? "
 done
 TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts "12 $HD lint" --accepts-file "$TD/acc" >/dev/null 2>"$T/err"; RCS="$RCS$?"
-eq "--accepts-file refuses a symlink, a directory, a file outside TMPDIR, and --accepts beside it, writing nothing" \
-    "64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
+eq "--accepts-file refuses a symlink, a directory, a file outside TMPDIR, an empty path and --accepts beside it, writing nothing" \
+    "64 64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
 
 # --- --escalate -----------------------------------------------------------------------------
 
@@ -491,12 +491,12 @@ eq "--evidence-file: the evidence is stored exactly as written" "dispatcher [$RU
 setup "[$(E 1 proposed)]"; arrive decision_evidence '{"event":"evidence","decision":"1"}'
 before=$(body)
 RCS=
-for p in "$ETD/evlink" "$ETD/adir" "$T/eoutside/ev"; do
+for p in "$ETD/evlink" "$ETD/adir" "$T/eoutside/ev" ""; do
     TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --evidence-file "$p" >/dev/null 2>"$T/err"; RCS="$RCS$? "
 done
 TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --text t --evidence-file "$ETD/ev" >/dev/null 2>"$T/err"; RCS="$RCS$?"
-eq "--evidence-file refuses a symlink, a directory, a file outside TMPDIR, and --text beside it, writing nothing" \
-    "64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
+eq "--evidence-file refuses a symlink, a directory, a file outside TMPDIR, an empty path and --text beside it, writing nothing" \
+    "64 64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
 
 # --- --answer -------------------------------------------------------------------------------
 

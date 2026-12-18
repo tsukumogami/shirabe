@@ -126,7 +126,8 @@ TMPDIR="$TD" raise --need-file "$TD/needlink" > /dev/null; RC=$?
 TMPDIR="$TD" raise --need-file "$TD/adir" > /dev/null; RC="$RC $?"
 TMPDIR="$TD" raise --need-file "$T/outside/need" > /dev/null; RC="$RC $?"
 TMPDIR="$TD" raise --need "$FV2" --need-file "$TD/need" > /dev/null; RC="$RC $?"
-eq "--need-file refuses a symlink, a directory, a file outside TMPDIR, and --need beside it" "64 64 64 64" "$RC"
+TMPDIR="$TD" raise --need-file "" > /dev/null; RC="$RC $?"
+eq "--need-file refuses a symlink, a directory, a file outside TMPDIR, --need beside it and an empty path" "64 64 64 64 64" "$RC"
 
 # --- a need raised before needs carried options --------------------------------
 # Stored the old way under the need's own key, with no options: koto would

@@ -1372,7 +1372,8 @@ TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/whatlink" -
 TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/adir" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
 TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$T/outside/what" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
 TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what x --what-file "$TD/what" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
-eq "--what-file refuses a symlink, a directory, a file outside TMPDIR, and --what beside it" "64 64 64 64" "$rc"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+eq "--what-file refuses a symlink, a directory, a file outside TMPDIR, --what beside it and an empty path" "64 64 64 64 64" "$rc"
 eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
 
 done_tests state-stored-set_test
