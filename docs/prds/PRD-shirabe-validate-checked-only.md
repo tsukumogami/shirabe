@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   `shirabe validate` reports success in several cases where it checked nothing: a
   check subset that leaves out the schema check, a lifecycle run after the PLAN is
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-shirabe-validate-checked-only](docs/briefs/BRIEF-shirabe-validate-checked-only.md); carried in Absorbed Brief.
 
