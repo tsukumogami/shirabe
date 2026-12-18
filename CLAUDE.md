@@ -317,6 +317,21 @@ your call: make it on your own judgment without waiting for the owner, and
 the row is its trace. `scripts/check-whole-suite-skip.sh` enforces the
 contract; `AGENTS.md` (A Suite That Skips Itself) has the detail.
 
+## Disabled Cases
+
+A case that can't run until an issue is fixed is disabled, not deleted or
+skipped silently, with `case_disabled <case-id> <issue-ref> <reason>`
+(`scripts/lib/case-disabled.sh`). It prints one `DISABLED <case-id>:
+<issue-ref> <reason>` line, which every launcher counts in its summary's
+`disabled` column. The ref is a literal `#<n>` (quoted) or
+`<owner>/<repo>#<n>`, with no leading zero in `<n>` and this repository's
+owner. In CI, `scripts/check-disabled-cases.sh` warns, naming the case and
+the issue, once the issue closes: re-enabling the case is the fix. A ref it
+can't check or a failed lookup fails the job. Nothing else prints a
+`DISABLED` line; `check-whole-suite-skip.sh` refuses one printed by hand.
+Review a change to a `case_disabled` call as a change to test policy.
+`AGENTS.md` (A Disabled Case) has the detail.
+
 ## Directory Structure
 
 ```
