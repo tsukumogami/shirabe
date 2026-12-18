@@ -53,6 +53,8 @@ case "$WORD" in
     foreign) exit 14 ;; ambiguous) exit 15 ;; malformed) exit 16 ;;
     # record_find (a discipline rotation, with unreadable 172)
     first) exit 205 ;; predecessor-session) exit 206 ;;
+    # teardown_defect (the teardown's fail-closed end: a defect entry, no question)
+    defect-recorded) exit 204 ;;
     # start, start_posture
     active) exit 20 ;; discipline) exit 21 ;; not-active) exit 22 ;;
     readable) exit 25 ;; unread) exit 26 ;;

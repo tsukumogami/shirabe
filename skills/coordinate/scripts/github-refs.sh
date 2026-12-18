@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # github-refs.sh -- the one read of a GitHub repository's live refs.
 #
-# Both instance inventories (reconcile-check.sh's and teardown-inventory.sh's)
-# and reconcile's branch check read a repository's refs through this script,
-# so a private repository reads the same way in all three.
+# Reconcile's instance inventory (reconcile-check.sh) and its branch check
+# read a repository's refs through this script, so a private repository
+# reads the same way in both.
 #
 # The read is `git ls-remote --symref` against
 # https://github.com/<owner/repo>.git, run from / so no repository's config
@@ -28,7 +28,7 @@
 # The script ends by exec'ing git, so a caller's deadline that stops this
 # process stops git itself. The remote helper git starts for https is a
 # process of its own and outlives that, so a caller that must stop the whole
-# read signals its process group (teardown-inventory.sh runs it under
+# read signals its process group (reconcile-check.sh runs it under
 # dispatch-common.sh's dc_tree).
 #
 # Usage: github-refs.sh [--gh <gh path>] <owner/repo> [<pattern>...]
