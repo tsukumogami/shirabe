@@ -179,7 +179,10 @@ Each `wait` event edge targets it, carrying the event as `resume_event` and
 the event's `unit`; its action runs `authority-refresh.sh --session S`, which
 makes one read and records it; its edges route to the handler each event
 reaches today, with the same conditions and gates. The run's place is
-unchanged across a resume.
+unchanged across a resume. The new state changes the template's structure, so
+`coordinate.compat.json` takes a new fingerprint at a raised `compat` and a
+re-recorded `gate_scripts` digest (`scripts/check-template-compat.sh --print`),
+and `check-template-compat.sh --base-table` against main's table passes.
 
 **Acceptance Criteria**:
 - [ ] Every edge of `wait` targets `resume_read`, and for every `wait` edge
@@ -214,17 +217,28 @@ the double's call count for the no-change resume.
 
 ### Step 4: a held step is routed from the latest read, and a run with no baseline says so
 
-**Goal**: `need-check.sh` reads `coord/authority_read.json` instead of
-`coord/posture.json`. A step the run can't take goes to the dispatcher when
-the latest read is `bound`, by the `reports-to` row or to a person naming
-the failed or skipped lookup when it didn't answer, and to a person when the
-answer isn't `bound`. A run in flight with no baseline routes the step to a
-person and names the missing baseline.
+**Goal**: `need-check.sh` records the fresh read it already makes at each
+reserved step (`posture-read.sh --no-seal --detail`, under
+`NEED_POSTURE_SECONDS`) with `authority-refresh.sh --from-detail`, so the
+close and release reads that main moved into `surface_check` reach
+`record/authority.jsonl` at no extra read. When that fresh read fails, times
+out or leaves no detail, it routes from `coord/authority_read.json` instead
+of the start read in `coord/posture.json`. A step the run can't take goes to
+the dispatcher when the latest read is `bound`, by the `reports-to` row or
+to a person naming the failed or skipped lookup when it didn't answer, and to
+a person when the answer isn't `bound`. A run in flight with no baseline
+routes the step to a person and names the missing baseline.
 
 **Acceptance Criteria**:
-- [ ] With a baseline whose `latest` is `bound` and whose `accepted` names a
-  parent instance, a reserved merge is routed to that dispatcher, while
-  `coord/posture.json` still holds a start read that wasn't bound.
+- [ ] A reserved close whose fresh read in the double holds `close-issue`
+  appends the read to `record/authority.jsonl` through `authority-refresh.sh
+  --from-detail` (a `gained` entry when the baseline lacked it, none when it
+  matches), and the double counts one `niwa authority check` call for the
+  whole step.
+- [ ] With the fresh read failing and a baseline whose `latest` is `bound`
+  and whose `accepted` names a parent instance, a reserved merge is routed
+  to that dispatcher, while `coord/posture.json` still holds a start read
+  that wasn't bound.
 - [ ] With `latest` failed, the step goes to the `reports-to` row's name
   when the record has one, else to a person with "(the grant lookup
   failed)" in the cell.
@@ -236,13 +250,16 @@ person and names the missing baseline.
   person, as today.
 
 **Check**: Run `scripts/check-skill.sh --changed coordinate` and see the
-bound, failed, not-bound and missing-baseline cases pass; quote the cell
-each one prints.
+recorded-fresh-read, bound, failed, not-bound and missing-baseline cases
+pass; quote the cell each one prints and the call count for the recorded
+read.
 
 **Dependencies**: Step 2
 
 **Files**: `skills/coordinate/scripts/need-check.sh`,
-`skills/coordinate/scripts/need-check_test.sh`
+`skills/coordinate/scripts/need-check_test.sh`,
+`skills/coordinate/scripts/authority-refresh.sh` (header: name
+`need-check.sh` as the close and release reads' recorder)
 
 ### Step 5: a dispatch passes only the authority a fresh read shows
 
