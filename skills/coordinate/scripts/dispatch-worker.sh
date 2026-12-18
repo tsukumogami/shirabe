@@ -617,21 +617,31 @@ read_inputs() {
     INPUT="$WORK/brief_input.json"
     ctx brief_input.json >"$INPUT" || die 2 "cannot read brief_input.json from the session's context"
     jq -e 'type == "object"' "$INPUT" >/dev/null || die 2 "brief_input.json is not a JSON object"
-    IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
 
     if [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
+        IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
         TOPIC=$(ctx report_topic) || die 2 "cannot read report_topic from the session's context"
     else
         # The topic dispatch_check passed, never dispatch_topic: the pick edge
         # alone writes that key, so a redispatch reached from failure still
         # holds the last unit pick chose there (shirabe#2756). On a visit from
         # pick the sealed topic is the one pick just wrote, so the one read
-        # covers both paths.
+        # covers both paths. The input's topic and the sealed one come from one
+        # jq, separated by \037 and ended by a `.` field: `!bad` in the second
+        # field (never a valid topic) is a detail that isn't JSON, and an
+        # empty one, or an empty detail, passed nothing.
+        local seal
         ctx coord/dispatch_check.json >"$WORK/dispatch_check.json" 2>/dev/null ||
             die 2 "cannot read coord/dispatch_check.json from the session's context"
-        TOPIC=$(jq -r 'if type == "object" and .verdict == "ok" then (.topic // "" | strings) else empty end' \
-            "$WORK/dispatch_check.json" 2>/dev/null) ||
+        seal=$(jq -nj --rawfile d "$WORK/dispatch_check.json" '
+            (if ($d | test("^\\s*$")) then {} else (try ($d | fromjson) catch "!bad") end) as $s
+            | [(input | .topic // "" | strings // ""),
+               (if $s == "!bad" then $s
+                elif ($s | type) == "object" and $s.verdict == "ok" then ($s.topic // "" | strings // "")
+                else "" end), "."] | join("\u001f")' "$INPUT" 2>/dev/null) ||
             die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
+        IFS=$'\037' read -r -d '' IN_TOPIC TOPIC _ <<<"$seal" || :
+        [ "$TOPIC" != '!bad' ] || die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
         [ -n "$TOPIC" ] || die 2 "coord/dispatch_check.json records no passed topic: dispatch_check did not pass this dispatch"
     fi
     dc_valid_topic "$TOPIC" || die 2 "the topic in context isn't a valid topic: $TOPIC"
@@ -1215,26 +1225,33 @@ open_step() {
 # characters is never taken for this topic's worker. 0 live, 1 gone, 2 the
 # listing couldn't be read, 3 two or more rows pair (ambiguous).
 find_worker() {
-    local h rows claimed ans out verdict row name
+    local rows claimed out verdict row name id keyed root
     [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
     wj_open "$WORK" "$ROOT" || return 2
     wj_fresh
     rows=${ALL_ROWS:-}
     [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
-    # The holding and the identities the other holdings keep, in one jq: the
-    # holding on the first line and the claims on the second, each compact.
-    # A row that isn't a holding fails the read (2); records that can't be
-    # read claim nothing.
-    out=$(printf '%s' "$rows" | jq -cRs --arg t "$TOPIC" --argjson row "${ROW:-null}" '. as $rows
-        | (if $row == null then {worker: $t}
-         else $row | {worker: $t} + (if (.identity | type) == "object" then {identity} else {} end) end),
-        (try ($rows | fromjson | [.[]? | select(.worker != $t) | .identity | objects]) catch [])') || return 2
-    h=${out%%$'\n'*}
-    claimed=${out#*$'\n'}
+    # The holding read as wj_liveness reads it, and the identities the other
+    # holdings keep, in one jq: the cleaned identity, whether it is keyed, its
+    # workspace root and the claims, separated by \037 and ended by a `.`
+    # field, so wj_pair takes them without a second read of the holding. A
+    # row that isn't a holding fails the read (2); records that can't be read
+    # claim nothing.
+    out=$(printf '%s' "$rows" | jq -jRs -L "$WJ_HERE" --arg t "$TOPIC" --argjson row "${ROW:-null}" 'include "state-schema";
+        . as $rows
+        | (if $row == null then {}
+           elif ($row.identity | type) == "object" then $row.identity | identity_clean
+           else {} end) as $id
+        | [($id | tojson),
+           (if ($id | has("dispatch_id") or has("instance_name")) then "keyed" else "topic" end),
+           ($id.workspace_root // "" | tostring),
+           (try ($rows | fromjson | [.[]? | select(.worker != $t) | .identity | objects]) catch [] | tojson),
+           "."] | join("\u001f")') || return 2
+    IFS=$'\037' read -r -d '' id keyed root claimed _ <<< "$out" || :
     # The answer's verdict, its row and the row's session name, one per line,
-    # the last line a `.` so a name ending in a newline keeps it: wj_liveness
+    # the last line a `.` so a name ending in a newline keeps it: wj_pair
     # prints it so itself (WJ_ANSWER_FORM=lines).
-    out=$(WJ_ANSWER_FORM=lines wj_liveness "$h" "$claimed") || return 2
+    out=$(WJ_ANSWER_FORM=lines wj_pair "$id" "$keyed" "$root" "$TOPIC" "$claimed") || return 2
     out=${out%.}
     verdict=${out%%$'\n'*}
     out=${out#*$'\n'}
@@ -2461,9 +2478,22 @@ keep_identity() {
             >"$WORK/identity.json" || rm -f "$WORK/identity.json"
     else
         # The listing row named exactly by the confirmed session name: the
-        # one find_worker kept when it names it, else one fresh read.
-        if [ -n "$name" ] && ! { [ -f "$WORK/listed.json" ] &&
-            jq -e --arg n "$name" '.session_name == $n' "$WORK/listed.json" >/dev/null 2>&1; }; then
+        # one find_worker kept when it names it, else one fresh read. The
+        # build checks the kept row itself, so the usual case, a kept row
+        # that names it, costs one jq: with a name to match, a missing,
+        # unreadable or other row exits non-zero (3 for a row that doesn't
+        # match), and only then is the listing read again and the identity
+        # built from what that read paired.
+        identity_build() {
+            jq -nc -L "$HERE" --arg n "$name" --arg h "$hid" --arg r "$ROOT" --arg need "${1:-}" \
+                --argjson row "$( [ -f "$WORK/listed.json" ] && printf '%s' "$(<"$WORK/listed.json")" || echo null)" 'include "state-schema";
+                (($row | type) == "object" and $row.session_name == $n) as $m
+                | if $need == "1" and ($m | not) then "no kept row\n" | halt_error(3) else . end
+                | {session_name: $n, session_id: $h, workspace_root: $r}
+                + (if $m then {dispatch_id: $row.dispatch_id, instance_name: $row.name} else {} end)
+                | identity_clean | if . == {} then empty else . end' >"$WORK/identity.json" 2>/dev/null
+        }
+        if [ -n "$name" ] && ! { [ -f "$WORK/listed.json" ] && identity_build 1; }; then
             rm -f "$WORK/listed.json"
             if wj_open "$WORK" "$ROOT"; then
                 wj_fresh
@@ -2472,13 +2502,10 @@ keep_identity() {
                     jq -c --arg n "$name" '[.[] | objects | select(.session_name == $n)] | if length == 1 then .[0] else empty end' \
                         "$WJ_LISTING" >"$WORK/listed.json" 2>/dev/null && [ -s "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
             fi
+            identity_build || rm -f "$WORK/identity.json"
+        elif [ -z "$name" ]; then
+            identity_build || rm -f "$WORK/identity.json"
         fi
-        jq -nc -L "$HERE" --arg n "$name" --arg h "$hid" --arg r "$ROOT" \
-            --argjson row "$( [ -f "$WORK/listed.json" ] && printf '%s' "$(<"$WORK/listed.json")" || echo null)" 'include "state-schema";
-            {session_name: $n, session_id: $h, workspace_root: $r}
-            + (if ($row | type) == "object" and $row.session_name == $n
-               then {dispatch_id: $row.dispatch_id, instance_name: $row.name} else {} end)
-            | identity_clean | if . == {} then empty else . end' >"$WORK/identity.json" 2>/dev/null || rm -f "$WORK/identity.json"
     fi
     if [ -s "$WORK/identity.json" ]; then
         bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err" ||

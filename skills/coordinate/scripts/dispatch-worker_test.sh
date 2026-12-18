@@ -449,9 +449,18 @@ INPUT_SCOPE=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "scope" | .en
 # sealed <topic> [verdict]: the detail dispatch_check sealed in context
 # (coord/dispatch_check.json), passing <topic>, or with another verdict.
 # A new dispatch takes its topic from here, never from dispatch_topic.
+# Written by printf, since every reset seals one and the hand-off eval runs
+# this file on the bash 3.2 floor; a value holding a quote or a backslash,
+# which printf would not escape, goes through jq.
 sealed() {
-    jq -nc --arg t "$1" --arg v "${2:-ok}" '{verdict: $v, reason: "", open_deferrals: [], active: 0, parked: 0,
-        cap: 3, parked_bound: 2, choice: "", topic: $t}' >"$ST/ctx/coord/dispatch_check.json"
+    case "$1${2:-}" in
+        *[\"\\]*)
+            jq -nc --arg t "$1" --arg v "${2:-ok}" '{verdict: $v, reason: "", open_deferrals: [], active: 0, parked: 0,
+                cap: 3, parked_bound: 2, choice: "", topic: $t}' >"$ST/ctx/coord/dispatch_check.json" ;;
+        *)
+            printf '{"verdict":"%s","reason":"","open_deferrals":[],"active":0,"parked":0,"cap":3,"parked_bound":2,"choice":"","topic":"%s"}\n' \
+                "${2:-ok}" "$1" >"$ST/ctx/coord/dispatch_check.json" ;;
+    esac
 }
 reset() {
     rm -rf "$ST"

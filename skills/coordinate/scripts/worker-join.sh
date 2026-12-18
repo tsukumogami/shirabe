@@ -466,7 +466,8 @@ wj_answer() {
 # beside the listing's own read: one that checks and reads the holding, and
 # one that pairs it with the listing and prints the answer (the coordinate
 # eval's hand-off case runs this path a few hundred times, on the bash 3.2
-# floor).
+# floor). A caller that reads the holding in a jq of its own calls wj_pair,
+# the second half, and saves the first.
 WJ_ANSWER_JQ='if length == 0 then {liveness: "gone", reason: "not-listed", row: null}
     elif length == 1 then {liveness: "live", reason: "listed", row: .[0]}
     else {liveness: "unknown", reason: "ambiguous", row: null} end'
@@ -475,8 +476,7 @@ WJ_ANSWER_JQ='if length == 0 then {liveness: "gone", reason: "not-listed", row: 
 WJ_LINES_JQ='"\(.liveness) \(.reason)", (.row | tojson),
     (.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings), "."'
 wj_liveness() {
-    local h=$1 claimed=${2:-[]} id root slug keyed worker status out form='.'
-    [ "${WJ_ANSWER_FORM:-}" = lines ] && form=$WJ_LINES_JQ
+    local h=$1 claimed=${2:-[]} id root keyed worker status out
     # One read of the holding: its status, its cleaned identity, whether
     # that identity is keyed, its workspace root and its topic, separated by
     # \037 and ended by a `.` field so the last value keeps its own newlines.
@@ -495,6 +495,19 @@ wj_liveness() {
         wj_answer unknown dispatching
         return 0
     fi
+    wj_pair "$id" "$keyed" "$root" "$worker" "$claimed"
+}
+
+# wj_pair <identity> <keyed|topic> <root> <worker> <claimed>: the rest of
+# wj_liveness once the holding is read, for a caller whose own jq has already
+# read it (dispatch-worker.sh's find_worker): <identity> is the cleaned
+# identity as compact JSON, <keyed|topic> whether it is keyed, <root> its
+# workspace root (empty for the step's own), <worker> the holding's topic and
+# <claimed> the identities other holdings keep, a JSON array. Same answers,
+# forms and exits as wj_liveness.
+wj_pair() {
+    local id=$1 keyed=$2 root=$3 worker=$4 claimed=${5:-[]} slug form='.'
+    [ "${WJ_ANSWER_FORM:-}" = lines ] && form=$WJ_LINES_JQ
     wj_is_open || { wj_answer unknown listing-failed; return 0; }
     [ -n "$root" ] || root=$WJ_OWN_ROOT
     wj_listing "$root" > /dev/null
