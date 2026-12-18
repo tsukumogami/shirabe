@@ -265,7 +265,7 @@ case "$TOKEN" in
         fi ;;
 esac
 # A pass the wait's watcher saw (the latest arrival a `checks` tick,
-# checks_facts reading passed-ready; docs/designs/DESIGN-cf1-manager-wait.md)
+# checks_facts reading passed-ready; docs/designs/current/DESIGN-cf1-manager-wait.md)
 # is verified only at the head checks_facts read: coord/checks.json must name
 # this unit, this pull request and the board's head. Anything else reads
 # pending, back to wait, never verified, so the land step can't take a head
