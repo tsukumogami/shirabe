@@ -118,7 +118,9 @@ from every read the run makes: the start read (recorded on the start's
 reconcile pass, once the record is found), the land check's and the land
 step's reads, and the close and release reads. Recording a read another
 script made costs no read. The progress view prints what the run holds and
-since when, and says when the latest read failed.
+since when, and says when the latest read failed. `need-check.sh`'s fresh
+read at each reserved step, which main gained after this plan was written, is
+recorded in Step 4, not here.
 
 **Acceptance Criteria**:
 - [ ] After a start whose double answer holds `close-issue` and `merge-pr`
