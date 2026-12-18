@@ -162,7 +162,7 @@ pass() {
     RC=$?
     ERR=$(cat "$STUB/err")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1)
-    ARCHD=$(ls -d "$T/archive"/*-w5-"$JID" 2>/dev/null | head -n 1)
+    ARCHD=$(ls -d "$T/archive"/*w5-"$JID" 2>/dev/null | head -n 1)
     RES=$(head -1 "$ARCHD/RESULT" 2>/dev/null)
 }
 cleanup_calls() { grep -c '^niwa cleanup ' "$STUB/log"; }
@@ -184,7 +184,7 @@ eq "the pass prints done and exits 0" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "niwa was called once with cleanup, for that instance, and never with destroy" "1 0" \
     "$(cleanup_calls) $(grep -c 'destroy' "$STUB/log")"
 eq "  ... the call is cleanup --json at the scratch workspace, the name last" "niwa cleanup --json --workspace $T/ws tsuku+w5" "$(grep '^niwa cleanup ' "$STUB/log")"
-eq "the unit has one archive directory" 1 "$(ls -d "$T/archive"/*-w5-"$JID" | wc -l | tr -d ' ')"
+eq "the unit has one archive directory" 1 "$(ls -d "$T/archive"/*w5-"$JID" | wc -l | tr -d ' ')"
 [ -s "$ARCHD/MANIFEST" ] && [ -s "$ARCHD/MANIFEST.sha256" ] && ok "  ... with a MANIFEST and its digest" || bad "  ... with a MANIFEST and its digest" "$(ls "$ARCHD")"
 case "$RES" in done*) ok "  ... and RESULT says done" ;; *) bad "  ... and RESULT says done" "$RES" ;; esac
 (cd "$T/ws" && bash "$PLUGIN/teardown-pass.sh" check --session "$SR" --topic w5) >"$T/check.out" 2>&1

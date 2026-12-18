@@ -189,11 +189,19 @@
 #       and 4a are as above, step 3 (the inventory) is skipped, and steps 5 to
 #       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
 #       and reads the removed, held or could-not-check answer. Removed (exit 0)
-#       is confirmed against both listings, and RESULT says done. Held (10) and
-#       could-not-check (11) end the pass `incomplete at ask`, exit 2, the
-#       unit left live; so does a defect (12), which nothing yet returns.
-#       A held answer is put on the record by teardown-ask.sh, naming each
-#       held item. A worker whose job is still running at step 2 is live:
+#       is confirmed against both listings, and RESULT says done. Could-not-
+#       check (11) ends the pass `incomplete at ask`, exit 2, the unit left
+#       live; so does a defect (12), which nothing yet returns.
+#       A held answer (10) is put on the record by teardown-ask.sh, naming
+#       each held item, and gets one round of acts (teardown-act.sh: a release
+#       on a merged pull request's proof, a push to the URL the unit's row
+#       recorded, a commit of uncommitted work first, or `niwa stop` on the
+#       unit's own session; nothing for an item the coordinator didn't cause
+#       or a unit whose dispatch id niwa's listing doesn't match) and then one
+#       more ask, never a third. That answer ends the act: removed is
+#       confirmed as above, still held ends the pass `incomplete at ask`
+#       (exit 2) naming the items, and when no act ran it ends there without
+#       a second ask. A worker whose job is still running at step 2 is live:
 #       the pass records that, exits 3 and asks niwa nothing.
 #       A verdict that says `job -` beside a named instance (Claude Code
 #       lists no job for it: the worker's session was removed by hand) is
@@ -729,20 +737,54 @@ no_handoff_entry() {
     say "recorded the entry standing in for the handoff link"
 }
 
-# cleanup_ask: the one ask of --cleanup, and the answer decides. It ends the
+# ask_niwa [--after-acts]: one teardown-ask.sh run; sets ARC and ASKLINE.
+ask_niwa() {
+    say "asking niwa to clean up $INAME"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    ARC=$?
+    ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
+    ASKLINE=${ASKLINE#teardown-ask: }
+}
+
+# act_on_held: teardown-act.sh once, for the items niwa named, with the
+# verdict's own facts. Sets ACRC and ACTLINE.
+act_on_held() {
+    local a=(--session "$SESSION" --instance "$INAME" --path "$IPATH" --topic "$TOPIC" --dispatch "${DISPATCH:--}") l
+    [ -z "$SID" ] || a+=(--job-session "$SID")
+    [ -z "$JOB" ] || a+=(--job "$JOB")
+    while IFS= read -r l; do [ -z "$l" ] || a+=(--pr "$l"); done <<<"$PRS"
+    say "niwa held $INAME; acting once on the items it names"
+    bash "$HERE/teardown-act.sh" "${a[@]}" </dev/null >"$T/act.out" 2>"$T/act.err"
+    ACRC=$?
+    cat "$T/act.out"
+    [ ! -s "$T/act.err" ] || cat "$T/act.err" >&2
+    ACTLINE=$(tail -n 1 "$T/act.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
+    ACTLINE=${ACTLINE#teardown-act: }
+}
+
+# cleanup_ask: the ask of --cleanup (one, and one more after a round of acts on a held answer), and the answer decides. It ends the
 # pass: done (exit 0) only when niwa removed the instance and both listings
 # agree, otherwise incomplete (exit 2). With no job (NOJOB) there is no
 # archive, so nothing is written to RESULT.
 cleanup_ask() {
     # One ask, and the answer decides. teardown-ask.sh prints its words on
     # stdout, which are niwa's, cleaned and capped: they go into the reason as
-    # data. Its stdin is /dev/null for the same reason niwa's is.
+    # data. Its stdin is /dev/null for the same reason niwa's is. A held answer
+    # gets one round of acts (teardown-act.sh) and then one more ask, never a
+    # third: still held after that ends the pass with the items named.
     STEP=ask
-    say "asking niwa to clean up $INAME"
-    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" </dev/null >"$T/ask.out" 2>"$T/ask.err"
-    ARC=$?
-    ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
-    ASKLINE=${ASKLINE#teardown-ask: }
+    ask_niwa
+    if [ "$ARC" = 10 ]; then
+        act_on_held
+        if [ "$ACRC" = 0 ]; then
+            ask_niwa --after-acts
+            [ "$ARC" != 10 ] || incomplete "${ASKLINE:-niwa kept the instance} (still held after the acts: $ACTLINE)"
+        elif [ "$ACRC" = 13 ]; then
+            incomplete "${ASKLINE:-niwa kept the instance} (no act: $ACTLINE)"
+        else
+            incomplete "${ASKLINE:-niwa kept the instance} (no act succeeded: ${ACTLINE:-none ran})"
+        fi
+    fi
     case $ARC in
         0) ;;
         10 | 11 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;

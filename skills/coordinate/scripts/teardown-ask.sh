@@ -3,7 +3,7 @@
 # the answer read back (docs/designs/DESIGN-coordinator-teardown-question.md).
 #
 # Usage:
-#   teardown-ask.sh --session <s> --instance <name>
+#   teardown-ask.sh --session <s> --instance <name> [--after-acts]
 #       Runs `niwa cleanup --json --workspace <root> <name>` once, at the
 #       workspace root, with stdin from /dev/null and a deadline, parses the
 #       document with jq, stores the parsed answer in the session's context key
@@ -29,6 +29,10 @@
 #       `cleanup-incomplete` whose instance record failed is what its
 #       removal_answer says.
 #
+#       --after-acts marks the ask that follows teardown-act.sh: a held answer
+#       to it is put on the record as still held after the acts. Nothing else
+#       differs, and the pass never makes a third ask.
+#
 # Output: one last line, `teardown-ask: removed: <why>`, `teardown-ask: held:
 # <why>` or `teardown-ask: could-not-check: <why>`.
 #
@@ -53,11 +57,12 @@ ASK_SECS="${TEARDOWN_ASK_SECS:-120}"
 
 usage() { sed -n '/^# Usage:/,/^# Output:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
-SESSION="" INSTANCE=""
+SESSION="" INSTANCE="" AFTER=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION="$2"; shift 2 ;;
         --instance) [ $# -ge 2 ] || usage; INSTANCE="$2"; shift 2 ;;
+        --after-acts) AFTER=1; shift ;;
         *) usage ;;
     esac
 done
@@ -136,9 +141,9 @@ jq -c --arg a "$ANSWER" --arg w "$WHY" --arg i "$INSTANCE" '
 # entry that can't be written doesn't change the answer: the stored document
 # still says held.
 if [ "$ANSWER" = held ]; then
-    jq -r --arg i "$INSTANCE" '
+    jq -r --arg i "$INSTANCE" --argjson after "$AFTER" '
         def item: [(.repo // ""), (.kind // ""), (.detail // ""), (.evidence // "")] | map(select(. != "")) | join(" ");
-        "Teardown held: niwa kept the instance \($i) and named \(.losses | length) held item(s): "
+        "Teardown held: niwa kept the instance \($i)\(if $after == 1 then " again after the acts" else "" end) and named \(.losses | length) held item(s): "
         + (if (.losses | length) == 0 then "none listed" else (.losses | map(item) | join("; ")) end)
         + ". The unit stays live and its row stays in the record. No question was raised."' "$T/answer.json" | cut -c1-1500 >"$T/held.entry"
     bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/held.entry" </dev/null >"$T/held.out" 2>"$T/held.err" \
