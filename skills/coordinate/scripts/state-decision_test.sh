@@ -242,6 +242,32 @@ rd --settle --outcome merge --reason r --accepts "12 $HD"
 eq "--settle --accepts: a line with no check name is a usage error" 64 "$RC"
 rd --take --accepts "12 $HD test"
 eq "--accepts with any mode but --settle is a usage error" 64 "$RC"
+# --accepts-file: a check name comes from a workflow job the pull request can
+# name, so it is read from a file under TMPDIR, one line per check, and never
+# passes through the coordinator's shell.
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 1
+HOSTILE='test $(touch pwned-sub) `touch pwned-tick` "quoted" \ back'
+printf '12 %s %s\n#12 %s lint\n' "$HD" "$HOSTILE" "$HD" > "$TD/acc"
+printf '12 %s lint\n' "$HD" > "$T/outside/acc"
+ln -s "$TD/acc" "$TD/acclink"
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+OUT=$(cd "$T" && TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts-file "$TD/acc" 2>"$T/err"); RC=$?
+wrote "--settle --accepts-file writes"
+eq "--settle --accepts-file: one Accepts line per line, the check name stored as written" \
+    "settled|#12 $HD $HOSTILE|#12 $HD lint" "$(ent 1 | jq -r '"\(.state)|\(.accepts | split("\n") | join("|"))"')"
+[ ! -e "$T/pwned-sub" ] && [ ! -e "$T/pwned-tick" ] && ok "--settle --accepts-file: nothing in a check name ran" || bad "--settle --accepts-file: nothing in a check name ran"
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+before=$(body)
+RCS=
+for f in "$TD/acclink" "$TD/adir" "$T/outside/acc"; do
+    TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts-file "$f" >/dev/null 2>"$T/err"; RCS="$RCS$? "
+done
+TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts "12 $HD lint" --accepts-file "$TD/acc" >/dev/null 2>"$T/err"; RCS="$RCS$?"
+eq "--accepts-file refuses a symlink, a directory, a file outside TMPDIR, and --accepts beside it, writing nothing" \
+    "64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
 
 # --- --escalate -----------------------------------------------------------------------------
 
