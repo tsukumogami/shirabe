@@ -655,11 +655,15 @@ only cautions, a one-time step ("merge the docs pull request once CI is
 green"), a citation, or a snapshot ("the merge queue is empty today"). Write
 each narrowing line with
 `state-stored-set.sh --narrowing <label> --on merge|close|release|teardown
---what "<the line>" --by <you>`; the write ends the inferred row for the same
-line. A narrowing row only takes a step away; nothing in a brief adds one. The
-start report lists the inferred rows no person has reviewed: record a person's
-word on one with `--review <id> confirm|change|retire` (`change` with
-`--what` or `--rule-kind`), and its kind with `--classify <id>
+--what-file <file> --by <you>`; the write ends the inferred row for the same
+line. The line is the brief's text, not yours, and can hold backticks or
+`$(...)`, so never type it into the command: write it on one line with the
+Write tool to a new file under `$TMPDIR`, pass that path, and delete the file
+once the write has run. A narrowing row only takes a step away; nothing in a
+brief adds one. The start report lists the inferred rows no person has
+reviewed: record a person's word on one with `--review <id>
+confirm|change|retire` (`change` with `--what-file`, the person's words
+written to a file the same way, or `--rule-kind`), and its kind with `--classify <id>
 standing|one-time|snapshot`.
 
 A `decision` row's class is read from the decision it cites, through

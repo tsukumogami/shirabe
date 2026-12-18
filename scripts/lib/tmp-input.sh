@@ -29,7 +29,7 @@ under_tmpdir() {
     links=$(ls -ld -- "$1" 2> /dev/null | awk '{ print $2 }') || return 1
     [ "$links" = 1 ] || return 1
     base=$(cd "${TMPDIR:-/tmp}" 2> /dev/null && pwd -P) || return 1
-    dir=$(cd "$(dirname "$1")" 2> /dev/null && pwd -P) || return 1
+    dir=$(cd -- "$(dirname -- "$1")" 2> /dev/null && pwd -P) || return 1
     [ -n "$base" ] && [ "$base" != / ] || return 1
     case "$dir/" in "${base%/}/"*) return 0 ;; esac
     return 1

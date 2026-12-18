@@ -4833,8 +4833,8 @@ for a new verdict. A reversal goes on to `decision_apply`, which records it.
 ## decision_evidence
 
 Record the evidence. It is someone else's words, so never paste it into the
-command: write it with the Write tool to a new file under `$TMPDIR` (or a
-`mktemp` path), run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh"
+command: write it on one line (a line break is refused) with the Write tool to
+a new file under `$TMPDIR` (or a `mktemp` path), run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-decision.sh"
 --session {{SESSION_NAME}} --evidence --source <who> --evidence-file <that file>`,
 delete the file, then submit `recorded: recorded`.
 
@@ -5607,8 +5607,9 @@ A new observation, or one that came back, owes its finding's issue. Read
 `koto context get {{SESSION_NAME}} coord/finding.json`: its `input.text` is
 the observation and `number` the issue it recurs on, null for a new one.
 The observation is text you didn't write, so never paste it into the command:
-it can hold quotes, `$(...)` or backticks your shell would run. Write it with
-the Write tool to a new file under `$TMPDIR` (or a `mktemp` path), and run,
+it can hold quotes, `$(...)` or backticks your shell would run. Write it on
+one line (a line break is refused) with the Write tool to a new file under
+`$TMPDIR` (or a `mktemp` path), and run,
 with the run's host repository:
 
 ```bash
