@@ -90,7 +90,7 @@ OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
 eq "a merge with the read recorded still merges" "0 acme/widgets 12 $H" "$rc $(cat "$CALLS" 2>/dev/null)"
 eq "  ... with one posture read in all" 1 "$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
 eq "  ... and the read's start entries in the record" "start merge-pr 2026-09-26T08:00:00Z|start autonomous" \
-    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r '"\(.kind) \(.authority // .level)\(if .authority then " \(.since)" else "" end)"' | paste -sd'|' -)"
+    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r '"\(.kind) \(.authority // .level)\(if .authority then " \(.since)" else "" end)"' | jq -Rrs 'split("\n") | map(select(length > 0)) | join("|")')"
 rm -f "$BT_STATE/posture.json"
 
 echo "== never merges =="

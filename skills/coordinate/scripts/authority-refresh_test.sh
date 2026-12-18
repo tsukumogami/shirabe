@@ -60,6 +60,8 @@ rec() { bash "$AR" --session "$S" --from-detail "$1" 2> "$T/err"; }
 entries() { koto context get "$S" record/authority.jsonl 2>/dev/null; }
 count() { entries | grep -c .; }
 base() { koto context get "$S" coord/authority_read.json; }
+# joined SEP: stdin's lines on one line, SEP between them (the suite PATH has no paste).
+joined() { local out='' l; while IFS= read -r l; do out=${out:+$out$1}$l; done; printf '%s' "$out"; }
 H1='[{"authority":"merge-pr","since":"2026-09-26T05:00:00Z"},{"authority":"close-issue","since":"2026-09-25T10:00:00Z","since_at_or_before":true}]'
 
 echo "== the first read =="
@@ -68,10 +70,10 @@ OUT=$(rec "$T/d1.json"); rc=$?
 eq "the first bound read is recorded" "0 authority: 3 entries, latest answered" "$rc $OUT"
 eq "  ... a start entry per authority, with niwa's since, not the read's time" \
     'start merge-pr 2026-09-26T05:00:00Z false|start close-issue 2026-09-25T10:00:00Z true' \
-    "$(entries | jq -r 'select(.authority) | "\(.kind) \(.authority) \(.since) \(.since_at_or_before // false)"' | paste -sd'|' -)"
+    "$(entries | jq -r 'select(.authority) | "\(.kind) \(.authority) \(.since) \(.since_at_or_before // false)"' | joined '|')"
 eq "  ... and one for the level, with its level_since" "start autonomous 2026-09-24T09:00:00Z" \
     "$(entries | jq -r 'select(.level) | "\(.kind) \(.level) \(.since)"')"
-READ_AT=$(entries | jq -r '.read_at' | head -1)
+READ_AT=$(entries | jq -rs '.[0].read_at')
 [[ $READ_AT =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && ok "  ... each dated by the read" || bad "  ... each dated by the read" "$READ_AT"
 eq "  ... the baseline's accepted read holds both, the level and the table" "merge-pr,close-issue autonomous present bound" \
     "$(base | jq -r '"\([.accepted.held[].authority] | join(",")) \(.accepted.level) \(.accepted.gate_table) \(.latest.state)"')"
@@ -147,7 +149,7 @@ OUT=$(bash "$AR" --session "$S" 2>"$T/err")
 eq "--session reads once through posture-read.sh" "0|--session $S --no-seal --detail" \
     "$?|$(sed 's/--detail .*/--detail/' "$T/posture.calls")"
 eq "  ... and records that read" "gained merge-pr|lost cut-release|moved autonomous" \
-    "$(entries | tail -n 3 | jq -r '"\(.kind) \(.authority // .level)"' | paste -sd'|' -)"
+    "$(entries | tail -n 3 | jq -r '"\(.kind) \(.authority // .level)"' | joined '|')"
 koto context add "$S" coord/posture.json < "$T/d3.json"
 rm -f "$T/posture.calls"
 bash "$AR" --session "$S" --from-start > /dev/null 2>"$T/err"
@@ -164,7 +166,7 @@ rm -f "$T/niwa.calls"
 PATH="$T/niwa-double:$PATH" NIWA_BIN="$T/niwa-double/niwa" bash "$AR" --session "$S3" --from-start > /dev/null 2>"$T/err"
 eq "a start holding close-issue and merge-pr at supervised writes a start entry for each and the level" \
     "start close-issue 2026-09-26T04:00:00Z|start merge-pr 2026-09-26T05:00:00Z|start supervised 2026-09-26T03:00:00Z" \
-    "$(koto context get "$S3" record/authority.jsonl | jq -r '"\(.kind) \(.authority // .level) \(.since)"' | paste -sd'|' -)"
+    "$(koto context get "$S3" record/authority.jsonl | jq -r '"\(.kind) \(.authority // .level) \(.since)"' | joined '|')"
 eq "  ... the baseline accepting that read, with no niwa call" "close-issue,merge-pr supervised 0" \
     "$(koto context get "$S3" coord/authority_read.json | jq -r '"\([.accepted.held[].authority] | join(",")) \(.accepted.level)"') $( [ -f "$T/niwa.calls" ] && wc -l < "$T/niwa.calls" | tr -d ' ' || echo 0)"
 
@@ -179,10 +181,10 @@ eq "no --session is a usage error" 64 $?
 ( PROG=t SESSION=$S; . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"
   AUTHORITY_WRITER=${AUTHORITY_WRITER_ENV:-0}; core_write_authority "$T/d1.json" ) > /dev/null 2>&1
 eq "core_write_authority refuses a caller that didn't open its writer (65)" 65 $?
-SETS=$(cd "$HERE" && grep -l '^[[:space:]]*AUTHORITY_WRITER=1' -- *.sh | grep -v '_test\.sh$' | paste -sd' ' -)
+SETS=$(cd "$HERE" && grep -l '^[[:space:]]*AUTHORITY_WRITER=1' -- *.sh | grep -v '_test\.sh$' | joined ' ')
 eq "only authority-refresh.sh opens the record key's writer" authority-refresh.sh "$SETS"
 ADDS=$(cd "$HERE" && grep -ln 'record/authority' -- *.sh | grep -v '_test\.sh$' | while read -r f; do
-    grep -q 'context add[^|]*record/authority\.jsonl' "$f" && echo "$f"; done | paste -sd' ' -)
+    grep -q 'context add[^|]*record/authority\.jsonl' "$f" && echo "$f"; done | joined ' ')
 eq "only the write core adds the key" state-write-core.sh "$ADDS"
 
 done_tests authority-refresh_test.sh
