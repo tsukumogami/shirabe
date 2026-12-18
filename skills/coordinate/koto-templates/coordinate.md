@@ -59,12 +59,14 @@ version: "1.0"
 #   coord/checks.json           checks_facts: the finish as read (pull
 #                               request, line head and head read, result,
 #                               signature, ready), the failed checks, the
-#                               worker's message, why, and the unreadable
+#                               worker's message, why, the need on a
+#                               refused read, and the unreadable
 #                               counts per finish (checks_notify's message;
 #                               board-record.sh binds verify_board's head
 #                               to it)
 #   wait/checks_seen            checks_facts: one signature per line for
-#                               each finish taken in or given up, which
+#                               each finish taken in or given up, and each
+#                               refused checks read surfaced, which
 #                               wait-watch.sh reads so it doesn't wake on
 #                               it again
 #   coord/closeout.json         roadmap_close: the stage and its facts
@@ -791,7 +793,7 @@ states:
       wake:
         type: enum
         values: [ring, checks, bound, message]
-        description: What woke you for this tick, so the run's log is its wake record (coord-log.sh wake-record). ring, checks or bound for the watcher's cause; message for a worker's message that arrived as its own turn. Leave it off the follow-up leg ticks after a ring, and off a tick nothing woke you for.
+        description: What woke you for this tick, so the run's log is its wake record (coord-log.sh wake-record). ring, checks or bound for the watcher's cause (checks for checks-error too); message for a worker's message that arrived as its own turn. Leave it off the follow-up leg ticks after a ring, and off a tick nothing woke you for.
     gates:
       # A successor this run dispatched (dispatch-worker.sh --successor kept
       # its harness id in coord/successor_id): the run's close answers its
@@ -2652,7 +2654,8 @@ states:
   # A checks finish (docs/designs/DESIGN-cf1-manager-wait.md): checks-facts.sh
   # re-reads the pull request at the watcher's head and routes on its own read.
   # It records a finish it routes on in wait/checks_seen, so the watcher
-  # doesn't wake on it again; stale, closed and unreadable go back to wait.
+  # doesn't wake on it again; stale, closed and unreadable go back to wait,
+  # and a refused checks read goes to surface.
   checks_facts:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/checks-facts.sh" --session "{{SESSION_NAME}}"'
@@ -2692,6 +2695,13 @@ states:
           gates.checks_facts_verdict.exit_code: 172  # unreadable
         context_assignments:
           report_topic: ""
+      # GitHub refused this token the pull request's checks (the watcher's
+      # checks-error line, or a checks line whose re-read was refused): the
+      # refusal is recorded in wait/checks_seen and goes to surface as a
+      # blocker, the need coord/checks.json names (access <owner>/<repo>).
+      - target: surface
+        when:
+          gates.checks_facts_verdict.exit_code: 62  # refused
 
   checks_notify:
     accepts:
@@ -4315,8 +4325,8 @@ the `arm:` line it printed, in the background, adding `--since` with the
 the record or a file); on `armed=extra`, run its `stop:` line. The watcher
 prints one line when something needs you; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
-`wake`, until `leg_pick` offers none; `cause=checks` ticks `checks` with its
-`unit`, the line as printed as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
+`wake`, until `leg_pick` offers none; `cause=checks` or `checks-error` ticks `checks` with its
+`unit`, the line as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
 (without it a quiet tick isn't a wake); `cause=superseded` is Taken over,
 below. A non-zero exit: arm again. A worker's message is its own wake: tick
 its event with `wake: message`. After a takeover (`outcome=continued`), arm
@@ -5725,6 +5735,9 @@ as you submitted it>` and `--queue {{SESSION_NAME}}`, which words it in the
 report nothing for it and message the worker to go on. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
+Arriving from `checks_facts` (GitHub refused this token a pull request's
+checks), the blocker is the `need` in `coord/checks.json`, `access
+<owner/repo>`, and the worker it blocks is `report_topic`'s.
 Pull requests are links, workers are inline code, and no commit hash is shown,
 with one exception by kind: a head a director called is shown where the report
 names what was called. On a director's `reserved-step merge` that
@@ -6153,14 +6166,14 @@ there is nothing to send.
 
 <!-- details -->
 
-The script checks each field of the line against its pattern again, then
-re-reads the pull request at the line's head on GitHub: a head that moved, or
-checks running again, is `stale`, and the watcher's next read finds the new
-finish. `failed` and `passed-early` go to `checks_notify`; `passed-ready` (the
+The script re-checks each field of the line, then re-reads the pull request
+on GitHub: a head that moved, or checks running again, is `stale`.
+`failed` and `passed-early` go to `checks_notify`; `passed-ready` (the
 worker's ready report is on record) goes to `verify`, and on through
-`verify_board` at the head `coord/checks.json` names. A finish it routes on is
-written to `wait/checks_seen`, so the watcher doesn't wake on it again; the
-third `unreadable` for one finish is written there as given up.
+`verify_board` at the head `coord/checks.json` names; `refused` (GitHub won't
+show this token the checks) goes to `surface`. What it routes on is written
+to `wait/checks_seen`, so the watcher doesn't wake on it again; the third
+`unreadable` for one finish is written there as given up.
 
 ## checks_notify
 
@@ -6611,14 +6624,18 @@ or repository) and run `dispatch-worker.sh --session {{SESSION_NAME}}
 
 The rotation is over, or the human ended it, so it ends here: nothing to commit
 and no pull request. Write the reasoning for the next rotation, then submit
-`reasoning: written`. Handing over, add `successor_input.json` to the run's
-context (a brief input with its `topic`, which `<roadmap or discipline
-name>-successor-<n>` suits, and no role, scope or repository) and run
-`dispatch-worker.sh --session {{SESSION_NAME}} --successor` (see Roles)
-first: submit `reasoning: written` only after the successor dispatch, since a
-run at `done` takes no record write. Once that dispatch keeps the successor's harness id, the run ends at
-`done_succeeded` instead, answering a caller's `coordinate` leg
-`handed_over` (`references/loop.md`, "Handing over").
+`reasoning: written`. Handing over, write the reasoning first, then add
+`successor_input.json` to the run's context (a brief input with its `topic`,
+which `<roadmap or discipline name>-successor-<n>` suits, and no role, scope
+or repository) and run `dispatch-worker.sh --session {{SESSION_NAME}}
+--successor` (see Roles). The reasoning closes the rotation, so the successor
+opens the next one rather than taking this run over, and the dispatch refuses
+(exit 14) until it is written. Once the dispatch keeps the successor's harness
+id, it submits `reasoning: written` itself and prints `ended=done_succeeded`:
+the run has ended, answering a caller's `coordinate` leg `handed_over`
+(`references/loop.md`, "Handing over"), and there is nothing left to submit.
+A hand-over from `wait` never comes here: the rotation goes on under the
+successor, which takes this run over, so after that dispatch tick nothing.
 
 ```bash
 "{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session "{{SESSION_NAME}}" --reasoning-file <reasoning.md>

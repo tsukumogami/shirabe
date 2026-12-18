@@ -585,10 +585,15 @@ behind them (`docs/designs/DESIGN-cf1-manager-wait.md`).
 One watcher, `scripts/wait-watch.sh --session <run>`, waits for the whole
 run while any holding is in flight, leg-bound or message-path alike. It
 blocks in short koto slices on the run's wake file and, between slices,
-reads GitHub once a minute for every pull request a holding in flight
-links. It prints one line and exits on the first of a ring (a leg result, a
-question raised to the run, a takeover), a checks finish not yet in
-`wait/checks_seen`, the bound, or a takeover koto refused. The harness's
+reads GitHub for every pull request a holding in flight links, on the REST
+routes `scripts/checks-read.sh` reads (the pull request, its head's check
+runs and its head's combined status), the same read `checks_facts` makes.
+That is three requests a pull request, so the read comes once a minute for
+up to two pull requests and a minute per two beyond that, five minutes at
+ten: never more than 360 requests an hour. It prints one line and exits on the first of a ring (a
+leg result, a question raised to the run, a takeover), a checks finish not
+yet in `wait/checks_seen`, a checks read GitHub refused that isn't there
+either, the bound, or a takeover koto refused. The harness's
 notice that a background command exited is your turn: nothing else gives
 you one while no person types.
 
@@ -620,7 +625,14 @@ printed as `report`, and `wake: checks`. `checks_facts` reads the line from
 that `report` (one that isn't the watcher's six-field checks line finishes
 `unreadable`, and the finish is never recorded as seen, so the next watcher
 wakes on it again), then re-reads the pull request, because the line may
-already be stale. `cause=superseded` stops the run as the Taken over paragraph says:
+already be stale. `cause=checks-error` (GitHub refused the token a pull
+request's checks: HTTP 401, 404, or a 403 that is no rate limit) ticks
+`checks` the same way, with `wake: checks`; its line carries `detail=` (gh's
+exit status and HTTP status, nothing of gh's message) where a finish carries
+`result=`. `checks_facts` reads it again: still refused, it records the
+refusal in `wait/checks_seen` (once per head) and goes to `surface`, where
+the blocker is `access <owner/repo>`, so a person hears of it; a read that
+now succeeds is `stale`. `cause=superseded` stops the run as the Taken over paragraph says:
 tick nothing and arm nothing. A worker's message arrives as its own turn and
 ticks its event with `wake: message`.
 
@@ -629,9 +641,10 @@ hours prints `cause=bound`; tick `quiet` with `wake: bound`. That tick runs
 the quiet check, which flags any worker silent for 30 minutes, so a quiet
 lane spends one turn every two hours and a worker that went idle without a
 word is found within that. A quiet tick without `wake` isn't counted as a
-wake. A GitHub read that fails never ends the wait: the watcher backs its
-reads off to fifteen minutes, and a failure that lasts to the bound ends
-with `cause=bound`.
+wake. A GitHub read that fails for a while (a rate limit, a server error,
+the network) never ends the wait: the watcher backs its reads off to fifteen
+minutes, and a failure that lasts to the bound ends with `cause=bound`. A
+refusal is never waited out: it is `cause=checks-error`, above.
 
 **The crash rule.** A watcher that exits non-zero (koto failed, or a field
 of its line failed its pattern) prints no cause: arm again, with the cursor
@@ -741,7 +754,10 @@ each write (the events report, progress, leg, quiet, merged, resume and
 checks, each counted for the worker it names, the leg it read or the topics
 a quiet sweep named), and the final count goes into an entry when the
 holding's row leaves Work. `coord-log.sh wake-record --session <run>`
-prints each wake with its time, cause, unit and whether its tick acted.
+prints each wake with its time, cause, unit and whether its tick acted, and
+`causes`, every arrival the wake carried with `cause` first: a report that
+arrived with a question the worker raised in the same moment is one `report`
+wake whose `causes` names `question` too.
 
 A run another session has taken over (`session_superseded`) loses nothing
 when it stops: the newest session holds the record and the legs.
@@ -786,6 +802,35 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 `niwa dispatch --profile coordinator` with the invocation on the prompt's
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
+
+The lane moves to the successor only through a takeover: koto reads the old
+anchor as the successor's once one of its runs is superseded by the
+successor's run, and the opener carries the questions waiting on the run only
+when it takes the run over. A run that ended before its successor started is
+carried instead, and its lane stays behind. So a discipline rotation handed
+over from `wait` ticks nothing after the dispatch, `end` included: the
+rotation stays open, the successor takes the run over as it starts, even once
+the rotation's end date has passed, and writes the reasoning when the
+rotation ends. At `rotation_end` the reasoning comes before the dispatch, which
+refuses until it is written and then ends the run itself
+(`ended=done_succeeded`); a successor that starts first waits up to a minute
+for that end before it cancels the run. An answer of `session_superseded`, or
+a tick that finds the run cancelled or at a terminal state, means the
+successor already holds the run or the run has ended: the hand-over is done,
+so stop and write nothing more.
+
+The successor holds the lane only when it holds the whole of this session's
+anchor. koto reads the anchor as taken over, and lists its workers' questions
+and the questions addressed to it at the successor, only once every live run
+the anchor holds was handed to that successor, or has ended (cancelled or at
+a terminal state), or the anchor is closed. An earlier run left on the same
+anchor, never cancelled and never finished (a run from a start that was
+abandoned, say), is a known blocker: the anchor isn't taken over, its
+workers' questions stay below the old anchor, and the successor's opener
+carries none of the questions addressed to it. Before handing over, list the
+active runs (`koto workflows`) and cancel any stale one of your own with
+`koto cancel <run>`, or name it in the successor's brief so its reviewer
+can.
 
 A coordinator dispatched as a parent's worker carries
 `--koto-leg=<request-id>:coordinate` on its brief's invocation line. The

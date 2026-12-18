@@ -16,7 +16,8 @@
 #      and koto-templates/, with the branch's own shirabe where the tree can
 #      give one (SHIRABE_BIN, the tree's fresh target/release build, or a
 #      build of it) and the installed one otherwise, naming which (exit 2
-#      when there is none);
+#      when there is none); a validator exit 4 (a file it left unchecked) is
+#      shown as a notice and doesn't fail the gate;
 #   3. runs `koto template compile` on each koto-templates/*.md that is not a
 #      *.mermaid.md;
 #   4. runs each scripts/*_test.sh with `bash`, from the repository root, the
@@ -1195,13 +1196,25 @@ $(find "$SKILL_DIR" -type f -name '*.md' \
     -not -path "$SKILL_DIR/evals/*" -not -path "$SKILL_DIR/koto-templates/*" | sort)
 EOF
 
+# Exit 4 is advisory: the validator skipped a file it routed to a format but
+# couldn't check (an artifact-named file with no schema). Its output names the
+# file; the gate shows it and doesn't fail on it.
 if [ ${#md_files[@]} -eq 0 ]; then
     echo "shirabe validate: no Markdown outside evals/ and koto-templates/"
-elif "$VALIDATOR" validate "${md_files[@]}" >"$LOG" 2>&1; then
-    echo "ok: shirabe validate (${#md_files[@]} files)"
 else
-    show_log
-    fail "shirabe validate rejected the skill's Markdown (files named above under $SKILL_DIR)"
+    validate_rc=0
+    "$VALIDATOR" validate "${md_files[@]}" >"$LOG" 2>&1 || validate_rc=$?
+    case $validate_rc in
+        0) echo "ok: shirabe validate (${#md_files[@]} files)" ;;
+        4)
+            show_log
+            echo "notice: shirabe validate left some of the skill's Markdown unchecked (exit 4; files named above); not a failure"
+            ;;
+        *)
+            show_log
+            fail "shirabe validate rejected the skill's Markdown (files named above under $SKILL_DIR)"
+            ;;
+    esac
 fi
 
 # 3. koto template compile on each template that is not a mermaid rendering.
@@ -1400,10 +1413,18 @@ fi
 #
 # report_script_cases <rc>: one failure per failing case, named
 # `script case: <skill> <id> <name>` with its reason under it, read from the
-# runner's `== <skill>` headers and FAIL lines in $LOG. Anything else but a
-# pass fails closed, with the runner's output.
+# runner's `== <skill>` headers and FAIL lines in $LOG. When no case touches
+# the skill, the runner's own `no case ran: <skill>: <why>` line is shown as it
+# is and the check passes: it says so rather than reporting 0 of 0. Anything
+# else but a pass fails closed, with the runner's output.
 report_script_cases() {
-    local rc="$1" total line failed
+    local rc="$1" total line failed none
+    none=$(grep -x "no case ran: $SKILL: .*" "$LOG" | tail -n 1)
+    if [ "$rc" = 0 ] && [ -n "$none" ] \
+        && grep -qx "script cases: no case touches $SKILL" "$LOG"; then
+        printf '%s\n' "$none"
+        return
+    fi
     total=$(sed -n 's/^script cases: \([0-9][0-9]* of [0-9][0-9]* passed\)$/\1/p' "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$total" ]; then
         echo "ok: script cases ($total)"
