@@ -50,7 +50,10 @@
 #              login needs. Nothing is retried. Runs check's reads first.
 #   close-out  runs check's reads, then refuses (4, one blocker= line each)
 #              while a milestone on the default branch doesn't close (the
-#              reading closeout-read.sh uses). It refreshes and needs the
+#              reading closeout-read.sh uses) or a sub-issue of the roadmap's
+#              issue is open, naming that sub-issue's own open closing pull
+#              request from held-read.sh (its via=roadmap line, the roadmap's
+#              own pull request, not counting). It refreshes and needs the
 #              refresh to land (11 otherwise). It commits the Done move on
 #              the held branch with held-lib.sh's hl_contents_commit and the
 #              fixed message `Mark the roadmap done`, pinned to the file's
@@ -70,12 +73,22 @@
 #              request already merged with the roadmap Done on the default
 #              branch is a person's merge: it is marked merged and reads
 #              held=merged; merged with the roadmap not Done is 7.
+#   hand-back  the gate before a hand-back releases the roadmap: refuses (4,
+#              one blocker= line each) while the run's record holds a Work
+#              row of kind verdict-owed or a side effect in flight, read as
+#              closeout-read.sh reads them; otherwise prints held=clear.
+#              With no held pull request to hand back (the setting off and
+#              none recorded, or a roadmap naming no issue) it reads
+#              held=clear without reading the record. It makes no GitHub call and closes nothing: the release state
+#              after it closes the held pull request, and no milestone's
+#              held pull request is touched.
 #
 # Usage:
 #   roadmap-held.sh take    --session S [--seal]
 #   roadmap-held.sh check   --session S [--seal]
 #   roadmap-held.sh refresh --session S
 #   roadmap-held.sh close-out --session S [--seal]
+#   roadmap-held.sh hand-back --session S [--seal]
 #
 # Output: key=value lines on stdout, held=<word> first; every non-zero exit
 # prints one next= line. With --seal the lines go to stderr, the detail to
@@ -89,6 +102,7 @@
 #                               held-setting-changed, held-blocked
 #   close-out roadmap_held_close held-off, held-merged, held-ready-waiting,
 #                               held-refresh-pending, and check's stops
+#   hand-back roadmap_hand_back held-clear, held-blocked
 # A token is the word, then the pull request as owner/repo/n when there is
 # one (a koto capture can't hold `#`).
 #
@@ -105,8 +119,8 @@
 # and repos/R/compare/<default>...<head>; PUT repos/R/pulls/N/update-branch
 # with expected_head_sha; the roadmap's contents at a ref and, for the Done
 # move, PUT repos/R/contents/<path> (hl_contents_commit); GET
-# repos/R/pulls/N/files; gh pr ready; gh pr merge; and what the held scripts
-# call.
+# repos/R/pulls/N/files; GET repos/R/issues/N/sub_issues; gh pr ready; gh pr
+# merge; and what the held scripts call. hand-back calls none of them.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
 # held-read.sh, held-check.sh and held-mark.sh; ROADMAP_HELD_POSTURE_BIN
@@ -132,7 +146,7 @@ SUB=${1-}
 
 usage() {
     sed -n '/^# Usage:/,/^# Output:/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
-    echo "next=run roadmap-held.sh take|check|refresh|close-out --session S [--seal]"
+    echo "next=run roadmap-held.sh take|check|refresh|close-out|hand-back --session S [--seal]"
     exit 64
 }
 while [ $# -gt 0 ]; do
@@ -148,6 +162,7 @@ case "$SUB" in
     check) STATE=roadmap_held_check ;;
     refresh) [ "$SEAL" = 0 ] || usage; STATE= ;;
     close-out) STATE=roadmap_held_close ;;
+    hand-back) STATE=roadmap_hand_back ;;
     *) usage ;;
 esac
 [[ $WAIT =~ ^[0-9]+$ ]] && [[ $POLL =~ ^[0-9]+$ ]] || usage
@@ -383,6 +398,26 @@ blocked_milestones() {
     cat "$T/open.txt" >> "$T/out"
 }
 
+# open_sub_issues: one blocker= line per open sub-issue of the roadmap's
+# issue, naming its own open closing pull request; returns 1 when every
+# sub-issue is closed.
+open_sub_issues() {
+    local n st ref prs found=1
+    gh api --method GET "repos/$REPO/issues/$RMN/sub_issues" --paginate --jq '.[] | "\(.number) \(.state)"' \
+        > "$T/subs" 2> "$T/subs.err" < /dev/null \
+        || fail "cannot read $RMI's sub-issues: $(lib_scrub < "$T/subs.err" | tr '\n' ' ')" "check gh's access to $REPO and tick again"
+    while read -r n st; do
+        [[ $n =~ ^[1-9][0-9]*$ ]] || fail "$RMI's sub-issues read [$n]" "tick again"
+        [ "$st" = open ] || continue
+        ref="$REPO#$n"
+        prs=$(bash "$HELD_DIR/held-read.sh" --issue "$ref" --session "$SESSION" 2> /dev/null < /dev/null \
+            | sed -n 's/^pr=\([^ ]*\) .*/\1 &/p' | grep -v ' via=roadmap' | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ *$//') || prs=
+        say "blocker=$ref is open${prs:+, its pull request $prs}"
+        found=0
+    done < "$T/subs"
+    return "$found"
+}
+
 # ---- take -------------------------------------------------------------------
 do_take() {
     local rc=0 pr url
@@ -482,6 +517,9 @@ do_close() {
     if blocked_milestones "$T/main.md"; then
         finish held-blocked 4 "each milestone named reads Done, Verified or Dropped on $DEFAULT_BRANCH before the roadmap closes"
     fi
+    if open_sub_issues; then
+        finish held-blocked 4 "each sub-issue named closes, through its own pull request, before the roadmap closes"
+    fi
     rc=0
     refresh_core || rc=$?
     case "$rc" in
@@ -559,6 +597,24 @@ mark_merged() {
     esac
 }
 
+# ---- hand-back --------------------------------------------------------------
+do_hand_back() {
+    local rc=0
+    # No held pull request to hand back: the hand-back goes on as it did.
+    [ -n "$RMI" ] && { [ "$SETTING_ON" = 1 ] || [ -n "$PR" ]; } || finish held-clear 0
+    lib_run_found || fail "the run has no found record" "tick again"
+    rs_record "$T/rec.json" "side_effects work" || rc=$?
+    [ "$rc" = 0 ] || fail "cannot read the record: $(lib_scrub < "$T/rec.json.err" 2> /dev/null | head -1)" "tick again"
+    jq -r '((.work // [])[] | select(.kind == "verdict-owed") | "blocker=\(.item): its verdict is owed"),
+        ((.side_effects // [])[] | "blocker=\(.action) \(.target) is in flight")' "$T/rec.json" > "$T/hb.txt" \
+        || fail "cannot read the record" "tick again"
+    if [ -s "$T/hb.txt" ]; then
+        cat "$T/hb.txt" >> "$T/out"
+        finish held-blocked 4 "give each owed verdict and confirm or drop each side effect, and the hand-back runs again"
+    fi
+    finish held-clear 0
+}
+
 # ---- refresh ----------------------------------------------------------------
 do_refresh() {
     [ -n "$RMI" ] || finish held-off 0
@@ -576,4 +632,5 @@ case "$SUB" in
     check) do_check ;;
     refresh) do_refresh ;;
     close-out) do_close ;;
+    hand-back) do_hand_back ;;
 esac

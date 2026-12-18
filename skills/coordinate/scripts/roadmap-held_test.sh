@@ -37,6 +37,15 @@
 #     held=ok with draft=back; a draft still carrying Done gets the revert
 #     alone; a head carrying Done with every milestone closing is left as it
 #     is; a failed revert is 5.
+#   sub-issues: an open sub-issue of the roadmap's issue refuses the
+#     close-out (4), naming it and its own open closing pull request (not the
+#     roadmap's via=roadmap line), with nothing written; every sub-issue
+#     closed lets it go on.
+#   hand-back: refuses (4) listing each verdict-owed row and each side effect
+#     in flight, held=clear (0) on a clear record, making no GitHub call and
+#     calling no held script; with nothing held (the setting off and none
+#     recorded, or no issue) held=clear without reading the record; --seal
+#     seals to roadmap_hand_back.
 #   every case: no title, body or commit message carries a marker, a tool's
 #     name or the session's id.
 #
@@ -52,17 +61,27 @@ CL="$HERE/coord-log.sh"
 
 # The held scripts, stood in: each logs its arguments to $FX/calls, prints
 # $FX/<name>.out and exits with $FX/<name>.rc (0 and nothing when absent).
+# Called with --issue <owner/repo#n>, it prints $FX/<name>.<n>.out instead
+# when that file is there (stand_for).
 FX="$T/held"
 mkdir -p "$FX"
 for s in held-open held-read held-check held-mark; do
-    printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n[ -f "%s/%s.out" ] && cat "%s/%s.out"\nexit "$(cat "%s/%s.rc" 2>/dev/null || echo 0)"\n' \
-        "$s" "$FX" "$FX" "$s" "$FX" "$s" "$FX" "$s" > "$FX/$s.sh"
+    cat > "$FX/$s.sh" <<EOS
+#!/usr/bin/env bash
+echo "$s \$*" >> "$FX/calls"
+n=
+while [ \$# -gt 0 ]; do [ "\$1" = --issue ] && n=\${2##*#}; shift; done
+if [ -n "\$n" ] && [ -f "$FX/$s.\$n.out" ]; then cat "$FX/$s.\$n.out"; exit 0; fi
+[ -f "$FX/$s.out" ] && cat "$FX/$s.out"
+exit "\$(cat "$FX/$s.rc" 2>/dev/null || echo 0)"
+EOS
 done
 export HELD_SCRIPTS_DIR="$FX"
 stand() { # stand <script> <rc> [<output>]
     echo "$2" > "$FX/$1.rc"
     printf '%s' "${3-}" > "$FX/$1.out"
 }
+stand_for() { printf '%s' "$3" > "$FX/$1.$2.out"; } # stand_for <script> <issue n> <output>
 held_calls() { grep -c -- "$1" "$FX/calls" 2>/dev/null || true; }
 ctx() { cat "$KOTO_STORE/context/$S/$1" 2>/dev/null; }
 put() { printf '%s' "$2" > "$T/put"; koto context add "$S" "$1" --from-file "$T/put" > /dev/null; }
@@ -381,7 +400,7 @@ TOK=$(cat "$T/out")
 eq "--seal prints held-merged with the pull request" "held-merged acme/widgets/200" "${TOK% sealed:*}"
 bash "$CL" check --session "$S" --state roadmap_held_close --sealed "$TOK" > /dev/null \
     && ok "  ... sealed to roadmap_held_close" || bad "  ... sealed to roadmap_held_close" "$TOK"
-unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS ROADMAP_HELD_POSTURE_BIN
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
 echo "== back to draft =="
 export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
@@ -422,6 +441,85 @@ db 'del(.fail)'
 run check
 eq "  ... and run again it finishes the revert" "0 ok back" "$RC $(out held) $(out draft)"
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
+
+echo "== sub-issues =="
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+subs() { # subs <101 state> <102 state>
+    db '.issues += [{repo: "acme/widgets", number: 101, title: "Loader", body: "", state: $a, author: "coord", editor: null},
+            {repo: "acme/widgets", number: 102, title: "Registry", body: "", state: $b, author: "coord", editor: null}]
+        | .sub_issues["acme/widgets#100"] = [101, 102]' --arg a "$1" --arg b "$2"
+}
+closing
+subs closed open
+stand_for held-read 102 'holder=mine
+pr=acme/widgets#200 class=mine silent=no via=roadmap
+pr=acme/widgets#212 class=mine silent=no
+'
+run close-out
+eq "an open sub-issue refuses the close-out: 4" "4 blocked" "$RC $(out held)"
+eq "  ... naming it and its own pull request, not the roadmap's" "acme/widgets#102 is open, its pull request acme/widgets#212" "$(out blocker)"
+eq "  ... one blocker= line, the closed sub-issue not named" 1 "$(grep -c '^blocker=' "$T/out")"
+eq "  ... and nothing written" "" "$(writes)"
+eq "  ... read on the sub-issue" 1 "$(held_calls "^held-read --issue acme/widgets#102 --session $S$")"
+closing
+subs open open
+stand_for held-read 101 'holder=none
+'
+stand_for held-read 102 'holder=none
+'
+run close-out
+eq "two open sub-issues with no pull request: two blocker= lines" "4 2" "$RC $(grep -c '^blocker=' "$T/out")"
+eq "  ... each naming only the sub-issue" "acme/widgets#101 is open" "$(out blocker)"
+closing
+subs closed closed
+run close-out
+eq "every sub-issue closed lets the close-out go on" "0 merged" "$RC $(out held)"
+eq "  ... the sub-issues read through GitHub's sub-issues API" 1 "$(grep -c '^api --method GET repos/acme/widgets/issues/100/sub_issues' "$GH_DB.calls")"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS ROADMAP_HELD_POSTURE_BIN
+
+echo "== hand-back =="
+SE='{action: "merge", target: "acme/widgets#12", verified_head: "2222222222222222222222222222222222222222", attempted: "2026-09-26T10:00Z", how_to_confirm: "gh pr view 12"}'
+OWED='{item: "Milestone 2", kind: "verdict-owed", who: "none", next: "verdict owed since 2026-09-26", wakes: "0", updated: "2026-09-26T07:00Z"}'
+reseed() { # reseed <jq on the record>
+    rm -rf "$KOTO_STORE/sessions/$S"
+    found_session "$S" "$(roadmap_vars plugin-system)"
+    seed_session "$S" "$(record_json roadmap plugin-system | jq -c "$1")"
+}
+fresh; held
+reseed ".work = [$OWED] | .side_effects = [$SE]"
+: > "$GH_DB.calls"; : > "$FX/calls"
+run hand-back
+eq "a verdict owed and a side effect in flight refuse the hand-back: 4" "4 blocked 2" "$RC $(out held) $(grep -c '^blocker=' "$T/out")"
+eq "  ... naming the milestone first" "Milestone 2: its verdict is owed" "$(out blocker)"
+grep -q '^blocker=merge acme/widgets#12 is in flight$' "$T/out" && ok "  ... and the side effect" || bad "  ... and the side effect" "$(cat "$T/out")"
+eq "  ... no GitHub call, no held script" "0 0" "$(wc -l < "$GH_DB.calls" | tr -d ' ') $(wc -l < "$FX/calls" | tr -d ' ')"
+reseed ".side_effects = [$SE]"
+run hand-back
+eq "a side effect alone refuses too" "4 blocked" "$RC $(out held)"
+reseed "."
+run hand-back
+eq "a clear record: held=clear, exit 0" "0 clear" "$RC $(out held)"
+eq "  ... still no GitHub call" 0 "$(wc -l < "$GH_DB.calls" | tr -d ' ')"
+reseed ".work = [$OWED]"
+export SHIRABE_HELD_PR=off
+run hand-back
+eq "the setting off with a pull request recorded still gates" "4 blocked" "$RC $(out held)"
+put coord/held.json '{}'
+run hand-back
+eq "the setting off and nothing recorded: held=clear, the record not read" "0 clear" "$RC $(out held)"
+export SHIRABE_HELD_PR=on
+put coord/roadmap_issue none
+run hand-back
+eq "a roadmap naming no issue: held=clear" "0 clear" "$RC $(out held)"
+put coord/roadmap_issue acme/widgets#100
+held
+reseed "."
+log_to "$S" roadmap_close_step roadmap_hand_back
+run hand-back --seal
+TOK=$(cat "$T/out")
+eq "--seal prints held-clear with the pull request" "held-clear acme/widgets/200" "${TOK% sealed:*}"
+bash "$CL" check --session "$S" --state roadmap_hand_back --sealed "$TOK" > /dev/null \
+    && ok "  ... sealed to roadmap_hand_back" || bad "  ... sealed to roadmap_hand_back" "$TOK"
 
 echo "== no identifying text =="
 HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)
