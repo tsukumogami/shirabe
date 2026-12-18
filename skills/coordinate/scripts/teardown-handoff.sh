@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # teardown-handoff.sh -- the one verdict a teardown pass acts on.
 #
-# The teardown_handoff state runs this after the inventory read durable (or
-# absent, for a unit removed outside the pass; see Removed mode below). It
+# The teardown_handoff state runs this once the unit is retired (teardown:
+# stopped or removed; see Removed mode below). It
 # reads, before anything is removed, every fact the pass needs, and seals them
 # as one verdict, so the local agent that runs the pass (teardown-pass.sh) is
 # handed a target it can check rather than one it is told:
 #
-#   topic <t>                      teardown_topic, as the sealed inventory has it
+#   topic <t>                      teardown_topic
 #   instance <name> <path>         from `niwa list --json`, matched by the
-#                                  inventory's instance path
+#                                  topic's instance path (teardown-locate.sh)
 #   job <id> <session id>          from `claude agents --json --all`: the one
 #                                  job whose cwd is the instance path or a
 #                                  directory under it (a worktree; not a
@@ -21,6 +21,9 @@
 #                                  is activity and isn't read; a live pid, a
 #                                  state file reading working or any other
 #                                  state, or no state file, refuses
+#                                  `job -` when Claude Code lists no job for
+#                                  the instance (the worker's session was
+#                                  removed by hand), with no transcript line
 #   transcript <path>              <claude home>/projects/*/<session id>.jsonl
 #   pr <owner/repo>#<n> <sha>      each pull request GitHub lists as merged
 #                                  from the holding's branch, with its merge
@@ -40,7 +43,6 @@
 #   dispatch <id>|-|invalid        niwa's dispatch_id on the matched listing
 #                                  row: `-` when the row has none, `invalid`
 #                                  when it isn't ^[A-Za-z0-9._:-]{1,128}$
-#   inventory <sealed:...>         the sealed inventory the verdict stands on
 #
 # A unit that ends with no pull request (shirabe#1075): a report-only spike, a
 # worker stopped before it pushed anything, one whose open failed. When no
@@ -48,8 +50,8 @@
 # branch, the verdict is ready only when the handoff link is a comment on the
 # unit's own issue and the holding's branch, if it names one, holds no commit
 # beyond its repository's default branch on GitHub (dc_branch_ahead: a branch
-# GitHub doesn't have counts as empty, since the inventory has read the
-# instance durable). It then says `pr none`, with `branch none` or `branch
+# GitHub doesn't have counts as empty; niwa's own answer at the ask decides
+# what the instance holds). It then says `pr none`, with `branch none` or `branch
 # <owner/repo> <name>` before it. A branch with a commit beyond its base, an
 # unmerged pull request's included, is refused, as is a stopped unit with no
 # link, a unit that names no issue, and a link anywhere but the issue. A unit
@@ -59,9 +61,23 @@
 # holds in stopped and removed mode alike; a removed unit with no link takes
 # the `pr none` / `handoff none` route below instead, branch or none.
 #
-# Removed mode. When the sealed inventory is `absent` (niwa lists no instance
-# for the topic; teardown-verdict.sh read answers 5) and the latest teardown
-# evidence is `teardown: removed`, the unit was torn down outside the pass,
+# A report unit (result kind `report`, shirabe#1270). The holding says its unit
+# ends with a handoff comment and no pull request: a spike, a survey. The
+# verdict is ready on that comment alone. The row's Pull request and Verified
+# head cells must be blank and no pull request of the unit's branch may have
+# merged, since a unit that should have produced one can't leave as a report.
+# The comment may be on any issue or pull request of the holding's repository;
+# it must exist, have been posted by the coordinator's own login (`gh api
+# user`) at or after the day the holding was dispatched, and, beyond the names
+# every handoff comment is held to, hold neither the instance's path nor a
+# token-shaped string. The verdict says `branch none` and `pr none`, and a
+# removed unit needs the comment too: the `handoff none` route is for a pull
+# request unit's gone worker only.
+#
+# Removed mode. When niwa lists no instance for the topic (teardown-locate.sh
+# answers 5), the unit was torn down outside the pass, whether the latest
+# teardown evidence says `teardown: removed` or `teardown: stopped` (a stopped
+# worker whose instance is already gone reads as removed, not as a defect),
 # and the verdict describes what is left of it instead. Whether the worker is
 # gone is worker-join.sh's answer, the one the cap count reads: the holding
 # (wj_holding_of, from the record's Holdings rows, or just the topic when the
@@ -117,7 +133,6 @@
 #                                  (exit 2). The pass then records an entry
 #                                  in place of the link
 #   dispatch -                     niwa's row is gone with the instance
-#   inventory <sealed:...>
 #
 # It fails closed: a niwa or Claude Code listing that can't be read or parsed
 # stops the seal (exit 2), and it refuses when the worker reads live or
@@ -126,8 +141,8 @@
 # lists a job whose cwd is the path or lies under it. The path is only ever compared and used to name directories
 # to read; nothing here or in the pass removes anything in removed mode.
 #
-# Nothing here comes from an argument: the topic and the inventory from the
-# session, the handoff link from the session's own log of the evidence, the
+# Nothing here comes from an argument: the topic from the
+# session, the instance from niwa's listing, the handoff link from the session's own log of the evidence, the
 # rest from niwa, Claude Code, koto's session headers, the transcripts and
 # GitHub.
 #
@@ -264,11 +279,11 @@ agents_list() {
     printf '%s' "$AG" | jq -e 'type == "array"' >/dev/null || die2 "claude agents is not a JSON array"
 }
 
-# stopped_mode: the instance by the inventory's path in niwa's listing, and
+# stopped_mode: the instance niwa lists for the topic, by its path, and
 # the one finished Claude Code job in it, with its transcript.
 stopped_mode() {
     IPATH=$(sed -n '/^instance /{s///p;q;}' <<<"$INV")
-    case "$IPATH" in /*) ;; *) refuse "the sealed inventory names no instance path" ;; esac
+    case "$IPATH" in /*) ;; *) refuse "niwa lists no instance path for the topic" ;; esac
 
     # The instance, by its path, in niwa's listing.
     niwa_list
@@ -292,7 +307,18 @@ stopped_mode() {
     NJ=$(printf '%s' "$JOBS" | jq length)
     case "$NJ" in
         1) ;;
-        0) refuse "no Claude Code job runs in $IPATH" ;;
+        0)
+            # No job entry is left for the instance, as when someone removed
+            # the worker's Claude session by hand. That is a fact, not a
+            # keep rule: the verdict says `job -` with the instance still
+            # there, and niwa's own scan decides whether the instance may go
+            # (docs/designs/current/DESIGN-coordinator-teardown-question.md). A job
+            # that is listed is still judged below, so a running one never
+            # reaches here.
+            JOB="" SID=""
+            line "job -"
+            return 0
+            ;;
         *) refuse "$NJ Claude Code jobs ran in $IPATH ($(printf '%s' "$JOBS" | jq -r '[.[].id] | join(", ")')); name one by hand" ;;
     esac
     JOB=$(printf '%s' "$JOBS" | jq -r '.[0].id // ""')
@@ -539,21 +565,22 @@ no_handoff_checks() {
     done <"$T/cand-files"
 }
 
-# The topic and the sealed inventory.
+# The topic, and the instance niwa lists for it.
 TOPIC=$("$KOTO" context get "$SESSION" teardown_topic) || die2 "cannot read teardown_topic"
 dc_valid_topic "$TOPIC" || refuse "teardown_topic is not a dispatch topic"
 line "topic $TOPIC"
-INV=$(bash "$HERE/teardown-verdict.sh" read --session "$SESSION" 2>"$T/inv.err")
+INV=$(bash "$HERE/teardown-locate.sh" --session "$SESSION" 2>"$T/inv.err")
 case $? in
     0) REMOVED=0 ;;
-    2) die2 "the sealed inventory can't be read: $(tail -1 "$T/inv.err")" ;;
-    # 5: the sealed inventory stands and says absent (niwa lists no instance
-    # for the topic); only this seal, in removed mode, can admit it.
+    # 5: niwa lists no instance for the topic; only this seal, in removed
+    # mode, can admit it.
     5) REMOVED=1 ;;
-    *) refuse "the sealed inventory doesn't stand: $(tail -1 "$T/inv.err")" ;;
+    # 3: the topic is not a dispatch topic. Reading it again won't change that,
+    # so it is a refusal, which reaches teardown_defect, not a retry the run
+    # would hold forever.
+    3) refuse "the locator says teardown_topic is not a dispatch topic: $(tail -1 "$T/inv.err")" ;;
+    *) die2 "the instance can't be located: $(tail -1 "$T/inv.err")" ;;
 esac
-INV_TOKEN=$(dc_capture "$SESSION" TEARDOWN_SEAL | grep -Eo 'sealed:[0-9]+:[0-9a-f]{64}' | tail -1)
-[ -n "$INV_TOKEN" ] || refuse "the inventory's seal is missing"
 
 # The evidence submitted at the latest visit to teardown: its word picks the
 # mode, and its link is the handoff, checked below.
@@ -563,12 +590,16 @@ case $? in 0) ;; 1) refuse "no teardown: stopped or removed evidence at the late
 EVWORD=$(printf '%s' "$EV" | jq -r '.fields.teardown // ""')
 
 if [ "$REMOVED" = 1 ]; then
-    [ "$EVWORD" = removed ] || refuse "niwa lists no instance for $TOPIC, but the latest teardown evidence is $EVWORD, not removed"
+    # A stopped unit whose instance niwa no longer lists is a removal too: the
+    # worker's instance went before the pass could ask about it (niwa's own
+    # `already-gone` record says the same at the ask). Removed mode refuses
+    # unless Claude Code lists no job there either, so a worker still running
+    # is never read as gone.
     removed_mode
 else
     # A `removed` that finds the instance still listed is refused here: the
     # unit wasn't torn down, and nothing it claimed is acted on.
-    [ "$EVWORD" = stopped ] || refuse "teardown: $EVWORD, but niwa still lists the instance the inventory read; it was not removed"
+    [ "$EVWORD" = stopped ] || refuse "teardown: $EVWORD, but niwa still lists the instance; it was not removed"
     stopped_mode
 fi
 
@@ -597,6 +628,7 @@ if [ -n "$BRANCH" ]; then
         | select((.mergeCommit.oid // "") | test("^[0-9a-f]{40}$")) | "\(.number) \(.mergeCommit.oid)"' "$T/prs" >"$T/merged" \
         || die2 "the merged pull requests are not readable JSON"
 fi
+RKIND=$(printf '%s' "$ROW" | jq -r '.result_kind // "pr"')
 # The handoff: the link submitted at the latest visit to teardown.
 URL=$(printf '%s' "$EV" | jq -r '.fields.handoff // ""')
 # A unit removed outside the pass before any pull request of it merged, with
@@ -604,12 +636,11 @@ URL=$(printf '%s' "$EV" | jq -r '.fields.handoff // ""')
 # Once its sessions are shown to be over, the verdict says `pr none` beside
 # `handoff none`, so the pass can confirm it and the holding can end. A stopped
 # unit, or a removed one whose evidence carries a link, is still refused.
-if [ ! -s "$T/merged" ] && [ -z "$URL" ] && [ "$REMOVED" = 1 ]; then
+if [ ! -s "$T/merged" ] && [ -z "$URL" ] && [ "$REMOVED" = 1 ] && [ "$RKIND" != report ]; then
     no_handoff_checks
     line "pr none"
     line "handoff none"
     line "dispatch $DISPATCH"
-    line "inventory $INV_TOKEN"
     emit ready
 fi
 RE_URL='^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(pull|issues)/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)$'
@@ -651,13 +682,22 @@ fi
 # a worker stopped before it pushed, an open that failed. Nothing of it
 # merged, so its handoff comment must be on its own issue, and its branch, if
 # it names one, must hold no commit beyond its repository's default branch on
-# GitHub; the inventory has already read everything in the instance durable.
+# GitHub; niwa's own answer at the ask says whether the instance may go.
 # The verdict then says `pr none` beside the handoff link, and a `branch`
 # line: `branch none` when the holding names no branch, `branch <owner/repo>
 # <name>` when it names one with nothing beyond its base, which the pass
 # reads again. A branch with a commit beyond its base, an unmerged pull
 # request's included, is still refused, as is a link anywhere but the issue.
-if [ ! -s "$T/merged" ]; then
+if [ "$RKIND" = report ]; then
+    [ ! -s "$T/merged" ] || refuse "the holding is a report, but a pull request from ${BRANCH:-its branch} in $PR_REPO merged; a unit that produced one is not a report"
+    printf '%s' "$ROW" | jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' >/dev/null \
+        || refuse "the holding is a report, but its row links a pull request or holds a verified head; the unit's record expects a pull request"
+    [ -n "$URL" ] || refuse "the holding is a report, and teardown: $EVWORD carried no handoff link"
+    [[ $URL =~ $RE_URL ]] || refuse "the handoff link is not a GitHub comment link"
+    [ "${BASH_REMATCH[1]}" = "$REPO" ] || refuse "the handoff comment is in ${BASH_REMATCH[1]}, not the holding's $REPO"
+    line "branch none"
+    line "pr none"
+elif [ ! -s "$T/merged" ]; then
     if [ -n "$BRANCH" ]; then WHAT="no pull request from $BRANCH in $PR_REPO is merged"; else WHAT="the holding names no branch"; fi
     [ -n "$URL" ] || refuse "$WHAT, and teardown: $EVWORD carried no handoff link"
     [ -n "$INUM" ] || refuse "$WHAT, and the unit names no issue in $REPO for its handoff comment"
@@ -699,8 +739,7 @@ else
         no_handoff_checks
         line "handoff none"
         line "dispatch $DISPATCH"
-        line "inventory $INV_TOKEN"
-        emit ready
+            emit ready
     fi
     [ -n "$URL" ] || refuse "teardown: $EVWORD carried no handoff link"
     [[ $URL =~ $RE_URL ]] || refuse "the handoff link is not a GitHub comment link"
@@ -734,8 +773,26 @@ IDS=$(jq -nc --arg a "$TOPIC" --arg b "${JOB:-}" --arg c "${SID:-}" --arg d "${D
 NAMED=$(jq -r --argjson ids "$IDS" '[(.body // "") | [scan("[A-Za-z0-9._:-]+")][] | sub("[.:]+$"; "")] as $w
     | [$ids[] | select(. as $i | $w | index([$i]))] | first // ""' "$T/comment" 2>>"$T/jq.err") \
     || die2 "the handoff comment is not readable JSON"
+if [ "$RKIND" = report ]; then
+    # Posted by the coordinator, after the holding opened, and free of the
+    # instance's path and of anything shaped like a token.
+    ME=$(dc_with_deadline "$FETCH_SECS" "$GH" api user --jq .login 2>"$T/gh.err") \
+        || die2 "the coordinator's login could not be read: $(tail -1 "$T/gh.err")"
+    [ -n "$ME" ] || die2 "the coordinator's login could not be read"
+    jq -e --arg me "$ME" '((.user.login // "") | ascii_downcase) == ($me | ascii_downcase)' "$T/comment" >/dev/null \
+        || refuse "the handoff comment was not posted by the coordinator's own login"
+    DISPATCHED=$(printf '%s' "$ROW" | jq -r '.dispatched // ""')
+    [[ $DISPATCHED =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || refuse "the holding has no dispatch date to hold the comment's time against"
+    jq -e --arg d "${DISPATCHED}T00:00:00Z" '((.created_at // "") | strings) as $t | ($t | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and $t >= $d' "$T/comment" >/dev/null \
+        || refuse "the handoff comment was posted before the holding was dispatched on $DISPATCHED"
+    if [ -n "${IPATH:-}" ] && jq -e --arg p "$IPATH" '(.body // "") | contains($p)' "$T/comment" >/dev/null; then
+        refuse "the handoff comment names the instance's path; edit the comment to say what the work found and what remains"
+    fi
+    jq -e '(.body // "") | test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|Bearer [A-Za-z0-9._~+/=-]{20,}") | not' "$T/comment" >/dev/null \
+        || refuse "the handoff comment holds a token-shaped string; edit it out"
+fi
 [ -z "$NAMED" ] || refuse "the handoff comment names [$NAMED], which identifies the run behind it; edit the comment to say what the work found and what remains, in the repository's own terms"
 line "handoff $URL"
 line "dispatch $DISPATCH"
-line "inventory $INV_TOKEN"
+
 emit ready

@@ -1,7 +1,6 @@
-# inventory-common.sh -- what the two clone inventories share: the pool that
-# reads clones in the background.
-# Sourced by teardown-inventory.sh and reconcile-check.sh (shirabe#750), which
-# otherwise each read an instance's clones their own way. bash 3.2.
+# inventory-common.sh -- the pool that reads clones in the background.
+# Sourced by reconcile-check.sh (shirabe#750), the one clone inventory left
+# now that the teardown asks niwa instead. bash 3.2.
 
 # ---- the pool ---------------------------------------------------------------
 #

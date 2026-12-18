@@ -6,16 +6,16 @@
 # Covers: one niwa listing and one holding with a kept identity (dispatch id,
 # session name, instance name) read by pick-facts.sh, reconcile-check.sh host
 # and teardown, handover-classify.sh, off-path-facts.sh and
-# teardown-inventory.sh three ways. Listed: pick counts the worker, host
+# teardown-locate.sh three ways. Listed: pick counts the worker, host
 # finds it, teardown is not confirmed (still listed), the handover reads it
-# live, off-path records its instance present and the inventory reads its
+# live, off-path records its instance present and the locator finds its
 # instance rather than calling it absent. Removed from a good listing, its
 # directory off the disk and no job running: pick frees its slot, host
 # misses it, teardown confirms, the handover records it missing after its
-# re-read, off-path records it gone and the inventory finds no instance. An
+# re-read, off-path records it gone and the locator answers absent. An
 # unreadable listing (NIWA_LIST_MODE=fail): pick reads it unknown and keeps
 # the slot, host and teardown are not verified (never confirmed), the
-# handover records it pending, off-path refuses (exit 2) and the inventory
+# handover records it pending, off-path refuses (exit 2) and the locator
 # stops. Two workers whose topics share their first 40 characters (one
 # 40-character niwa slug), each with its kept identity: the one whose Claude
 # job finished reads stopped and the other live, alike in reconcile-check
@@ -122,12 +122,19 @@ handover() {
     (cd "$W" && NIWA_LISTING=$L NIWA_LIST_MODE=${1:-} KOTO_BIN="$T/koto-hc" bash "$HERE/handover-classify.sh" --session "$S" 2> "$T/hc.err") \
         | tr '\n' '|' | sed 's/|$//'
 }
-# inventory <topic> [mode]: teardown-inventory.sh's exit and the reason it stops on.
-inventory() {
+# locate <topic> [mode]: teardown-locate.sh's exit and its first line (stdout
+# when it answered, the reason on stderr when it stopped).
+locate() {
     local rc
-    (cd "$W" && NIWA_LISTING=$L NIWA_LIST_MODE=${2:-} bash "$HERE/teardown-inventory.sh" --topic "$1" --session "$S" > "$T/inv.out" 2> "$T/inv.err")
+    mkdir -p "$KOTO_STORE/context/$S"
+    printf '%s' "$1" > "$KOTO_STORE/context/$S/teardown_topic"
+    (cd "$W" && NIWA_LISTING=$L NIWA_LIST_MODE=${2:-} KOTO="$HERE/testdata/koto" bash "$HERE/teardown-locate.sh" --session "$S" > "$T/loc.out" 2> "$T/loc.err")
     rc=$?
-    printf '%s %s' "$rc" "$(head -n 1 "$T/inv.err" | sed 's/^teardown-inventory: //')"
+    if [ "$rc" = 2 ]; then
+        printf '%s %s' "$rc" "$(head -n 1 "$T/loc.err" | sed 's/^teardown-locate: //')"
+    else
+        printf '%s %s' "$rc" "$(tr '\n' ' ' < "$T/loc.out" | sed 's/ $//')"
+    fi
 }
 # offpath <holdings-json> [mode]: off-path-facts.sh on feat-x's landed pull
 # request in the board helpers' plugin tree, its holdings the ones given;
@@ -177,8 +184,7 @@ eq "live: reconcile teardown is not confirmed, the instance listed" "not_confirm
     "$(rc teardown feat-x "$HX" | jq -r '"\(.verdict) \(.reason)"')"
 eq "live: the handover reads it live" "live feat-x lane-coord" "$(handover)"
 eq "live: off-path records its instance present" "0 landed present" "$(offpath "$OPH")"
-# The instance holds no clone, so reading it finds nothing to lose.
-eq "live: the inventory reads the listed instance" "0 |durable . (vs -): no git repositories" "$(inventory feat-x)|$(cat "$T/inv.out")"
+eq "live: the locator finds the listed instance" "0 found instance $W/ws+$SX topic feat-x" "$(locate feat-x)"
 
 # Gone: removed from a good listing, its directory off the disk, no job.
 listing "$(lrow other-0000eeee "$DID2")"
@@ -190,7 +196,7 @@ eq "gone: reconcile host misses it" "missed" "$(rc host feat-x "$HX" | jq -r .st
 eq "gone: reconcile teardown confirms" "confirmed" "$(rc teardown feat-x "$HX" | jq -r .verdict)"
 eq "gone: the handover records it missing after its re-read" "missing feat-x" "$(handover)"
 eq "gone: off-path records its instance gone" "0 landed gone" "$(offpath "$OPH")"
-eq "gone: the inventory finds no instance to read" "2 no instance for feat-x" "$(inventory feat-x)"
+eq "gone: the locator finds no instance" "5 absent instance - topic feat-x" "$(locate feat-x)"
 
 # Unreadable: the listing fails; the directory still off the disk and no job,
 # so only the listing stands between a reader and a teardown.
@@ -203,9 +209,9 @@ eq "unreadable: the handover records it pending" "pending feat-x" "$(handover fa
 eq "unreadable: off-path refuses" "2  -" "$(offpath "$OPH" fail)"
 grep -q "listing can't be read (listing-failed)" "$T/op/err" && ok "  ... saying the listing can't be read" \
     || bad "  ... saying the listing can't be read" "$(cat "$T/op/err")"
-case "$(inventory feat-x fail)" in
-    "2 "*"can't be told"*) ok "unreadable: the inventory stops, nothing decided" ;;
-    *) bad "unreadable: the inventory stops, nothing decided" "$(cat "$T/inv.err")" ;;
+case "$(locate feat-x fail)" in
+    "2 niwa list could not be read"*) ok "unreadable: the locator stops, nothing decided" ;;
+    *) bad "unreadable: the locator stops, nothing decided" "$(cat "$T/loc.err")" ;;
 esac
 
 echo "== two topics sharing 40 characters, paired by their kept identities =="

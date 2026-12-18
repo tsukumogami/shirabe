@@ -168,13 +168,15 @@ refused "a job id that isn't one" "job id is not a job id"
 verdict tsuku+w5 /i/w5 4b3597d2 'x y'
 refused "a session id that isn't one" "session id is not a session id"
 
-# Removed mode's two forms, `instance - <path>` and `job -`, stand only beside
-# `removed yes`, and beside it the instance name must be `-`.
+# `instance - <path>` stands only beside `removed yes`, and beside it the
+# instance name must be `-`. `job -` also stands beside a named instance (a
+# worker whose Claude session was removed by hand), but then only --cleanup
+# runs it.
 verdict - /i/w5 4b3597d2 4b3597d2-6184-4a48
 refused "instance - without removed yes" "instance name is not a plain name"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 sed -i.bak 's/^job .*/job -/' "$VERDICT_FILE"
-refused "job - without removed yes" "job id is not a job id"
+refused "job - without removed yes, without --cleanup" "a verdict with no job is torn down only with --cleanup"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 printf 'removed yes\n' >>"$VERDICT_FILE"
 refused "removed yes beside a named instance" "must be -"
@@ -189,7 +191,7 @@ refused "removed yes with a job id that isn't one" "job id is not a job id"
 # Whole passes, and the cost capture inside them.
 #
 # A second plugin tree with the real pass, its libraries and
-# unit-cost.sh; stand-ins for the verdict reader, the inventory and the record
+# unit-cost.sh; stand-ins for the verdict reader and the record
 # scripts the capture calls (run facts, the Holdings row, the entry list and
 # the post, which goes through the stand-in gh). niwa, claude and gh log every
 # call to one file, so the order of the POST and the destroy can be read.
@@ -200,7 +202,6 @@ B2="$T/bin2"
 mkdir -p "$P2" "$B2"
 cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$P2/"
 cp "$S/teardown-handoff.sh" "$P2/"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$P2/teardown-inventory.sh"
 cat >"$P2/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = run-facts ] || exit 64
@@ -413,7 +414,7 @@ run_pass() {
     RC=$?
     ERR=$(cat "$ST/err")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1)
-    ARCHD=$(ls -d "$T/archive"/*-w5-4b3597d2 2>/dev/null | head -n 1)
+    ARCHD=$(ls -d "$T/archive"/w5-4b3597d2 2>/dev/null | head -n 1)
     RES=$(cut -d' ' -f1 "$ARCHD/RESULT" 2>/dev/null)
 }
 line_of() { grep -n -- "$1" "$ST/log" | head -n 1 | cut -d: -f1; }
@@ -1229,7 +1230,7 @@ for f in notes.md "sub/scratch file.txt" repo/src/main.rs web/src/app.js notes/t
     [ -f "$ARCHD/job/tmp/$f" ] && ok "kept: job/tmp/$f" || bad "kept: job/tmp/$f" "$(cd "$ARCHD" && find job | sort)"
 done
 grep -q ' SKIPPED$' "$ARCHD/MANIFEST" && ok "SKIPPED is in the MANIFEST" || bad "SKIPPED is in the MANIFEST" "$(cat "$ARCHD/MANIFEST")"
-eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -c ' job/tmp/' "$ARCHD/MANIFEST")"
+eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -v '^link ' "$ARCHD/MANIFEST" | grep -c ' job/tmp/')"
 eq_ "MANIFEST.sha256 records the MANIFEST's digest" "$(sha256 <"$ARCHD/MANIFEST")  MANIFEST" "$(cat "$ARCHD/MANIFEST.sha256" 2>&1)"
 eq_ "the README lists each tree left out" \
     "- Build tree skipped (.package-cache, 300 bytes): job/tmp/ch|- Build tree skipped (CACHEDIR.TAG, 154 bytes): job/tmp/ct|- Build tree skipped (.cargo-lock, 40 bytes): job/tmp/debug|- Build tree skipped (.rustc_info.json, 237 bytes): job/tmp/repo/target|- Build tree skipped (node_modules, 75 bytes): job/tmp/web/node_modules" \
@@ -1434,7 +1435,7 @@ eq_ "a removed handoff none verdict with no pr line: refused" \
 # ---------------------------------------------------------------------------
 # A stopped unit that ended with no pull request (shirabe#1075): the verdict
 # says `pr none` beside a handoff link on the unit's issue and a branch line.
-# The pass re-reads the comment and the branch, re-inventories, archives and
+# The pass re-reads the comment and the branch, archives and
 # destroys as for any stopped unit; check confirms it with a reason that ends
 # saying nothing merged and naming the handoff, which --retire reads.
 echo "== a stopped unit that ended with no pull request =="

@@ -185,10 +185,21 @@ def check_cell($key; $private):
       | if $hit != null then refuse("\($key): names \($hit), a repository that isn't public") else . end
     else . end;
 
+# A Holdings row may carry a result kind beside its columns (the teardown
+# question's design, Decision 4): `pr`, the default and never written, or
+# `report`, a unit that ends with a handoff comment and no pull request. It is
+# no column (the legacy table has none), so a row with no kind reads as it
+# always did and only a report row holds the key.
+def check_result_kind:
+  if type != "string" then refuse("result_kind: not a string")
+  elif . == "" or . == "pr" then null
+  elif . == "report" then .
+  else refuse("result_kind: not pr or report") end;
+
 def check_row($sec; $private):
   . as $row
   | if type != "object" then refuse("\($sec.key): a row that isn't an object") else . end
-  | ($sec.cols | map(.[0])) as $keys
+  | ($sec.cols | map(.[0]) + (if $sec.key == "holdings" then ["result_kind"] else [] end)) as $keys
   | ([keys[] | . as $k | select(any($keys[]; . == $k) | not)]) as $extra
   | if ($extra | length) > 0 then
       ($extra[0] | ascii_downcase | gsub("[-_ ]"; "")) as $n
@@ -196,7 +207,10 @@ def check_row($sec; $private):
         then refuse("\($sec.key).\($extra[0]): status, CI and merge-state columns are read from GitHub, never recorded")
         else refuse("\($sec.key).\($extra[0]): not a column of this section") end
     else . end
-  | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") | check_cell($c[0]; $private)));
+  | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") | check_cell($c[0]; $private)))
+  | if $sec.key == "holdings" and ($row | has("result_kind"))
+    then (($row.result_kind | check_result_kind) as $k | if $k == null then . else . + {result_kind: $k} end)
+    else . end;
 
 def holds_cols: [
   ["hold", "Hold"], ["on", "On"], ["until", "Until"], ["set_by", "Set by"],

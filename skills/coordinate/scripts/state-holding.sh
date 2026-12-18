@@ -8,7 +8,12 @@
 #   state-holding.sh --session S --topic T --pushed-head SHA
 #                                                           set its pushed head
 #   state-holding.sh --session S --topic T --identity F    set its worker identity
+#   state-holding.sh --session S --topic T --result-kind pr|report
+#                                                           set its result kind
 #   state-holding.sh --session S --topic T --read          print the row
+#   state-holding.sh --session S --topic T --check-row     exit 0 when no row
+#                                                           stands for T, 1 while
+#                                                           one does
 #   state-holding.sh --session S --list                    print every row
 #   state-holding.sh --session S --by-session NAME         print the Worker of
 #                                                           the holding whose
@@ -82,6 +87,18 @@
 # printed. NAME is compared as data (jq --arg, ==), never as a pattern, so a
 # name holding regex characters matches only itself. It reads only Holdings
 # and writes nothing.
+# A holding also carries a result kind, `pr` (the default, never written) or
+# `report` (docs/designs/current/DESIGN-coordinator-teardown-question.md, Decision 4,
+# shirabe#1270): a `report` unit is one that ends with a handoff comment and no
+# pull request, a spike or a survey. --result-kind sets it, or clears it back
+# to `pr`, and changes nothing else; a row file may carry it as `result_kind`.
+# --read and --list print it only for a `report` row. A report row's Pull
+# request and Verified head cells stay blank, so it never reads as merged, and
+# its teardown seals on the handoff comment alone (teardown-handoff.sh): the
+# check --retire asks then confirms a `pr none` verdict, so --retire and the
+# --check-row gate treat it as they treat any unit that ended with no pull
+# request. A report row that gains a Pull request or a Verified head is no
+# longer a report: --retire refuses it (65) until the kind is put back to `pr`.
 #
 # --strand marks a holding `stranded`: the coordinator's choice to dispatch its
 # unit again when the worker reports by message and the quiet checks reached
@@ -224,9 +241,17 @@
 # nothing; off-path-facts.sh keeps it as prior.merge_row. Two such rows
 # refuse (65): no write could tell which one to put back.
 #
+# --check-row is the gate on destroy's `destroyed` evidence
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
+# prints `no holding row for T` and exits 0 once the unit's row is gone, and
+# prints `the holding row for T still stands` and exits 1 while it stands, so
+# `destroyed` is accepted only after `--retire`. A record that can't be read
+# is exit 2 and never reads as gone.
+#
 # Exit codes: 0 written (prints the session holding the record) or printed; 1
-# no row for the topic (--read and --merge-row only), or no holding keeps the
-# session name (--by-session); 3 two or more holdings keep it (--by-session); 2 a read failed, --retire's teardown
+# no row for the topic (--read and --merge-row only; --check-row: the row
+# stands), or no holding keeps the session name (--by-session); 3 two or more
+# holdings keep it (--by-session); 2 a read failed, --retire's teardown
 # check couldn't run, or its worker listing couldn't be read; 10 refused (no found
 # record, the session holds no record of this scope, provenance, a directed
 # transition, or a writing session that isn't the record's driver); 12 the record changed
@@ -243,7 +268,7 @@ set -uo pipefail
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= IDFILE= ROW_IDENTITY=0 OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
-SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION=
+SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION= KIND=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
@@ -308,6 +333,8 @@ while [ $# -gt 0 ]; do
         --pushed-head) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=pushed; PUSHED=$2; shift 2 ;;
         --identity) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=identity; IDFILE=$2; shift 2 ;;
         --read) [ -z "$MODE" ] || usage; MODE=read; shift ;;
+        --check-row) [ -z "$MODE" ] || usage; MODE=checkrow; shift ;;
+        --result-kind) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=kind; KIND=$2; shift 2 ;;
         --list) [ -z "$MODE" ] || usage; MODE=list; shift ;;
         --by-session) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=bysession; BYSESSION=$2; shift 2 ;;
         --strand) [ -z "$MODE" ] || usage; MODE=strand; shift ;;
@@ -326,8 +353,9 @@ if [ "$WITHDRAW" = 1 ]; then
 fi
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
-    pushed|read|strand|retire) [ -n "$TOPIC" ] || usage ;;
     identity) [ -n "$TOPIC" ] && [ -r "$IDFILE" ] || usage ;;
+    pushed|read|checkrow|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    kind) [ -n "$TOPIC" ] && [[ $KIND =~ ^(pr|report)$ ]] || usage ;;
     mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
     offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
     list) [ -z "$TOPIC" ] || usage ;;
@@ -364,7 +392,7 @@ trap 'rm -rf "$T"' EXIT
 
 # --read and --list print Holdings alone, so they read that one section; a
 # write's mode reads the whole record it writes back (shirabe#1315).
-case "$MODE" in read|list|bysession) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
+case "$MODE" in read|list|bysession|checkrow) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
 rs_record "$T/parsed.json" "$FIELDS"
 case $? in
     0) ;;
@@ -386,6 +414,15 @@ read)
           | if $i[0][$t] then . + {identity: $i[0][$t]} else . end][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || exit 1
     printf '%s\n' "$ROW"
+    exit 0
+    ;;
+checkrow)
+    if jq -e --arg t "$TOPIC" 'any(.holdings[]; .worker == $t)' "$T/parsed.json" >/dev/null 2>&1; then
+        echo "the holding row for $TOPIC still stands"
+        exit 1
+    fi
+    jq -e '.holdings | type == "array"' "$T/parsed.json" >/dev/null 2>&1 || lib_die2 "the record's Holdings can't be read"
+    echo "no holding row for $TOPIC"
     exit 0
     ;;
 list)
@@ -427,6 +464,18 @@ mergerow)
            exit 65 ;;
     esac
     exit 0
+    ;;
+kind)
+    ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
+    if [ "$KIND" = report ]; then
+        # A unit with a pull request or a verified head expects one: it can't
+        # be turned into a report.
+        jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' <<< "$ROW" > /dev/null \
+            || { echo "$PROG: refused: $TOPIC's row links a pull request or holds a verified head, so the unit isn't a report" >&2; exit 65; }
+    fi
+    jq --arg t "$TOPIC" --arg k "$KIND" '.holdings |= map(if .worker == $t then (if $k == "pr" then del(.result_kind) else . + {result_kind: $k} end) else . end)' \
+        "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
     ;;
 strand|retire)
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
@@ -536,8 +585,18 @@ strand|retire)
                             # which only a `pr none` verdict gives. It goes
                             # merged or not, its leg released after the write.
                             NOPR_END=1
-                            OUTSIDE_TEXT=$(jq -r '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit ended with no pull request merged, and its handoff comment is on its issue."' \
-                                <<< "$ROW") || lib_die2 "jq failed"
+                            if jq -e '(.result_kind // "pr") == "report"' <<< "$ROW" > /dev/null; then
+                                # A report unit ends on its handoff comment
+                                # alone; one whose row has since linked a pull
+                                # request or kept a verified head isn't one.
+                                jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' <<< "$ROW" > /dev/null \
+                                    || { echo "$NOT_RETIRED; $TOPIC's row is a report but links a pull request or holds a verified head; put its result kind back to pr (--result-kind pr) first" >&2; exit 65; }
+                                OUTSIDE_TEXT=$(jq -r '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit ended as a report, and its handoff comment is on GitHub."' \
+                                    <<< "$ROW") || lib_die2 "jq failed"
+                            else
+                                OUTSIDE_TEXT=$(jq -r '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit ended with no pull request merged, and its handoff comment is on its issue."' \
+                                    <<< "$ROW") || lib_die2 "jq failed"
+                            fi
                             ;;
                         *)
                             # An unmerged row whose unit closed through the
