@@ -159,7 +159,8 @@ lib_write_guard() {
         *) lib_die2 "cannot find the live $SLUG session" ;;
     esac
     # --cited: the live run's owner may move its own run with `koto next --to`
-    # after recording the decision that names the state (SKILL.md).
+    # after recording the decision that names the state, citing its escalation
+    # target's answer (SKILL.md; coord-log.sh directed-since).
     out=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 --cited 2>/dev/null)
     rc=$?
     case $rc in

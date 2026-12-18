@@ -278,6 +278,28 @@ cited "$SS"; eq "an answer to stop the run doesn't cite the --to" 1 $?
 SF=coordinate-forgedanswer-20260101T000023Z
 wedged "$SF" "go on to done" "$H_OTHER" "$H_OPEN" || fail "the forged-answer run is set up"
 cited "$SF"; eq "an answer another harness wrote in the target's anchor doesn't cite the --to" 1 $?
+# A person as the escalation target: the run raises its question to the owner
+# with shirabe question raise, and the owner's answer, picked from the rendered
+# prompt of a recorded harness session, is a verified person's answer.
+. "$HERE/testdata/engine-questions.sh"
+SP=coordinate-person-20260101T000024Z
+if ! q_have; then
+    echo "left out: the person's answer (no shirabe with the question commands: SHIRABE_BIN or target/release/shirabe)"
+elif ! q_records; then
+    fail "the harness records folder is made" "$(cat "$T/q.err")"
+else
+    ktg_on_exit 'case "$T" in */coord-log-engine.*) rm -rf "$T" ;; esac; [ -z "$Q_RECORDS" ] || rm -rf "$Q_RECORDS"'
+    if opened "$SP" && q_session "$T/work" owner-desk \
+        && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$SP" person:owner "Run $SP is wedged at hold. Go on to done, or stop the run?" \
+            wedged "go on to done -- skips hold" "stop the run -- leaves it at hold" \
+        && q_answer "$T/work" "$QI" "go on to done" owner-desk; then
+        judge "$SP" done "$H_OPEN" "${QI##*/}"
+        koto next "$SP" --to done --no-cleanup >/dev/null 2>&1
+        cited "$SP"; eq "a --to the opener decided on a person's verified answer is accepted" 0 $?
+    else
+        fail "the person's answer is set up" "$(cat "$T/q.err")"
+    fi
+fi
 SU=coordinate-uncited-20260101T000011Z
 opened "$SU"
 koto next "$SU" --to done --no-cleanup >/dev/null 2>&1

@@ -34,12 +34,16 @@
 #       failure.
 #   coord-log.sh directed-since --session S --from SEQ [--cited]
 #       Prints "seq from->to" per directed transition after SEQ. Exit 0 none;
-#       1 some; 2 read failure. With --cited, a transition the run itself
-#       decided first is passed over: an in-effect settled judgment in S's own
-#       decisions, its decider S as koto observed it, in the state it moved from,
-#       recorded before it, whose subject is `what=transition <to>`. Only a
-#       check on the caller's own run passes --cited; a check on another
-#       session's run never does.
+#       1 some; 2 read failure. With --cited, a transition the run's opener
+#       decided first on its escalation target's answer is passed over: an
+#       in-effect settled judgment in S's own decisions, in the state it moved
+#       from, recorded before it, whose subject is `what=transition <to>`,
+#       whose observed harness is one koto recorded for the anchor holding S
+#       (its koto/links/held-by/ link), and whose basis names a question S
+#       raised, by that harness, that its addressee answered `go on to <to>`
+#       (a verified person, or the harness behind the addressee's anchor).
+#       Only a check on the caller's own run passes --cited; a check on
+#       another session's run never does.
 #   coord-log.sh run-facts --session S
 #       Prints {"scope","name","repo"}. Exit 0; 1 no found record in the run
 #       (the find's sealed token is `found`, the run's own session holding the
@@ -423,6 +427,76 @@ is_entry() { # is_entry <log> <state> <seq>
 
 seal_hash() { printf '%s|%s|%s|%s' "$1" "$2" "$3" "$4" | sha256; }
 
+# anchor_harnesses <anchor>: the harness ids koto recorded each time it opened
+# <anchor> (the anchor_started events in the anchor's own log), as a JSON
+# array; [] for a name that isn't a readable anchor.
+anchor_harnesses() {
+    local log
+    [[ $1 =~ ^[A-Za-z][A-Za-z0-9._~-]*$ ]] || { echo '[]'; return 0; }
+    log=$(session_log "$1") || { echo '[]'; return 0; }
+    jq -s -c 'if .[0].kind == "anchor"
+        then [.[] | select(.type == "anchor_started") | .payload.harness_session | strings | select(length > 0)] | unique
+        else [] end' "$log" || echo '[]'
+}
+
+# holder_harnesses <session>: the harness ids behind the one anchor that holds
+# <session>, read from its koto/links/held-by/ link (only koto writes under
+# koto/, at the init the anchor made), as a JSON array; [] when the session
+# names no holder, or more than one.
+holder_harnesses() {
+    local held
+    held=$("$KOTO" context list "$1" --prefix koto/links/held-by/ </dev/null) || { echo '[]'; return 0; }
+    held=$(jq -r 'if type == "array" and length == 1 then .[0] | ltrimstr("koto/links/held-by/") else empty end' <<<"$held") || held=
+    [ -n "$held" ] || { echo '[]'; return 0; }
+    anchor_harnesses "$held"
+}
+
+# target_said <session> <question id> <openers> <to>: koto shows the question
+# <session> raised as <question id>, by one of <openers> (a JSON array of
+# harness ids), answered by its addressee, the run's escalation target as koto
+# routes it: a verified person's answer when a person is the addressee, else
+# an answer whose observed harness is one behind the addressee (the anchor
+# itself, or the anchor holding the session). The answer, in effect, reads
+# `go on to <to>`. Every fact is koto's record; nothing is read from the text
+# of the decision that cites the question.
+target_said() {
+    local s=$1 q=$2 openers=$3 to=$4 raise raised ident hist kind name as aid shown want text
+    case "$q" in '' | *[!0-9]*) return 1 ;; esac
+    raise=$("$KOTO" decisions show "$s" "$q" </dev/null) || return 1
+    jq -e --argjson o "$openers" '(.status == null or .status == "in-effect")
+        and .decision.kind == "escalate" and .decision.outcome == "escalated"
+        and .decision.decider.harness.source == "observed"
+        and (.decision.decider.harness.value as $h | $o | index($h)) != null' <<<"$raise" >/dev/null || return 1
+    raised=$("$KOTO" decisions raised "$s" </dev/null) || return 1
+    ident=$(jq -r --arg q "$q" '[.needs[]? | select(.id == $q) | .identity | strings] | if length == 1 then .[0] else empty end' <<<"$raised") || return 1
+    [ -n "$ident" ] || return 1
+    hist=$("$KOTO" decisions history "$ident" </dev/null) || return 1
+    jq -e '.open == false and .answer.outcome == "answered"' <<<"$hist" >/dev/null || return 1
+    kind=$(jq -r '.addressee.kind // "" | strings' <<<"$hist")
+    name=$(jq -r '.addressee.name // "" | strings' <<<"$hist")
+    as=$(jq -r '.answer.session // "" | strings' <<<"$hist")
+    aid=$(jq -r '.answer.id // "" | strings' <<<"$hist")
+    text=$(jq -r '.answer.text // "" | strings' <<<"$hist")
+    [ -n "$as" ] && [ -n "$aid" ] || return 1
+    shown=$("$KOTO" decisions show "$as" "$aid" </dev/null) || return 1
+    jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null || return 1
+    case "$kind" in
+        person)
+            jq -e '(.reading // .decision.reading) == "verified" and .decision.decider.kind == "person"' <<<"$shown" >/dev/null || return 1 ;;
+        anchor | session)
+            if [ "$kind" = anchor ]; then want=$(anchor_harnesses "$name"); else want=$(holder_harnesses "$name"); fi
+            jq -e --argjson w "$want" '.decision.decider.harness.source == "observed"
+                and (.decision.decider.harness.value as $h | ($h | length > 0) and ($w | index($h)) != null)' <<<"$shown" >/dev/null || return 1 ;;
+        *) return 1 ;;
+    esac
+    text=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    case "$text" in
+        "go on to $to") return 0 ;;
+        "go on to $to"[!a-z0-9_]*) return 0 ;;
+    esac
+    return 1
+}
+
 # effective_root <log>: the run's PLUGIN_ROOT as koto applies it now, the
 # value it opened with folded with every variables_rebound event in log order
 # (a later rebind wins, as koto folds them).
@@ -617,22 +691,34 @@ directed-since)
     if [ -n "$OUT" ] && [ "$CITED" = 1 ]; then
         # The run's own decisions, read from koto, never from an argument: a
         # --to is cited by an in-effect settled judgment recorded in this run,
-        # its decider the run's session as koto observed it, in the state the
-        # move left, before the move, whose subject is `transition <the state
-        # it moved to>`.
+        # in the state the move left, before the move, whose subject is
+        # `transition <the state it moved to>`. Its writer is the run's opener:
+        # its observed harness is one koto recorded for the anchor holding the
+        # run (decider.session names the run written into, not the writer, so
+        # it proves nothing). Its basis names a question this run raised,
+        # which its escalation target answered `go on to <that state>`
+        # (target_said). A run with no holder, an entry with no harness, and
+        # an entry citing no such answer cite nothing.
         # Decisions that can't be read cite nothing: every --to is reported.
         DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || DEC='{}'
+        OPENERS=$(holder_harnesses "$SESSION")
         OUT=$(printf '%s\n' "$OUT" | while read -r seq edge; do
-            f=${edge%%->*} t=${edge#*->}
-            jq -e --arg s "$SESSION" --arg f "$f" --arg w "transition $t" --argjson n "$seq" '
-                [(.decisions // [])[]
-                 | select(.status == "in-effect" and .session == $s)
-                 | .decision
-                 | select(.kind == "judgment" and .outcome == "settled" and .state == $f and .subject.what == $w
-                     and .session.name == $s and .decider.kind == "session"
-                     and .decider.session.source == "observed" and .decider.session.value == $s
-                     and (.log_seq | type) == "number" and .log_seq < $n)]
-                | length > 0' <<<"$DEC" >/dev/null 2>&1 || printf '%s %s\n' "$seq" "$edge"
+            f=${edge%%->*} t=${edge#*->} ok=
+            if [ "$OPENERS" != '[]' ]; then
+                for q in $(jq -r --arg s "$SESSION" --arg f "$f" --arg w "transition $t" --argjson n "$seq" --argjson o "$OPENERS" '
+                    (.decisions // [])[]
+                    | select(.status == "in-effect" and .session == $s)
+                    | .decision
+                    | select(.kind == "judgment" and .outcome == "settled" and .state == $f and .subject.what == $w
+                        and .session.name == $s and .decider.kind == "session"
+                        and .decider.harness.source == "observed"
+                        and (.decider.harness.value as $h | ($h | length > 0) and ($o | index($h)) != null)
+                        and (.log_seq | type) == "number" and .log_seq < $n)
+                    | .basis[]? | select(.session == $s) | .id | strings' <<<"$DEC"); do
+                    target_said "$SESSION" "$q" "$OPENERS" "$t" && { ok=1; break; }
+                done
+            fi
+            [ -n "$ok" ] || printf '%s %s\n' "$seq" "$edge"
         done)
     fi
     [ -z "$OUT" ] && exit 0

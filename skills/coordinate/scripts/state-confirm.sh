@@ -186,7 +186,8 @@ finish() {
     lib_emit "$STATE_NAME" "$VERDICT" coord/record_confirm.json "$T/detail.json"
 }
 
-# --cited: a move the run's owner made after recording its decision passes.
+# --cited: a move the run's opener made after recording its decision, citing
+# its escalation target's answer, passes (coord-log.sh directed-since).
 OUT=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 --cited 2>/dev/null)
 case $? in
     0) ;;

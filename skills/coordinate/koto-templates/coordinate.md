@@ -5819,15 +5819,28 @@ need names both: `reserved-step transition <session> <state>`, the state being
 the one skipped. It goes to your escalation target, who decides it. When it
 reaches a person, the question they see asks for the outcome they want (go on
 past that state, or stop the run), never for an engine command to run: write
-nothing in the report that asks a person to run `koto` themselves. When the
-answer is to go on, message the session that owns the wedged run with the
-answer, the state to move past and who gave it. That session takes the move
-as its own step, on a run it opened itself: first it records a decision entry
-in that run naming the target state, `koto decisions record <its run> --kind
-judgment --outcome settled --subject "what=transition <target state>" --by
-session --reason "<the answer and who gave it>"`, then it runs `koto next <its
-run> --to <target state>`. The record checks pass a `--to` that cites such an
-entry and refuse one that cites none, or one on another session's run. You
+nothing in the report that asks a person to run `koto` themselves.
+
+The question that decides it is raised in the wedged run itself, by the
+session that opened that run, so koto routes it to that run's escalation
+target and records who answers. For a worker's run, message the worker to
+raise it; for your own run, raise it yourself. The raise is `shirabe question
+raise --in <the wedged run>` with no `--to`
+(`references/question-procedure.md`), with the options `go on to <target
+state>` and `stop the run`. A worker's question reaches you: a step reserved
+past you isn't yours to answer, so pass it up with `shirabe question pass-up
+<identity> --in {{SESSION_NAME}} --ground reserved-step`, adding `--to
+person:owner` when the need reads for a person. Once koto shows the answer
+`go on to <target state>`, the session that opened the run takes the move as
+its own step: it records a decision entry in that run, `koto decisions record
+<its run> --kind judgment --outcome settled --subject "what=transition <target
+state>" --by session --basis <its run>:<question id> --reason "on the
+escalation target's answer"`, then runs `koto next <its run> --to <target
+state>`. The basis carries the answer and who gave it, so the command holds
+none of the answer's text: never paste an answer into it, since it can hold
+quotes, `$(...)` or backticks your shell would run. The record checks pass a `--to` only when that entry was written by
+the harness that opened the run and cites a question the run raised, which
+its escalation target answered naming that state; they refuse any other. You
 never move another session's run yourself. Say in the next report up which
 step was skipped and on whose word.
 

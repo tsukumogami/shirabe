@@ -10,7 +10,8 @@
 #      plugin's coordinate.md);
 #   2. no directed transition anywhere in the run (coord-log.sh
 #      directed-since 0), since before koto 0.14.0 `koto next --to` skipped gates (koto#251),
-#      but one the run's owner made citing its own recorded decision (--cited);
+#      but one the run's opener made citing its own recorded decision on its
+#      escalation target's answer (--cited);
 #   3. the check's own capture, read from the log here, never taken as an
 #      argument: LAND, sealed at the latest entry into land, reading
 #      `permit <pr> <sha>`;
