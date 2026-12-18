@@ -201,41 +201,106 @@ eq "a --to is reported" 1 $rc
 case "$OUT" in *"hold->done"*) pass "the report names the edge" ;; *) fail "the report names the edge" "$OUT" ;; esac
 
 echo "== a directed transition that cites the run's own decision =="
-# --cited passes over a --to the run itself decided first: a settled judgment
-# recorded in this run, in the state it moved from, before the move, whose
-# subject is `transition <the state it moved to>`. Anything else is still
-# reported, and the check without --cited reports every --to as before.
-judge() { koto decisions record "$1" --kind judgment --outcome settled --subject "what=transition $2" \
-    --by session --reason "the escalation target's answer: go on past hold" >/dev/null 2>&1; }
+# --cited passes over a --to the run's opener decided on its escalation
+# target's word: a settled judgment recorded in this run, in the state it moved
+# from, before the move, whose subject is `transition <the state it moved to>`,
+# written by the harness that opened the run (the harness koto recorded when
+# the anchor that holds the run opened), and whose basis is a question this run
+# raised, which koto shows answered by its addressee's own harness (or by a
+# verified person, when a person is the addressee) with `go on to <that
+# state>`. Anything else is still reported, and the check without --cited
+# reports every --to as before.
+H_OPEN=cited-opener-0001 H_BOSS=cited-boss-00001 H_OTHER=cited-other-0001
+anchor() { # anchor <harness> [dispatcher anchor]: an agent-session anchor's name
+    if [ -n "${2:-}" ]; then KOTO_DISPATCHER_ANCHOR=$2 koto session anchor open --harness-session="$1" --source=startup
+    else koto session anchor open --harness-session="$1" --source=startup; fi 2>/dev/null | sed -n 's/^anchor=//p'
+}
+A_BOSS=$(anchor "$H_BOSS")
+A_OPEN=$(anchor "$H_OPEN" "$A_BOSS")
+A_OTHER=$(anchor "$H_OTHER" "$A_BOSS")
+[ -n "$A_BOSS" ] && [ -n "$A_OPEN" ] && [ -n "$A_OTHER" ] && pass "the boss, opener and other anchors open" \
+    || fail "the boss, opener and other anchors open" "[$A_BOSS] [$A_OPEN] [$A_OTHER]"
+opened() { # opened <session>: a run the opener's harness opened under its anchor
+    CLAUDE_CODE_SESSION_ID=$H_OPEN KOTO_ANCHOR=$A_OPEN start "$1" "$TPL" "found 3" && tick "$1" >/dev/null
+}
+ask() { # ask <session> <harness>: the run raises its wedged question to its dispatcher; prints its id
+    CLAUDE_CODE_SESSION_ID=$2 koto decisions record "$1" --kind escalate --outcome escalated --subject question=wedged \
+        --subject "text=Run $1 is wedged at hold. Go on to done, or stop the run?" --subject "recipient=anchor:$A_BOSS" \
+        --reason "the run refuses every step hold offers" 2>/dev/null | jq -r '.id // empty'
+}
+answer() { # answer <session> <question id> <text> <harness>: an answer recorded in the boss's anchor
+    CLAUDE_CODE_SESSION_ID=$4 koto decisions answer "$1" "$2" --in "$A_BOSS" --by session --text "$3" >/dev/null 2>&1
+}
+judge() { # judge <session> <target> <harness> [question id]: the transition decision, citing the question
+    set -- "$@" ""
+    CLAUDE_CODE_SESSION_ID=$3 koto decisions record "$1" --kind judgment --outcome settled --subject "what=transition $2" \
+        --by session --reason "the escalation target answered: go on to $2" ${4:+--basis "$1:$4"} >/dev/null 2>&1
+}
+cited() { bash "$CL" directed-since --session "$1" --from 0 --cited >/dev/null 2>&1; }
+# wedged <session> <answer text> <answering harness> <judging harness>: the whole
+# way forward, then the --to.
+wedged() {
+    local q
+    opened "$1" || return 1
+    q=$(ask "$1" "$H_OPEN") && [ -n "$q" ] || return 1
+    [ -z "$2" ] || answer "$1" "$q" "$2" "$3" || return 1
+    judge "$1" done "$4" "$q"
+    koto next "$1" --to done --no-cleanup >/dev/null 2>&1
+}
 SC=coordinate-cited-20260101T000010Z
-start "$SC" "$TPL" "found 3" && tick "$SC" >/dev/null
-judge "$SC" done
-koto next "$SC" --to done --no-cleanup >/dev/null 2>&1
-bash "$CL" directed-since --session "$SC" --from 0 --cited >/dev/null 2>&1; eq "a --to citing the run's own decision is accepted" 0 $?
+wedged "$SC" "go on to done" "$H_BOSS" "$H_OPEN" || fail "the cited run is set up"
+cited "$SC"; eq "a --to the opener decided on its target's answer is accepted" 0 $?
 bash "$CL" directed-since --session "$SC" --from 0 >/dev/null 2>&1; eq "  ... and still reported without --cited" 1 $?
+SH=coordinate-otherharness-20260101T000016Z
+wedged "$SH" "go on to done" "$H_BOSS" "$H_OTHER" || fail "the other-harness run is set up"
+cited "$SH"; eq "a decision another harness recorded in the run doesn't cite its --to" 1 $?
+SN=coordinate-noopener-20260101T000017Z
+CLAUDE_CODE_SESSION_ID=$H_OPEN start "$SN" "$TPL" "found 3" && tick "$SN" >/dev/null
+QN=$(ask "$SN" "$H_OPEN"); answer "$SN" "$QN" "go on to done" "$H_BOSS"; judge "$SN" done "$H_OPEN" "$QN"
+koto next "$SN" --to done --no-cleanup >/dev/null 2>&1
+cited "$SN"; eq "a run with no opener's harness recorded refuses the --to" 1 $?
+SM=coordinate-noharness-20260101T000018Z
+wedged "$SM" "go on to done" "$H_BOSS" "" || fail "the no-harness run is set up"
+cited "$SM"; eq "a decision with no harness behind it doesn't cite the --to" 1 $?
+SQ=coordinate-unanswered-20260101T000019Z
+wedged "$SQ" "" "" "$H_OPEN" || fail "the unanswered run is set up"
+cited "$SQ"; eq "a decision citing a question nobody answered doesn't cite the --to" 1 $?
+SB=coordinate-nobasis-20260101T000020Z
+opened "$SB"; judge "$SB" done "$H_OPEN"
+koto next "$SB" --to done --no-cleanup >/dev/null 2>&1
+cited "$SB"; eq "a decision citing no question doesn't cite the --to" 1 $?
+SA=coordinate-wronganswer-20260101T000021Z
+wedged "$SA" "go on to record_find" "$H_BOSS" "$H_OPEN" || fail "the wrong-answer run is set up"
+cited "$SA"; eq "an answer naming another state doesn't cite the --to" 1 $?
+SS=coordinate-stopanswer-20260101T000022Z
+wedged "$SS" "stop the run" "$H_BOSS" "$H_OPEN" || fail "the stop-answer run is set up"
+cited "$SS"; eq "an answer to stop the run doesn't cite the --to" 1 $?
+SF=coordinate-forgedanswer-20260101T000023Z
+wedged "$SF" "go on to done" "$H_OTHER" "$H_OPEN" || fail "the forged-answer run is set up"
+cited "$SF"; eq "an answer another harness wrote in the target's anchor doesn't cite the --to" 1 $?
 SU=coordinate-uncited-20260101T000011Z
-start "$SU" "$TPL" "found 3" && tick "$SU" >/dev/null
+opened "$SU"
 koto next "$SU" --to done --no-cleanup >/dev/null 2>&1
 OUT=$(bash "$CL" directed-since --session "$SU" --from 0 --cited 2>/dev/null); rc=$?
 eq "an uncited --to is refused" 1 $rc
 case "$OUT" in *"hold->done"*) pass "  ... naming its edge" ;; *) fail "  ... naming its edge" "$OUT" ;; esac
 SW=coordinate-wrongstate-20260101T000012Z
-start "$SW" "$TPL" "found 3" && tick "$SW" >/dev/null
-judge "$SW" record_find
+opened "$SW"
+QW=$(ask "$SW" "$H_OPEN"); answer "$SW" "$QW" "go on to done" "$H_BOSS"; judge "$SW" record_find "$H_OPEN" "$QW"
 koto next "$SW" --to done --no-cleanup >/dev/null 2>&1
-bash "$CL" directed-since --session "$SW" --from 0 --cited >/dev/null 2>&1; eq "a decision naming another state doesn't cite the --to" 1 $?
+cited "$SW"; eq "a decision naming another state doesn't cite the --to" 1 $?
 SL=coordinate-late-20260101T000013Z
-start "$SL" "$TPL" "found 3" && tick "$SL" >/dev/null
+opened "$SL"
+QL=$(ask "$SL" "$H_OPEN"); answer "$SL" "$QL" "go on to done" "$H_BOSS"
 koto next "$SL" --to done --no-cleanup >/dev/null 2>&1
-judge "$SL" done
-bash "$CL" directed-since --session "$SL" --from 0 --cited >/dev/null 2>&1; eq "a decision recorded after the --to doesn't cite it" 1 $?
+judge "$SL" done "$H_OPEN" "$QL"
+cited "$SL"; eq "a decision recorded after the --to doesn't cite it" 1 $?
 SO=coordinate-otherrun-20260101T000014Z
 SX=coordinate-decider-20260101T000015Z
-start "$SO" "$TPL" "found 3" && tick "$SO" >/dev/null
-start "$SX" "$TPL" "found 3" && tick "$SX" >/dev/null
-judge "$SX" done
+opened "$SO"; opened "$SX"
+QX=$(ask "$SX" "$H_OPEN"); answer "$SX" "$QX" "go on to done" "$H_BOSS"; judge "$SX" done "$H_OPEN" "$QX"
 koto next "$SO" --to done --no-cleanup >/dev/null 2>&1
-bash "$CL" directed-since --session "$SO" --from 0 --cited >/dev/null 2>&1; eq "a decision another session recorded doesn't cite this run's --to" 1 $?
+cited "$SO"; eq "a decision recorded in another run doesn't cite this run's --to" 1 $?
 
 echo "== provenance and live session =="
 S3=coordinate-demo-20260101T000002Z
