@@ -347,7 +347,7 @@ if [ -z "$WJ" ]; then
         [ "$AB" -gt 6 ] && AB=6
         if [ "$AB" -ge 2 ]; then
             rd_deadline "$AB" env -u RS_ONCE -u RS_ONCE_FIELDS "${RUNBASH[@]}" "$HERE/authority-refresh.sh" --session "$SESSION" --from-start \
-                > /dev/null 2> "$T/authority.err" 3>&- || echo "reconcile-pass: the start's authority read wasn't recorded" >&2
+                > /dev/null 2> /dev/null 3>&- || echo "reconcile-pass: the start's authority read wasn't recorded" >&2
         fi
     fi
     RUN_START=$("${RUNBASH[@]}" "$RD_COORD_LOG" run-start --session "$SESSION") || die "the run's start can't be read"

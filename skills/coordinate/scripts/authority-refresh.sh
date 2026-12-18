@@ -29,8 +29,8 @@
 #     failed, and leaves `accepted` as it was. A well-formed answer that
 #     isn't bound, or a lookup that never ran (niwa absent, no session id),
 #     appends nothing.
-# No gate, router or step decides from the entries; need-check.sh and
-# progress-view.sh read the baseline, and no step widens on it.
+# No gate, router or step decides from the entries; progress-view.sh
+# reads the baseline, and no step widens on it.
 #
 # Usage:
 #   authority-refresh.sh --session S                  make one read and record it
@@ -100,7 +100,7 @@ elif [ "$START" = 1 ]; then
         *) lib_die2 "cannot read session $SESSION's coord/posture.json: $(lib_scrub < "$A/detail.err" | head -3)" ;;
     esac
 else
-    bash "$HERE/posture-read.sh" --session "$SESSION" --no-seal --detail "$A/detail" > /dev/null 2> "$A/read.err" < /dev/null
+    bash "$HERE/posture-read.sh" --session "$SESSION" --no-seal --detail "$A/detail" > /dev/null 2> /dev/null < /dev/null
     jq -e 'type == "object"' "$A/detail" > /dev/null 2>&1 \
         || echo '{"grant_check": {"lookup": "failed", "why": "the posture read failed"}}' > "$A/detail"
 fi
