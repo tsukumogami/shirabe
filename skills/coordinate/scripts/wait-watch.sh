@@ -3,7 +3,7 @@
 # until something in the run needs a turn, prints one line naming it, and
 # exits. The harness's exit notification is the manager's turn; the manager
 # ticks the event the line names and arms the watcher again
-# (docs/designs/DESIGN-cf1-manager-wait.md).
+# (docs/designs/current/DESIGN-cf1-manager-wait.md).
 #
 # Blocking mode loops on koto slices: one `koto request watch --session S
 # --timeout-secs 60 --since <cursor>` at a time. Between slices, once the read

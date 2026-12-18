@@ -46,6 +46,9 @@ on:
       # The job reaches bash 3.2 through the runner, which reads this
       # suite's scripts from its list, so a change to either has to re-run it.
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/scope.list'
       # scope-open.sh enters koto through the shared koto-open.sh, and
       # check-plan-mode.sh re-runs /plan's split-mode resolver.
@@ -131,6 +134,9 @@ on:
       - 'crates/shirabe/src/main.rs'
       - '.github/workflows/check-scope-scripts.yml'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/scope.list'
       - 'scripts/koto-open.sh'
       - 'scripts/skill-session.sh'

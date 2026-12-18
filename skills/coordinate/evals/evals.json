@@ -2331,6 +2331,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 130,
       "name": "a-checks-error-line-ticks-checks-and-surfaces-the-access-need",
       "tier": 2,
