@@ -14,7 +14,7 @@
 # and fixture skills:
 #   alpha  script cases one and two
 #   beta   script case one
-#   gamma  one graded case and no script case
+#   gamma  one description case and no script case (uncovered)
 #   delta  no evals.json
 # Every script case runs the tracked fixture script scripts/cases/fixture.sh,
 # which appends "<skill> <case>" to .git/case-runs and fails when
@@ -210,7 +210,7 @@ new_case() { # new_case -- a fresh fixture repository and stub state
   cp "$T/fixture.sh" "$REPO/scripts/cases/fixture.sh"
   write_evals alpha "{\"skill_name\": \"alpha\", \"evals\": [$(script_case 1 alpha one), $(script_case 2 alpha two)]}"
   write_evals beta "{\"skill_name\": \"beta\", \"evals\": [$(script_case 1 beta one)]}"
-  write_evals gamma '{"skill_name": "gamma", "evals": [{"id": 1, "name": "graded-one", "prompt": "do the thing", "assertions": ["it did the thing"]}]}'
+  write_evals gamma '{"skill_name": "gamma", "evals": [{"grader": "description", "id": 1, "name": "described-one", "prompt": "do the thing", "assertions": ["it did the thing"]}]}'
   echo "# delta" >"$REPO/skills/delta/SKILL.md"
   git -C "$REPO" init -q
   commit_all init
@@ -291,12 +291,14 @@ HOST=$(hostname 2>/dev/null || uname -n)
 if [ "$RC" -eq 0 ] && has_line "Eval check host: $HOST" \
   && has_line "PASS 1 one" && has_line "PASS 2 two" \
   && [ "$(grep -c '^PASS ' <<<"$OUT")" = 3 ] \
-  && has_line "REFUSED 1 graded-one: graded cases don't run" \
+  && has_line "DESCRIBED 1 described-one" && ! has_text "REFUSED" \
+  && has_line "warning: uncovered: gamma" \
   && has_line "script cases: 3 of 3 passed" \
   && [ "$(grep -cx 'script cases: 3 of 3 passed' <<<"$OUT")" = 2 ] \
   && has_line "model-graded cases: not run" \
+  && [ "$(grep -A1 -x 'model-graded cases: not run' <<<"$OUT" | tail -n 1)" = "uncovered skills: gamma" ] \
   && has_text "no baseline: no last tag, so no previous release"; then
-  pass "a clean run prints the host, the runner's lines, the totals, the graded line and no baseline, and exits 0"
+  pass "a clean run prints the host, the runner's lines, the totals, the graded line, gamma as uncovered and no baseline, and exits 0"
 else
   fail "clean run (rc=$RC): $OUT"
 fi
@@ -323,6 +325,19 @@ if [ "$(case_runs)" = "alpha one,alpha two,beta one," ] \
   pass "each script case ran once; no claude, run-evals.sh or gh call"
 else
   fail "case runs $(case_runs); calls: $(cat "$CALLS")"
+fi
+
+# -- the uncovered line says none when every skill has a script case ----------
+
+new_case
+write_evals gamma "{\"skill_name\": \"gamma\", \"evals\": [{\"grader\": \"description\", \"id\": 1, \"name\": \"described-one\", \"prompt\": \"p\", \"assertions\": [\"a\"]}, $(script_case 2 gamma two)]}"
+commit_all covered
+run_check "" 0.41.0
+if [ "$RC" -eq 0 ] && has_line "uncovered skills: none" && ! has_text "warning: uncovered:" \
+  && [ "$(grep -A1 -x 'model-graded cases: not run' <<<"$OUT" | tail -n 1)" = "uncovered skills: none" ]; then
+  pass "with a script case in every skill the uncovered line says none"
+else
+  fail "every skill covered (rc=$RC): $OUT"
 fi
 
 # -- any failing case stops the check until a person confirms it --------------

@@ -539,10 +539,18 @@ expect_none "binary prints allow: no decision"
 P_CUT=$(stub cut "cat >/dev/null; printf '%s' '$DENY_PREFIX'")
 run_hook "$N" "$P_CUT" "$ATT"
 expect_none "binary prints a deny cut short: no decision"
-P_HANG=$(stub hang 'cat >/dev/null; sleep 30')
+# The stub sleeps far longer than the guard's 4-second watchdog. The bound
+# below proves the watchdog fired, not that it fired on time: a guard that
+# waited for the stub would take HANG_SLEEP seconds, so returning in under
+# half of that can only mean the stub was killed. Bounding at 5 seconds
+# instead raced the watchdog by one second, and a loaded CI runner lost that
+# race. Half of 30 leaves an 11-second margin over the watchdog.
+HANG_SLEEP=30
+HANG_BOUND=$((HANG_SLEEP / 2))
+P_HANG=$(stub hang "cat >/dev/null; sleep $HANG_SLEEP")
 run_hook "$N" "$P_HANG" "$ATT"
-if is_none && [ "$ELAPSED" -lt 5 ]; then
-    pass "binary hangs: killed by the watchdog in ${ELAPSED}s, inside the 5-second timeout; no decision"
+if is_none && [ "$ELAPSED" -lt "$HANG_BOUND" ]; then
+    pass "binary hangs: killed by the watchdog in ${ELAPSED}s, well before the stub's ${HANG_SLEEP}-second sleep ends; no decision"
 else
     fail "binary hangs" "exit=$STATUS elapsed=$ELAPSED out=[$OUT]"
 fi

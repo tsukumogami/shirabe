@@ -21,9 +21,12 @@
 #            stopped or failed, and the listing shows no live pid; the
 #            listing's state isn't read), niwa still
 #            listing the instance by that name and path;
-#         3. re-inventory the instance (teardown-inventory.sh, unsealed);
-#            anything but durable refuses;
-#         4. preserve, into <archive>/<UTC date>-<topic>-<job id>/: every
+#         3. read no inventory of the instance: niwa decides whether it may
+#            go, at the ask under --cleanup and at `niwa destroy`'s own loss
+#            scan otherwise. The template runs only `run --cleanup`; the
+#            plain form, with its destroy and `claude rm` steps below, is
+#            kept for the suites that exercise it;
+#         4. preserve, into <archive>/<topic>-<job id>/: every
 #            Claude Code project directory of the instance, whole, into
 #            claude-projects/<directory name>/ (below), the job's
 #            state.json, timeline.jsonl and tmp/, and every koto session
@@ -86,9 +89,19 @@
 #         7. confirm `niwa list --json` no longer shows the instance and
 #            `claude agents --json --all` no longer shows the job.
 #       RESULT in the archive says `done`, or why the pass stopped once the
-#       archive exists. A rerun on the same UTC day reuses the day's archive
-#       directory; one on a later day makes a second, and `confirm` then
-#       reports that it can't find a single archive.
+#       archive exists. The archive's name carries no date, so a pass run
+#       again after one stopped (at the ask, say), on any day, finds it:
+#       a directory that checks whole (a MANIFEST, a MANIFEST.sha256 holding
+#       its digest, every file it lists at its size) is reused and copied
+#       over, so a file that grew is copied again and the MANIFEST and its
+#       digest are rewritten, and an entry for a file the instance no longer
+#       holds stays. One that doesn't check is moved to `<name>.partial-<n>`
+#       (the lowest n not taken), nothing in it deleted, and a fresh archive is
+#       built beside it. An archive an older pass named with the UTC date in
+#       front (`<date>-<topic>-<job id>`) is found and reused the same way,
+#       keeping its name. The README says the day the archive was first taken
+#       and the job id. `confirm` finds the one archive of the topic and job,
+#       and reports that it can't when there are several.
 #       Steps 1 to 4 remove nothing, so a failure there is `refused`; a
 #       failure from step 5 on is `incomplete`, naming the step.
 #
@@ -100,7 +113,10 @@
 #       none carries one outside it, so a sibling instance whose name extends
 #       this one's is never swept in. Each is entered with `cd -P` and its
 #       physical path checked, and its files are listed with `find -type f`,
-#       which never follows a symbolic link: a link is skipped. The README
+#       which never follows a symbolic link: a link is skipped, and none is
+#       read through. Every link found in a project directory, a koto session
+#       or the job's tmp/ is recorded in the MANIFEST as `link <sha256 of its
+#       text> <path>`. The README
 #       lists every directory taken, every one skipped with its reason
 #       (`cwd outside the instance`, or a directory that is itself a link)
 #       and every link skipped inside one. The verdict's transcript must be
@@ -130,9 +146,14 @@
 #       Removed mode, when the verdict says `removed yes` (the unit was torn
 #       down outside the pass; teardown-handoff.sh): the instance name is
 #       `-` and the job line may be `job -`. Step 2 checks the pull requests
-#       and the handoff comment as above, then that niwa lists no instance
-#       at the path or for the topic and Claude Code lists no job there (a
-#       listing that can't be read refuses); there is no job or instance to
+#       and the handoff comment as above, then that the worker is gone as
+#       worker-join.sh reads it for the cap count (wj_liveness over the
+#       record's holding, live or unknown refusing), its instance directory
+#       is off the disk (wj_instance_dirs finds none and the path isn't a
+#       directory), no Claude Code job paired with it is still running
+#       (wj_jobs_clear; a jobs read that fails refuses too), niwa lists no
+#       instance at the path and Claude Code lists no job there (a listing
+#       that can't be read refuses); there is no job or instance to
 #       re-read and step 3 is skipped. Step 4 preserves what survives (the
 #       project directories, as above, and koto sessions by
 #       execution_dir), 4a captures as above, and RESULT says done: steps 5
@@ -170,6 +191,64 @@
 #       at all); a branch that gained a commit refuses. The rest of the pass
 #       is the one its mode runs, and the README's Merged pull request line
 #       says none. A branch line anywhere but beside `pr none` refuses.
+#   teardown-pass.sh run --cleanup --session <s> --keyseal <keyseal:seq:sha256>
+#       The same pass with niwa's own answer in place of the coordinator's
+#       (docs/designs/current/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
+#       and 4a are as above, and steps 5 to
+#       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
+#       and reads the removed, held or could-not-check answer. Removed (exit 0)
+#       is confirmed against both listings, and RESULT says done. Could-not-
+#       check (11) ends the pass `incomplete at ask`, exit 5, the unit left
+#       live and asked again on a later pass; a defect (12) ends it `incomplete
+#       at ask`, exit 2, with its entry already on the record.
+#       Before the first ask, unit-files.sh adds the files the unit's pull
+#       requests carry to coord/unit_files/<topic>, the list an act that has to
+#       commit uncommitted work reads.
+#       A held answer (10) is put on the record by teardown-ask.sh, naming
+#       each held item, and gets one round of acts (teardown-act.sh: a release
+#       on a merged pull request's proof, a push to the URL the unit's row
+#       recorded, a commit of uncommitted work first, or `niwa stop` on the
+#       unit's own session; nothing for an item the coordinator didn't cause
+#       or a unit whose dispatch id niwa's listing doesn't match) and then one
+#       more ask, never a third. That answer ends the act: removed is
+#       confirmed as above, and when no act ran, or none succeeded, the pass
+#       ends `incomplete at ask` (exit 2) naming the items, without a second
+#       ask. An act that could not read what a clone holds (teardown-act.sh
+#       exit 5) ends it `incomplete at ask`, exit 5, as a could-not-check:
+#       nothing more is done, nothing is removed, and the unit is asked again
+#       on a later pass. Like niwa's could-not-check this is bounded: the third
+#       such pass in a row writes one `Teardown defect:` entry and ends
+#       incomplete, exit 2 (coord/teardown_unchecked/<unit>.json holds the
+#       count; a pass that ends removed or kept resets it). A second held answer after the acts goes on to the accounting
+#       (account_and_discard): each held item gets a reason or none. A commits
+#       item has one when its pull request, read again from GitHub, merged at
+#       the verdict's commit and its head is the branch's head (the merged
+#       diff carries the item's changes, a squash included); an untracked file
+#       or a stash has one when the unit's record (coord/unit_files/<topic>)
+#       names no deliverable for it. That list must have been refreshed by
+#       this pass and be readable: when it wasn't (unit-files.sh failed) or
+#       can't be read, no untracked file or stash is called scratch, and the
+#       pass ends `incomplete at ask`, exit 5, as a could-not-check, with
+#       nothing discarded, counted toward the same three as above. With a reason for every item the accounting
+#       is a `Teardown accounting:` entry and coord/teardown_judgment.json, the
+#       unpushed commits are bundled into <archive>/bundles/<repo>.bundle, and
+#       niwa is asked with --discard-unpushed (lineage and bundles checked by
+#       teardown-ask.sh: a lineage mismatch is exit 13 there and asks nothing,
+#       and the pass ends incomplete at ask, exit 2). Any item with no reason:
+#       nothing is discarded, one `Teardown kept:` entry names each, and the
+#       pass ends `kept at ask` with exit 4, the unit on disk. A forced ask
+#       that is refused or leaves items, a third consecutive could-not-check,
+#       and a defect already on the record for the same answer end incomplete
+#       (exit 2) after one `Teardown defect:` entry per unit and cause. A worker whose job is still running at step 2 is live:
+#       the pass records that, exits 3 and asks niwa nothing.
+#       A verdict that says `job -` beside a named instance (Claude Code
+#       lists no job for it: the worker's session was removed by hand) is
+#       run only with --cleanup. Nothing is archived; the ask goes ahead and
+#       niwa decides, so the answer is removed (its agent entry
+#       `already-gone`) or held, with the unpushed commit named, as for any
+#       other unit. A job listed in the instance by then refuses the pass.
+#       `niwa destroy` and `claude rm` are never run. With a removed verdict
+#       the flag changes nothing: that pass removes nothing.
 #   teardown-pass.sh confirm --session <s>
 #       The teardown_confirm state's default action: reads the verdict the
 #       same way, both listings, and the archive (RESULT says done, the
@@ -207,11 +286,19 @@
 #       the pass.
 #
 # Output (run): progress lines, then one last line `teardown-pass: done
-# <archive>`, `teardown-pass: refused: <why>` or `teardown-pass: incomplete at
-# <step>: <why>`. File contents are never printed, only paths and hashes.
+# <archive>`, `teardown-pass: refused: <why>`, `teardown-pass: incomplete at
+# <step>: <why>` or, with --cleanup, `teardown-pass: live: <why>`. File contents are never printed, only paths and hashes.
 #
 # Exit codes (run): 0 done; 1 refused, nothing removed; 2 incomplete, after
-# the destroy began; 64 usage. An incomplete destroy, niwa's refusal among
+# the destroy began (with --cleanup: the ask or a later step ended with a
+# defect, a lineage that didn't match, or a failed step); 3 live (--cleanup
+# only: the worker's job is still running, so a record entry says so, niwa is
+# not asked and nothing is archived); 4 kept (--cleanup only: a held item has
+# no reason to be discarded, the unit stays on disk with a `Teardown kept:`
+# finding); 5 asked again later (--cleanup only: niwa could not check the
+# instance and the third consecutive could-not-check is not yet reached, or
+# an act could not read what a clone holds (teardown-act.sh exit 5); the
+# unit is left live); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
@@ -234,12 +321,17 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # The collection it shares with the capture after a removal.
 # shellcheck source=archive-common.sh
 . "$HERE/archive-common.sh"
+# Whether a removed unit's worker is gone, as the cap count reads it.
+# shellcheck source=worker-join.sh
+declare -F wj_open >/dev/null || . "$HERE/worker-join.sh"
 
 KOTO="${KOTO:-koto}"
 GH="${GH:-gh}"
 NIWA="${NIWA:-niwa}"
 CLAUDE_CLI="${CLAUDE_CLI:-claude}"
 CLAUDE_HOME="${TEARDOWN_CLAUDE_HOME:-$HOME/.claude}"
+# The jobs worker-join.sh pairs with the worker are this Claude home's.
+DC_CLAUDE_HOME=$CLAUDE_HOME
 KOTO_SESSIONS="${TEARDOWN_KOTO_SESSIONS:-$HOME/.koto/sessions}"
 ARCHIVE_ROOT="${TEARDOWN_ARCHIVE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive}"
 FETCH_SECS="${TEARDOWN_FETCH_SECS:-8}"
@@ -255,19 +347,20 @@ usage() { sed -n '/^# Usage:/,/^# Output (run)/p' "$0" | sed 's/^# \{0,1\}//' >&
 
 MODE="${1:-}"
 [ $# -gt 0 ] && shift
-SESSION="" WANT_KS="" WANT_TOPIC=""
+SESSION="" WANT_KS="" WANT_TOPIC="" CLEANUP=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION="$2"; shift 2 ;;
         --keyseal) [ $# -ge 2 ] || usage; WANT_KS="$2"; shift 2 ;;
         --topic) [ $# -ge 2 ] || usage; WANT_TOPIC="$2"; shift 2 ;;
+        --cleanup) CLEANUP=1; shift ;;
         *) usage ;;
     esac
 done
 case "$MODE" in
     run) [ -n "$WANT_KS" ] && [ -z "$WANT_TOPIC" ] || usage ;;
-    confirm) [ -z "$WANT_KS" ] && [ -z "$WANT_TOPIC" ] || usage ;;
-    check) [ -z "$WANT_KS" ] && dc_valid_topic "$WANT_TOPIC" || usage ;;
+    confirm) [ -z "$WANT_KS" ] && [ -z "$WANT_TOPIC" ] && [ "$CLEANUP" = 0 ] || usage ;;
+    check) [ -z "$WANT_KS" ] && [ "$CLEANUP" = 0 ] && dc_valid_topic "$WANT_TOPIC" || usage ;;
     *) usage ;;
 esac
 [ -n "$SESSION" ] || usage
@@ -305,15 +398,19 @@ read_verdict() {
     DISPATCH=$(sed -n '/^dispatch /{s///p;q;}' <<<"$v")
     KS=$(printf '%s\n' "$v" | sed -n 's/^keyseal //p' | tail -1)
     # Removed mode: the verdict says the unit was torn down outside the pass.
-    # Only beside `removed yes` may the instance name be `-` and the job line
-    # be `job -`, and then the name must be `-`: nothing is destroyed, so no
-    # name is ever built into a command.
+    # Only beside `removed yes` may the instance name be `-`, and then the name
+    # must be `-`: nothing is destroyed, so no name is ever built into a
+    # command. `job -` stands beside either kind of verdict: for a removed one
+    # no session survived, and for one whose instance is still there (a worker
+    # whose Claude session was removed by hand) Claude Code lists no job for
+    # it. Such a unit is torn down by the one ask alone, so the pass runs it
+    # only with --cleanup (checked at the run's start).
     REMOVED=0 NOJOB=0 PR_NONE=0
     grep -qx 'removed yes' <<<"$v" && REMOVED=1
     if [ "$REMOVED" = 1 ]; then
         [ "$INAME" = - ] || { echo "a removed verdict names an instance [$INAME]; it must be -" >"$T/why"; return 1; }
-        grep -qx 'job -' <<<"$v" && { NOJOB=1 JOB="" SID=""; }
     fi
+    grep -qx 'job -' <<<"$v" && { NOJOB=1 JOB="" SID=""; }
     # `pr none`: nothing of the unit merged. It stands only as the one pr
     # line, either beside `removed yes` and `handoff none` (shirabe#1833),
     # or beside a handoff link and a `branch` line, for a unit that ended
@@ -385,6 +482,68 @@ destroy_reason() {
 }
 
 # ---------------------------------------------------------------------------
+# archive_whole <archive>: 0 when every MANIFEST line's file is in the
+# archive at its size (a `link` line names no file and is skipped); 1 with the
+# first that isn't on stdout; 2 when the archive can't be listed, 3 when the
+# join can't run, the cause on stderr. One listing of every file's size (find
+# never follows a link, so a link is no file) and one awk over it and the
+# MANIFEST: no process per file, whatever the archive holds. It writes
+# $T/sizes, the checks' scratch.
+# shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
+archive_whole() {
+    local st
+    # wc -c takes a regular file's size from fstat on GNU and BSD alike,
+    # and is on the restricted PATH the tests run under, which stat isn't.
+    # Each batch prints `<padding><bytes> ./<path>` per file and, past
+    # one file, a `<bytes> total` line no path collides with.
+    (cd "$1" && find . -type f -exec wc -c {} +) >"$T/sizes" || return 2
+    # Each MANIFEST line is `<sha256> <bytes> <path>`; a path may hold
+    # spaces, so both inputs split at their leading fields only.
+    awk '
+        FILENAME == ARGV[1] { sub(/^ +/, ""); i = index($0, " "); size[substr($0, i + 1)] = substr($0, 1, i - 1); next }
+        /^link / { next }
+        {
+            rel = $0
+            if (!sub(/^[^ ]+ [^ ]+ /, "", rel) || rel == "") next
+            if (!(("./" rel) in size)) { print rel " is missing from the archive"; bad = 1; exit }
+            if (size["./" rel] != $2) { print rel " in the archive is not the size the MANIFEST records"; bad = 1; exit }
+        }
+        END { exit bad }
+    ' "$T/sizes" "$1/MANIFEST"
+    st=$?
+    [ "$st" -le 1 ] && return "$st"
+    return 3
+}
+
+# archive_check <archive>: 0 when the directory is a whole archive: a
+# MANIFEST, the MANIFEST.sha256 recording its digest, and every file the
+# MANIFEST lists present at its size. 1 with the reason in $T/why. The run
+# reads an earlier pass's directory with it; confirm has its own deadline.
+archive_check() {
+    [ -s "$1/MANIFEST" ] || { echo "it has no MANIFEST" >"$T/why"; return 1; }
+    [ -s "$1/MANIFEST.sha256" ] || { echo "it has no MANIFEST.sha256" >"$T/why"; return 1; }
+    [ "$(sha256 <"$1/MANIFEST")" = "$(cut -d' ' -f1 "$1/MANIFEST.sha256")" ] \
+        || { echo "its MANIFEST is not the one recorded in MANIFEST.sha256" >"$T/why"; return 1; }
+    archive_whole "$1" >"$T/whole" 2>"$T/whole.err"
+    case $? in
+        0) return 0 ;;
+        1) head -1 "$T/whole" >"$T/why" ;;
+        *) echo "its files could not be checked" >"$T/why" ;;
+    esac
+    return 1
+}
+
+# find_archives: every archive directory of this topic and job under the
+# archive root, one path per line: the one the pass names now,
+# <topic>-<job>, and those an earlier pass named with a UTC date in front. A
+# name with anything after the job id (`.partial-<n>`) is neither.
+find_archives() {
+    if [ -d "$ARCHIVE_ROOT/$TOPIC-$JOB" ] || [ -L "$ARCHIVE_ROOT/$TOPIC-$JOB" ]; then printf '%s\n' "$ARCHIVE_ROOT/$TOPIC-$JOB"; fi
+    ls -d "$ARCHIVE_ROOT"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$TOPIC-$JOB" 2>/dev/null
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     # verdict <word> <why>: confirm stores the reason and seals the word;
     # check stores and seals nothing, and answers by its exit code.
@@ -402,36 +561,6 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
         bash "$DC_COORD_LOG" seal --session "$SESSION" --state teardown_confirm --token "$word" || { say "cannot seal the verdict"; exit 2; }
         exit 0
     }
-    # archive_whole <archive>: 0 when every MANIFEST line's file is in the
-    # archive at its size; 1 with the first that isn't on stdout; 2 when the
-    # archive can't be listed, 3 when the join can't run, the cause on
-    # stderr. One listing of every file's size (find never follows a link, so
-    # a link is no file) and one awk over it and the MANIFEST: no process per
-    # file, whatever the archive holds. It writes $T/sizes, confirm's scratch.
-    # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
-    archive_whole() {
-        local st
-        # wc -c takes a regular file's size from fstat on GNU and BSD alike,
-        # and is on the restricted PATH the tests run under, which stat isn't.
-        # Each batch prints `<padding><bytes> ./<path>` per file and, past
-        # one file, a `<bytes> total` line no path collides with.
-        (cd "$1" && find . -type f -exec wc -c {} +) >"$T/sizes" || return 2
-        # Each MANIFEST line is `<sha256> <bytes> <path>`; a path may hold
-        # spaces, so both inputs split at their leading fields only.
-        awk '
-            FILENAME == ARGV[1] { sub(/^ +/, ""); i = index($0, " "); size[substr($0, i + 1)] = substr($0, 1, i - 1); next }
-            {
-                rel = $0
-                if (!sub(/^[^ ]+ [^ ]+ /, "", rel) || rel == "") next
-                if (!(("./" rel) in size)) { print rel " is missing from the archive"; bad = 1; exit }
-                if (size["./" rel] != $2) { print rel " in the archive is not the size the MANIFEST records"; bad = 1; exit }
-            }
-            END { exit bad }
-        ' "$T/sizes" "$1/MANIFEST"
-        st=$?
-        [ "$st" -le 1 ] && return "$st"
-        return 3
-    }
     read_verdict || verdict teardown-incomplete "$(cat "$T/why")"
     if [ "$MODE" = check ]; then
         [ "$TOPIC" = "$WANT_TOPIC" ] || verdict teardown-incomplete "the verdict is for $TOPIC, not $WANT_TOPIC"
@@ -441,8 +570,14 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'type == "array" and (any(.[]; .name == $n or .path == $p) | not)' >/dev/null \
         || verdict teardown-incomplete "niwa still lists $INAME"
     AG=$(agents) || { say "claude agents could not be read"; exit 2; }
-    printf '%s' "$AG" | jq -e --arg j "$JOB" 'type == "array" and (any(.[]; .id == $j) | not)' >/dev/null \
-        || verdict teardown-incomplete "claude agents still lists job $JOB"
+    if [ "$NOJOB" = 1 ]; then
+        # No job was ever listed for the instance: none may be listed in it now.
+        printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; .cwd | in_dir($p)) | not)' >/dev/null \
+            || verdict teardown-incomplete "claude agents lists a job in $IPATH"
+    else
+        printf '%s' "$AG" | jq -e --arg j "$JOB" 'type == "array" and (any(.[]; .id == $j) | not)' >/dev/null \
+            || verdict teardown-incomplete "claude agents still lists job $JOB"
+    fi
     # A `pr none` verdict's reason ends saying so, which state-holding.sh
     # --retire reads to say the pull request had not merged and to retire a
     # holding that ended with no pull request: the row alone can't tell,
@@ -461,9 +596,13 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
         # reason's prefix is the marker state-holding.sh --retire reads.
         [ "$NOJOB" = 1 ] && verdict teardown-confirmed "removed outside the run: the unit was removed outside the pass and no session of it survived to archive$NOMERGE"
     fi
-    ls -d "$ARCHIVE_ROOT"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$TOPIC-$JOB" >"$T/arch" 2>/dev/null
+    # An instance that stood with no Claude Code job (its session was removed
+    # by hand) has nothing to archive and is gone: niwa removed it.
+    [ "$NOJOB" = 1 ] && [ "$REMOVED" = 0 ] && verdict teardown-confirmed "the instance is gone; it had no Claude Code job, so nothing was archived$NOMERGE"
+    find_archives >"$T/arch"
     [ "$(wc -l <"$T/arch" | tr -d ' ')" = 1 ] || verdict teardown-incomplete "no single archive for $TOPIC and job $JOB under $ARCHIVE_ROOT; only this run's own teardown pass archive is read, an archive left by a teardown outside the run is not, and a removed verdict still needs the pass"
     ARCH=$(cat "$T/arch")
+    [ ! -L "$ARCH" ] || verdict teardown-incomplete "the archive is a symbolic link"
     case "$(head -1 "$ARCH/RESULT" 2>/dev/null)" in done*) ;; *) verdict teardown-incomplete "the archive's RESULT doesn't say done" ;; esac
     [ -s "$ARCH/MANIFEST" ] || verdict teardown-incomplete "the archive has no MANIFEST"
     # The MANIFEST is the one the pass wrote once every copy matched its
@@ -495,6 +634,9 @@ fi
 say "reading the verdict"
 read_verdict || refused "$(cat "$T/why")"
 [ "$KS" = "$WANT_KS" ] || refused "the key seal handed over is not the session's current verdict"
+# A verdict with no job beside a named instance has no job to remove: only the
+# one ask can tear it down.
+[ "$NOJOB" = 0 ] || [ "$REMOVED" = 1 ] || [ "$CLEANUP" = 1 ] || refused "a verdict with no job is torn down only with --cleanup"
 ROOT=$(dc_workspace_root) || refused "no workspace root found"
 
 STEP=facts
@@ -532,18 +674,48 @@ fi
 if [ "$REMOVED" = 1 ]; then
     # Removed mode: the unit is already gone. Check that it is (neither
     # listing names it; a listing that can't be read refuses), then preserve
-    # what survives. There is no job to check and no instance to inventory,
+    # what survives. There is no job to check and no instance to read,
     # and nothing below this branch destroys or removes anything.
-    NL=$(niwa_list) || refused "niwa list could not be read"
+    # Whether the worker is gone is worker-join.sh's answer, as the seal read
+    # it: live or unknown refuses, and gone still needs the instance
+    # directory off the disk and no paired Claude Code job running here.
+    wj_open "$T" || refused "the niwa listing step could not be opened"
+    rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+    HOLD=$(wj_holding_of "$TOPIC" "$rows")
+    live=$(wj_liveness "$HOLD" "$(wj_claimed_of "$TOPIC" "$rows")") || refused "the holding for $TOPIC can't be read against niwa's listing"
+    case "$(printf '%s' "$live" | jq -r '.liveness // ""')" in
+        gone) ;;
+        live) refused "niwa lists an instance for $TOPIC ($(printf '%s' "$live" | jq -r '.row | "session \(.session_name // "-"), instance \(.name // "-")"'))" ;;
+        *) refused "whether the worker of $TOPIC is gone can't be told from niwa's listing ($(printf '%s' "$live" | jq -r '.reason // ""'))" ;;
+    esac
+    wj_listing "$ROOT" >/dev/null
+    [ "$WJ_OUTCOME" = good ] && NL=$(cat "$WJ_LISTING") || refused "niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg p "$IPATH" 'type == "array" and (any(.[]; .path == $p) | not)' >/dev/null \
         || refused "niwa lists an instance at $IPATH"
-    printf '%s' "$NL" | jq -r '.[] | .session_name | strings' >"$T/niwa-sessions"
-    while IFS= read -r n; do
-        dc_session_matches "$TOPIC" "$n" && refused "niwa lists an instance for $TOPIC (session $n)"
-    done <"$T/niwa-sessions"
+    if dirs=$(wj_instance_dirs "$HOLD"); then
+        refused "niwa lists no instance for $TOPIC, but its instance directory ${dirs%%$'\n'*} is still on disk"
+    fi
+    [ -d "$IPATH" ] && refused "niwa lists no instance for $TOPIC, but $IPATH is still on disk"
+    wj_jobs_clear "$HOLD"
+    case $? in
+        0) ;;
+        1) refused "a Claude Code job of $TOPIC's worker is still running on this host" ;;
+        *) refused "the Claude Code jobs of $TOPIC's worker could not be read" ;;
+    esac
     AG=$(agents) || refused "claude agents could not be read"
     printf '%s' "$AG" | jq -e --arg p "$IPATH" --arg j "$JOB" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; (.cwd | in_dir($p)) or ($j != "" and .id == $j)) | not)' >/dev/null \
         || refused "claude agents lists a job for $IPATH"
+elif [ "$NOJOB" = 1 ]; then
+    # The instance stands and Claude Code lists no job for it, as when the
+    # worker's session was removed by hand. Only the one ask can remove it
+    # (the destroy path removes the job too), and niwa decides whether the
+    # instance may go. A job listed there now is not what the verdict read.
+    AG=$(agents) || refused "claude agents could not be read"
+    printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'type == "array" and (any(.[]; .cwd | in_dir($p)) | not)' >/dev/null \
+        || refused "claude agents lists a job for $IPATH, which the verdict says has none"
+    NL=$(niwa_list) || refused "niwa list could not be read"
+    printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" '[.[] | select(.name == $n or .path == $p)] | length == 1 and .[0].name == $n and .[0].path == $p' >/dev/null \
+        || refused "niwa no longer lists $INAME at $IPATH"
 else
     AG=$(agents) || refused "claude agents could not be read"
     printf '%s' "$AG" | jq -e --arg j "$JOB" --arg p "$IPATH" --arg s "$SID" \
@@ -551,20 +723,31 @@ else
         || refused "job $JOB is no longer the job of $IPATH with session $SID"
     # Finished by the same reading as the verdict's: the listing's state is
     # activity on current Claude Code, so it isn't read.
-    WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(printf '%s' "$AG" | jq -c --arg j "$JOB" '[.[] | select(.id == $j)][0]')") \
-        || refused "job $JOB is no longer finished: $WHY"
+    if ! WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(printf '%s' "$AG" | jq -c --arg j "$JOB" '[.[] | select(.id == $j)][0]')"); then
+        # dc_job_finished fails for a worker still running (a live pid, or a
+        # state file that reads working) and for a job it can't read (a bad
+        # id, row or pid, a missing or unreadable state file, a state it
+        # doesn't know). Only the first is live; the rest refuse as before.
+        case "$WHY" in *" is still running (pid "* | *" reads working") LIVE=1 ;; *) LIVE=0 ;; esac
+        if [ "$CLEANUP" = 1 ] && [ "$LIVE" = 1 ]; then
+            # A worker that is still running is live, not a defect and not a
+            # question: the pass records it, asks niwa nothing, archives
+            # nothing and leaves the unit as it is for a later pass.
+            printf 'Teardown live: the worker of %s (job %s) is still running, so the pass left instance %s and its session as they were and asked niwa nothing. It is not a defect; a later pass looks again. No question was raised.\n' \
+                "$TOPIC" "$JOB" "$INAME" >"$T/live.entry"
+            bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/live.entry" </dev/null >"$T/live.out" 2>"$T/live.err" \
+                || say "no record entry for the live unit: $(tail -n 1 "$T/live.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+            say "live: $(printf '%s' "$WHY" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"
+            exit 3
+        fi
+        refused "job $JOB is no longer finished: $WHY"
+    fi
     NL=$(niwa_list) || refused "niwa list could not be read"
     printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" '[.[] | select(.name == $n or .path == $p)] | length == 1 and .[0].name == $n and .[0].path == $p' >/dev/null \
         || refused "niwa no longer lists $INAME at $IPATH"
-
-    STEP=inventory
-    say "re-inventorying $IPATH"
-    bash "$HERE/teardown-inventory.sh" --topic "$TOPIC" --instance "$IPATH" >"$T/inv" 2>&1
-    case $? in
-        0) ;;
-        1) refused "the instance holds unique material now: $(grep -m1 '^unique' "$T/inv")" ;;
-        *) refused "the inventory reads an error: $(grep -m1 '^error' "$T/inv" || tail -1 "$T/inv")" ;;
-    esac
+    # niwa's own scan decides whether the instance may go: the ask under
+    # --cleanup, `niwa destroy`'s loss scan otherwise. The coordinator reads
+    # no inventory of its own.
 fi
 
 # send_retired: the retired event (step 4a's), from what the pass already
@@ -612,17 +795,326 @@ no_handoff_entry() {
     say "recorded the entry standing in for the handoff link"
 }
 
+PASSID="$(date +%s)-$$-$RANDOM"
+# ask_niwa [--after-acts | --discard-unpushed ...]: one teardown-ask.sh run;
+# sets ARC and ASKLINE. Every ask of one pass carries the pass's id, so two
+# could-not-check answers in it count once.
+ask_niwa() {
+    say "asking niwa to clean up $INAME"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    ARC=$?
+    ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
+    ASKLINE=${ASKLINE#teardown-ask: }
+}
+
+# act_on_held: teardown-act.sh once, for the items niwa named, with the
+# verdict's own facts. Sets ACRC and ACTLINE.
+act_on_held() {
+    local a=(--session "$SESSION" --instance "$INAME" --path "$IPATH" --topic "$TOPIC" --dispatch "${DISPATCH:--}") l
+    [ -z "$SID" ] || a+=(--job-session "$SID")
+    [ -z "$JOB" ] || a+=(--job "$JOB")
+    while IFS= read -r l; do [ -z "$l" ] || a+=(--pr "$l"); done <<<"$PRS"
+    say "niwa held $INAME; acting once on the items it names"
+    bash "$HERE/teardown-act.sh" "${a[@]}" </dev/null >"$T/act.out" 2>"$T/act.err"
+    ACRC=$?
+    cat "$T/act.out"
+    [ ! -s "$T/act.err" ] || cat "$T/act.err" >&2
+    ACTLINE=$(tail -n 1 "$T/act.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
+    ACTLINE=${ACTLINE#teardown-act: }
+}
+
+# unchecked <why>: this pass could not check what the unit holds (the act
+# could not read a clone, or the unit's file list wasn't refreshed), so
+# nothing more is done and nothing is removed. Consecutive passes that end
+# this way are counted in coord/teardown_unchecked/<unit>.json, as the ask
+# counts niwa's could-not-check: the first two exit 5 and are asked again
+# later; the third writes one `Teardown defect:` entry and exits 2, and every
+# later one exits 2 with no new entry. A pass that ends removed or kept
+# resets the count.
+unchecked() {
+    local san cnt
+    san=$(printf '%s' "$INAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+    cnt=$("$KOTO" context get "$SESSION" "coord/teardown_unchecked/$san.json" 2>/dev/null | jq -r '.count // 0' 2>/dev/null) || cnt=0
+    case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
+    cnt=$((cnt + 1))
+    jq -nc --argjson c "$cnt" '{count: $c}' >"$T/unchecked.json"
+    "$KOTO" context add "$SESSION" "coord/teardown_unchecked/$san.json" --from-file "$T/unchecked.json" >/dev/null 2>&1 \
+        || say "cannot store the could-not-check count" >&2
+    [ "$cnt" -ge 3 ] || incomplete_as 5 incomplete "$1"
+    if [ "$cnt" = 3 ]; then
+        printf 'Teardown defect: key %s|could-not-check:unchecked. %s passes in a row could not check what %s holds; the last: %s. Remedies tried: the act and the accounting on each pass. The unit stays on disk and its row stays in the record. No question was raised.' "$INAME" "$cnt" "$INAME" "$1" \
+            | LC_ALL=C tr -d '\000-\037\177' | cut -c1-1500 >"$T/unchecked.entry"
+        bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/unchecked.entry" </dev/null >"$T/unchecked.out" 2>"$T/unchecked.err" \
+            || say "no record entry for the defect: $(tail -n 1 "$T/unchecked.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+    fi
+    incomplete "defect: $cnt passes in a row could not check $INAME ($1)"
+}
+
+# unchecked_reset: a pass that ended removed or kept checked what it had to.
+unchecked_reset() {
+    local san
+    san=$(printf '%s' "$INAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+    "$KOTO" context exists "$SESSION" "coord/teardown_unchecked/$san.json" >/dev/null 2>&1 || return 0
+    jq -nc '{count: 0}' >"$T/unchecked.json"
+    "$KOTO" context add "$SESSION" "coord/teardown_unchecked/$san.json" --from-file "$T/unchecked.json" >/dev/null 2>&1 \
+        || say "cannot reset the could-not-check count" >&2
+}
+
+# kept <items text>: the unit stays on disk with items nobody accounted for.
+# One `Teardown kept:` finding naming each of them (not repeated for the same
+# items on a rerun), no question and no reserved step, and exit 4.
+kept() {
+    local fp SAN
+    SAN=$(printf '%s' "$INAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+    fp=$(printf '%s' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+    if [ "$("$KOTO" context get "$SESSION" "coord/teardown_kept/$SAN.json" 2>/dev/null | jq -r '.fingerprint // ""' 2>/dev/null)" != "$fp" ]; then
+        printf 'Teardown kept: %s stays on disk and its row stays in the record. Nothing was discarded. Unaccounted items, each with no merged pull request carrying its content and not known to be scratch: %s. No question was raised.' "$INAME" "$1" \
+            | LC_ALL=C tr -d '\000-\037\177' | cut -c1-1500 >"$T/kept.entry"
+        bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/kept.entry" </dev/null >"$T/kept.out" 2>"$T/kept.err" \
+            || say "no record entry for the kept unit: $(tail -n 1 "$T/kept.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
+        jq -nc --arg f "$fp" '{fingerprint: $f}' >"$T/kept.json"
+        "$KOTO" context add "$SESSION" "coord/teardown_kept/$SAN.json" --from-file "$T/kept.json" >/dev/null 2>&1 || :
+    fi
+    unchecked_reset
+    incomplete_as 4 kept "${ASKLINE:-niwa kept the instance} (not discarded; unaccounted: $1)"
+}
+incomplete_as() {
+    local code=$1 word=$2
+    shift 2
+    say "$word at $STEP: $*"
+    [ -n "$ARCH" ] && printf '%s at %s: %s\n' "$word" "$STEP" "$*" >"$ARCH/RESULT"
+    exit "$code"
+}
+
+# gitq <dir> <args>: a read of the clone through git with hooks, fsmonitor and
+# every transport off.
+gitq() {
+    local d=$1
+    shift
+    GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 \
+        "${GIT:-git}" --no-pager --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null -c protocol.allow=never -C "$d" "$@"
+}
+
+# account_and_discard: the second held answer. Each held item gets one of two
+# reasons or none: a commits item whose pull request merged with the same
+# content (the pull request's head is the branch's head, so the merged diff
+# carries what the branch holds, a squash included); an untracked file or a
+# stash the unit's record names no deliverable for. All accounted: the
+# accounting is recorded, the unpushed commits are bundled into the archive and
+# niwa is asked once more with --discard-unpushed. Any item with no reason:
+# nothing is discarded (kept). An untracked file or stash whose scratch claim
+# can't be checked, because the unit's file list wasn't refreshed or can't be
+# read, ends the pass as a could-not-check (exit 5): nothing is discarded and
+# the unit is asked again later.
+account_and_discard() {
+    local acc="" un="" unc="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
+    "$KOTO" context get "$SESSION" coord/teardown_answer.json >"$T/held.json" 2>/dev/null || incomplete "the stored answer could not be read"
+    bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null || : >"$T/row.json"
+    rowbranch=$(jq -r '.branch // ""' "$T/row.json" 2>/dev/null)
+    rowrepo=$(jq -r '.repo // ""' "$T/row.json" 2>/dev/null)
+    # The record's deliverables. A list that exists and can't be read leaves
+    # every scratch claim unproven (UF_OK=0); a list that doesn't exist names none.
+    UF_OK=1
+    : >"$T/unit_files"
+    "$KOTO" context exists "$SESSION" "coord/unit_files/$TOPIC" >/dev/null 2>&1
+    case $? in
+        0) "$KOTO" context get "$SESSION" "coord/unit_files/$TOPIC" 2>/dev/null >"$T/unit_files" || UF_OK=0 ;;
+        1) ;;
+        *) UF_OK=0 ;;
+    esac
+    [ "${UF_READ:-0}" = 1 ] || UF_OK=0
+    jq -r '
+        def lc: ascii_downcase;
+        (.losses // [])[] | select(type == "object")
+        | ((.kind // "") | tostring | lc) as $k
+        | [ (if ($k | test("stash")) then "stash"
+             elif ($k | test("untracked")) and ($k | test("uncommitted|modified|dirty") | not) then "untracked"
+             elif ($k | test("unpushed|commit")) and ($k | test("uncommitted") | not) then "commits" else "other" end),
+            ((.repo // "") | tostring),
+            ((.branch // ((.detail // "") | tostring | capture("(?:^|[ ])on (?<b>[A-Za-z0-9._/-]+)$") | .b) // "") | tostring),
+            ((.path // .file // "") | tostring),
+            ((.kind // "item") | tostring) ]
+        | join("\u001f")' "$T/held.json" 2>/dev/null | awk '!seen[$0]++' >"$T/items"
+    [ -s "$T/items" ] || kept "the held answer names no item this pass can read"
+    while IFS=$'\037' read -r kind repo branch path rawkind; do
+        rawkind=$(printf '%s' "$rawkind" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-60)
+        local name="$rawkind in ${repo:-?}${branch:+ on $branch}${path:+ ($path)}"
+        name=$(printf '%s' "$name" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-160)
+        reason=""
+        if ! grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$repo"; then
+            un="${un:+$un; }$name"; continue
+        fi
+        case "$kind" in
+            commits)
+                d="$IPATH/$repo"
+                if [ -d "$d" ] && [ ! -L "$d" ] && dc_valid_branch "$branch" && [ "$branch" = "$rowbranch" ] && [ "${rowrepo##*/}" = "$repo" ]; then
+                    lh=$(gitq "$d" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null) || lh=""
+                    while IFS= read -r line; do
+                        [ -n "$line" ] || continue
+                        n=${line#*#}; n=${n%% *}; sha=${line##* }
+                        case "$line" in *#*) ;; *) continue ;; esac
+                        [ "$(basename "${line%%#*}")" = "$repo" ] || continue
+                        grep -Eq '^[0-9]+$' <<<"$n" && grep -Eq '^[0-9a-f]{40}$' <<<"$sha" || continue
+                        grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<<"${line%%#*}" || continue
+                        st=$(dc_with_deadline "$FETCH_SECS" "$GH" pr view "$n" --repo "${line%%#*}" --json state,mergeCommit,headRefOid 2>/dev/null) || continue
+                        oid=$(jq -r 'select(.state == "MERGED") | .mergeCommit.oid // empty' <<<"$st" 2>/dev/null)
+                        ph=$(jq -r '.headRefOid // empty' <<<"$st" 2>/dev/null)
+                        if [ "$oid" = "$sha" ] && [ -n "$lh" ] && [ "$ph" = "$lh" ]; then
+                            reason="its pull request ${line%%#*}#$n merged at $sha with the content of $branch at $lh"
+                            break
+                        fi
+                    done <<<"$PRS"
+                fi
+                if [ -n "$reason" ]; then
+                    case " $bundles " in *" $repo:$branch "*) ;; *) bundles="$bundles $repo:$branch" ;; esac
+                fi ;;
+            untracked | stash)
+                # Fixed-string matching, never a pattern built from a name; a
+                # directory's trailing slash is dropped so it matches its files.
+                path=${path%/}
+                if [ "$UF_OK" = 1 ]; then
+                    # Values go in through the environment, so no escape in a
+                    # name is interpreted; only an exit of 1 (not listed) is
+                    # scratch, an awk that errors leaves the item unproven.
+                    R_REPO="$repo/" R_PATH="$path" awk '
+                        BEGIN { r = ENVIRON["R_REPO"]; p = ENVIRON["R_PATH"]; want = (p == "") ? r : r p }
+                        { if (p == "") { if (index($0, want) == 1) f = 1 }
+                          else if ($0 == want || index($0, want "/") == 1) f = 1 }
+                        END { exit f ? 0 : 1 }' "$T/unit_files"
+                    case $? in
+                        0) ;;
+                        1) reason="scratch of the worker: $kind in $repo that the record names no deliverable" ;;
+                        *) unc="${unc:+$unc; }$name"; continue ;;
+                    esac
+                else
+                    unc="${unc:+$unc; }$name"; continue
+                fi ;;
+        esac
+        if [ -n "$reason" ]; then acc="${acc:+$acc; }$name: $reason"; else un="${un:+$un; }$name"; fi
+    done <"$T/items"
+    [ -z "$un" ] || kept "$un"
+    [ -z "$unc" ] || unchecked "${ASKLINE:-niwa kept the instance} (could not check: the unit's file list could not be read, so whether $unc is scratch is unknown; nothing was discarded)"
+    # Every item has a reason. The archive must hold the unpushed commits.
+    local blist="" b
+    if [ -n "$bundles" ]; then
+        if [ "$NOJOB" = 1 ] || [ -z "$ARCH" ] || [ ! -d "$ARCH" ]; then
+            kept "unpushed commits with no archive to hold them (${bundles# })"
+        fi
+        mkdir -p "$ARCH/bundles" || incomplete "cannot create the archive's bundles directory"
+        for b in $bundles; do
+            repo=${b%%:*}; branch=${b#*:}
+            if gitq "$IPATH/$repo" bundle create "$ARCH/bundles/$repo.bundle" "refs/heads/$branch" >"$T/bundle.out" 2>&1 \
+                && gitq "$IPATH/$repo" bundle verify "$ARCH/bundles/$repo.bundle" >/dev/null 2>&1; then
+                blist="$blist $repo"
+            else
+                rm -f "$ARCH/bundles/$repo.bundle"
+                incomplete "${ASKLINE:-niwa kept the instance} (the unpushed commits of $repo could not be bundled into the archive: $(tail -n 1 "$T/bundle.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200))"
+            fi
+        done
+    fi
+    jq -nc --arg i "$INAME" --arg a "$acc" --arg b "$blist" '{instance: $i, accounted: ($a | split("; ")), bundles: ($b | split(" ") | map(select(. != "")))}' >"$T/judgment.json"
+    "$KOTO" context add "$SESSION" coord/teardown_judgment.json --from-file "$T/judgment.json" >/dev/null 2>"$T/koto.err" \
+        || incomplete "cannot store the accounting: $(tail -n 1 "$T/koto.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
+    printf 'Teardown accounting: %s is asked to be removed with --discard-unpushed; every held item has a reason: %s.' "$INAME" "$acc" \
+        | LC_ALL=C tr -d '\000-\037\177' | cut -c1-1500 >"$T/acct.entry"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/acct.entry" </dev/null >"$T/acct.out" 2>"$T/acct.err" \
+        || incomplete "the accounting could not be written to the record: $(tail -n 1 "$T/acct.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
+    say "every held item of $INAME is accounted for; asking niwa with --discard-unpushed"
+    ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --topic "$TOPIC" --archive "${ARCH:-/nonexistent}"
+}
+
+# cleanup_ask: the ask of --cleanup (one, and one more after a round of acts on a held answer), and the answer decides. It ends the
+# pass: done (exit 0) only when niwa removed the instance and both listings
+# agree, otherwise incomplete (exit 2). With no job (NOJOB) there is no
+# archive, so nothing is written to RESULT.
+cleanup_ask() {
+    # One ask, and the answer decides. teardown-ask.sh prints its words on
+    # stdout, which are niwa's, cleaned and capped: they go into the reason as
+    # data. Its stdin is /dev/null for the same reason niwa's is. A held answer
+    # gets one round of acts (teardown-act.sh) and then one more ask, never a
+    # third: still held after that ends the pass with the items named.
+    STEP=ask
+    # The files the unit's pull requests carry go into coord/unit_files/<topic>
+    # before the first ask, so an act that has to commit a held unit's
+    # uncommitted work can add them. A list that can't be had changes nothing
+    # here: the act then adds no untracked file.
+    # A list that wasn't refreshed can't prove anything scratch (UF_READ=0):
+    # the accounting then calls no untracked file or stash scratch.
+    UF_READ=1
+    bash "$HERE/unit-files.sh" --session "$SESSION" --topic "$TOPIC" </dev/null >"$T/uf.out" 2>"$T/uf.err" \
+        || { UF_READ=0; say "the unit's file list was not refreshed: $(tail -n 1 "$T/uf.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2; }
+    ask_niwa
+    if [ "$ARC" = 10 ]; then
+        act_on_held
+        if [ "$ACRC" = 0 ]; then
+            ask_niwa --after-acts
+            if [ "$ARC" = 10 ]; then
+                account_and_discard
+                [ "$ARC" != 10 ] || incomplete "${ASKLINE:-niwa kept the instance} (still held after the forced ask)"
+                [ "$ARC" != 13 ] || incomplete "${ASKLINE:-the lineage does not match} (no forced ask was made)"
+            fi
+        elif [ "$ACRC" = 13 ]; then
+            incomplete "${ASKLINE:-niwa kept the instance} (no act: $ACTLINE)"
+        elif [ "$ACRC" = 5 ]; then
+            # What a clone holds could not be read, so its uncommitted work is
+            # unknown: nothing more is done and the unit is asked again later.
+            unchecked "${ASKLINE:-niwa kept the instance} ($ACTLINE)"
+        else
+            incomplete "${ASKLINE:-niwa kept the instance} (no act succeeded: ${ACTLINE:-none ran})"
+        fi
+    fi
+    case $ARC in
+        0) unchecked_reset ;;
+        # Could-not-check, not yet a third in a row: the unit is left live and
+        # asked again on a later pass, so it has an exit of its own (5).
+        11) incomplete_as 5 incomplete "${ASKLINE:-niwa could not check the instance}" ;;
+        10 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
+        *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
+    esac
+    if [ -e "$IPATH" ] || [ -L "$IPATH" ]; then
+        incomplete "niwa said removed but $IPATH is still there"
+    fi
+    STEP=confirm
+    NL=$(niwa_list) || incomplete "niwa list could not be read"
+    printf '%s' "$NL" | jq -e --arg n "$INAME" --arg p "$IPATH" 'any(.[]; .name == $n or .path == $p) | not' >/dev/null \
+        || incomplete "niwa still lists $INAME"
+    AG=$(agents) || incomplete "claude agents could not be read"
+    if [ "$NOJOB" = 1 ]; then
+        printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null || incomplete "claude agents lists a job in $IPATH"
+        send_retired
+        say "done: the instance is gone; it had no Claude Code job, so nothing was archived"
+        exit 0
+    fi
+    printf '%s' "$AG" | jq -e --arg j "$JOB" 'any(.[]; .id == $j) | not' >/dev/null || incomplete "claude agents still lists job $JOB"
+    printf 'done %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$ARCH/RESULT"
+    say "done $ARCH"
+    exit 0
+}
+
 STEP=preserve
 # A unit removed outside the pass with no surviving session has nothing to
 # archive and no entry to post: its cost can't be read from anything. The
 # pass still retires it.
 if [ "$NOJOB" = 1 ]; then
+    if [ "$REMOVED" = 0 ]; then
+        # The instance stands with no Claude Code job: nothing to archive, and
+        # the one ask decides. The retired event is sent only once niwa has
+        # removed the instance (cleanup_ask), and no entry stands in for a
+        # handoff link since such a verdict always has one.
+        say "no Claude Code job is listed for $INAME; nothing archived"
+        cleanup_ask
+    fi
     no_handoff_entry
     send_retired
     say "done: the unit was removed outside the pass and no session of it survives; nothing archived"
     exit 0
 fi
-ARCH="$ARCHIVE_ROOT/$(date -u +%Y-%m-%d)-$TOPIC-$JOB"
+# The archive is named for the unit alone, <topic>-<job id>, never for a day,
+# so a pass run again after one stopped at the ask (any day later) finds it.
+# An archive an earlier pass named with the UTC date in front is found the same
+# way. A directory that checks whole is reused and copied over; one that does
+# not is moved to <name>.partial-<n>, with nothing in it deleted, and a fresh
+# archive is built beside it.
 # The archive holds transcripts, which hold whatever the worker saw: only
 # the user reads this pass's directory, and the root too when this pass
 # creates it. A root that already exists keeps its mode: it may be a
@@ -630,9 +1122,38 @@ ARCH="$ARCHIVE_ROOT/$(date -u +%Y-%m-%d)-$TOPIC-$JOB"
 if [ ! -d "$ARCHIVE_ROOT" ]; then
     mkdir -p "$ARCHIVE_ROOT" && chmod 700 "$ARCHIVE_ROOT" || { ARCH=""; refused "cannot create the archive root $ARCHIVE_ROOT"; }
 fi
-mkdir -p "$ARCH" && chmod 700 "$ARCH" || { ARCH=""; refused "cannot create the archive directory"; }
+ARCH="$ARCHIVE_ROOT/$TOPIC-$JOB"
+REUSED=0 FIRST_TAKEN=""
+EXISTING=$(find_archives | LC_ALL=C sort | tail -n 1)
+if [ -n "$EXISTING" ]; then
+    [ ! -L "$EXISTING" ] || { ARCH=""; refused "the archive $EXISTING is a symbolic link"; }
+    if [ -z "$(ls -A "$EXISTING" 2>/dev/null)" ]; then
+        # Made and not yet filled: nothing in it to check or keep.
+        ARCH=$EXISTING REUSED=1
+    elif archive_check "$EXISTING"; then
+        ARCH=$EXISTING REUSED=1
+        # The date it was first taken: its README says so, an older one says
+        # when it was taken, and an older name carries the date.
+        FIRST_TAKEN=$(sed -n 's/^- First taken: //p' "$ARCH/README.md" 2>/dev/null | head -n 1)
+        [ -n "$FIRST_TAKEN" ] || FIRST_TAKEN=$(sed -n 's/^Taken \([^ ]*\) by .*/\1/p' "$ARCH/README.md" 2>/dev/null | head -n 1)
+        grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:]+Z)?$' <<<"$FIRST_TAKEN" || FIRST_TAKEN=""
+        if [ -z "$FIRST_TAKEN" ]; then
+            case "${EXISTING##*/}" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*) FIRST_TAKEN=${EXISTING##*/}; FIRST_TAKEN=${FIRST_TAKEN:0:10} ;; esac
+        fi
+        [ -s "$ARCH/MANIFEST" ] && cp "$ARCH/MANIFEST" "$T/old.manifest"
+    else
+        n=1
+        while [ -e "$EXISTING.partial-$n" ] || [ -L "$EXISTING.partial-$n" ]; do n=$((n + 1)); done
+        say "the archive $EXISTING does not check ($(head -n 1 "$T/why")); moving it to ${EXISTING##*/}.partial-$n"
+        mv -- "$EXISTING" "$EXISTING.partial-$n" || { ARCH=""; refused "cannot move the archive $EXISTING aside"; }
+    fi
+fi
+[ -d "$ARCH" ] || { mkdir -p "$ARCH" && chmod 700 "$ARCH" || { ARCH=""; refused "cannot create the archive directory"; }; }
+[ -n "$FIRST_TAKEN" ] || FIRST_TAKEN=$(date -u +%Y-%m-%dT%H:%MZ)
+if [ "$REUSED" = 1 ]; then say "reusing the archive $ARCH"; fi
 say "preserving into $ARCH"
 : >"$T/copies"
+: >"$T/linkrec"
 # copy_file <src> <rel>: one file into the archive, listed for the check.
 copy_file() { ac_copy_file "$ARCH" "$T" "$1" "$2" || refused "$AC_WHY"; }
 # build_trees <dir>: the build trees under it (the header's rule) into
@@ -689,6 +1210,17 @@ copy_job_tmp() {
         [ -n "$f" ] || continue
         copy_file "$1/${f#./}" "$2/${f#./}"
     done <"$T/tree.kept"
+    # A symbolic link outside the build trees is recorded as a link, never read.
+    (cd "$1" && find . -type d -name node_modules -prune -o -type l -print) >"$T/ltree" 2>/dev/null || refused "cannot list $1"
+    awk -F'\t' '
+        FILENAME == ARGV[1] { root[++n] = "./" substr($0, length($1) + 2) "/"; next }
+        { for (i = 1; i <= n; i++) if (substr($0, 1, length(root[i])) == root[i]) next; print }
+    ' "$T/bt" "$T/ltree" >"$T/ltree.kept"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        p=$(readlink "$1/${f#./}") || continue
+        printf '%s/%s\t%s\n' "$2" "${f#./}" "$p" >>"$T/linkrec"
+    done <"$T/ltree.kept"
     while IFS='	' read -r m p; do
         [ -n "$p" ] || continue
         b=$( (cd "$1/$p" && find . -type f -exec ls -ln {} +) 2>/dev/null | awk '{ s += $5 } END { printf "%.0f\n", s }')
@@ -760,15 +1292,34 @@ jq -n -c --arg topic "$TOPIC" --arg name "$INAME" --arg path "$IPATH" --arg job 
             elif $d == "invalid" then {dispatch_id: null, reason: "invalid input"}
             else {dispatch_id: $d, reason: null} end)}' >"$T/teardown.json" || refused "cannot write teardown.json"
 copy_file "$T/teardown.json" teardown.json
+# The links found: the MANIFEST gets a `link` line for each. Nothing a link
+# points at is read.
+[ -s "$T/linkrec" ] && say "recorded $(wc -l <"$T/linkrec" | tr -d ' ') symbolic links, not followed"
 ac_manifest "$ARCH" "$T" || refused "$AC_WHY"
+# A reused archive keeps what an earlier pass copied that this one did not (a
+# file gone from the instance since): its old MANIFEST line stands, the file
+# in the archive being the one that line was checked against.
+if [ "$REUSED" = 1 ] && [ -s "$T/old.manifest" ]; then
+    awk 'FNR == NR { r = $0; sub(/^[^ ]+ [^ ]+ /, "", r); seen[r] = 1; next }
+         { r = $0; sub(/^[^ ]+ [^ ]+ /, "", r); if (!(r in seen)) print }' "$ARCH/MANIFEST" "$T/old.manifest" >"$T/old.extra"
+    while IFS= read -r l; do
+        case "$l" in
+            "link "*) printf '%s\n' "$l" >>"$ARCH/MANIFEST" ;;
+            *) [ -f "$ARCH/${l#* * }" ] && printf '%s\n' "$l" >>"$ARCH/MANIFEST" ;;
+        esac
+    done <"$T/old.extra"
+    printf '%s  MANIFEST\n' "$(sha256 <"$ARCH/MANIFEST")" >"$ARCH/MANIFEST.sha256" || refused "cannot record the MANIFEST's digest"
+fi
 {
     printf '# Teardown of %s\n\n' "$TOPIC"
     if [ "$REMOVED" = 1 ]; then
         printf 'Taken %s by the coordinator'"'"'s teardown pass, after the unit was removed outside it: this is what survived.\n\n' "$(date -u +%Y-%m-%dT%H:%MZ)"
+        printf -- '- First taken: %s\n- Job id: %s\n' "$FIRST_TAKEN" "$JOB"
         printf -- '- Instance: removed (%s)\n' "$IPATH"
         printf -- '- Claude Code job: removed; session %s (job id %s, from the session id)\n' "$SID" "$JOB"
     else
         printf 'Taken %s by the coordinator'"'"'s teardown pass, before anything was removed.\n\n' "$(date -u +%Y-%m-%dT%H:%MZ)"
+        printf -- '- First taken: %s\n- Job id: %s\n' "$FIRST_TAKEN" "$JOB"
         printf -- '- Instance: %s (%s)\n' "$INAME" "$IPATH"
         printf -- '- Claude Code job: %s, session %s\n' "$JOB" "$SID"
     fi
@@ -808,6 +1359,9 @@ if [ "$REMOVED" = 1 ]; then
     printf 'done %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$ARCH/RESULT"
     say "done $ARCH"
     exit 0
+fi
+if [ "$CLEANUP" = 1 ]; then
+    cleanup_ask
 fi
 STEP=destroy
 # niwa alone decides whether the instance goes: the pass never forces, so

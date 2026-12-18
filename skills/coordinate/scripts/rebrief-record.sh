@@ -13,11 +13,15 @@
 #                current address: it is recorded told
 #                (state-stored-set.sh --told), unless it already is
 #   worker_gone  the worker's session no longer exists. When niwa still lists
-#                an instance for it (dc_find_session from the workspace root),
-#                it can be told on its next start and is recorded pending
+#                an instance for it (worker-join.sh wj_liveness reads it live,
+#                the holding paired by its kept identity), it can be told on
+#                its next start and is recorded pending
 #                (state-stored-set.sh --pending), unless it is already told,
-#                pending or missing; with no instance, or no workspace root to
-#                look from, nothing is recorded. A missing row stays as it is:
+#                pending or missing; when it reads gone, or there is no
+#                workspace root to look from, nothing is recorded; when the
+#                listing can't be read (failed, invalid, timed out, or two
+#                rows pairing) it exits 2, never reading the worker as gone.
+#                A missing row stays as it is:
 #                --pending refuses one, and it stops the handover gate holding
 #                on the worker just as a pending row would, until the worker is
 #                told or a new address clears it
@@ -46,6 +50,10 @@ done
 [ -n "$SESSION" ] || usage
 . "$HERE/dispatch-common.sh"
 die2() { echo "$PROG: $*" >&2; exit 2; }
+declare -F wj_open > /dev/null || . "$HERE/worker-join.sh" || die2 "worker-join.sh could not be loaded"
+T=$(mktemp -d "${TMPDIR:-/tmp}/rebrief-record.XXXXXX") || die2 "cannot make a temporary directory"
+trap 'rm -rf "$T"' EXIT
+wj_open "$T" || die2 "cannot open the worker-join step"
 seal() { bash "$HERE/coord-log.sh" seal --session "$SESSION" --state rebrief_record --token "$1" || die2 "cannot seal the verdict"; exit 0; }
 
 EV=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state rebrief)
@@ -87,12 +95,14 @@ case "$SENT" in
         fi
         seal rebrief-told ;;
     worker_gone)
-        ROOT=$(dc_workspace_root) || { echo "$PROG: no workspace root to look for $TOPIC's instance from; nothing recorded" >&2; seal rebrief-gone; }
-        dc_find_session "$ROOT" "$TOPIC" > /dev/null
-        case $? in
-            0) ;;
-            1) echo "$PROG: niwa lists no instance for $TOPIC; nothing recorded" >&2; seal rebrief-gone ;;
-            *) die2 "niwa list could not be read" ;;
+        dc_workspace_root > /dev/null || { echo "$PROG: no workspace root to look for $TOPIC's instance from; nothing recorded" >&2; seal rebrief-gone; }
+        HROWS=$(dc_record_list "$SESSION") || die2 "cannot list the record's holdings"
+        WJ_A=$(wj_liveness "$(wj_holding_of "$TOPIC" "$HROWS")" "$(wj_claimed_of "$TOPIC" "$HROWS")") \
+            || die2 "cannot read $TOPIC's worker from niwa's listing"
+        case "$(jq -r '.liveness' <<< "$WJ_A")" in
+            live) ;;
+            gone) echo "$PROG: niwa lists no instance for $TOPIC; nothing recorded" >&2; seal rebrief-gone ;;
+            *) die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A")), so $TOPIC's instance can't be ruled out; nothing recorded" ;;
         esac
         if run_has told; then
             echo "$PROG: $TOPIC was already told the current address" >&2

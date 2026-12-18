@@ -9,7 +9,7 @@
 # verification_attempts key with a line in it) and checks the owned PR's body
 # with /work-on's check-pr-output.sh --rerun-record. This file checks:
 #
-#   1. No engine, through a koto stub, a gh stub and an owned-pr.sh stand-in
+#   1. No engine, through a koto stub, a gh stub and a held-own.sh stand-in
 #      (check-pr-output.sh's CHECK_PR_OUTPUT_OWNED_PR seam), with the real
 #      check-pr-output.sh:
 #        - no ledger in any child passes (0) and reads nothing from GitHub;
@@ -107,15 +107,15 @@ STUB="${SRR_STUB:?}"
 printf '%s\n' "$*" >> "$STUB/gh.calls"
 jq -Rsc '{body: .}' "$STUB/body.md"
 EOF
-# owned-pr.sh stand-in: one URL, or $STUB/owned.rc's exit.
-cat > "$BIN/owned-pr.sh" <<'EOF'
+# held-own.sh stand-in: one URL, or $STUB/owned.rc's exit.
+cat > "$BIN/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 STUB="${SRR_STUB:?}"
 printf '%s\n' "$*" >> "$STUB/owned.calls"
 if [ -f "$STUB/owned.rc" ]; then exit "$(cat "$STUB/owned.rc")"; fi
 echo https://github.com/acme/widgets/pull/12
 EOF
-chmod +x "$BIN/koto" "$BIN/gh" "$BIN/owned-pr.sh"
+chmod +x "$BIN/koto" "$BIN/gh" "$BIN/held-own.sh"
 
 HEAD_A=fedcba9876543210fedcba9876543210fedcba98
 HEAD_B=abcdef0123456789abcdef0123456789abcdef01
@@ -159,7 +159,7 @@ count() { grep -c . "$STUB/$1" || true; }
 RC=0
 # run_gate <gate arguments>...: the gate under the stubs.
 run_gate() {
-    (PATH="$BIN:$PATH" SRR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" "$GATE" "$@") \
+    (PATH="$BIN:$PATH" SRR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" "$GATE" "$@") \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?
 }
@@ -182,7 +182,7 @@ children execute-x.o-a execute-x.o-b
 run_stub
 expect "no ledger in any child: passes" 0
 [ "$(count gh.calls)" = 0 ] && [ "$(count owned.calls)" = 0 ] \
-    && pass "no ledger in any child: no owned-PR lookup and no gh call" \
+    && pass "no ledger in any child: no held-own lookup and no gh call" \
     || fail "no ledger: gh calls $(count gh.calls), owned calls $(count owned.calls)"
 expect_err "no ledger in any child: stderr says so" "nothing to record"
 
@@ -204,8 +204,8 @@ body "$(rerun_line "$HEAD_A")"
 run_stub
 expect "one child's attempt, its line written: passes" 0
 grep -q -- '--repo acme/widgets' "$STUB/owned.calls" \
-    && pass "the owned-PR lookup gets the arguments after --" \
-    || fail "owned-pr.sh got [$(cat "$STUB/owned.calls")]"
+    && pass "the held-own lookup gets the arguments after --" \
+    || fail "held-own.sh got [$(cat "$STUB/owned.calls")]"
 
 reset_stub
 children execute-x.o-a execute-x.o-b execute-x.o-c
@@ -435,7 +435,7 @@ echo "--- usage"
 
 reset_stub
 run_gate --session execute-x
-expect "no owned-pr.sh arguments: usage" 2
+expect "no held-own.sh arguments: usage" 2
 run_gate -- --repo a/b
 expect "no --session: usage" 2
 run_gate --session execute-x --child
@@ -497,11 +497,11 @@ GOT=$(k context get execute-eng.o-1 verification_attempts 2>/dev/null)
     || fail "engine: the first child's verification_attempts is [$GOT]"
 
 # run_engine <session>: the gate over the real koto, with the gh and
-# owned-pr.sh stand-ins (only the stub koto is left off PATH).
+# held-own.sh stand-ins (only the stub koto is left off PATH).
 run_engine() {
     rm -f "$BIN/koto"
     # shellcheck disable=SC2086
-    (cd "$REPO" && PATH="$BIN:$PATH" SRR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh" \
+    (cd "$REPO" && PATH="$BIN:$PATH" SRR_STUB="$STUB" CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh" \
         "$GATE" --session "$1" -- $OWNED_ARGS) \
         >"$WORKDIR/out" 2>"$WORKDIR/err"
     RC=$?

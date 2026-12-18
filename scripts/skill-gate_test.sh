@@ -378,7 +378,7 @@ printf '# skill\trunner\tjobs\tpaths\nalpha\t-\tw/a\tskills/alpha/**,scripts/lib
     >"$REPO/scripts/ci/skill-paths.tsv"
 printf 'true\n' >"$REPO/skills/alpha/scripts/a_test.sh"
 printf 'true\n' >"$REPO/skills/gamma/scripts/g_test.sh"
-cp "$HERE/lib/suite-run.sh" "$REPO/scripts/lib/suite-run.sh" || exit 1
+cp "$HERE/lib/suite-run.sh" "$HERE/lib/suite-skip.sh" "$REPO/scripts/lib/" || exit 1
 g add -A || exit 1
 g commit -q -m "base with a path table" || exit 1
 BASE=$(g rev-parse HEAD) || exit 1
@@ -470,8 +470,8 @@ run_gate
 expect "suites part, with a step summary: the unselected skills are asked for their suites" 0 \
     "check-skill alpha part=suites|check-skill --list gamma part=suites" \
     "1 suites of skills the change does not reach are listed as skipped"
-if grep -qxF '| skills/gamma/scripts/g_test.sh | skipped | - |' "$SUMMARY" \
-    && grep -qxF '| suite | result | seconds |' "$SUMMARY" && ! grep -q 'a_test.sh' "$SUMMARY"; then
+if grep -qxF '| skills/gamma/scripts/g_test.sh | skipped | - | - |' "$SUMMARY" \
+    && grep -qxF '| suite | result | seconds | disabled |' "$SUMMARY" && ! grep -q 'a_test.sh' "$SUMMARY"; then
     pass "  ... and the summary lists them as skipped, the selected skill's suites left to its own table"
 else
     fail "  ... and the summary lists them as skipped, the selected skill's suites left to its own table" "$(cat "$SUMMARY")"

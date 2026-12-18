@@ -7,7 +7,7 @@
 # Each mode calls a check that already ships, unchanged, and translates its
 # result:
 #
-#   --pr-body [--owned <owned-pr.sh arguments>]
+#   --pr-body [--owned <held-own.sh arguments>]
 #       Reads the pull request's title and body with `gh pr view --json
 #       title,body` and runs
 #       `shirabe validate --pr-body <file> --pr-title <title> --format json
@@ -19,13 +19,13 @@
 #       The title reaches the validator as one argument and the body as a
 #       mktemp file; nothing in either is evaluated. Without --owned the pull
 #       request is the checked-out branch's; with --owned it is the one
-#       owned-pr.sh resolves from the
+#       held-own.sh resolves from the
 #       arguments that follow, and anything but exactly one owned pull request
 #       is exit 2.
 #       Every exit 2 after the rules resolve prints one finding naming why,
 #       so koto never credits the failure to the gate's name:
 #         pr-body/pr-missing    no pull request yet (gh finds none for the
-#                               branch, or owned-pr.sh answers 3)
+#                               branch, or held-own.sh answers 3)
 #         pr-body/body-missing  gh returned no title or no body
 #         pr-body/read-failed   anything else: a gh read or lookup that
 #                               failed, a missing tool, missing writing-style
@@ -49,18 +49,19 @@
 #       PLAN- or ROADMAP- file. Each is a pr-body/workflow-content finding, at
 #       that rule's stage, whatever the validator answered.
 #
-#   --owned-pr <owned-pr.sh arguments>
-#       Runs skills/execute/scripts/owned-pr.sh with the arguments, bounded in
+#   --owned-pr <held-own.sh arguments>
+#       Runs skills/execute/scripts/held/held-own.sh with the arguments, bounded in
 #       time. A routing gate: its non-zero exits are answers, not violations,
 #       so it never prints a finding. On exit 0 the URL is the only stdout.
-#         owned-pr.sh exit 0 with one URL            -> 0
-#         owned-pr.sh exit 0 with no output, 3, 4, 5 -> 3 (no single owned PR)
-#         owned-pr.sh exit 2, 64, a timeout, or anything else -> 2
+#         held-own.sh exit 0 with one URL            -> 0
+#         held-own.sh exit 0 with no output, 3, 5    -> 3 (no single owned PR;
+#                                                    exit 5's next= relayed)
+#         held-own.sh exit 2, 64, a timeout, or anything else -> 2
 #       `--take-over` is refused: a gate never writes to GitHub.
 #
 #   --deferral-record --reason <reason> [--reason <reason>]...
 #                     [--public-reason <text>]
-#                     [--body] [--owned <owned-pr.sh arguments>]
+#                     [--body] [--owned <held-own.sh arguments>]
 #       For a run that deferred verification to hosted CI (work-on.md's
 #       VERIFICATION=hosted-ci, #1012). In a repository that doesn't opt in
 #       to workflow content (scripts/pr-workflow-content.sh prints omit, the
@@ -90,7 +91,7 @@
 #       silent. The other two parts are required either way. The text is held
 #       to the same one-line, more-than-spaces rule as a reason. Without
 #       --owned the pull request is the checked-out branch's (/work-on's
-#       pr_creation, one reason); with --owned it is the one owned-pr.sh
+#       pr_creation, one reason); with --owned it is the one held-own.sh
 #       resolves, as --pr-body --owned reads it (/execute's shared PR, whose
 #       children may each have deferred, through shared-deferral-record.sh).
 #         all present                                -> 0
@@ -106,9 +107,9 @@
 #       behind it, and the stderr lines say what is missing.
 #
 #   --rerun-record --session <name> [--session <name>]...
-#                  [--print | --owned <owned-pr.sh arguments>]
+#                  [--print | --owned <held-own.sh arguments>]
 #   --rerun-record --line <line> [--line <line>]...
-#                  [--owned <owned-pr.sh arguments>]
+#                  [--owned <held-own.sh arguments>]
 #       For a run that re-ran a failed verification command at the same head
 #       (run-verification.sh --archive). Before anything else it reads each
 #       session's `verification_attempts` context key, the ledger: one JSON
@@ -153,7 +154,7 @@
 #       With more than one --session, each message names the session. The
 #       workflow-content setting doesn't change this check. Without --owned
 #       the pull request is the checked-out branch's (/work-on's
-#       pr_creation); with --owned it is the one owned-pr.sh resolves, as
+#       pr_creation); with --owned it is the one held-own.sh resolves, as
 #       --deferral-record --owned reads it (/execute's shared PR, through
 #       shared-rerun-record.sh).
 #       --print, with --session and no --owned, reads the ledgers as above
@@ -214,10 +215,10 @@
 #         gh or jq failing, no body                  -> 2
 #       No ::koto-finding:: line, for the same reason.
 #
-# owned-pr.sh is always the execute skill's copy beside this one
-# (skills/execute/scripts/owned-pr.sh under the same plugin root), never one
+# held-own.sh is always the execute skill's copy beside this one
+# (skills/execute/scripts/held/held-own.sh under the same plugin root), never one
 # found on PATH. A gate runs with the PATH recorded when the session was
-# created, so a PATH lookup let whatever owned-pr.sh came first there -- a
+# created, so a PATH lookup let whatever held-own.sh came first there -- a
 # stale install, another checkout -- answer which pull request a run owns, and
 # the gate would route on its answer. CHECK_PR_OUTPUT_OWNED_PR, set to a path,
 # replaces the copy; it is the test suite's seam, and koto's cleared
@@ -267,7 +268,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 RULE_IDS="pr-body/conventional-title pr-body/one-separator pr-body/no-ai-trailer pr-body/no-heading-in-part1 pr-body/banned-word pr-body/conformance pr-body/workflow-content pr-body/pr-missing pr-body/body-missing pr-body/read-failed"
-# Seconds owned-pr.sh may run. koto stops a gate command at 30 seconds; this
+# Seconds held-own.sh may run. koto stops a gate command at 30 seconds; this
 # stays under it so the answer is this script's 2, not koto's timeout.
 # CHECK_PR_OUTPUT_OWNED_TIMEOUT is the tests' seam, and also how
 # /execute's shared-deferral-record.sh cuts the limit to the time it has
@@ -277,11 +278,11 @@ RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*
 
 usage() {
     cat >&2 <<'EOF'
-Usage: check-pr-output.sh --pr-body [--owned <owned-pr.sh arguments>]
-       check-pr-output.sh --owned-pr <owned-pr.sh arguments>
-       check-pr-output.sh --deferral-record --reason <reason> [--reason <reason>]... [--public-reason <text>] [--body] [--owned <owned-pr.sh arguments>]
-       check-pr-output.sh --rerun-record --session <name> [--session <name>]... [--print | --owned <owned-pr.sh arguments>]
-       check-pr-output.sh --rerun-record --line <line> [--line <line>]... [--owned <owned-pr.sh arguments>]
+Usage: check-pr-output.sh --pr-body [--owned <held-own.sh arguments>]
+       check-pr-output.sh --owned-pr <held-own.sh arguments>
+       check-pr-output.sh --deferral-record --reason <reason> [--reason <reason>]... [--public-reason <text>] [--body] [--owned <held-own.sh arguments>]
+       check-pr-output.sh --rerun-record --session <name> [--session <name>]... [--print | --owned <held-own.sh arguments>]
+       check-pr-output.sh --rerun-record --line <line> [--line <line>]... [--owned <held-own.sh arguments>]
        check-pr-output.sh --hosted-record --session <s>
        check-pr-output.sh --no-verification-record
 
@@ -355,11 +356,11 @@ owned_pr_script() {
     if [ -n "${CHECK_PR_OUTPUT_OWNED_PR:-}" ]; then
         printf '%s\n' "$CHECK_PR_OUTPUT_OWNED_PR"
     else
-        printf '%s\n' "$HERE/../../execute/scripts/owned-pr.sh"
+        printf '%s\n' "$HERE/../../execute/scripts/held/held-own.sh"
     fi
 }
 
-# lookup <args>...: runs owned-pr.sh bounded in time and maps its answer.
+# lookup <args>...: runs held-own.sh bounded in time and maps its answer.
 # Sets URL on 0; returns 0, 3 or 2 as --owned-pr documents.
 URL=""
 lookup() {
@@ -367,7 +368,7 @@ lookup() {
         [ "$a" != "--take-over" ] || { echo "check-pr-output: --take-over is refused; a gate never writes" >&2; return 2; }
     done
     script=$(owned_pr_script)
-    [ -x "$script" ] || { echo "check-pr-output: owned-pr.sh not found at $script" >&2; return 2; }
+    [ -x "$script" ] || { echo "check-pr-output: held-own.sh not found at $script" >&2; return 2; }
     "$script" "$@" > "$WORK/owned.out" 2> "$WORK/owned.err" < /dev/null &
     pid=$!
     # Job control and a sleep loop rather than GNU timeout, which the macOS
@@ -378,7 +379,7 @@ lookup() {
         if [ "$ticks" -ge "$limit" ]; then
             kill "$pid" 2>/dev/null
             wait "$pid" 2>/dev/null
-            echo "check-pr-output: owned-pr.sh did not answer within ${OWNED_PR_TIMEOUT}s" >&2
+            echo "check-pr-output: held-own.sh did not answer within ${OWNED_PR_TIMEOUT}s" >&2
             return 2
         fi
         sleep 0.2
@@ -390,7 +391,7 @@ lookup() {
     case "$rc" in
         0)
             if [ -z "$out" ]; then
-                echo "check-pr-output: owned-pr.sh found no owned pull request" >&2
+                echo "check-pr-output: held-own.sh found no owned pull request" >&2
                 return 3
             fi
             if [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] \
@@ -398,15 +399,17 @@ lookup() {
                 URL=$out
                 return 0
             fi
-            echo "check-pr-output: owned-pr.sh exited 0 with output that is not one URL" >&2
+            echo "check-pr-output: held-own.sh exited 0 with output that is not one URL" >&2
             return 2
             ;;
-        3|4|5)
-            echo "check-pr-output: owned-pr.sh exited $rc: not exactly one owned pull request. $(tail -n 1 "$WORK/owned.err")" >&2
+        3|5)
+            echo "check-pr-output: held-own.sh exited $rc: not exactly one owned pull request. $(tail -n 1 "$WORK/owned.err")" >&2
+            # Exit 5 is a PR this fleet can't tell is its own: relay its next= line.
+            sed -n '/^next=/p' <<<"$out" >&2
             return 3
             ;;
         *)
-            echo "check-pr-output: owned-pr.sh exited $rc: $(tail -n 1 "$WORK/owned.err")" >&2
+            echo "check-pr-output: held-own.sh exited $rc: $(tail -n 1 "$WORK/owned.err")" >&2
             return 2
             ;;
     esac
@@ -1045,7 +1048,7 @@ rr_expect_from_sessions() {
     RR_TOTAL=$total
 }
 
-# rr_check_body <count> <what> [<owned-pr.sh arguments>]: the pull request's
+# rr_check_body <count> <what> [<held-own.sh arguments>]: the pull request's
 # body against the expectations in $WORK/expect.jsonl, <count> <what> of
 # them, and the exit: 0 when every one has its line, 1 when one doesn't.
 rr_check_body() {

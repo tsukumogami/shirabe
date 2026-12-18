@@ -29,7 +29,7 @@
 #      lookup, then the import of that record by its number, and the imported
 #      run's record/meta names its template compat and fingerprint.
 #
-# Needs koto, jq, git and python3; SKIPs (exit 0) without one, which
+# Needs koto, jq, git and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/importer-call_engine_test.sh
 set -uo pipefail
@@ -38,7 +38,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable

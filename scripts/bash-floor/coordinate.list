@@ -49,7 +49,6 @@ skills/coordinate/scripts/dispatch-common_test.sh
 skills/coordinate/scripts/render-brief_test.sh
 skills/coordinate/scripts/dispatch-worker_test.sh
 skills/coordinate/scripts/wait-target_test.sh
-skills/coordinate/scripts/teardown-inventory_test.sh
 # The teardown pass's field checks and its cost capture: stand-in
 # niwa, claude, gh and record scripts, process groups under the
 # deadline, so every case runs on 3.2.
@@ -74,3 +73,4 @@ skills/coordinate/scripts/roadmap-status_test.sh
 skills/coordinate/scripts/state-stored-set_test.sh
 skills/coordinate/scripts/state-entry_test.sh
 skills/coordinate/scripts/milestone-verdicts_test.sh
+skills/coordinate/scripts/reader-agreement_test.sh

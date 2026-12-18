@@ -3,10 +3,15 @@
 # the question queue, so `/shirabe:pending` lists what the progress table's
 # "Blocked on you" row says. The row and the queue come from this one raise.
 #
-# Usage: need-raise.sh --session S --need "<need>" [--cell TEXT] [--waiting ITEM]
+# Usage: need-raise.sh --session S (--need "<need>" | --need-file PATH) [--cell TEXT] [--waiting ITEM]
 #
 #   --session S   the coordinator's koto session, which raises the need
 #   --need NEED   the need, in the closed grammar of need-lib.sh
+#   --need-file PATH
+#                 the need read from a regular file under TMPDIR
+#                 (scripts/lib/tmp-input.sh), in place of --need: a need a
+#                 worker reported goes in a file the coordinator writes, so
+#                 nothing in it runs in the coordinator's shell
 #   --cell TEXT   the words the progress table's row gives the need (the
 #                 need's `needed`); need-lib.sh's wording when left out
 #   --waiting I   the work item waiting on it (the blocked holding's session)
@@ -41,17 +46,23 @@ set -uo pipefail
 PROG=need-raise
 HERE=$(cd "$(dirname "$0")" && pwd)
 SHIRABE=${SHIRABE_BIN:-shirabe}
-SESSION= NEED= CELL= WAITING=
+SESSION= NEED= NEED_FILE= NEED_GIVEN=0 CELL= WAITING=
 usage() { sed -n '/^# Usage:/,/^# The need is raised/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
-        --need) [ $# -ge 2 ] || usage; NEED=$2; shift 2 ;;
+        --need) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] || usage; NEED=$2; NEED_GIVEN=1; shift 2 ;;
+        --need-file) [ $# -ge 2 ] && [ "$NEED_GIVEN" = 0 ] && [ -n "$2" ] || usage; NEED_FILE=$2; NEED_GIVEN=1; shift 2 ;;
         --cell) [ $# -ge 2 ] || usage; CELL=$2; shift 2 ;;
         --waiting) [ $# -ge 2 ] || usage; WAITING=$2; shift 2 ;;
         *) usage ;;
     esac
 done
+if [ -n "$NEED_FILE" ]; then
+    # shellcheck source=../../../scripts/lib/tmp-input.sh
+    . "$HERE/../../../scripts/lib/tmp-input.sh" || exit 64
+    NEED=$(tmp_input_read "$PROG" --need-file "$NEED_FILE") || exit 64
+fi
 [ -n "$SESSION" ] && [ -n "$NEED" ] || usage
 . "$HERE/need-lib.sh"
 . "$HERE/phrasing-lib.sh"
@@ -92,11 +103,11 @@ case "$NK" in
                 O1="I tore it down|The coordinator reads the worker as gone at its next pass and frees its slot."
                 O2="Keep it|The worker stays; the coordinator moves on without tearing it down and reports it as kept." ;;
             transition)
-                CONTEXT="Coordinated work is held: the run $NTARGET is stuck and needs a forced \`koto next $NTARGET --to <state>\`."
-                PROBLEM="The skill reserves a forced transition for a person, so the coordinator can't move the run."
-                QUESTION="Will you move $NTARGET with a forced transition?"
-                O1="I moved it|You ran the forced transition; the coordinator reads $NTARGET at its next pass and goes on."
-                O2="Leave it|$NTARGET stays where it is, and the coordinator reports it as stuck." ;;
+                CONTEXT="Coordinated work is held: the run $NTARGET can't go on, since its workflow refuses every next step it offers at $NSKIP."
+                PROBLEM="The way forward moves $NTARGET past $NSKIP, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call."
+                QUESTION="Should $NTARGET go on past $NSKIP, skipping that step, or stop?"
+                O1="Go on past $NSKIP|The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word."
+                O2="Stop $NTARGET|$NTARGET stays where it is, and the coordinator reports it as stopped by your direction." ;;
             host)
                 CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
                 PROBLEM="The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way."
@@ -117,7 +128,7 @@ case "$NK:$NSTEP" in
     access:*) GROUND="Access the coordinator can't grant: only a person with rights on $NARG can." ;;
     *:merge|*:release|*:close) GROUND="The workspace reserves a $NSTEP for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself." ;;
     *:teardown) GROUND="The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own." ;;
-    *:transition) GROUND="The coordinate skill sends a forced transition to a person; the coordinator doesn't take it on its own." ;;
+    *:transition) GROUND="A wedged run's way forward skips a step, so the coordinate skill sends it to the escalation target, here a person; the coordinator doesn't take it on its own." ;;
     *) GROUND="The coordinate skill sends a host change to a person; the coordinator doesn't make it on its own." ;;
 esac
 

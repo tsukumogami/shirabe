@@ -44,18 +44,16 @@ fn failed(c: &mut assert_cmd::Command, code: i32) -> Value {
 }
 
 #[test]
-fn an_older_koto_is_refused_naming_the_version_for_raise_key_and_adopt() {
+fn an_older_koto_is_refused_naming_the_version_for_raise_key() {
+    // adopt's version refusal is in question_session.rs, which can give it
+    // the owner-typed turn it needs before it reads anything.
     let s = Standin::new();
     s.write("version", "0.47.0");
     let j = failed(&mut raise_key(&s), 3);
     let msg = j["error"]["message"].as_str().unwrap();
     assert!(msg.contains("0.47.0") && msg.contains("0.49.0"), "{msg}");
 
-    let j = failed(&mut s.cmd(&["adopt", "stray", "--under", "top"]), 3);
-    let msg = j["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("0.47.0") && msg.contains("0.49.0"), "{msg}");
-
-    // `koto version` is the only call either made.
+    // `koto version` is the only call it made.
     assert!(
         s.log().iter().all(|l| l.starts_with("version")),
         "{:?}",

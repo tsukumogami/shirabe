@@ -83,7 +83,10 @@ Then print the open questions under three headings, in this order, from
 
 Each group's `items` are identities from `questions`, `needs` and `held`.
 Show each question with its age (`age_seconds`), the `machine` it was raised
-on, what it waits on (`waiting_on`), the session that raised it (`raised_by`),
+on, what it waits on (`waiting_on_now`), the session that raised it
+(`raised_by_now`; after a lane was handed over these name the successor that
+stands for the superseded run or its anchor, and `raised_by` and
+`waiting_on` keep what koto recorded),
 its label and its waiting work items. A question raised with a `key`
 (`<unit>/<decision>`) shows it, and one whose `links` name another question
 is shown beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
@@ -199,9 +202,11 @@ decision listed as awaiting review, so step 4 presents it with the rest:
 shirabe question provisional --review <session>:<id> [--in <session>]
 ```
 
-A second `--review` of the same decision returns the same question. A run
-holds at most twenty open questions waiting on a person: past that, the
-review is refused. Report the refusal and leave the decision for a later
+A second `--review` of the same decision returns the same question. The
+review records this session's own undecided attempt first and cites it,
+since koto refuses a question to a person that cites none. A run holds at
+most twenty open needs waiting on a person, every kind counted: past that,
+the review is refused. Report the refusal and leave the decision for a later
 pass. To see reviewed and reversed ones with their answers, run
 `shirabe question provisional [--in <session>]`, and name each session whose
 decision an answer overturned (`overturned` is true).
@@ -238,7 +243,7 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
   it. Either way it leaves the pass.
 - **Stop.** The pass ends when the person stops answering: they dismiss a
-  prompt, type something other than a pick, or say they're done. It also
+  prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
   in one line how many items still wait and that they stay open on the
   record, where the next `/shirabe:pending` lists them. A session that runs a
@@ -278,10 +283,28 @@ shirabe question answer <identity>
 ```
 
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
-verified. A reply typed in chat after the prompt was dismissed is not: tell
-the person it can only be noted beside a session's settle
-(`settle --owner-note`), never recorded as their answer. Offer the prompt again only when they ask
-for it; otherwise the dismissal ends the pass, as above. Exit 4 means koto
+verified. A reply the owner types in chat instead is their answer too, but
+only to a question you put to them in the message they replied to, and that
+message must name the question's `header` (`#` and eleven hex digits) and,
+for an `--option` answer, that option's label; koto refuses it otherwise, so
+name the header and each option's label word for word when you ask. Record it in that same turn with `shirabe question
+answer <identity> --typed --option <label>` when the reply names or restates
+exactly one option, or is plain assent ("yes", "ok", "go") to a message that
+put exactly one question with exactly one recommended option named by its
+label. Use `--typed
+--words` when the whole message is the answer in their words. A hedged reply
+("probably A, but let me think"), one about something else, and one covering
+several questions without saying which answer goes where (an "ok" after a
+message that put two) are ambiguous: ask again, naming the header, and
+record nothing. It refuses (exit 9, nothing written) in any turn the owner
+didn't type, and exit 3 means this koto can't record a typed reply yet: tell
+the owner their reply isn't recorded as their answer and the question stays
+open. When the prompt fails or times out, ask the owner to answer in chat,
+giving the question, its header, each option's label word for word and your
+recommendation in one message, and record the reply the same way. When koto
+refuses a typed reply with its `named` or `offered` check, ask again as the
+refusal's `next` says. Offer the prompt again only when they ask for it; otherwise a
+dismissal with no reply ends the pass, as above. Exit 4 means koto
 refused the answer: report koto's `error.code` and message as printed and go
 on to the next. When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it

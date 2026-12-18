@@ -11,8 +11,8 @@
 # Usage:
 #   unit-cost.sh compute --archive DIR --topic T --prs-file F [--unit-json J]
 #       Prints the unit's `unit-cost/1` object, compact, on stdout. DIR is the
-#       teardown archive (its name is the capture key, `<UTC date>-<T>-<job
-#       id>`); F holds the sealed verdict's `owner/repo#n <merge sha>` lines;
+#       teardown archive (its name is the capture key, `<T>-<job id>`, or
+#       `<UTC date>-<T>-<job id>` for one an older pass took); F holds the sealed verdict's `owner/repo#n <merge sha>` lines;
 #       J holds the record's facts, {scope, name, repo, unit}, or
 #       {unit_reason} when they couldn't be read. Without J the record is
 #       null and the milestone `not recoverable`.
@@ -360,7 +360,7 @@ dc_valid_topic "$TOPIC" || { say "the topic is not a dispatch topic"; exit 64; }
 [ -z "$UNIT_JSON" ] || [ -r "$UNIT_JSON" ] || { say "the unit file can't be read"; exit 64; }
 ARCH=$(cd "$ARCH" && pwd -P) || exit 64
 KEY=${ARCH##*/}
-[[ $KEY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-${TOPIC}-[0-9a-f]{6,64}$ ]] \
+[[ $KEY =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}-)?${TOPIC}-[0-9a-f]{6,64}$ ]] \
     || { say "the archive's name is not a capture key for the topic"; exit 65; }
 
 WD=$(mktemp -d "${TMPDIR:-/tmp}/unit-cost.XXXXXX") || exit 1

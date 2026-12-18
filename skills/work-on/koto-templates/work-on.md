@@ -32,6 +32,12 @@ review_vocabulary:
   seats: [completeness, justification, intent, pragmatic, architect, maintainer,
           tester, reviewer, reverifier]
 
+# koto runs gates and actions in a cleared environment. issue-take.sh's read
+# and release (take_issue, release_issue) ask scripts/held-setting.sh whether
+# held pull requests are on, and that script reads SHIRABE_HELD_PR; without
+# the name here every run would read the setting as off.
+pass_env: [SHIRABE_HELD_PR]
+
 variables:
   ISSUE_NUMBER:
     description: GitHub issue number for issue-backed workflows
@@ -447,7 +453,9 @@ states:
   # declined (held, contested or done) stops with the holder and its next=
   # in failure_reason before anything exists, and unreadable holds for a
   # re-run. Free-form and plan-backed runs never come here: they assign
-  # nothing.
+  # nothing. With held pull requests on, the read also asks held-read.sh who
+  # holds the issue: another's open pull request, another account, or a
+  # silent claim is declined, naming it.
   take_issue:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-take.sh" read "{{SESSION_NAME}}" "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"'
@@ -654,7 +662,12 @@ states:
           failure_reason: "post_research_validation exit: ${evidence.rationale}"
 
   # The setup_issue_backed and setup_free_form directives in the body below are
-  # word-for-word twins; an edit to one belongs in the other.
+  # word-for-word twins; an edit to one belongs in the other, except the
+  # issue-backed one's take paragraph, which only an issue-backed run has.
+  # held_take_refused: the take (held-take.sh, run once the branch exists)
+  # wrote bail or failed, so the unit isn't this run's to take; the run goes
+  # to release_issue, which hands back only an assignment this run made. off,
+  # ready, or no key (a session from before the take) goes on.
   setup_issue_backed:
     gates:
       on_feature_branch:
@@ -663,6 +676,11 @@ states:
       baseline_exists:
         type: context-exists
         key: baseline.md
+      held_take_refused:
+        type: context-matches
+        key: work/held_take
+        pattern: '^(bail|failed)$'
+        overridable: false
     accepts:
       status:
         type: enum
@@ -677,9 +695,23 @@ states:
           status: completed
           gates.on_feature_branch.exit_code: 0
           gates.baseline_exists.exists: true
+          gates.held_take_refused.matches: false
       - target: staleness_check
         when:
           status: override
+          gates.held_take_refused.matches: false
+      - target: release_issue
+        when:
+          status: completed
+          gates.held_take_refused.matches: true
+        context_assignments:
+          failure_reason: "setup_issue_backed: the unit isn't this run's to take: ${evidence.detail}"
+      - target: release_issue
+        when:
+          status: override
+          gates.held_take_refused.matches: true
+        context_assignments:
+          failure_reason: "setup_issue_backed: the unit isn't this run's to take: ${evidence.detail}"
       - target: release_issue
         when:
           status: blocked
@@ -5221,6 +5253,19 @@ If the gate fails, submit `status: completed` after creating the branch and base
 current branch, and submit `status: override`, when the user asked you to continue on
 it or it is this work's branch from a previous session; otherwise create a new one.
 
+**Take the unit.** Once the branch exists, and before the baseline, run from the
+worktree:
+
+`"{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-take.sh" --session "{{SESSION_NAME}}" --issue "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"`
+
+It records `work/held_take` in the session. With held pull requests off it
+prints `held=off` and does nothing else. Otherwise it takes the issue by its
+pull request: a free unit's draft is opened on this branch and recorded as
+`work/held_pr`, and a unit this fleet already holds is reused. When it printed
+`held=bail` or `held=failed`, submit your status with `detail` set to its
+`holder=`, `pr=` and `next=` lines as printed: koto routes the run to
+`release_issue` rather than on, and those lines are the reason.
+
 ## setup_free_form
 
 Read `references/phases/phase-1-setup.md` for branch naming and baseline format.
@@ -6452,6 +6497,22 @@ because its head got no hosted checks and it verified again, has one: reuse it,
 push the new commits to its branch, rewrite its body for what the run now knows
 with `gh pr edit <number> --body-file <file>`, and submit its URL with
 `pr_status: created`. Never open a second pull request for the branch.
+
+A run whose setup took its unit by a held pull request has one too: setup
+opened it as a draft on this branch and recorded it as `work/held_pr`. Push
+with
+`"{{PLUGIN_ROOT}}/skills/work-on/scripts/held-pr-push.sh" --session "{{SESSION_NAME}}"`
+instead of `git push`. When it prints `held=none` nothing is held: go on as
+below. When it prints `held=pushed`, rewrite the body of the pull request at
+its `url=` with `gh pr edit <url> --body-file <file>`, keeping the closing
+reference this section asks for, mark it ready with `gh pr ready <url>`, and
+submit that URL with `pr_status: created`; never run `gh pr create`. When it
+exits 4 the unit was yielded to the `yielded_to=` pull request and nothing was
+pushed, and when it exits 3 or 2 its `next=` line says what stopped the push.
+An exit 2 from a read that may pass on a second try is
+`pr_status: creation_failed_retry`; otherwise submit
+`pr_status: creation_failed_escalate` with the printed lines in `pr_url`, which
+becomes the run's failure reason.
 
 Push with `git push -u origin {{BRANCH}}`. `pr_precheck` read the branch and it is already interpolated above; do not recover it again.
 

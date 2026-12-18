@@ -15,7 +15,7 @@
 #      predecessor_stopped=yes (A's last event before koto's session_imported
 #      is seconds old); its stderr carries, once each, the import's guidance
 #      block, the imported legs' block and the takeover's, whose line telling
-#      the agent to start `koto request watch --session B --timeout-secs 7200`
+#      the agent to start `wait-watch.sh --session B`
 #      before the first tick names B, every guide line before the last
 #      `coordinate-open:` line, and its stdout holds only key=value lines;
 #   2. watcher=stopped and the watch in `work` has exited and
@@ -87,12 +87,12 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME and cache,
 # every KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and each
 # workspace checked to resolve the fake S3 server before a session is
-# written. Needs koto, jq, git and python3; SKIPs (exit 0) without one, which
+# written. Needs koto, jq, git and python3; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 not on PATH -- the engine cases did not run"; exit 0; }
+command -v python3 >/dev/null 2>&1 || suite_skip "python3 not on PATH -- the engine cases did not run"
 . "$HERE/testdata/coordinate-engine-lib.sh"
 
 # One host on the fake bucket: its HOME holds the test-only credentials, and
@@ -206,7 +206,7 @@ eq "1: A's last event before the import is seconds old: predecessor_stopped=yes"
 guided "1: stderr carries the import's block" "An import moves a run another host started here."
 guided "1: stderr carries the imported legs' block" "An import brings every worker's leg (legs/<request>/<leg>) but not its request"
 guided "1: stderr carries the takeover's block, its watch line naming B" \
-    "start one background \`koto request watch --session $B --timeout-secs 7200\`"
+    "start one background \`wait-watch.sh --session $B\`"
 
 # ---- 2. watcher= and leg_wake=, and no state= or tick= ----------------------------
 eq "2: watcher=stopped" stopped "$(line watcher)"

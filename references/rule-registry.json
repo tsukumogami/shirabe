@@ -785,7 +785,7 @@
     {
       "id": "execute/pr-takeover-needs-signal",
       "status": "active",
-      "summary": "Another run's pull request is on the plan's shared branch; take it over only on a positive signal that the earlier run ended",
+      "summary": "A pull request the fleet can't tell is its own is on the plan's shared branch; a person closes or adopts it, and nothing rewrites it",
       "text": {
         "path": "skills/execute/koto-templates/execute.md",
         "first": "**Another run's PR (exit 6 on `impl/{{PLAN_SLUG}}`, step 2).**",

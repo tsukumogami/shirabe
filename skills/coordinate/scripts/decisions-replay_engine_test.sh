@@ -41,10 +41,9 @@
 # decision_evidence and not straight to escalate is pinned by
 # coordinate-template-structure_engine_test.sh; the teardown's removed route
 # is driven by teardown-pass_engine_test.sh, its routes pinned by the
-# structure suite and the gate's exits (with and without --absent-route) by
-# teardown-inventory_test.sh.
+# structure suite.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/decisions-replay_engine_test.sh
 set -uo pipefail
@@ -52,7 +51,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -107,7 +106,7 @@ decision_withdraw_send decision_reply decision_reply_send decision_redirect deci
 PASSTHROUGH="take_report pick_facts classify_report"
 # Stand-ins where the run stops: states this suite doesn't drive, whatever
 # their real routes (report_link, for one, loops back to report_facts).
-TERMINAL="record_conflict rebrief surface report_link decision_apply leg_pick quiet_check merged_facts teardown rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen failure reconcile_pass finding_facts director_hold off_path_facts"
+TERMINAL="record_conflict rebrief surface report_link decision_apply leg_pick quiet_check merged_facts teardown rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen failure reconcile_pass finding_facts director_hold off_path_facts checks_facts"
 
 # block <state>: the state's YAML block, from its `  <state>:` line to the next state's.
 block() {

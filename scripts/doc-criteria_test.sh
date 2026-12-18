@@ -40,13 +40,12 @@ fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 for tool in git jq python3 koto; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "SKIP: $tool is not on PATH"
-        exit 0
+        suite_skip "$tool is not on PATH"
     fi
 done
 KV=$(koto version 2>/dev/null | sed -n '1s/^koto v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\)\..*/\1/p')
 case "$KV" in
-    0.[0-9]|0.1[0-9]|0.2[0-5]|"") echo "SKIP: koto $KV is older than 0.26.0, the first with unit-mode checks"; exit 0 ;;
+    0.[0-9]|0.1[0-9]|0.2[0-5]|"") suite_skip "koto $KV is older than 0.26.0, the first with unit-mode checks" ;;
 esac
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/doc-criteria-test.XXXXXX") || exit 2

@@ -268,32 +268,69 @@ a skill's koto loop, not after.
 ## Skill Evals
 
 Whenever a skill is created or updated, create or update its scenarios in
-`skills/<name>/evals/evals.json`. A skill keeps two kinds. Its model-graded
-scenarios describe its behaviour and don't run: no path runs a model-graded
-scenario, not the pull request, the release or a schedule. Its `grader: script`
-cases run a command and need no model. A skill whose koto templates hand off
-to another skill needs a `grader: script` case per hand-off target, which the
-shape check derives from the templates and requires.
+`skills/<name>/evals/evals.json`. A skill keeps two kinds, and every case
+declares which with its `grader`. Its descriptions (`"grader": "description"`)
+describe its behaviour and never run: no path runs one, not the pull request,
+the release or a schedule. Its script-graded cases (`"grader": "script"`) run
+a command and need no model. Coverage counts script-graded cases only: a
+skill with none is uncovered, and the eval tooling names it in a warning,
+`warning: uncovered: <skill>`, not a failure. A skill whose koto templates
+hand off to another skill needs a script-graded case per hand-off target,
+which the shape check derives from the templates and requires.
 
 The pull request's definition of done is `scripts/check-skill.sh --changed
 <skill>` (see `.claude/shirabe-extensions/README.md`). It checks the
 scenarios' shape along with the skill's Markdown, templates and the script
-suites the change touches, then runs the skill's own script cases and every
-case other skills keep on their hand-offs to it. CI runs every suite.
+suites the change touches, then runs the skill's own script-graded cases and
+every case other skills keep on their hand-offs to it. CI runs every suite.
 
 The shape check still holds the tier-2 rule: each tier-2 scenario names the
 behaviour it exercises in `"behaviour"`, and exactly one scenario per
 behaviour carries `"release": true`, so a new tier-2 scenario either joins a
-behaviour or starts one and marks itself `release`.
+behaviour or starts one and marks itself `release`. Those keys only group the
+descriptions: no runner reads them, and marking a description `release` does
+not make it run at release or anywhere else.
 
 `/shirabe:release` runs the eval check declared in
-`.claude/shirabe-extensions/release.md`, which runs every skill's script
-cases, changed or not, and stops the release on any failing case until a
-person confirms it.
+`.claude/shirabe-extensions/release.md`, which runs every skill's
+script-graded cases, changed or not, and stops the release on any failing
+case until a person confirms it.
 
 For a local run, use `scripts/run-evals.sh <skill>`. It runs the skill's
-script cases on any host, macOS's bash 3.2 included, and refuses its graded
-ones.
+script-graded cases on any host, macOS's bash 3.2 included, and lists its
+descriptions without running them. A skill with only descriptions prints
+`no case ran: <skill>: <why>` and exits 0.
+
+## Suites That Skip Themselves
+
+A suite that can't run skips itself only through `suite_skip "<reason>"`
+(`scripts/lib/suite-skip.sh`; a Python suite ends through `suite_skip.main()`
+in `scripts/lib/suite_skip.py`). It exits 87 after one `SUITE-SKIPPED:` line,
+and every launcher reports it `self-skipped`, not passed. Never end a suite
+with a SKIP print and `exit 0`. In a chained list entry the suite that can
+skip comes last.
+
+Under a non-empty `CI` an undeclared skip fails the run. When CI is meant to
+skip a suite, add a row to `scripts/ci/declared-skips.tsv` with the scope, the
+suite, the expected reason and why the skip is expected. Taking that route is
+your call: make it on your own judgment without waiting for the owner, and
+the row is its trace. `scripts/check-whole-suite-skip.sh` enforces the
+contract; `AGENTS.md` (A Suite That Skips Itself) has the detail.
+
+## Disabled Cases
+
+A case that can't run until an issue is fixed is disabled, not deleted or
+skipped silently, with `case_disabled <case-id> <issue-ref> <reason>`
+(`scripts/lib/case-disabled.sh`). It prints one `DISABLED <case-id>:
+<issue-ref> <reason>` line, which every launcher counts in its summary's
+`disabled` column. The ref is a literal `#<n>` (quoted) or
+`<owner>/<repo>#<n>`, with no leading zero in `<n>` and this repository's
+owner. In CI, `scripts/check-disabled-cases.sh` warns, naming the case and
+the issue, once the issue closes: re-enabling the case is the fix. A ref it
+can't check or a failed lookup fails the job. Nothing else prints a
+`DISABLED` line; `check-whole-suite-skip.sh` refuses one printed by hand.
+Review a change to a `case_disabled` call as a change to test policy.
+`AGENTS.md` (A Disabled Case) has the detail.
 
 ## Directory Structure
 

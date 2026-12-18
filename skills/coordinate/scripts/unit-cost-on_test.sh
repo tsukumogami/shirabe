@@ -6,7 +6,7 @@
 # scripts. unit-cost_test.sh covers the entry itself.
 #
 # Covers: a unit whose holding names its pull request posted there with
-# today's marker line, its URL kept in the session; a holding with no Pull
+# its stamp line and the word Cost, its URL kept in the session; a holding with no Pull
 # request cell posted on the sealed verdict's first pull request; a unit that
 # is an issue (`#n: ...`) posted on that issue of the host; a unit with
 # neither kept in the session, posted nowhere, the output saying so, and a
@@ -22,7 +22,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # Its own HOME and koto home, inside the suite's scratch directory.
 export HOME="$T/home" KOTO_SESSIONS_BASE="$T/koto-home"
@@ -65,7 +65,7 @@ fresh() { rm -rf "$T/a"; mkdir -p "$T/a"; cp -R "$FX/archive/$KEY" "$T/a/"; A="$
 prs() { printf '%s\n' "$@" >"$T/prs"; }
 capture() { bash "$UC" capture --session "$S" --archive "$A" --topic feat-x --prs-file "$T/prs" 2>"$T/cap.err"; }
 cost_on() { jq -c --argjson n "$1" '[.comments // [] | .[] | select(.repo == "acme/widgets" and .number == $n) | .body
-    | select(startswith("<!-- coordinator-record-entry v1 kind=cost -->"))]' "$GH_DB"; }
+    | select(split("\n")[1] == "Cost")]' "$GH_DB"; }
 ncomments() { jq '.comments // [] | length' "$GH_DB"; }
 costs() { # the session's cost entries
     koto context list --prefix record/entries/ "$S" | jq -r '.[]' | while read -r k; do koto context get "$S" "$k"; echo; done \
@@ -137,8 +137,8 @@ fresh; prs "acme/widgets#21 $MERGE"
 capture; eq "a capture posts" 0 $?
 eq "  ... on the holding's pull request" 1 "$(cost_on 22 | jq length)"
 eq "  ... saying so" "unit-cost: posted the cost entry on acme/widgets#22" "$(tail -n 1 "$T/cap.err")"
-eq "  ... with today's marker and stamp lines" "<!-- coordinator-record-entry v1 kind=cost -->|cost" \
-    "$(cost_on 22 | jq -r '.[0] | split("\n") | "\(.[0])|\(.[1] | sub("^\\*\\*[0-9TZ:-]+\\*\\* \\(host clock\\) "; ""))"')"
+eq "  ... with its stamp line and the word Cost" "STAMP|Cost" \
+    "$(cost_on 22 | jq -r '.[0] | split("\n") | "\(.[0] | sub("^[0-9TZ:-]+$"; "STAMP"))|\(.[1])"')"
 eq "  ... and the entry the archive keeps" "$(jq -r .key "$A/unit-cost.json")" "$(cost_on 22 | jq -r '.[0] | split("\n") | .[6] | fromjson | .key')"
 eq "  ... its URL kept in the session" "https://github.com/acme/widgets/pull/22#issuecomment-1001" \
     "$(koto context get "$S" "record/posted/$(printf '%06d' "$(costs | jq -r '.[0].n')")")"

@@ -1,5 +1,5 @@
-<!-- coordinator-record-entry v1 kind=cost -->
-**2026-10-01T12:00:00Z** (host clock) cost
+2026-10-01T12:00:00Z
+Cost
 
 Cost of feat-x (2026-10-01-feat-x-0a1b2c3d): 5 sessions, 110 output tokens, dispatch to merge 150.0 min.
 

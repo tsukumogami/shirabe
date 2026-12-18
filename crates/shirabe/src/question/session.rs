@@ -339,16 +339,7 @@ const MAX_LINE: u64 = question_guard::MAX_LINE as u64;
 fn own_record() -> Option<PathBuf> {
     let id = harness_id()?;
     let dir = question_guard::Env::from_process().harness_dir?;
-    let projects = dir.join("projects");
-    let name = format!("{id}.jsonl");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&projects)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path().join(&name))
-        .filter(|p| p.is_file())
-        .collect();
-    found.sort();
-    let path = found.pop()?;
+    let path = answer::newest_record(&dir.join("projects"), &format!("{id}.jsonl"))?;
     question_guard::checked_record_path(path.to_str()?, Some(&dir))
 }
 
@@ -573,6 +564,176 @@ pub fn no_person_turn() -> Option<&'static str> {
     .then_some("no person has typed in this session recently enough to answer a prompt")
 }
 
+/// Whether a turn shows the owner typed it: labelled as typed and placed
+/// after the session's opening turn. The opening turn never shows it, since
+/// a dispatch brief carries the same label as a typed first prompt, and
+/// neither does a turn no person typed, however recently a person typed
+/// before it, nor a turn whose origin the record doesn't establish.
+pub fn owner_typed(turn: &question_guard::Turn) -> bool {
+    turn.origin == question_guard::Origin::TypedLabel && !turn.opening
+}
+
+/// Why no write that only the owner makes may be recorded here, or `None`
+/// when the latest turn of this harness session's record is one the owner
+/// typed ([`owner_typed`]). Stricter than [`no_person_turn`], which lets a
+/// prompt open wherever a person may be attending and leaves the rest to the
+/// question guard at the prompt: a write such as an adoption has no prompt
+/// behind it, so nothing else would check it. It refuses when no harness
+/// record can be read (an unattended run reads only the record under the
+/// account's home that `answer` reads, never one a variable points at), and
+/// when the record's latest turn isn't one the owner typed.
+pub fn no_owner_typed_turn() -> Option<&'static str> {
+    owner_typed_record().err()
+}
+
+/// The record [`no_owner_typed_turn`] reads, when its latest turn is one the
+/// owner typed; otherwise why not.
+fn owner_typed_record() -> Result<PathBuf, &'static str> {
+    let mode = run_mode();
+    let record = if mode == RunMode::Unattended {
+        answer_record()
+    } else {
+        own_record().or_else(answer_record)
+    };
+    let Some(path) = record else {
+        return Err("no harness record of this session can be read to show a turn the owner typed");
+    };
+    owner_typed_in(path)
+}
+
+/// `path` when its latest turn is one the owner typed ([`owner_typed`]).
+fn owner_typed_in(path: PathBuf) -> Result<PathBuf, &'static str> {
+    if !owner_typed(&latest_turn_in(&path)) {
+        return Err("the latest turn of this session is not one the owner typed");
+    }
+    Ok(path)
+}
+
+/// The record koto checks a typed reply against: this harness session's one
+/// record under the account's home ([`answer::single_record`]). `None` with
+/// no harness session id, or with `CLAUDE_CONFIG_DIR` set, since the harness
+/// then keeps its record where koto doesn't read it.
+fn typed_record() -> Option<PathBuf> {
+    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    if sid.is_empty() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return None;
+    }
+    answer::account_home().and_then(|home| answer::single_record(&home, &sid))
+}
+
+/// The latest turn of this session when the owner typed it: its id and the
+/// text they typed. The same test as [`no_owner_typed_turn`], applied to the
+/// record koto reads ([`typed_record`]), so shirabe never hands koto a turn
+/// from a record koto can't find; koto then checks the turn again. A run
+/// that reads unattended has no owner there to type, and koto refuses it
+/// too.
+pub struct TypedTurn {
+    pub turn: String,
+    pub text: String,
+}
+
+/// [`TypedTurn`] for this session's latest turn, or why there is none.
+pub fn owner_typed_turn() -> Result<TypedTurn, &'static str> {
+    if run_mode() == RunMode::Unattended {
+        return Err("this session runs unattended, so no turn in it is a reply the owner typed");
+    }
+    let path = typed_record().ok_or(
+        "this session's record can't be read where koto reads it (one record for this harness session under the account's home, with CLAUDE_CONFIG_DIR unset)",
+    )?;
+    let path = owner_typed_in(path)?;
+    let unread =
+        "the text of the latest turn the owner typed can't be read from this session's record";
+    let turn = File::open(&path)
+        .ok()
+        .and_then(|f| latest_turn(BufReader::with_capacity(1 << 16, f)))
+        .ok_or(unread)?;
+    let text = File::open(&path)
+        .ok()
+        .and_then(|f| typed_text(BufReader::with_capacity(1 << 16, f), &turn))
+        .ok_or(unread)?;
+    Ok(TypedTurn { turn, text })
+}
+
+/// The text of the first entry of turn `turn` that is labelled as typed, as
+/// koto reads it: `message.content` when it is a string, else the `text` of
+/// each text item joined by newlines. Entries in a subagent's sidechain and
+/// compaction summaries are passed over. An entry is labelled as typed as
+/// koto and the guard read it ([`typed_label`]).
+pub fn typed_text<R: BufRead>(mut reader: R, turn: &str) -> Option<String> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut reader)
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        if n as u64 > MAX_LINE && line.last() != Some(&b'\n') {
+            let mut sink = Vec::new();
+            reader.read_until(b'\n', &mut sink).ok()?;
+            continue;
+        }
+        let Ok(e) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if e.get("type").and_then(Value::as_str) != Some("user")
+            || e.get("isSidechain") == Some(&Value::Bool(true))
+            || e.get("isCompactSummary") == Some(&Value::Bool(true))
+        {
+            continue;
+        }
+        let pid = e
+            .get("turnPromptId")
+            .and_then(Value::as_str)
+            .or_else(|| e.get("promptId").and_then(Value::as_str));
+        if pid != Some(turn) || !typed_label(&e) {
+            continue;
+        }
+        match e.get("message").and_then(|m| m.get("content")) {
+            Some(Value::String(s)) => return Some(s.clone()),
+            Some(Value::Array(items)) => {
+                let texts: Vec<&str> = items
+                    .iter()
+                    .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|i| i.get("text").and_then(Value::as_str))
+                    .collect();
+                if !texts.is_empty() {
+                    return Some(texts.join("\n"));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The prompt sources a record shows on text a person entered: typed, typed
+/// while a turn ran, and an accepted suggestion; koto and the guard accept
+/// the same three, and an entry with no `promptSource`.
+const TYPED_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
+
+/// Whether entry `e` is labelled as typed by a person, as koto reads it: a
+/// `turnOrigin` of `human`, an `origin.kind` of `human` or none, and a
+/// `promptSource` among [`TYPED_SOURCES`] or none, on an entry that is
+/// neither a hook's row nor a meta entry.
+fn typed_label(e: &Value) -> bool {
+    let is_true = |k: &str| e.get(k) == Some(&Value::Bool(true));
+    if e.get("rowSource").and_then(Value::as_str) == Some("hook")
+        || is_true("hookText")
+        || is_true("isMeta")
+    {
+        return false;
+    }
+    let origin = e.get("origin").filter(|v| !v.is_null());
+    let kind_human = origin.is_none_or(|o| o.get("kind").and_then(Value::as_str) == Some("human"));
+    let source_typed = match e.get("promptSource").filter(|v| !v.is_null()) {
+        None => true,
+        Some(s) => s.as_str().is_some_and(|s| TYPED_SOURCES.contains(&s)),
+    };
+    e.get("turnOrigin").and_then(Value::as_str) == Some("human") && kind_human && source_typed
+}
+
 /// The refusal every command gives where no person is attending: exit 9,
 /// code `no_person_turn`, the same from `render` and `answer`, so a caller
 /// reads one code whichever refused. `why` says what was read, `what` what
@@ -622,6 +783,37 @@ mod tests {
         .join("\n");
         assert_eq!(latest_turn(rows.as_bytes()).as_deref(), Some("P2"));
         assert_eq!(latest_turn(&b""[..]), None);
+    }
+
+    #[test]
+    fn the_typed_text_is_read_from_the_entry_koto_reads_as_typed() {
+        let typed = |source: &str| {
+            let source = match source {
+                "" => String::new(),
+                s => format!(r#","promptSource":"{s}""#),
+            };
+            [
+                r#"{"type":"user","promptId":"P2","isSidechain":false,"message":{"content":[{"type":"tool_result","content":"no"}]}}"#.to_string(),
+                format!(
+                    r#"{{"type":"user","promptId":"P2","turnPromptId":"P2","isSidechain":false,"turnOrigin":"human","origin":{{"kind":"human"}}{source},"message":{{"content":"go"}}}}"#
+                ),
+            ]
+            .join("\n")
+        };
+        for source in ["typed", "queued", "suggestion_accepted", ""] {
+            assert_eq!(
+                typed_text(typed(source).as_bytes(), "P2").as_deref(),
+                Some("go"),
+                "{source}"
+            );
+        }
+        for source in ["system", "notification"] {
+            assert_eq!(typed_text(typed(source).as_bytes(), "P2"), None, "{source}");
+        }
+        let hook = r#"{"type":"user","promptId":"P2","isSidechain":false,"turnOrigin":"human","promptSource":"typed","rowSource":"hook","message":{"content":"go"}}"#;
+        assert_eq!(typed_text(hook.as_bytes(), "P2"), None);
+        let peer = r#"{"type":"user","promptId":"P2","isSidechain":false,"turnOrigin":"human","origin":{"kind":"peer"},"message":{"content":"go"}}"#;
+        assert_eq!(typed_text(peer.as_bytes(), "P2"), None);
     }
 
     // -----------------------------------------------------------------------
