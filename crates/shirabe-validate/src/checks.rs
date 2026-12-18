@@ -2595,6 +2595,12 @@ fn edge_pass_roadmap(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Validat
 /// node carries multiple classes (a combinatorial assignment), each
 /// Status-bearing class is evaluated against the truth table
 /// independently; the other classes are observed but not reconciled.
+///
+/// When the diagram assigns at least one Status-bearing class and none of
+/// those assignments is on an issue-keyed node (a feature-keyed roadmap's
+/// `F<n>`, say), the pass compared nothing; it emits one notice at line 1
+/// saying how many assignments it left unexamined, so the diagram doesn't
+/// pass in silence.
 fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<ValidationError> {
     let mut errs = Vec::new();
 
@@ -2641,13 +2647,20 @@ fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Vali
     };
 
     let status_classes = status_classes_for(doc);
+    // Counted so a diagram whose status classes all sit on nodes this pass
+    // can't key to a row (a feature-keyed roadmap's `F1`) says so instead of
+    // passing in silence.
+    let mut status_assignments = 0usize;
+    let mut issue_keyed = 0usize;
     for assign in &diagram.class_assignments {
         if !status_classes.contains(&assign.name.as_str()) {
             continue;
         }
+        status_assignments += 1;
         if !ISSUE_KEYED_NODE_ID.is_match(&assign.id) {
             continue;
         }
+        issue_keyed += 1;
         let row = match row_by_id.get(&assign.id) {
             Some(r) => *r,
             None => continue, // node-set pass already reported this
@@ -2665,6 +2678,18 @@ fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Vali
                 assign.line,
             ));
         }
+    }
+
+    if status_assignments > 0 && issue_keyed == 0 {
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: 1,
+            code: "FC07".to_string(),
+            message: format!(
+                "[FC07] skipped: examined 0 of {} status-class assignments; no node is issue-keyed (I<number>)",
+                status_assignments
+            ),
+        });
     }
 
     errs
@@ -7068,6 +7093,65 @@ mod tests {
             "issueless feature-keyed roadmap should validate clean across FC05/FC06/FC07, got {:?}",
             errs
         );
+    }
+
+    /// The FC07 notice a diagram gets when its status classes sit only on
+    /// nodes that aren't issue-keyed.
+    fn fc07_skipped_notices(errs: &[ValidationError]) -> Vec<&ValidationError> {
+        errs.iter()
+            .filter(|e| e.code == "FC07" && e.message.contains("examined 0 of"))
+            .collect()
+    }
+
+    #[test]
+    fn check_fc07_feature_keyed_roadmap_status_classes_say_skipped() {
+        let doc = doc_md(
+            "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n| F2 | needs-spike | F1 | Not started |\n| _Beta._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    F2[\"beta\"]\n    F1 --> F2\n    classDef ready fill:#bbdefb\n    classDef blocked fill:#fff9c4\n    class F1 ready\n    class F2 blocked\n```\n",
+        );
+        let errs = check_fc07(&doc, &spec_for("roadmap/v1"));
+        let skipped = fc07_skipped_notices(&errs);
+        assert_eq!(skipped.len(), 1, "want one skipped notice, got {:?}", errs);
+        let e = skipped[0];
+        assert_eq!(e.line, 1);
+        assert!(e.message.starts_with("[FC07]"), "{}", e.message);
+        assert!(
+            e.message
+                .contains("examined 0 of 2 status-class assignments"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("issue-keyed"), "{}", e.message);
+    }
+
+    #[test]
+    fn check_fc07_plan_diagram_without_issue_node_says_skipped() {
+        let md = "---\nschema: plan/v1\nstatus: Active\nexecution_mode: multi-pr\nmilestone: \"foo\"\nissue_count: 1\n---\n\n## Status\n\nActive\n\n## Implementation Issues\n\n| Issue | Dependencies | Complexity |\n|-------|--------------|------------|\n| [#1: alpha](https://example.com/1) | None | simple |\n| _Alpha._ | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    O1[\"outline 1\"]\n    classDef ready fill:#bbdefb\n    class O1 ready\n```\n";
+        let errs = check_fc07(&doc_md(md), &spec_for("plan/v1"));
+        let skipped = fc07_skipped_notices(&errs);
+        assert_eq!(skipped.len(), 1, "want one skipped notice, got {:?}", errs);
+        assert!(skipped[0]
+            .message
+            .contains("examined 0 of 1 status-class assignments"));
+    }
+
+    #[test]
+    fn check_fc07_no_skipped_notice_when_an_issue_node_is_compared() {
+        // `check_fc07_non_issue_keyed_node_id_does_not_fire`'s fixture: I1
+        // carries `ready`, O1/O2 carry a non-status class.
+        let md = "---\nschema: plan/v1\nstatus: Active\nexecution_mode: multi-pr\nmilestone: \"foo\"\nissue_count: 1\n---\n\n## Status\n\nActive\n\n## Implementation Issues\n\n| Issue | Dependencies | Complexity |\n|-------|--------------|------------|\n| [#1: alpha](https://example.com/1) | None | simple |\n| _Alpha._ | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    I1[\"#1: alpha\"]\n    O1[\"outline 1\"]\n    classDef ready fill:#bbdefb\n    class I1 ready\n    class O1 ready\n```\n";
+        let errs = check_fc07(&doc_md(md), &spec_for("plan/v1"));
+        assert!(fc07_skipped_notices(&errs).is_empty(), "got {:?}", errs);
+    }
+
+    #[test]
+    fn check_fc07_no_skipped_notice_without_status_class_assignment() {
+        // Only pipeline-stage classes on feature nodes: nothing to examine,
+        // so nothing to report (the issueless roadmap stays clean).
+        let doc = doc_md(
+            "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    classDef needsDesign fill:#e1bee7\n    class F1 needsDesign\n```\n",
+        );
+        let errs = check_fc07(&doc, &spec_for("roadmap/v1"));
+        assert!(fc07_skipped_notices(&errs).is_empty(), "got {:?}", errs);
     }
 
     #[test]

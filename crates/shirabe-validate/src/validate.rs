@@ -108,6 +108,11 @@ pub enum PostureClass {
 /// merged BRIEFs and DESIGNs break them: at error level every repository's
 /// docs check would turn red on documents nobody is editing. As notices they still reach the JSON envelope with file and
 /// line, where a caller that wants to act on them selects them by code.
+///
+/// `L12` (a Planned DESIGN no PLAN names) is the one lifecycle code here, and
+/// it is not on the promotion path: the lifecycle check runs on every pull
+/// request, so at error level it would redden pull requests that never touched
+/// the design. It stays a notice in both postures.
 fn is_intrinsic_notice(code: &str) -> bool {
     matches!(
         code,
@@ -126,6 +131,7 @@ fn is_intrinsic_notice(code: &str) -> bool {
             | "FC25"
             | "FC26"
             | "FC-CONVENTIONS"
+            | "L12"
     )
 }
 
@@ -177,7 +183,7 @@ pub fn is_notice(err: &ValidationError, posture: ReviewPosture) -> bool {
 /// Reports whether `code` is a known per-file check code that the `--check`
 /// selector can address. The set is the codes the per-file validation pass
 /// can emit: `SCHEMA`, `FC01`-`FC26`, `FC-CONVENTIONS`, and `R6`-`R11`. The
-/// lifecycle codes (`L01`-`L11`) are produced by the `--lifecycle` traversal
+/// lifecycle codes (`L01`-`L12`) are produced by the `--lifecycle` traversal
 /// modes, not the per-file pass, so they are not selectable here.
 pub fn is_known_check_code(code: &str) -> bool {
     matches!(
@@ -217,6 +223,54 @@ pub fn is_known_check_code(code: &str) -> bool {
             | "R10"
             | "R11"
     )
+}
+
+/// The prose family [`validate_prose`] runs on every Markdown input.
+const PROSE_CHECKS: &[&str] = &["FC-CONVENTIONS", "FC10", "FC20"];
+
+/// The checks [`validate_structural`] runs for every format once the schema
+/// gate passes.
+const STRUCTURAL_CHECKS: &[&str] = &[
+    "FC01", "FC02", "FC03", "FC04", "FC13", "FC15", "FC18", "FC19", "R10", "R11", "R6",
+];
+
+/// The checks [`validate_structural`]'s format dispatch adds for one format,
+/// keyed by the same `spec.name` the dispatch matches on.
+fn format_specific_checks(name: &str) -> &'static [&'static str] {
+    match name {
+        "Plan" => &[
+            "FC05", "FC06", "FC07", "FC08", "FC09", "FC11", "FC12", "FC14", "FC17", "FC22",
+        ],
+        "Roadmap" => &["FC05", "FC06", "FC07", "FC08", "FC09", "FC16", "FC21"],
+        "VISION" => &["R7"],
+        "Strategy" => &["R8"],
+        "Brief" => &["FC23"],
+        "Design" => &["FC24", "FC25", "FC26"],
+        _ => &[],
+    }
+}
+
+/// The selectable check codes that can apply to a document of `format`: the
+/// prose family, plus, for an artifact format, the structural checks and the
+/// ones its format dispatch adds (and R9 for a private-only format). `None`
+/// is a Markdown file with no artifact prefix, which gets the prose family
+/// only. The list is sorted and holds no duplicates.
+///
+/// `SCHEMA` is left out on purpose: `--check` can't deselect it, so it is
+/// never a check a subset run skipped. A run's `checks_not_run` is the union
+/// of these lists over its validated inputs, minus the codes it selected.
+pub fn applicable_checks(format: Option<&FormatSpec>) -> Vec<&'static str> {
+    let mut codes: Vec<&'static str> = PROSE_CHECKS.to_vec();
+    if let Some(spec) = format {
+        codes.extend_from_slice(STRUCTURAL_CHECKS);
+        codes.extend_from_slice(format_specific_checks(&spec.name));
+        if spec.private {
+            codes.push("R9");
+        }
+    }
+    codes.sort_unstable();
+    codes.dedup();
+    codes
 }
 
 /// Runs all checks for a given doc against its format spec. Returns a
@@ -668,6 +722,23 @@ mod tests {
         assert!(!is_known_check_code("L11"));
     }
 
+    /// L12 is a notice in both postures and, like every lifecycle code, not a
+    /// `--check` selection. It is not draft-tolerable: it never becomes an
+    /// error at ready.
+    #[test]
+    fn l12_is_an_intrinsic_notice_and_not_selectable() {
+        assert_eq!(posture_class("L12"), PostureClass::AlwaysEnforced);
+        assert_eq!(
+            effective_severity("L12", ReviewPosture::Draft),
+            Severity::Notice
+        );
+        assert_eq!(
+            effective_severity("L12", ReviewPosture::Ready),
+            Severity::Notice
+        );
+        assert!(!is_known_check_code("L12"));
+    }
+
     /// FC20 is an error in both postures.
     ///
     /// It shipped notice-level only because the corpus it inherited was
@@ -925,6 +996,151 @@ mod tests {
                 "{} should not be a known check code",
                 code
             );
+        }
+    }
+
+    /// Every Markdown fixture under `crates/`, the per-file corpora of both
+    /// crates included.
+    fn fixture_docs() -> Vec<std::path::PathBuf> {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut out = Vec::new();
+        let mut stack = vec![crates];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|n| n != "target") {
+                        stack.push(path);
+                    }
+                } else if path.extension().is_some_and(|e| e == "md")
+                    && path.components().any(|c| c.as_os_str() == "fixtures")
+                {
+                    out.push(path);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A format's `applicable_checks` list names every selectable code its
+    /// fixtures emit. A check added to the dispatch without its code joining
+    /// the list would leave a subset run's `checks_not_run` short, so a run
+    /// that skipped the new check would not say so.
+    /// Runs one fixture through its format's checks and returns the format
+    /// it routed to (`None` when it doesn't parse) and a line for each
+    /// selectable code it emitted that the format's list leaves out.
+    fn uncovered_codes(path: &std::path::Path) -> (Option<String>, Vec<String>) {
+        let base = path.file_name().unwrap().to_string_lossy().to_string();
+        let spec = crate::formats::detect_format(&base);
+        let Ok(doc) = crate::frontmatter::parse_doc(path) else {
+            return (None, Vec::new());
+        };
+        let applicable = applicable_checks(spec.as_ref());
+        // R7, R8 and R9 fire only outside private visibility, so every
+        // fixture runs public. R9 then stops a private-only format before
+        // its other checks, so that format runs private as well. (Each Plan
+        // and Roadmap run probes `gh` for FC09, which is why the rest don't
+        // run twice.)
+        let visibilities: &[&str] = match &spec {
+            Some(s) if s.private => &["public", "private"],
+            _ => &["public"],
+        };
+        let mut missing = Vec::new();
+        for &visibility in visibilities {
+            let cfg = Config {
+                custom_statuses: HashMap::new(),
+                visibility: visibility.to_string(),
+                allow_untracked_acs: false,
+            };
+            let found = match &spec {
+                Some(s) => validate_file(&doc, s, &cfg),
+                None => validate_prose(&doc, &cfg),
+            };
+            for e in found {
+                if e.code == "SCHEMA" || !is_known_check_code(&e.code) {
+                    continue;
+                }
+                if !applicable.contains(&e.code.as_str()) {
+                    missing.push(format!("{} emitted {}", path.display(), e.code));
+                }
+            }
+        }
+        let name = spec.map_or("Prose".to_string(), |s| s.name);
+        (Some(name), missing)
+    }
+
+    /// A format's `applicable_checks` list names every selectable code its
+    /// fixtures emit. A check added to the dispatch without its code joining
+    /// the list would leave a subset run's `checks_not_run` short, so a run
+    /// that skipped the new check would not say so.
+    #[test]
+    fn applicable_checks_cover_every_code_the_fixtures_emit() {
+        let docs = fixture_docs();
+        // The `gh` probe behind FC09 dominates the run time, so the fixtures
+        // are spread over a few threads.
+        let chunk = docs.len().div_ceil(8).max(1);
+        let results: Vec<(Option<String>, Vec<String>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = docs
+                .chunks(chunk)
+                .map(|part| {
+                    scope.spawn(move || part.iter().map(|p| uncovered_codes(p)).collect::<Vec<_>>())
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap())
+                .collect()
+        });
+        let mut by_format: HashMap<String, usize> = HashMap::new();
+        let mut missing = Vec::new();
+        for (name, lines) in results {
+            if let Some(name) = name {
+                *by_format.entry(name).or_default() += 1;
+            }
+            missing.extend(lines);
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "codes missing from applicable_checks:\n{}",
+            missing.join("\n")
+        );
+        // The corpus has to reach every format, or a format's list goes
+        // unchecked without anyone noticing.
+        for spec in formats() {
+            assert!(
+                by_format.contains_key(&spec.name),
+                "no fixture reaches format {}",
+                spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn applicable_checks_are_sorted_selectable_and_format_scoped() {
+        for spec in formats() {
+            let list = applicable_checks(Some(&spec));
+            let mut sorted = list.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(list, sorted, "{} list is not sorted and unique", spec.name);
+            for code in &list {
+                assert!(is_known_check_code(code), "{code} is not selectable");
+            }
+            assert!(!list.contains(&"SCHEMA"));
+        }
+        let prose = applicable_checks(None);
+        assert_eq!(prose, vec!["FC-CONVENTIONS", "FC10", "FC20"]);
+        let design = formats().into_iter().find(|s| s.name == "Design").unwrap();
+        let design = applicable_checks(Some(&design));
+        assert!(design.contains(&"FC03"));
+        for plan_only in ["FC11", "FC12", "FC14", "FC17", "FC22", "FC16", "FC21", "R9"] {
+            assert!(!design.contains(&plan_only), "{plan_only} on a DESIGN");
         }
     }
 
