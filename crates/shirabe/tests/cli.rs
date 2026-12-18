@@ -1335,3 +1335,81 @@ fn subset_run_that_validated_nothing_has_an_empty_not_run_list() {
         ]
     );
 }
+
+// --- FC07 says when it examined nothing ---
+
+/// A roadmap whose diagram puts status classes on feature-keyed nodes only,
+/// with `{classes}` standing for the class lines.
+fn feature_keyed_roadmap(classes: &str) -> String {
+    format!(
+        "---\nschema: roadmap/v1\nstatus: Active\n---\n\n# ROADMAP: features\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n| F2 | needs-spike | F1 | Not started |\n| _Beta._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    F2[\"beta\"]\n    F1 --> F2\n{classes}```\n"
+    )
+}
+
+/// The FC07 findings of an envelope that say the pass examined nothing.
+fn fc07_skipped(envelope: &serde_json::Value) -> Vec<serde_json::Value> {
+    envelope["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|f| {
+            f["code"] == "FC07"
+                && f["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("examined 0 of")
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn fc07_feature_keyed_status_classes_get_a_skipped_notice() {
+    let dir = scratch_dir("fc07-feature-keyed");
+    let classed = dir.join("ROADMAP-classed.md");
+    std::fs::write(
+        &classed,
+        feature_keyed_roadmap(
+            "    classDef ready fill:#bbdefb\n    classDef blocked fill:#fff9c4\n    class F1 ready\n    class F2 blocked\n",
+        ),
+    )
+    .unwrap();
+    let plain = dir.join("ROADMAP-plain.md");
+    std::fs::write(&plain, feature_keyed_roadmap("")).unwrap();
+
+    let (code, envelope) = validate_json(&[classed.as_os_str()]);
+    let skipped = fc07_skipped(&envelope);
+    assert_eq!(skipped.len(), 1, "one skipped notice: {envelope}");
+    assert_eq!(skipped[0]["severity"], "notice");
+    let message = skipped[0]["message"].as_str().unwrap();
+    assert!(message.contains("examined 0 of 2"), "{message}");
+    assert!(message.contains("issue-keyed"), "{message}");
+    // The notice doesn't change the exit: the same roadmap without the
+    // class lines (and so without the notice) exits the same way.
+    let (plain_code, plain_envelope) = validate_json(&[plain.as_os_str()]);
+    assert!(fc07_skipped(&plain_envelope).is_empty(), "{plain_envelope}");
+    assert_eq!(code, plain_code, "{envelope}\n{plain_envelope}");
+
+    let check = std::ffi::OsStr::new("--check");
+    let fc07 = std::ffi::OsStr::new("FC07");
+    let (code, envelope) = validate_json(&[check, fc07, classed.as_os_str()]);
+    let skipped = fc07_skipped(&envelope);
+    assert_eq!(skipped.len(), 1, "survives --check FC07: {envelope}");
+    assert_eq!(skipped[0]["severity"], "notice");
+    assert_eq!(code, 0, "a notice alone exits 0: {envelope}");
+}
+
+#[test]
+fn fc07_issue_keyed_node_gets_no_skipped_notice() {
+    let dir = scratch_dir("fc07-issue-keyed");
+    let doc = dir.join("ROADMAP-issue.md");
+    std::fs::write(
+        &doc,
+        "---\nschema: roadmap/v1\nstatus: Active\n---\n\n# ROADMAP: issues\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | [#1](https://example.com/1) | None | Not started |\n| _Alpha._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    I1[\"#1: alpha\"]\n    classDef ready fill:#bbdefb\n    class I1 ready\n```\n",
+    )
+    .unwrap();
+    let check = std::ffi::OsStr::new("--check");
+    let fc07 = std::ffi::OsStr::new("FC07");
+    let (_, envelope) = validate_json(&[check, fc07, doc.as_os_str()]);
+    assert!(fc07_skipped(&envelope).is_empty(), "{envelope}");
+}
