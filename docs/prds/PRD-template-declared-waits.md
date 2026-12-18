@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   shirabe's workflow templates have about forty states where a run can stop
   waiting on something outside it: CI, sessions it started, a request leg, the
@@ -20,7 +20,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-template-declared-waits](docs/briefs/BRIEF-template-declared-waits.md); carried in Absorbed Brief.
 
