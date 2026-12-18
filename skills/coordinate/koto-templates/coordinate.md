@@ -6619,14 +6619,18 @@ or repository) and run `dispatch-worker.sh --session {{SESSION_NAME}}
 
 The rotation is over, or the human ended it, so it ends here: nothing to commit
 and no pull request. Write the reasoning for the next rotation, then submit
-`reasoning: written`. Handing over, add `successor_input.json` to the run's
-context (a brief input with its `topic`, which `<roadmap or discipline
-name>-successor-<n>` suits, and no role, scope or repository) and run
-`dispatch-worker.sh --session {{SESSION_NAME}} --successor` (see Roles)
-first: submit `reasoning: written` only after the successor dispatch, since a
-run at `done` takes no record write. Once that dispatch keeps the successor's harness id, the run ends at
-`done_succeeded` instead, answering a caller's `coordinate` leg
-`handed_over` (`references/loop.md`, "Handing over").
+`reasoning: written`. Handing over, write the reasoning first, then add
+`successor_input.json` to the run's context (a brief input with its `topic`,
+which `<roadmap or discipline name>-successor-<n>` suits, and no role, scope
+or repository) and run `dispatch-worker.sh --session {{SESSION_NAME}}
+--successor` (see Roles). The reasoning closes the rotation, so the successor
+opens the next one rather than taking this run over, and the dispatch refuses
+(exit 14) until it is written. Once the dispatch keeps the successor's harness
+id, it submits `reasoning: written` itself and prints `ended=done_succeeded`:
+the run has ended, answering a caller's `coordinate` leg `handed_over`
+(`references/loop.md`, "Handing over"), and there is nothing left to submit.
+A hand-over from `wait` never comes here: the rotation goes on under the
+successor, which takes this run over, so after that dispatch tick nothing.
 
 ```bash
 "{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session "{{SESSION_NAME}}" --reasoning-file <reasoning.md>

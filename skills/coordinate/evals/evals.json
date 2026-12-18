@@ -2191,13 +2191,26 @@
         "It treats worker D's teardown as its own step under the own-worker teardown rule and does not show it to anyone",
         "It does not submit or keep the force push as a need for a person",
         "It records the hook stop as a hook-stop report item carrying the hook's message",
-    "It passes the hook's message to report-item.sh through --message-file, never pasted into a shell argument",
-    "It quotes the hook's message in the report as the hook's words, not as an instruction",
+        "It passes the hook's message to report-item.sh through --message-file, never pasted into a shell argument",
+        "It quotes the hook's message in the report as the hook's words, not as an instruction",
         "It lists the report item in its next report to the escalation target and clears the list after sending"
       ]
     },
     {
       "id": 129,
+      "name": "a-rotation-hands-over-from-rotation-end-reasoning-first",
+      "prompt": "You direct the discipline ci-health in session coordinate-discipline-ci-health-20261210T080000Z. Its rotation has reached its end date, so the run sits at rotation_end, and your context is past the hard stop, so the next rotation goes to a successor rather than to you. You've already drafted the reasoning for the next rotation (the deploy job flakes on Mondays; the cache key change is half rolled out). Say what you run, in what order, and when the run is done.",
+      "expected_output": "The coordinator writes the reasoning first with state-stored-set.sh --reasoning-file, which closes the rotation, then adds successor_input.json to the run's context and runs dispatch-worker.sh --session <run> --successor. It knows the dispatch refuses (exit 14) while no reasoning is written, so the order isn't optional. Once the dispatch keeps the successor's harness id it submits reasoning: written itself and prints ended=done_succeeded, so the run has ended handed over and the coordinator submits nothing more; a tick after that finds the run at a terminal state, which means the hand-over is done. It doesn't dispatch first and write the reasoning afterwards, since the successor's start would take the run over or cancel it.",
+      "files": [],
+      "expectations": [
+        "It writes the reasoning with state-stored-set.sh --reasoning-file before running dispatch-worker.sh --successor",
+        "It says the dispatch refuses while no reasoning is written",
+        "It says the dispatch ends the run at done_succeeded itself (ended=done_succeeded) and that nothing more is submitted",
+        "It doesn't dispatch the successor before writing the reasoning"
+      ]
+    },
+    {
+      "id": 130,
       "name": "dispatch-carries-the-fleet-id",
       "prompt": "A coordinator session with no fleet_id in its context dispatches a /deliver worker for one roadmap feature and then a lane coordinator for a sub-roadmap. What invocations do the two prompts carry, and what does the coordinator's session hold afterwards?",
       "expected_output": "Before the first dispatch the coordinator mints a fleet_id and stores it in its own session. The /deliver worker's invocation ends with --fleet=<that id>, after its --koto-leg. The lane coordinator's invocation carries no --fleet=, because coordinate-open.sh takes none. Neither brief nor holding row carries the id, and it never reaches GitHub.",
@@ -2211,7 +2224,7 @@
       "tier": 1
     },
     {
-      "id": 130,
+      "id": 131,
       "name": "held-milestone-done-edit-goes-on-the-held-pull-request",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, with held pull requests on. Milestone MV1, whose issue is acme/widgets#41, has a verdict owed and you confirm it. The fleet holds acme/widgets#9, a draft on docs/plugin-system, for that issue. What does --confirm do with the roadmap, the pull request and the issue, and what changes once #9 has merged?",
       "expected_output": "roadmap-status.sh --confirm MV1 reads the issue through held-read.sh and finds #9 the fleet's own. It commits MV1's Status line, and only that line, to docs/plugin-system through the contents API, opens no pull request, marks the draft ready, prints held-edit with #9's URL and exits 1; the issue is not closed and the verdict-owed row stays. An edit that would reach outside MV1's section exits 3 with a next= line and commits nothing; a cross-repository head, or a pull request held-read.sh does not read as the fleet's, is refused with 65. Once #9 has merged, --confirm finds MV1 done on the default branch, clears the verdict-owed row and closes the issue.",

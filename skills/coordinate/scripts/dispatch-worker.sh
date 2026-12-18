@@ -522,6 +522,10 @@
 #      dc_successor_pending_msg's sentence
 #   13 a decision arrival is unrecorded (names the rule and the write that
 #      records it); nothing written
+#   14 --successor from rotation_end before the rotation's reasoning is
+#      written (state-stored-set.sh --reasoning-file); nothing written. Once
+#      it is, the confirmed dispatch submits the run's `reasoning: written`
+#      itself and prints `ended=<state>` after `session=`
 #
 # Environment: KOTO, NIWA (the binaries), DC_RECORD_HOLDING (the record's
 # script), DISPATCH_DEADLINE_SECS. bash 3.2; needs jq.
@@ -1175,11 +1179,42 @@ successor_keep() {
     printf '%s: could not keep the successor %s in the run'"'"'s context: its close names no successor\n' "$PROG" "$TOPIC" >&2
 }
 
+# run_state: the run's current state, or nothing when koto can't say (its
+# stderr kept in $WORK/status.err; a run at no readable state is not at
+# rotation_end).
+run_state() {
+    "$KOTO" status "$SESSION" </dev/null 2>"$WORK/status.err" | jq -r '.current_state // empty'
+}
+
+# rot_end_finish: a rotation dispatching its successor from rotation_end
+# (ROT_END), its reasoning written, submits the `reasoning: written` it still
+# owes as soon as the launch is kept, run as the agent runs this script, from
+# the run's directory. The successor's start, which opens the next rotation,
+# waits up to a minute for this before it cancels a run still at
+# rotation_end (coordinate-open.sh, handing_over_ended); a tick that koto
+# refuses because that start already ended or cancelled the run is said on
+# stderr, and the hand-over stands.
+rot_end_finish() {
+    local out st why
+    [ "${ROT_END:-0}" = 1 ] || return 0
+    out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>"$WORK/rot-end.err")
+    st=$(jq -r '.state // empty' <<< "$out")
+    if [ -n "$st" ]; then
+        printf 'ended=%s\n' "$st"
+    else
+        why=$(jq -r '.error.code // .error // empty' <<< "$out")
+        [ -n "$why" ] || why=$(head -1 "$WORK/rot-end.err")
+        printf '%s: the successor is dispatched, but %s did not take reasoning: written (%s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done\n' \
+            "$PROG" "$SESSION" "${why:0:200}" >&2
+    fi
+}
+
 # successor_confirm <name>: the launch confirmed.
 successor_confirm() {
     successor_keep
     successor_write dispatched "$1"
     printf 'session=%s\n' "$1"
+    rot_end_finish
     exit 0
 }
 
@@ -1223,8 +1258,14 @@ if [ "$SUCCESSOR" = 1 ]; then
             fi
             [ "$SRC" = 0 ] || die 6 "niwa list can't be read to settle the successor $TOPIC; the row stays $SSTATUS"
             if [ "$SSTATUS" = dispatched ]; then
-                # Confirmed already, or settled just now: nothing to write.
+                # Confirmed already, or settled just now: nothing to write. A
+                # re-run after a cut that came between the launch and the end
+                # of a rotation_end run ends it now (rot_end_finish).
                 printf 'session=%s\n' "$SLISTED"
+                if [ "$(run_state)" = rotation_end ] &&
+                    bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1; then
+                    ROT_END=1 rot_end_finish
+                fi
                 exit 0
             fi
             # An unlisted dispatching row of this topic: launch it again under
@@ -1247,6 +1288,15 @@ if [ "$SUCCESSOR" = 1 ]; then
         *) OWRITE="" ;;
     esac
     [ -z "$OWRITE" ] || die 13 "a decision arrival is unrecorded ($OWED): record it with $OWRITE, then run the dispatch again"
+    # A rotation at rotation_end writes its reasoning before its successor
+    # exists: the write closes the rotation, so the successor opens the next
+    # one instead of taking this run over, whose fence would refuse the write.
+    ROT_END=0
+    if [ "$(run_state)" = rotation_end ]; then
+        ROT_END=1
+        bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1 ||
+            die 14 "$SESSION is at rotation_end with no reasoning written: write it with state-stored-set.sh --session $SESSION --reasoning-file <file> first, then run the dispatch again"
+    fi
     NAME=$(find_session)
     case "$?" in
         0) die 5 "a live session already uses $TOPIC: $NAME" ;;
