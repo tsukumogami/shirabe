@@ -2,7 +2,7 @@
 # checks-read.sh -- sourced, not run: the one read of a pull request's checks
 # that the manager's watcher (wait-watch.sh) and checks_facts
 # (checks-facts.sh) share, so both read a finish the same way and write the
-# same signature. docs/designs/DESIGN-cf1-manager-wait.md.
+# same signature. docs/designs/current/DESIGN-cf1-manager-wait.md.
 #
 # The read goes through three REST routes, never GraphQL: a token that can
 # read pull requests can be refused the GraphQL statusCheckRollup ("Resource
