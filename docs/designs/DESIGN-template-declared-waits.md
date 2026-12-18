@@ -108,19 +108,316 @@ no state needed a value written to a new context key.
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Keeping `/coordinate`'s fingerprint stable
+
+Resolved inline.
+
+A `wait` field on any `/coordinate` state changes the sha256 that
+`template-fingerprint.jq` produces, because the program keeps every state
+field except description, directive and details text. `coord-log.sh` resumes
+or imports a run only when `coordinate.compat.json` lists the run's
+fingerprint at the table's current compat number, and
+`scripts/check-template-compat.sh` refuses a new fingerprint unless compat
+goes up. The PRD requires that coordinator runs started before the change
+keep resuming.
+
+Key assumptions:
+- No fingerprint in the table was computed from a template that had a `wait`
+  field, since koto refused the field until now.
+- `coord-log.sh` and `check-template-compat.sh` both compute the fingerprint
+  through the same `template-fingerprint.jq`.
+
+#### Chosen: Leave `wait` out of the fingerprint
+
+Add `wait` to the keys `template-fingerprint.jq` strips from every state. A
+marker records what the state waits on and changes nothing a run does, which
+is the same reason directive text is already left out. The marked template's
+fingerprint then equals the unmarked one's, compat stays 15, and a run
+started on the old template resumes on the new one. The `.jq` file is among
+the scripts `check-template-compat.sh --list` covers, so its `gate_scripts`
+digest is re-recorded at compat 15; the check's own header says that recording
+a new digest at the same number is the author's statement that the change
+keeps the scripts' meaning, and it does, because no existing structure had a
+`wait` field to strip.
+
+#### Alternatives Considered
+
+**Raise compat to 16 with the new fingerprint.** The check would pass, but
+every coordinator run started on the old plugin would refuse to resume or
+import after an upgrade. Rejected because the PRD requires those runs to keep
+resuming, and nothing about a marker makes an old run unsafe to continue.
+
+**Strip `wait` only inside `check-template-compat.sh`.** That keeps the table
+unchanged but leaves `coord-log.sh` computing a different fingerprint for
+running sessions than the table holds, so the lockout happens at runtime
+instead of in CI. Rejected.
+
+### Decision 2: Shape of the classification and its tests
+
+Resolved inline.
+
+The PRD names one tab-separated file, `references/template-waits.tsv`, with a
+row per (template path, state) and columns for category, marker items as
+compact JSON, the unmarkable reason, and the agent-only option. It requires
+tests that catch an unclassified state, a marker that disagrees with its row,
+`next-instruction` or a signal outside their allowed rows, and drift between
+the file and `references/template-waits.md`, each with a control, plus a
+koto-backed test.
+
+Key assumptions:
+- `koto template compile <file>` prints the path of the compiled JSON, as it
+  does today, and `jq` is available wherever the check runs.
+- The koto-backed test can isolate its sessions the way the existing
+  `*_engine_test.sh` suites do (a temporary `HOME`).
+
+#### Chosen: One repo-level check over compiled JSON, plus one engine test
+
+`scripts/check-template-waits.sh` compiles each of the seven templates with
+the koto on PATH, enumerates `.states` keys, and compares them with the TSV:
+every state has exactly one row and every row names a state; for `marked`
+rows, `.states.<s>.wait` (as `jq -S -c`) equals the row's JSON; for other
+rows `.wait` is null. It applies two allow-rules from the TSV's own content:
+`next-instruction` only on rows whose JSON is exactly that item, and the only
+`signal` anywhere is `{kind: watcher, name: wait-watch}` on `/coordinate`'s
+`wait` and `wait_leg`. It also parses the table in
+`references/template-waits.md` and compares it with the `listed` rows.
+`scripts/check-template-waits_test.sh` runs the check on the real tree and on
+mutated copies in a temporary directory (a marker removed, a marker added to a
+`not-waiting` state, a state renamed, a TSV row deleted, a `listed` row
+dropped from the document), each of which must fail. The suite is registered
+in `scripts/ci/entry-floor.list`, so it runs against exactly the floor koto,
+which also proves every template compiles at the floor.
+
+`scripts/template-waits_engine_test.sh` ticks scratch sessions in a temporary
+`HOME`: one into `/scope`'s `chain_proposal`, reading back a recorded
+`next-instruction` wait with `koto wait` (or `koto status`, whichever
+exposes it), and one into `/coordinate`'s `origin_hold` with
+`origin_question` unset, checking that the tick exits 0 and records no wait.
+It registers in `scripts/ci/build-and-test.list` beside the other engine
+suites.
+
+#### Alternatives Considered
+
+**Per-skill tests.** Each skill's suite would check its own template. That
+repeats the same comparison seven times and leaves `skill-session.md`, which
+has no suite, uncovered. Rejected.
+
+**Parse template front matter in shell.** Reading YAML directly avoids koto in
+the check, but duplicates koto's template-to-JSON mapping and drifts when koto
+normalises a field. Rejected: the check needs koto anyway to prove the
+templates compile.
+
+**Generate the TSV from the templates.** A generated file always agrees with
+the templates, so it can't catch a state nobody classified. Rejected because
+catching that is the point.
+
+### Decision 3: Raising the floor so nothing is missed
+
+Resolved inline.
+
+The minimum is restated in about thirty places. Some are checked by
+`scripts/koto-minimum-consistency_test.sh` and some aren't: the Rust question
+client's `KOTO_MINIMUM`, the koto stand-in fixture's default version,
+`KOTO_RELEASES` and the sha256 row in `.github/workflows/build-and-test.yml`,
+and the floor names in `scripts/skill-session-koto-contract_test.sh`.
+
+Key assumptions:
+- koto v0.56.0 is published with the same asset names as earlier releases, so
+  only the version and the sha256 change in the workflow.
+
+#### Chosen: One commit, and the consistency test learns the missing places
+
+Move `FLOOR` and every restatement to 0.56.0 in one commit, add a history
+sentence to the floor script, and extend `koto-minimum-consistency_test.sh` to
+read `KOTO_MINIMUM` in `crates/shirabe/src/question/koto.rs`, the stand-in's
+default, `KOTO_RELEASES`, and the contract test's names. A missed restatement
+then fails a test instead of depending on a reviewer's grep. The freshness
+job in `.github/workflows/check-templates.yml` passes `koto-version: v0.56.0`.
+The sha256 row is filled from the published asset.
+
+#### Alternatives Considered
+
+**A grep in review only.** The PRD's acceptance criterion already runs
+`git grep '0\.49\.0'`, but nothing would stop the next raise from missing a
+place. Rejected as the only guard; the grep stays as the acceptance check.
+
+**Read the floor from one file everywhere at run time.** A Rust constant and a
+workflow YAML value can't read a shell script without build-time or setup
+changes larger than this feature. Rejected.
+
+### Decision 4: Order of work inside the one pull request
+
+Resolved inline.
+
+Everything lands in one pull request (PRD R11). The order only affects how the
+work is built and reviewed, and whether the tree is consistent at each commit.
+
+Key assumptions:
+- The commits stay in one pull request and are reviewed in order.
+
+#### Chosen: Floor, harness, then templates from simplest to most involved
+
+1. Floor raise (Decision 3).
+2. The check and its test, with a TSV that classifies every state as
+   `not-waiting` and no `listed` rows, so the check passes on the unmarked
+   tree.
+3. One commit per template, each adding its markers and flipping its TSV rows
+   together, in this order: `/deliver` (three markers), `/execute` (three),
+   `/execute` coordinated (one), `/work-on` (six), `/scope` (seven),
+   `skill-session` (one `listed` row, no markers), then `/coordinate` (six,
+   with Decision 1's fingerprint change and the re-recorded digest).
+4. `references/template-waits.md` and the document comparison in the check.
+5. The engine test.
+
+Each commit leaves the check green, so a reviewer reads one template at a
+time and any commit can be bisected. `/coordinate` goes last because it
+carries the only change outside a template.
+
+#### Alternatives Considered
+
+**One commit for everything.** Simplest to produce, hardest to review: forty
+rows and twenty-six markers in one diff. Rejected.
+
+**Markers before the harness.** Nothing would check the markers while they
+land. Rejected.
+
+**`/coordinate` first.** It front-loads the riskiest change and couples the
+fingerprint review to the floor raise. Rejected.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The four decisions fit together as one pipeline. The floor raise makes koto
+0.56.0 the minimum everywhere and teaches the consistency test the places it
+missed, so the templates can carry `wait:` and every CI job compiles them with
+a koto that accepts it. The classification file is the single source the
+contributor edits; one check compares it with every template's compiled JSON,
+and that check runs on the floor koto, which also proves the templates compile
+there. The fingerprint change keeps `/coordinate`'s compatibility table where
+it is, so running coordinators don't notice the upgrade. The build order lets
+each template's markers land with their rows, with the check green at every
+commit.
+
+What doesn't change is as important. No transition, gate, default action,
+evidence schema or directive changes, because every marker reads a variable or
+a context key that already exists at that state.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The work adds a `wait:` list to 26 template states, a classification file and
+its document, one static check with its test, one engine test, and the floor
+raise. At run time nothing in shirabe reads the markers: koto records them on
+each tick, and readers of koto's record (the owner's tools, session checkers)
+consume them.
+
+### Components
+
+- **Template markers** in the seven files under `skills/*/koto-templates/` and
+  `koto-templates/`. Each marked state gets a `wait:` list exactly as the PRD's
+  inventory gives it, for example:
+
+  ```yaml
+  ci_monitor:
+    wait:
+      - kind: checks
+        ref: "context:pr_url"
+        checks: ["ci"]
+  ```
+
+  and on `/coordinate`:
+
+  ```yaml
+  wait:
+    wait:
+      - kind: event
+        event: "a worker's message, a request leg resolving, a tracked pull request's checks finishing, or a person's word"
+        signal: {kind: watcher, name: wait-watch}
+  ```
+
+  A one-line YAML comment on each terminal state that the list names says
+  `# no wait: terminal (references/template-waits.md)`.
+- **`references/template-waits.tsv`**: header line, then one row per (template
+  path, state), columns `template`, `state`, `category`, `wait_json`,
+  `reason`, `agent_option`. 256 rows today across the seven templates, since
+  every state is classified.
+- **`references/template-waits.md`**: what a template wait is, the table of
+  the 14 `listed` states (template, state, what it waits on, reason), the
+  "Adding a state" section (the waiting-state rule, the agent-only order, and
+  how to edit the TSV), and one sentence that coordinator runs started before
+  the change keep resuming because the fingerprint ignores `wait`.
+- **`scripts/check-template-waits.sh`** and its `_test.sh`, registered in
+  `scripts/ci/entry-floor.list`.
+- **`scripts/template-waits_engine_test.sh`**, registered in
+  `scripts/ci/build-and-test.list`.
+- **`skills/coordinate/scripts/template-fingerprint.jq`**: `wait` joins the
+  stripped keys; `coordinate.compat.json` gets the new `gate_scripts` digest.
+- **Floor raise** in the files Decision 3 lists, plus the prose restatements
+  the consistency test reads (`.tsuku.toml`, `README.md`, the guides and
+  references that name the minimum, each skill's `requires.tsv`).
+
+### Key Interfaces
+
+- **TSV row contract.** `category` is `marked`, `listed` or `not-waiting`.
+  `wait_json` is `jq -S -c` of the compiled `.wait` for `marked` rows and
+  empty otherwise. `reason` is `terminal` or `never-ticked` for `listed` rows
+  and empty otherwise. `agent_option` is `3` or `4` on the seven agent-only
+  rows the PRD names and empty otherwise.
+- **Check exit codes**, matching the repo's other checks: 0 agree, 1 a
+  disagreement (one `check-template-waits: <rule>: <template> <state>` line
+  per finding on stderr), 2 couldn't decide (no koto, a template that doesn't
+  compile, an unreadable TSV).
+- **Fingerprint program.** `template-fingerprint.jq` deletes `wait` from each
+  state before hashing; nothing else about its output changes.
+
+### Data Flow
+
+A contributor edits a template and its TSV rows. CI's entry-floor job installs
+koto 0.56.0 and runs `check-template-waits.sh`, which compiles each template,
+reads `.states`, and compares it with the TSV and the document. At run time,
+an agent's `koto next` that ends in a marked state makes koto resolve the
+targets (variables at compile, `context:` keys at tick time) and record the
+wait on the session; the agent's next tool call ends it. If a target doesn't
+resolve, koto records nothing for that tick and warns on stderr.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: Floor raise
+
+Move every restatement to 0.56.0 and extend the consistency test.
+
+Deliverables:
+- `scripts/assert-koto-floor.sh` (`FLOOR`, history sentence)
+- `scripts/koto-minimum-consistency_test.sh` (new places read)
+- `crates/shirabe/src/question/koto.rs` and its tests, the stand-in fixture
+- `.github/workflows/build-and-test.yml` (`KOTO_RELEASES`, sha256 row),
+  `.github/workflows/check-templates.yml` (`koto-version`)
+- `scripts/skill-session-koto-contract_test.sh`,
+  `skills/work-on/scripts/probe-routes_test.sh`, and the prose restatements
+
+### Phase 2: Classification harness
+
+Deliverables:
+- `references/template-waits.tsv` with every state `not-waiting`
+- `scripts/check-template-waits.sh`, `scripts/check-template-waits_test.sh`,
+  the `scripts/ci/entry-floor.list` entry
+
+### Phase 3: Template markers
+
+One commit per template in the order of Decision 4, each with its TSV rows.
+`/coordinate` last, with `template-fingerprint.jq` and the re-recorded
+`gate_scripts` digest in `coordinate.compat.json`.
+
+Deliverables:
+- the seven templates' `wait:` lists and terminal-state comments
+- the updated TSV rows
+
+### Phase 4: Document and engine test
+
+Deliverables:
+- `references/template-waits.md` and the document comparison in the check
+- `scripts/template-waits_engine_test.sh` and its
+  `scripts/ci/build-and-test.list` entry
 
 ## Security Considerations
 
@@ -128,4 +425,40 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A stopped shirabe run in any of 26 states tells koto's readers what it waits
+  on, with no step by the agent and no directive change.
+- Every state of every template is classified in one file, so a new state
+  can't land unclassified, and the 14 states that can't be marked are a known,
+  documented case.
+- The floor's consistency test covers the places it missed, so the next raise
+  can't leave one behind.
+- Running coordinators survive the upgrade.
+
+### Negative
+
+- Every new state in any of the seven templates now needs a TSV row, waiting
+  or not. That's a small tax on every template change.
+- The pull request can't pass CI until koto v0.56.0 is published, since the
+  floor job installs that release by number and checks its sha256.
+- Person-prompt markers record a brief false wait on ticks an unattended run
+  settles in the same turn.
+- `template-fingerprint.jq` now ignores a field, so a future koto feature that
+  overloads `wait` with behaviour would slip past the compat check.
+- `event` items are sentences koto can't evaluate; those states read unarmed
+  unless a watcher is named.
+
+### Mitigations
+
+- The check's failure line names the template and state and the TSV is plain
+  text, so adding a row is one line; the "Adding a state" section says how.
+- The sha256 row and `KOTO_RELEASES` are the only values that depend on the
+  release; everything else can be reviewed and merged-ready before it exists.
+- The false waits end at the agent's next tool call, and readers already
+  treat a short-lived wait as noise.
+- The `.jq` comment says why `wait` is stripped, so a later change to koto's
+  `wait` semantics is a deliberate edit to that line, reviewed with the compat
+  table.
+- `event` text is pinned in the TSV, so it can't drift silently, and `/coordinate`'s
+  two busiest waits carry the `wait-watch` signal.
