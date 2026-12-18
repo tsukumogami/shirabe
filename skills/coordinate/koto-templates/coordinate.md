@@ -1745,7 +1745,7 @@ states:
         description: With blocked, who resolves it. own_grant when the step the worker waits on is within your own grant, named in need; surface_check reads the grant fresh and hands the step back to you only when it permits it. escalate when it isn't, so it goes to surface.
       need:
         type: string
-        description: With own_grant, the step, as reserved-step <merge|release|close> <link>.
+        description: With own_grant, the step, as reserved-step <merge|release|close|teardown> <link>.
     # A blocked report names who resolves it (resolve): own_grant goes to
     # surface_check, whose fresh posture read decides whether the step is the
     # session's own (back to wait, never reaching surface) or a need routed
@@ -2419,7 +2419,7 @@ states:
         description: merge_table after handing the merge-order table to the human; blocker when a blocked worker needs a step or something else it can't take, named in need, which surface_check routes (or hands back as your own step, when your grant holds it); decision when what blocks it is a choice.
       need:
         type: string
-        description: With blocker, the need, as credential <name>, reserved-step <merge|release|close> <link>, reserved-step transition <session> <state> (a wedged run's way forward and the state it skips), reserved-step host <path>, or access <owner/repo>.
+        description: With blocker, the need, as credential <name>, reserved-step <merge|release|close|teardown> <link>, reserved-step transition <session> <state> (a wedged run's way forward and the state it skips), reserved-step host <path>, or access <owner/repo>.
     transitions:
       - target: record
         when:
@@ -4927,7 +4927,7 @@ in `worker_report` and the facts about it in `coord/report.json`.
 A `blocked` report also names who resolves it, as `resolve`. When the step the
 worker waits on is one your grant holds (a merge, close or release, or a
 teardown of your own worker), submit `resolve: own_grant` with the step as
-`need` (`reserved-step <merge|release|close> <link>`), before taking
+`need` (`reserved-step <merge|release|close|teardown> <link>`), before taking
 it. `surface_check` reads the posture fresh: when it permits the step, the
 step is yours, the run goes back to `wait`, and nothing reaches `surface`, the
 owner's pending list or a "Blocked on you" row; take the step then and message
@@ -5735,7 +5735,7 @@ for each pull request, paste the block `merge-order-entry.sh` printed at that
 pull request's own surface visit, as it is (it prints only for the pull
 request the latest land visit judged). For a blocked worker, show the
 human nothing yet: name what it needs as `need`, one of `credential <name>`,
-`reserved-step <merge|release|close> <link>`, `reserved-step
+`reserved-step <merge|release|close|teardown> <link>`, `reserved-step
 transition <session> <state>` (a wedged run's way forward, naming the state it
 skips), `reserved-step host <path>` (a host change teardown refused) or
 `access <owner/repo>`, and submit `surfaced: blocker`. Once `surface_check`
@@ -5767,11 +5767,11 @@ A merge, close or release a worker hands back because its grant doesn't cover
 it may be yours: name it as the need either way (better still, from
 `classify_report` with `resolve: own_grant`, before the run comes here), and
 `surface_check` reads the posture fresh. When the fresh read permits the step,
-it is yours and the run goes back to `wait`. When it doesn't, `surface_check` words a reserved merge, close, release
-or wedged run's way forward for your escalation target, and the
+it is yours and the run goes back to `wait`. When it doesn't, `surface_check` words a reserved merge, close, release,
+teardown or wedged run's way forward for your escalation target, and the
 progress table takes the flag that matches the words. Bound to your own
 dispatch, the need reads `for dispatcher <instance>` (or `for the
-dispatcher`): a merge, close or release goes there, and so
+dispatcher`): a teardown goes there like a merge, close or release, and so
 does a wedged run's way forward, and you report up to that coordinator,
 passing `--dispatcher <instance>` (`-` when the need names none). When nothing dispatched you, it
 reads `for the person who started this run`: pass `--root`, and the row is
