@@ -515,4 +515,31 @@ eq "an indented block in a fence is read, its lines trimmed" 'issue_8 {"a":7}' "
 rl --unit alpha --line Review-Round > /dev/null 2>&1; eq "a key outside [a-z][a-z0-9_]*: usage" 64 $?
 rl --unit alpha > /dev/null 2>&1; eq "no --line: usage" 64 $?
 
+echo "== live-runs --execution-dir =="
+# Only the runs koto lists under the directory, by whole components; with no
+# run there, exit 1 after that one list; a koto that refuses the flag, exit 4.
+XS="$T/live-runs-dir"
+rm -rf "$XS"; mkdir -p "$XS/sessions"
+xrun() { # xrun <id> <execution_dir> [parent]
+    mkdir -p "$XS/sessions/$1"
+    jq -nc --arg w "$1" --arg e "$2" '{schema_version: 1, workflow: $w, execution_dir: $e, created_at: "2026-09-26T08:00:00.000Z"}' \
+        >"$XS/sessions/$1/koto-$1.state.jsonl"
+    [ -z "${3:-}" ] || printf '%s\n' "$3" >"$XS/sessions/$1/.parent"
+}
+xrun coordinate-a-20260926T080000Z /x/inst
+xrun coordinate-b-20260926T080000Z /x/inst/public/repo
+xrun coordinate-c-20260926T080000Z /x/inst2
+xrun coordinate-d-20260926T080000Z /x/inst /x/parent
+xrun issue_7 /x/inst
+xlr() { KOTO_STORE="$XS" bash "$CL" live-runs "$@" 2>/dev/null; }
+eq "live-runs --execution-dir lists the root runs at and under the directory" \
+    "coordinate-a-20260926T080000Z coordinate-b-20260926T080000Z" "$(xlr --execution-dir /x/inst | tr '\n' ' ' | sed 's/ $//')"
+eq "live-runs with no option still lists every root run on the host" \
+    "coordinate-a-20260926T080000Z coordinate-b-20260926T080000Z coordinate-c-20260926T080000Z" "$(xlr | tr '\n' ' ' | sed 's/ $//')"
+: >"$XS/calls"
+xlr --execution-dir /x/none; eq "live-runs --execution-dir with no run there exits 1" 1 $?
+eq "  ... after one koto call" "session list --execution-dir /x/none" "$(cat "$XS/calls")"
+KOTO_NO_EXEC_DIR=1 xlr --execution-dir /x/inst; eq "a koto that refuses --execution-dir: exit 4" 4 $?
+KOTO_STORE="$XS" bash "$CL" live-runs --execution-dir >/dev/null 2>&1; eq "--execution-dir with no value: usage" 64 $?
+
 done_tests coord-log
