@@ -179,6 +179,15 @@ a secret.
 shirabe question raise --in <session> --content <file> --attempt <attempt id> [--state <state>:<visit>]
 ```
 
+When the question or need is about one GitHub pull request or issue, name it
+with `--about <url>`, its whole URL
+(`https://github.com/<owner>/<repo>/pull/<n>` or `.../issues/<n>`). Listings
+then say when it has merged or closed, which is often how an answer stops
+being needed. Nothing is worked out from the words, so leaving it off means
+no listing can say so. Leave it off when no single pull request or issue is
+what the answer turns on, and on `reserved-step merge <link>` and
+`reserved-step close <link>`, whose own words already name the check.
+
 The recipient defaults from where the session sits (below). A question
 addressed to the session that it cannot settle is passed further up, keeping
 its identity:
@@ -229,6 +238,16 @@ withdraws it and raises it again. A session that cannot open a prompt
 leaves the question waiting and carries on with work that does not depend on
 it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.
+
+A listed question's `about` is a note on the pull request or issue it names:
+merged, closed or open, and when that was read. It closes nothing. A merged
+pull request often means the answer is no longer needed, but only the
+question says so, and its raiser withdraws it
+(`shirabe question withdraw <identity> --in <session> --reason <why>`). A
+note saying the reference couldn't be read says nothing about its state:
+never report it as open. The raiser's own
+`shirabe question recheck --in <session>` reads each again now and prints,
+under `asks`, the withdrawal for each one that has merged or closed.
 
 The question tool blocks the session that opens it: until the person answers
 or dismisses the prompt, nothing else runs there and no message is read. So a

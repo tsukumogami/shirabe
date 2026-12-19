@@ -17,7 +17,8 @@
 #       that the batch or one of its steps raised into <file> (merged with
 #       what an earlier, interrupted retirement already wrote there, by
 #       identity), each with its content as `koto decisions content read`
-#       gives it and the steps it parks: the step whose child raised it, and
+#       gives it, the pull request or issue it is about when it names one, and
+#       the steps it parks: the step whose child raised it, and
 #       every parked/<step> key in the batch naming it. Then withdraws each
 #       one still open, in the session that raised it, pins the batch so the
 #       replace moves it aside rather than removing it, and cancels it. The
@@ -25,8 +26,8 @@
 #       are renamed, and a question raised in a renamed step no longer reads.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
-#       in the new batch, to the owner, with the same content, on an
-#       undecided attempt recorded there, and parks its steps on it
+#       in the new batch, to the owner, with the same content and `--about`,
+#       on an undecided attempt recorded there, and parks its steps on it
 #       (parked/<step> and parked_ever, as park.sh does). Each carried
 #       question's new identity is written back into <file> before the next
 #       one, so a carry that stops part way is resumed by the next open. Once
@@ -39,6 +40,7 @@
 # raise. Its form is
 #   {"batch": <session>, "moved_to": <name or "">,
 #    "questions": [{"identity", "raiser", "need", "steps": [..], "content": {..},
+#                   "about": <pull request or issue URL, or "">,
 #                   "carried": <new identity or "">}]}
 #
 # Output, on stdout: `retired=<session>` after retire; after carry,
@@ -79,10 +81,23 @@ write_file() {
     return 1
 }
 
+# about_of: the pull request or issue a question names, from its `koto
+# decisions show` on stdin: the one `about:<url>` pointer `raise --about`
+# stores. Nothing when there is none, or when it isn't one whole URL: `raise`
+# would refuse it, and a note must not stop a carry.
+about_of() {
+    jq -r '[.decision.evidence[]? | select(.kind == "pointer") | .value | strings
+            | select(startswith("about:")) | ltrimstr("about:")]
+        | if length == 1 and (.[0]
+              | test("\\Ahttps://github\\.com/[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}/(pull|issues)/[1-9][0-9]{0,8}\\z")
+                and (test("/\\.\\.?/") | not))
+          then .[0] else "" end'
+}
+
 # snapshot <session> <file>: the open owner questions of the batch and its
 # steps, merged into <file>.
 snapshot() {
-    local run="$1" file="$2" open parked prior ids q raiser need steps content entry out s
+    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s
     open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     prior='{"questions": []}'
@@ -113,8 +128,11 @@ ${s%%.*}"
         content=$(koto decisions content read "$q") || fail "could not read the content of $q"
         content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"
+        shown=$(koto decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
+        about=$(about_of <<<"$shown") || fail "could not read what $q is about"
         entry=$(jq -cn --arg q "$q" --arg r "$raiser" --arg n "$need" --argjson s "$steps" --argjson c "$content" \
-            '{identity: $q, raiser: $r, need: $n, steps: $s, content: $c, carried: ""}')
+            --arg a "$about" \
+            '{identity: $q, raiser: $r, need: $n, steps: $s, content: $c, about: $a, carried: ""}')
         out=$(jq -c --argjson e "$entry" '.questions += [$e]' <<<"$out")
     done
     out=$(jq -c --arg r "$run" '.batch = $r | .moved_to = (.moved_to // "")' <<<"$out")
@@ -137,7 +155,7 @@ do_retire() {
 }
 
 do_carry() {
-    local run="$1" file="$2" moved="${3:-}" dir q need content_file what att aid raised new s n rc
+    local run="$1" file="$2" moved="${3:-}" dir q need content_file what att aid about raised new s n rc
     [ -f "$file" ] || fail "no snapshot to carry into $run"
     jq -e '.questions | type == "array"' "$file" > /dev/null || fail "the snapshot for $run is not readable"
     if [ -n "$moved" ]; then
@@ -166,6 +184,9 @@ do_carry() {
             [ -n "$aid" ] || { rm -f -- "$content_file"; fail "the attempt for $q in $run has no id"; }
             set -- "$@" --attempt "$aid"
         fi
+        # A snapshot written before references were carried has no `about`.
+        about=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .about // empty' "$file")
+        [ -z "$about" ] || set -- "$@" --about "$about"
         raised=$(shirabe question raise "$@")
         rc=$?
         rm -f -- "$content_file"

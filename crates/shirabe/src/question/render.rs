@@ -25,6 +25,8 @@ pub const SHORTENED: &str = " [shortened]";
 /// A stored question ready to render.
 pub struct Item {
     pub identity: String,
+    /// The session that raised it.
+    pub session: String,
     pub header: String,
     pub content: Content,
 }
@@ -278,6 +280,7 @@ mod tests {
     fn legacy() -> Item {
         Item {
             identity: "sid-raiser/000000000004".into(),
+            session: "raiser".into(),
             header: "host step".into(),
             content: Content::from_stored(LEGACY_NEED.as_bytes()).unwrap(),
         }

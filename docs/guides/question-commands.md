@@ -236,7 +236,7 @@ is printed.
 ## `shirabe question raise`
 
 ```text
-shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--attempt <id>] [--state <state>:<visit>]
+shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--attempt <id>] [--state <state>:<visit>] [--about <url>]
 ```
 
 - `--in`: the koto session raising the question.
@@ -293,6 +293,13 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   names no attempt in the session's run, and with one whose `result` isn't
   `undecided`. The `escalate` names it in its `basis`. A need takes none.
 - `--state`: stored as the question's `state`.
+- `--about`: the one pull request or issue the question or need is about, as
+  its whole URL, `https://github.com/<owner>/<repo>/pull/<n>` or
+  `.../issues/<n>`. Anything else is refused with exit 1, field `about`, and
+  nothing is recorded. koto stores it in the `escalate`'s evidence as
+  `about:<url>`, and nothing can change it afterwards. It is never worked out
+  from the words. See
+  [What a question is about](#what-a-question-is-about).
 
 A standing rule rides on an option. The standing mark (`standing: true`, on the
 question or on one option) says the answer sets a rule; the rule itself is an
@@ -307,8 +314,8 @@ in its description, quoted, and a marked option with none says it sets none.
 
 Output fields: `identity` (`<raiser session id>/<decision id>`), `session`,
 `id`, `recipient`, `unlinked`, `need`, `label`, `packet` (`sha256:<hex>` of the
-stored bytes), `bytes`, `prompt_header`, and `state`, `attempt` and
-`depends_on` when given.
+stored bytes), `bytes`, `prompt_header`, and `state`, `attempt`,
+`depends_on` and `about` when given.
 
 What's refused with exit 1, before koto is called to write: a missing or empty
 part; fewer than two or more than four options; an option without a `label` or
@@ -447,6 +454,49 @@ question raised there, that no decision in its run cites yet, each with
 `identity`, `question` (the question's text), `label`, `text`, `session`, `id`,
 `answer` (`<session>:<id>`), `reading` and `time` as koto prints them.
 `shirabe question seen` takes one off the list.
+
+### What a question is about
+
+Each question and need in `questions`, `needs`, `met` and `held` carries
+`about`: null when it names no pull request or issue, else a note on what
+became of the one `raise --about` named.
+
+| Field | Meaning |
+|---|---|
+| `url` | the pull request or issue, null when it isn't known |
+| `result` | `merged`, `closed`, `open`, `unread`, `unusable` or `unknown` |
+| `read_at` | when GitHub was read, or last tried, in UTC |
+| `age_seconds` | how long ago that was |
+| `error` | why a read failed, null otherwise |
+| `note` | the same as one sentence, to print as it stands |
+
+- `unread`: GitHub couldn't be read, or wasn't in this run. It never means
+  open.
+- `unusable`: koto holds a reference that isn't one whole pull request or
+  issue URL. It is checked again each time it is read back, and never sent
+  to GitHub.
+- `unknown`: koto's record of the question can't be read here, as for a
+  question raised on another machine, so whether it names anything isn't
+  known.
+
+The note closes, moves and hides nothing. A question whose pull request has
+merged stays where it was until its raiser withdraws it. A read that fails
+or runs slow changes only the note: the listing still holds every question,
+`listing` and `unread` don't count it, and the exit status is the same.
+
+One listing sends GitHub at most one request, for up to 50 references,
+stopped after 2 seconds, and a reference past the 50th says it wasn't read
+this time. The request goes through `gh` (the program `GH` names, when set).
+The answers are kept in `about-states` under shirabe's state folder
+(`$XDG_STATE_HOME/shirabe`, else `.local/state/shirabe` in the home
+directory): a merge for good, `open` and `closed` for 30 minutes, since
+either can change, and a failure for 5 minutes. What each question names, or that it names nothing, is kept beside
+it in `about-refs`, so koto is read for it once on a machine. A failed koto
+read isn't kept. Both folders can be removed at any time.
+
+`render --person owner` puts the same `about` on each entry of `listed`, and
+`render --need` beside its prompt. `render <identity>` has none, since it
+prints the same bytes whenever it runs.
 
 ### When a read fails
 
@@ -1091,6 +1141,30 @@ then be cleaned up, which koto refuses while it is open.
 
 Output: `{"v":1,"identity","in","outcome":"withdrawn","entry","reason"}`,
 `entry` being `<session>:<id>` of the withdrawal.
+
+## `shirabe question recheck`
+
+```text
+shirabe question recheck [<identity>] [--in <session>]
+shirabe question recheck --need <words>
+```
+
+The raiser's own look at whether what it asked for still needs an answer. It
+covers every open need the session raised for the owner, or the one named.
+
+`needs` holds each need with the `result` of the check its words name
+(`reserved-step merge <link>` and the like). One found met is withdrawn as
+moot, and one still open is stamped as confirmed on this machine. `--need`
+checks the words alone and writes nothing.
+
+`asks` holds each open question or need the session raised that names a pull
+request or issue (`raise --about`), as `identity`, `about` (the note
+[above](#what-a-question-is-about), read from GitHub now unless a merge is
+already known) and `withdraw`. `withdraw` is the command that withdraws it
+when the pull request or issue has merged or closed, and null otherwise.
+Nothing under `asks` is withdrawn by `recheck`: a merge doesn't show that the
+answer is no longer needed, so the raiser decides. `asks` is null, with
+the reason in `asks_error`, when koto couldn't list the session's questions.
 
 ### When the owner decides outside the prompt
 

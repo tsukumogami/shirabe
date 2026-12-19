@@ -3,10 +3,12 @@
 //!
 //! The commands validate, store, record and render. They never author a
 //! question: every part comes from the raising session's content, and nothing
-//! missing is filled in. koto keeps the record; shirabe writes nothing of its
-//! own outside a temporary file it removes, and a kept answer ([`kept`]):
-//! an owner's pick koto refused, kept on this machine so the owner is never
-//! asked the same question again.
+//! missing is filled in. koto keeps the record. Outside a temporary file it
+//! removes, shirabe writes only under its own state directory: a kept answer
+//! ([`kept`]), an owner's pick koto refused, kept on this machine so the owner
+//! is never asked the same question again; when a need was last checked
+//! ([`needcheck`]); and what each question is about and what became of it
+//! ([`about`]). The last two can be removed at any time: they are read again.
 //!
 //! Exit codes, the same for every subcommand:
 //!   0  done
@@ -30,6 +32,7 @@
 //! reads from, the session it resolves for the harness session running it
 //! (see [`session`]).
 
+pub mod about;
 pub mod answer;
 pub mod attempt;
 pub mod content;
@@ -188,7 +191,9 @@ enum QuestionCommands {
     /// Re-check the needs a session raised for the owner: each need whose
     /// words name a check is checked (read-only, bounded), one found met is
     /// withdrawn as moot, and one still open is stamped as confirmed on this
-    /// machine. With --need, check those words alone and write nothing.
+    /// machine. Each open question or need that names a pull request or issue
+    /// (`raise --about`) is listed too, with what became of it read now, and
+    /// is left open. With --need, check those words alone and write nothing.
     Recheck(RecheckArgs),
     /// List the provisional decisions at and below a session, each with its
     /// review, or with --review raise the question that asks the owner to
@@ -337,6 +342,11 @@ struct RaiseArgs {
     /// The open question this one links to, by identity.
     #[arg(long = "links-to", value_name = "IDENTITY", requires = "key")]
     links_to: Option<String>,
+    /// The pull request or issue this is about, as its whole GitHub URL.
+    /// Listings then note when it has merged or closed; the question itself
+    /// stays open.
+    #[arg(long, value_name = "URL")]
+    about: Option<String>,
 }
 
 #[derive(Args)]
@@ -681,7 +691,7 @@ pub fn run(args: QuestionArgs) -> ExitCode {
                 with_existing(
                     &a.in_,
                     "a question is withdrawn by its raiser or a session continuing it",
-                    |s| withdraw_cmd(&a, s),
+                    |s| withdraw_cmd(&a, s).inspect(|_| about::forget(&a.identity)),
                 )
             }),
         ),
@@ -1515,11 +1525,28 @@ fn withdraw(session: &str, id: &str, reason: &str) -> bool {
     .is_ok()
 }
 
-/// What `raise` can check before it knows its session: koto's version and,
-/// for content read from a file, that the content parses. Content on
-/// standard input is read once, by `raise` itself.
+/// The reference `--about` gives, refused unless it is one whole URL.
+fn about_arg(a: &RaiseArgs) -> Result<Option<about::Link>, Failure> {
+    let Some(s) = &a.about else {
+        return Ok(None);
+    };
+    about::Link::parse(s).map(Some).ok_or_else(|| {
+        Failure::refused(
+            "about",
+            format!(
+                "--about {s:?} is not a pull request or issue URL: give {}",
+                about::FORM
+            ),
+        )
+    })
+}
+
+/// What `raise` can check before it knows its session: koto's version, the
+/// form of `--about` and, for content read from a file, that the content
+/// parses. Content on standard input is read once, by `raise` itself.
 fn raise_pre(a: &RaiseArgs) -> Result<(), Failure> {
     koto::check_version()?;
+    about_arg(a)?;
     if a.content != "-" {
         content::parse_input(&read_content(&a.content)?)?;
     }
@@ -1570,7 +1597,11 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
     if let Some(dep) = &content.depends_on {
         check_dependency(dep)?;
     }
+    let about = about_arg(a)?;
     let mut extra = Vec::new();
+    if let Some(l) = &about {
+        extra.push(format!("--evidence={}", l.evidence()));
+    }
     if let Some(key) = &a.key {
         if let Some(l) = &a.links_to {
             check_identity(l)?;
@@ -1582,7 +1613,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         }
     }
 
-    record_question_with(
+    let mut out = record_question_with(
         in_,
         &content,
         &recipient,
@@ -1590,7 +1621,19 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         basis.as_deref(),
         a.state.as_deref(),
         &extra,
-    )
+    )?;
+    if let Some(l) = &about {
+        out["about"] = json!(l.url());
+    }
+    // Known here from the start, so no listing on this machine reads koto
+    // for it.
+    if let Some(identity) = out.get("identity").and_then(Value::as_str) {
+        about::keep(
+            identity,
+            &about.map_or(about::Reference::None, about::Reference::Named),
+        );
+    }
+    Ok(out)
 }
 
 /// Record a validated question as an escalate in `in_` and store its
@@ -2813,6 +2856,43 @@ fn groups(elements: &[&Value], here: Option<&str>, anchor: Option<&str>) -> Valu
     ])
 }
 
+/// Put each open ask's `about` on its element: the note on the pull request
+/// or issue it names, null when it names none. It moves and hides nothing,
+/// and a read that fails says so in its own ask's note.
+fn add_notes(lists: &mut [&mut Vec<Listed>], deadline: Instant) {
+    let asks: Vec<about::Ask> = lists.iter().flat_map(|l| l.iter()).map(about_ask).collect();
+    let mut notes = about::notes(&asks, deadline);
+    for q in lists.iter_mut().flat_map(|l| l.iter_mut()) {
+        let note = notes.remove(&q.identity).unwrap_or(Value::Null);
+        set_note(&mut q.element, note);
+    }
+}
+
+fn about_ask(q: &Listed) -> about::Ask {
+    // `history_error` is set when this machine holds no record of the ask.
+    let recorded = matches!(q.element.get("history_error"), None | Some(Value::Null));
+    about::Ask {
+        identity: q.identity.clone(),
+        session: q
+            .element
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|_| recorded)
+            .map(str::to_string),
+    }
+}
+
+/// `about` on an element, named as untrusted when there is a note: the
+/// reference is the raiser's and a failure's words are koto's or GitHub's.
+fn set_note(element: &mut Map<String, Value>, note: Value) {
+    if !note.is_null() {
+        if let Some(u) = element.get_mut("untrusted").and_then(Value::as_array_mut) {
+            u.push(json!("about"));
+        }
+    }
+    element.insert("about".into(), note);
+}
+
 fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     if let Some(s) = &a.in_ {
         check_name("in", "--in", s)?;
@@ -3011,10 +3091,10 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             Some(k)
         })
         .collect();
-    let (held, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|q| q.held);
+    let (mut held, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|q| q.held);
     // A need addressed to the owner is a request, listed apart from the
     // questions a prompt presents.
-    let (needs, ready): (Vec<_>, Vec<_>) = rest.into_iter().partition(|q| {
+    let (needs, mut ready): (Vec<_>, Vec<_>) = rest.into_iter().partition(|q| {
         q.element.get("for_owner") == Some(&Value::Bool(true))
             && q.element
                 .get("need")
@@ -3024,13 +3104,15 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // A need its last check found met is listed apart, never as waiting on
     // the owner: its raiser withdraws it. It is still named, since a stamp
     // alone is no proof, and `render --need` checks it again.
-    let (met, needs): (Vec<_>, Vec<_>) = needs.into_iter().partition(|q| {
+    let (mut met, mut needs): (Vec<_>, Vec<_>) = needs.into_iter().partition(|q| {
         q.element
             .get("confirmed")
             .and_then(|c| c.get("result"))
             .and_then(Value::as_str)
             == Some("met")
     });
+    // Last, so that a slow read here costs only the notes.
+    add_notes(&mut [&mut ready, &mut needs, &mut met, &mut held], deadline);
     let elements = |v: Vec<Listed>| {
         v.into_iter()
             .map(|q| Value::Object(q.element))
@@ -3262,6 +3344,7 @@ fn render_item(identity: &str) -> Result<render::Item, Failure> {
             let header = koto::prompt_header(&h.raiser(), &h.id())?;
             Ok(render::Item {
                 identity: identity.to_string(),
+                session: h.raiser(),
                 header,
                 content: *c,
             })
@@ -3365,6 +3448,8 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // waits on, and whether its raiser has ended. Every text field here
         // came from another session and is made safe to print.
         let mut listed: Vec<Value> = Vec::new();
+        // The open ones among them, for the note on what each is about.
+        let mut asks: Vec<about::Ask> = Vec::new();
         // Presented questions whose addressee is a session or anchor that can
         // no longer answer: each is passed up or withdrawn, not waited on.
         let mut stopped: Vec<Value> = Vec::new();
@@ -3409,6 +3494,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 kept_listed.push(k.to_json());
                 continue;
             }
+            asks.push(about_ask(&q));
             if let Some(s @ ("stopped" | "missing")) =
                 q.element.get("addressee_standing").and_then(Value::as_str)
             {
@@ -3478,6 +3564,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             };
             items.push(render::Item {
                 identity: q.identity,
+                session: raiser,
                 header,
                 content,
             });
@@ -3489,6 +3576,16 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // plain text is made safe to print; the prompt's `questions` stay the
         // stored bytes koto checks the answer against (render.rs says why).
         let mut out = render::render(&items, &held, render::Source::Untrusted);
+        // Last, so that a slow read here costs only the notes.
+        let mut notes = about::notes(&asks, deadline);
+        for e in listed.iter_mut().filter_map(Value::as_object_mut) {
+            let note = e
+                .get("identity")
+                .and_then(Value::as_str)
+                .and_then(|i| notes.remove(i))
+                .unwrap_or(Value::Null);
+            set_note(e, note);
+        }
         out["in"] = json!(position);
         out["listed"] = Value::Array(listed);
         out["incomplete"] = Value::Array(incomplete);
@@ -3507,6 +3604,8 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     for identity in &a.identities {
         items.push(render_item(identity)?);
     }
+    // The same bytes in any session at any time (render.rs), so no note on
+    // what these are about: `pending` has it.
     Ok(render::render(&items, &[], render::Source::Stored))
 }
 
@@ -3609,6 +3708,13 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         .with("identity", json!(identity))
     })?;
     prompt["need_check"] = need_confirmed(identity, &item.content.label)?;
+    let ask = about::Ask {
+        identity: identity.to_string(),
+        session: Some(item.session),
+    };
+    prompt["about"] = about::notes(&[ask], Instant::now() + about::NOTE_BUDGET)
+        .remove(identity)
+        .unwrap_or(Value::Null);
     Ok(prompt)
 }
 
@@ -3729,7 +3835,8 @@ fn recheck_words(words: &str) -> Value {
 
 /// `recheck`: the open needs `in_` raised for the owner (or the one named),
 /// each checked; one found met is withdrawn as moot, one still open is
-/// stamped. A failed check changes nothing.
+/// stamped. A failed check changes nothing. Then, under `asks`, what became
+/// of the pull request or issue its open asks name ([`recheck_asks`]).
 fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
     let ids: Vec<String> = match one {
         Some(i) => {
@@ -3765,6 +3872,7 @@ fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
         }
         if !h.open() {
             needcheck::remove(&id);
+            about::forget(&id);
             out.push(json!({"identity": id, "result": "closed"}));
             continue;
         }
@@ -3793,6 +3901,7 @@ fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
                     Ok(_) => {
                         e["withdrawn"] = json!(true);
                         needcheck::remove(&id);
+                        about::forget(&id);
                     }
                     Err(f) => {
                         e["withdrawn"] = json!(false);
@@ -3808,7 +3917,64 @@ fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
         }
         out.push(e);
     }
-    Ok(json!({"v": 1, "in": in_, "needs": out}))
+    let (asks, asks_error) = recheck_asks(one, in_);
+    Ok(json!({"v": 1, "in": in_, "needs": out, "asks": asks, "asks_error": asks_error}))
+}
+
+/// The open asks `in_` raised (or the one named) that name a pull request or
+/// issue, each with a note read now. One that has merged or closed carries
+/// the command that withdraws the ask; this withdraws nothing, since only the
+/// raiser can say whether the answer is still needed. When koto can't list
+/// the asks the list is null, with the reason in the second value; an ask
+/// whose own read failed is counted there rather than passed over.
+fn recheck_asks(one: Option<&str>, in_: &str) -> (Value, Value) {
+    let deadline = Instant::now() + about::NOTE_BUDGET;
+    let recorded = match koto::by(deadline, || about::recorded(in_)) {
+        Ok(v) => v,
+        Err(r) => return (Value::Null, json!(untrusted::text(&r.error))),
+    };
+    let named: Vec<(String, about::Reference)> = recorded
+        .into_iter()
+        .filter(|(id, _)| one.is_none_or(|o| o == id))
+        .filter_map(|(id, r)| Some((id, r?)))
+        .filter(|(_, r)| *r != about::Reference::None)
+        .collect();
+    let read = koto::by(deadline, || {
+        koto::pooled(&named, about::POOL, |(id, _)| History::read(id))
+    });
+    let mut unread = 0;
+    let mut refs = BTreeMap::new();
+    for ((id, r), h) in named.into_iter().zip(read) {
+        match h {
+            Ok(h) if h.open() && h.raiser() == in_ => {
+                refs.insert(id, r);
+            }
+            Ok(_) => {}
+            Err(_) => unread += 1,
+        }
+    }
+    let notes = about::notes_on(&refs, true, Instant::now() + needcheck::CHECK_TIMEOUT);
+    let asks: Vec<Value> = notes
+        .into_iter()
+        .map(|(id, note)| {
+            let withdraw = match &refs[&id] {
+                about::Reference::Named(l) if about::is_done(&note) => json!(format!(
+                    "shirabe question withdraw {id} --in {in_} --reason '{} is {}'",
+                    l.short(),
+                    note["result"].as_str().unwrap_or("closed"),
+                )),
+                _ => Value::Null,
+            };
+            json!({"identity": id, "about": note, "withdraw": withdraw})
+        })
+        .collect();
+    let error = match unread {
+        0 => Value::Null,
+        n => json!(format!(
+            "{n} of the asks that name a pull request or issue couldn't be read"
+        )),
+    };
+    (json!(asks), error)
 }
 
 // ---------------------------------------------------------------------------

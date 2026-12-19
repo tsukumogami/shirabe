@@ -4458,7 +4458,10 @@ tick `moved` before anything else, and take the event you came with on the
 tick after the reconcile. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
 for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
-withdraws a need you raised that is already met.
+withdraws a need you raised that is already met. Under `asks` it lists each
+open question or need of yours that names a pull request or issue: where
+`withdraw` gives a command, that has merged or closed, so run the command if
+the answer is no longer needed.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
@@ -4909,8 +4912,9 @@ alternatives, each with its explanation.
   no attempt. An entry with no identity (a report line that named none, or
   your own raise) can't be passed up until you raise it yourself: write its
   content file, run `shirabe question raise --in {{SESSION_NAME}} --content
-  <file> --attempt <your undecided attempt>`, hold the entry by the identity
-  it prints with `--identity <identity>`, then pass it up as above.
+  <file> --attempt <your undecided attempt>`, adding `--about <url>` when it
+  is about one pull request or issue, hold the entry by the identity it
+  prints with `--identity <identity>`, then pass it up as above.
 - `hold`: a fact you can find is missing. `--hold --reason <what it waits on>`,
   then go and find it; it comes back through `wait` as evidence.
 
@@ -5876,7 +5880,8 @@ the sha256 of its name.
 
 On `person-owed`, raise a question to a person whose options are
 `local-close` and `dismiss`, each with its reason: `shirabe question raise
---in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>`,
+--in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>
+--about https://github.com/{{HOST_REPO}}/issues/<number>`,
 then `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
 reserved-step --attempt <the same attempt> --to person:owner` when the raise
 didn't address a person (`references/question-procedure.md`). Write it with
