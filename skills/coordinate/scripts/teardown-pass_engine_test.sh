@@ -158,7 +158,7 @@ case "$1" in
         # The removal question: removable, logged apart from the cleanup calls.
         echo "niwa reap $*" >>"$ST/reap.log"
         for last; do :; done
-        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: {scan: [], hand: [], gate: [], session: [], liveness: []}, units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
+        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         printf '%s | %s\n' "$*" "$(pwd -P)" >>"$ST/cleanup.log"
         mode=$(cat "$ST/cleanup-mode" 2>/dev/null)

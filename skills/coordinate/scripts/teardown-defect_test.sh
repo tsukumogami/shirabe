@@ -90,7 +90,7 @@ case "$1" in
         # The removal question: removable, logged apart from the cleanup calls.
         echo "niwa reap $*" >>"$STUB/reap.log"
         for last; do :; done
-        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: {scan: [], hand: [], gate: [], session: [], liveness: []}, units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
+        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         echo "niwa $*" >>"$STUB/log"
         case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
@@ -232,6 +232,9 @@ prhead() { "$REAL_GIT" -C "$IP/widgets" rev-parse refs/heads/feat/w5 >"$STUB/pr_
 reset_coord() { rm -rf "$KOTO_STORE/context/$SR/coord"; }
 ask() { (cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 "$@" 2>"$STUB/ask.err"); }
 forced_calls() { grep -c -- '--discard-unpushed' "$STUB/log"; }
+# reap_calls: how many removal questions were asked. Each plain cleanup ask is
+# preceded by one; a forced ask is not.
+reap_calls() { cat "$STUB/reap.log" 2>/dev/null | grep -c .; }
 cnt() { jq -r .count "$KOTO_STORE/context/$SR/coord/teardown_retry/tsuku_w5.json"; }
 
 echo "== a fully accounted held unit is discarded and its row retired =="
@@ -246,6 +249,7 @@ pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "niwa was asked three times, the last with --discard-unpushed" "3 1" "$(cleanup_calls) $(forced_calls)"
 eq "  ... in order: ask, release, ask, forced ask" "cleanup release cleanup cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... the question was asked before each plain ask only, not before the forced one" "2" "$(reap_calls)"
 LASTASK=$(grep '^niwa cleanup' "$STUB/log" | tail -n 1)
 case "$LASTASK" in *"--discard-unpushed tsuku+w5") true ;; *) false ;; esac && ok "  ... the flag stands before the instance name" || bad "  ... the flag stands before the instance name" "$(tail -n 2 "$STUB/log")"
 if [ -s "$ARCHD/bundles/widgets.bundle" ] && "$REAL_GIT" bundle verify "$ARCHD/bundles/widgets.bundle" >/dev/null 2>&1; then ok "the archive holds a bundle of the unpushed commits, and it verifies"; else bad "the archive holds a bundle of the unpushed commits" "$(ls "$ARCHD" 2>&1)"; fi
@@ -393,6 +397,7 @@ prhead
 echo held-forced >"$STUB/mode"
 pass
 eq "the pass exits 2 after the forced ask" "2 1" "$RC $(forced_calls)"
+eq "  ... and the question was asked before each plain ask only" "$(( $(cleanup_calls) - $(forced_calls) ))" "$(reap_calls)"
 eq "one defect entry" 1 "$(defects | grep -c .)"
 case "$(defects)" in *"key tsuku+w5|forced:unpushed-work"*"--discard-unpushed"*) ok "  ... naming the forced ask" ;; *) bad "  ... naming the forced ask" "$(defects)" ;; esac
 left_held "refused forced ask"
