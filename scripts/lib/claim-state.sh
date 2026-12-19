@@ -26,10 +26,24 @@
 #      reads its parent (a milestone's roadmap issue): an open parent's
 #      assignee list goes through the same own_of, so holding a roadmap holds
 #      its unclaimed milestones with no write on them (claim_via roadmap). A
-#      closed or unassigned parent, or none, leaves the issue free.
+#      closed or unassigned parent, or none, leaves the issue free, and so
+#      does a parent in another repository than the issue's: a roadmap's
+#      holder holds nothing in a repository the roadmap doesn't live in, where
+#      that repository's own assignment is the only claim. The repositories
+#      compare case-insensitively, and a missing name on either side counts
+#      as the same repository, so a read that lacks one keeps the holder.
 #
 # own_of is the only place an assignee list meets the login. It is the seam a
 # later per-user rule refines; no caller compares logins itself.
+#
+# Beside the claim, classify says whether the login can write an assignment
+# on the issue (assignable): GitHub lets an account assign issues at triage
+# permission or higher. The facts carry the account's permission on the
+# issue's repository (permission: ADMIN, MAINTAIN, WRITE, TRIAGE or READ, as
+# GraphQL's viewerPermission names it); READ, or any other value outside the
+# four, is not assignable, and a missing or null value counts as assignable,
+# so a read that lacks it takes as before. It changes no claim: a caller
+# declines a take it would have to write when assignable is false.
 #
 # A failed read is never one of the five: callers print `claim=unreadable`
 # and leave the unit alone. That marker is theirs, not this file's.
@@ -79,12 +93,14 @@ CS_RE_SILENT_HOURS='^(0|[1-9][0-9]{0,5})$'
 # compares them.
 #
 # classify($login; $now): input the issue facts
-#   {state, updatedAt, assignees: [login], closing: [{number, url, state,
-#    merged, author (login or null), association, updatedAt}],
+#   {repo (owner/name or absent), state, updatedAt, assignees: [login],
+#    closing: [{number, url, state, merged, author (login or null),
+#    association, updatedAt}],
 #    referencing: [{updatedAt}] (open pull requests that mention the issue),
-#    parent: null or {state, assignees: [login]}}
+#    parent: null or {repo (owner/name or absent), state, assignees: [login]},
+#    permission (the login's on the issue's repository, or absent)}
 # output {claim, holders, claim_via, pr, pr_open, last_activity, age_hours,
-# silent}. $now is epoch seconds.
+# silent, assignable}. $now is epoch seconds.
 CS_JQ_DEFS_SRC='
 def cs_lc: ascii_downcase;
 def own_of($login):
@@ -98,6 +114,8 @@ def own_of($login):
       else "held" end;
 def cs_others($login): ($login | cs_lc) as $me | map(select((. | cs_lc) != $me));
 def cs_epoch: if . == null or . == "" then null else (try fromdateiso8601 catch null) end;
+def cs_same_repo($a; $b):
+    ($a == null or $a == "" or $b == null or $b == "") or (($a | cs_lc) == ($b | cs_lc));
 def cs_uniq: reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);
 def classify($login; $now):
     . as $i
@@ -124,7 +142,8 @@ def classify($login; $now):
        elif ($open | length) > 0 then
            {claim: "free", holders: [], claim_via: "pr", pr: ""}
        elif $i.parent != null and ($i.parent.state // "") == "OPEN"
-            and (($i.parent.assignees // []) | length) > 0 then
+            and (($i.parent.assignees // []) | length) > 0
+            and cs_same_repo($i.repo; $i.parent.repo) then
            {claim: ($i.parent.assignees | own_of($login)), holders: ($i.parent.assignees | cs_others($login)),
             claim_via: "roadmap", pr: ""}
        else
@@ -135,7 +154,9 @@ def classify($login; $now):
         last_activity: (if $last == null then "" else ($last | todate) end),
         age_hours: $age,
         silent: ($r.claim == "held" and ($r.claim_via == "assignee" or $r.claim_via == "pr")
-                 and $age >= @CS_SILENT_HOURS@)
+                 and $age >= @CS_SILENT_HOURS@),
+        assignable: (($i.permission // null) as $p
+                     | $p == null or $p == "" or ($p | IN("ADMIN", "MAINTAIN", "WRITE", "TRIAGE")))
       };
 '
 

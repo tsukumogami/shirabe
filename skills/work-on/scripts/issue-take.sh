@@ -12,7 +12,9 @@
 #       word under work/take_claim, which take_issue's claim gate routes on:
 #       `own` (assigned to the login alone: no
 #       write), `free` (the write is owed), `declined` (held, contested or
-#       done: failure_reason names the holder and the next= way forward) or
+#       done: failure_reason names the holder and the next= way forward; or
+#       free where the login can't assign issues, unit-claim.sh's exit 14:
+#       failure_reason says to get the issue assigned first) or
 #       `unreadable` (the read failed; work/take_read has reason= and next=).
 #       On `free` and `own` it also stores the two commands the run may owe,
 #       work/take_write (`gh issue edit <n> --repo <owner/repo> --add-assignee
@@ -115,6 +117,11 @@ case "$MODE" in
                     own) WORD=own ;;
                     *) WORD=free ;;
                 esac
+                ;;
+            14)
+                put failure_reason "take_issue: $REF is free, and @$LOGIN can't assign issues in ${REF%#*}; next: $(line next "$OUT")" \
+                    || { echo "could not store failure_reason" >&2; exit 1; }
+                WORD=declined
                 ;;
             10|11|12)
                 HOLDERS=$(line holders "$OUT")

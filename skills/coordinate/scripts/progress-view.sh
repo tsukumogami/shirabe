@@ -506,6 +506,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
              then [$login] + $hs else $hs end | ats) as $who
         | ((.age_hours // 0) / 24 | floor) as $days
         | if .claim == "raced" then "\($ref) raced: crowded twice this run, check its assignees"
+          elif .claim == "needs-assignment" then "\($ref) free, waiting to be assigned to @\($login)"
           elif .claim == "contested" then "\($ref) contested by \($who)"
           elif .claim_via == "roadmap" then "\($ref) by \($who) with the roadmap, no pull request"
           elif .silent == true then "\($ref) by \($who), silent (\($days)d)"
@@ -532,8 +533,8 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
        else . end)
     | [.units[] | select(.holding == null and .verdict_owed == true)] as $owed
     | [.units[] | select(.holding == null and (.done | not) and .verdict_owed != true
-                         and ((.claim // null) | IN("held", "contested", "raced") | not))] as $free
-    | [.units[] | select(.holding == null and (.done | not) and ((.claim // null) | IN("held", "contested", "raced")))] as $held
+                         and ((.claim // null) | IN("held", "contested", "raced", "needs-assignment") | not))] as $free
+    | [.units[] | select(.holding == null and (.done | not) and ((.claim // null) | IN("held", "contested", "raced", "needs-assignment")))] as $held
     | ([$free[] | select(.blocked | not)] + [$free[] | select(.blocked)]) as $queue
     | (.pauses // []) as $pz
     | (.login // "") as $login
