@@ -222,10 +222,11 @@ milestone edit: it changes only the roadmap's own status, and a milestone's
 held pull request changes only that milestone's section, so neither can
 conflict with the other.
 
-**R9. The held pull request stays mergeable.** Each time a milestone's held
-pull request or a roadmap edit merges and is confirmed on the default branch, and again just before R10's commit, the
-manager merges the default branch into the held pull request's branch, never
-by rebasing or force-pushing. With an empty diff the update can't conflict.
+**R9. The held pull request stays mergeable.** Before each dispatch, and
+again at close-out just before R10's commit, the manager merges the default
+branch into the held pull request's branch when it is behind, never by
+rebasing or force-pushing; not at each confirmed edit, because the status
+confirm runs from directive prose, so no state carries it. With an empty diff the update can't conflict.
 When an update fails, the manager prints the reason and a way-forward line,
 keeps driving the roadmap, and doesn't run R10 until an update succeeds.
 
@@ -376,10 +377,9 @@ record file.
 - [ ] With every milestone at Done on the default branch but one milestone's
   held pull request still open, close-out refuses, names that pull request,
   and writes nothing.
-- [ ] After each confirmed merge of a milestone's held pull request or a
-  roadmap edit, the default branch's head is an
-  ancestor of the held branch's head, and the pull request's timeline has no
-  force-push event.
+- [ ] After each dispatch's held check and after close-out's refresh, the
+  default branch's head is an ancestor of the held branch's head, and the
+  pull request's timeline has no force-push event.
 - [ ] An update made to fail prints the reason and a `next=` line, the
   manager's next dispatch still runs, and close-out refuses until an update
   succeeds.
@@ -487,8 +487,8 @@ roadmap's own status, and merges after them.
 **Kept mergeable by bringing it up to date, not by keeping it small alone.**
 A branch whose only change is empty can't conflict, but a repository that
 requires branches to be up to date blocks a merge of a branch that is behind.
-Refreshing after each confirmed roadmap edit keeps it mergeable in either
-case, at the cost of one check run per refresh.
+Refreshing before each dispatch and at close-out keeps it mergeable in
+either case, at the cost of one check run per refresh.
 
 **The merge follows the existing authority for roadmap edits.** A manager
 never merges roadmap edits unless its run is granted that; the held pull

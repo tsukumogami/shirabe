@@ -43,11 +43,16 @@
 #              history (GitHub's compare reads behind or diverged), GitHub's
 #              update-branch merges it in, pinned to expected_head_sha, and
 #              the head is polled until it moves, bounded. Prints
-#              refreshed=<sha>. A head that doesn't move in time exits 11; a
-#              422 (the head moved under the call, or the merge conflicts)
-#              exits 4 with next= naming the pull request for a person to
-#              restore; a 403 or 404 exits 2 with next= naming the access the
-#              login needs. Nothing is retried. Runs check's reads first.
+#              held=refreshed and refreshed=<sha>, the head it ends on,
+#              whether or not it called update-branch. A head that doesn't
+#              move in time exits 11; a 422 (the head moved under the call,
+#              or the merge conflicts) exits 4 with next= naming the pull
+#              request for a person to restore; a 403 or 404 exits 2 with
+#              next= naming the access the login needs. Nothing is retried.
+#              Runs check's reads first. No template state runs it alone:
+#              check and close-out run the same step. It stays so a person
+#              can run the step by itself, and roadmap-held_test.sh drives
+#              the step's own exits (11, 4, 2) through it.
 #   close-out  runs check's reads, then refuses (4, one blocker= line each)
 #              while a milestone on the default branch doesn't close (the
 #              reading closeout-read.sh uses) or a sub-issue of the roadmap's
@@ -73,19 +78,20 @@
 #              held-mark.sh --state merged, and held=merged. Without the
 #              grant, with merge-exec's refusal, or with the pull request
 #              not yet reading merged, it exits 10 (held=ready-waiting) with
-#              next= naming why. A pull
-#              request already merged with the roadmap Done on the default
-#              branch is a person's merge: it is marked merged and reads
-#              held=merged; merged with the roadmap not Done is 7.
+#              next= naming why. A pull request already merged with the
+#              roadmap Done on the default branch is a person's merge: it is
+#              marked merged and reads held=merged; merged with the roadmap
+#              not Done is 7. check's reads can decline it (3).
 #   hand-back  the gate before a hand-back releases the roadmap: refuses (4,
 #              one blocker= line each) while the run's record holds a Work
 #              row of kind verdict-owed or a side effect in flight, read as
 #              closeout-read.sh reads them; otherwise prints held=clear.
 #              With no held pull request to hand back (the setting off and
 #              none recorded, or a roadmap naming no issue) it reads
-#              held=clear without reading the record. It makes no GitHub call and closes nothing: the release state
-#              after it closes the held pull request, and no milestone's
-#              held pull request is touched.
+#              held=clear without reading the record. It makes no GitHub
+#              call and closes nothing: the release state after it closes
+#              the held pull request, and no milestone's held pull request
+#              is touched.
 #
 # Usage:
 #   roadmap-held.sh take    --session S [--seal]
@@ -105,7 +111,8 @@
 #                               held-merged-early, held-unlinked,
 #                               held-setting-changed, held-blocked
 #   close-out roadmap_held_close held-off, held-merged, held-ready-waiting,
-#                               held-refresh-pending, and check's stops
+#                               held-refresh-pending, and check's stops,
+#                               held-declined included
 #   hand-back roadmap_hand_back held-clear, held-blocked
 # A token is the word, then the pull request as owner/repo/n when there is
 # one (a koto capture can't hold `#`).
@@ -123,8 +130,9 @@
 # and repos/R/compare/<default>...<head>; PUT repos/R/pulls/N/update-branch
 # with expected_head_sha; the roadmap's contents at a ref and, for the Done
 # move, PUT repos/R/contents/<path> (hl_contents_commit); GET
-# repos/R/pulls/N/files; GET repos/R/issues/N/sub_issues; gh pr ready; gh pr
-# merge; and what the held scripts call. hand-back calls none of them.
+# repos/R/pulls/N/files; GET repos/R/issues/N/sub_issues; gh pr ready and
+# gh pr ready --undo; and what the held scripts and
+# skills/execute/scripts/merge-exec.sh call. hand-back calls none of them.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
 # held-read.sh, held-check.sh and held-mark.sh; ROADMAP_HELD_POSTURE_BIN
@@ -468,6 +476,10 @@ do_check() {
 # branch no longer closes goes back to a draft first, so a ready pull request
 # always carries Done, and then gets the revert commit. An interrupted return
 # (a draft still carrying Done) gets the revert alone.
+# The held head is read at $ROADMAP, the opening path, because the revert
+# undoes this script's own Done move, which never moves the file; the
+# default branch is read through lib_roadmap_at, which sets $ROADMAP_READ to
+# the path it found, so its diagnostics name that path.
 back_to_draft() {
     local rc=0 blob
     lib_file_at "$ROADMAP" "$PR_HEAD" "$T/head.md"
@@ -505,8 +517,10 @@ back_to_draft() {
 }
 
 # ---- close-out --------------------------------------------------------------
+# The roadmap is read on the default branch through lib_roadmap_at, and every
+# read and write after it uses the path it found, $ROADMAP_READ.
 do_close() {
-    local rc blob files posture why
+    local rc blob files posture why mline
     [ -n "$RMI" ] || finish held-off 0
     check_reads
     lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"

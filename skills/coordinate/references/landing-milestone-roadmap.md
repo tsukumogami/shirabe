@@ -38,7 +38,12 @@ issue, the roadmap has a held pull request of its own: a draft on
 edits keep merging to the default branch while it's open, as above. The
 roadmap's own pull request carries only the move to Done, and it merges
 after them, at `roadmap_held_close`, once every milestone closes and every
-sub-issue of the roadmap's issue is closed. Before each dispatch,
+sub-issue of the roadmap's issue is closed. It merges through
+`skills/execute/scripts/merge-exec.sh`, the repository's one merge call,
+pinned to the head close-out checked, and only under the run's merge grant;
+without the grant, or with the merge refused, it's left ready and the run
+stops at `roadmap_held_blocked` until the person who merges roadmap changes
+merges it. Before each dispatch,
 `roadmap_held_check` brings its branch up to date with the default branch
 through GitHub's update-branch, so it never meets a conflict of its own.
 

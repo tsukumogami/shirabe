@@ -288,11 +288,16 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
   stop. Prints `held=ok`.
 - `refresh`: compares the default branch with the held head and, when the
   head is behind, calls update-branch with `expected_head_sha` and polls the
-  head, bounded. Prints `refreshed=<sha>`. A timeout exits 11; a moved head
-  or a conflict exits 4 with `next=` naming the pull request for a person to
-  restore; a permission refusal exits 2 with `next=` naming the access the
-  login needs. Nothing is retried by rebasing or force-pushing.
-- `close-out`: runs `check`'s reads, then refuses (4, one `blocker=` line
+  head, bounded. Prints `held=refreshed` and `refreshed=<sha>`, the head it
+  ends on. A timeout exits 11; a moved head or a conflict exits 4 with
+  `next=` naming the pull request for a person to restore; a permission
+  refusal exits 2 with `next=` naming the access the login needs. Nothing is
+  retried by rebasing or force-pushing. No template state runs `refresh`
+  alone, since `check` and `close-out` run the same step; it stays so a
+  person can run the step by itself, and the script's test suite drives the
+  step's own exits through it.
+- `close-out`: runs `check`'s reads, which can decline it (3) as they
+  decline `check`, then refuses (4, one `blocker=` line
   each) while a milestone on the default branch doesn't close or a sub-issue
   of the roadmap's issue is open, naming that sub-issue's own open closing
   pull request when it has one. It refreshes and needs the refresh to land
@@ -330,11 +335,20 @@ listed, or a state a person must restore; 5 a write failed part way, run it
 again to finish; 6 the held pull request was closed; 7 it was merged before
 close-out; 8 it no longer closes the roadmap's issue; 9 the setting changed;
 10 ready and waiting for whoever merges roadmap changes; 11 refresh still
-pending; 64 usage. Every non-zero exit prints `next=`.
+pending; 64 usage. Every non-zero exit prints `next=`. Close-out can exit
+3: its reads are `check`'s, so a withdrawn claim declines it, and the
+template routes that verdict from `roadmap_held_close` to
+`release_roadmap_declined`.
+
+Every subcommand, `hand-back` included, reads `held-setting.sh` before
+anything else, so with the setting off the take and check states still read
+it, and a setting that can't be read stops the step (exit 2).
 
 With `--seal`, exits 0, 3, 4 and 6 to 11 print one sealed token instead
-and exit 0; 2, 5 and 64 stay non-zero, so the state's fallback names the
-failure and a tick re-runs it. The detail goes to the context key
+and exit 0; 2, 5 and 64 stay non-zero and seal nothing. At each of the four
+states, `roadmap_held_check` included, such an exit matches no route, so
+the run stays in the state: the state's directive points the agent at the
+action's `next=` line, and the next tick runs the step again. The detail goes to the context key
 `coord/roadmap_held.json`, and a declined or refused verdict's reason to
 `failure_reason`.
 

@@ -30,9 +30,12 @@
 #     marks it merged once it reads merged (held=merged); run again after the
 #     merge it reads held=merged with no second write; without the grant,
 #     with the merge refused, with merge-exec's verdict refusing, or with the
-#     pull request not reading merged after the call, 10 naming why; a head carrying another change, or a diff with another
-#     file, refuses (4); a branch moved under the commit is 5; merged before
-#     the close-out with the roadmap not Done is 7.
+#     pull request not reading merged after the call, 10 naming why; a head
+#     carrying another change, or a diff with another file, refuses (4); a
+#     branch moved under the Done commit, a Done commit that fails, and a
+#     merge whose mark fails are each 5, and run again each finishes; a
+#     refresh that doesn't land in the wait is 11, with no Done commit;
+#     merged before the close-out with the roadmap not Done is 7.
 #   back to draft: check on a ready pull request whose head carries Done
 #     while a milestone on the default branch reopened makes it a draft
 #     before the revert commit ("Return the roadmap to active") and reads
@@ -169,6 +172,11 @@ eq "  ... and calls no held script" 0 "$(held_calls held-)"
 unset SHIRABE_HELD_PR
 run take
 eq "the setting unset is held=off too" "0 off" "$RC $(out held)"
+export SHIRABE_HELD_PR=maybe
+for sub in take check; do
+    run "$sub"
+    eq "an unreadable setting stops $sub: exit 2, no held script called" "2 0" "$RC $(held_calls held-)"
+done
 export SHIRABE_HELD_PR=on
 put coord/roadmap_issue none
 run take
@@ -441,6 +449,28 @@ closing
 db '.fail = [{match: "--method PUT repos/acme/widgets/contents/", rc: 1, stderr: "gh: is at 1234 but expected 5678 (HTTP 409)"}]'
 run close-out
 eq "the branch moved under the Done commit: 5, run again to finish" 5 "$RC"
+closing
+db '.fail = [{match: "--method PUT repos/acme/widgets/contents/", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+run close-out
+eq "a Done commit that fails: 5, not marked ready or merged" "5 true OPEN" "$RC $(pr200 .isDraft) $(pr200 .state)"
+case "$(out next)" in *"finishes the commit"*) ok "  ... next= says a second run finishes it" ;; *) bad "  ... next= says a second run finishes it" "$(cat "$T/out")" ;; esac
+db 'del(.fail)'
+run close-out
+eq "  ... and run again it finishes and merges" "0 merged" "$RC $(out held)"
+closing
+behind; db '.update_branch = "slow"'
+run close-out
+eq "close-out with a refresh that doesn't land in the wait: 11" "11 refresh-pending" "$RC $(out held)"
+eq "  ... with no Done commit, not marked ready" "0 true" "$(writes | grep -c 'contents/') $(pr200 .isDraft)"
+db 'del(.update_branch)'
+closing
+stand held-mark 1 "held-mark: cannot write the record"
+run close-out
+eq "merged, and a mark that fails: 5" "5 MERGED" "$RC $(pr200 .state)"
+case "$(out next)" in *"marks it merged"*) ok "  ... next= says a second run marks it" ;; *) bad "  ... next= says a second run marks it" "$(cat "$T/out")" ;; esac
+stand held-mark 0
+run close-out
+eq "  ... and run again it reads the merge and marks it" "0 merged" "$RC $(out held)"
 
 closing
 db '(.prs[] | select(.number == 200)).state = "MERGED"'

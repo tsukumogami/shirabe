@@ -3612,7 +3612,9 @@ GitHub's update-branch, never a force push.
 
 Any other answer stops the dispatch at `roadmap_held_blocked`, its reason in
 `coord/roadmap_held.json`'s lines. A refresh GitHub hasn't finished is a
-note, not a stop: the next check runs it again.
+note, not a stop: the next check runs it again. An exit of 2, 5 or 64 seals
+nothing and matches no route, so the run stays here: the action's `next=`
+line says what to fix, and the next tick runs the check again.
 
 ## roadmap_held_close
 
@@ -3627,14 +3629,18 @@ where the posture permits merging, merges it. Merged goes on to the close.
 Ready but not merged (`held-ready-waiting`) stops at `roadmap_held_blocked`: a
 person who merges roadmap changes merges it, and the next close runs again
 and reads it merged. Every other stop names its blockers in
-`coord/roadmap_held.json`.
+`coord/roadmap_held.json`. A failed read or a write that failed part way
+seals nothing and the run stays here: fix what the action's `next=` line
+names and tick again, which finishes the write.
 
 ## roadmap_hand_back
 
 Checking the hand-back. koto runs `roadmap-held.sh hand-back` itself: it
 refuses while the record holds a verdict owed or a side effect in flight,
 since the release after it closes the held pull request. It makes no GitHub
-call. With no held pull request to hand back it passes.
+call. With no held pull request to hand back it passes. A failed read seals
+nothing and the run stays here: fix what the action's `next=` line names and
+tick again.
 
 ## roadmap_held_blocked
 

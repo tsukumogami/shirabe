@@ -768,7 +768,7 @@ With held pull requests on in a coordinated run, the move to Done is the
 one commit the roadmap's held pull request carries: the coordinator writes
 it at close-out, only once every milestone closes, and the pull request
 merges under the merge grant or waits, ready, for the person who merges
-roadmap changes. A milestone that reopens before then sends the pull
+roadmap changes, the coordinator stopped until then. A milestone that reopens before then sends the pull
 request back to a draft, and the move to Done is undone on its branch.
 
 #### Validation on roadmap/v4
