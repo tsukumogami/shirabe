@@ -67,7 +67,7 @@ stateDiagram-v2
     dispatch --> record : dispatched: sent, gates.holding_recorded.exit_code: 0
     dispatch --> failure : dispatched: failed
     dispatch --> wait : dispatched: paused
-    dispatch_check --> take_milestone : gates.dispatch_check_verdict.exit_code: 40
+    dispatch_check --> roadmap_held_check : gates.dispatch_check_verdict.exit_code: 40
     dispatch_check --> deferral_dispose : gates.dispatch_check_verdict.exit_code: 41
     dispatch_check --> record_find : gates.dispatch_check_verdict.exit_code: 42
     dispatch_check --> wait : gates.dispatch_check_verdict.exit_code: 43
@@ -224,7 +224,7 @@ stateDiagram-v2
     report_questions --> wait : gates.report_holding.exit_code: 64, gates.report_questions_verdict.exit_code: 171
     report_questions --> surface : gates.report_questions_verdict.exit_code: 172
     roadmap_blocked --> wait : noted: noted
-    roadmap_close --> roadmap_close_step : gates.roadmap_close_verdict.exit_code: 130
+    roadmap_close --> roadmap_held_close : gates.roadmap_close_verdict.exit_code: 130
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 49
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 131
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 132
@@ -247,13 +247,37 @@ stateDiagram-v2
     roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 127, gates.successor_kept.exists: true, step: closed
     roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 137, gates.successor_kept.exists: true, step: closed
     roadmap_close_step --> done_succeeded : gates.cut_capture_close.exit_code: 143, gates.successor_kept.exists: true, step: closed
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 0, step: handed_over
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: -1, step: handed_over
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 1, step: handed_over
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 126, step: handed_over
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 127, step: handed_over
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 137, step: handed_over
-    roadmap_close_step --> release_roadmap_handed_over : gates.cut_capture_close.exit_code: 143, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: 0, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: -1, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: 1, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: 126, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: 127, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: 137, step: handed_over
+    roadmap_close_step --> roadmap_hand_back : gates.cut_capture_close.exit_code: 143, step: handed_over
+    roadmap_hand_back --> release_roadmap_handed_over : gates.roadmap_hand_back_verdict.exit_code: 122
+    roadmap_hand_back --> roadmap_held_blocked : gates.roadmap_hand_back_verdict.exit_code: 118
+    roadmap_held_blocked --> wait : noted: noted
+    roadmap_held_check --> take_milestone : gates.roadmap_held_check_verdict.exit_code: 110
+    roadmap_held_check --> take_milestone : gates.roadmap_held_check_verdict.exit_code: 113
+    roadmap_held_check --> release_roadmap_declined : gates.roadmap_held_check_verdict.exit_code: 112
+    roadmap_held_check --> roadmap_held_blocked : gates.roadmap_held_check_verdict.exit_code: 114
+    roadmap_held_check --> roadmap_held_blocked : gates.roadmap_held_check_verdict.exit_code: 115
+    roadmap_held_check --> roadmap_held_blocked : gates.roadmap_held_check_verdict.exit_code: 116
+    roadmap_held_check --> roadmap_held_blocked : gates.roadmap_held_check_verdict.exit_code: 117
+    roadmap_held_check --> roadmap_held_blocked : gates.roadmap_held_check_verdict.exit_code: 118
+    roadmap_held_close --> roadmap_close_step : gates.roadmap_held_close_verdict.exit_code: 110
+    roadmap_held_close --> roadmap_close_step : gates.roadmap_held_close_verdict.exit_code: 119
+    roadmap_held_close --> release_roadmap_declined : gates.roadmap_held_close_verdict.exit_code: 112
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 114
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 115
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 116
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 117
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 118
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 120
+    roadmap_held_close --> roadmap_held_blocked : gates.roadmap_held_close_verdict.exit_code: 121
+    roadmap_held_take --> start_posture : gates.roadmap_held_take_verdict.exit_code: 110
+    roadmap_held_take --> start_posture : gates.roadmap_held_take_verdict.exit_code: 111
+    roadmap_held_take --> release_roadmap_declined : gates.roadmap_held_take_verdict.exit_code: 112
     roadmap_status --> record : evidence.unit: present, status: opened
     roadmap_status --> milestone_verdict : evidence.unit: present, status: verdict_owed
     roadmap_status --> wait : status: failed
@@ -290,10 +314,10 @@ stateDiagram-v2
     take_report --> wait : gates.report_source_ok.exit_code: 2, withdrawn: withdrawn
     take_report --> surface : gates.report_source_ok.exit_code: 2, withdrawn: unreadable
     take_roadmap --> take_roadmap_write : gates.take_roadmap_verdict.exit_code: 23
-    take_roadmap --> start_posture : gates.take_roadmap_verdict.exit_code: 24
+    take_roadmap --> roadmap_held_take : gates.take_roadmap_verdict.exit_code: 24
     take_roadmap --> done_declined : gates.take_roadmap_verdict.exit_code: 27
     take_roadmap --> start_posture : gates.take_roadmap_verdict.exit_code: 28
-    take_roadmap_write --> start_posture : gates.take_roadmap_write_verdict.exit_code: 29
+    take_roadmap_write --> roadmap_held_take : gates.take_roadmap_write_verdict.exit_code: 29
     take_roadmap_write --> release_roadmap_declined : gates.take_roadmap_write_verdict.exit_code: 56
     take_roadmap_write --> done_declined : gates.take_roadmap_write_verdict.exit_code: 57
     teardown --> teardown_handoff : teardown: stopped
@@ -486,6 +510,18 @@ stateDiagram-v2
     end note
     note left of roadmap_close_step
         gate: successor_kept
+    end note
+    note left of roadmap_hand_back
+        gate: roadmap_hand_back_verdict
+    end note
+    note left of roadmap_held_check
+        gate: roadmap_held_check_verdict
+    end note
+    note left of roadmap_held_close
+        gate: roadmap_held_close_verdict
+    end note
+    note left of roadmap_held_take
+        gate: roadmap_held_take_verdict
     end note
     note left of rotation_end
         gate: cut_capture_close
