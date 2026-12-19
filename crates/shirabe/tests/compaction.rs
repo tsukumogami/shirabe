@@ -1760,6 +1760,34 @@ fn the_latest_rebind_moves_the_execution_dir() {
 }
 
 #[test]
+fn the_latest_directory_change_moves_the_execution_dir() {
+    let changed = |seq: u64, to: &Path| {
+        ev_with(
+            seq,
+            "execution_dir_changed",
+            serde_json::json!({"from": "/x", "to": to.display().to_string()}),
+        )
+    };
+    // The header names a plain directory; a directory change set the run to
+    // the repo.
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.run_log(
+        KS,
+        Some(&fx.p("plain").display().to_string()),
+        &[ev(1, "workflow_initialized"), changed(2, &fx.p("repo"))],
+    );
+    let pc = fx.run("pre-compact", "other");
+    assert!(
+        pc.contains(&format!("- worktree: {}", fx.p("repo").display())),
+        "{pc}"
+    );
+    // A later change away from a work tree wins over the header.
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.add_events(&[changed(6, &fx.p("plain"))]);
+    assert_generic(&fx, &[], "set to a plain directory");
+}
+
+#[test]
 fn an_anchored_run_for_another_koto_session_is_not_named() {
     let fx = no_entry_with(&hierarchy_holding(&[KS]));
     assert_generic(

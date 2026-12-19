@@ -197,6 +197,20 @@ done
 printf 'n=${2##*#}; if [ -f "%s/read-$n" ]; then cat "%s/read-$n"; else echo holder=free; fi\n' "$FX" "$FX" >> "$HP/skills/execute/scripts/held/held-read.sh"
 printf 'cat "%s/open.out"; exit "$(cat "%s/open.rc")"\n' "$FX" "$FX" >> "$HP/skills/execute/scripts/held/held-open.sh"
 printf 'echo state=released\n' >> "$HP/skills/execute/scripts/held/held-release.sh"
+# The roadmap's own held pull request is coordinate-roadmap-held_engine_test.sh's:
+# here its four states pass, so these cases read the milestones' held
+# mechanics alone.
+rm -f "$HP/skills/coordinate/scripts/roadmap-held.sh"
+cat > "$HP/skills/coordinate/scripts/roadmap-held.sh" <<EOS
+#!/usr/bin/env bash
+case "\$1" in
+    take) st=roadmap_held_take w=held-off ;; check) st=roadmap_held_check w=held-off ;;
+    close-out) st=roadmap_held_close w=held-off ;; hand-back) st=roadmap_hand_back w=held-clear ;;
+    *) exit 64 ;;
+esac
+exec bash "$REPO_ROOT/skills/coordinate/scripts/coord-log.sh" seal --session "\$3" --state "\$st" --token "\$w"
+EOS
+chmod +x "$HP/skills/coordinate/scripts/roadmap-held.sh"
 held_calls() { grep -c -- "$1" "$FX/calls"; }
 # held_start <name> <issue-100-assignees>: start, on the held plugin root.
 held_start() {
