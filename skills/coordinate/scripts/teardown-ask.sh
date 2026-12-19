@@ -27,6 +27,15 @@
 #       (--discard-unpushed) is the deliberate discard of work the question
 #       would hold, so it doesn't ask the question.
 #
+#       A held question answer stores items the pass's acts read (the same
+#       `losses` list a cleanup refusal gives): one per held check, with
+#       `repo` the check's single plain-name path for a `scan` or `forge`
+#       check, and `kind` and `branch` read from the check's evidence line
+#       (`<repo>: branch <b>: ...`, `untracked file`, `modified or staged`,
+#       `stash`). Any other check is an item with no repository, which no act
+#       touches. A `session` check carries no session id, so no act stops a
+#       session from it; niwa would need to add the id to that check.
+#
 #       Then runs `niwa cleanup --json --workspace <root> <name>` once, at the
 #       workspace root, with stdin from /dev/null and a deadline, parses the
 #       document with jq, stores the parsed answer in the session's context key
@@ -223,7 +232,7 @@ qanswer() {
         def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
         def cnc($w): {answer: "could-not-check", why: $w, checks: []};
         def fams: ["scan", "hand", "gate", "session", "liveness"];
-        def shown: .[0:50] | map({check: (.check | clean), answer: .answer, paths: ((.paths // []) | if type == "array" then (.[0:20] | map(clean)) else [] end)});
+        def shown: .[0:50] | map({check: (.check | clean), answer: .answer, evidence: ((.evidence // "") | if type == "string" then clean else "" end), paths: ((.paths // []) | if type == "array" then (.[0:20] | map(clean)) else [] end)});
         if $rc != 0 then cnc("niwa exited \($rc) on the removal question")
         elif type != "object" then cnc("niwa printed no JSON object for the removal question")
         elif (.schema // "") != "niwa.verdicts/v1" then cnc("niwa printed a schema this pass does not read for the removal question")
@@ -259,8 +268,29 @@ if [ "$DISCARD" = 0 ]; then
     fi
     if [ "$(jq -r '.answer' "$T/qverdict")" != removed ]; then
         QSTOP=1
+        # The held items the acts (teardown-act.sh) and the accounting read,
+        # made from niwa's held checks only. A `scan` or `forge` check names
+        # one repository by its path (niwa's `paths` are relative to the
+        # instance, and for these two checks the path is the repository's own
+        # name); its evidence line says what was found there, in the words
+        # niwa's scan uses: `<repo>: branch <b>: ...` (commits no remote
+        # holds), `<repo>: N untracked file(s): ...`, `<repo>: N modified or
+        # staged file(s): ...` or a stash. The words are matched here and
+        # never run. Any other check, or a path that is not a plain name, is
+        # an item with no repository, which no act touches. A `session` check
+        # names no session id, so an act can't tell the unit's own session
+        # from another one: niwa would have to add the id to that check.
         jq -c --arg i "$INSTANCE" --arg r "$QREASON" '
-            def item: {repo: "", kind: .check, detail: "\(.answer): \(.paths | join(", "))"};
+            def repo: if (.check | IN("scan", "forge")) and ((.paths | length) == 1) and (.paths[0] | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) then .paths[0] else "" end;
+            def item:
+                (.evidence // "") as $e | repo as $r
+                | (if $r == "" then {kind: .check}
+                   elif ($e | test("(^|: )branch [A-Za-z0-9._/-]+")) then {kind: "unpushed commits", branch: ($e | capture("(^|: )branch (?<b>[A-Za-z0-9._/-]+)") | .b)}
+                   elif ($e | test("untracked file")) then {kind: "untracked files"}
+                   elif ($e | test("modified or staged")) then {kind: "uncommitted changes"}
+                   elif ($e | test("stash")) then {kind: "stash"}
+                   else {kind: .check} end) as $k
+                | {repo: $r, detail: (if $e != "" then $e else "\(.answer): \(.paths | join(", "))" end)} + $k;
             {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: $r,
              losses: (if .answer == "held" then (.checks | map(select(.answer == "held") | item)) else [] end), checks: .checks}' "$T/qverdict" >"$T/answer.json"
         ANSWER=$(jq -r '.answer' "$T/answer.json")

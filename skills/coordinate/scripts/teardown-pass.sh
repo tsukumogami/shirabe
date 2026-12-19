@@ -195,8 +195,12 @@
 #       The same pass with niwa's own answer in place of the coordinator's
 #       (docs/designs/current/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
 #       and 4a are as above, and steps 5 to
-#       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
-#       and reads the removed, held or could-not-check answer. Removed (exit 0)
+#       7 become one ask, teardown-ask.sh, which asks niwa's removal question
+#       first (`niwa reap --verdict-only --json`) and runs `niwa cleanup --json`
+#       only when that question answers removed; it reads the removed, held or
+#       could-not-check answer, from the question when that is not removed.
+#       Cleanup is never run after a held or could-not-check question answer.
+#       Removed (exit 0)
 #       is confirmed against both listings, and RESULT says done. Could-not-
 #       check (11) ends the pass `incomplete at ask`, exit 5, the unit left
 #       live and asked again on a later pass; a defect (12) ends it `incomplete
@@ -204,13 +208,16 @@
 #       Before the first ask, unit-files.sh adds the files the unit's pull
 #       requests carry to coord/unit_files/<topic>, the list an act that has to
 #       commit uncommitted work reads.
-#       A held answer (10) is put on the record by teardown-ask.sh, naming
-#       each held item, and gets one round of acts (teardown-act.sh: a release
+#       A held answer (10), from the question or from the cleanup's own
+#       refusal, is put on the record by teardown-ask.sh, naming
+#       each held item (a question's held checks become items with a repository
+#       and branch where niwa's evidence names them), and gets one round of acts (teardown-act.sh: a release
 #       on a merged pull request's proof, a push to the URL the unit's row
 #       recorded, a commit of uncommitted work first, or `niwa stop` on the
 #       unit's own session; nothing for an item the coordinator didn't cause
 #       or a unit whose dispatch id niwa's listing doesn't match) and then one
-#       more ask, never a third. That answer ends the act: removed is
+#       more ask (the question again, and cleanup only if it then answers
+#       removed), never a third. That answer ends the act: removed is
 #       confirmed as above, and when no act ran, or none succeeded, the pass
 #       ends `incomplete at ask` (exit 2) naming the items, without a second
 #       ask. An act that could not read what a clone holds (teardown-act.sh
@@ -1023,12 +1030,15 @@ account_and_discard() {
     ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --topic "$TOPIC" --archive "${ARCH:-/nonexistent}"
 }
 
-# cleanup_ask: the ask of --cleanup (one, and one more after a round of acts on a held answer), and the answer decides. It ends the
+# cleanup_ask: the ask of --cleanup, and the answer decides. Each ask is the
+# removal question first and the cleanup only after a removed answer; a held
+# answer to either gets one round of acts and then one more ask, never a third. It ends the
 # pass: done (exit 0) only when niwa removed the instance and both listings
 # agree, otherwise incomplete (exit 2). With no job (NOJOB) there is no
 # archive, so nothing is written to RESULT.
 cleanup_ask() {
-    # One ask, and the answer decides. teardown-ask.sh prints its words on
+    # One ask (the question first, cleanup only after a removed answer), and
+    # the answer decides. teardown-ask.sh prints its words on
     # stdout, which are niwa's, cleaned and capped: they go into the reason as
     # data. Its stdin is /dev/null for the same reason niwa's is. A held answer
     # gets one round of acts (teardown-act.sh) and then one more ask, never a

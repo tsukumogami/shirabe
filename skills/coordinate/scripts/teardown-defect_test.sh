@@ -90,6 +90,13 @@ case "$1" in
         # The removal question: removable, logged apart from the cleanup calls.
         echo "niwa reap $*" >>"$STUB/reap.log"
         for last; do :; done
+        # $STUB/qmode: `held` holds the unit on a scan check naming widgets and
+        # its branch until an act marked $STUB/acted, `held-sticky` always.
+        qm=$(cat "$STUB/qmode" 2>/dev/null || echo removed)
+        if [ "$qm" = held-sticky ] || { [ "$qm" = held ] && [ ! -e "$STUB/acted" ]; }; then
+            jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: branch feat/w5: 1 commit ahead of origin", review: "", due: false}]}]}'
+            exit 0
+        fi
         jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         echo "niwa $*" >>"$STUB/log"
@@ -258,6 +265,34 @@ case "$ACC" in *"acme/widgets#600 merged"*"scratch of the worker: stash"*"scratc
 eq "the judgment is in the record" "tsuku+w5 widgets" "$(jq -r '"\(.instance) \(.bundles | join(" "))"' "$KOTO_STORE/context/$SR/coord/teardown_judgment.json")"
 eq "no defect and no kept finding" "0 0" "$(defects | grep -c .) $(kept_entries | grep -c .)"
 retire; eq "  ... and --retire takes the row out" "0 []" "$? [$(rows)]"
+
+echo "== a held question answer gets the acts, then the question again, then cleanup =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone widgets
+prhead
+echo removed >"$STUB/mode"
+echo held >"$STUB/qmode"
+pass
+eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
+eq "  ... the question was asked twice, the cleanup once, never forced" "2 1 0" "$(reap_calls) $(cleanup_calls) $(forced_calls)"
+eq "  ... in order: the release the acts made, then the cleanup" "release cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
+case "$(grep '^niwa release' "$STUB/log")" in *"--repo widgets --branch feat/w5 --pr 600"*) ok "  ... the release names the repository and branch from the check" ;; *) bad "  ... the release names the repository and branch from the check" "$(cat "$STUB/log")" ;; esac
+eq "no defect and no kept finding" "0 0" "$(defects | grep -c .) $(kept_entries | grep -c .)"
+retire; eq "  ... and --retire takes the row out" "0 []" "$? [$(rows)]"
+
+echo "== a question still held after the acts goes on to the accounting, never to cleanup =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone widgets
+prhead
+echo held-forced >"$STUB/mode"
+echo held-sticky >"$STUB/qmode"
+pass
+eq "the pass exits 2 on the forced ask's refusal" 2 "$RC"
+eq "  ... the question was asked twice, and the only cleanup was the forced one" "2 1 1" "$(reap_calls) $(cleanup_calls) $(forced_calls)"
+eq "  ... one defect entry, no kept finding" "1 0" "$(defects | grep -c .) $(kept_entries | grep -c .)"
+left_held "still-held question"
 
 echo "== a file list that can't be refreshed proves nothing scratch =="
 setup acme/widgets "$LOSS_COMMITS"

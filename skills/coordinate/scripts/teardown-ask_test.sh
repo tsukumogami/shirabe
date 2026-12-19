@@ -103,6 +103,15 @@ case "$1" in
             unit-not-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [\"x\"]}" ;;
             checks-not-array) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: "scan"}' ;;
             check-no-name) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{answer: "held", paths: []}]}' ;;
+            items) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [
+                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: branch feat/w5: 1 commit ahead of origin"},
+                {check: "forge", answer: "held", paths: ["gadgets"], evidence: "gadgets: branch fix/x (checked out at gadgets): its pull request merged"},
+                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: 2 untracked files: a, b"},
+                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: 1 modified or staged file: c"},
+                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: 1 stash entry"},
+                {check: "scan", answer: "held", paths: ["group/widgets"], evidence: "group/widgets: branch feat/w5: 1 commit"},
+                {check: "scan", answer: "could-not-check", paths: ["widgets"], evidence: "widgets: branch feat/z could not be checked"},
+                {check: "session", answer: "held", paths: [], evidence: "a session is running"}]}')" ;;
             many) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [range(60) | {check: "c\(.)", answer: "held", paths: [range(30) | "p\(.)"]}]}')" ;;
             unknown-word) doc '{instance: "tsuku+w5", reached: true, removal_answer: "reap", checks: []}' ;;
             two-units) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [$U, $U]}" ;;
@@ -310,7 +319,7 @@ asked held
 eq "the pass exits 2" 2 "$RC"
 case "$LAST" in *"incomplete at ask: held"*) ok "the last line says held at ask" ;; *) bad "the last line says held at ask" "$LAST" ;; esac
 eq "the stored answer is held, with niwa's checks as given" \
-    'held [{"check":"scan","answer":"held","paths":["widgets/a.txt","widgets/b.txt"]},{"check":"lock","answer":"could-not-check","paths":[]}]' \
+    'held [{"check":"scan","answer":"held","evidence":"","paths":["widgets/a.txt","widgets/b.txt"]},{"check":"lock","answer":"could-not-check","evidence":"","paths":[]}]' \
     "$(jq -c '"\(.answer) \(.checks | tojson)"' -r "$STORED")"
 eq "  ... only the held check is a loss, not the could-not-check one" "1 2" "$(jq -r '"\(.losses | length) \(.checks | length)"' "$STORED")"
 no_cleanup "held"
@@ -325,6 +334,12 @@ asked many
 eq "a long answer: the stored checks are the first 50, each with the first 20 paths" "50 20 c49" "$(jq -r '"\(.checks | length) \(.checks[0].paths | length) \(.checks[-1].check)"' "$STORED")"
 (cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
 eq "  ... and 50 check lines are printed" 50 "$(grep -c '^teardown-ask:   check ' "$T/ask.out")"
+
+asked items
+eq "the held checks become items for the acts: repository, kind and branch where niwa names them" \
+    'widgets|unpushed commits|feat/w5;gadgets|unpushed commits|fix/x;widgets|untracked files|;widgets|uncommitted changes|;widgets|stash|;|scan|;|session|' \
+    "$(jq -r '[.losses[] | "\(.repo)|\(.kind)|\(.branch // "")"] | join(";")' "$STORED")"
+eq "  ... the could-not-check check is no item" 7 "$(jq '.losses | length' "$STORED")"
 
 echo "== a could-not-check question answer =="
 asked cnc
