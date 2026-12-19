@@ -1015,6 +1015,36 @@ dc_valid_branch() {
     return 0
 }
 
+# dc_valid_repo_rel <path>: a clone's path relative to the instance, one name
+# (`app`) or one group and a name (`tools/app`): each part a plain name that
+# starts with a letter or digit, so no `..`, no leading `/`, no empty part.
+dc_valid_repo_rel() {
+    grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$' <<<"$1"
+}
+
+# dc_bundle_name <repo path>: the archive's bundle name for a clone, from its
+# whole relative path with `/` written as `~`. A name never holds `~`, so two
+# clones never share a bundle (`a/app` and `b/app` are `a~app` and `b~app`).
+dc_bundle_name() { printf '%s' "$1" | LC_ALL=C tr '/' '~'; }
+
+# DC_LOSS_CLASSES: the one closed set of kind words a held item carries, each
+# with the class the acts and the accounting read it as, matched by equality
+# and never by pattern. The words are niwa's scan kinds (what niwa's verdicts
+# and cleanup refusals both carry) and `session`, shirabe's word for an item
+# built from a session check's ids. A kind not listed (scan-error, detached,
+# external-wt, truncated, a check's own name, anything new) is `other`: no act,
+# and no reason in the accounting, so an unknown kind keeps the unit. The act
+# folds `untracked` into `dirty` (it commits what the unit's record lists, then
+# pushes); the accounting reads `untracked` apart, as scratch or not.
+DC_LOSS_CLASSES='unpushed|commits
+local-only|commits
+unlanded|commits
+unverified|commits
+dirty|dirty
+untracked|untracked
+stash|stash
+session|session'
+
 # dc_branch_ahead <secs> <owner/repo> <branch>: how far a branch on GitHub
 # runs ahead of its repository's default branch, for a unit that ends with no
 # pull request merged (shirabe#1075). Prints `absent` when GitHub has no such
