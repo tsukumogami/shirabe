@@ -5,7 +5,7 @@ problem: |
   Every command in the coordinate template runs inside `koto next`, and all
   but three of its 99 run under a 30-second limit: an ordinary action can't be
   given more, and 55 of the 58 command gates don't ask for it. Scripts carry
-  about two dozen budgets sized to that limit, a hung read dies with generic
+  sixteen budgets sized only to that limit, a hung read dies with generic
   "fix it" text, and a tick that chains several action-and-gate states has no
   time ceiling at all, so on a loaded host steps fail or ticks outlast the
   agent shell's 120-second limit.
@@ -47,9 +47,9 @@ written around all of them:
 The scripts fit inside the first two by budgeting: a 24-second board
 deadline with 10-second runs; a 26-second report deadline; a reconcile cutoff
 of 20 seconds; cut-capture reads of 5, 12 and 20 seconds; need checks of 8
-within 24; and more. About two dozen constants exist only for this, about
-twenty script comments give the 30-second limit as the reason, and some
-environment overrides can only lower a value (`BOARD_DEADLINE_SECS` from 1 to
+within 24; and more. Sixteen of the scripts' limits exist only for this, 26
+more stop a hung read after 3 to 30 seconds, 28 script comments and one
+directive give the 30-second limit as the reason, and some environment overrides can only lower a value (`BOARD_DEADLINE_SECS` from 1 to
 24). Where a step couldn't fit, it was split into multi-visit pending passes
 (the reconcile pass's `pending:<seq>:<n>:<sha>` protocol).
 
@@ -137,19 +137,535 @@ edited with small changes, and the waiting state's transitions must not change.
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: How a step outlasts a busy host
+
+Delegated to /decision.
+
+koto kills an ordinary action at a fixed 30 seconds and a gate at its own
+timeout, and puts no limit on a whole tick. The requirements cap a tick at 90
+seconds, give every read at least 60, and want a read that never returns named
+in the directive, reported as something to wait for, and resumed by the first
+evidence-free tick once the dependency answers. No arrangement of in-tick work
+can meet all of those at once, so the work has to be able to outlive the tick
+that starts it. The question is who starts it, watches it and hands its result
+back.
+
+koto 0.58.0 has background actions, but it never starts and delivers one in
+the same tick, the directive can't name a value that hasn't been delivered,
+and neither gates nor the commands a manager runs in its own shell can use
+them. `/work-on`'s verification state already ships another shape on released
+koto: a launcher that starts a detached run, and a `poll:` gate that waits for
+its result.
+
+#### Chosen: a step runner in shirabe, on released koto
+
+One script, `step-run.sh`, goes in front of the real script in a default
+action, in a gate that reads, and in the commands the manager runs. It starts
+the real script detached, once per visit to the state, waits a bounded share of
+the tick, and prints either the script's own result or an unfinished token that
+names the outstanding read. It always exits 0. The state's gate reports an
+unfinished token as pending through `poll:`, so koto tells the manager to wait,
+and the next evidence-free tick attaches to the same run. Thin stand-ins for
+`gh`, `niwa`, `koto`, `claude` and `git`, first on PATH inside a run, bound each
+read at 90 seconds. Past that the run is marked held, and a later tick makes it
+try again. The script is never unwound, and a write is never cut or repeated.
+
+It is the only option that meets every requirement without a koto release. It
+names the read on the first tick, adds no manager turn on a quiet host, goes on
+from the line where a read stopped, and serves actions, gates and manager
+commands with one mechanism.
+
+That last point is why it beats koto owning the supervision. koto's own
+supervisor is better built than a shell one can be: it notices a dead runner
+through a lock the kernel frees, and it stops a run when the session is
+cancelled or leaves the state. koto's authoring guide advises against detaching
+by hand for those reasons. But koto supervises default actions only.
+Dispatching, merging and removing a worker are the steps where a cut does most
+harm, they run in the manager's shell, and the authoring guide itself keeps
+them there. So every alternative needs a shell runner for those, and the koto
+alternatives would carry koto's background runs as well.
+
+What the shell supervisor costs, and how each case is settled:
+
+- **A lost run** (a reboot, a kill) is found by its process id and start time,
+  and started again from the top. The scripts that can't be repeated today are
+  reordered so that they can.
+- **Two ticks at once** are settled by an atomic directory claim. One starts the
+  run, the other attaches.
+- **A run left behind** by a cancel, a rewind or a takeover checks that its visit
+  is still the session's current one before each retry and each external write,
+  and stops if it isn't.
+- **A `gh` or `git` write in flight at a reboot** has an unknown outcome under
+  every option, koto's included. The scripts read back before repeating one.
+- **A write already past its check when the session is cancelled** can still land
+  once. koto would have stopped the process on the same host. This is the one
+  place the chosen option is worse, and it is accepted.
+
+The launcher itself still runs under koto's 30 seconds. A forced kill was tried
+on koto 0.58.0 at load 24 to 30, with the launcher stalled for 45 seconds on a
+first visit. That tick failed at 31 seconds with `capture_unset`; the detached
+run survived, the next tick attached to it and named its read, and the third
+advanced. The run was started once. How often a launcher passes 30 seconds on a
+normally loaded host isn't measured yet, so the first phase measures it before
+any template change. If it fails, the wait is shortened first.
+
+#### Alternatives Considered
+
+- **koto background actions with a held verdict, in the template only.** Every
+  state that runs a command becomes a background state or gains one. Rejected
+  because koto delivers a background run only on a later tick, so the first tick
+  after recovery can't carry the run on; each state costs another turn on a
+  quiet host; a held script has to unwind and run again from the top; and the
+  manager's commands still need a shell runner.
+- **koto background actions plus a koto change.** koto gains an in-tick hold, a
+  progress line in the directive and a restart for held runs. Rejected because
+  nothing improves until a koto release and a higher minimum version, and it
+  removes none of the shirabe pieces above. If koto later gains one command that
+  runs a process detached under a key and collects it, the runner sits behind a
+  single prefix and can move there.
+- **Longer in-tick limits with a tick budget in koto.** Rejected because one
+  state with two 60-second reads passes 90 seconds before a budget checked
+  between states can act.
+
+### Decision 2: What happens to the budgets tuned to 30 seconds
+
+Resolved inline.
+
+The scripts hold 68 time limits: 16 that exist only to finish inside koto's 30
+seconds, 26 deadlines that stop a hung call after 3 to 30 seconds, 17 waits on
+something outside the host's speed, and 9 limits on work the manager or its
+teardown agent runs. Twenty-eight script comments and one directive give the
+30-second limit as a reason. Once a step runs detached and a stand-in bounds
+each read, any shorter deadline inside a script fires first and turns a slow
+read into a failed step.
+
+#### Chosen: remove the limit-only budgets and keep one bound per read
+
+The 16 limit-only budgets go, with the 29 citations. Every deadline on an
+external read becomes 90 seconds and applies to one read, never to a group.
+Inside a run the deadline helpers pass straight through, so the stand-in's
+bound is the only one and nothing unwinds. Overrides that were capped keep
+their names and accept values up to 90. The reconcile pass loses its `pending:`
+visits except the niwa re-read 30 seconds later, the chain walk loses its
+partial cursor, and the report step always makes its pushed-head write. Waits on
+things outside the host stay, and so do limits on writes.
+
+One bound in one place is what lets a maintainer add a read without measuring
+what is left of a window. It also makes the hold possible: a script whose own
+deadline fires has already given up and routed on "unreadable".
+
+#### Alternatives Considered
+
+- **Scale each budget up to a longer step.** Rejected because a shared budget
+  still fires when one read of the group is slow, and a maintainer adding a read
+  is back to dividing a window.
+- **Keep the deadlines and treat their exit as a hold**, with the runner starting
+  the script again. Rejected because every script would have to unwind cleanly,
+  and the second run repeats every read the first one made.
+
+### Decision 3: Which reads on a unit's path go
+
+Resolved inline.
+
+Steps are slow because they make many reads. Following the path from the pick
+to the worker's removal found reads whose result is dropped and reads made two
+or three times in one visit. The scripts already have a once-per-step cache for
+the holdings record (`rs_once` in `state-read.sh`), and about half of the steps
+turn it on.
+
+#### Chosen: turn the existing cache on across the path and delete the unused reads
+
+The cache goes on in the pick, dispatch check, dispatch, confirm, merge and
+teardown handoff scripts, and also holds the run's variables, its run facts and
+the whole `claude agents` listing, so a child script doesn't read them again.
+`state-confirm.sh` reads only the sections its arrival uses. `quiet-check.sh`
+asks GitHub only when the log shows no recent activity, `land-check.sh` reads the
+roadmap only when it is a milestone roadmap, and the Claude Code listing is read
+only when a worker's state file doesn't already decide. Inside a run,
+`coord-log.sh` finds the session's log from the directory koto gave the command
+instead of asking koto for it on every call.
+
+This needs no new mechanism, shortens the tail directly, and changes nothing a
+helper decides: the same inputs are read once instead of two or three times.
+
+#### Alternatives Considered
+
+- **Keep reads from one state for the next.** Rejected because a read that has
+  gone stale between states would change what a step decides, and the
+  requirements leave caching across steps out.
+- **Read everything once at the start of a tick.** Rejected because most steps
+  need a small part, so a quiet host would pay for reads it doesn't make today.
+
+### Decision 4: How the commands a manager runs return in time
+
+Resolved inline.
+
+The directives and the skill tell the manager, or its teardown agent, to run
+about thirty coordinate scripts in its own shell, among them dispatch, merge,
+worker removal and every write to the holdings record. koto doesn't see these. A
+dispatch with its bookkeeping took two to three and a half minutes in the
+measured runs, and the shell moves a command to the background at 120 seconds.
+
+#### Chosen: each such script starts itself through the runner
+
+A script named for the manager begins by handing itself to the runner, unless it
+is already inside a run. The runner waits up to 60 seconds. If the script has
+finished, its output and exit code come back as if it had run directly. If not,
+the command prints what it is waiting for and the instruction to run the same
+command again, and exits 75; the same command then attaches to the same run. A
+script started from inside a run sees the runner's marker and runs directly, so
+only the outermost one detaches.
+
+The directives don't change, which matters because several are at their size
+ceiling, and nobody can run a command unprotected by leaving out a prefix.
+
+#### Alternatives Considered
+
+- **Write the runner into each directive's command.** Rejected because the
+  directives at their ceiling have no room for it, and a command typed without
+  the prefix loses the protection silently.
+- **Return at once and collect in a new state.** Rejected because it adds a state
+  and a turn to every write on a quiet host, and the evidence the manager submits
+  comes from the command's own output.
+
+### Decision 5: How a verdict gate reads its token
+
+Resolved inline.
+
+Forty-one gates run `coord-verdict.sh`, which asks koto for the session's
+directory and then reads the sealed token out of the log. A tick can chain
+several of them. Putting each through the runner would cost a process launch and a wait
+to read one line of a local file, and leaving them as they are keeps a koto call
+in the tick with no bound and no name.
+
+#### Chosen: read the log file directly, from the directory koto names
+
+The gate passes koto's own `{{SESSION_DIR}}` to `coord-verdict.sh`, as the
+reconcile gate already does for its pass. The script reads the state file there,
+checks its schema version, and makes no koto call. The requirements count reads
+of the session log "through koto" as external reads; this one no longer goes
+through koto, and koto couldn't tick at all if that file were unreadable. The
+script still stops itself after 5 seconds.
+
+#### Alternatives Considered
+
+- **Run the verdict gates through the runner.** Rejected for the cost above, and
+  because a gate that waits for a run in order to say a run is unfinished is a
+  loop.
+- **Keep the koto call with a deadline.** Rejected because a deadline short
+  enough for the tick is far below the 60 seconds the requirements give a read.
+
+### Decision 6: What a read past its bound does
+
+Resolved inline.
+
+When a read passes 90 seconds the run has to keep its place in the script, name
+the read, and get an answer soon after the dependency is back. The call may be
+dead (a lost connection that will never answer) or only very slow.
+
+#### Chosen: keep it, and try again beside it when a tick arrives
+
+The stand-in marks the run held and sleeps. Each evidence-free tick touches a
+wake file; the stand-in then starts a fresh attempt beside the one in flight and
+takes whichever answers first, with at most two at a time. Only reads are tried
+again. An unknown subcommand counts as a write, which is named when it is late
+and otherwise left alone.
+
+#### Alternatives Considered
+
+- **Stop the read and fail the script.** Rejected because the script would route
+  on "unreadable" or start over, which is the failure being removed.
+- **Retry on a timer.** Rejected as the only trigger, because a long interval
+  can make the first tick after recovery miss, and a short one keeps calling a
+  dependency that is down while nobody is watching.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+**Chosen: a step runner with bounded stand-ins, on released koto, with the
+30-second budgets and the wasted reads removed.**
+
+Every command in the coordinate template, and every coordinate script the
+manager runs, starts through `step-run.sh`. On a quiet host the script finishes
+within the runner's wait and the tick looks as it does today. On a loaded host
+the wait ends first: the tick returns with the name of the outstanding read and
+koto's "wait" category, the script goes on outside the tick, and the next tick
+picks up its result. If a read never returns, the same thing happens with a
+token that says the run is held and what it is held on, and the first tick after
+the dependency recovers sets it going from the line where it stopped.
+
+The decisions hold each other up. The stand-ins' 90 seconds only count if no
+shorter deadline is left in the scripts, so the budgets have to go in the same
+change or before it. Dropping repeated reads makes the common step short enough
+that it rarely needs a second tick. The manager's commands use the same runner
+because a dispatch or a merge cut half way is the costliest failure. The verdict
+gates read a local file so that the chain of gates in a tick stays cheap.
+
+The design **doesn't rely on koto background runs**, so there is no start-up
+check for them, and it **doesn't change koto**: `poll:` gates are in released
+koto and `/work-on`'s template already uses them at shirabe's current minimum
+version, which stays. The acceptance criteria for those two cases don't apply.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+```
+koto next ──> action or gate ──> step-run.sh (launcher, in the tick)
+                                   │ starts once per visit, waits a slice,
+                                   │ prints the result or "running/held ..."
+                                   ▼
+                                 run directory  <── the script's output,
+                                   ▲                status and current read
+                                   │
+manager shell ─> script ─> hands   │
+                 itself over ──────┤
+                                   ▼
+                                 the real script, detached
+                                   └─ gh/niwa/koto/claude/git found first in
+                                      scripts/bounded/ (90 s per read)
+```
+
+Three pieces are new: the runner, the bounded stand-ins, and a pending result
+in the verdict gate. The rest is taking away what they make unnecessary. The
+paths below are under `skills/coordinate/scripts/` unless they say otherwise.
+
+### Components
+
+**The runner (`step-run.sh`).** Its modes:
+
+| Mode | Used by | What it does |
+|---|---|---|
+| `action` | every `default_action` that runs a script | starts or attaches, waits, prints the script's output or an unfinished token |
+| `gate` | every command gate that reads through koto, GitHub or niwa and routes on the script's exit code | the same, and exits with the script's code, or the pending code |
+| `note` | a small action added to the nine states that have only gates | prints the gate run's unfinished token, or `clear`, so the directive can name the read |
+| `ready` | `leg_pick`, which routes on a stored value and not on a token | pending while the capture is unfinished, 0 otherwise |
+
+It can also be sourced, which gives the manager's scripts the function that
+hands them over.
+
+The launcher claims the run with an atomic `mkdir`, starts the script in its
+own process group with the tick marker unset and none of its own output
+descriptors passed on, and then waits with shell builtins only. It starts no
+process after the wait, because on a loaded host starting one is what takes the
+time. The wait is at most 20 seconds, and all the launchers of one tick share
+45: each finds how long the nearest `koto` process above it has been running and
+takes no more than what is left. With the 45 seconds spent it still starts the
+script, and returns at once. If it can't read the process's age it takes the
+shortest wait.
+
+**The stand-ins (`bounded/gh`, `niwa`, `koto`, `claude`, `git`).** Five one-line
+files around one script. Each works out from the subcommand whether the call is
+a read, writes the read's name into the run directory, and runs the real program
+with a 90-second bound, buffering its output so that a script sees a whole
+answer or none. `git` is bounded only for the commands that use the network.
+Calls it doesn't know count as writes: never cut, never repeated, only named.
+They are on PATH only inside a run, so suites that put their own stubs first on
+PATH still reach them.
+
+**The verdict gate (`coord-verdict.sh`).** It gains `--session-dir` and two
+exit codes that no arm uses today: 9 for an unfinished token and 8 for a script
+that failed. Each verdict gate in the template becomes a `poll:` gate with
+`pending_exit_code: 9` and a window long enough never to end a hold by itself. 8
+has no arm, so it holds the state as a failing read does today, and prints the
+script's own error.
+
+**The template.** All 41 actions and the command gates that read go through the
+runner. Two states have both a reading action and a reading gate (`wait_leg`,
+`origin_hold`); while either one's run is unfinished, the action's line names it
+and the gate stays pending. The cut-capture gates, which no transition reads for
+its result, start their pass and return 0 without waiting. Gates that only check
+that an action left a key behind (`pick_input`, `pick_slice_input`,
+`report_input`, `decision_input`) are folded into that state's verdict, because
+they would read as corrective while the run is still going. Each directive gains
+one line that shows its state's captured token. The waiting state runs no
+command and isn't touched. The template's structure changes, so
+`coordinate.compat.json` moves from 18 to 19, and a run opened before the change
+is carried by the start that the compatibility check already does.
+
+**Reordered scripts.** Seven scripts can't be run again safely today. Each is
+changed so that a repeat finishes what the first run left:
+
+| Script | What a repeat does after the change |
+|---|---|
+| `dispatch-worker.sh` | an already dispatched row still gets the worker's ids, leg key and event |
+| `teardown-defect.sh` | writes the entry before the row that says it exists |
+| `pick-facts.sh` | writes the drift entry before the row that hides the drift |
+| `checks-facts.sh` | counts an unreadable visit once |
+| `land-merge.sh` | reports a pull request that is already merged as landed |
+| `state-holding.sh` | a retire that already happened succeeds |
+| `state-read.sh` | a record lock whose live holder started before the lock was taken stays held however old it is; today it goes stale after 300 seconds |
+
+**Read trimming** follows Decision 3. The result is a committed inventory, one
+row per state with its reads and the deliberate repeats, and a suite that counts
+each step's calls through stubs and compares them with it.
+
+### Key Interfaces
+
+**Tokens.** A finished script's output is passed on unchanged, seal included.
+The runner's own words are:
+
+```
+running <dependency> <read> <seconds>
+held <dependency> <read> for <seconds>s - tell the owner what has not answered and end the turn - the next koto next with no evidence tries again
+run-failed <exit code>
+```
+
+`<dependency>` is `github`, `niwa`, `claude`, `holdings-record` or
+`koto-session`; `<read>` is made from the subcommand and its numbers
+(`checks-of-pr-123`). They keep to the characters koto lets into a directive.
+They carry no seal, since all they can do is hold the state. The
+instruction sits inside the value because the skill's entry file and several
+directives are at their size ceiling.
+
+**Run directory.** `~/.local/state/shirabe/coordinate-runs/<key>/`, mode 0700,
+on this host only. It holds the process id and start time, the current read and
+since when, the script's output and exit code, the wake file and the slots of
+the attempts in flight. The key is the session, the state and the number of the
+entry into the state; a gate's key adds the latest evidence, and a manager
+command's is the script, its arguments, its directory and its input. The run
+writes its result last, by rename. A result is handed back once, and the output
+is deleted then. Directories older than seven days are swept.
+
+**Writes to koto from a run.** The run opens a write window on its session
+and flushes it before it records its result, so the next tick, on this host or
+another, sees the writes.
+
+**Visit check.** Before each retry and each external write the stand-in reads the
+session's log file and stops the run unless the log is readable, the session
+isn't cancelled or superseded, and the visit is still the latest. A new visit
+to the state ends older runs, and waits for a write one of them still has in
+flight. A held run ends by itself after 24 hours.
+
+**Manager commands.** Exit 75 means "not finished": the output names the read
+and says to run the same command again. Any other code is the script's own. A
+result collected late says when the run finished. The script reads its input
+once and the runner keeps it for the detached run.
+
+**Bounds.** Every external read gets 90 seconds. The medians it has to be three
+times of, measured on 19 December 2026 at load 35 to 46, above the load the
+requirement names:
+
+| Read | Median | Three times |
+|---|---|---|
+| one `gh` read | 0.40 to 0.52 s | 1.6 s |
+| `niwa list --json` | 0.26 s | 0.8 s |
+| one koto context key | 0.41 s | 1.2 s |
+| one entry of the session log | 0.06 s | 0.2 s |
+| the whole holdings record | 5.7 s (24 s averaged in the runs of 12 to 15 December) | 17 s (72 s) |
+
+So the 60-second floor decides for all but the whole record, and 90 covers that
+at its worst measured average. One figure is simpler to keep than five.
+
+**The tick's ceiling.** A suite reads the template, adds the shared 45 seconds,
+3 for each launcher and 5 for each verdict gate that can still run once the 45
+are spent, over every chain of auto-advancing states, and fails at 90. The
+longest today is `reconcile_pass` to `reconcile` to `pick_facts`, at 78; the
+next is 69. The same suite fails if a template command neither goes through
+the runner nor is a verdict gate. Two things aren't in the sum: koto waiting for
+another tick's lock on the same session, and koto's own push to a cloud backend.
+
+### Data Flow
+
+*A step on a quiet host.* The action starts the script; it finishes in three
+seconds; the launcher prints its sealed token; the verdict gate reads it and the
+transition fires in the same tick, as today.
+
+*A slow step.* The wait ends with the script still reading. The launcher prints
+`running github checks-of-pr-123 20`, the directive shows it, the gate is
+pending, and koto returns a temporal condition. The script goes on. The next
+tick attaches, finds the result and advances.
+
+*A read that never returns.* At 90 seconds the stand-in marks the run held. Ticks
+from then on return the `held` line at once, or after a short wait while the
+attempt they woke is in flight, and the state doesn't move. No write has been
+cut: the script is still standing at the read, and a change to the holdings
+record that spans more than one key is finished when it goes on. Until then
+readers see the record's pending mark and its lock, whose holder is alive. When
+the dependency is back, the next evidence-free tick wakes the run, the fresh
+attempt answers, and the script carries on. If what is left of it outlasts the
+wait, that tick says `running` and the manager ticks again without a prompt.
+
+*Evidence while a run is out.* koto skips the state's action on an evidence tick
+and runs its gates, so the gate still finds the unfinished token and holds.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: The runner and the stand-ins
+
+Nothing calls them yet. First comes the measurement the choice rests on: about
+200 launches at the host's ordinary load, with the longest recorded. If any
+passes 30 seconds, the wait is shortened before going on.
+
+Deliverables:
+
+- `step-run.sh`, `bounded/` and their suites: a forced kill of the launcher, two
+  ticks at once, a lost run, a stale visit, a read just under and just over its
+  bound, and a stand-in that never answers for GitHub, niwa and the record
+- rows for the new suites in `skills/coordinate/check-skill.tsv`
+
+### Phase 2: Scripts that can be run again
+
+Independent of Phase 1, and needed before any of these scripts is detached.
+
+Deliverables:
+
+- the seven reordered scripts, each with a case that cuts it and runs it again
+
+### Phase 3: Budgets
+
+Needs the stand-ins, whose bound replaces the deadlines inside a run.
+
+Deliverables:
+
+- the 16 limit-only budgets and the 29 citations removed, and the read
+  deadlines set to 90 seconds per read
+- the pending visits of `reconcile-pass.sh`, the cursor of `coord-log.sh` and
+  the skipped write of `report-facts.sh` removed
+- `cut-capture.sh` with a cap derived from its own work, and a lock per session
+
+Until Phase 4 lands, a step could be killed where it used to give up, so
+Phases 3 and 4 merge together.
+
+### Phase 4: The template
+
+Deliverables:
+
+- every template command through the runner, the `note` actions, the pending
+  codes in `coord-verdict.sh`, and the capture lines in the directives
+- compatibility 19 in `coordinate.compat.json`
+- the suite for the tick's ceiling, and one that compares the waiting state's
+  transitions with today's
+
+### Phase 5: The manager's commands
+
+Deliverables:
+
+- the hand-over at the start of each script the directives and references name,
+  found by a suite that reads them from there
+- the runner's marker in `scripts/lib/koto-test-guard.sh`, and one line in the
+  two suites that don't source it
+
+`wait-watch.sh` is left out, since it is meant to run in the background. Single
+calls to `koto`, `gh` or `shirabe` in a directive aren't covered.
+
+### Phase 6: Reads
+
+Deliverables:
+
+- the cache and the deletions of Decision 3
+- the read inventory and its counting suite
+
+### Phase 7: Documentation and acceptance
+
+Deliverables:
+
+- `references/default-action-conversion.md` and the coordinate skill's
+  `MAINTAINING.md`, which today say that a failing action exits non-zero and that
+  a state doesn't show its own capture
+- evals for the held step
+- the manual acceptance run in a sandbox workspace, with its log
+
+The whole change fits one pull request in shirabe, in this order.
 
 ## Security Considerations
 
@@ -157,4 +673,71 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A step on a busy host takes longer and finishes. Nobody runs it again by hand.
+- The owner reads which dependency hasn't answered, and koto's category tells
+  the manager to wait and not to fix something.
+- A maintainer adds a read without working out what is left of a window.
+- Dispatch, merge and removal get the same protection as the template's steps.
+- No koto release is needed, and a quiet host sees no extra turns.
+
+### Negative
+
+- shirabe owns a process supervisor: 400 to 500 lines of shell, 150 to 200 of
+  stand-ins and about a thousand of tests. It has no kernel lock to tell it a
+  run died.
+- A write already past its check when its session is cancelled can still land
+  once.
+- A run can outlive its tick, its session and its manager, so a process may be
+  asleep on the host for up to a day.
+- Every command of a 7,000-line template changes in one release.
+- A worker removal cut by a reboot between the removal and its result still
+  can't be repeated, as today.
+- A write that hangs isn't read back or repeated. It is named, and it holds the
+  step until the program gives up on its own.
+- The bound on a tick leaves out koto's wait for another tick of the same
+  session.
+
+### Mitigations
+
+- The supervisor is one file behind one prefix, so it can move to koto if koto
+  gains a command for it. The launch measurement and the forced-kill case run
+  before anything depends on it.
+- The visit check limits a late write to one already in flight, and a new visit
+  waits for that write before it starts.
+- Held runs end after 24 hours and run directories are swept after seven days.
+- The compatibility check carries runs opened before the change, and suites check
+  that every command is wrapped, that the waiting state is unchanged and that no
+  chain reaches 90 seconds.
+- Two ticks on one session at once is already something a manager doesn't do.
+
+## Reported Friction
+
+Nine reports from manager runs were checked against current main, to see which
+share this cause.
+
+Covered here:
+
+- **The removal handoff step can itself be killed at 30 seconds.** It goes
+  through the runner like the other steps.
+- **The removed-worker check reads a worker's liveness twice in a row.** The
+  repeat goes with the other repeated reads.
+
+Belonging elsewhere:
+
+- **Retiring a batch fails when the batch is already cancelled** (#2760). Still
+  true, but only `/execute` calls that script, and the cause isn't time.
+- **Local verification stalls under load.** It is `/work-on`'s verification in a
+  worker, which already runs outside koto's limit. What it meets is its own
+  one-hour limit and the number of suites at once.
+- **A coordinate test case runs close to 300 seconds** (`handoff-deliver-contract`).
+  That is the test runner's limit. This change adds no command to the case.
+- **Tests fail across midnight UTC** (#2846). The clock is the cause.
+- **Removing a worker whose instance is already gone.** The main route was added
+  in #2849. The cases left are missing routes, not slow ones.
+- **Two leftovers from #2767**, an old name in `teardown-handoff.sh` and a comment
+  in `teardown-locate.sh` about an exit its caller can't reach. They are wording,
+  and can be fixed in passing where this change edits those lines.
+- **An older plugin reports drift the change didn't cause** (#2878). The cause is
+  a version difference between the session's plugin and the checkout.

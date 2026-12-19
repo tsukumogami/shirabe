@@ -4,7 +4,7 @@ status: In Progress
 problem: |
   A manager running the coordinate workflow on a busy host has its steps
   killed by koto's fixed 30-second action limit. The template is built to
-  squeeze under that limit, with about two dozen internal budgets and
+  squeeze under that limit, with sixteen internal budgets and
   multi-pass pending visits, so under load a step fails or is moved to the
   background and re-run by hand, and a read that never returns dies without
   saying which read it was.
@@ -68,8 +68,8 @@ action, and only three of its gates set a timeout (60 seconds). It has 52
 states that run commands (41 actions and 58 command gates), and all but those
 three gates run under the fixed limit.
 
-The workflow was written to fit under the limit rather than past it. About
-two dozen time budgets in its scripts exist only to finish inside 30 seconds (a
+The workflow was written to fit under the limit rather than past it. Sixteen
+time budgets in its scripts exist only to finish inside 30 seconds (a
 24-second board deadline, a 26-second report deadline, a 20-second reconcile
 cutoff and others), and where a step can't fit, it is split into several
 "pending" visits the manager has to make in turn. Most of the actions a unit
