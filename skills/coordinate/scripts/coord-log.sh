@@ -1077,8 +1077,8 @@ live-runs)
     if [ -n "$EXEC_DIR" ]; then
         # Only the sessions koto finds at or under the directory: one list,
         # and no other koto call when none of them is a run.
-        IDS=$("$KOTO" session list --execution-dir "$EXEC_DIR" </dev/null 2>/dev/null) || exit 4
-        IDS=$(printf '%s' "$IDS" | jq -r ".sessions | if type == \"array\" then .[] else error(\"rows\") end | $RUN_IDS" 2>/dev/null) || exit 4
+        IDS=$("$KOTO" session list --execution-dir "$EXEC_DIR" </dev/null) || exit 4
+        IDS=$(printf '%s' "$IDS" | jq -r ".sessions | if type == \"array\" then .[] else error(\"rows\") end | $RUN_IDS") || exit 4
         IDS=$(printf '%s\n' "$IDS" | LC_ALL=C sort)
     else
         IDS=$("$KOTO" session list | jq -r ".[] | $RUN_IDS" | LC_ALL=C sort)
