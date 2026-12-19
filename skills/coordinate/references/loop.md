@@ -269,7 +269,7 @@ record's `unreadable` entry and the progress view's failed-read line say the
 run is reading its settings. A step handed back to you routes from the
 baseline's latest read when its own fresh read fails, and to a person,
 naming it, when the run has no baseline yet. A dispatch that passes `own` or
-a named grant reads fresh first and passes only what that read shows: a
+a named grant reads fresh first, and `own` passes what that read shows: a
 failed read, or a named authority a bound read doesn't show, refuses it
 before launch. A dispatch with no grant, or one through a niwa that takes no
 `--grant`, makes no fresh read and records no entry.

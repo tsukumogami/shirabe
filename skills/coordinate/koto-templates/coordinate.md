@@ -4482,14 +4482,15 @@ again asking for more.
 
 A `grant` of `own` or a named list makes the script read your authority
 fresh first (`posture-read.sh`, recorded with `authority-refresh.sh
---from-detail`), and it passes only what that read shows; a dispatch with no
+--from-detail`), and `own` passes what that read shows; a dispatch with no
 grant, or through a niwa that takes no `--grant`, reads nothing and records
 no entry. Two refusals come from that read, each exit 1 before any leg,
-holding or launch, and neither is a `dispatched: failed`. When a bound read
-doesn't show a named authority, the refusal names it: drop it from `grant`,
+holding or launch, told apart by the message, and neither is a `dispatched:
+failed`, since there is no dispatch to act on. `fresh authority read doesn't
+hold <authority>` means a bound read lacks it: drop it from `grant`,
 so that landing step stays yours at your land step, and run the script
-again; never ask for it again in this unit's brief. When the read failed or
-ran past its bound, nothing is passed on a grant you can't see: submit
+again. `fresh authority read failed` means the read failed or ran past its
+bound, and nothing is passed on a grant you can't see: submit
 `dispatched: paused` with the topic, and the run goes back to `wait` with
 nothing written and dispatches the unit again at its next pass, on a new
 read. Never fall back to the start read or the baseline for a grant.

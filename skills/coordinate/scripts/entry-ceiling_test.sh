@@ -57,11 +57,7 @@ command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 # Raised from 8434 for the director's alignment duties (the call, the hold,
 # follow-ups and relayed lifts) and the manager's report and hold duties; the
 # procedure behind them is in references/loop.md.
-# Raised from 8873 for the Roles paragraph on where authority comes from: the
-# fresh read at each step and authority-passing dispatch, the gate-table
-# hand-over and the settings fallback; the resume read and the record are in
-# references/loop.md and references/state-keys.md.
-CAP=9150
+CAP=8873
 STAND=/opt/somewhere/.claude/plugins/cache/shirabe/shirabe/0.000.000
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
@@ -288,7 +284,7 @@ write_md "$F" "$TEXT"; write_row "$F" 100; commit "$F" lower
 OUT=$(judged "$F"); [ $? = 0 ] && pass "a lowered row and a shrunk entry pass" || fail "a lowered row and a shrunk entry pass" "$OUT"
 
 F=$T/cap; fixture "$F" "$TEXT" none
-write_row "$F" $((CAP + 1)); commit "$F" cap
+write_row "$F" 9000; commit "$F" cap
 OUT=$(judged "$F"); st=$?
 [ "$st" = 1 ] && grep -q "over the cap" <<<"$OUT" && pass "a row over the cap fails" || fail "a row over the cap fails" "exit $st: $OUT"
 
