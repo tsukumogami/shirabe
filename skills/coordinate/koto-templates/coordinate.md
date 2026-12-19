@@ -693,7 +693,7 @@ states:
         type: enum
         values: [sent, failed, paused]
         required: true
-        description: sent once dispatch-worker.sh dispatched the worker and wrote its holding; failed when the dispatch did not start; paused when it exited 10 because a pause holds the unit or a decision parks it, with nothing written.
+        description: sent once dispatch-worker.sh dispatched the worker and wrote its holding; failed when the dispatch did not start; paused when it exited 10 because a pause holds the unit or a decision parks it, or refused the dispatch because its fresh authority read failed, with nothing written either way.
       topic:
         type: string
         required: true
@@ -3838,9 +3838,11 @@ of a worker this session dispatched, once its handoff is written, is yours too
 under a bound grant, unless a deny or ask rule or a narrowing row holds it.
 Teardown reads the mode this session was launched in, when Claude Code records
 it, ahead of the settings' default mode, so a session launched in bypass mode
-tears down the workers it dispatched. The same answer, kept in
-`coord/posture.json`, is the grant a successor gets and the dispatcher a need
-names.
+tears down the workers it dispatched. This start read, kept in
+`coord/posture.json`, is not the grant a successor gets or the dispatcher a
+need names: `dispatch-worker.sh` and `need-check.sh` each read niwa fresh, and
+need-check.sh falls back to the baseline `coord/authority_read.json`, never to
+this read.
 
 Read a settings file for the keys you need (its permission lists and hooks) and
 never print one whole: its `env` block can hold credentials, and whatever a
@@ -4477,6 +4479,20 @@ brief's authority line names exactly what the launch asked for, or says the
 worker holds none. niwa refuses a grant wider than yours: the script exits 11
 with the row dispatch-failed. Report that refusal; never dispatch the unit
 again asking for more.
+
+A `grant` of `own` or a named list makes the script read your authority
+fresh first (`posture-read.sh`, recorded with `authority-refresh.sh
+--from-detail`), and it passes only what that read shows; a dispatch with no
+grant, or through a niwa that takes no `--grant`, reads nothing and records
+no entry. Two refusals come from that read, each exit 1 before any leg,
+holding or launch, and neither is a `dispatched: failed`. When a bound read
+doesn't show a named authority, the refusal names it: drop it from `grant`,
+so that landing step stays yours at your land step, and run the script
+again; never ask for it again in this unit's brief. When the read failed or
+ran past its bound, nothing is passed on a grant you can't see: submit
+`dispatched: paused` with the topic, and the run goes back to `wait` with
+nothing written and dispatches the unit again at its next pass, on a new
+read. Never fall back to the start read or the baseline for a grant.
 
 Before anything is written, the script checks the unit's targets against the
 entry point's requirement in `references/entry-points.tsv`: an entry point

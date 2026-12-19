@@ -102,8 +102,12 @@ host; add `--trust-template` only when the operator says so.
 
 ## Roles
 
-A list says what you owe, never what you're allowed to do: that comes from
-the workspace's authority and the states that act. Your record
+A list says what you owe, never what you may do: niwa's answer and the
+workspace's rules say that, read fresh at each step and at each dispatch
+passing `own` or a named grant. A step the gate table denies is handed over
+naming the table. A failed read falls back to the settings reading, shown in
+the progress view, and refuses that dispatch before launch, as a named
+authority a bound read lacks does. Your record
 holds your role; read its list and the shared one.
 
 **Both roles**

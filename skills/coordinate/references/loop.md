@@ -259,6 +259,21 @@ or teardown your grant covers; the grant already answers it. A brief line that
 explicitly narrows your grant, or your parent's word, still decides: a step
 either one takes away is no longer yours, whatever the grant holds.
 
+What the grant covers is read fresh at each merge, close and release, never
+taken from the start read or the baseline. A step the workspace's gate table
+denies (its operation marked refused, or the table unreadable) is handed over
+naming the table and its reason, and never tried. A read that fails or runs
+past its bound falls back to the settings reading for that step, as a run
+did before grants existed; niwa's gate still decides the command, and the
+record's `unreadable` entry and the progress view's failed-read line say the
+run is reading its settings. A step handed back to you routes from the
+baseline's latest read when its own fresh read fails, and to a person,
+naming it, when the run has no baseline yet. A dispatch that passes `own` or
+a named grant reads fresh first and passes only what that read shows: a
+failed read, or a named authority a bound read doesn't show, refuses it
+before launch. A dispatch with no grant, or one through a niwa that takes no
+`--grant`, makes no fresh read and records no entry.
+
 ## Before Dispatching an Issue
 
 The read is the workflow's, not yours. `pick_facts` reads every roadmap
@@ -629,6 +644,22 @@ yet in `wait/checks_seen`, a checks read GitHub refused that isn't there
 either, the bound, or a takeover koto refused. The harness's
 notice that a background command exited is your turn: nothing else gives
 you one while no person types.
+
+**The resume read.** Every event that leaves `wait` passes through
+`resume_read` before its handler. It reads niwa's answer once
+(`authority-refresh.sh --session`) and records what changed in the baseline
+and the authority entries (`references/state-keys.md`), then goes on to the
+handler the event reached from `wait`, so the run keeps its units, legs,
+rows and review rounds. The read never routes: the handler is chosen from
+the event `wait`'s edge wrote, and the read decides nothing about it. An
+idle tick at `wait` doesn't leave `wait`, so it reads nothing. The read
+comes on every resume, whether or not a retask notice arrived, because a
+notice can come late, come once for several changes, or never come. The
+notice is never parsed: it's a wake-up like any other message, and no grant,
+level or role is taken from its text or from any other message. A failed
+read is recorded once as `unreadable` and leaves the baseline's last bound
+read in place; every merge, close and release still reads fresh at its own
+turn.
 
 `wait-watch.sh --check --session <run>` runs on every visit and reads only
 this host's processes. `armed=yes` needs nothing. `armed=no` prints the
