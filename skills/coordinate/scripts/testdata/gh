@@ -71,6 +71,17 @@
 # (issues carry "labels": [...]). A pull request's "mergeStateStatus" is
 # served when the DB sets it, else UNKNOWN.
 #
+# For roadmap-held.sh: PUT repos/R/pulls/<n>/update-branch (422 unless the
+# pull request is open and expected_head_sha is its head; then, unless the
+# DB's "update_branch" is "slow", a merge commit whose parents are the old
+# head and the default branch's tip becomes the head, and the default
+# branch's files the head lacks are copied to it), GET
+# repos/R/issues/<n>/sub_issues (from "sub_issues": {"R#<n>": [<m>...]}, each
+# served as the issue's {number, state}), `pr ready --undo` (back to draft)
+# and `pr merge <n> --squash --match-head-commit <sha>` (refused unless the
+# head is that sha; else MERGED, and the head's files land on the default
+# branch).
+#
 # Repository names match the way GitHub matches them, ignoring case: a
 # --repo value or an api path naming acme/widgets as ACME/Widgets reaches the
 # DB's acme/widgets, and what comes back (a pull request's url, a
@@ -138,6 +149,7 @@ shift 2 2>/dev/null || shift $#
 METHOD=GET JQF= REPO= HEAD= BASE= STATE=open JSONF= TITLE= BODYFILE= PAGINATE=0 DRAFT=0 LIMIT=30 LIMIT_SET=0 LABEL= INPUT=
 BRANCH=
 ADD_ASSIGNEE= REMOVE_ASSIGNEE=
+UNDO=0 SQUASH=0 MATCH_HEAD=
 FIELDS=
 POSA=()
 while [ $# -gt 0 ]; do
@@ -159,6 +171,9 @@ while [ $# -gt 0 ]; do
         --draft|-d) DRAFT=1; shift ;;
         --input) INPUT=$2; shift 2 ;;
         --add-assignee) ADD_ASSIGNEE=$2; shift 2 ;;
+        --undo) UNDO=1; shift ;;
+        --squash) SQUASH=1; shift ;;
+        --match-head-commit) MATCH_HEAD=$2; shift 2 ;;
         --remove-assignee) REMOVE_ASSIGNEE=$2; shift 2 ;;
         -*) unexpected ;;
         *) POSA+=("$1"); shift ;;
@@ -262,7 +277,8 @@ case "$W1 $W2" in
             # pick-facts.sh's one claim read of the roadmap units' issues:
             # field u<k> is issue n<k> of o<k>/r<k>, `parent` the roadmap's
             # own issue (po/pr/pn) when asked, and `viewer` the DB's login.
-            # An issue carries its claim facts in the DB: assignees
+            # A repository's viewerPermission is the DB's permissions[repo][login], upcased,
+            # null when absent. An issue carries its claim facts in the DB: assignees
             # [login], closing [{number, url, state, merged, author,
             # association, updatedAt}] (author null is a deleted account),
             # referencing [{state, updatedAt}], updatedAt, and truncated
@@ -278,7 +294,7 @@ case "$W1 $W2" in
             out=$(jq -c --arg q "$reqs" --arg p "$par" --arg login "$LOGIN" '. as $db
                 | def conn($n; $t): {pageInfo: {hasNextPage: $t}, nodes: $n};
                   def find($r; $n): [$db.issues[]? | select((.repo | ascii_downcase) == ($r | ascii_downcase) and (.number | tostring) == $n)][0];
-                  def claim($r): {nameWithOwner: $r, issue: (if . == null then null else
+                  def claim($r): {nameWithOwner: $r, viewerPermission: ((($db.permissions // {})[$r] // {})[$login] // null | if . == null then null else ascii_upcase end), issue: (if . == null then null else
                     {state: (.state | ascii_upcase), updatedAt: (.updatedAt // "2026-09-20T00:00:00Z"),
                      assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees"),
                      closedByPullRequestsReferences: conn((.closing // []) | map({number: (.number // 1),
@@ -292,8 +308,8 @@ case "$W1 $W2" in
                 | (reduce $rs[] as $x ({viewer: {login: $login}};
                       .["u\($x[0])"] = (find($x[1]; $x[2]) | claim($x[1]))))
                 | (if $p == "" then . else ($p | split(" ")) as $pp
-                   | .parent = (find($pp[0]; $pp[1]) | if . == null then {issue: null} else
-                       {issue: {state: (.state | ascii_upcase),
+                   | .parent = (find($pp[0]; $pp[1]) | if . == null then {nameWithOwner: $pp[0], issue: null} else
+                       {nameWithOwner: $pp[0], issue: {state: (.state | ascii_upcase),
                                 assignees: conn((.assignees // []) | map({login: .}); .truncated == "assignees")}} end) end) as $d
                 | {data: $d} + (if any($d | to_entries[] | select(.key != "viewer") | .value; .issue == null)
                                 then {errors: [{type: "NOT_FOUND", message: "Could not resolve to an Issue"}]} else {} end)' "$GH_DB")
@@ -325,7 +341,7 @@ case "$W1 $W2" in
                          author: (if has("author") and .author == null then null else {login: (.author // "alice")} end)});
                          .truncated == "closing"),
                      timelineItems: {nodes: ((.referencing // []) | map({source: {state: (.state // "OPEN"), updatedAt}}))}} end;
-                {repository: {nameWithOwner: $r, issue: (find($r; $n) | facts($r))}}
+                {repository: {nameWithOwner: $r, viewerPermission: ((($db.permissions // {})[$r] // {})[$login] // null | if . == null then null else ascii_upcase end), issue: (find($r; $n) | facts($r))}}
                 + (if $vw == 1 then {viewer: {login: $login}} else {} end)
                 + (if $p == "" then {} else ($p | split(" ")) as $pp
                    | {parent: {nameWithOwner: $pp[0], issue: (find($pp[0]; $pp[1]) | if . == null then null else
@@ -512,6 +528,13 @@ case "$W1 $W2" in
     "GET user")
         emit "$(jq -nc --arg l "$LOGIN" '{login: $l}')"
         ;;
+    "GET repos/"*/issues/*/sub_issues*)
+        r=${path#repos/}; r=${r%%/issues/*}
+        n=${path#*/issues/}; n=${n%%/*}
+        need_repo "$r"
+        emit "$(jq -c --arg k "$r#$n" --arg r "$r" '. as $db | [((.sub_issues // {})[$k] // [])[] as $m
+            | [$db.issues[]? | select(.repo == $r and .number == $m)][0] // {number: $m, state: "open"} | {number, state}]' "$GH_DB")"
+        ;;
     "GET repos/"*/issues/*)
         r=${path#repos/}; r=${r%%/issues/*}
         n=${path##*/issues/}
@@ -552,6 +575,27 @@ case "$W1 $W2" in
             | .prs |= map(if .repo == $r and .headRefName == $b and .state == "OPEN" then .headRefOid = $s else . end)' \
             --arg r "$r" --arg b "$b" --arg f "$f" --arg t "$text" --arg s "$sha" --arg m "$(field message)"
         emit "$(jq -nc --arg s "$sha" --arg c "$(blob_sha "$text")" '{content: {sha: $c}, commit: {sha: $s}}')"
+        ;;
+    "PUT repos/"*/pulls/*/update-branch)
+        r=${path#repos/}; r=${r%%/pulls/*}
+        n=${path#*/pulls/}; n=${n%%/*}
+        need_repo "$r"
+        cur=$(jq -r --arg r "$r" --arg n "$n" '[.prs[]? | select(.repo == $r and (.number | tostring) == $n and .state == "OPEN") | .headRefOid][0] // empty' "$GH_DB")
+        [ -n "$cur" ] && [ "$(field expected_head_sha)" = "$cur" ] || { echo "gh: expected head sha didn't match current head ref. (HTTP 422)" >&2; exit 1; }
+        if [ "$(jq -r '.update_branch // "ok"' "$GH_DB")" != slow ]; then
+            c=$(jq '(.commits // {}) | length' "$GH_DB")
+            sha=$(printf 'e%039d' $((c + 1)))
+            dbset '([.prs[] | select(.repo == $r and (.number | tostring) == $n)][0].headRefName) as $h
+                | (.repos[$r].default_branch // "main") as $d
+                | .commits[$s] = {tree: "6666666666666666666666666666666666666666", parents: [$o, .branches[$r][$d]]}
+                | .branches[$r][$h] = $s
+                | .files[$r] = ((.files[$r] // {}) as $f | $f + ([$f | to_entries[] | select(.key | startswith($d + ":"))
+                    | {key: ($h + ":" + (.key | ltrimstr($d + ":"))), value}
+                    | select($f[.key] == null)] | from_entries))
+                | (.prs[] | select(.repo == $r and (.number | tostring) == $n)).headRefOid = $s' \
+                --arg r "$r" --arg n "$n" --arg s "$sha" --arg o "$cur"
+        fi
+        emit '{"message":"Updating pull request branch."}'
         ;;
     "GET repos/"*/pulls/*/files*)
         # A pull request's changed files, from .pr_files["<owner/repo>#<n>"]
@@ -687,7 +731,22 @@ case "$W1 $W2" in
 "pr ready")
     n=$(pr_ref)
     [ -n "$(pr_json "$REPO" "$n")" ] || { echo "gh: no pull request" >&2; exit 1; }
-    dbset '(.prs[] | select(.repo == $r and .number == $n)).isDraft = false' --arg r "$REPO" --argjson n "$n"
+    dbset '(.prs[] | select(.repo == $r and .number == $n)).isDraft = ($u == 1)' --arg r "$REPO" --argjson n "$n" --argjson u "$UNDO"
+    ;;
+"pr merge")
+    n=$(pr_ref)
+    j=$(pr_json "$REPO" "$n")
+    [ -n "$j" ] || { echo "gh: no pull request" >&2; exit 1; }
+    [ "$SQUASH" = 1 ] || unexpected
+    [ "$(printf '%s' "$j" | jq -r .state)" = OPEN ] || { echo "gh: Pull request is not open (HTTP 405)" >&2; exit 1; }
+    [ -z "$MATCH_HEAD" ] || [ "$MATCH_HEAD" = "$(printf '%s' "$j" | jq -r .headRefOid)" ] \
+        || { echo "gh: Head branch was modified. Review and try the merge again. (HTTP 409)" >&2; exit 1; }
+    dbset '([.prs[] | select(.repo == $r and .number == $n)][0].headRefName) as $h
+        | (.repos[$r].default_branch // "main") as $d
+        | .files[$r] = ((.files[$r] // {}) as $f | $f + ([$f | to_entries[] | select(.key | startswith($h + ":"))
+            | {key: ($d + ":" + (.key | ltrimstr($h + ":"))), value}] | from_entries))
+        | (.prs[] | select(.repo == $r and .number == $n)) |= (.state = "MERGED" | .mergedAt = "2026-09-27T00:00:00Z")' \
+        --arg r "$REPO" --argjson n "$n"
     ;;
 *) unexpected ;;
 esac
