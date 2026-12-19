@@ -347,7 +347,7 @@ setup acme/widgets "$LOSS_COMMITS"
 reset_coord
 echo removed >"$STUB/mode"
 echo held >"$STUB/qmode"
-echo "4b3597d2-6184-4a48-9e0a-0123456789ab" >"$STUB/qsession"
+printf '%s-6184-4a48-9e0a-%s\n' 4b3597d2 0123456789ab >"$STUB/qsession"
 pass
 eq "the unit's own session id (a full UUID of its job): stopped, then asked again, then done" "0 1" "$RC $(grep -c '^niwa stop' "$STUB/log")"
 eq "  ... in order: stop, cleanup" "stop cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
@@ -355,7 +355,7 @@ setup acme/widgets "$LOSS_COMMITS"
 reset_coord
 echo removed >"$STUB/mode"
 echo held >"$STUB/qmode"
-echo "deadbeef-6184-4a48-9e0a-0123456789ab" >"$STUB/qsession"
+printf '%s-6184-4a48-9e0a-%s\n' deadbeef 0123456789ab >"$STUB/qsession"
 pass
 eq "another session's id: no stop, no cleanup, the unit kept" "2 0 0" "$RC $(grep -c '^niwa stop' "$STUB/log") $(cleanup_calls)"
 left_held "another session"

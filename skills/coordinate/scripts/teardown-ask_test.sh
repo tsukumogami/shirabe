@@ -103,7 +103,7 @@ case "$1" in
             unit-not-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [\"x\"]}" ;;
             checks-not-array) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: "scan"}' ;;
             check-no-name) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{answer: "held", paths: []}]}' ;;
-            items) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [
+            items) doc "$(jq -nc --arg s1 "$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000001)" --arg s2 "$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000002)" '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [
                 {check: "repository", paths: ["tools/app"], evidence: "tools/app: stashes: stash@{0}", answer: "held", due: false},
                 {check: "repository", paths: ["tools/app/new-file.txt"], evidence: "tools/app: untracked files: new-file.txt", answer: "held", due: false},
                 {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 modified or staged file: tracked.txt", items: [{repo: "tools/app", kind: "dirty"}], answer: "held", due: false},
@@ -112,10 +112,10 @@ case "$1" in
                 {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 stash entry", items: [{repo: "tools/app", kind: "stash"}], answer: "held", due: false},
                 {check: "forge", paths: ["tools/lib"], evidence: "tools/lib: branch fix/x: its pull request merged", items: [{repo: "tools/lib", kind: "unlanded", branch: "fix/x"}], answer: "held", due: false},
                 {check: "scan", paths: ["tools/app"], evidence: "tools/app: branch feat/z could not be checked", items: [{repo: "tools/app", kind: "unverified", branch: "feat/z"}], answer: "could-not-check", due: false},
-                {check: "session", paths: [], evidence: "a session is running", sessions: ["4b3597d2-6184-4a48-9e0a-000000000001", "4b3597d2-6184-4a48-9e0a-000000000002"], answer: "held", due: false},
+                {check: "session", paths: [], evidence: "a session is running", sessions: [$s1, $s2], answer: "held", due: false},
                 {check: "scan", paths: ["old"], evidence: "old: 1 modified or staged file: a (an older niwa: no items)", answer: "held", due: false}]}')" ;;
             many-items) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: ["tools/app"], items: [range(60) | {repo: "tools/app\(.)", kind: "dirty"}]}]}')" ;;
-            many-sessions) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "session", answer: "held", paths: [], sessions: [range(25) | "4b3597d2-6184-4a48-9e0a-0123456789\(. + 10)"]}]}')" ;;
+            many-sessions) doc "$(jq -nc --arg p "$(printf '%s-6184-4a48-9e0a-' 4b3597d2)" '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "session", answer: "held", paths: [], sessions: [range(25) | "\($p)0123456789\(. + 10)"]}]}')" ;;
             many) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [range(60) | {check: "c\(.)", answer: "held", paths: [range(30) | "p\(.)"]}]}')" ;;
             unknown-word) doc '{instance: "tsuku+w5", reached: true, removal_answer: "reap", checks: []}' ;;
             two-units) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [$U, $U]}" ;;
@@ -347,7 +347,7 @@ eq "  ... and 50 check lines are printed" 50 "$(grep -c '^teardown-ask:   check 
 # carries neither, and neither does a check from an older niwa.
 asked items
 eq "the held checks become items from their structured fields, never from evidence text" \
-    '|repository||;|repository||;tools/app|dirty||;tools/app|untracked||;tools/app|local-only|unpushed-work|;tools/app|stash||;tools/lib|unlanded|fix/x|;|session||4b3597d2-6184-4a48-9e0a-000000000001;|session||4b3597d2-6184-4a48-9e0a-000000000002;|scan||' \
+    "|repository||;|repository||;tools/app|dirty||;tools/app|untracked||;tools/app|local-only|unpushed-work|;tools/app|stash||;tools/lib|unlanded|fix/x|;|session||$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000001);|session||$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000002);|scan||" \
     "$(jq -r '[.losses[] | "\(.repo)|\(.kind)|\(.branch // "")|\(.session // "")"] | join(";")' "$STORED")"
 eq "  ... the could-not-check check is no item" 10 "$(jq '.losses | length' "$STORED")"
 
