@@ -195,8 +195,12 @@
 #       The same pass with niwa's own answer in place of the coordinator's
 #       (docs/designs/current/DESIGN-coordinator-teardown-question.md): steps 1, 2, 4
 #       and 4a are as above, and steps 5 to
-#       7 become one ask, teardown-ask.sh, which runs `niwa cleanup --json` once
-#       and reads the removed, held or could-not-check answer. Removed (exit 0)
+#       7 become one ask, teardown-ask.sh, which asks niwa's removal question
+#       first (`niwa reap --verdict-only --json`) and runs `niwa cleanup --json`
+#       only when that question answers removed; it reads the removed, held or
+#       could-not-check answer, from the question when that is not removed.
+#       Cleanup is never run after a held or could-not-check question answer.
+#       Removed (exit 0)
 #       is confirmed against both listings, and RESULT says done. Could-not-
 #       check (11) ends the pass `incomplete at ask`, exit 5, the unit left
 #       live and asked again on a later pass; a defect (12) ends it `incomplete
@@ -204,13 +208,16 @@
 #       Before the first ask, unit-files.sh adds the files the unit's pull
 #       requests carry to coord/unit_files/<topic>, the list an act that has to
 #       commit uncommitted work reads.
-#       A held answer (10) is put on the record by teardown-ask.sh, naming
-#       each held item, and gets one round of acts (teardown-act.sh: a release
+#       A held answer (10), from the question or from the cleanup's own
+#       refusal, is put on the record by teardown-ask.sh, naming
+#       each held item (a question's held checks become items with a repository
+#       and branch where niwa's evidence names them), and gets one round of acts (teardown-act.sh: a release
 #       on a merged pull request's proof, a push to the URL the unit's row
 #       recorded, a commit of uncommitted work first, or `niwa stop` on the
 #       unit's own session; nothing for an item the coordinator didn't cause
 #       or a unit whose dispatch id niwa's listing doesn't match) and then one
-#       more ask, never a third. That answer ends the act: removed is
+#       more ask (the question again, and cleanup only if it then answers
+#       removed), never a third. That answer ends the act: removed is
 #       confirmed as above, and when no act ran, or none succeeded, the pass
 #       ends `incomplete at ask` (exit 2) naming the items, without a second
 #       ask. An act that could not read what a clone holds (teardown-act.sh
@@ -907,7 +914,7 @@ gitq() {
 # read, ends the pass as a could-not-check (exit 5): nothing is discarded and
 # the unit is asked again later.
 account_and_discard() {
-    local acc="" un="" unc="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
+    local shared pd acc="" un="" unc="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
     "$KOTO" context get "$SESSION" coord/teardown_answer.json >"$T/held.json" 2>/dev/null || incomplete "the stored answer could not be read"
     bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null || : >"$T/row.json"
     rowbranch=$(jq -r '.branch // ""' "$T/row.json" 2>/dev/null)
@@ -923,37 +930,42 @@ account_and_discard() {
         *) UF_OK=0 ;;
     esac
     [ "${UF_READ:-0}" = 1 ] || UF_OK=0
-    jq -r '
-        def lc: ascii_downcase;
-        (.losses // [])[] | select(type == "object")
-        | ((.kind // "") | tostring | lc) as $k
-        | [ (if ($k | test("stash")) then "stash"
-             elif ($k | test("untracked")) and ($k | test("uncommitted|modified|dirty") | not) then "untracked"
-             elif ($k | test("unpushed|commit")) and ($k | test("uncommitted") | not) then "commits" else "other" end),
+    jq -r --arg classes "$DC_LOSS_CLASSES" '
+        ($classes | split("\n") | map(split("|") | {key: .[0], value: .[1]}) | from_entries) as $m
+        | (.losses // [])[] | select(type == "object")
+        | (($m[((.kind // "") | tostring)] // "other") | if . == "stash" or . == "untracked" or . == "commits" then . else "other" end) as $c
+        | [ $c,
             ((.repo // "") | tostring),
             ((.branch // ((.detail // "") | tostring | capture("(?:^|[ ])on (?<b>[A-Za-z0-9._/-]+)$") | .b) // "") | tostring),
             ((.path // .file // "") | tostring),
             ((.kind // "item") | tostring) ]
         | join("\u001f")' "$T/held.json" 2>/dev/null | awk '!seen[$0]++' >"$T/items"
     [ -s "$T/items" ] || kept "the held answer names no item this pass can read"
+    # Two held clone paths that share a last part can't be told apart by the
+    # unit's record, which names a repository by its bare name.
+    shared=$(awk -F'\037' '$2 != "" { n = split($2, p, "/"); if (!(($2) in seen)) { seen[$2] = 1; c[p[n]]++ } } END { for (k in c) if (c[k] > 1) printf "%s ", k }' "$T/items")
     while IFS=$'\037' read -r kind repo branch path rawkind; do
         rawkind=$(printf '%s' "$rawkind" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-60)
         local name="$rawkind in ${repo:-?}${branch:+ on $branch}${path:+ ($path)}"
         name=$(printf '%s' "$name" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-160)
         reason=""
-        if ! grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$repo"; then
+        if ! dc_valid_repo_rel "$repo"; then
             un="${un:+$un; }$name"; continue
         fi
+        case " $shared " in *" ${repo##*/} "*) un="${un:+$un; }$name"; continue ;; esac
         case "$kind" in
             commits)
                 d="$IPATH/$repo"
-                if [ -d "$d" ] && [ ! -L "$d" ] && dc_valid_branch "$branch" && [ "$branch" = "$rowbranch" ] && [ "${rowrepo##*/}" = "$repo" ]; then
+                # The clone's physical path must stay inside the instance.
+                pd=$(cd -P "$d" 2>/dev/null && pwd -P) || pd=""
+                if [ -d "$d" ] && [ ! -L "$d" ] && case "$pd" in "$IPATH"/*) true ;; *) false ;; esac \
+                    && dc_valid_branch "$branch" && [ "$branch" = "$rowbranch" ] && [ "${rowrepo##*/}" = "${repo##*/}" ]; then
                     lh=$(gitq "$d" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null) || lh=""
                     while IFS= read -r line; do
                         [ -n "$line" ] || continue
                         n=${line#*#}; n=${n%% *}; sha=${line##* }
                         case "$line" in *#*) ;; *) continue ;; esac
-                        [ "$(basename "${line%%#*}")" = "$repo" ] || continue
+                        [ "$(basename "${line%%#*}")" = "${repo##*/}" ] || continue
                         grep -Eq '^[0-9]+$' <<<"$n" && grep -Eq '^[0-9a-f]{40}$' <<<"$sha" || continue
                         grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<<"${line%%#*}" || continue
                         st=$(dc_with_deadline "$FETCH_SECS" "$GH" pr view "$n" --repo "${line%%#*}" --json state,mergeCommit,headRefOid 2>/dev/null) || continue
@@ -976,7 +988,7 @@ account_and_discard() {
                     # Values go in through the environment, so no escape in a
                     # name is interpreted; only an exit of 1 (not listed) is
                     # scratch, an awk that errors leaves the item unproven.
-                    R_REPO="$repo/" R_PATH="$path" awk '
+                    R_REPO="${repo##*/}/" R_PATH="$path" awk '
                         BEGIN { r = ENVIRON["R_REPO"]; p = ENVIRON["R_PATH"]; want = (p == "") ? r : r p }
                         { if (p == "") { if (index($0, want) == 1) f = 1 }
                           else if ($0 == want || index($0, want "/") == 1) f = 1 }
@@ -995,7 +1007,7 @@ account_and_discard() {
     [ -z "$un" ] || kept "$un"
     [ -z "$unc" ] || unchecked "${ASKLINE:-niwa kept the instance} (could not check: the unit's file list could not be read, so whether $unc is scratch is unknown; nothing was discarded)"
     # Every item has a reason. The archive must hold the unpushed commits.
-    local blist="" b
+    local blist="" b bname
     if [ -n "$bundles" ]; then
         if [ "$NOJOB" = 1 ] || [ -z "$ARCH" ] || [ ! -d "$ARCH" ]; then
             kept "unpushed commits with no archive to hold them (${bundles# })"
@@ -1003,11 +1015,12 @@ account_and_discard() {
         mkdir -p "$ARCH/bundles" || incomplete "cannot create the archive's bundles directory"
         for b in $bundles; do
             repo=${b%%:*}; branch=${b#*:}
-            if gitq "$IPATH/$repo" bundle create "$ARCH/bundles/$repo.bundle" "refs/heads/$branch" >"$T/bundle.out" 2>&1 \
-                && gitq "$IPATH/$repo" bundle verify "$ARCH/bundles/$repo.bundle" >/dev/null 2>&1; then
-                blist="$blist $repo"
+            bname=$(dc_bundle_name "$repo")
+            if gitq "$IPATH/$repo" bundle create "$ARCH/bundles/$bname.bundle" "refs/heads/$branch" >"$T/bundle.out" 2>&1 \
+                && gitq "$IPATH/$repo" bundle verify "$ARCH/bundles/$bname.bundle" >/dev/null 2>&1; then
+                blist="$blist $bname"
             else
-                rm -f "$ARCH/bundles/$repo.bundle"
+                rm -f "$ARCH/bundles/$bname.bundle"
                 incomplete "${ASKLINE:-niwa kept the instance} (the unpushed commits of $repo could not be bundled into the archive: $(tail -n 1 "$T/bundle.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200))"
             fi
         done
@@ -1023,12 +1036,15 @@ account_and_discard() {
     ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --topic "$TOPIC" --archive "${ARCH:-/nonexistent}"
 }
 
-# cleanup_ask: the ask of --cleanup (one, and one more after a round of acts on a held answer), and the answer decides. It ends the
+# cleanup_ask: the ask of --cleanup, and the answer decides. Each ask is the
+# removal question first and the cleanup only after a removed answer; a held
+# answer to either gets one round of acts and then one more ask, never a third. It ends the
 # pass: done (exit 0) only when niwa removed the instance and both listings
 # agree, otherwise incomplete (exit 2). With no job (NOJOB) there is no
 # archive, so nothing is written to RESULT.
 cleanup_ask() {
-    # One ask, and the answer decides. teardown-ask.sh prints its words on
+    # One ask (the question first, cleanup only after a removed answer), and
+    # the answer decides. teardown-ask.sh prints its words on
     # stdout, which are niwa's, cleaned and capped: they go into the reason as
     # data. Its stdin is /dev/null for the same reason niwa's is. A held answer
     # gets one round of acts (teardown-act.sh) and then one more ask, never a
