@@ -11,7 +11,9 @@
 #   holders, next} entry per issue: free, own, held (with its holder and
 #   next=), contested, done and unreadable; exit 2 when a read failed, with
 #   that read's next= on stderr, and exit 0 when every read decided
-#   spawn: a held, contested, done or unreadable issue is left out, each named
+#   needs-assignment: a free issue where the login can't assign issues is
+#   recorded so and left out, the read still exiting 0
+#   spawn: a held, contested, done, unreadable or needs-assignment issue is left out, each named
 #   on stderr with its holder and next=; the free and own issues are kept; a
 #   task waiting on a held issue is left out too, and one waiting on a done
 #   issue is kept with that wait dropped
@@ -129,6 +131,20 @@ has "spawn: the unreadable issue is left out" "left-out issue=acme/widgets#5 cla
 has "spawn: a task waiting on the held issue is left out" "left-out task=issue-7 waits-on=issue-2" "$LEFT"
 eq "spawn: five left-out lines" 5 "$(grep -c '^left-out' "$T/left")"
 eq "spawn: no GitHub call at all" 8 "$(grep -c . "$GHD/calls.log")"
+
+# A free issue where the login can't assign issues: needs-assignment, left out,
+# and the read still decided (exit 0).
+jq '[.[0], .[5]]' "$T/tasks.json" > "$T/two.json"
+gh_issue_claim_seq "$GHD" '{"assignees":[],"permission":"READ"}' '{"assignees":["me"],"permission":"READ"}'
+: > "$GHD/calls.log"
+bash "$CC" read --session "$S" --tasks "$T/two.json" > "$T/out" 2> "$T/err"
+eq "read: a free issue the login can't assign reads needs-assignment, exit 0" "0 needs-assignment own" \
+    "$? $(claims | jq -r '[.[].claim] | join(" ")')"
+has "read: needs-assignment keeps the way forward" "get acme/widgets#1 assigned to @me" "$(claims | jq -r '.[0].next')"
+bash "$CC" spawn --session "$S" --tasks "$T/two.json" > "$T/kept" 2> "$T/left"
+eq "spawn: the needs-assignment issue is left out, the own one kept" "issue-6" "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
+has "spawn: the needs-assignment issue is named with its next=" "left-out issue=acme/widgets#1 claim=needs-assignment holders= next=@me can't assign issues in acme/widgets" "$(cat "$T/left")"
+eq "read: no GitHub write" "" "$(gh_issue_writes "$GHD")"
 
 # Every read decided: exit 0.
 jq '[.[0], .[5]]' "$T/tasks.json" > "$T/two.json"
