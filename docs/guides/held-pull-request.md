@@ -1,0 +1,99 @@
+# Held Pull Requests
+
+`SHIRABE_HELD_PR` is a personal, per-workspace setting. With it on, a fleet of
+sessions (a root session and every session it dispatches) holds a unit of work
+by an open pull request that closes the unit's issue, and recognizes its own
+pull requests from a local record rather than from anything written on GitHub.
+It's off unless you turn it on, and with it off, taking and releasing work
+behaves as it did before.
+
+## When to turn it on
+
+Leave it off unless you have a specific reason. Turn it on only when two or
+more fleets share one GitHub login and can't message each other directly: for
+example, fleets running under different Claude accounts, or on machines that
+can't reach each other. Fleets that can message each other already coordinate
+who takes what, so most setups never need this setting.
+
+## Turning it on
+
+Set the variable in the environment your agent session starts with. Either of
+these works; pick the one that fits how you start sessions.
+
+Export it in the shell that starts the session:
+
+```bash
+export SHIRABE_HELD_PR=on
+```
+
+Or add it to the `env` block of the clone's untracked
+`.claude/settings.local.json`, so every session started in that clone gets it:
+
+```json
+{
+  "env": {
+    "SHIRABE_HELD_PR": "on"
+  }
+}
+```
+
+No workspace-configuration change is needed. A later release may let a
+workspace manager carry a personal value into every clone, but the setting
+doesn't depend on it.
+
+## Turning it off
+
+Leave the variable unset, or set it to `off`. Both change nothing: the skills
+behave exactly as they did before the setting existed. When it's unset, each
+of `/scope`, `/deliver`, `/execute` and `/work-on` says so in one line as it
+opens its session:
+
+```text
+Held pull requests are off: SHIRABE_HELD_PR isn't set in this session.
+```
+
+That line is a reminder, not a warning. If you meant to turn the setting on,
+the variable didn't reach the session: check that you exported it before
+starting the session, or that the clone's `.claude/settings.local.json` holds
+it.
+
+## Values
+
+`scripts/held-setting.sh` is the only thing that reads the variable.
+
+| Value | Reads as |
+|-------|----------|
+| `on` | on (`held=on`) |
+| `off` | off (`held=off reason=off`) |
+| unset or empty | off (`held=off reason=unset`) |
+| anything else | refused |
+
+A value other than `on` or `off` stops each skill's entry with exit 2 and the
+line `next=set SHIRABE_HELD_PR to on or off in the environment the session
+starts with (docs/guides/held-pull-request.md)`. The value isn't echoed.
+
+## The fleet id
+
+Every session that opens through `/scope`, `/deliver`, `/execute` or
+`/work-on` carries a fleet id in its koto context (`fleet_id`). A session
+working on its own mints one; a coordinator passes its own to every session it
+dispatches as `--fleet=<id>` on the invocation line. The id is local state: it
+names the koto session that holds the fleet's record (`fleet-<id>`), and it
+never appears in a pull request, issue, comment or branch name.
+
+## A plan across repositories
+
+For a coordinated plan, the held pull request is the plan's coordination pull
+request: the draft the fleet took when it picked the work up. Setup checks
+that the run's coordination pull request is the one the record holds, and
+stops with a `next=` line naming the recorded one when it isn't. Each node
+pull request, on its `impl/<topic>-<node>` branch in its own repository, is
+added to the record's plan entry for the held pull request, and it closes
+nothing; only the held pull request closes the unit's issue. The held pull
+request stays a draft while any node pull request is open. Once every node
+pull request has merged, it's marked ready and merges last.
+
+A roadmap milestone held the same way gets its done edit on its held pull
+request: `--confirm` commits the milestone's Status line to that branch,
+touching nothing outside the milestone's section, and marks it ready. The
+milestone's issue is closed only after that pull request merges.

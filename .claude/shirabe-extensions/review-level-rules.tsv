@@ -8,6 +8,8 @@
 # and a script a template starts running gets its line here.
 
 class	engine	**/*-open.sh
+class	engine	scripts/fleet-id.sh
+class	engine	scripts/held-setting.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
@@ -73,6 +75,13 @@ class	engine	skills/execute/scripts/claim-check.sh
 class	engine	skills/execute/scripts/ci-fix-tests.sh
 class	engine	skills/execute/scripts/drift-facts.sh
 class	engine	skills/execute/scripts/owned-pr.sh
+class	engine	skills/execute/scripts/held/held-own.sh
+class	engine	skills/execute/scripts/held/held-read.sh
+class	engine	skills/execute/scripts/held/held-open.sh
+class	engine	skills/execute/scripts/held/held-check.sh
+class	engine	skills/execute/scripts/held/held-withdraw.sh
+class	engine	skills/execute/scripts/held/held-release.sh
+class	engine	skills/execute/scripts/held/held-lib.sh
 class	engine	skills/execute/scripts/park-lib.sh
 class	engine	skills/execute/scripts/park.sh
 class	engine	skills/execute/scripts/parked-state.sh
@@ -160,6 +169,7 @@ class	engine	skills/coordinate/scripts/state-write.sh
 class	engine	skills/coordinate/scripts/template-fingerprint.jq
 class	engine	skills/coordinate/scripts/template-fingerprint.sh
 class	engine	skills/coordinate/scripts/unit-cost.sh
+class	engine	skills/coordinate/scripts/worker-join.sh
 class	engine	skills/coordinate/scripts/reconcile-owe.sh
 class	engine	skills/coordinate/scripts/roadmap-status.sh
 class	engine	skills/coordinate/scripts/owed-answer.sh

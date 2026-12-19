@@ -114,13 +114,15 @@ S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
 for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh leg-origin.sh origin-hold.sh \
     inventory-common.sh github-refs.sh coord-log.sh dispatch-worker.sh render-brief.sh \
-    state-common.sh; do
+    state-common.sh worker-join.sh state-schema.jq; do
     cp "$HERE/$f" "$S/$f"
 done
 cp "$HERE/../references/entry-points.tsv" "$PR/skills/coordinate/references/"
 # state-common.sh sources scripts/lib/claim-state.sh from the plugin root.
 mkdir -p "$PR/scripts/lib"
 cp "$HERE/../../../scripts/lib/claim-state.sh" "$PR/scripts/lib/"
+# dispatch-worker.sh reads and mints the fleet id with scripts/fleet-id.sh.
+cp "$HERE/../../../scripts/fleet-id.sh" "$PR/scripts/"
 export ST="$T/state"
 mkdir -p "$ST"
 printf '[]\n' >"$ST/rows.json"
@@ -334,6 +336,7 @@ requests() { (cd "$W" && koto request list --coordinator-of-record "coordinate-$
 if section "" "dispatch"; then
 start
 put dispatch_topic w1
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w1"}'
 rows '[]'
 tick --with-data '{"go":"dispatch"}'
 tick --with-data '{"dispatched":"sent","topic":"w1"}'
@@ -350,6 +353,7 @@ eq  "dispatch: the holding dispatched lets sent leave" record "$(at)"
 
 start
 put dispatch_topic w1
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w1"}'
 tick --with-data '{"go":"dispatch"}'
 tick --with-data '{"dispatched":"failed","topic":"w1"}'
 eq  "dispatch: failed goes to failure" failure "$(at)"
@@ -376,6 +380,7 @@ EOF
 if section "deliver" "a unit whose target an entry point can't take"; then
 start
 put dispatch_topic w9
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w9"}'
 koto context add "$SESS" brief_input.json --from-file "$T/brief-private.json" >/dev/null
 # What pick_facts listed: the brief's unit is a form pick reads.
 put coord/pick.json '{"scope":"roadmap","name":"vault","units":[{"unit":"Feature 9","number":9,"title":"the vault export"}]}'
@@ -415,6 +420,7 @@ sed -e 's/"w9"/"w11"/g' -e 's/"Feature 9: the vault export"/"Feature 9 of ROADMA
 unit_dispatch() { # unit_dispatch <topic> <brief>: a fresh session at dispatch, then dispatch-worker.sh
     start
     put dispatch_topic "$1"
+    put coord/dispatch_check.json "{\"verdict\":\"ok\",\"topic\":\"$1\"}"
     koto context add "$SESS" brief_input.json --from-file "$2" >/dev/null
     rows '[]'
     : >"$ST/niwa.log"
@@ -1253,6 +1259,7 @@ rows "[$STRANDED53]"
     fail "re-dispatch: the stranded worker was bound to its leg" "$(cat "$T/child.err")"
 start
 put dispatch_topic w54
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w54"}'
 put coord/pick.json '{"scope":"roadmap","name":"vault","host":"acme/widgets","units":[{"unit":"Feature 9","number":9,"title":"the vault export"}]}'
 jq -c '.topic = "w54" | .entry_args = ["w54"] | .continues = "w53"' "$T/brief-w20.json" >"$T/brief-w54.json"
 koto context add "$SESS" brief_input.json --from-file "$T/brief-w54.json" >/dev/null
@@ -1297,6 +1304,7 @@ continue_unit() {
         fail "continuation: the stranded worker $1 was bound to its leg" "$(cat "$T/child.err")"
     start
     put dispatch_topic "$2"
+    put coord/dispatch_check.json "{\"verdict\":\"ok\",\"topic\":\"$2\"}"
     put coord/pick.json "{\"scope\":\"roadmap\",\"name\":\"vault\",\"host\":\"acme/widgets\",\"units\":[{\"unit\":\"$3\",\"number\":9,\"title\":\"the vault export\"}]}"
     jq -c --arg t "$2" --arg a "v-$1" --arg c "$1" '.topic = $t | .entry_args = [$a] | .continues = $c' "$T/brief-w20.json" >"$T/brief-$2.json"
     koto context add "$SESS" brief_input.json --from-file "$T/brief-$2.json" >/dev/null

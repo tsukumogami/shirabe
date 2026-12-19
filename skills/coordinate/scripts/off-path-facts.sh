@@ -19,7 +19,8 @@
 # through unit-prs.sh (the row's own Pull request cell, and every pull request
 # from the row's Branch in the row's Repo whose head is that repository
 # itself); its worker's instance through niwa's listing at the workspace
-# root (dispatch-common.sh dc_find_session): `present` or `gone`; and a cited
+# root (worker-join.sh wj_liveness): `present` when it reads live, `gone`
+# when gone, and a refusal to read (exit 2) when unknown; and a cited
 # decision through standing-provenance.sh (unit-prs.sh up_decision).
 #
 # Outcomes, in order:
@@ -170,12 +171,18 @@ if [ -n "$CITE" ]; then
 fi
 
 # The worker's instance, in niwa's listing at the workspace root.
-ROOT=$(dc_workspace_root) || die2 "no workspace root to look for $UNIT's instance from"
-dc_find_session "$ROOT" "$UNIT" >/dev/null
-case $? in
-    0) INSTANCE=present ;;
-    1) INSTANCE=gone ;;
-    *) die2 "niwa's listing can't be read, so $UNIT's instance can't be told" ;;
+# worker-join.sh wj_liveness reads it, the holding paired by its kept
+# identity and the other holdings' identities claimed, as the cap count does.
+dc_workspace_root > /dev/null || die2 "no workspace root to look for $UNIT's instance from"
+declare -F wj_open > /dev/null || . "$HERE/worker-join.sh" || die2 "worker-join.sh could not be loaded"
+wj_open "$T" || die2 "cannot open the worker-join step"
+HROWS=$(dc_record_list "$SESSION") || die2 "cannot list the record's holdings"
+WJ_A=$(wj_liveness "$(wj_holding_of "$UNIT" "$HROWS")" "$(wj_claimed_of "$UNIT" "$HROWS")") \
+    || die2 "cannot read $UNIT's worker from niwa's listing"
+case "$(jq -r '.liveness' <<< "$WJ_A")" in
+    live) INSTANCE=present ;;
+    gone) INSTANCE=gone ;;
+    *) die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A")), so $UNIT's instance can't be told" ;;
 esac
 
 VERDICT=$(up_outcome "$T/prs.json") || die2 "the pull requests read are not a list"

@@ -75,7 +75,7 @@
       "state": "OPEN",
       "isDraft": true,
       "title": "docs: coordination",
-      "body": "# Coordination PR: coord-multi-test\n\n> This is a **coordination PR** for a coordinated effort. It is docs-only and\n> merges **last**, once every indexed PR has merged and finalization is\n> complete. See `references/coordination-strategy.md`.\n\n## Artifact Chain\n\n- docs/plans/PLAN-coord-multi-test.md\n\n## PR Index\n\n\n## Merge Order\n\n```merge-order\n# Two-node merge-order DAG (PR nodes + non-PR gate nodes), one node per line.\npr-eval-repo-default | open\npr-eval-app-default | open\n```",
+      "body": "The planning documents for coord-multi-test, for review before any node pull request opens.\n\n- docs/plans/PLAN-coord-multi-test.md\n",
       "headRefOid": "@HEAD_SHA@",
       "mergeStateStatus": "CLEAN",
       "reviewDecision": "",

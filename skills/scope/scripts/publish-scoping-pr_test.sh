@@ -28,6 +28,14 @@ for bin in git jq; do
     command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH"
 done
 
+# The script and these cases call `shirabe` by name. check-skill.sh exports
+# SHIRABE_BIN as the branch's build; without this, an older installed shirabe
+# earlier on PATH judges the body with a validator the branch has changed.
+if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ] && [ "$(basename "$SHIRABE_BIN")" = shirabe ]; then
+    PATH="$(cd "$(dirname "$SHIRABE_BIN")" && pwd):$PATH"
+    export PATH
+fi
+
 T="$(mktemp -d "${TMPDIR:-/tmp}/publish-test.XXXXXX")" || exit 1
 T="$(cd -P "$T" && pwd -P)" || exit 1
 ktg_on_exit 'case "$T" in */publish-test.*) rm -rf "$T" ;; esac'
@@ -47,19 +55,46 @@ export STORE
 cp "$STUB" "$SHIM/gh"
 cat >"$SHIM/koto" <<'KOTO'
 #!/usr/bin/env bash
-[ "$1" = context ] || exit 2
+# status and init for the fleet's record session (held-lib.sh); context add,
+# remove, exists, get and list --prefix on files under $STORE/<session>.
+case "$1" in
+    status) [ -d "$STORE/$2" ]; exit ;;
+    init) [ -d "$STORE/$2" ] && exit 1; mkdir -p "$STORE/$2"; exit 0 ;;
+    context) ;;
+    *) exit 2 ;;
+esac
 # KOTO_FAIL_KEY makes every call on that key fail the way an unreadable store does.
 [ -n "${KOTO_FAIL_KEY:-}" ] && [ "${4:-}" = "$KOTO_FAIL_KEY" ] && exit 3
 d="$STORE/$3"
 case "$2" in
-    add) mkdir -p "$d"; cat >"$d/$4" ;;
+    add) mkdir -p "$(dirname "$d/$4")"; cat >"$d/$4" ;;
     remove) rm -f "$d/$4" ;;
     exists) [ -f "$d/$4" ] ;;
     get) cat "$d/$4" 2>/dev/null || exit 1 ;;
+    list)
+        p=""; [ "${4-}" = --prefix ] && p="$5"
+        [ -d "$d" ] || { echo '[]'; exit 0; }
+        (cd "$d" && find . -type f | sed 's#^\./##') | awk -v p="$p" 'index($0, p) == 1' \
+            | LC_ALL=C sort | jq -R . | jq -sc . ;;
     *) exit 2 ;;
 esac
 KOTO
-chmod +x "$SHIM/gh" "$SHIM/koto"
+# git: the real git, every call's arguments appended to $GITLOG when set.
+# GIT_HIDE_ONCE names a file; while it exists, the next `ls-remote origin
+# refs/heads/docs/topic` answers empty (and removes it), so a branch that
+# appears on origin between the script's read and its push can be staged.
+REAL_GIT=$(command -v git)
+export REAL_GIT
+cat >"$SHIM/git" <<'GIT'
+#!/usr/bin/env bash
+[ -z "${GITLOG:-}" ] || printf '%s\n' "$*" >>"$GITLOG"
+if [ "$1" = ls-remote ] && [ "${3-}" = refs/heads/docs/topic ] && [ -n "${GIT_HIDE_ONCE:-}" ] && [ -f "$GIT_HIDE_ONCE" ]; then
+    rm -f "$GIT_HIDE_ONCE"
+    exit 0
+fi
+exec "$REAL_GIT" "$@"
+GIT
+chmod +x "$SHIM/gh" "$SHIM/koto" "$SHIM/git"
 
 N=0
 R=""; O=""; GHF=""
@@ -72,6 +107,8 @@ setup() {
     N=$((N + 1))
     O="$T/origin$N.git"; R="$T/work$N"; GHF="$T/gh$N"
     mkdir -p "$GHF"; : >"$GHF/calls"; printf '[]' >"$GHF/prs.json"
+    # Each case's repository is a fresh one: the fleet's record starts empty.
+    rm -rf "$STORE"/fleet-*
     git init -q --bare -b main "$O"
     git init -q -b main "$R"
     printf '# repo\n' >"$R/README.md"
@@ -106,21 +143,22 @@ EOF
 
 seed_pr() { # seed_pr <url> <cross> <author> <base> <intent>
     jq --arg u "$1" --argjson c "$2" --arg a "$3" --arg b "$4" --arg i "$5" \
-       '. + [{url: $u, state: "OPEN", isCrossRepository: $c, author: {login: $a},
+       '. + [{url: $u, number: ($u | split("/") | last | tonumber), state: "OPEN", isCrossRepository: $c, author: {login: $a},
               baseRefName: $b, headRefName: "docs/topic", body: ("intent=" + $i + "\n"), isDraft: true}]' \
        "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
 }
 
 OUT=""; RC=0
 # run <args...> -- from inside R. A --session names a session scope-open.sh
-# opened, so it carries a run_id unless the case already wrote one (or set
-# NO_RUN_ID=1 to test a session without one).
+# opened, so it carries the fleet's id unless the case already wrote one (or
+# set NO_FLEET=1 to test a session without one).
+FLEET=00112233445566778899aabbccddeeff
 run() {
     local prev="" a
     for a in "$@"; do
-        if [ "$prev" = --session ] && [ -z "${NO_RUN_ID:-}" ] && [ ! -f "$STORE/$a/run_id" ]; then
+        if [ "$prev" = --session ] && [ -z "${NO_FLEET:-}" ] && [ ! -f "$STORE/$a/fleet_id" ]; then
             mkdir -p "$STORE/$a"
-            printf '%s' 00112233445566778899aabbccddeeff >"$STORE/$a/run_id"
+            printf '%s' "$FLEET" >"$STORE/$a/fleet_id"
         fi
         prev="$a"
     done
@@ -147,7 +185,13 @@ eq "the branch was pushed: origin equals HEAD" "$(git -C "$R" rev-parse HEAD)" "
 if [ -f "$STORE/s-new/publish_step" ]; then bad "--session: no publish_step on success"; else ok "--session: no publish_step on success"; fi
 eq "--session: the publish records published_intent" "continue" "$(cat "$STORE/s-new/published_intent" 2>/dev/null)"
 BODY=$(jq -r '.[0].body' "$GHF/prs.json")
-case "$BODY" in *"intent=continue"*) ok "the body records intent=continue" ;; *) bad "the body records intent=continue" "$BODY" ;; esac
+if grep -Eq '^(topic|exit|outcome|intent|mode)=' <<<"$BODY"; then
+    bad "the body carries no record line, whatever the repository's setting" "$BODY"
+else
+    ok "the body carries no record line, whatever the repository's setting"
+fi
+eq "the created PR is written to the fleet's record" "docs/topic" \
+    "$(jq -r .branch "$STORE/fleet-$FLEET/held/acme/widgets/100.json" 2>/dev/null)"
 case "$BODY" in *"docs/plans/PLAN-topic.md"*"#31"*) ok "the body lists the PLAN and its work items" ;; *) bad "the body lists the PLAN and its work items" "$BODY" ;; esac
 
 echo "== the default: no record lines, no PLAN pointer =="
@@ -260,51 +304,65 @@ eq "several: no pr create" "0" "$(calls create)"
 eq "several: no pr edit" "0" "$(calls edit)"
 eq "several: publish_step recorded" "scope:pr-create" "$(cat "$STORE/s-several/publish_step" 2>/dev/null)"
 
-echo "== the run marker =="
+echo "== ownership comes from the fleet's record =="
 MINE=0123456789abcdef0123456789abcdef
-FOREIGN=fedcba9876543210fedcba9876543210
-# mark <url> <id> -- append a run marker line to that seeded PR's body.
-mark() {
-    jq --arg u "$1" --arg m "<!-- shirabe-run: $2 -->" 'map(if .url == $u then .body += ($m + "\n") else . end)' \
-        "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
+# held_entry <number> -- the fleet's record holds PR <number> on docs/topic.
+held_entry() {
+    mkdir -p "$STORE/fleet-$FLEET/held/acme/widgets"
+    jq -nc --argjson n "$1" '{branch: "docs/topic", issue: null, number: $n, plan: null, repo: "acme/widgets", state: "held"}' \
+        >"$STORE/fleet-$FLEET/held/acme/widgets/$1.json"
 }
 
-setup single-pr
-seed_pr "https://github.com/acme/widgets/pull/7" false me main continue
-mark "https://github.com/acme/widgets/pull/7" "$FOREIGN"
-mkdir -p "$STORE/s-foreign"; printf '%s' "$MINE" >"$STORE/s-foreign/run_id"
-run --topic topic --exit full-run --intent continue --session s-foreign
-eq "another run's PR: scope:pr-create" "scope:pr-create" "$(line step)"
-eq "another run's PR: no pr create" "0" "$(calls create)"
-eq "another run's PR: no pr edit" "0" "$(calls edit)"
-
+# Held pull requests on: a PR by this login that the record doesn't list is
+# one the fleet can't tell is its own. Nothing is created or edited.
 setup single-pr
 seed_pr "https://github.com/acme/widgets/pull/7" false me main stop
-mark "https://github.com/acme/widgets/pull/7" "$MINE"
-mkdir -p "$STORE/s-carry"; printf '%s' "$MINE" >"$STORE/s-carry/run_id"
-run --topic topic --exit full-run --intent continue --session s-carry
-BODY7=$(jq -r '.[] | select(.url == "https://github.com/acme/widgets/pull/7") | .body' "$GHF/prs.json")
-eq "the intent rewrite: one pr edit" "1" "$(calls edit)"
-case "$BODY7" in
-    *"intent=continue"*"<!-- shirabe-run: $MINE -->"*) ok "the intent rewrite keeps the PR's run marker" ;;
-    *) bad "the intent rewrite keeps the PR's run marker" "$BODY7" ;;
-esac
+SHIRABE_HELD_PR=on run --topic topic --exit full-run --intent continue --session s-canttell
+eq "can't tell: scope:pr-create" "scope:pr-create" "$(line step)"
+eq "can't tell: exit 11" "11" "$RC"
+eq "can't tell: no pr create" "0" "$(calls create)"
+eq "can't tell: no pr edit" "0" "$(calls edit)"
+case "$(cat "$T/err")" in *"next="*) ok "can't tell: the next= line is relayed" ;; *) bad "can't tell: the next= line is relayed" "$(cat "$T/err")" ;; esac
 
+# The same PR, listed in the record: reused and rewritten.
+setup single-pr
+seed_pr "https://github.com/acme/widgets/pull/7" false me main stop
+mkdir -p "$STORE/s-held"; printf '%s' "$FLEET" >"$STORE/s-held/fleet_id"
+held_entry 7
+SHIRABE_HELD_PR=on run --topic topic --exit full-run --intent continue --session s-held
+eq "a recorded PR, held on: reused" "https://github.com/acme/widgets/pull/7" "$(line pr)"
+eq "a recorded PR, held on: one pr edit" "1" "$(calls edit)"
+eq "a recorded PR, held on: no pr create" "0" "$(calls create)"
+
+# Held pull requests off, nothing recorded for the branch: the login match.
 setup single-pr
 seed_pr "https://github.com/acme/widgets/pull/7" false me main continue
 run --topic topic --exit full-run --intent continue --session s-reuse
-eq "an unmarked /scope PR is reused on the fallback" "https://github.com/acme/widgets/pull/7" "$(line pr)"
+eq "held off: the login match reuses the PR" "https://github.com/acme/widgets/pull/7" "$(line pr)"
 case "$(jq -r '.[0].body' "$GHF/prs.json")" in
     *shirabe-run*) bad "/scope stamps no marker on its PR" "$(jq -r '.[0].body' "$GHF/prs.json")" ;;
     *) ok "/scope stamps no marker on its PR" ;;
 esac
 
+# A rewrite of an old-shape body drops the marker and the record lines.
 setup single-pr
-seed_pr "https://github.com/acme/widgets/pull/7" false me main continue
-NO_RUN_ID=1 run --topic topic --exit full-run --intent continue --session s-noid
-eq "a session with no run_id: exit 66, nothing published" "66" "$RC"
-if [ -f "$STORE/s-noid/run_id" ]; then bad "publish mints no run_id" "$(cat "$STORE/s-noid/run_id")"; else ok "publish mints no run_id"; fi
-eq "a session with no run_id: nothing created or edited" "0" "$(( $(calls create) + $(calls edit) ))"
+seed_pr "https://github.com/acme/widgets/pull/7" false me main stop
+jq --arg m "<!-- shirabe-run: $MINE -->" 'map(.body += ($m + "\n"))' "$GHF/prs.json" >"$GHF/prs.new" \
+    && mv "$GHF/prs.new" "$GHF/prs.json"
+run --topic topic --exit full-run --intent continue --session s-strip
+BODY7=$(jq -r '.[] | select(.url == "https://github.com/acme/widgets/pull/7") | .body' "$GHF/prs.json")
+eq "an old-shape body: one pr edit" "1" "$(calls edit)"
+case "$BODY7" in
+    *shirabe-run*|*"intent="*) bad "an old-shape body: the rewrite drops the marker and the record lines" "$BODY7" ;;
+    *) ok "an old-shape body: the rewrite drops the marker and the record lines" ;;
+esac
+
+# A new PR with a session that names no fleet: there is no record to write it
+# to, so the publish stops after the create.
+setup single-pr
+NO_FLEET=1 run --topic topic --exit full-run --intent continue --session s-nofleet
+eq "a session with no fleet: scope:pr-create" "scope:pr-create" "$(line step)"
+eq "a session with no fleet: no published_intent" "" "$(cat "$STORE/s-nofleet/published_intent" 2>/dev/null)"
 
 echo "== refusals before any push =="
 setup single-pr
@@ -366,10 +424,11 @@ run --topic topic --exit full-run --intent continue
 if command -v shirabe >/dev/null 2>&1; then
     if grep '^pr create' "$GHF/calls" | grep -q -- '--draft'; then ok "coordinated full-run: a draft"; else bad "coordinated full-run: a draft" "$(cat "$GHF/calls")"; fi
     BODY=$(jq -r '.[0].body // ""' "$GHF/prs.json")
-    case "$BODY" in
-        *"> This is a **coordination PR**"*) ok "coordinated: the body carries the declaration prefix" ;;
-        *) bad "coordinated: the body carries the declaration prefix" "$BODY $(cat "$T/err")" ;;
-    esac
+    if grep -Eq 'coordination PR\*\*|^## (PR Index|Merge Order)$|^(topic|exit|outcome|intent|mode|store|run)=' <<<"$BODY"; then
+        bad "coordinated: the body is plain: no declaration, record line, PR Index or Merge Order" "$BODY"
+    else
+        ok "coordinated: the body is plain: no declaration, record line, PR Index or Merge Order"
+    fi
     printf '%s' "$BODY" >"$T/coord-body.md"
     if shirabe validate --coordination-body "$T/coord-body.md" >/dev/null 2>&1; then
         ok "coordinated: the body passes shirabe validate --coordination-body"
@@ -424,13 +483,9 @@ run --topic topic --verify --expect-intent continue --session s-rp
 unset KOTO_FAIL_KEY
 eq "verify with an unreadable published_intent: exit 2" "2" "$RC"
 run --topic topic --verify --run-id "$MINE"
-eq "verify --run-id: an unmarked PR verifies on the fallback" "0" "$RC"
-mark "https://github.com/acme/widgets/pull/7" "$FOREIGN"
-run --topic topic --verify --run-id "$MINE"
-eq "verify --run-id: another run's PR does not verify (exit 1)" "1" "$RC"
-mkdir -p "$STORE/s-verify"; printf '%s' "$FOREIGN" >"$STORE/s-verify/run_id"; printf 'continue' >"$STORE/s-verify/published_intent"
-run --topic topic --verify --expect-intent continue --session s-verify
-eq "verify --session: the session's own run verifies" "0" "$RC"
+eq "verify --run-id: accepted and not read; the login match verifies" "0" "$RC"
+SHIRABE_HELD_PR=on run --topic topic --verify --session s-verify-ct
+eq "verify, held on, a PR the record doesn't list: not verified (exit 1)" "1" "$RC"
 
 echo "== a plan/v2 step plan lists its step headings =="
 # setup_v2 <fixture> -- setup, then the PLAN replaced by a plan/v2 fixture.
@@ -533,19 +588,14 @@ two_parts() {
         fi
     fi
 }
-# marker_below <label> <body-file> -- this run's marker, once, below the separator.
-marker_below() {
-    local s m
-    s=$(sep_line "$2")
-    m=$(awk -v m="<!-- shirabe-run: $MINE -->" '$0 == m { print NR }' "$2")
-    case "$m" in
-        ""|*[!0-9]*) bad "$1: the run marker sits once, below the separator" "$(cat "$2")" ;;
-        *) if [ "$s" -gt 0 ] && [ "$m" -gt "$s" ]; then
-               ok "$1: the run marker sits once, below the separator"
-           else
-               bad "$1: the run marker sits once, below the separator" "$(cat "$2")"
-           fi ;;
-    esac
+# no_tool_content <label> <body-file> -- no marker, record line,
+# declaration, PR Index or Merge Order is left.
+no_tool_content() {
+    if grep -Eq 'shirabe-run|coordination PR\*\*|^## (PR Index|Merge Order)\r?$|^(topic|exit|outcome|intent|mode|store|run)=' "$2"; then
+        bad "$1: no marker, record line, declaration, PR Index or Merge Order" "$(cat "$2")"
+    else
+        ok "$1: no marker, record line, declaration, PR Index or Merge Order"
+    fi
 }
 
 for kind in default records coordinated; do
@@ -567,17 +617,17 @@ for kind in default records coordinated; do
             "$(printf 'docs: add the topic scoping documents\n\nThe scoping documents for topic.')" \
             "$(bash "$SQUASH" --title "docs: add the topic scoping documents" "$T/created.md")"
     fi
-    # A rewrite of the same PR, whose body this run marked and which has no
-    # separator: the template's two parts, the marker carried below them.
+    # A rewrite of the same PR, whose old-shape body carries a marker and no
+    # separator: the template's two parts, the marker dropped.
     jq --arg m "<!-- shirabe-run: $MINE -->" '.[0].body = ("intent=stop\n" + $m + "\n")' \
         "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
-    mkdir -p "$STORE/s-two-$kind"; printf '%s' "$MINE" >"$STORE/s-two-$kind/run_id"
+    mkdir -p "$STORE/s-two-$kind"; printf '%s' "$FLEET" >"$STORE/s-two-$kind/fleet_id"
     run --topic topic --exit full-run --intent continue --session "s-two-$kind"
     eq "$kind: the rewrite exits 0" "0" "$RC"
     eq "$kind: one pr edit" "1" "$(calls edit)"
     jq -r '.[0].body' "$GHF/prs.json" >"$T/rewritten.md"
     two_parts "$kind: the rewritten body" "$T/rewritten.md"
-    marker_below "$kind: the rewritten body" "$T/rewritten.md"
+    no_tool_content "$kind: the rewritten body" "$T/rewritten.md"
     if [ "$kind" = coordinated ]; then
         if shirabe validate --coordination-body "$T/rewritten.md" >/dev/null 2>&1; then
             ok "coordinated: the rewritten body passes shirabe validate --coordination-body"
@@ -639,7 +689,6 @@ Text someone added.
 EOF
 cat "$T/live-part1.md" "$T/live-part2.md" >"$T/live.md"
 set_body "$P7" "$T/live.md"
-mkdir -p "$STORE/s-keep"; printf '%s' "$MINE" >"$STORE/s-keep/run_id"
 run --topic topic --exit full-run --intent continue --session s-keep
 eq "keep: exit 0" "0" "$RC"
 eq "keep: one pr edit" "1" "$(calls edit)"
@@ -652,15 +701,15 @@ else
 fi
 eq "keep: the separator follows the kept Part 1" "$(( $(wc -l <"$T/live-part1.md") + 1 ))" "$(sep_line "$T/kept.md")"
 two_parts "keep: the rewritten body" "$T/kept.md"
-marker_below "keep: the rewritten body" "$T/kept.md"
+no_tool_content "keep: the rewritten body" "$T/kept.md"
 section() { # section <heading> <file> -- that `## ` section, heading to the next one
     awk -v h="$1" '$0 == h { p = 1; print; next } p && /^## / { exit } p' "$2"
 }
 eq "keep: the live Part 2's ## Review panel section is carried unchanged" \
     "$(printf '## Review panel\n\n| Seat | Model | Run | Verdict |\n|------|-------|-----|---------|\n| scrutiny | m | run-1 | pass |')" \
     "$(section '## Review panel' "$T/kept.md")"
-eq "keep: a second section someone added is carried unchanged" \
-    "$(printf '## Notes for the reviewer\n\nText someone added.\n\n<!-- shirabe-run: %s -->' "$MINE")" \
+eq "keep: a second section someone added is carried, its old run marker dropped" \
+    "$(printf '## Notes for the reviewer\n\nText someone added.')" \
     "$(section '## Notes for the reviewer' "$T/kept.md")"
 HEADS=$(awk -v s="$(sep_line "$T/kept.md")" 'NR > s && /^## /' "$T/kept.md")
 eq "keep: the template's sections, then the carried ones in live order" \
@@ -668,7 +717,7 @@ eq "keep: the template's sections, then the carried ones in live order" \
 KEPT=$(cat "$T/kept.md")
 case "$KEPT" in
     *"docs/old-path.md"*|*"#99"*|*"intent=stop"*) bad "keep: the template's own sections and record lines are replaced" "$KEPT" ;;
-    *"intent=continue"*"docs/plans/PLAN-topic.md"*"#31"*) ok "keep: the template's own sections and record lines are replaced" ;;
+    *"docs/plans/PLAN-topic.md"*"#31"*) ok "keep: the template's own sections and record lines are replaced" ;;
     *) bad "keep: the template's own sections and record lines are replaced" "$KEPT" ;;
 esac
 case "$(cat "$T/err")" in
@@ -737,22 +786,18 @@ eq "blank Part 1: the Review panel section is still carried" "$(printf '## Revie
     "$(section '## Review panel' "$T/blank-new.md")"
 two_parts "blank Part 1: the rewritten body" "$T/blank-new.md"
 
-echo "== a republish over a body /execute rendered keeps its record =="
-# cb_fields <body-file> -- what cb_parse reads back: the nodes, run and store.
-cb_fields() {
-    ( . "$HERE/../../../scripts/lib/coordination-body.sh" && cb_parse "$1" ) | jq -cS '{nodes, follow_ups, run, store}'
-}
-# The body coord-render.sh posts (scripts/lib/coordination-body.sh's header):
-# /scope's Part 1, the declaration, the run lines with store= and run=, a PR
-# Index of two nodes, the Merge Order naming them, and the run's marker.
-cat >"$T/rendered.tmpl" <<'EOF'
+echo "== a republish over an old-shape body /execute rendered makes it plain =="
+# The body coord-render.sh used to post: /scope's Part 1, the declaration, the
+# record lines with store= and run=, a PR Index of two nodes, the Merge
+# Order, and the run's marker.
+cat >"$T/rendered.md" <<EOF
 The coordination pull request for topic, which merges after every node pull request.
 
 ---
 
 > This is a **coordination PR** for a coordinated effort. It is docs-only and
 > merges **last**, once every indexed PR has merged and finalization is complete.
-> See `references/coordination-strategy.md`.
+> See \`references/coordination-strategy.md\`.
 
 topic=topic
 exit=full-run
@@ -760,159 +805,229 @@ outcome=scoped
 intent=stop
 mode=coordinated
 store=github
-run=@RUN@
+run=$MINE
 
 ## PR Index
 
 - one | acme/widgets:docs/plans/PLAN-topic.md#31 | merged | head=1111111111111111111111111111111111111111
-- two | acme/widgets:@INDEXED@#32 | open | head=2222222222222222222222222222222222222222
+- two | acme/widgets:docs/plans/PLAN-topic.md#32 | open | head=2222222222222222222222222222222222222222
 
 ## Merge Order
 
-```merge-order
-# Rendered by /execute from the node list the run sealed at setup; not read by the merge gate.
-# One node per line, after its predecessors: <node-id> | pr|gate | after: <node-ids>
+\`\`\`merge-order
 one | pr | after: -
 two | pr | after: one
-```
+\`\`\`
 
-<!-- shirabe-run: @RUN@ -->
+<!-- shirabe-run: $MINE -->
 EOF
-sed -e "s/@RUN@/$MINE/g" -e 's|@INDEXED@|docs/plans/PLAN-topic.md|' "$T/rendered.tmpl" >"$T/rendered.md"
-if ! command -v shirabe >/dev/null 2>&1; then
-    echo "SKIP: shirabe not on PATH -- a coordinated republish refuses without the validator"
-else
+for x in full-run re-evaluation abandonment-forced; do
+    if [ "$x" = full-run ] && ! command -v shirabe >/dev/null 2>&1; then
+        echo "SKIP: shirabe not on PATH -- a coordinated republish refuses without the validator"
+        continue
+    fi
     setup coordinated
     seed_pr "$P7" false me main stop
     set_body "$P7" "$T/rendered.md"
-    mkdir -p "$STORE/s-rendered"; printf '%s' "$MINE" >"$STORE/s-rendered/run_id"
-    run --topic topic --exit full-run --intent continue --session s-rendered
-    eq "rendered: exit 0" "0" "$RC"
-    eq "rendered: one pr edit" "1" "$(calls edit)"
-    jq -r --arg u "$P7" '.[] | select(.url == $u) | .body' "$GHF/prs.json" >"$T/rendered-new.md"
-    eq "rendered: the live Part 1 is kept" \
+    run --topic topic --exit "$x" --intent continue --session "s-old-$x"
+    eq "$x over an old-shape body: exit 0" "0" "$RC"
+    eq "$x over an old-shape body: one pr edit" "1" "$(calls edit)"
+    jq -r --arg u "$P7" '.[] | select(.url == $u) | .body' "$GHF/prs.json" >"$T/old-new.md"
+    eq "$x over an old-shape body: the live Part 1 is kept" \
         "The coordination pull request for topic, which merges after every node pull request." \
-        "$(sed -n 1p "$T/rendered-new.md")"
-    eq "rendered: the template's run lines with the new intent, then the live store= and run=" \
-        "$(printf 'topic=topic\nexit=full-run\noutcome=scoped\nintent=continue\nmode=coordinated\nstore=github\nrun=%s' "$MINE")" \
-        "$(grep -E '^(topic|exit|outcome|intent|mode|store|run)=' "$T/rendered-new.md")"
-    eq "rendered: the live PR Index is kept unchanged" \
-        "$(section '## PR Index' "$T/rendered.md")" "$(section '## PR Index' "$T/rendered-new.md")"
-    eq "rendered: the live Merge Order is kept unchanged" \
-        "$(section '## Merge Order' "$T/rendered.md")" "$(section '## Merge Order' "$T/rendered-new.md")"
-    case "$(cat "$T/rendered-new.md")" in
-        *"No node PR is open yet"*|*"# /execute renders"*) bad "rendered: no template placeholder replaces the record" "$(cat "$T/rendered-new.md")" ;;
-        *"## Artifact Chain"*"## Work Items"*"## PR Index"*"## Merge Order"*) ok "rendered: no template placeholder replaces the record" ;;
-        *) bad "rendered: no template placeholder replaces the record" "$(cat "$T/rendered-new.md")" ;;
-    esac
-    eq "rendered: cb_parse reads the body back with the live nodes, run and store" \
-        "$(cb_fields "$T/rendered.md")" "$(cb_fields "$T/rendered-new.md")"
-    marker_below "rendered: the republished body" "$T/rendered-new.md"
-    eq "rendered: the run marker is carried once" "1" "$(grep -c 'shirabe-run:' "$T/rendered-new.md" | tr -d ' ')"
-    if shirabe validate --coordination-body "$T/rendered-new.md" >/dev/null 2>&1; then
-        ok "rendered: the republished body passes shirabe validate --coordination-body"
-    else
-        bad "rendered: the republished body passes shirabe validate --coordination-body" \
-            "$(shirabe validate --coordination-body "$T/rendered-new.md" 2>&1 | tail -3)"
-    fi
-
-    # A second republish of that body changes nothing.
-    rm -f "$STORE/s-rendered/published_intent"
-    run --topic topic --exit full-run --intent continue --session s-rendered
-    jq -r --arg u "$P7" '.[] | select(.url == $u) | .body' "$GHF/prs.json" >"$T/rendered-new2.md"
-    if cmp -s "$T/rendered-new.md" "$T/rendered-new2.md"; then
-        ok "rendered: a second republish changes nothing"
-    else
-        bad "rendered: a second republish changes nothing" "$(diff "$T/rendered-new.md" "$T/rendered-new2.md")"
-    fi
-    for h in '## PR Index' '## Merge Order' '^store=' '^run='; do
-        eq "rendered: a second republish leaves [$h] once" "1" "$(grep -c "^${h#^}" "$T/rendered-new2.md" | tr -d ' ')"
-    done
-
-    # A rendered body cb_parse refuses is a record the rewrite can't read: no edit.
-    setup coordinated
-    seed_pr "$P7" false me main stop
-    sed -e "s/@RUN@/$MINE/g" -e 's|@INDEXED@#32|docs/plans/PLAN-topic.md|' "$T/rendered.tmpl" >"$T/rendered-bad.md"
-    set_body "$P7" "$T/rendered-bad.md"
-    mkdir -p "$STORE/s-rendered-bad"; printf '%s' "$MINE" >"$STORE/s-rendered-bad/run_id"
-    run --topic topic --exit full-run --intent continue --session s-rendered-bad
-    eq "an unreadable rendered body: scope:pr-create" "scope:pr-create" "$(line step)"
-    eq "an unreadable rendered body: exit 11" "11" "$RC"
-    eq "an unreadable rendered body: no pr edit" "0" "$(calls edit)"
-
-    # The body /scope opened carries no run= line: the template's placeholders, as before.
-    setup coordinated
-    run --topic topic --exit full-run --intent stop --session s-opened
-    run --topic topic --exit full-run --intent continue --session s-opened
-    eq "no run= line: one pr edit" "1" "$(calls edit)"
-    jq -r '.[0].body' "$GHF/prs.json" >"$T/opened-new.md"
-    case "$(cat "$T/opened-new.md")" in
-        *"No node PR is open yet"*"# /execute renders"*) ok "no run= line: the template's PR Index and Merge Order placeholders" ;;
-        *) bad "no run= line: the template's PR Index and Merge Order placeholders" "$(cat "$T/opened-new.md")" ;;
-    esac
-    eq "no run= line: no store= or run= line is added" "0" "$(grep -cE '^(store|run)=' "$T/opened-new.md" | tr -d ' ')"
-fi
-
-echo "== a re-evaluation or abandonment publish leaves a rendered coordination PR as it is =="
-# Both exits write a plain scoping body; over a body /execute rendered, or one
-# cb_parse refuses, the publish stops with no edit and no published_intent.
-sed -e "s/@RUN@/$MINE/g" -e 's|@INDEXED@#32|docs/plans/PLAN-topic.md|' "$T/rendered.tmpl" >"$T/forced-bad.md"
-# The coordination body /scope opens, before any render: no store= or run= line.
-sed -e "s/@RUN@/$MINE/g" -e 's|@INDEXED@|docs/plans/PLAN-topic.md|' -e '/^store=/d' -e '/^run=/d' \
-    "$T/rendered.tmpl" >"$T/forced-opened.md"
-for x in re-evaluation abandonment-forced; do
-    for c in rendered:"$T/rendered.md" refused:"$T/forced-bad.md"; do
-        k="${c%%:*}"; f="${c#*:}"
-        if [ "$k" = rendered ]; then d="a rendered body"; else d="a body cb_parse refuses"; fi
-        setup coordinated
-        seed_pr "$P7" false me main stop
-        set_body "$P7" "$f"
-        mkdir -p "$STORE/s-$x-$k"; printf '%s' "$MINE" >"$STORE/s-$x-$k/run_id"
-        run --topic topic --exit "$x" --intent continue --session "s-$x-$k"
-        eq "$x over $d: scope:pr-create" "scope:pr-create" "$(line step)"
-        eq "$x over $d: exit 11" "11" "$RC"
-        eq "$x over $d: no pr edit, so it is never rewritten as a plain scoping body" "0" "$(calls edit)"
-        eq "$x over $d: no pr create" "0" "$(calls create)"
-        eq "$x over $d: no published_intent" "" "$(cat "$STORE/s-$x-$k/published_intent" 2>/dev/null)"
-        eq "$x over $d: publish_step recorded" "scope:pr-create" "$(cat "$STORE/s-$x-$k/publish_step" 2>/dev/null)"
-        jq -j --arg u "$P7" '.[] | select(.url == $u) | .body' "$GHF/prs.json" >"$T/forced-live.md"
-        if cmp -s "$f" "$T/forced-live.md"; then
-            ok "$x over $d: the body is unchanged"
+        "$(sed -n 1p "$T/old-new.md")"
+    no_tool_content "$x over an old-shape body" "$T/old-new.md"
+    two_parts "$x over an old-shape body" "$T/old-new.md"
+    if [ "$x" = full-run ]; then
+        if shirabe validate --coordination-body "$T/old-new.md" >/dev/null 2>&1; then
+            ok "full-run over an old-shape body: the plain body passes shirabe validate --coordination-body"
         else
-            bad "$x over $d: the body is unchanged" "$(diff "$f" "$T/forced-live.md")"
+            bad "full-run over an old-shape body: the plain body passes shirabe validate --coordination-body" \
+                "$(shirabe validate --coordination-body "$T/old-new.md" 2>&1 | tail -3)"
         fi
-        case "$k:$(cat "$T/err")" in
-            rendered:*"coordination PR /execute rendered"*"left as it is"*|refused:*"can't be read as a coordination body"*"leaves the PR as it is"*)
-                ok "$x over $d: the refusal says the PR is left as it is" ;;
-            *) bad "$x over $d: the refusal says the PR is left as it is" "$(cat "$T/err")" ;;
-        esac
-    done
-
-    # A coordination body with no run= line is rewritten as a plain scoping body, as before.
-    setup coordinated
-    seed_pr "$P7" false me main stop
-    set_body "$P7" "$T/forced-opened.md"
-    mkdir -p "$STORE/s-$x-opened"; printf '%s' "$MINE" >"$STORE/s-$x-opened/run_id"
-    run --topic topic --exit "$x" --intent continue --session "s-$x-opened"
-    eq "$x over a body with no run= line: exit 0" "0" "$RC"
-    eq "$x over a body with no run= line: one pr edit" "1" "$(calls edit)"
-    eq "$x over a body with no run= line: published_intent recorded" "continue" "$(cat "$STORE/s-$x-opened/published_intent" 2>/dev/null)"
-    jq -r --arg u "$P7" '.[] | select(.url == $u) | .body' "$GHF/prs.json" >"$T/forced-opened-new.md"
-    eq "$x over a body with no run= line: the live Part 1 is kept" \
-        "The coordination pull request for topic, which merges after every node pull request." \
-        "$(sed -n 1p "$T/forced-opened-new.md")"
-    eq "$x over a body with no run= line: the plain body's exit line" "$x" "$(sed -n 's/^exit=//p' "$T/forced-opened-new.md")"
-    eq "$x over a body with no run= line: no PR Index, Merge Order or declaration" "0" \
-        "$(grep -cE '^## (PR Index|Merge Order)$|coordination PR\*\*' "$T/forced-opened-new.md" | tr -d ' ')"
-
-    # A non-coordinated body is rewritten as before.
-    setup single-pr
-    seed_pr "$P7" false me main stop
-    run --topic topic --exit "$x" --intent continue --session "s-$x-plain"
-    eq "$x over a non-coordinated body: exit 0" "0" "$RC"
-    eq "$x over a non-coordinated body: one pr edit" "1" "$(calls edit)"
-    eq "$x over a non-coordinated body: published_intent recorded" "continue" "$(cat "$STORE/s-$x-plain/published_intent" 2>/dev/null)"
+    fi
+    eq "$x over an old-shape body: published_intent recorded" "continue" "$(cat "$STORE/s-old-$x/published_intent" 2>/dev/null)"
 done
+
+echo "== a session/ branch is pushed as docs/<topic>, the setting on or off =="
+for setting in off on; do
+    setup single-pr session/2618d079
+    : >"$T/git.log"
+    SHIRABE_HELD_PR=$setting GITLOG="$T/git.log" run --topic topic --exit full-run --intent continue --session "s-wt-$setting"
+    eq "session/, held $setting: exit 0" "0" "$RC"
+    eq "session/, held $setting: the local branch is left as niwa made it" "session/2618d079" "$(git -C "$R" symbolic-ref --short HEAD)"
+    eq "session/, held $setting: origin's docs/topic is HEAD" "$(git -C "$R" rev-parse HEAD)" "$(remote_sha docs/topic)"
+    eq "session/, held $setting: no session/ branch on origin" "" "$(git -C "$R" ls-remote origin 'refs/heads/session/*')"
+    eq "session/, held $setting: the pushed refspec" "push -q origin HEAD:refs/heads/docs/topic" "$(grep '^push' "$T/git.log")"
+    HITS=$(grep '^push' "$T/git.log" | grep 'session/'; grep 'session/' "$GHF/calls")
+    eq "session/, held $setting: session/ is in no git push and no gh argument" "" "$HITS"
+    if grep -q '^pr create .*--head docs/topic ' "$GHF/calls"; then
+        ok "session/, held $setting: gh pr create --head docs/topic"
+    else
+        bad "session/, held $setting: gh pr create --head docs/topic" "$(cat "$GHF/calls")"
+    fi
+    eq "session/, held $setting: the record holds docs/topic" "docs/topic" \
+        "$(jq -r .branch "$STORE/fleet-$FLEET/held/acme/widgets/100.json" 2>/dev/null)"
+    : >"$T/git.log"
+    SHIRABE_HELD_PR=$setting GITLOG="$T/git.log" run --topic topic --verify --session "s-wt-$setting"
+    eq "session/, held $setting: --verify passes" "0" "$RC"
+    eq "session/, held $setting: --verify reads origin's docs/topic" "ls-remote origin refs/heads/docs/topic" "$(grep '^ls-remote origin refs/heads/' "$T/git.log")"
+    eq "session/, held $setting: --verify names the PR" "https://github.com/acme/widgets/pull/100" "$(line pr)"
+done
+
+echo "== a local branch the check refuses stops before any push =="
+setup single-pr docs/topic-deadbeef12
+: >"$T/git.log"
+GITLOG="$T/git.log" run --topic topic --exit full-run --intent continue --session s-hex
+eq "a hexadecimal run: scope:push" "scope:push" "$(line step)"
+eq "a hexadecimal run: exit 10" "10" "$RC"
+eq "a hexadecimal run: the next= line names the work-named branch" "docs/topic" "$(line next)"
+eq "a hexadecimal run: nothing pushed" "" "$(grep '^push' "$T/git.log")"
+eq "a hexadecimal run: no gh write" "0" "$(( $(calls create) + $(calls edit) ))"
+
+CONTESTED_NEXT="origin's docs/topic is a branch this fleet can't tell is its own; a person deletes or adopts it by hand, and the fleet takes another unit"
+echo "== contested: origin already has the branch and the record doesn't hold it =="
+setup single-pr
+git -C "$R" push -q origin HEAD~1:refs/heads/docs/topic
+BEFORE=$(remote_sha docs/topic)
+: >"$T/git.log"
+SHIRABE_HELD_PR=on GITLOG="$T/git.log" run --topic topic --exit full-run --intent continue --session s-contest-a
+eq "contested (exists): exit 12" "12" "$RC"
+eq "contested (exists): step=scope:push" "scope:push" "$(line step)"
+eq "contested (exists): result=contested" "contested" "$(line result)"
+eq "contested (exists): contested=docs/topic" "docs/topic" "$(line contested)"
+eq "contested (exists): the next= line" "$CONTESTED_NEXT" "$(line next)"
+eq "contested (exists): origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
+eq "contested (exists): no git push" "" "$(grep '^push' "$T/git.log")"
+eq "contested (exists): no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+eq "contested (exists): publish_step recorded" "scope:push" "$(cat "$STORE/s-contest-a/publish_step" 2>/dev/null)"
+
+echo "== contested: origin rejects the push on a branch the record doesn't hold =="
+setup single-pr
+git -C "$R" checkout -q -b other main
+printf 'other\n' >"$R/other.md"; git -C "$R" add other.md; git -C "$R" commit -q -m other
+git -C "$R" push -q origin other:refs/heads/docs/topic
+git -C "$R" checkout -q docs/topic
+BEFORE=$(remote_sha docs/topic)
+: >"$T/git.log"; : >"$T/hide-once"
+SHIRABE_HELD_PR=on GITLOG="$T/git.log" GIT_HIDE_ONCE="$T/hide-once" run --topic topic --exit full-run --intent continue --session s-contest-b
+eq "contested (rejected): exit 12" "12" "$RC"
+eq "contested (rejected): contested=docs/topic" "docs/topic" "$(line contested)"
+eq "contested (rejected): the next= line" "$CONTESTED_NEXT" "$(line next)"
+eq "contested (rejected): one push, refused" "1" "$(grep -c '^push' "$T/git.log" | tr -d ' ')"
+eq "contested (rejected): origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
+eq "contested (rejected): no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+
+echo "== behind: origin rejects the push on a branch the record holds =="
+setup single-pr
+git -C "$R" checkout -q -b other main
+printf 'other\n' >"$R/other.md"; git -C "$R" add other.md; git -C "$R" commit -q -m other
+git -C "$R" push -q origin other:refs/heads/docs/topic
+git -C "$R" checkout -q docs/topic
+BEFORE=$(remote_sha docs/topic)
+mkdir -p "$STORE/s-behind"; printf '%s' "$FLEET" >"$STORE/s-behind/fleet_id"
+held_entry 7
+SHIRABE_HELD_PR=on run --topic topic --exit full-run --intent continue --session s-behind
+eq "behind: exit 10" "10" "$RC"
+eq "behind: result=behind" "behind" "$(line result)"
+case "$(line next)" in "fetch origin's docs/topic"*) ok "behind: the next= line says to fetch and rebase" ;; *) bad "behind: the next= line says to fetch and rebase" "$OUT" ;; esac
+eq "behind: origin's branch unchanged" "$BEFORE" "$(remote_sha docs/topic)"
+eq "behind: no gh pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+
+echo "== held mode: the session holds an issue in this repository =="
+# A held-check.sh stand-in: HELD_CHECK_RC (default 0) and its lines.
+cat >"$SHIM/held-check" <<'CHK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GHF/held-check.calls"
+case "${HELD_CHECK_RC:-0}" in
+    0) printf 'state=held\n' ;;
+    4) printf 'state=withdrawn\nyielded_to=acme/widgets#5\nnext=take another unit\n'; exit 4 ;;
+    *) printf 'next=check gh auth status\n'; exit 2 ;;
+esac
+CHK
+chmod +x "$SHIM/held-check"
+# held_setup <session> [mode] -- origin's docs/topic is main plus the take's
+# empty start commit, the fleet holds PR 7 on it as a draft whose body is the
+# take's, and the session holds acme/widgets#12. Sets SC, the start commit.
+held_setup() {
+    setup "${2:-single-pr}"
+    SC=$(git -C "$R" commit-tree "main^{tree}" -p main -m "chore: start work on #12")
+    git -C "$R" push -q origin "$SC:refs/heads/docs/topic"
+    jq '. + [{url: "https://github.com/acme/widgets/pull/7", number: 7, state: "OPEN", isCrossRepository: false,
+              author: {login: "me"}, baseRefName: "main", headRefName: "docs/topic", isDraft: true,
+              body: "Closes #12.\n\nThe description is written when there is work to show."}]' \
+        "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
+    held_entry 7
+    mkdir -p "$STORE/$1"
+    printf '%s' "$FLEET" >"$STORE/$1/fleet_id"
+    printf '%s' "acme/widgets#12" >"$STORE/$1/held_issue"
+}
+hrun() { HELD_CHECK_BIN="$SHIM/held-check" SHIRABE_HELD_PR=on run "$@"; }
+
+held_setup s-hm
+hrun --topic topic --exit full-run --intent continue --session s-hm
+eq "held: exit 0" "0" "$RC"
+eq "held: pr= is the held pull request" "https://github.com/acme/widgets/pull/7" "$(line pr)"
+eq "held: no pr create" "0" "$(calls create)"
+eq "held: one pr edit" "1" "$(calls edit)"
+eq "held: held-check ran on the pull request" "--pr acme/widgets#7 --session s-hm" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
+if git -C "$R" merge-base --is-ancestor "$SC" HEAD; then ok "held: HEAD was rebased onto the start commit"; else bad "held: HEAD was rebased onto the start commit" "$(git -C "$R" log --oneline)"; fi
+eq "held: origin's docs/topic is HEAD" "$(git -C "$R" rev-parse HEAD)" "$(remote_sha docs/topic)"
+HB=$(jq -r '.[0].body' "$GHF/prs.json")
+P1=$(awk '/^---$/ { exit } { print }' <<<"$HB")
+case "$P1" in *"Closes #12."*) ok "held: Part 1 keeps the closing line" ;; *) bad "held: Part 1 keeps the closing line" "$HB" ;; esac
+case "$HB" in *"The description is written when there is work to show."*) bad "held: the take's placeholder is replaced" "$HB" ;; *) ok "held: the take's placeholder is replaced" ;; esac
+eq "held: still a draft on a single-pr run" "true" "$(jq -r '.[0].isDraft' "$GHF/prs.json")"
+hrun --topic topic --exit full-run --intent continue --session s-hm
+eq "held: a re-run exits 0" "0" "$RC"
+eq "held: a re-run still creates nothing" "0" "$(calls create)"
+
+held_setup s-hm-multi multi-pr
+hrun --topic topic --exit full-run --intent continue --session s-hm-multi
+eq "held, multi-pr: exit 0" "0" "$RC"
+eq "held, multi-pr: one pr ready" "1" "$(calls ready)"
+eq "held, multi-pr: marked ready" "false" "$(jq -r '.[0].isDraft' "$GHF/prs.json")"
+eq "held, multi-pr: no pr create" "0" "$(calls create)"
+
+held_setup s-hm-none
+printf '[]' >"$GHF/prs.json"
+rm -f "$STORE/fleet-$FLEET/held/acme/widgets/7.json"
+hrun --topic topic --exit full-run --intent continue --session s-hm-none
+eq "held, none recorded: exit 11" "11" "$RC"
+case "$(line next)" in "take the unit again at /scope's setup"*) ok "held, none recorded: the next= line" ;; *) bad "held, none recorded: the next= line" "$OUT" ;; esac
+eq "held, none recorded: nothing pushed" "$SC" "$(remote_sha docs/topic)"
+eq "held, none recorded: no pr create" "0" "$(calls create)"
+
+held_setup s-hm-yield
+HELD_CHECK_RC=4 hrun --topic topic --exit full-run --intent continue --session s-hm-yield
+eq "held, withdrew: exit 11" "11" "$RC"
+eq "held, withdrew: yielded_to=" "acme/widgets#5" "$(line yielded_to)"
+eq "held, withdrew: nothing pushed" "$SC" "$(remote_sha docs/topic)"
+eq "held, withdrew: no pr create or edit" "0" "$(( $(calls create) + $(calls edit) ))"
+
+held_setup s-hm-conflict
+CC=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q -b clash main
+mkdir -p "$R/docs/plans"; printf 'other\n' >"$R/docs/plans/PLAN-topic.md"
+git -C "$R" add docs && git -C "$R" commit -q -m "docs: another plan"
+git -C "$R" push -q -f origin clash:refs/heads/docs/topic
+CLASH=$(git -C "$R" rev-parse HEAD)
+git -C "$R" checkout -q docs/topic
+hrun --topic topic --exit full-run --intent continue --session s-hm-conflict
+eq "held, conflict: exit 10" "10" "$RC"
+case "$(line next)" in "rebase this branch onto origin's docs/topic"*) ok "held, conflict: the next= line" ;; *) bad "held, conflict: the next= line" "$OUT" ;; esac
+eq "held, conflict: origin unchanged" "$CLASH" "$(remote_sha docs/topic)"
+eq "held, conflict: HEAD unchanged" "$CC" "$(git -C "$R" rev-parse HEAD)"
+if [ -d "$R/.git/rebase-merge" ] || [ -d "$R/.git/rebase-apply" ]; then bad "held, conflict: the rebase is undone"; else ok "held, conflict: the rebase is undone"; fi
+
+# An issue in another repository, or the setting off: the ordinary publish.
+held_setup s-hm-cross
+printf '%s' "acme/other#3" >"$STORE/s-hm-cross/held_issue"
+hrun --topic topic --exit full-run --intent continue --session s-hm-cross
+eq "held issue elsewhere: no held-check" "" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
+held_setup s-hm-off
+HELD_CHECK_BIN="$SHIM/held-check" SHIRABE_HELD_PR=off run --topic topic --exit full-run --intent continue --session s-hm-off
+eq "setting off: no held-check" "" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
 
 echo "== usage =="
 setup single-pr

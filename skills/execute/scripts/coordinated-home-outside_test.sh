@@ -90,14 +90,9 @@ ctx() { cat "$CASE/ctx/$S/$1" 2>/dev/null; }
 
 # --- coord_setup ------------------------------------------------------------------
 
-# A new run's session has no run_id before setup (one there would be a
-# carried id, which makes the start a recovery); the case's fixed id is
-# written over the minted one after it.
-rm -f "$CASE/ctx/$S/run_id"
 (cd "$HOMEDIR" && bash "$SCRIPT_DIR/record-coord-setup.sh" --session "$S" --plan docs/plans/PLAN-t.md \
     >"$CASE/setup.out" 2>"$CASE/setup.err")
 RC=$?
-printf '%s' "$RUN" > "$CASE/ctx/$S/run_id"
 if [ "$RC" -eq 0 ] && [ "$(ctx repos)" = "$NODE_REPO" ] && [ "$(ctx home_repo)" = "$HOME_REPO" ] \
     && grep -qx record=new "$CASE/setup.out"; then
     pass "coord_setup records repos=$NODE_REPO and home_repo=$HOME_REPO on a new run"
@@ -113,10 +108,8 @@ REPOS=$(ctx repos)
 
 TASKS=$(bash "$PLAN_TO_TASKS" "$PLAN" 2>/dev/null)
 node_issues() { printf '%s' "$TASKS" | jq -r --arg n "$1" '.[] | select(.name == $n) | .vars.ISSUES'; }
-index_number() { # index_number <node> -- the PR number the coordination PR's index names
-    local body
-    body=$(jq -r '.prs[] | select(.repo == "acme/repo-a" and .number == 10) | .body' "$DB")
-    sed -n "/^- $1 | [^:]*:[^#]*#\\([0-9]*\\) .*/{s//\\1/p;q;}" <<<"$body"
+index_number() { # index_number <node> -- the PR number the run record holds for <node>
+    ctx "run/node/$1" | jq -r '.pr // empty'
 }
 
 ACTIONS=""
@@ -253,9 +246,9 @@ NODE_REFS=$(git ls-remote --heads "$NODEDIR.origin.git" | awk '{print $2}' | sor
 # --- the index --------------------------------------------------------------------
 
 BODY=$(jq -r '.prs[] | select(.repo == "acme/repo-a" and .number == 10) | .body' "$DB")
-if ! grep -Eq '^- coordination \||acme/repo-a:[^#]*#10' <<<"$BODY" \
-    && [ "$(printf '%s\n' "$BODY" | grep -Ec '^- pr-repo-b-(core|cli) \| acme/repo-b:')" -eq 2 ]; then
-    pass "the index names acme/repo-b for both nodes and has no entry for the coordination PR"
+if ! grep -Eq 'acme/repo-a#10' <<<"$BODY" \
+    && [ "$(printf '%s\n' "$BODY" | grep -Ec '^- acme/repo-b#[0-9]+ \(')" -eq 2 ]; then
+    pass "the body lists acme/repo-b's PR for both nodes and has no line for the coordination PR"
 else
     fail "the index: $(printf '%s\n' "$BODY" | grep '^- ')"
 fi

@@ -90,6 +90,11 @@ printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
 chmod +x "$T/claude-cli"
 export DC_CLAUDE_CLI="$T/claude-cli"
 unset CLAUDE_CODE_SESSION_ID NIWA_BIN
+# Run from the scratch directory, outside any niwa workspace: a record read
+# opens worker-join.sh's step, which takes the workspace root above the
+# current directory, and a checkout inside a real workspace would have it list
+# that workspace through the fake niwa above.
+cd "$T" || exit 1
 
 SR=coordinate-roadmap-plugin-system-20260926T070000Z
 export RS_SESSION=$SR
