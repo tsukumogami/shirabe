@@ -914,7 +914,7 @@ gitq() {
 # read, ends the pass as a could-not-check (exit 5): nothing is discarded and
 # the unit is asked again later.
 account_and_discard() {
-    local pd acc="" un="" unc="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
+    local shared pd acc="" un="" unc="" bundles="" line kind repo branch path d reason n sha st oid ph lh rowbranch rowrepo
     "$KOTO" context get "$SESSION" coord/teardown_answer.json >"$T/held.json" 2>/dev/null || incomplete "the stored answer could not be read"
     bash "${DC_RECORD_HOLDING:-$HERE/state-holding.sh}" --read --topic "$TOPIC" --session "$SESSION" >"$T/row.json" 2>/dev/null || : >"$T/row.json"
     rowbranch=$(jq -r '.branch // ""' "$T/row.json" 2>/dev/null)
@@ -941,6 +941,9 @@ account_and_discard() {
             ((.kind // "item") | tostring) ]
         | join("\u001f")' "$T/held.json" 2>/dev/null | awk '!seen[$0]++' >"$T/items"
     [ -s "$T/items" ] || kept "the held answer names no item this pass can read"
+    # Two held clone paths that share a last part can't be told apart by the
+    # unit's record, which names a repository by its bare name.
+    shared=$(awk -F'\037' '$2 != "" { n = split($2, p, "/"); if (!(($2) in seen)) { seen[$2] = 1; c[p[n]]++ } } END { for (k in c) if (c[k] > 1) printf "%s ", k }' "$T/items")
     while IFS=$'\037' read -r kind repo branch path rawkind; do
         rawkind=$(printf '%s' "$rawkind" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-60)
         local name="$rawkind in ${repo:-?}${branch:+ on $branch}${path:+ ($path)}"
@@ -949,6 +952,7 @@ account_and_discard() {
         if ! dc_valid_repo_rel "$repo"; then
             un="${un:+$un; }$name"; continue
         fi
+        case " $shared " in *" ${repo##*/} "*) un="${un:+$un; }$name"; continue ;; esac
         case "$kind" in
             commits)
                 d="$IPATH/$repo"
@@ -1011,7 +1015,7 @@ account_and_discard() {
         mkdir -p "$ARCH/bundles" || incomplete "cannot create the archive's bundles directory"
         for b in $bundles; do
             repo=${b%%:*}; branch=${b#*:}
-            bname=${repo##*/}
+            bname=$(dc_bundle_name "$repo")
             if gitq "$IPATH/$repo" bundle create "$ARCH/bundles/$bname.bundle" "refs/heads/$branch" >"$T/bundle.out" 2>&1 \
                 && gitq "$IPATH/$repo" bundle verify "$ARCH/bundles/$bname.bundle" >/dev/null 2>&1; then
                 blist="$blist $bname"

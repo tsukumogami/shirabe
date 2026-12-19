@@ -199,7 +199,7 @@ if [ "$DISCARD" = 1 ]; then
     MISSING=""
     while IFS= read -r b; do
         [ -n "$b" ] || continue
-        grep -Eq '^[A-Za-z0-9_.-]+$' <<<"$b" || { MISSING="$MISSING $b"; continue; }
+        grep -Eq '^[A-Za-z0-9_.~-]+$' <<<"$b" || { MISSING="$MISSING $b"; continue; }
         [ -s "$ARCHIVE/bundles/$b.bundle" ] && [ ! -L "$ARCHIVE/bundles/$b.bundle" ] || MISSING="$MISSING $b"
     done < <(jq -r '(.bundles // [])[]' "$T/judgment.json")
     if [ -n "$MISSING" ]; then
@@ -228,6 +228,11 @@ qanswer() {
         def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
         def cnc($w): {answer: "could-not-check", why: $w, checks: []};
         def fams: ["scan", "hand", "gate", "session", "liveness"];
+        # A cap that cuts, or a field of a shape not read, drops something the
+        # held items would have named: truncated says so.
+        def bad_paths: (.paths // []) | if type != "array" then true else length > 20 end;
+        def bad_items: (.items // []) | if type != "array" then true else (length > 50 or any(.[]; type != "object")) end;
+        def bad_sessions: (.sessions // []) | if type != "array" then true else (length > 20 or any(.[]; type != "string")) end;
         def shown: .[0:50] | map({check: (.check | clean), answer: .answer, evidence: ((.evidence // "") | if type == "string" then clean else "" end),
             paths: ((.paths // []) | if type == "array" then (.[0:20] | map(clean)) else [] end),
             items: ((.items // []) | if type == "array" then (.[0:50] | map(select(type == "object") | {repo: ((.repo // "") | clean), kind: ((.kind // "") | clean), branch: ((.branch // "") | clean)})) else [] end),
@@ -249,7 +254,8 @@ qanswer() {
                     (if ($c | length) > 0 then cnc("niwa said removed beside named checks")
                     else {answer: "removed", why: "niwa answered removable", checks: []} end)
                 elif $u.removal_answer == "held" and (($c | any(.answer == "held")) | not) then cnc("niwa said held and names no held check")
-                else {answer: $u.removal_answer, why: "niwa kept the instance: \($c | length) check(s) named", checks: ($c | shown)} end
+                else {answer: $u.removal_answer, why: "niwa kept the instance: \($c | length) check(s) named", checks: ($c | shown),
+                    truncated: ((($c | length) > 50) or ($c | any(bad_paths or bad_items or bad_sessions)))} end
             end
         end' "$T/qout" 2>/dev/null
 }
@@ -278,7 +284,9 @@ if [ "$DISCARD" = 0 ]; then
                   elif ($c.sessions | length) > 0 then ($c.sessions | map({repo: "", kind: "session", session: ., detail: $d}))
                   else [{repo: "", kind: $c.check, detail: $d}] end;
             {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: "removal-question",
-             losses: (if .answer == "held" then (.checks | map(select(.answer == "held") | items) | add // []) else [] end), checks: .checks}' "$T/qverdict" >"$T/answer.json"
+             losses: (if .answer == "held" then ((.checks | map(select(.answer == "held") | items) | add // [])
+                 + (if (.truncated // false) then [{repo: "", kind: "truncated", detail: "niwa named more than this pass keeps, so the list is incomplete"}] else [] end)) else [] end),
+             checks: .checks}' "$T/qverdict" >"$T/answer.json"
         ANSWER=$(jq -r '.answer' "$T/answer.json")
         WHY=$(jq -r '.why' "$T/answer.json")
         jq -r '.checks[] | "  check \(.check): \(.answer): \(.paths | join(", "))"' "$T/answer.json" | while IFS= read -r line; do say "$line"; done

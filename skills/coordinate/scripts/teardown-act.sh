@@ -388,11 +388,15 @@ if [ ! -s "$T/items" ]; then
 fi
 
 PUSHED=""
+# The last parts that more than one held clone path shares.
+SHARED=$(awk -F'\037' '($1 == "dirty" || $1 == "commits") && $2 != "" { n = split($2, p, "/"); if (!(($2) in seen)) { seen[$2] = 1; c[p[n]]++ } } END { for (k in c) if (c[k] > 1) printf "%s ", k }' "$T/items")
 while IFS=$'\037' read -r CLASS REPO BRANCH SESS; do
     case "$CLASS" in
         session)
+            # niwa lists a session by its full id, a UUID whose first eight
+            # characters are the job's short id.
             if [ -n "$SESS" ] && { [ "$SESS" = "$INSTANCE" ] || [ "$SESS" = "$IPATH" ] || [ "$SESS" = "$SID" ] || [ "$SESS" = "$JOB" ] \
-                || { [ -n "$JOB" ] && [ "$SESS" = "${JOB:0:8}" ]; }; }; then
+                || { [ -n "$JOB" ] && { [ "$SESS" = "${JOB:0:8}" ] || { [ "${SESS:0:8}" = "$JOB" ] && grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' <<<"$SESS"; }; }; }; }; then
                 if (cd "$ROOT" && dc_with_deadline "$ACT_SECS" "$NIWA" stop "$INSTANCE" </dev/null) >"$T/stop.out" 2>&1; then
                     note_act "stopped the unit's own session in $INSTANCE with niwa stop"
                 else
@@ -406,6 +410,12 @@ while IFS=$'\037' read -r CLASS REPO BRANCH SESS; do
                 note_no "a held item names a repository this pass does not act on"
                 continue
             fi
+            # The unit's record names a repository by its bare name, so two held
+            # clones that share a last part can't be told apart by it.
+            case " $SHARED " in *" ${REPO##*/} "*)
+                note_no "two held repositories are both named ${REPO##*/}, and the unit's record can't say which is its own"
+                continue ;;
+            esac
             if ! D=$(clone_dir "$REPO"); then
                 note_no "$REPO has no clone under $INSTANCE"
                 continue

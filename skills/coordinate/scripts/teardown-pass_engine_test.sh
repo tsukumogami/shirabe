@@ -168,7 +168,7 @@ case "$1" in
             echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
         }
         held() {
-            jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed commits", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
+            jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
             exit 1
         }
         case "$mode" in

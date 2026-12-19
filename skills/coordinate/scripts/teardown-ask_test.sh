@@ -114,6 +114,8 @@ case "$1" in
                 {check: "scan", paths: ["tools/app"], evidence: "tools/app: branch feat/z could not be checked", items: [{repo: "tools/app", kind: "unverified", branch: "feat/z"}], answer: "could-not-check", due: false},
                 {check: "session", paths: [], evidence: "a session is running", sessions: ["4b3597d2-6184-4a48-9e0a-000000000001", "4b3597d2-6184-4a48-9e0a-000000000002"], answer: "held", due: false},
                 {check: "scan", paths: ["old"], evidence: "old: 1 modified or staged file: a (an older niwa: no items)", answer: "held", due: false}]}')" ;;
+            many-items) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: ["tools/app"], items: [range(60) | {repo: "tools/app\(.)", kind: "dirty"}]}]}')" ;;
+            many-sessions) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "session", answer: "held", paths: [], sessions: [range(25) | "4b3597d2-6184-4a48-9e0a-0123456789\(. + 10)"]}]}')" ;;
             many) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [range(60) | {check: "c\(.)", answer: "held", paths: [range(30) | "p\(.)"]}]}')" ;;
             unknown-word) doc '{instance: "tsuku+w5", reached: true, removal_answer: "reap", checks: []}' ;;
             two-units) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [$U, $U]}" ;;
@@ -150,7 +152,7 @@ case "$1" in
             success-bad-status) removed; echo '{"schema":"niwa.cleanup/v1","records":[],"removal_answer":"removed"}'; exit 3 ;;
             empty) exit 3 ;;
             held)
-                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
             partial-ok)
                 rm -rf "$IP"; echo '[]' >"$STUB/niwa.json"; echo '[]' >"$STUB/agents.json"
                 echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"cleanup-incomplete","detail":"the on-reap command failed","records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"failed","reason":"kept for niwa reap"}],"removal_answer":"could-not-check"}'; exit 1 ;;
@@ -278,7 +280,7 @@ setup held
 pass
 eq "the pass exits 2" 2 "$RC"
 case "$LAST" in *"incomplete at ask: held"*) ok "the last line says held at ask" ;; *) bad "the last line says held at ask" "$LAST" ;; esac
-eq "the stored answer keeps the held item" "held 1 unpushed commits" \
+eq "the stored answer keeps the held item" "held 1 unpushed" \
     "$(jq -r '"\(.answer) \(.losses | length) \(.losses[0].kind)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 left_live "held"
 
@@ -334,6 +336,7 @@ eq "  ... its last line says held" "teardown-ask: held:" "$(tail -n 1 "$T/ask.ou
 
 asked many
 eq "a long answer: the stored checks are the first 50, each with the first 20 paths" "50 20 c49" "$(jq -r '"\(.checks | length) \(.checks[0].paths | length) \(.checks[-1].check)"' "$STORED")"
+eq "a long answer: a truncated item with no repo keeps the unit's list from looking complete" "truncated  1" "$(jq -r '[.losses[] | select(.kind == "truncated")] | "\(.[0].kind) \(.[0].repo) \(length)"' "$STORED")"
 (cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
 eq "  ... and 50 check lines are printed" 50 "$(grep -c '^teardown-ask:   check ' "$T/ask.out")"
 
@@ -347,6 +350,13 @@ eq "the held checks become items from their structured fields, never from eviden
     '|repository||;|repository||;tools/app|dirty||;tools/app|untracked||;tools/app|local-only|unpushed-work|;tools/app|stash||;tools/lib|unlanded|fix/x|;|session||4b3597d2-6184-4a48-9e0a-000000000001;|session||4b3597d2-6184-4a48-9e0a-000000000002;|scan||' \
     "$(jq -r '[.losses[] | "\(.repo)|\(.kind)|\(.branch // "")|\(.session // "")"] | join(";")' "$STORED")"
 eq "  ... the could-not-check check is no item" 10 "$(jq '.losses | length' "$STORED")"
+
+asked many-items
+eq "more than 50 items in a check: the 50 kept and a truncated item" "51 1" "$(jq -r '"\(.losses | length) \([.losses[] | select(.kind == "truncated")] | length)"' "$STORED")"
+asked many-sessions
+eq "more than 20 sessions in a check: the 20 kept and a truncated item" "21 1" "$(jq -r '"\(.losses | length) \([.losses[] | select(.kind == "truncated")] | length)"' "$STORED")"
+asked items
+eq "an answer within every cap names no truncated item" 0 "$(jq -r '[.losses[] | select(.kind == "truncated")] | length' "$STORED")"
 
 echo "== a could-not-check question answer =="
 asked cnc

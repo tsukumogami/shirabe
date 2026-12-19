@@ -94,9 +94,17 @@ case "$1" in
         # its branch until an act marked $STUB/acted, `held-sticky` always.
         qm=$(cat "$STUB/qmode" 2>/dev/null || echo removed)
         if [ "$qm" = held-sticky ] || { [ "$qm" = held ] && [ ! -e "$STUB/acted" ]; }; then
-            # Shaped like a real niwa.verdicts/v1 scan check: structured items,
-            # the repo relative to the instance ($STUB/qrepo, default widgets).
-            jq -nc --arg n "$last" --arg r "$(cat "$STUB/qrepo" 2>/dev/null || echo widgets)" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: [$r], evidence: "\($r): branch feat/w5: 1 commit ahead of origin", items: [{repo: $r, kind: "unpushed", branch: "feat/w5"}], due: false}]}]}'
+            # Shaped like a real niwa.verdicts/v1 document: a scan check per
+            # repo with structured items (the repo relative to the instance,
+            # $STUB/qrepo, default widgets); or a session check with the id in
+            # $STUB/qsession; or, with $STUB/qnoitems, scan checks that carry
+            # no items, as an older niwa's do.
+            jq -nc --arg n "$last" --arg repos "$(cat "$STUB/qrepo" 2>/dev/null || echo widgets)" --arg sess "$(cat "$STUB/qsession" 2>/dev/null)" --argjson noitems "$([ -e "$STUB/qnoitems" ] && echo true || echo false)" '
+                ($repos | split(" ") | map(select(. != ""))) as $rs
+                | (if $sess != "" then [{check: "session", answer: "held", paths: [], evidence: "a session is running", sessions: [$sess], due: false}]
+                   else ($rs | map(. as $r | {check: "scan", answer: "held", paths: [$r], evidence: "\($r): branch feat/w5: 1 commit ahead of origin", due: false}
+                        + (if $noitems then {} else {items: [{repo: $r, kind: "unpushed", branch: "feat/w5"}]} end))) end) as $cs
+                | {schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "held", checks: $cs}]}'
             exit 0
         fi
         jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
@@ -229,10 +237,10 @@ left_held() {
     eq "$1: the row stays in the record" w5 "$(rows)"
 }
 
-LOSS_COMMITS='{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}'
+LOSS_COMMITS='{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w5"}'
 
 
-LOSS_COMMITS='{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}'
+LOSS_COMMITS='{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w5"}'
 defects() { grep '^Teardown defect:' "$STUB/entries" 2>/dev/null; }
 kept_entries() { grep '^Teardown kept:' "$STUB/entries" 2>/dev/null; }
 # prhead: the pull request's head is the branch's head (the merged diff carries
@@ -249,7 +257,7 @@ cnt() { jq -r .count "$KOTO_STORE/context/$SR/coord/teardown_retry/tsuku_w5.json
 echo "== a fully accounted held unit is discarded and its row retired =="
 setup acme/widgets "$LOSS_COMMITS"
 jq -nc '{repo:"widgets",kind:"stash",detail:"1 stash"}' >>"$STUB/loss"
-jq -nc '{repo:"widgets",kind:"untracked files",detail:"2 untracked files"}' >>"$STUB/loss"
+jq -nc '{repo:"widgets",kind:"untracked",detail:"2 untracked files"}' >>"$STUB/loss"
 reset_coord
 clone widgets
 prhead
@@ -306,6 +314,65 @@ pass
 eq "a repo path with .. gets no act and no cleanup" "0 0" "$(grep -c '^niwa release' "$STUB/log") $(cleanup_calls)"
 rm -f "$STUB/qrepo"
 
+echo "== a group/repo clone is bundled under its whole path =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone tools/widgets
+"$REAL_GIT" -C "$IP/tools/widgets" rev-parse refs/heads/feat/w5 >"$STUB/pr_head"
+echo removed >"$STUB/mode"
+echo held-sticky >"$STUB/qmode"
+echo tools/widgets >"$STUB/qrepo"
+pass
+eq "the pass is done after the accounting and the forced ask" "0 teardown-pass: done $ARCHD" "$RC $LAST"
+[ -s "$ARCHD/bundles/tools~widgets.bundle" ] && ok "  ... the bundle is named from the whole path" || bad "  ... the bundle is named from the whole path" "$(ls -R "$ARCHD" 2>&1 | head)"
+eq "  ... the judgment names that bundle" "tools~widgets" "$(jq -r '.bundles | join(" ")' "$KOTO_STORE/context/$SR/coord/teardown_judgment.json")"
+
+echo "== two clones sharing a last part in different groups are not acted on =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone a/widgets
+clone b/widgets
+"$REAL_GIT" -C "$IP/a/widgets" rev-parse refs/heads/feat/w5 >"$STUB/pr_head"
+echo removed >"$STUB/mode"
+echo held >"$STUB/qmode"
+echo "a/widgets b/widgets" >"$STUB/qrepo"
+pass
+eq "the pass exits 2: nothing acted on, nothing removed" 2 "$RC"
+eq "  ... no release, no push, no cleanup" "0 0 0" "$(grep -c '^niwa release' "$STUB/log") $(grep -c ' push ' "$STUB/gitlog") $(cleanup_calls)"
+case "$(cat "$STUB/entries")" in *"two held repositories are both named widgets"*) ok "  ... the record says the two share a name" ;; *) bad "  ... the record says the two share a name" "$(cat "$STUB/entries")" ;; esac
+left_held "same-named clones"
+
+echo "== a question-derived session item reaches niwa stop, for the unit's own session only =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+echo removed >"$STUB/mode"
+echo held >"$STUB/qmode"
+echo "4b3597d2-6184-4a48-9e0a-0123456789ab" >"$STUB/qsession"
+pass
+eq "the unit's own session id (a full UUID of its job): stopped, then asked again, then done" "0 1" "$RC $(grep -c '^niwa stop' "$STUB/log")"
+eq "  ... in order: stop, cleanup" "stop cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+echo removed >"$STUB/mode"
+echo held >"$STUB/qmode"
+echo "deadbeef-6184-4a48-9e0a-0123456789ab" >"$STUB/qsession"
+pass
+eq "another session's id: no stop, no cleanup, the unit kept" "2 0 0" "$RC $(grep -c '^niwa stop' "$STUB/log") $(cleanup_calls)"
+left_held "another session"
+
+echo "== a check with no items (an older niwa) gets no act and no cleanup =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone widgets
+prhead
+echo removed >"$STUB/mode"
+echo held >"$STUB/qmode"
+: >"$STUB/qnoitems"
+pass
+eq "the pass exits 2" 2 "$RC"
+eq "  ... no act ran (no release, stop or push) and cleanup was never called" "0 0 0 0" "$(grep -c '^niwa release' "$STUB/log") $(grep -c '^niwa stop' "$STUB/log") $(grep -c ' push ' "$STUB/gitlog") $(cleanup_calls)"
+left_held "no items"
+
 echo "== a question still held after the acts goes on to the accounting, never to cleanup =="
 setup acme/widgets "$LOSS_COMMITS"
 reset_coord
@@ -322,7 +389,7 @@ left_held "still-held question"
 echo "== a file list that can't be refreshed proves nothing scratch =="
 setup acme/widgets "$LOSS_COMMITS"
 jq -nc '{repo:"widgets",kind:"stash",detail:"1 stash"}' >>"$STUB/loss"
-jq -nc '{repo:"widgets",kind:"untracked files",detail:"2 untracked files"}' >>"$STUB/loss"
+jq -nc '{repo:"widgets",kind:"untracked",detail:"2 untracked files"}' >>"$STUB/loss"
 reset_coord
 clone widgets
 prhead
@@ -355,7 +422,7 @@ echo "== a file list that may be cut short proves nothing scratch =="
 for cap in prs files; do
     setup acme/widgets "$LOSS_COMMITS"
     jq -nc '{repo:"widgets",kind:"stash",detail:"1 stash"}' >>"$STUB/loss"
-    jq -nc '{repo:"widgets",kind:"untracked files",detail:"2 untracked files"}' >>"$STUB/loss"
+    jq -nc '{repo:"widgets",kind:"untracked",detail:"2 untracked files"}' >>"$STUB/loss"
     reset_coord
     clone widgets
     prhead
@@ -387,7 +454,7 @@ eq "RESULT says kept" "kept at ask" "$(printf '%s' "$RES" | cut -c1-11)"
 left_held "kept"
 K=$(kept_entries)
 eq "one Teardown kept finding" 1 "$(printf '%s\n' "$K" | grep -c .)"
-case "$K" in *"unpushed commits in widgets on feat/w5"*) ok "  ... naming the unaccounted commits" ;; *) bad "  ... naming the unaccounted commits" "$K" ;; esac
+case "$K" in *"unpushed in widgets on feat/w5"*) ok "  ... naming the unaccounted commits" ;; *) bad "  ... naming the unaccounted commits" "$K" ;; esac
 case "$K" in *"stash in widgets"*) bad "  ... and not the stash, which is scratch" "$K" ;; *) ok "  ... and not the stash, which is scratch" ;; esac
 eq "no defect" 0 "$(defects | grep -c .)"
 [ ! -d "$ARCHD/bundles" ] && ok "nothing was bundled" || bad "nothing was bundled" "$(ls "$ARCHD/bundles")"
@@ -397,7 +464,7 @@ pass
 eq "a rerun exits 4 again" 4 "$RC"
 eq "  ... and adds no second finding" 1 "$(kept_entries | grep -c .)"
 # An untracked file the record lists as a deliverable is no scratch.
-setup acme/widgets '{"repo":"widgets","kind":"untracked files","detail":"1 file","path":"notes.txt"}'
+setup acme/widgets '{"repo":"widgets","kind":"untracked","detail":"1 file","path":"notes.txt"}'
 reset_coord
 clone widgets
 prhead

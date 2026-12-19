@@ -229,7 +229,7 @@ left_held() {
     eq "$1: the row stays in the record" w5 "$(rows)"
 }
 
-LOSS_COMMITS='{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}'
+LOSS_COMMITS='{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w5"}'
 
 echo "== a held branch whose pull request merged is released =="
 setup acme/widgets "$LOSS_COMMITS"
@@ -244,7 +244,7 @@ case "$(entries)" in *"released feat/w5 of widgets"*"merged pull request acme/wi
 retire; eq "  ... and --retire takes the row out" "0 []" "$? [$(rows)]"
 
 echo "== a held unpushed commit with no merged pull request is pushed =="
-setup acme/gadgets '{"repo":"gadgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}'
+setup acme/gadgets '{"repo":"gadgets","kind":"unpushed","detail":"1 commit on feat/w5"}'
 clone gadgets
 pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
@@ -259,7 +259,7 @@ done
 case "$(entries)" in *"pushed feat/w5 of gadgets to https://github.com/acme/gadgets.git"*) ok "the push is a Teardown held entry" ;; *) bad "the push is a Teardown held entry" "$(entries)" ;; esac
 
 echo "== uncommitted work is committed first, then pushed =="
-setup acme/gadgets '{"repo":"gadgets","kind":"uncommitted changes","detail":"3 files on feat/w5"}'
+setup acme/gadgets '{"repo":"gadgets","kind":"dirty","detail":"3 files on feat/w5"}'
 clone gadgets
 printf 'two\n' >"$IP/gadgets/a.txt"            # tracked, changed
 printf 'listed\n' >"$IP/gadgets/notes.txt"     # untracked, listed by the record
@@ -289,7 +289,7 @@ case "$(entries)" in *"committed 2 path(s) of gadgets on feat/w5"*"pushed feat/w
 
 echo "== a change check that can't run stops the pass, and nothing is removed =="
 for how in hash-object ls-files diff-index short; do
-    setup acme/gadgets '{"repo":"gadgets","kind":"uncommitted changes","detail":"1 file on feat/w5"}'
+    setup acme/gadgets '{"repo":"gadgets","kind":"dirty","detail":"1 file on feat/w5"}'
     clone gadgets
     printf 'two\n' >"$IP/gadgets/a.txt"
     if [ "$how" = short ]; then touch "$STUB/git-short"; else printf '%s' "$how" >"$STUB/git-fails"; fi
@@ -309,7 +309,7 @@ done
 
 echo "== a path that looks like a secret refuses the commit =="
 for secret in .env server.pem api_key.txt credentials.json; do
-    setup acme/gadgets '{"repo":"gadgets","kind":"uncommitted changes","detail":"1 file on feat/w5"}'
+    setup acme/gadgets '{"repo":"gadgets","kind":"dirty","detail":"1 file on feat/w5"}'
     clone gadgets
     printf 'x\n' >"$IP/gadgets/a.txt"
     printf 's\n' >"$IP/gadgets/$secret"
@@ -323,14 +323,14 @@ for secret in .env server.pem api_key.txt credentials.json; do
 done
 
 echo "== a held answer naming the unit's own live session runs niwa stop =="
-setup acme/widgets '{"repo":"widgets","kind":"live session","session":"tsuku+w5"}'
+setup acme/widgets '{"repo":"widgets","kind":"session","session":"tsuku+w5"}'
 clone widgets
 pass
 eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "  ... niwa was asked twice with one stop between" "2 1" "$(cleanup_calls) $(count_log '^niwa stop ')"
 eq "  ... the stop is on the instance" "niwa stop tsuku+w5" "$(grep '^niwa stop ' "$STUB/log")"
 eq "  ... in order: ask, stop, ask" "cleanup stop cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
-setup acme/widgets '{"repo":"widgets","kind":"live session","session":"someone-elses-session"}'
+setup acme/widgets '{"repo":"widgets","kind":"session","session":"someone-elses-session"}'
 clone widgets
 pass
 eq "a session that isn't the unit's: exit 2, no stop, one ask" "2 0 1" "$RC $(count_log '^niwa stop ') $(cleanup_calls)"
@@ -344,7 +344,7 @@ pass
 eq "the pass exits 4: kept, the item has no reason to be discarded (the stand-in's pull request has no head to compare)" 4 "$RC"
 case "$LAST" in *"kept at ask: held"*"not discarded; unaccounted"*) ok "the last line says held and kept after the acts" ;; *) bad "the last line says held and kept after the acts" "$LAST" ;; esac
 eq "niwa was asked twice and never a third time, after one release" "2 1" "$(cleanup_calls) $(count_log '^niwa release ')"
-eq "the stored answer is the second one, with the item" "held 1 unpushed commits" "$(jq -r '"\(.answer) \(.losses | length) \(.losses[0].kind)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
+eq "the stored answer is the second one, with the item" "held 1 unpushed" "$(jq -r '"\(.answer) \(.losses | length) \(.losses[0].kind)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 eq "two held entries and the release, all on the record" 3 "$(entries | grep -c .)"
 case "$(entries)" in *"again after the acts"*) ok "the second held answer is recorded as again after the acts" ;; *) bad "the second held answer is recorded as again after the acts" "$(entries)" ;; esac
 left_held "held again"
@@ -364,8 +364,8 @@ pass
 eq "the pass is done with one ask, no release and no push" "0 1 0 0" "$RC $(cleanup_calls) $(count_log '^niwa release ') $(grep -c ' push ' "$STUB/gitlog")"
 
 echo "== a commits item and an uncommitted item for one branch: the committed head is pushed =="
-setup acme/gadgets '{"repo":"gadgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}'
-jq -nc '{repo:"gadgets",kind:"uncommitted changes",detail:"1 file on feat/w5"}' >>"$STUB/loss"
+setup acme/gadgets '{"repo":"gadgets","kind":"unpushed","detail":"1 commit on feat/w5"}'
+jq -nc '{repo:"gadgets",kind:"dirty",detail:"1 file on feat/w5"}' >>"$STUB/loss"
 clone gadgets
 printf 'three\n' >"$IP/gadgets/a.txt"
 pass
