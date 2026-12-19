@@ -32,10 +32,15 @@
 #     check-koto-release.sh read the minimum through --print-floor, no other
 #     script or workflow reads the FLOOR line itself except the preflight's
 #     load-time reader, and that reader agrees with --print-floor
-#   every release in the koto contract job's KOTO_RELEASES is at or above the
-#     minimum, since the suite opens each through skill-session.sh; the
-#     pre-index parent writer is exempt under its own key,
+#   the binary's KOTO_MINIMUM (crates/shirabe/src/question/koto.rs) and the
+#     question tests' koto stand-in's default version are the minimum
+#   every release in the koto contract job's KOTO_RELEASES is the minimum,
+#     since the suite opens each through skill-session.sh and runs the floor;
+#     the pre-index parent writer is exempt under its own key,
 #     KOTO_PREINDEX_RELEASE (with controls for the reader)
+#   the release names in scripts/skill-session-koto-contract_test.sh
+#     (CONTRACT_KOTO_<M>_<m>_<p>, its check_version and its release loop) are
+#     the minimum
 #
 # Statements are matched across line breaks and comment markers, so a sentence
 # wrapped in a YAML or shell comment is read as a sentence. docs/designs,
@@ -303,6 +308,59 @@ else
     fail "the binary's copy reader did not see the planted value: [$PLANTED]"
 fi
 
+# The question tests' koto stand-in reports the minimum by default, so the
+# binary's tests run against a koto at the floor unless a case says otherwise.
+standin_default() {
+    local found
+    found=$(sed -n 's/.*cat "\$D\/version" 2>\/dev\/null || echo \([0-9][0-9.]*\)).*/\1/p' "$1")
+    # The first match only, cut here rather than by a reader that stops early.
+    printf '%s\n' "${found%%
+*}"
+}
+STANDIN_REL=crates/shirabe/tests/fixtures/question/koto-standin.sh
+STANDIN="$REPO/$STANDIN_REL"
+STANDIN_DEFAULT=$(standin_default "$STANDIN")
+if [ "$STANDIN_DEFAULT" = "$MINIMUM" ]; then
+    pass "the koto stand-in's default version agrees with --print-floor ($MINIMUM)"
+else
+    fail "$STANDIN_REL reports [$STANDIN_DEFAULT] by default, --print-floor prints [$MINIMUM]"
+fi
+# Control: a planted default in a copy of the stand-in is read.
+sed 's/|| echo [0-9][0-9.]*)/|| echo 0.1.0)/' "$STANDIN" > "$T/koto-standin.sh"
+if [ "$(standin_default "$T/koto-standin.sh")" = 0.1.0 ]; then
+    pass "a planted default in the stand-in reads as a disagreement (control)"
+else
+    fail "the stand-in reader did not see the planted default: [$(standin_default "$T/koto-standin.sh")]"
+fi
+
+# The contract suite names the release it runs: CONTRACT_KOTO_<M>_<m>_<p>, the
+# version check_version expects of it, and the `for VER in` list. Each must be
+# the floor, the release the contract job's KOTO_RELEASES provides.
+# contract_versions <file>: every version those names carry, one per line.
+contract_versions() {
+    {
+        grep -oE 'CONTRACT_KOTO_[0-9]+_[0-9]+_[0-9]+' "$1" | sed 's/^CONTRACT_KOTO_//; s/_/./g'
+        sed -nE 's/^check_version "\$CONTRACT_KOTO_[0-9_]+" ([0-9.]+)$/\1/p' "$1"
+        sed -nE 's/^for VER in ([0-9. ]+); do$/\1/p' "$1" | tr ' ' '\n'
+        sed -nE 's/^[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)\) BIN=.*/\1/p' "$1"
+    } | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -u
+}
+CONTRACT_REL=scripts/skill-session-koto-contract_test.sh
+CV=$(contract_versions "$REPO/$CONTRACT_REL")
+CV_OFF=$(printf '%s\n' "$CV" | grep -vxF "$MINIMUM" | tr '\n' ' ' | sed 's/ $//')
+if [ -n "$CV" ] && [ -z "$CV_OFF" ]; then
+    pass "the koto contract suite names only the floor release ($MINIMUM)"
+else
+    fail "$CONTRACT_REL names releases other than the floor $MINIMUM: [${CV_OFF:-none named}]"
+fi
+# Control: a copy naming another release is caught.
+sed "s/CONTRACT_KOTO_${MINIMUM//./_}/CONTRACT_KOTO_0_1_0/" "$REPO/$CONTRACT_REL" > "$T/contract_test.sh"
+if contract_versions "$T/contract_test.sh" | grep -qxF 0.1.0; then
+    pass "a planted release name in the contract suite reads as a disagreement (control)"
+else
+    fail "the contract suite reader did not see a planted release name"
+fi
+
 # --- the contract job's releases ------------------------------------------------
 
 # The build-and-test-hosted job runs the koto contract suite against real koto
@@ -366,11 +424,33 @@ else
     fail "the release reader misread a reformatted workflow: [$(releases_of "$T/contract-good.yml" KOTO_RELEASES | tr '\n' ' ')]"
 fi
 
+# off_minimum <file>: the KOTO_RELEASES entries of <file> other than the
+# minimum, space-separated. The contract suite names one release, the floor,
+# so an entry above it is as wrong as one below.
+off_minimum() {
+    local v out=""
+    for v in $(releases_of "$1" KOTO_RELEASES); do
+        [ "$v" = "$MINIMUM" ] || out="$out $v"
+    done
+    printf '%s' "${out# }"
+}
+printf '      KOTO_RELEASES: "99.0.0"\n' >"$T/contract-above.yml"
+if [ "$(off_minimum "$T/contract-above.yml")" = 99.0.0 ] && [ -z "$(off_minimum "$T/contract-good.yml")" ]; then
+    pass "a planted KOTO_RELEASES entry above the minimum reads as off the floor, the floor itself doesn't (control)"
+else
+    fail "the off-floor reader misread a planted workflow: [$(off_minimum "$T/contract-above.yml")]"
+fi
+
 if [ -z "$(releases_of "$CONTRACT_WF" KOTO_RELEASES)" ]; then
     fail "no KOTO_RELEASES line with a release in $CONTRACT_WF; the releases the contract job opens can't be checked against the minimum"
 else
     LOW=$(below_minimum "$CONTRACT_WF")
-    if [ -z "$LOW" ]; then
+    OFF=$(off_minimum "$CONTRACT_WF")
+    if [ -n "$OFF" ] && [ -z "$LOW" ]; then
+        fail ".github/workflows/build-and-test.yml's KOTO_RELEASES names releases other than the floor $MINIMUM: $OFF
+  The contract suite (scripts/skill-session-koto-contract_test.sh) runs the
+  floor release; move KOTO_RELEASES and the suite's names together."
+    elif [ -z "$LOW" ]; then
         pass "every release the koto contract job opens through skill-session.sh is at or above $MINIMUM ($(releases_of "$CONTRACT_WF" KOTO_RELEASES | tr '\n' ' ' | sed 's/ $//'))"
     else
         fail "the koto contract job opens releases below shirabe's koto floor $MINIMUM through skill-session.sh, which refuses them with failed=koto_below_floor before any case: $LOW

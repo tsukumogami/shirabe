@@ -4,6 +4,10 @@
 # directive and details text is left out, and so is a variable's `rebind`
 # flag, since none of them changes what a run does.
 #
+# A state's `wait` marker is left out too: it records what the state waits
+# on for koto's readers and changes nothing a run does, so marking a state
+# keeps the fingerprint, and a run started before the marker keeps resuming.
+#
 # Run with `jq -S -c -f template-fingerprint.jq <compiled.json>` and hash the
 # output: coord-log.sh compares a run's compiled template with the compat
 # table this way (coordinate.compat.json), and scripts/check-template-compat.sh
@@ -17,4 +21,4 @@ def strip: walk(if type == "object"
     else . end);
 {initial_state,
  variables: (.variables | strip | map_values(del(.rebind))),
- states: (.states | strip)}
+ states: (.states | map_values(del(.wait)) | strip)}
