@@ -649,7 +649,10 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         }
         QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
         QuestionCommands::Render(a) => ("render", render_cmd(&a)),
-        QuestionCommands::Answer(a) => ("answer", answer_cmd(&a)),
+        QuestionCommands::Answer(a) => (
+            "answer",
+            answer_cmd(&a).inspect(|_| about::forget(&a.identity)),
+        ),
         QuestionCommands::Attempt(a) => (
             "attempt",
             with_in(&a.in_, koto::check_version, |s| attempt_cmd(&a, s)),
@@ -670,7 +673,10 @@ pub fn run(args: QuestionArgs) -> ExitCode {
                 },
             ),
         ),
-        QuestionCommands::Settle(a) => ("settle", settle_cmd(&a)),
+        QuestionCommands::Settle(a) => (
+            "settle",
+            settle_cmd(&a).inspect(|_| a.identity.iter().for_each(|i| about::forget(i))),
+        ),
         QuestionCommands::Seen(a) => (
             "seen",
             with_existing(
@@ -3922,7 +3928,8 @@ fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
 }
 
 /// The open asks `in_` raised (or the one named) that name a pull request or
-/// issue, each with a note read now. One that has merged or closed carries
+/// issue, each with a note read in the last few minutes
+/// ([`about::RECHECK_SECS`]). One that has merged or closed carries
 /// the command that withdraws the ask; this withdraws nothing, since only the
 /// raiser can say whether the answer is still needed. When koto can't list
 /// the asks the list is null, with the reason in the second value; an ask
@@ -3953,7 +3960,13 @@ fn recheck_asks(one: Option<&str>, in_: &str) -> (Value, Value) {
             Err(_) => unread += 1,
         }
     }
-    let notes = about::notes_on(&refs, true, Instant::now() + needcheck::CHECK_TIMEOUT);
+    // A budget of its own, longer than one request's limit, so a failure here
+    // is GitHub's and is kept like any other.
+    let notes = about::notes_on(
+        &refs,
+        about::RECHECK_SECS,
+        Instant::now() + about::NOTE_BUDGET,
+    );
     let asks: Vec<Value> = notes
         .into_iter()
         .map(|(id, note)| {

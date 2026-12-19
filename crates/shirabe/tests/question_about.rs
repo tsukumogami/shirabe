@@ -138,6 +138,12 @@ fn pr(state: &str) -> Value {
     json!({"__typename": "PullRequest", "pull": state})
 }
 
+fn minutes_ago(n: i64) -> String {
+    shirabe::dashboard::time::Timestamp::now()
+        .plus_seconds(-60 * n)
+        .to_rfc3339()
+}
+
 fn named(url: &str) -> String {
     format!("about:{url}")
 }
@@ -565,12 +571,38 @@ fn a_need_with_another_reference_is_not_met_by_its_merge() {
 }
 
 #[test]
-fn recheck_reads_now_and_gives_the_withdrawal_without_making_it() {
+fn rechecks_in_a_row_send_one_request_a_failed_one_included() {
+    for fails in [false, true] {
+        let c = Case::new();
+        c.asks(&[&[&named(PR)]]);
+        c.github(&[pr("OPEN")]);
+        if fails {
+            c.s.file("gh.json", "not json");
+            c.s.file("gh.exit", "1");
+        }
+        let want = json!(if fails { "unread" } else { "open" });
+        for _ in 0..2 {
+            let r = c.run(&["recheck", "--in", "worker"]);
+            assert_eq!(r["asks"][0]["about"]["result"], want);
+            assert_eq!(r["asks"][0]["withdraw"], Value::Null);
+        }
+        assert_eq!(c.gh_calls().len(), 1, "fails: {fails}");
+        c.read_at(&minutes_ago(6));
+        c.run(&["recheck", "--in", "worker"]);
+        assert_eq!(c.gh_calls().len(), 2, "fails: {fails}");
+    }
+}
+
+#[test]
+fn recheck_reads_sooner_than_a_listing_and_only_gives_the_withdrawal() {
     let c = Case::new();
     let ids = c.asks(&[&[&named(PR)], &[]]);
     c.github(&[pr("OPEN")]);
     c.pending();
-    // The kept result is fresh and says open: recheck asks again.
+    // Fresh enough for a listing, but not for recheck.
+    c.read_at(&minutes_ago(6));
+    c.pending();
+    assert_eq!(c.gh_calls().len(), 1);
     c.github(&[pr("CLOSED")]);
     let r = c.run(&["recheck", "--in", "worker"]);
     assert_eq!(r["needs"], json!([]));

@@ -23,6 +23,7 @@
 //!   is kept for good; closed and open can both change, so they are read
 //!   again after [`needcheck::FRESH_SECS`]; a failed read is kept for
 //!   [`FAILED_SECS`], so that sessions sharing one token don't all retry.
+//!   `recheck` reads again sooner, after [`RECHECK_SECS`].
 //!
 //! What is stored is untrusted: any session can write evidence and any local
 //! process can write these files. A reference is checked against the strict
@@ -43,6 +44,9 @@ pub const PREFIX: &str = "about:";
 pub const MAX_PER_REQUEST: usize = 50;
 /// How long a failed read of one is shown before it is tried again.
 pub const FAILED_SECS: i64 = 5 * 60;
+/// How old a closed or open result `recheck` still takes. A coordinator
+/// runs it on every wait turn, so it can't send a request each time.
+pub const RECHECK_SECS: i64 = 5 * 60;
 /// How many sessions' records are read at once for what their asks name.
 pub const POOL: usize = 4;
 /// How long those reads may take together.
@@ -296,8 +300,9 @@ fn keep_state(l: &Link, found: &Found, at: &str) {
     }
 }
 
-/// The kept state of `l`, while it still stands. `live` takes only a merge.
-fn kept_state(l: &Link, live: bool) -> Option<State> {
+/// The kept state of `l`, while it still stands: a merge always, closed and
+/// open for `fresh` seconds, a failure for [`FAILED_SECS`].
+fn kept_state(l: &Link, fresh: i64) -> Option<State> {
     let v = kept::read_private(&state_file(l)?)?;
     let s = |k: &str| v.get(k).and_then(Value::as_str);
     if v.get("v").and_then(Value::as_u64) != Some(1) || s("of") != Some(l.key().as_str()) {
@@ -308,11 +313,11 @@ fn kept_state(l: &Link, live: bool) -> Option<State> {
     let age = Some(now_seconds() - epoch_seconds(at)?).filter(|a| *a >= 0)?;
     let (found, stands) = match s("result")? {
         "merged" => (Found::Merged, true),
-        "closed" => (Found::Closed, !live && age < needcheck::FRESH_SECS),
-        "open" => (Found::Open, !live && age < needcheck::FRESH_SECS),
+        "closed" => (Found::Closed, age < fresh),
+        "open" => (Found::Open, age < fresh),
         "failed" => (
             Found::Failed(short(s("error").unwrap_or("no reason was kept"))),
-            !live && age < FAILED_SECS,
+            age < FAILED_SECS,
         ),
         _ => return None,
     };
@@ -402,10 +407,17 @@ fn fetch(links: &[&Link], bound: Duration) -> Vec<Found> {
     }
 }
 
+/// Whether what a read stopped at `bound` found is kept. A failure under a
+/// bound cut short by the caller's own deadline may be no failure of
+/// GitHub's, and keeping it would hold every session here off for it.
+fn worth_keeping(found: &Found, bound: Duration) -> bool {
+    !matches!(found, Found::Failed(_)) || bound >= needcheck::CHECK_TIMEOUT
+}
+
 /// The state of each link, by its key: what still stands from an earlier
-/// read, else one request. A link past [`MAX_PER_REQUEST`], or with no time
-/// left before `deadline`, is not read.
-fn states(links: &[&Link], live: bool, deadline: Instant) -> BTreeMap<String, State> {
+/// read ([`kept_state`]), else one request. A link past
+/// [`MAX_PER_REQUEST`], or with no time left before `deadline`, is not read.
+fn states(links: &[&Link], fresh: i64, deadline: Instant) -> BTreeMap<String, State> {
     let mut out = BTreeMap::new();
     let mut todo: Vec<&Link> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -413,7 +425,7 @@ fn states(links: &[&Link], live: bool, deadline: Instant) -> BTreeMap<String, St
         if !seen.insert(l.key()) {
             continue;
         }
-        match kept_state(l, live) {
+        match kept_state(l, fresh) {
             Some(s) => {
                 out.insert(l.key(), s);
             }
@@ -441,10 +453,13 @@ fn states(links: &[&Link], live: bool, deadline: Instant) -> BTreeMap<String, St
         }
         return out;
     }
-    let read = fetch(&todo, left.min(needcheck::CHECK_TIMEOUT));
+    let bound = left.min(needcheck::CHECK_TIMEOUT);
+    let read = fetch(&todo, bound);
     let at = kept::now_rfc3339();
     for (l, found) in todo.into_iter().zip(read) {
-        keep_state(l, &found, &at);
+        if worth_keeping(&found, bound) {
+            keep_state(l, &found, &at);
+        }
         out.insert(
             l.key(),
             State {
@@ -531,11 +546,11 @@ fn note(r: &Reference, states: &BTreeMap<String, State>) -> Value {
     note_of(url, result, at, error, note)
 }
 
-/// The note on each reference. `live` reads each one now, but for a merge
-/// already known.
+/// The note on each reference. A closed or open result is taken from an
+/// earlier read when it is less than `fresh` seconds old.
 pub fn notes_on(
     refs: &BTreeMap<String, Reference>,
-    live: bool,
+    fresh: i64,
     deadline: Instant,
 ) -> Map<String, Value> {
     let links: Vec<&Link> = refs
@@ -545,7 +560,7 @@ pub fn notes_on(
             _ => None,
         })
         .collect();
-    let states = states(&links, live, deadline);
+    let states = states(&links, fresh, deadline);
     refs.iter()
         .map(|(id, r)| (id.clone(), note(r, &states)))
         .collect()
@@ -555,7 +570,7 @@ pub fn notes_on(
 /// read that fails is in its own ask's note, never an error.
 pub fn notes(asks: &[Ask], deadline: Instant) -> Map<String, Value> {
     let refs = references(asks, deadline.min(Instant::now() + REFERENCE_BUDGET));
-    notes_on(&refs, false, deadline)
+    notes_on(&refs, needcheck::FRESH_SECS, deadline)
 }
 
 /// Drop what is kept of an ask that is closed.
@@ -625,6 +640,18 @@ mod tests {
         assert_eq!(d(&["about:o/r#1"]), Some(Reference::Unusable));
         assert_eq!(d(&[&about, &about]), Some(Reference::Unusable));
         assert_eq!(from_decision(&json!({})), None);
+    }
+
+    #[test]
+    fn a_failure_under_a_bound_we_cut_short_is_not_kept() {
+        let full = needcheck::CHECK_TIMEOUT;
+        let cut = full - Duration::from_millis(1);
+        let failed = Found::Failed("gh did not answer".into());
+        assert!(worth_keeping(&failed, full));
+        assert!(!worth_keeping(&failed, cut));
+        for found in [Found::Merged, Found::Closed, Found::Open] {
+            assert!(worth_keeping(&found, cut), "{found:?}");
+        }
     }
 
     #[test]

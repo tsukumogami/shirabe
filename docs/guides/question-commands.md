@@ -490,7 +490,8 @@ this time. The request goes through `gh` (the program `GH` names, when set).
 The answers are kept in `about-states` under shirabe's state folder
 (`$XDG_STATE_HOME/shirabe`, else `.local/state/shirabe` in the home
 directory): a merge for good, `open` and `closed` for 30 minutes, since
-either can change, and a failure for 5 minutes. What each question names, or that it names nothing, is kept beside
+either can change, and a failure for 5 minutes. A failure isn't kept when
+the listing had less than the 2 seconds left for the read. What each question names, or that it names nothing, is kept beside
 it in `about-refs`, so koto is read for it once on a machine. A failed koto
 read isn't kept. Both folders can be removed at any time.
 
@@ -1159,8 +1160,10 @@ checks the words alone and writes nothing.
 
 `asks` holds each open question or need the session raised that names a pull
 request or issue (`raise --about`), as `identity`, `about` (the note
-[above](#what-a-question-is-about), read from GitHub now unless a merge is
-already known) and `withdraw`. `withdraw` is the command that withdraws it
+[above](#what-a-question-is-about)) and `withdraw`. A result less than 5
+minutes old, a failed one included, is used as it is, and an older one is
+read from GitHub again, so running this on every turn doesn't send a request
+each time. A merge already known isn't read again. `withdraw` is the command that withdraws it
 when the pull request or issue has merged or closed, and null otherwise.
 Nothing under `asks` is withdrawn by `recheck`: a merge doesn't show that the
 answer is no longer needed, so the raiser decides. `asks` is null, with

@@ -246,8 +246,9 @@ question says so, and its raiser withdraws it
 (`shirabe question withdraw <identity> --in <session> --reason <why>`). A
 note saying the reference couldn't be read says nothing about its state:
 never report it as open. The raiser's own
-`shirabe question recheck --in <session>` reads each again now and prints,
-under `asks`, the withdrawal for each one that has merged or closed.
+`shirabe question recheck --in <session>` reads again any result more than 5
+minutes old and prints, under `asks`, the withdrawal for each one that has
+merged or closed.
 
 The question tool blocks the session that opens it: until the person answers
 or dismisses the prompt, nothing else runs there and no message is read. So a
