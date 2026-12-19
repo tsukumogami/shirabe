@@ -1074,6 +1074,12 @@ leg, since one leg answers one session.
   Exit 0 passes, 1 is a violation with a `::koto-finding::` line naming its rule,
   2 could not decide. Run one by hand for the reason a gate holds; each header
   has the details.
+- `scripts/check-pr-url.sh <session-log>` — run by koto, never by the agent, as
+  `pr_creation`'s `pr_url_exact` gate: 0 when the latest `pr_status: created`
+  submission's `pr_url` is the pull request's exact URL, 1 with a
+  `pr-url/not-exact` finding when it's anything else or missing, 2 when the log
+  can't be read. The waits `ci_monitor` and `hosted_record` declare name the
+  pull request by that URL. `scripts/check-pr-url_test.sh` is its harness.
 - `scripts/result-fields.sh check --session <s>` — run by koto, never by the
   agent, as `result_check`'s `result_fields` gate (see **Answering a Caller's
   Leg**): 0 when the fields hold on the done route, 3 on the already-complete

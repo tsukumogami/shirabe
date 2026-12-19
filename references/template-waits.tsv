@@ -29,12 +29,12 @@ skills/execute/koto-templates/execute.md	escalate_upstream_drift	not-waiting
 skills/execute/koto-templates/execute.md	merge_attempt	not-waiting			
 skills/execute/koto-templates/execute.md	merge_confirm	not-waiting			
 skills/execute/koto-templates/execute.md	merge_readiness	not-waiting			
-skills/execute/koto-templates/execute.md	merge_route	marked	[{"kind":"checks","checks":["ci"],"ref":"context:home_pr"}]		
+skills/execute/koto-templates/execute.md	merge_route	marked	[{"kind":"checks","checks":["*"],"ref":"context:home_pr"}]		
 skills/execute/koto-templates/execute.md	merged	not-waiting			
 skills/execute/koto-templates/execute.md	orchestrator_setup	not-waiting			
 skills/execute/koto-templates/execute.md	park_own	not-waiting			
 skills/execute/koto-templates/execute.md	paused_for_review	listed		terminal	
-skills/execute/koto-templates/execute.md	plan_completion	marked	[{"kind":"checks","checks":["ci"],"ref":"context:home_pr"}]		
+skills/execute/koto-templates/execute.md	plan_completion	marked	[{"kind":"checks","checks":["*"],"ref":"context:home_pr"}]		
 skills/execute/koto-templates/execute.md	pr_finalization	not-waiting			
 skills/execute/koto-templates/execute.md	ready_awaiting_merge	listed		terminal	
 skills/execute/koto-templates/execute.md	settled_branch_record	not-waiting			
@@ -57,7 +57,7 @@ skills/work-on/koto-templates/work-on.md	cascade_entry	not-waiting
 skills/work-on/koto-templates/work-on.md	cascade_run	not-waiting			
 skills/work-on/koto-templates/work-on.md	changed_paths_record	not-waiting			
 skills/work-on/koto-templates/work-on.md	check_exit	not-waiting			
-skills/work-on/koto-templates/work-on.md	ci_monitor	marked	[{"kind":"checks","checks":["ci"],"ref":"context:pr_url"}]		
+skills/work-on/koto-templates/work-on.md	ci_monitor	marked	[{"kind":"checks","checks":["*"],"ref":"context:pr_url"}]		
 skills/work-on/koto-templates/work-on.md	ci_pass_counting	not-waiting			
 skills/work-on/koto-templates/work-on.md	context_injection	not-waiting			
 skills/work-on/koto-templates/work-on.md	decide_first	not-waiting			
@@ -69,7 +69,7 @@ skills/work-on/koto-templates/work-on.md	done_waiting	listed		terminal
 skills/work-on/koto-templates/work-on.md	entry	not-waiting			
 skills/work-on/koto-templates/work-on.md	finalization	not-waiting			
 skills/work-on/koto-templates/work-on.md	fix_determination	not-waiting			
-skills/work-on/koto-templates/work-on.md	hosted_record	marked	[{"kind":"checks","checks":["hosted-of-record"],"ref":"context:pr_url"}]		
+skills/work-on/koto-templates/work-on.md	hosted_record	marked	[{"kind":"checks","checks":["*"],"ref":"context:pr_url"}]		
 skills/work-on/koto-templates/work-on.md	implementation	not-waiting			
 skills/work-on/koto-templates/work-on.md	introspection	not-waiting			
 skills/work-on/koto-templates/work-on.md	issue_type_routing	not-waiting			

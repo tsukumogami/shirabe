@@ -313,8 +313,10 @@ ready pull request (the macOS legs, for example) are waited for like any other.
 
 ## Evidence (pr_creation)
 
-- `pr_status: created` + `pr_url` — always send `pr_url`: it is the `pr` a
-  caller's leg reads from this run's result
+- `pr_status: created` + `pr_url` — always send `pr_url`, the pull request's
+  exact URL (`https://<host>/<owner>/<repo>/pull/<number>`, nothing after the
+  number): the CI waits name the pull request by it, and it is the `pr` a
+  caller's leg reads from this run's result. Anything else holds at `pr_url_exact`
 - `pr_status: shared` — set when running as a plan-backed child with `SHARED_BRANCH`
   set. No PR is created or monitored; the phase routes directly to done. Using
   `created` instead would enter `ci_monitor` and monitor the orchestrator's PR,
