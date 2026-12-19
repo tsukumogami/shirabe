@@ -510,6 +510,10 @@ must end.
 
 ## Known Limitations
 
+- R12's second case isn't built: a required check that fails on the Done
+  commit doesn't return the held pull request to draft, and its acceptance
+  criterion stays unticked. The merge is still refused and the run waits for
+  a person; the design's Known limitations section says how.
 - A manager that stops without a clean hand-back leaves its held pull request
   open. Another fleet declines the roadmap until a person closes that pull
   request; this is the silent-claim case, which is reported, never taken.
