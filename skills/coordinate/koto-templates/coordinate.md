@@ -4494,7 +4494,11 @@ bound, and nothing is passed on a grant you can't see: submit
 `dispatched: paused` with the topic, and the run goes back to `wait` with
 nothing written. `wait` starts no pass by itself, so tick it with
 `event: resume` once nothing else is due: the run picks again and dispatches
-the unit on a new read. Never fall back to the start read or the baseline for a grant.
+the unit on a new read. For a re-dispatch, which pick doesn't offer, tick
+`redispatch` with its unit instead. When the second read in a row fails for
+the same unit, stop retrying: say in the report up that the dispatch waits on
+niwa answering, with the failure's words, and try again when something else
+wakes the run. Never fall back to the start read or the baseline for a grant.
 
 Before anything is written, the script checks the unit's targets against the
 entry point's requirement in `references/entry-points.tsv`: an entry point
@@ -6152,7 +6156,9 @@ merge-order table from `references/verification-checklist.md`
 in front of your reviewer, once, with the reason for the order and your own reading of each pull request (`surfaced: merge_table`); under it,
 for each pull request, paste the block `merge-order-entry.sh` printed at that
 pull request's own surface visit, as it is (it prints only for the pull
-request the latest land visit judged). For a blocked worker, show the
+request the latest land visit judged). One whose block reads `held by the gate
+table:` is a person's to merge, even when your reviewer is the coordinator that
+dispatched you: say so beside it, so it goes on to a person. For a blocked worker, show the
 human nothing yet: name what it needs as `need`, one of `credential <name>`,
 `reserved-step <merge|release|close|teardown> <link>` (a close by its full
 link, `.../issues/<n>` or `.../pull/<n>`, since the gate can deny one kind and
