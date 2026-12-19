@@ -28,9 +28,9 @@
 # carries again. When koto refuses a read of the old run as
 # session_bound_elsewhere (its cloud backend answers a run only in the
 # directory it is bound to; shirabe#1257) the start is refused instead,
-# `refused=bound-elsewhere` (exit 2), naming `koto session rebind <run> --to
-# <this directory>` and the order to run it in: stop the predecessor, rebind
-# or carry, and only then reap. A run of the scope newer than every holder
+# `refused=bound-elsewhere` (exit 2). Only a koto older than 0.31.0 refuses
+# so, and the refusal says to upgrade it, in order: stop the predecessor,
+# upgrade koto, start again here, and only then reap. A run of the scope newer than every holder
 # whose keys koto won't list may hold the record, so the start opens nothing
 # and is refused: `refused=bound-elsewhere` as above, or
 # `refused=candidate-unreadable` with koto's reason (exit 2), never a
@@ -1704,15 +1704,16 @@ EOF
 }
 # refuse_bound <run> <what this start left>: koto refused a read of <run> as
 # session_bound_elsewhere, its cloud backend answering a run only in the
-# directory it is bound to (shirabe#1257). The way out, in its order: the
-# predecessor stops, the run is rebound here (or carried), and only then is
-# the predecessor's instance reaped. Exit 2.
+# directory it is bound to (shirabe#1257). Only a koto older than 0.31.0
+# does. The way out, in its order: the predecessor stops, koto is upgraded, a
+# start here carries the run, and only then is the predecessor's instance
+# reaped. Exit 2.
 refuse_bound() {
     local here
     here=$(pwd -P)
     echo "refused=bound-elsewhere"
     guide handover
-    echo "coordinate-open: koto refused a read of $1 from $here as session_bound_elsewhere: it is bound to another directory, and $2. In this order: stop the coordinator session that drives $1, run koto session rebind $1 --to $here from $here, start again here to carry it, and only then reap the predecessor's instance" >&2
+    echo "coordinate-open: koto refused a read of $1 from $here as session_bound_elsewhere: it is bound to another directory, and $2. In this order: stop the coordinator session that drives $1, upgrade koto (only one older than 0.31.0 refuses this read), start again here to carry it, and only then reap the predecessor's instance" >&2
     exit 2
 }
 
@@ -1722,7 +1723,7 @@ refuse_bound() {
 # after the candidate's own refusals and before anything is written. An absent
 # record/run reads as [], a role-less record; a read that fails is
 # failed=role_read (exit 1), never role-less, except that koto's
-# session_bound_elsewhere keeps its own refusal and its rebind order. A start
+# session_bound_elsewhere keeps its own refusal and its order. A start
 # with no --role and no recorded role to continue is asked (ask=role, exit
 # 10); an import never is. A --role that differs from the recorded one is
 # refused role-mismatch unless the change flags name an intervention from
