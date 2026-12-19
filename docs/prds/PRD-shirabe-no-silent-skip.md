@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   shirabe's test results can report success when nothing was checked. A suite
   that skipped itself, an eval run that executed no case, and a skill whose
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-shirabe-no-silent-skip](docs/briefs/BRIEF-shirabe-no-silent-skip.md); carried in Absorbed Brief.
 
