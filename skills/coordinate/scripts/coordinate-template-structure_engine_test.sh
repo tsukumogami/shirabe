@@ -72,7 +72,7 @@ WANT="align_call ask_up checks_facts checks_notify classify_report decision_answ
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
-# The resume read (docs/designs/DESIGN-coordinator-authority-on-resume.md,
+# The resume read (docs/designs/current/DESIGN-coordinator-authority-on-resume.md,
 # Decision 1): every wait edge goes to resume_read, writing the event it
 # matched as resume_event (the failure edge also its unit as resume_unit), and
 # keeps its own when and assignments. resume_read has no accepts; its action
@@ -638,7 +638,7 @@ printf '\n"$KOTO" context add "$S" record/reasoning --from-file f\n' >> "$T/open
     fail "the check names another script that writes a rotation key" "$(rotation_writers "$T/openers")"
 
 # The run's authority entries, record/authority.jsonl
-# (docs/designs/DESIGN-coordinator-authority-on-resume.md, Decision 4): only
+# (docs/designs/current/DESIGN-coordinator-authority-on-resume.md, Decision 4): only
 # authority-refresh.sh opens their writer (AUTHORITY_WRITER=1), and only the
 # write core's core_write_authority names the key in a koto context write.
 authority_writers() {

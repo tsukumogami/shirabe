@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # resume-route.sh -- resume_read's route: the event wait took, as an exit code
-# (docs/designs/DESIGN-coordinator-authority-on-resume.md, Decision 1).
+# (docs/designs/current/DESIGN-coordinator-authority-on-resume.md, Decision 1).
 #
 # Every wait edge goes to resume_read, writing the event it matched as
 # resume_event (and, on the failure edge, the event's unit as resume_unit).

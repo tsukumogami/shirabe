@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # authority-refresh.sh -- the one writer of what the run holds and since when
-# (docs/designs/DESIGN-coordinator-authority-on-resume.md, Decision 4).
+# (docs/designs/current/DESIGN-coordinator-authority-on-resume.md, Decision 4).
 #
 # Every read of niwa's answer the run makes goes through posture-read.sh's
 # lookup, whose detail carries the answer under `grant_check`. This script is

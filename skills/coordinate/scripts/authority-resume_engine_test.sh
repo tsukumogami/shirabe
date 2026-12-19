@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # authority-resume_engine_test.sh -- every resume reads authority once on its
 # way out of wait, records what changed, and keeps the run's place
-# (docs/designs/DESIGN-coordinator-authority-on-resume.md, Decision 1). The
+# (docs/designs/current/DESIGN-coordinator-authority-on-resume.md, Decision 1). The
 # shipped coordinate.md driven through real koto, with the engine suites'
 # setup and helpers (testdata/coordinate-engine-lib.sh) and a niwa double
 # that answers `niwa authority check` from a file and counts its calls.
