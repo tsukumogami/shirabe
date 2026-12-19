@@ -288,3 +288,8 @@ cost	reader-agreement_test.sh	20
 # worker-join_test.sh was measured alone in one run (2.1 user plus 2.8
 # system CPU seconds), rounded up.
 cost	worker-join_test.sh	5
+# roadmap-held_test.sh and coordinate-roadmap-held_engine_test.sh were each
+# measured alone in one run on a loaded host (12.3 user plus 22.5 system, and
+# 21.5 user plus 34.2 system CPU seconds), rounded up.
+cost	roadmap-held_test.sh	35
+cost	coordinate-roadmap-held_engine_test.sh	56

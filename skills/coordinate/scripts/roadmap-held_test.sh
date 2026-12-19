@@ -25,10 +25,12 @@
 #     nothing written; with every milestone closing it commits the Done move
 #     ("Mark the roadmap done", the frontmatter and the Status line only),
 #     checks the diff is exactly that, marks the pull request ready and, with
-#     merge:permit, squash-merges it pinned to the checked head and marks it
-#     merged (held=merged); run again after the merge it reads held=merged
-#     with no second write; without the grant, or with the merge refused, 10
-#     naming why; a head carrying another change, or a diff with another
+#     merge:permit, merges it through merge-exec.sh (stood in, in a
+#     localized plugin tree) at the checked head with the fixed message, and
+#     marks it merged once it reads merged (held=merged); run again after the
+#     merge it reads held=merged with no second write; without the grant,
+#     with the merge refused, with merge-exec's verdict refusing, or with the
+#     pull request not reading merged after the call, 10 naming why; a head carrying another change, or a diff with another
 #     file, refuses (4); a branch moved under the commit is 5; merged before
 #     the close-out with the roadmap not Done is 7.
 #   back to draft: check on a ready pull request whose head carries Done
@@ -56,8 +58,41 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
-RH="$HERE/roadmap-held.sh"
 CL="$HERE/coord-log.sh"
+# merge_standin <path> <dir>: a stand-in merge-exec.sh. It logs its arguments
+# to <dir>/merge-exec.calls and its message file to <dir>/merge-exec.msg. With
+# <dir>/merge-exec.out it prints that line; otherwise it makes the one merge
+# call on the gh stand-in and prints merge-exec's line for the result.
+merge_standin() {
+    cat > "$1" <<EOS
+#!/usr/bin/env bash
+echo "\$1 \$2 \$3" >> "$2/merge-exec.calls"
+cat "\$4" > "$2/merge-exec.msg"
+if [ -f "$2/merge-exec.out" ]; then cat "$2/merge-exec.out"; exit 0; fi
+if gh pr merge "\$2" --repo "\$1" --squash --match-head-commit "\$3" > /dev/null < /dev/null; then
+    echo "merge-called:squash:\$3"
+else
+    echo "merge-refused:not-merged:merge-call-failed"
+fi
+EOS
+    chmod +x "$1"
+}
+
+# roadmap-held.sh runs from a localized plugin tree whose merge-exec.sh is the
+# stand-in: the script always takes the sibling skill's merge-exec.sh.
+REPO_ROOT=$(cd "$HERE/../../.." && pwd)
+PLUG="$T/plugin"
+mkdir -p "$PLUG/skills/coordinate/scripts" "$PLUG/skills/execute/scripts"
+for e in "$REPO_ROOT"/* "$REPO_ROOT"/.[a-z]*; do [ "${e##*/}" = skills ] || ln -s "$e" "$PLUG/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/*; do case "${e##*/}" in coordinate|execute) ;; *) ln -s "$e" "$PLUG/skills/${e##*/}" ;; esac; done
+for e in "$REPO_ROOT"/skills/coordinate/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$PLUG/skills/coordinate/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/coordinate/scripts/*; do ln -s "$e" "$PLUG/skills/coordinate/scripts/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/execute/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$PLUG/skills/execute/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/execute/scripts/*; do [ "${e##*/}" = merge-exec.sh ] || ln -s "$e" "$PLUG/skills/execute/scripts/${e##*/}"; done
+MX="$T/mx"
+mkdir -p "$MX"
+merge_standin "$PLUG/skills/execute/scripts/merge-exec.sh" "$MX"
+RH="$PLUG/skills/coordinate/scripts/roadmap-held.sh"
 
 # The held scripts, stood in: each logs its arguments to $FX/calls, prints
 # $FX/<name>.out and exits with $FX/<name>.rc (0 and nothing when absent).
@@ -105,6 +140,7 @@ writes() { grep -E '^(issue|pr) (edit|create|close|ready|merge)|--method (POST|P
 fresh() {
     rm -rf "$KOTO_STORE/sessions/$S" "$KOTO_STORE/context/$S"
     : > "$FX/calls"; rm -f "$FX"/*.out "$FX"/*.rc
+    rm -f "$MX"/merge-exec.*
     db_init
     file_at main "$RP" "$(roadmap Active Done 'In progress')"
     found_session "$S" "$(roadmap_vars plugin-system)"
@@ -345,10 +381,31 @@ eq "  ... moving the frontmatter and the Status line, nothing else" "$DONE_RM" "
 eq "  ... the pull request marked ready, then merged" "false MERGED" "$(pr200 .isDraft) $(pr200 .state)"
 eq "  ... a squash merge pinned to the head it checked" 1 "$(grep -c "^pr merge 200 --repo acme/widgets --squash --match-head-commit $(pr200 .headRefOid)\$" "$GH_DB.calls")"
 eq "  ... and the record marks it merged" 1 "$(held_calls "^held-mark --pr acme/widgets#200 --state merged --session $S$")"
+eq "  ... through merge-exec.sh, given the repository, the pull request and that head" \
+    "acme/widgets 200 $(pr200 .headRefOid)" "$(cat "$MX/merge-exec.calls")"
+eq "  ... with the fixed message" "Mark the roadmap done" "$(cat "$MX/merge-exec.msg")"
+rm -f "$MX/merge-exec.calls"
 N=$(writes | wc -l | tr -d ' ')
 run close-out
 eq "run again after the merge: held=merged, no second write" "0 merged $N" "$RC $(out held) $(writes | wc -l | tr -d ' ')"
 eq "  ... the record marked again, which it takes" 2 "$(held_calls '^held-mark ')"
+eq "  ... and merge-exec.sh isn't called again" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
+
+# merge-exec.sh's own verdict refuses: 10, naming the verdict; nothing marked.
+closing
+echo "merge-refused:not-mergeable:checks-pending" > "$MX/merge-exec.out"
+run close-out
+eq "merge-exec's verdict refusing: 10" "10 ready-waiting OPEN" "$RC $(out held) $(pr200 .state)"
+case "$(out next)" in *"merge verdict reads not-mergeable:checks-pending"*) ok "  ... next= names the verdict" ;; *) bad "  ... next= names the verdict" "$(cat "$T/out")" ;; esac
+eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
+# merge-called with the pull request not reading merged: 10, nothing marked.
+closing
+echo "merge-called:squash:$SHA_HEAD" > "$MX/merge-exec.out"
+run close-out
+eq "merge-called but the pull request still open: 10" "10 ready-waiting" "$RC $(out held)"
+case "$(out next)" in *"reads OPEN"*) ok "  ... next= says it doesn't read merged yet" ;; *) bad "  ... next= says it doesn't read merged yet" "$(cat "$T/out")" ;; esac
+eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
+rm -f "$MX/merge-exec.out"
 
 for g in confirm deny unread; do
     closing "$g"
@@ -366,7 +423,7 @@ closing
 db '.fail = [{match: "pr merge", rc: 1, stderr: "gh: Merge method squash merging is not allowed on this repository (HTTP 405)"}]'
 run close-out
 eq "a refused merge: 10" "10 ready-waiting" "$RC $(out held)"
-case "$(out next)" in *"doesn't allow a squash merge"*) ok "  ... next= says why" ;; *) bad "  ... next= says why" "$(cat "$T/out")" ;; esac
+case "$(out next)" in *"doesn't allow the merge method"*) ok "  ... next= says why" ;; *) bad "  ... next= says why" "$(cat "$T/out")" ;; esac
 eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
 
 closing

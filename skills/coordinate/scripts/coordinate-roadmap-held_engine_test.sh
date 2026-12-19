@@ -19,9 +19,9 @@
 #       roadmap_held_blocked, the reason in coord/roadmap_held.json;
 #   R5. a roadmap whose features all read Done passes roadmap_held_close: the
 #       Done commit lands on the held branch, the pull request is marked
-#       ready and squash-merged under the posture's merge grant, and the run
-#       reaches roadmap_close_step; a hand-back from there passes
-#       roadmap_hand_back to release_roadmap_handed_over;
+#       ready and merged through merge-exec.sh under the posture's merge
+#       grant, and the run reaches roadmap_close_step; a hand-back from
+#       there passes roadmap_hand_back to release_roadmap_handed_over;
 #   R6. a refused merge leaves it ready and stops at roadmap_held_blocked,
 #       never at a hand-back;
 #   R7. across every case, GitHub's writes are the login's assignee edits and
@@ -52,6 +52,24 @@ keep_writes() { grep -E '^(issue|pr) (edit|comment|close|reopen|ready|merge)|--m
 # arguments to $FX/calls; held-read prints $FX/read-<n> (holder=free when
 # absent); held-open prints $FX/open.out and exits with $FX/open.rc.
 FX="$T/heldfx"
+# merge_standin <path> <dir>: a stand-in merge-exec.sh. It logs its arguments
+# to <dir>/merge-exec.calls and its message file to <dir>/merge-exec.msg. With
+# <dir>/merge-exec.out it prints that line; otherwise it makes the one merge
+# call on the gh stand-in and prints merge-exec's line for the result.
+merge_standin() {
+    cat > "$1" <<EOS
+#!/usr/bin/env bash
+echo "\$1 \$2 \$3" >> "$2/merge-exec.calls"
+cat "\$4" > "$2/merge-exec.msg"
+if [ -f "$2/merge-exec.out" ]; then cat "$2/merge-exec.out"; exit 0; fi
+if gh pr merge "\$2" --repo "\$1" --squash --match-head-commit "\$3" > /dev/null < /dev/null; then
+    echo "merge-called:squash:\$3"
+else
+    echo "merge-refused:not-merged:merge-call-failed"
+fi
+EOS
+    chmod +x "$1"
+}
 HP="$T/plugin-held"
 mkdir -p "$FX" "$HP/skills/coordinate/scripts" "$HP/skills/execute/scripts/held"
 for e in "$REPO_ROOT"/* "$REPO_ROOT"/.[a-z]*; do [ "${e##*/}" = skills ] || ln -s "$e" "$HP/${e##*/}"; done
@@ -59,7 +77,8 @@ for e in "$REPO_ROOT"/skills/*; do case "${e##*/}" in coordinate|execute) ;; *) 
 for e in "$REPO_ROOT"/skills/coordinate/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$HP/skills/coordinate/${e##*/}"; done
 for e in "$REPO_ROOT"/skills/coordinate/scripts/*; do ln -s "$e" "$HP/skills/coordinate/scripts/${e##*/}"; done
 for e in "$REPO_ROOT"/skills/execute/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$HP/skills/execute/${e##*/}"; done
-for e in "$REPO_ROOT"/skills/execute/scripts/*; do [ "${e##*/}" = held ] || ln -s "$e" "$HP/skills/execute/scripts/${e##*/}"; done
+for e in "$REPO_ROOT"/skills/execute/scripts/*; do case "${e##*/}" in held|merge-exec.sh) ;; *) ln -s "$e" "$HP/skills/execute/scripts/${e##*/}" ;; esac; done
+merge_standin "$HP/skills/execute/scripts/merge-exec.sh" "$FX"
 # held-lib.sh is sourced, not stood in.
 ln -s "$REPO_ROOT/skills/execute/scripts/held/held-lib.sh" "$HP/skills/execute/scripts/held/held-lib.sh"
 for s in held-read held-open held-check held-mark held-release; do
@@ -154,6 +173,7 @@ eq "  ... the roadmap reads Done on main once merged" Done \
     "$(jq -r --arg k "main:$(RP_OF r5)" '.files["acme/widgets"][$k]' "$GH_DB" | awk '/^status:/ { print $2; exit }')"
 eq "  ... the pull request ready and merged" "false MERGED" "$(pr200 .isDraft) $(pr200 .state)"
 eq "  ... a squash merge pinned to the head" 1 "$(grep -c '^pr merge 200 --repo acme/widgets --squash --match-head-commit ' "$GH_DB.calls")"
+eq "  ... through merge-exec.sh (stood in), once" 1 "$(grep -c "^acme/widgets 200 " "$FX/merge-exec.calls" 2>/dev/null)"
 eq "  ... the record marked merged" 1 "$(held_calls "^held-mark --pr acme/widgets#200 --state merged --session $S$")"
 eq "a hand-back passes roadmap_hand_back to the release" release_roadmap_handed_over "$(at --with-data '{"step":"handed_over"}')"
 from_to roadmap_close_step roadmap_hand_back && ok "  ... through roadmap_hand_back" || bad "  ... through roadmap_hand_back" "$(now_at)"

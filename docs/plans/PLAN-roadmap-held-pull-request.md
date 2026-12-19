@@ -130,8 +130,9 @@ and merges under the posture's `merge:permit`, else exits 10.
 - [ ] The Done commit changes only the frontmatter `status` and the
   `## Status` line, and a second run skips the write.
 - [ ] A diff carrying any other change exits 4 and marks nothing ready.
-- [ ] With `merge:permit`, it marks ready, merges with
-  `--match-head-commit` and runs `held-mark.sh --state merged`; without it,
+- [ ] With `merge:permit`, it marks ready, merges through
+  `merge-exec.sh` at the checked head, reads `MERGED` and runs
+  `held-mark.sh --state merged`; without it,
   it marks ready and exits 10 naming why.
 - [ ] A pull request a person already merged, with the roadmap Done on the
   default branch, reads `held=merged`.

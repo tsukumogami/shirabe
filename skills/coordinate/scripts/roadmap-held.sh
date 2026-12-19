@@ -66,10 +66,14 @@
 #              whose content at the head is the default branch's with the
 #              status moved (4 otherwise). Then `gh pr ready`, then, when
 #              the run's posture reads merge:permit (posture-read.sh
-#              --no-seal), `gh pr merge --squash --match-head-commit` on the
-#              head it checked, then held-mark.sh --state merged, and
-#              held=merged. Without the grant, or with the merge refused, it
-#              exits 10 (held=ready-waiting) with next= naming why. A pull
+#              --no-seal), skills/execute/scripts/merge-exec.sh <repo> <pr>
+#              <head it checked> <message file "Mark the roadmap done">,
+#              which computes its own verdict and merges pinned to that
+#              head; on merge-called, a live read of MERGED, then
+#              held-mark.sh --state merged, and held=merged. Without the
+#              grant, with merge-exec's refusal, or with the pull request
+#              not yet reading merged, it exits 10 (held=ready-waiting) with
+#              next= naming why. A pull
 #              request already merged with the roadmap Done on the default
 #              branch is a person's merge: it is marked merged and reads
 #              held=merged; merged with the roadmap not Done is 7.
@@ -135,6 +139,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
 SETTING="$HERE/../../../scripts/held-setting.sh"
 POSTURE=${ROADMAP_HELD_POSTURE_BIN:-"$HERE/posture-read.sh"}
+# The one merge call, always the sibling skill's: nothing in the environment
+# names another.
+MERGE_EXEC="$HERE/../../execute/scripts/merge-exec.sh"
 WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
@@ -573,17 +580,32 @@ do_close() {
             finish held-ready-waiting 10 "the run's posture reads merge:${why:-unread}, so a person who merges roadmap changes merges $PR_URL"
             ;;
     esac
+    # The merge goes through merge-exec.sh, the repository's one merge call:
+    # it computes its own verdict at the head checked above and merges pinned
+    # to it, with the fixed message below.
+    printf 'Mark the roadmap done\n' > "$T/merge.msg"
     rc=0
-    gh pr merge "$PRN" --repo "$REPO" --squash --match-head-commit "$PR_HEAD" > /dev/null 2> "$T/merge.err" < /dev/null || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        why="GitHub refused the merge"
-        if grep -Eiq 'HTTP 40[13]|permission|not authorized' "$T/merge.err"; then why="the login can't merge on $REPO"
-        elif grep -Eiq 'merge method|squash' "$T/merge.err"; then why="$REPO doesn't allow a squash merge"
-        elif grep -Eiq 'HTTP 409|modified' "$T/merge.err"; then why="$PR's head moved after the close-out checked it"
-        elif grep -Eiq 'protected|required|review' "$T/merge.err"; then why="a branch rule on $DEFAULT_BRANCH holds the merge"
-        fi
-        finish held-ready-waiting 10 "$why; a person who merges roadmap changes merges $PR_URL"
-    fi
+    mline=$(bash "$MERGE_EXEC" "$REPO" "$PRN" "$PR_HEAD" "$T/merge.msg" 2> "$T/merge.err" < /dev/null) || rc=$?
+    case "$rc:$mline" in
+        0:merge-called:*) ;;
+        0:merge-refused:not-merged:merge-call-failed)
+            why="GitHub refused the merge"
+            if grep -Eiq 'HTTP 40[13]|permission|not authorized' "$T/merge.err"; then why="the login can't merge on $REPO"
+            elif grep -Eiq 'merge method|squash' "$T/merge.err"; then why="$REPO doesn't allow the merge method"
+            elif grep -Eiq 'HTTP 409|modified' "$T/merge.err"; then why="$PR's head moved after the close-out checked it"
+            elif grep -Eiq 'protected|required|review' "$T/merge.err"; then why="a branch rule on $DEFAULT_BRANCH holds the merge"
+            fi
+            finish held-ready-waiting 10 "$why; a person who merges roadmap changes merges $PR_URL"
+            ;;
+        0:merge-refused:*)
+            finish held-ready-waiting 10 "the merge verdict reads ${mline#merge-refused:}; a person who merges roadmap changes merges $PR_URL"
+            ;;
+        *) fail "the merge of $PR failed: $(lib_scrub < "$T/merge.err" | tr '\n' ' ')" "tick again" ;;
+    esac
+    # merge-called isn't merged: only a live read of MERGED marks it.
+    pr_view
+    [ "$PR_STATE" = MERGED ] \
+        || finish held-ready-waiting 10 "GitHub took the merge call and $PR reads $PR_STATE; the close-out runs again and marks it once it reads merged"
     mark_merged
 }
 

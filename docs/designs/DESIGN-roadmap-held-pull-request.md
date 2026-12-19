@@ -302,10 +302,16 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
   the pull request's diff against the default branch is exactly that move:
   one file, the roadmap, whose content at the head is the default branch's
   with the status moved. Then `gh pr ready`, then, when the run's posture
-  reads `merge:permit` (`posture-read.sh --no-seal`), `gh pr merge --squash
-  --match-head-commit <the checked head>`, then `held-mark.sh --state
-  merged`, and prints `held=merged`. Without the grant, or when the merge is
-  refused, it exits 10 (`held=ready-waiting`) with `next=` naming why. A
+  reads `merge:permit` (`posture-read.sh --no-seal`), the merge through
+  `skills/execute/scripts/merge-exec.sh <repo> <pr> <the checked head>
+  <message file>`, with the fixed message `Mark the roadmap done`.
+  merge-exec.sh is the repository's one `gh pr merge` call: it computes its
+  own merge verdict at that head and merges pinned to it with
+  `--match-head-commit`. Its `merge-called` isn't read as merged; a live
+  read of `MERGED` comes first, then `held-mark.sh --state merged`, and
+  `held=merged`. Without the grant, when merge-exec.sh refuses, or when the
+  pull request doesn't read merged after the call, it exits 10
+  (`held=ready-waiting`) with `next=` naming why. A
   pull request already merged with the roadmap reading Done on the default
   branch is the merge a person made: it is marked merged and reads
   `held=merged`.
@@ -455,7 +461,8 @@ setting is read through `held-setting.sh` by named key.
 
 **Write safety.** Every write that could race is pinned: update-branch
 carries `expected_head_sha`, the Done and revert commits carry the file's
-blob sha, the merge carries `--match-head-commit`. No write uses a force
+blob sha, the merge goes through merge-exec.sh, which carries
+`--match-head-commit`. No write uses a force
 option, and nothing it writes deletes a branch. Anyone with write access can
 push to the held branch, so close-out checks the diff is exactly the Done
 move before it marks the pull request ready and merges the head it checked.
