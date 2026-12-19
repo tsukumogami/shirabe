@@ -94,7 +94,9 @@ case "$1" in
         # its branch until an act marked $STUB/acted, `held-sticky` always.
         qm=$(cat "$STUB/qmode" 2>/dev/null || echo removed)
         if [ "$qm" = held-sticky ] || { [ "$qm" = held ] && [ ! -e "$STUB/acted" ]; }; then
-            jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: branch feat/w5: 1 commit ahead of origin", review: "", due: false}]}]}'
+            # Shaped like a real niwa.verdicts/v1 scan check: structured items,
+            # the repo relative to the instance ($STUB/qrepo, default widgets).
+            jq -nc --arg n "$last" --arg r "$(cat "$STUB/qrepo" 2>/dev/null || echo widgets)" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: [$r], evidence: "\($r): branch feat/w5: 1 commit ahead of origin", items: [{repo: $r, kind: "unpushed", branch: "feat/w5"}], due: false}]}]}'
             exit 0
         fi
         jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
@@ -280,6 +282,29 @@ eq "  ... in order: the release the acts made, then the cleanup" "release cleanu
 case "$(grep '^niwa release' "$STUB/log")" in *"--repo widgets --branch feat/w5 --pr 600"*) ok "  ... the release names the repository and branch from the check" ;; *) bad "  ... the release names the repository and branch from the check" "$(cat "$STUB/log")" ;; esac
 eq "no defect and no kept finding" "0 0" "$(defects | grep -c .) $(kept_entries | grep -c .)"
 retire; eq "  ... and --retire takes the row out" "0 []" "$? [$(rows)]"
+
+echo "== a held question naming a clone as group/repo acts on that clone =="
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone tools/widgets
+prhead_group() { "$REAL_GIT" -C "$IP/tools/widgets" rev-parse refs/heads/feat/w5 >"$STUB/pr_head"; }
+prhead_group
+echo removed >"$STUB/mode"
+echo held >"$STUB/qmode"
+echo tools/widgets >"$STUB/qrepo"
+pass
+eq "the pass is done" "0 teardown-pass: done $ARCHD" "$RC $LAST"
+case "$(grep '^niwa release' "$STUB/log")" in *"--repo tools/widgets --branch feat/w5 --pr 600"*) ok "  ... the release names the clone by its path under the instance" ;; *) bad "  ... the release names the clone by its path under the instance" "$(cat "$STUB/log")" ;; esac
+setup acme/widgets "$LOSS_COMMITS"
+reset_coord
+clone widgets
+prhead
+echo removed >"$STUB/mode"
+echo held-sticky >"$STUB/qmode"
+echo "../widgets" >"$STUB/qrepo"
+pass
+eq "a repo path with .. gets no act and no cleanup" "0 0" "$(grep -c '^niwa release' "$STUB/log") $(cleanup_calls)"
+rm -f "$STUB/qrepo"
 
 echo "== a question still held after the acts goes on to the accounting, never to cleanup =="
 setup acme/widgets "$LOSS_COMMITS"

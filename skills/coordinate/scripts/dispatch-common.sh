@@ -1015,6 +1015,33 @@ dc_valid_branch() {
     return 0
 }
 
+# dc_valid_repo_rel <path>: a clone's path relative to the instance, one name
+# (`app`) or a group and a name (`tools/app`): each part a plain name that
+# starts with a letter or digit, so no `..`, no leading `/`, no empty part.
+dc_valid_repo_rel() {
+    grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,3}$' <<<"$1"
+}
+
+# DC_LOSS_CLASSES: the one closed set of kind words a held item carries, each
+# with the class the acts and the accounting read it as, matched by equality
+# and never by pattern. The words are niwa's scan kinds (what teardown-ask.sh
+# stores for a held question) and the words a cleanup refusal's losses use.
+# A kind not listed is `other`: no act, and no reason in the accounting.
+# Classes: commits (unpushed work on a branch), dirty (uncommitted changes),
+# untracked, stash, session.
+DC_LOSS_CLASSES='unpushed|commits
+unpushed commits|commits
+local-only|commits
+unlanded|commits
+unverified|commits
+dirty|dirty
+uncommitted changes|dirty
+untracked|untracked
+untracked files|untracked
+stash|stash
+session|session
+live session|session'
+
 # dc_branch_ahead <secs> <owner/repo> <branch>: how far a branch on GitHub
 # runs ahead of its repository's default branch, for a unit that ends with no
 # pull request merged (shirabe#1075). Prints `absent` when GitHub has no such

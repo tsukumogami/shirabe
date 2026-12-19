@@ -104,14 +104,16 @@ case "$1" in
             checks-not-array) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: "scan"}' ;;
             check-no-name) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{answer: "held", paths: []}]}' ;;
             items) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [
-                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: branch feat/w5: 1 commit ahead of origin"},
-                {check: "forge", answer: "held", paths: ["gadgets"], evidence: "gadgets: branch fix/x (checked out at gadgets): its pull request merged"},
-                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: 2 untracked files: a, b"},
-                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: 1 modified or staged file: c"},
-                {check: "scan", answer: "held", paths: ["widgets"], evidence: "widgets: 1 stash entry"},
-                {check: "scan", answer: "held", paths: ["group/widgets"], evidence: "group/widgets: branch feat/w5: 1 commit"},
-                {check: "scan", answer: "could-not-check", paths: ["widgets"], evidence: "widgets: branch feat/z could not be checked"},
-                {check: "session", answer: "held", paths: [], evidence: "a session is running"}]}')" ;;
+                {check: "repository", paths: ["tools/app"], evidence: "tools/app: stashes: stash@{0}", answer: "held", due: false},
+                {check: "repository", paths: ["tools/app/new-file.txt"], evidence: "tools/app: untracked files: new-file.txt", answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 modified or staged file: tracked.txt", items: [{repo: "tools/app", kind: "dirty"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 untracked file: new-file.txt", items: [{repo: "tools/app", kind: "untracked"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: branch unpushed-work: 2 commits not on any remote default branch", items: [{repo: "tools/app", kind: "local-only", branch: "unpushed-work"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 stash entry", items: [{repo: "tools/app", kind: "stash"}], answer: "held", due: false},
+                {check: "forge", paths: ["tools/lib"], evidence: "tools/lib: branch fix/x: its pull request merged", items: [{repo: "tools/lib", kind: "unlanded", branch: "fix/x"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: branch feat/z could not be checked", items: [{repo: "tools/app", kind: "unverified", branch: "feat/z"}], answer: "could-not-check", due: false},
+                {check: "session", paths: [], evidence: "a session is running", sessions: ["4b3597d2-6184-4a48-9e0a-000000000001", "4b3597d2-6184-4a48-9e0a-000000000002"], answer: "held", due: false},
+                {check: "scan", paths: ["old"], evidence: "old: 1 modified or staged file: a (an older niwa: no items)", answer: "held", due: false}]}')" ;;
             many) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [range(60) | {check: "c\(.)", answer: "held", paths: [range(30) | "p\(.)"]}]}')" ;;
             unknown-word) doc '{instance: "tsuku+w5", reached: true, removal_answer: "reap", checks: []}' ;;
             two-units) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [$U, $U]}" ;;
@@ -319,7 +321,7 @@ asked held
 eq "the pass exits 2" 2 "$RC"
 case "$LAST" in *"incomplete at ask: held"*) ok "the last line says held at ask" ;; *) bad "the last line says held at ask" "$LAST" ;; esac
 eq "the stored answer is held, with niwa's checks as given" \
-    'held [{"check":"scan","answer":"held","evidence":"","paths":["widgets/a.txt","widgets/b.txt"]},{"check":"lock","answer":"could-not-check","evidence":"","paths":[]}]' \
+    'held [{"check":"scan","answer":"held","evidence":"","paths":["widgets/a.txt","widgets/b.txt"],"items":[],"sessions":[]},{"check":"lock","answer":"could-not-check","evidence":"","paths":[],"items":[],"sessions":[]}]' \
     "$(jq -c '"\(.answer) \(.checks | tojson)"' -r "$STORED")"
 eq "  ... only the held check is a loss, not the could-not-check one" "1 2" "$(jq -r '"\(.losses | length) \(.checks | length)"' "$STORED")"
 no_cleanup "held"
@@ -335,11 +337,16 @@ eq "a long answer: the stored checks are the first 50, each with the first 20 pa
 (cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
 eq "  ... and 50 check lines are printed" 50 "$(grep -c '^teardown-ask:   check ' "$T/ask.out")"
 
+# The shape of the `items` stub is that of a real `niwa reap --verdict-only
+# --json` document (niwa.verdicts/v1) from a niwa that gives scan and forge
+# checks structured `items` ({repo, kind, branch?}, the repo relative to the
+# instance as group/repo) and session checks `sessions`; a `repository` check
+# carries neither, and neither does a check from an older niwa.
 asked items
-eq "the held checks become items for the acts: repository, kind and branch where niwa names them" \
-    'widgets|unpushed commits|feat/w5;gadgets|unpushed commits|fix/x;widgets|untracked files|;widgets|uncommitted changes|;widgets|stash|;|scan|;|session|' \
-    "$(jq -r '[.losses[] | "\(.repo)|\(.kind)|\(.branch // "")"] | join(";")' "$STORED")"
-eq "  ... the could-not-check check is no item" 7 "$(jq '.losses | length' "$STORED")"
+eq "the held checks become items from their structured fields, never from evidence text" \
+    '|repository||;|repository||;tools/app|dirty||;tools/app|untracked||;tools/app|local-only|unpushed-work|;tools/app|stash||;tools/lib|unlanded|fix/x|;|session||4b3597d2-6184-4a48-9e0a-000000000001;|session||4b3597d2-6184-4a48-9e0a-000000000002;|scan||' \
+    "$(jq -r '[.losses[] | "\(.repo)|\(.kind)|\(.branch // "")|\(.session // "")"] | join(";")' "$STORED")"
+eq "  ... the could-not-check check is no item" 10 "$(jq '.losses | length' "$STORED")"
 
 echo "== a could-not-check question answer =="
 asked cnc

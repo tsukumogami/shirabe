@@ -6,35 +6,34 @@
 #   teardown-ask.sh --session <s> --instance <name> [--after-acts]
 #       First asks niwa's removal question, `niwa reap --verdict-only --json --
 #       <name>`, once at the workspace root. Each niwa call gets its own
-#       TEARDOWN_ASK_SECS deadline. niwa's `niwa.verdicts/v1` document is read
-#       against closed sets: one unit that names the instance and was reached,
-#       a `removal_answer` of `removed`, `held` or `could-not-check`, `checks`
-#       an array of objects each with a string `check`, an `answer` of `held`
-#       or `could-not-check` and `paths` (an array of strings), and a
-#       top-level `judgment` array of strings naming all five families
-#       (`scan`, `hand`, `gate`, `session`, `liveness`). The shape is niwa's
-#       `niwa reap --verdict-only --json` document (`niwa.verdicts/v1`), where
-#       `judgment` is a top-level array of the five family names. A `held` or
-#       `could-not-check` answer is the ask's answer, with niwa's checks
-#       printed and stored (the first 50 checks, the first 20 paths of each,
-#       cleaned and capped), and `niwa cleanup` is
-#       never run. So is anything that can't be read: no niwa, a deadline, a
-#       non-zero exit, no document, an unknown schema or word, another
-#       instance, a unit or document that isn't an object, a check with no
-#       string name, an older niwa with no `judgment`, or an answer its own
-#       checks contradict. Only `removed` goes on to the
-#       cleanup below, which stays a second guard. The forced ask
-#       (--discard-unpushed) is the deliberate discard of work the question
-#       would hold, so it doesn't ask the question.
+#       TEARDOWN_ASK_SECS deadline. The answer is niwa's `niwa.verdicts/v1`
+#       document, read against closed sets: one unit that names the instance
+#       and was reached, a `removal_answer` of `removed`, `held` or
+#       `could-not-check`, `checks` an array of objects each with a string
+#       `check`, an `answer` of `held` or `could-not-check` and `paths` (an
+#       array of strings), and a top-level `judgment` array of strings naming
+#       all five families (`scan`, `hand`, `gate`, `session`, `liveness`). A
+#       `held` or `could-not-check` answer is the ask's answer, with niwa's
+#       checks printed and stored (the first 50 checks, the first 20 paths of
+#       each, cleaned and capped), and `niwa cleanup` is never run. So is
+#       anything that can't be read: no niwa, a deadline, a non-zero exit, no
+#       document, an unknown schema or word, another instance, a unit or
+#       document that isn't an object, a check with no string name, an older
+#       niwa with no `judgment`, or an answer its own checks contradict. Only
+#       `removed` goes on to the cleanup below, which stays a second guard.
+#       The forced ask (--discard-unpushed) is the deliberate discard of work
+#       the question would hold, so it doesn't ask the question.
 #
-#       A held question answer stores items the pass's acts read (the same
-#       `losses` list a cleanup refusal gives): one per held check, with
-#       `repo` the check's single plain-name path for a `scan` or `forge`
-#       check, and `kind` and `branch` read from the check's evidence line
-#       (`<repo>: branch <b>: ...`, `untracked file`, `modified or staged`,
-#       `stash`). Any other check is an item with no repository, which no act
-#       touches. A `session` check carries no session id, so no act stops a
-#       session from it; niwa would need to add the id to that check.
+#       A held question answer stores the items the pass's acts read (the same
+#       `losses` list a cleanup refusal gives), one per held check's
+#       structured fields and never from its evidence text: a `scan` or
+#       `forge` check's `items` ({repo, kind, branch?}, the repo relative to
+#       the instance, e.g. `tools/app`) each become an item with niwa's kind
+#       word (the closed set DC_LOSS_CLASSES in dispatch-common.sh reads it);
+#       a `session` check's `sessions` become one `session` item per id. A
+#       check with neither (an older niwa, or a `repository` check) becomes
+#       one item with no repository, which no act touches, so the unit is
+#       kept. The evidence is kept only as the item's detail.
 #
 #       Then runs `niwa cleanup --json --workspace <root> <name>` once, at the
 #       workspace root, with stdin from /dev/null and a deadline, parses the
@@ -216,9 +215,6 @@ fi
 # reason a document is missing.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 ask() { (cd "$ROOT" && "$NIWA" cleanup --json --workspace "$ROOT" ${FLAG[@]+"${FLAG[@]}"} "$INSTANCE" </dev/null >"$T/out" 2>"$T/err"); }
-# The reason stored with a removal-question answer. It is shirabe's own word
-# for the question, not a reason niwa printed.
-QREASON=removal-question
 # The removal question comes first on a plain ask. It is an argument list, the
 # name after `--`, and its status is read before its document is. `niwa reap`
 # takes no --workspace flag, so it finds the workspace from its working
@@ -232,7 +228,10 @@ qanswer() {
         def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
         def cnc($w): {answer: "could-not-check", why: $w, checks: []};
         def fams: ["scan", "hand", "gate", "session", "liveness"];
-        def shown: .[0:50] | map({check: (.check | clean), answer: .answer, evidence: ((.evidence // "") | if type == "string" then clean else "" end), paths: ((.paths // []) | if type == "array" then (.[0:20] | map(clean)) else [] end)});
+        def shown: .[0:50] | map({check: (.check | clean), answer: .answer, evidence: ((.evidence // "") | if type == "string" then clean else "" end),
+            paths: ((.paths // []) | if type == "array" then (.[0:20] | map(clean)) else [] end),
+            items: ((.items // []) | if type == "array" then (.[0:50] | map(select(type == "object") | {repo: ((.repo // "") | clean), kind: ((.kind // "") | clean), branch: ((.branch // "") | clean)})) else [] end),
+            sessions: ((.sessions // []) | if type == "array" then (.[0:20] | map(select(type == "string") | clean)) else [] end)});
         if $rc != 0 then cnc("niwa exited \($rc) on the removal question")
         elif type != "object" then cnc("niwa printed no JSON object for the removal question")
         elif (.schema // "") != "niwa.verdicts/v1" then cnc("niwa printed a schema this pass does not read for the removal question")
@@ -269,30 +268,17 @@ if [ "$DISCARD" = 0 ]; then
     if [ "$(jq -r '.answer' "$T/qverdict")" != removed ]; then
         QSTOP=1
         # The held items the acts (teardown-act.sh) and the accounting read,
-        # made from niwa's held checks only. A `scan` or `forge` check names
-        # one repository by its path (niwa's `paths` are relative to the
-        # instance, and for these two checks the path is the repository's own
-        # name); its evidence line says what was found there, in the words
-        # niwa's scan uses: `<repo>: branch <b>: ...` (commits no remote
-        # holds), `<repo>: N untracked file(s): ...`, `<repo>: N modified or
-        # staged file(s): ...` or a stash. The words are matched here and
-        # never run. Any other check, or a path that is not a plain name, is
-        # an item with no repository, which no act touches. A `session` check
-        # names no session id, so an act can't tell the unit's own session
-        # from another one: niwa would have to add the id to that check.
-        jq -c --arg i "$INSTANCE" --arg r "$QREASON" '
-            def repo: if (.check | IN("scan", "forge")) and ((.paths | length) == 1) and (.paths[0] | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) then .paths[0] else "" end;
-            def item:
-                (.evidence // "") as $e | repo as $r
-                | (if $r == "" then {kind: .check}
-                   elif ($e | test("(^|: )branch [A-Za-z0-9._/-]+")) then {kind: "unpushed commits", branch: ($e | capture("(^|: )branch (?<b>[A-Za-z0-9._/-]+)") | .b)}
-                   elif ($e | test("untracked file")) then {kind: "untracked files"}
-                   elif ($e | test("modified or staged")) then {kind: "uncommitted changes"}
-                   elif ($e | test("stash")) then {kind: "stash"}
-                   else {kind: .check} end) as $k
-                | {repo: $r, detail: (if $e != "" then $e else "\(.answer): \(.paths | join(", "))" end)} + $k;
-            {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: $r,
-             losses: (if .answer == "held" then (.checks | map(select(.answer == "held") | item)) else [] end), checks: .checks}' "$T/qverdict" >"$T/answer.json"
+        # from niwa's structured fields only; see the header. "removal-question"
+        # is shirabe's own word for where the answer came from, not niwa's.
+        jq -c --arg i "$INSTANCE" '
+            def detail: if (.evidence // "") != "" then .evidence else "\(.answer): \(.paths | join(", "))" end;
+            def items:
+                . as $c | detail as $d
+                | if ($c.items | length) > 0 then ($c.items | map({repo, kind, detail: $d} + (if .branch != "" then {branch} else {} end)))
+                  elif ($c.sessions | length) > 0 then ($c.sessions | map({repo: "", kind: "session", session: ., detail: $d}))
+                  else [{repo: "", kind: $c.check, detail: $d}] end;
+            {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: "removal-question",
+             losses: (if .answer == "held" then (.checks | map(select(.answer == "held") | items) | add // []) else [] end), checks: .checks}' "$T/qverdict" >"$T/answer.json"
         ANSWER=$(jq -r '.answer' "$T/answer.json")
         WHY=$(jq -r '.why' "$T/answer.json")
         jq -r '.checks[] | "  check \(.check): \(.answer): \(.paths | join(", "))"' "$T/answer.json" | while IFS= read -r line; do say "$line"; done
