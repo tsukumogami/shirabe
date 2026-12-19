@@ -63,6 +63,7 @@ keep_writes() { grep -E '^issue (edit|comment|close|reopen)|--method (POST|PATCH
 # start <name> <issue-100-assignees>: a fresh run on the roadmap with #100.
 start() {
     db_init
+    [ -z "${START_DB:-}" ] || db "$START_DB"
     issue 100 "$2"; issue 101 '[]'; issue 102 '[]'
     ROADMAP_TEXT=$(rm_text) seed_roadmap "$1"
     seed_record "$1"
@@ -137,6 +138,16 @@ eq "write: ran finds the login missing and ends at done_declined" done_declined 
 case "$(ctx failure_reason)" in *"Issues write permission"*) ok "  ... with the access way forward" ;; *) bad "  ... with the access way forward" "$(ctx failure_reason)" ;; esac
 keep_writes
 
+echo "== 7a. a free roadmap issue the login can't assign declines the run with no write =="
+START_DB='.permissions = {"acme/widgets": {"coord": "read"}}' start take-unassignable '[]'
+eq "the start ends at done_declined" done_declined "$(at)"
+case "$(ctx failure_reason)" in *"cannot assign issues in acme/widgets"*"assigned to @coord"*) ok "  ... saying to get the issue assigned first" ;; *) bad "  ... saying to get the issue assigned first" "$(ctx failure_reason)" ;; esac
+eq "  ... with no write" 0 "$(grep -c '^issue edit' "$GH_DB.calls")"
+keep_writes
+START_DB='.permissions = {"acme/widgets": {"coord": "read"}}' start take-unassignable-own '["coord"]'
+eq "one already assigned to the login where it can't assign is adopted" "reconcile 0 #100:adopted" "$(at) $(grep -c '^issue edit' "$GH_DB.calls") $(takes)"
+keep_writes
+
 echo "== 8. a crowded milestone take is handed back =="
 start take-ms-crowded '["coord"]'
 at > /dev/null
@@ -186,6 +197,20 @@ done
 printf 'n=${2##*#}; if [ -f "%s/read-$n" ]; then cat "%s/read-$n"; else echo holder=free; fi\n' "$FX" "$FX" >> "$HP/skills/execute/scripts/held/held-read.sh"
 printf 'cat "%s/open.out"; exit "$(cat "%s/open.rc")"\n' "$FX" "$FX" >> "$HP/skills/execute/scripts/held/held-open.sh"
 printf 'echo state=released\n' >> "$HP/skills/execute/scripts/held/held-release.sh"
+# The roadmap's own held pull request is coordinate-roadmap-held_engine_test.sh's:
+# here its four states pass, so these cases read the milestones' held
+# mechanics alone.
+rm -f "$HP/skills/coordinate/scripts/roadmap-held.sh"
+cat > "$HP/skills/coordinate/scripts/roadmap-held.sh" <<EOS
+#!/usr/bin/env bash
+case "\$1" in
+    take) st=roadmap_held_take w=held-off ;; check) st=roadmap_held_check w=held-off ;;
+    close-out) st=roadmap_held_close w=held-off ;; hand-back) st=roadmap_hand_back w=held-clear ;;
+    *) exit 64 ;;
+esac
+exec bash "$REPO_ROOT/skills/coordinate/scripts/coord-log.sh" seal --session "\$3" --state "\$st" --token "\$w"
+EOS
+chmod +x "$HP/skills/coordinate/scripts/roadmap-held.sh"
 held_calls() { grep -c -- "$1" "$FX/calls"; }
 # held_start <name> <issue-100-assignees>: start, on the held plugin root.
 held_start() {

@@ -187,7 +187,8 @@ Exactly one such run gives a pointer; none, two or more give the outputs
 below, so the hooks never pick between runs and never name a run the anchor
 holds no link to (an anchor lost when a session opened slowly, for one). With
 one run, the hooks read the directory it executes in: the `to` of the latest
-`execution_anchor_rebound` event in the tail of its event log (found through
+`execution_dir_changed` event (or, in a log written before koto renamed it,
+`execution_anchor_rebound`) in the tail of its event log (found through
 `koto session dir`, opened with the same checks as for the freshness read),
 else the `execution_dir` of the log's first line. That directory must pass
 the `repo` line's grammar, not be a symlink, and be inside a git work tree.

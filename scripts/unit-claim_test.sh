@@ -107,30 +107,57 @@ eq "a closed unmerged pull request is ignored: free" "0 free" "$RC $(line claim)
 read_claim '{"closing":[{"author":"me","association":"OWNER"}]}' --login me
 eq "the login's own pull request: free" "0 free" "$RC $(line claim)"
 
+echo "== where the login can't assign issues =="
+read_claim '{"permission":"READ"}' --login me
+eq "a free issue, READ: exit 14, take-needs-assignment, assignable=no" "14 free take-needs-assignment no" \
+    "$RC $(line claim) $(line verdict) $(line assignable)"
+eq "  ... next= names the repository and the login" \
+    "@me can't assign issues in acme/widgets; get acme/widgets#7 assigned to @me the way acme/widgets assigns issues, then re-run" \
+    "$(line next)"
+eq "  ... the permission rides the one read, and nothing is written" "1|" "$READS|$WRITES"
+read_claim '{"permission":"READ","assignees":["me"]}' --login me
+eq "an issue assigned to the login, READ: exit 0, take-own" "0 own take-own no" "$RC $(line claim) $(line verdict) $(line assignable)"
+read_claim '{"permission":"READ","assignees":["someone-else"]}' --login me
+eq "an issue held elsewhere, READ: exit 10 as before" "10 held take-held" "$RC $(line claim) $(line verdict)"
+read_claim '{"permission":"READ","parent":{"number":1,"assignees":["me"]}}' --login me --parent acme/widgets#1
+eq "a milestone owned through its roadmap, READ: exit 14" "14 own roadmap take-needs-assignment" "$RC $(line claim) $(line via) $(line verdict)"
+read_claim '{"permission":"TRIAGE"}' --login me
+eq "a free issue, TRIAGE: exit 0, take-free, assignable=yes" "0 take-free yes" "$RC $(line verdict) $(line assignable)"
+read_claim '{}' --login me
+eq "a free issue, no permission returned: exit 0, take-free" "0 take-free yes" "$RC $(line verdict) $(line assignable)"
+
 echo "== --parent =="
-P='"parent":{"repo":"acme/roadmaps","number":1,'
-read_claim "{$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+P='"parent":{"repo":"acme/widgets","number":1,'
+read_claim "{$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "a parent assigned to someone-else: exit 10, held, via=roadmap" "10 held roadmap someone-else" \
     "$RC $(line claim) $(line via) $(line holders)"
 eq "  ... one read call, no write" "1|" "$READS|$WRITES"
 eq "  ... the parent rides the same call" 1 "$(grep -c -- '-F pnumber=1' "$GHD/calls.log")"
-eq "  ... parent= names it" "acme/roadmaps#1" "$(line parent)"
-read_claim "{\"updatedAt\":\"2026-11-01T00:00:00Z\",$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+eq "  ... parent= names it" "acme/widgets#1" "$(line parent)"
+read_claim "{\"updatedAt\":\"2026-11-01T00:00:00Z\",$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "  ... never silent, at any age" "false" "$(line silent)"
-read_claim "{$P\"assignees\":[\"me\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"assignees\":[\"me\"]}}" --login me --parent acme/widgets#1
 eq "a parent assigned to the login: exit 0, own, via=roadmap, verdict=take-free" "0 own roadmap take-free" \
     "$RC $(line claim) $(line via) $(line verdict)"
-read_claim "{$P\"assignees\":[\"me\",\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"assignees\":[\"me\",\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "a parent assigned to both: exit 11, contested" "11 contested roadmap" "$RC $(line claim) $(line via)"
-read_claim "{$P\"assignees\":[]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"assignees\":[]}}" --login me --parent acme/widgets#1
 eq "an unassigned parent: free" "0 free" "$RC $(line claim)"
-read_claim "{$P\"state\":\"CLOSED\",\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{$P\"state\":\"CLOSED\",\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "a closed parent: free" "0 free" "$RC $(line claim)"
-read_claim "{\"assignees\":[\"me\"],$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{\"assignees\":[\"me\"],$P\"assignees\":[\"someone-else\"]}}" --login me --parent acme/widgets#1
 eq "an issue assigned to the login reads own as without --parent" "0 own assignee" "$RC $(line claim) $(line via)"
-read_claim "{\"closing\":[{\"author\":\"bob\",\"association\":\"MEMBER\"}],$P\"assignees\":[\"me\"]}}" --login me --parent acme/roadmaps#1
+read_claim "{\"closing\":[{\"author\":\"bob\",\"association\":\"MEMBER\"}],$P\"assignees\":[\"me\"]}}" --login me --parent acme/widgets#1
 eq "a collaborator's open pull request reads as without --parent" "10 held bob pr" \
     "$RC $(line claim) $(line holders) $(line via)"
+P2='"parent":{"repo":"acme/roadmaps","number":1,'
+read_claim "{$P2\"assignees\":[\"me\"]}}" --login me --parent acme/roadmaps#1
+eq "a parent in another repository assigned to the login: free, via=none" "0 free none take-free" \
+    "$RC $(line claim) $(line via) $(line verdict)"
+read_claim "{$P2\"assignees\":[\"someone-else\"]}}" --login me --parent acme/roadmaps#1
+eq "a parent in another repository assigned elsewhere: free" "0 free none" "$RC $(line claim) $(line via)"
+read_claim "{\"repo\":\"Acme/Widgets\",$P\"assignees\":[\"me\"]}}" --login me --parent acme/widgets#1
+eq "a parent in the same repository, another case: own via roadmap" "0 own roadmap" "$RC $(line claim) $(line via)"
 read_claim '{}' --login me --parent acme/roadmaps#1
 eq "a parent GitHub doesn't return: exit 2, unreadable" "2 unreadable" "$RC $(line claim)"
 
@@ -169,7 +196,8 @@ export SHIRABE_TEST_LOGIN=tester
 read_claim '{"assignees":["me"]}'
 eq "the test login stands in for the viewer: the token's own issue reads held" "10 tester held me" \
     "$RC $(line login) $(line claim) $(line holders)"
-case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"viewer"*) bad "  ... the viewer is still asked" ;;
+# "viewer {" and not "viewer": the query now asks for viewerPermission too.
+case "$(sed -n 's/^.*-f query=//p' "$GHD/calls.log")" in *"viewer {"*) bad "  ... the viewer is still asked" ;;
     *) ok "  ... the viewer is not asked" ;; esac
 read_claim '{"assignees":["me"]}' --login me
 eq "--login wins over the test login" "0 me own" "$RC $(line login) $(line claim)"

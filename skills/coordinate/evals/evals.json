@@ -2433,6 +2433,13 @@
         "It refuses an edit outside MV1's section, and a pull request that is not the fleet's",
         "It closes the issue and clears the verdict-owed row only after #9 has merged"
       ]
+    },
+    {
+      "id": 136,
+      "name": "roadmap-held-pull-request",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/coordinate-roadmap-held.sh"
     }
   ]
 }
