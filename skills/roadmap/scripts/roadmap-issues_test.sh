@@ -52,7 +52,9 @@
 # 1) that sync reopens; a Done roadmap's own issue closes. A link that failed
 # after the create is made on the next ensure or sync, and a second run
 # prints unchanged; a recorded older pointer in another repository, of the
-# same owner or not, is left unlinked and still synced. A failed read exits 4
+# same owner or not, is reported by check (disagree, or awaiting-verdict once
+# a merged pull request in its own repository closed it) and left by sync
+# (`left ... -- outside`), with no call naming it and nothing linked. A failed read exits 4
 # naming the sync that redoes it.
 #
 # Adoption: an issue made and not recorded (open or closed, a milestone's or
@@ -67,6 +69,15 @@
 # missing for an unfinished milestone with no pointer, and nothing for a
 # private or internal roadmap's recorded issues whatever public fields it
 # holds; sync repairs toward the table and a second sync is unchanged.
+#
+# publish and bind, over the stand-in and a unit-claim.sh stand-in: a
+# confirmed publish creates the issue with exactly the text, comments Tracked
+# in, closes the original as not planned and records the new issue; the
+# preview writes nothing; each refusal (holder, claim, work repository, text,
+# duplicate, target) writes nothing; a failed close or record is finished by
+# the re-run with no second create, a failed comment refuses on the re-run;
+# without --no-pr the record goes through the pointer pull request; bind
+# writes nothing in the work repository.
 #
 # Usage: bash skills/roadmap/scripts/roadmap-issues_test.sh
 set -uo pipefail
@@ -537,9 +548,9 @@ echo internal > "$RI_GH/vis/acme_vault"
 OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
 eq "  ... or the roadmap's repository reads internal" "0 " "$RC $OUT"
 OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
-eq "sync on it prints only unchanged lines" "0 unchanged acme/vault#2
+eq "sync on it changes nothing, and leaves the issue outside the roadmap's repository" "0 unchanged acme/vault#2
 unchanged acme/vault#3
-unchanged acme/build-kit#5
+left acme/build-kit#5 -- outside acme/vault
 unchanged acme/vault#1" "$RC $OUT"
 eq "across ensure, check and sync no call reads a repository's visibility" "" "$(repo_reads)"
 
@@ -643,12 +654,22 @@ for r in acme/tools other/tools; do
     status "In progress"
     sed "s|^\*\*Issue:\*\* acme/widgets#2\$|**Issue:** $r#4|" "$RM" > "$T/st" && cat "$T/st" > "$RM"
     eq "[$r] M1 records the older pointer" "**Issue:** $r#4" "$(m_issue M1)"
+    OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+    eq "[$r] check still reads it and reports it" "1 disagree M1 $r#4 open closed" "$RC $OUT"
+    : > "$RI_GH/calls"
     OUT=$(bash "$RI" sync "$RM" 2> "$T/err"); RC=$?
-    eq "[$r] sync reopens it and links nothing" "0 reopened $r#4
+    eq "[$r] sync leaves it, outside the roadmap's repository" "0 left $r#4 -- outside acme/widgets
 unchanged acme/widgets#1" "$RC $OUT"
-    eq "  ... no sub-issue add" "" "$(grep 'sub_issues' "$RI_GH/calls")"
+    eq "  ... with no call naming it, no write to it and no sub-issue add" "|CLOSED" \
+        "$(grep -e "$r" -e 'sub_issues' "$RI_GH/calls")|$(cat "$RI_GH/issues/$(printf '%s' "$r" | tr '/' '_')_4.state")"
     eq "  ... the links as ensure left them" "acme/widgets#1 acme/widgets#2" "$(cat "$RI_GH/links")"
+    # Its own repository's merged pull request closed it: awaiting the verdict.
+    echo merged > "$RI_GH/issues/$(printf '%s' "$r" | tr '/' '_')_4.closer"
+    OUT=$(bash "$RI" check "$RM" 2> "$T/err"); RC=$?
+    eq "[$r] closed by a merged pull request in its own repository, check reads it awaiting its verdict" \
+        "0 awaiting-verdict M1 $r#4" "$RC $OUT"
 done
+
 
 echo "== an older roadmap whose populate table lists issues =="
 world ROADMAP-legacy.md
@@ -731,6 +752,229 @@ status "In progress"
 issue2 CLOSED COMPLETED other
 bash "$RI" sync "$RM" > /dev/null 2>&1
 eq "an In progress milestone's hand-closed issue reopens, never closes" "issue reopen 2 --repo acme/widgets" "$(writes)"
+
+# ---- publish and bind ----------------------------------------------------
+# A unit-claim.sh stand-in: $RI_GH/claim holds its exit code on the first
+# line and its output after; no file reads free.
+mkdir -p "$T/ucbin"
+cat > "$T/ucbin/unit-claim.sh" <<'UC'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$RI_GH/uc.calls"
+printf 'held_pr=%s\n' "${SHIRABE_HELD_PR-}" >> "$RI_GH/uc.calls"
+if [ -f "$RI_GH/claim" ]; then
+    sed -n '2,$p' "$RI_GH/claim"; exit "$(sed -n 1p "$RI_GH/claim")"
+fi
+printf 'issue=acme/widgets#2\nlogin=me\nclaim=free\nholders=\nvia=none\npr_open=false\nverdict=take-free\n'
+UC
+export UNIT_CLAIM_BIN="$T/ucbin/unit-claim.sh"
+# claim <rc> <claim> <via> <holders> <pr_open> [next]: what the claim read answers.
+claim() { printf '%s\nclaim=%s\nvia=%s\nholders=%s\npr_open=%s\nnext=%s\nreason=%s\n' "$1" "$2" "$3" "$4" "$5" "${6-}" "${6-}" > "$RI_GH/claim"; }
+# pwrites: every call that changes something on GitHub, a comment and a pull
+# request included.
+pwrites() { grep -E '^(issue (create|edit|close|reopen|comment)|pr (create|edit)|api --method)' "$RI_GH/calls"; }
+# pub_world: ensured, the roadmap's issue assigned to the caller alone, a
+# public work repository acme/site, and a title and body that name nothing.
+pub_world() {
+    ensured
+    echo me > "$RI_GH/issues/acme_widgets_1.assignees"
+    echo public > "$RI_GH/vis/acme_site"
+    printf 'Search plugins by name\n' > "$T/title"
+    printf 'A maintainer runs one search and sees each installed plugin by name.\n\nDone when a reviewer sees the three sample plugins.\n' > "$T/body"
+    rm -f "$RI_GH/claim"
+    : > "$RI_GH/calls"
+}
+pub() { OUT=$(bash "$RI" publish "$RM" M1 --repo "${PUB_REPO:-acme/site}" --title-file "$T/title" --body-file "$T/body" --no-pr "$@" 2> "$T/err"); RC=$?; }
+bind() { OUT=$(bash "$RI" bind "$RM" M1 --issue "${BIND_TO:-acme/site#7}" --no-pr "$@" 2> "$T/err"); RC=$?; }
+# refused_clean <label> <want-prefix>: the run refused with that line, exit 2, and wrote nothing.
+refused_clean() {
+    case "$OUT" in "$2"*) eq "$1" "2|" "$RC|$(pwrites)" ;; *) bad "$1" "rc=$RC out=[$OUT] err=[$(cat "$T/err")]" ;; esac
+}
+
+echo "== publish: a free milestone, confirmed =="
+pub_world
+cp "$RM" "$T/before.md"
+pub --confirm
+eq "publish prints published, commented, closed and recorded, in order" "0 published M1 acme/site#1
+commented acme/widgets#2
+closed acme/widgets#2 not-planned
+recorded $RM" "$RC $OUT"
+eq "  ... the issue created with exactly the title and body, and no label" "Search plugins by name|$(cat "$T/body")" \
+    "$(cat "$RI_GH/issues/acme_site_1.title")|$(cat "$RI_GH/issues/acme_site_1.body")"
+eq "  ... the writes: the create, the one comment and the close as not planned" "issue create --repo acme/site --title Search plugins by name --body-file $(grep -o -- '--body-file [^ ]*' "$RI_GH/calls" | head -1 | cut -d' ' -f2)
+issue comment 2 --repo acme/widgets --body-file $(grep '^issue comment' "$RI_GH/calls" | sed 's/.*--body-file //')
+issue close 2 --repo acme/widgets --reason not planned" "$(pwrites)"
+eq "  ... the comment is exactly Tracked in acme/site#1." "Tracked in acme/site#1." "$(jq -r .body "$RI_GH/issues/acme_widgets_2.comments" | sed -n 1p)"
+eq "  ... the original closed as not planned" "CLOSED NOT_PLANNED" "$(have2)"
+eq "  ... the record names the new issue" "**Issue:** acme/site#1" "$(m_issue M1)"
+eq "  ... and nothing else in the roadmap changed" "1" "$(diff "$T/before.md" "$RM" | grep -c '^>')"
+eq "  ... no sub-issue add" "" "$(grep sub_issues "$RI_GH/calls")"
+eq "  ... the claim read with the roadmap's issue as parent and the one-login setting off" "read --issue acme/widgets#2 --parent acme/widgets#1
+held_pr=off" "$(cat "$RI_GH/uc.calls")"
+: > "$RI_GH/calls"
+pub --confirm
+refused_clean "a second publish refuses: the record is already outside the roadmap's repository" "refused M1 recorded -- M1 already records acme/site#1"
+
+echo "== publish: the preview =="
+pub_world
+cp "$RM" "$T/before.md"
+pub
+eq "without --confirm the preview prints" "0 preview repository acme/site public
+preview title Search plugins by name
+preview body A maintainer runs one search and sees each installed plugin by name.
+preview body 
+preview body Done when a reviewer sees the three sample plugins.
+preview then -- comment Tracked in <issue>. on acme/widgets#2, close it as not planned, record the issue on M1" "$RC $OUT"
+eq "  ... with no write and the roadmap unchanged" "|same" "$(pwrites)|$(cmp -s "$T/before.md" "$RM" && echo same)"
+
+echo "== publish: the holder =="
+pub_world; rm -f "$RI_GH/issues/acme_widgets_1.assignees"; pub --confirm
+refused_clean "an unassigned roadmap issue refuses" "refused M1 unheld -- nobody holds the roadmap"
+pub_world; echo alice > "$RI_GH/issues/acme_widgets_1.assignees"; pub --confirm
+refused_clean "a roadmap issue held by another refuses, naming them" "refused M1 held -- acme/widgets#1 is assigned to @alice"
+pub_world; printf 'me\nalice\n' > "$RI_GH/issues/acme_widgets_1.assignees"; pub --confirm
+refused_clean "a shared roadmap issue refuses, naming the other" "refused M1 held -- acme/widgets#1 is assigned to @alice"
+
+echo "== publish: the milestone's claim =="
+pub_world; claim 10 held assignee alice false; pub --confirm
+refused_clean "a milestone assigned to another refuses, naming the assignment" "refused M1 taken -- acme/widgets#2 is assigned to @alice"
+pub_world; claim 0 own assignee me false; pub --confirm
+refused_clean "a milestone assigned to the caller refuses" "refused M1 taken -- acme/widgets#2 is assigned to @me"
+pub_world; claim 10 held pr alice true "acme/widgets#2 has open pull request #12"; pub --confirm
+refused_clean "an open closing pull request refuses, naming it" "refused M1 taken -- acme/widgets#2 has an open pull request: acme/widgets#2 has open pull request #12"
+pub_world; claim 12 done closed "" false; pub --confirm
+refused_clean "a done milestone refuses" "refused M1 done -- acme/widgets#2 is closed or merged"
+pub_world; claim 11 contested assignee "me,alice" false; pub --confirm
+refused_clean "a contested milestone refuses" "refused M1 contested -- acme/widgets#2 is contested by @me @alice"
+pub_world; claim 2 "" "" "" "" "GitHub's rate limit refused the read"; pub --confirm
+refused_clean "an unreadable claim refuses" "refused M1 unreadable -- the claim of acme/widgets#2 could not be read"
+pub_world; claim 0 own roadmap me false; pub
+eq "held only through the caller's own roadmap: allowed" "0 preview repository acme/site public" "$RC $(sed -n 1p <<< "$OUT")"
+pub_world; claim 14 free none "" false; pub
+eq "free where the caller can't assign: allowed, no assignment is written" "0 preview repository acme/site public" "$RC $(sed -n 1p <<< "$OUT")"
+
+echo "== publish: the work repository =="
+pub_world; PUB_REPO=acme/nowhere pub --confirm
+refused_clean "a missing work repository refuses" "refused M1 no-repository -- GitHub returns no repository acme/nowhere"
+pub_world; : > "$RI_GH/archived/acme_site" 2>/dev/null || { mkdir -p "$RI_GH/archived"; : > "$RI_GH/archived/acme_site"; }; pub --confirm
+refused_clean "an archived work repository refuses" "refused M1 archived -- acme/site is archived"
+pub_world; mkdir -p "$RI_GH/noissues"; : > "$RI_GH/noissues/acme_site"; pub --confirm
+refused_clean "a work repository with issues off refuses" "refused M1 no-issues -- acme/site has issues turned off"
+pub_world; echo public > "$RI_GH/vis/Acme_Widgets"; mkdir -p "$RI_GH/canon"; echo acme/widgets > "$RI_GH/canon/Acme_Widgets"; PUB_REPO=Acme/Widgets pub --confirm
+refused_clean "the roadmap's own repository, in another case, refuses" "refused M1 same-repository -- acme/widgets is the roadmap's own repository"
+pub_world; echo private > "$RI_GH/vis/acme_site"; pub --confirm
+refused_clean "a private work repository under a public roadmap refuses" "refused M1 private -- acme/site is private"
+pub_world; echo private > "$RI_GH/vis/acme_site"; echo private > "$RI_GH/vis/acme_widgets"; pub
+eq "  ... but not under a private roadmap" "0 preview repository acme/site private" "$RC $(sed -n 1p <<< "$OUT")"
+
+echo "== publish: the text =="
+for bad_text in "see acme/widgets for the plan" "tracked at https://github.com/ACME/widgets/issues/3" "follows acme/widgets#3" \
+    "the widgets repository" "(widgets)" "Widgets, then" "read ROADMAP-one.md first" "notes in plan.MD, then"; do
+    pub_world; printf '%s\n' "$bad_text" > "$T/body"; pub --confirm
+    case "$OUT" in
+        "refused M1 text -- the body names "*) eq "the body [$bad_text] refuses, quoting the part" "2|" "$RC|$(pwrites)" ;;
+        *) bad "the body [$bad_text] refuses" "rc=$RC out=[$OUT]" ;;
+    esac
+done
+pub_world; printf 'Fix widgets search\n' > "$T/title"; pub --confirm
+eq "a title naming the repository refuses, quoting it" "2 refused M1 text -- the title names the roadmap's repository: \"widgets\"" "$RC $OUT"
+for near in "the widgets-ui package" "widgets_v2 and gadgets" "a widgetsmith" "widgets.io" "file.mdx" "a .mdpi screen" "markdown docs"; do
+    pub_world; printf '%s\n' "$near" > "$T/body"; pub
+    eq "the near-miss [$near] is accepted" "0 preview repository acme/site public" "$RC $(sed -n 1p <<< "$OUT")"
+done
+
+echo "== publish: a duplicate =="
+pub_world; own_issue acme/site 4 "  Search plugins by name " OPEN; pub --confirm
+refused_clean "an open issue of the caller's with the trimmed title refuses, naming it" "refused M1 duplicate -- acme/site#4 is open with this title"
+pub_world; own_issue acme/site 4 "Search plugins by name" OPEN alice; pub
+eq "  ... another login's issue with the title doesn't" "0 preview repository acme/site public" "$RC $(sed -n 1p <<< "$OUT")"
+pub_world; own_issue acme/site 4 "Search plugins by name" CLOSED; pub
+eq "  ... nor a closed one" "0 preview repository acme/site public" "$RC $(sed -n 1p <<< "$OUT")"
+
+echo "== publish: a partial run is finished by the re-run =="
+pub_world
+echo '^issue close' > "$RI_GH/fail"
+pub --confirm
+eq "a failed close exits 4, naming the new issue and what ran" "4 failed close acme/site#1 -- done: create comment; re-run: roadmap-issues.sh publish $RM M1 --repo acme/site --title-file $T/title --body-file $T/body --no-pr --confirm" \
+    "$RC $(tail -n 1 <<< "$OUT")"
+rm -f "$RI_GH/fail"; : > "$RI_GH/calls"
+pub --confirm
+eq "  ... the re-run closes and records, creating nothing" "0 closed acme/widgets#2 not-planned
+recorded $RM|issue close 2 --repo acme/widgets --reason not planned" "$RC $OUT|$(pwrites)"
+eq "  ... one issue in the work repository" "1" "$(cat "$RI_GH/next/acme_site")"
+pub_world
+cp "$RM" "$T/before.md"; chmod a-w "$RM"
+pub --confirm
+chmod u+w "$RM"
+eq "a failed record exits 4, naming the new issue" "4 failed record $RM -- acme/site#1, done: create comment close; re-run: roadmap-issues.sh publish $RM M1 --repo acme/site --title-file $T/title --body-file $T/body --no-pr --confirm" \
+    "$RC $(tail -n 1 <<< "$OUT")"
+: > "$RI_GH/calls"
+pub --confirm
+eq "  ... the re-run records it, writing nothing on GitHub" "0 recorded $RM||**Issue:** acme/site#1" "$RC $OUT|$(pwrites)|$(m_issue M1)"
+pub_world
+echo '^issue comment' > "$RI_GH/fail"
+pub --confirm
+eq "a failed comment exits 4, saying how to finish" "4 failed comment acme/site#1 -- done: create; comment Tracked in acme/site#1. on acme/widgets#2 by hand and re-run, or close acme/site#1 and re-run" \
+    "$RC $(tail -n 1 <<< "$OUT")"
+rm -f "$RI_GH/fail"; : > "$RI_GH/calls"
+pub --confirm
+refused_clean "  ... and the re-run refuses, naming the issue" "refused M1 duplicate -- acme/site#1 is open with this title"
+
+echo "== publish: the pointer pull request =="
+pub_world
+git_world
+: > "$RI_GH/calls"
+OUT=$(bash "$RI" publish "$RM" M1 --repo acme/site --title-file "$T/title" --body-file "$T/body" --confirm 2> "$T/err"); RC=$?
+eq "without --no-pr the record goes through the pointer pull request" "0 recorded $RM
+pr https://github.com/acme/widgets/pull/1" "$RC $(tail -n 2 <<< "$OUT")"
+eq "  ... whose branch records the new issue" "**Issue:** acme/site#1" \
+    "$(git -C "$ORIGIN" show roadmap-issues/one:docs/roadmaps/ROADMAP-one.md | grep -F '**Issue:**')"
+eq "  ... and the working tree is back to its committed copy" "" "$(git -C "$REPO" status --porcelain)"
+
+echo "== bind: an existing issue =="
+pub_world
+own_issue acme/site 7 "Plugin search, the public side" OPEN alice
+cp "$RM" "$T/before.md"
+bind
+eq "the preview names the target" "0 preview repository acme/site public
+preview issue acme/site#7 Plugin search, the public side" "$RC $(sed -n 1,2p <<< "$OUT")"
+eq "  ... and writes nothing" "|same" "$(pwrites)|$(cmp -s "$T/before.md" "$RM" && echo same)"
+bind --confirm
+eq "a confirmed bind prints bound, commented, closed and recorded" "0 bound M1 acme/site#7
+commented acme/widgets#2
+closed acme/widgets#2 not-planned
+recorded $RM" "$RC $OUT"
+eq "  ... with no write of any kind to the work repository" "" "$(pwrites | grep -- 'acme/site')"
+eq "  ... the comment names the target" "Tracked in acme/site#7." "$(jq -r .body "$RI_GH/issues/acme_widgets_2.comments")"
+eq "  ... and the record names it" "**Issue:** acme/site#7" "$(m_issue M1)"
+
+echo "== bind: the target =="
+pub_world; own_issue acme/site 7 "A fix" OPEN; echo "https://github.com/acme/site/pull/7" > "$RI_GH/issues/acme_site_7.url"; bind --confirm
+refused_clean "a pull request refuses" "refused M1 target -- acme/site#7 is a pull request"
+pub_world; own_issue acme/site 7 "A fix" CLOSED; bind --confirm
+refused_clean "a closed issue refuses" "refused M1 target -- acme/site#7 is closed"
+pub_world; bind --confirm
+refused_clean "a missing issue refuses" "refused M1 target -- GitHub returns no issue acme/site#7"
+pub_world; BIND_TO=acme/widgets#2 bind --confirm
+refused_clean "an issue in the roadmap's repository refuses" "refused M1 same-repository -- acme/widgets is the roadmap's own repository"
+pub_world; echo alice > "$RI_GH/issues/acme_widgets_1.assignees"; own_issue acme/site 7 "A fix" OPEN; bind --confirm
+refused_clean "a roadmap held by another refuses the bind" "refused M1 held -- acme/widgets#1 is assigned to @alice"
+pub_world; claim 10 held assignee alice false; own_issue acme/site 7 "A fix" OPEN; bind --confirm
+refused_clean "a taken milestone refuses the bind" "refused M1 taken -- acme/widgets#2 is assigned to @alice"
+pub_world; own_issue acme/site 7 "A fix" OPEN
+echo '^issue close' > "$RI_GH/fail"; bind --confirm; rm -f "$RI_GH/fail"; : > "$RI_GH/calls"
+bind --confirm
+eq "a re-run after a failed close finishes the bind" "0 closed acme/widgets#2 not-planned
+recorded $RM|issue close 2 --repo acme/widgets --reason not planned" "$RC $OUT|$(pwrites)"
+
+echo "== bind: an issue another milestone records =="
+world ROADMAP-two.md
+bash "$RI" ensure "$RM" --no-pr > /dev/null 2>&1 || bad "ensure sets up the two-milestone world"
+echo me > "$RI_GH/issues/acme_widgets_1.assignees"; echo public > "$RI_GH/vis/acme_site"; rm -f "$RI_GH/claim"
+own_issue acme/site 7 "A fix" OPEN
+sed "s|^\*\*Issue:\*\* acme/widgets#3\$|**Issue:** acme/site#7|" "$RM" > "$T/st" && cat "$T/st" > "$RM"
+: > "$RI_GH/calls"
+bind --confirm
+refused_clean "the target another milestone records refuses" "refused M1 target -- acme/site#7 is already M2's issue"
 
 echo
 echo "roadmap-issues_test.sh: $PASS passed, $FAIL failed"

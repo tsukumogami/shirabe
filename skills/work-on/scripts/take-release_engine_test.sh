@@ -172,6 +172,16 @@ case "$(ctx failure_reason)" in *someone-else*"next: "*) pass "  ... failure_rea
     *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
 eq "  ... no write and no release" "" "$(gh_issue_writes "$GHD")"
 
+echo "== a free issue where the login can't assign issues =="
+open_run '{"permission":"READ"}'
+eq "needs assignment: done_blocked at take_issue" done_blocked "$(state)"
+case "$(ctx failure_reason)" in *"can't assign issues in acme/widgets"*"assigned to @me"*) pass "  ... failure_reason says to get the issue assigned first" ;;
+    *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
+eq "  ... no write of any kind" "" "$(gh_issue_writes "$GHD")"
+open_run '{"permission":"READ","assignees":["me"]}'
+eq "already assigned where the login can't assign: straight to setup_issue_backed" setup_issue_backed "$(state)"
+eq "  ... no gh issue edit" 0 "$(edits)"
+
 echo "== a dropped write =="
 open_run '{}'
 : > "$GHD/edit.drop"

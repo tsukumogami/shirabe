@@ -63,6 +63,7 @@ keep_writes() { grep -E '^issue (edit|comment|close|reopen)|--method (POST|PATCH
 # start <name> <issue-100-assignees>: a fresh run on the roadmap with #100.
 start() {
     db_init
+    [ -z "${START_DB:-}" ] || db "$START_DB"
     issue 100 "$2"; issue 101 '[]'; issue 102 '[]'
     ROADMAP_TEXT=$(rm_text) seed_roadmap "$1"
     seed_record "$1"
@@ -135,6 +136,16 @@ eq "the start stops at take_roadmap_write" take_roadmap_write "$(at)"
 run_cmd coord/take.json add
 eq "write: ran finds the login missing and ends at done_declined" done_declined "$(at --with-data '{"write":"ran"}')"
 case "$(ctx failure_reason)" in *"Issues write permission"*) ok "  ... with the access way forward" ;; *) bad "  ... with the access way forward" "$(ctx failure_reason)" ;; esac
+keep_writes
+
+echo "== 7a. a free roadmap issue the login can't assign declines the run with no write =="
+START_DB='.permissions = {"acme/widgets": {"coord": "read"}}' start take-unassignable '[]'
+eq "the start ends at done_declined" done_declined "$(at)"
+case "$(ctx failure_reason)" in *"cannot assign issues in acme/widgets"*"assigned to @coord"*) ok "  ... saying to get the issue assigned first" ;; *) bad "  ... saying to get the issue assigned first" "$(ctx failure_reason)" ;; esac
+eq "  ... with no write" 0 "$(grep -c '^issue edit' "$GH_DB.calls")"
+keep_writes
+START_DB='.permissions = {"acme/widgets": {"coord": "read"}}' start take-unassignable-own '["coord"]'
+eq "one already assigned to the login where it can't assign is adopted" "reconcile 0 #100:adopted" "$(at) $(grep -c '^issue edit' "$GH_DB.calls") $(takes)"
 keep_writes
 
 echo "== 8. a crowded milestone take is handed back =="

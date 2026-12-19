@@ -265,7 +265,10 @@ The read is the workflow's, not yours. `pick_facts` reads every roadmap
 unit's issue, its assignees and the pull requests that close or mention it,
 in one GraphQL read, and gives each unit a claim in `coord/pick.json`: a unit
 held, contested, unreadable or raced (this run's take of it was crowded
-twice) is listed under `held` in the slice and isn't offered.
+twice) is listed under `held` in the slice and isn't offered. So is one that
+reads `needs-assignment`: free, in a repository where the session's login
+can't assign issues. Nothing is written for it; a person assigns it to the
+login the repository's way, and the next pick offers it as the login's own.
 
 Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
 again, fresh, with the roadmap's issue as its parent, for the unit you submit

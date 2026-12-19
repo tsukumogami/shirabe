@@ -26,6 +26,15 @@
 #                               repository with its author, title and state,
 #                               leaving --author to the caller's own filter
 #   fail            an extended regex: a call whose arguments match it fails
+#   issues/<o>_<r>_<n>.assignees   its assignees, one login per line
+#   issues/<o>_<r>_<n>.comments    its comments, one {author, body} JSON per
+#                               line; `gh issue comment` appends the caller's
+#   issues/<o>_<r>_<n>.url      its url (no file: .../issues/<n>); a
+#                               /pull/ url makes it a pull request
+#   archived/<o>_<r>, noissues/<o>_<r>   a known repository archived, or with
+#                               issues turned off, for `gh repo view <repo>
+#                               --json nameWithOwner,...`; canon/<o>_<r> the
+#                               canonical name it answers (no file: as asked)
 # An issue's id is 1000 times its number plus a per-repository offset, kept in
 # ids as `<id> <owner/repo#n>`. Any call it doesn't serve exits 9.
 set -u
@@ -93,6 +102,13 @@ case "$1 ${2-}" in
 "repo view")
     case "$*" in
         *defaultBranchRef*) cat "$D/default" 2>/dev/null || echo main ;;
+        *hasIssuesEnabled*)
+            R=$3 k=$(key "$3")
+            [ -f "$D/vis/$k" ] || { echo "GraphQL: Could not resolve to a Repository with the name '$R'." >&2; exit 1; }
+            jq -nc --arg n "$(cat "$D/canon/$k" 2>/dev/null || printf '%s' "$R")" --arg v "$(tr '[:lower:]' '[:upper:]' < "$D/vis/$k")" \
+                --argjson a "$([ -f "$D/archived/$k" ] && echo true || echo false)" \
+                --argjson i "$([ -f "$D/noissues/$k" ] && echo false || echo true)" \
+                '{nameWithOwner: $n, visibility: $v, hasIssuesEnabled: $i, isArchived: $a}' ;;
         *) cat "$D/repo" ;;
     esac
     ;;
@@ -128,6 +144,42 @@ case "$1 ${2-}" in
     printf '%s' "$B" > "$D/prs/$n.base"
     printf '%s' "$H" > "$D/prs/$n.head"
     echo "https://github.com/$R/pull/$n" | tee "$D/open/$(key "$H")"
+    ;;
+"issue view")
+    n=$3; shift 3
+    R= JQ=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --json) shift 2 ;;
+            --jq) JQ=$2; shift 2 ;;
+            *) echo "gh stub: issue view $1" >&2; exit 9 ;;
+        esac
+    done
+    f=$(issue_file "$R" "$n") || exit 1
+    me=$(cat "$D/login" 2>/dev/null || echo me)
+    out=$(jq -nc --argjson n "$n" --rawfile t "$f.title" --arg st "$(cat "$f.state" 2>/dev/null || echo OPEN)" \
+        --arg url "$(cat "$f.url" 2>/dev/null || echo "https://github.com/$R/issues/$n")" \
+        --arg a "$(cat "$f.author" 2>/dev/null || echo "$me")" \
+        --arg as "$(cat "$f.assignees" 2>/dev/null || true)" \
+        --slurpfile c <(cat "$f.comments" 2>/dev/null || true) \
+        '{number: $n, title: ($t | sub("\n$"; "")), state: $st, url: $url, author: {login: $a},
+          assignees: [$as | split("\n")[] | select(. != "") | {login: .}], comments: $c}')
+    if [ -n "$JQ" ]; then printf '%s' "$out" | jq -r "$JQ"; else printf '%s\n' "$out"; fi
+    ;;
+"issue comment")
+    n=$3; shift 3
+    R= BODY=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) R=$2; shift 2 ;;
+            --body-file) BODY=$2; shift 2 ;;
+            *) echo "gh stub: issue comment $1" >&2; exit 9 ;;
+        esac
+    done
+    f=$(issue_file "$R" "$n") || exit 1
+    jq -nc --arg a "$(cat "$D/login" 2>/dev/null || echo me)" --rawfile b "$BODY" '{author: {login: $a}, body: $b}' >> "$f.comments"
+    echo "https://github.com/$R/issues/$n#issuecomment-1"
     ;;
 "api user")
     cat "$D/login" 2>/dev/null || echo me

@@ -1274,6 +1274,14 @@ eq "  ... a milestone assigned elsewhere stays held" '{"claim":"held","holders":
 eq "  ... a closed one reads done" '{"claim":"done","holders":[],"claim_via":"closed","pr_open":false}' "$(cf M3)"
 eq "  ... and the own one stays choosable, with its claim" '{"unit":"M2","claim":"own","claim_via":"roadmap"}' "$(slice | jq -c '.units[] | select(.unit == "M2") | {unit, claim, claim_via}')"
 eq "  ... the done-by-claim one is choosable as before, and only M1 is held" "M2,M3|M1" "$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[].unit] | join(","))')"
+# A roadmap issue in another repository holds nothing in the milestones'
+# repository: each unclaimed milestone there reads by its own facts alone.
+seed "$(record_json roadmap plugin-system)"
+db '.issues += [{repo: "acme/roadmaps", number: 100, title: "r", body: "", state: "open", assignees: ["coord"]}]'
+cissue 11; cissue 12 '{"assignees": ["bob"]}'; cissue 13
+claims acme/roadmaps#100
+eq "under a roadmap issue in another repository, an unclaimed milestone reads free" '{"claim":"free","holders":[],"claim_via":"none","pr_open":false}' "$(cf M1)"
+eq "  ... and one assigned there stays held by its assignee" '{"claim":"held","holders":["bob"],"claim_via":"assignee","pr_open":false}' "$(cf M2)"
 # With no roadmap issue, an unclaimed milestone is free.
 seed "$(record_json roadmap plugin-system)"
 cissue 11; cissue 12; cissue 13
@@ -1412,6 +1420,33 @@ seed "$(record_json roadmap plugin-system)"
 cissue 11; cissue 12 '{"assignees": ["bob"]}'; cissue 13 '{"truncated": "assignees"}'
 claims_takes "$CROWD"
 eq "raced, held and unreadable: nothing-free" "0 nothing-free" "$RC ${OUT% sealed:*}"
+# A repository where the login can't assign issues: a free unit reads
+# needs-assignment and isn't offered; one already the login's is own.
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12 '{"assignees": ["coord"]}'; cissue 13
+db '.permissions = {"acme/widgets": {"coord": "read"}}'
+claims_takes '[]'
+eq "a free unit the login can't assign reads needs-assignment, with the way forward" \
+    '{"claim":"needs-assignment","claim_reason":"@coord can'"'"'t assign issues in acme/widgets; get acme/widgets#11 assigned to @coord the way that repository assigns issues, then re-run"}' \
+    "$(cf M1 '{claim, claim_reason}')"
+eq "  ... one already the login's reads own" "own" "$(cf M2 .claim | tr -d '"')"
+eq "  ... the facts carry no assignable key" "false" "$(facts | jq '[.units[] | has("assignable")] | any')"
+eq "  ... the slice lists the free ones in held and offers M2: pick" "0 pick|M2|M1:needs-assignment:true,M3:needs-assignment:true" \
+    "$RC ${OUT% sealed:*}|$(slice | jq -r '([.units[].unit] | join(",")) + "|" + ([.held[] | "\(.unit):\(.claim):\(has("claim_reason"))"] | join(","))')"
+PVO=$(bash "$HERE/progress-view.sh" "$KOTO_STORE/context/$S/coord/pick.json" 2>/dev/null | head -1)
+eq "  ... and the progress table names them" "Held elsewhere: #11 free, waiting to be assigned to @coord; #13 free, waiting to be assigned to @coord" "$PVO"
+eq "  ... and nothing is written" 0 "$(grep -cE '^issue (edit|comment)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls")"
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13 '{"assignees": ["bob"]}'
+db '.permissions = {"acme/widgets": {"coord": "read"}}'
+claims_takes '[]'
+eq "every unit left held or waiting to be assigned: nothing-free" "0 nothing-free" "$RC ${OUT% sealed:*}"
+seed "$(record_json roadmap plugin-system)"
+cissue 11; cissue 12; cissue 13
+db '.permissions = {"acme/widgets": {"coord": "triage"}}'
+claims_takes '[]'
+eq "triage permission is enough: the units read free" "free free free" "$(facts | jq -r '[.units[] | select(.issue != null) | .claim] | join(" ")')"
+db 'del(.permissions)'
 # A milestone this run took, still the login's, with no holding: paused, it is
 # owed back; not paused (a crash leaves that), it is not.
 TOOK='[{"issue":"acme/widgets#11","action":"took","login":"coord","time":"t"}]'

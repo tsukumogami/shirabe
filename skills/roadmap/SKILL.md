@@ -418,11 +418,48 @@ Each verb also keeps the roadmap's GitHub issues in step, through
 - **`done`** runs `roadmap-issues.sh sync <roadmap-path>` after the
   transition, and reports its lines: the roadmap's own issue closes as
   completed, and each milestone issue still open closes with the reason its
-  milestone's status names.
+  milestone's status names. A milestone issue outside the roadmap issue's
+  repository belongs to that repository: sync prints `left <issue> --
+  outside <repo>` and writes nothing to it, and the author closes it there
+  the way that repository closes issues, if at all.
 
 The coordinator's reconcile runs the same `ensure` without `--no-pr` on an
 Active roadmap missing a pointer; that path records the pointers in a pull
 request of its own (`skills/coordinate/references/loop.md`).
+
+### A milestone whose work lives in another repository
+
+When a milestone's work happens in a repository the roadmap doesn't live
+in, its issue belongs there, written the way that repository writes its
+issues. Two subcommands move it, and only the roadmap's holder (the one
+login assigned to the roadmap's issue) can run either:
+
+- **`publish <roadmap> <TAG> --repo <owner/repo> --title-file <file>
+  --body-file <file>`** creates the issue in the work repository with
+  exactly that title and body, and no label. Write the text for that
+  repository's readers: it must not name the roadmap's repository, its
+  owner/name, or a `.md` file, because they can't follow any of those.
+- **`bind <roadmap> <TAG> --issue <owner/repo#n>`** names an open issue that
+  already exists there, and writes nothing in the work repository.
+
+Run each without `--confirm` first. It checks everything and prints
+`preview` lines: the work repository and its visibility, then the title and
+body (publish) or the issue (bind), then what the confirmed run will do.
+Show the holder the preview and run again with `--confirm` only once they
+agree. A `refused <TAG> <reason> -- <detail>` line writes nothing: the
+roadmap isn't held by the caller alone, the milestone's issue is assigned,
+contested, done or has an open pull request, the work repository is
+missing, archived, has issues off, is the roadmap's own, or is private
+under a public roadmap, the text names the roadmap's repository, the caller
+already has an open issue there with that title, or bind's target is a pull
+request, closed, or another milestone's issue. Tell the holder the detail.
+
+A confirmed run prints `published <TAG> <issue>` or `bound <TAG> <issue>`,
+then comments `Tracked in <issue>.` on the original, closes it as not
+planned, and records the new issue on the milestone's **Issue:** line, in
+a pointer pull request unless `--no-pr`. A `failed` line (exit 4) names
+the writes that ran; the same command again finishes the job, except after
+a failed comment, where the line says what to do by hand.
 
 ### Chain CI Gate (DRAFT-vs-READY Discipline)
 
