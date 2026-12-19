@@ -97,7 +97,7 @@ case "$1" in
             not-reached) doc '{instance: "tsuku+w5", reached: false, removal_answer: "removed", checks: []}' ;;
             no-judgment) jq -nc "{schema: \"niwa.verdicts/v1\", units: [$U]}" ;;
             few-families) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: [\"scan\",\"hand\",\"gate\"], units: [$U]}" ;;
-            judgment-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [$U]}" ;;
+            judgment-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: {scan: [], hand: [], gate: [], session: [], liveness: []}, units: [$U]}" ;;
             judgment-not-strings) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: [\"scan\",\"hand\",\"gate\",\"session\",3], units: [$U]}" ;;
             doc-array) echo '[]' ;;
             unit-not-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [\"x\"]}" ;;
@@ -345,6 +345,24 @@ for mode in sleep exit3 exit1 nonzero-doc garbage unknown-schema other-instance 
     RC=$?
     eq "$mode: the pass exits 5" 5 "$RC"
     eq "$mode: the stored answer is could-not-check" could-not-check "$(jq -r .answer "$STORED")"
+    case "$mode" in
+        sleep | exit3 | exit1) want="printed nothing" ;;
+        nonzero-doc) want="exited 1" ;;
+        garbage | doc-array) want="no JSON object" ;;
+        unknown-schema) want="a schema this pass does not read" ;;
+        other-instance) want="another instance" ;;
+        not-reached) want="did not reach" ;;
+        no-judgment | few-families | judgment-object | judgment-not-strings) want="names no judgment" ;;
+        unit-not-object) want="a unit this pass does not read" ;;
+        checks-not-array) want="checks this pass does not read" ;;
+        check-no-name | bad-check-answer) want="a check this pass does not read" ;;
+        unknown-word) want="an answer word this pass does not read" ;;
+        two-units) want="exactly one unit" ;;
+        removed-with-check) want="removed beside named checks" ;;
+        held-no-held-check) want="names no held check" ;;
+        *) want="UNSET" ;;
+    esac
+    case "$(jq -r .why "$STORED")" in *"$want"*) ok "$mode: rejected for the right reason ($want)" ;; *) bad "$mode: rejected for the right reason ($want)" "$(jq -r .why "$STORED")" ;; esac
     no_cleanup "$mode"
 done
 # no niwa on PATH: the helper is run with a PATH that has no niwa.

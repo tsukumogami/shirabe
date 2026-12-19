@@ -12,7 +12,9 @@
 #       an array of objects each with a string `check`, an `answer` of `held`
 #       or `could-not-check` and `paths` (an array of strings), and a
 #       top-level `judgment` array of strings naming all five families
-#       (`scan`, `hand`, `gate`, `session`, `liveness`). A `held` or
+#       (`scan`, `hand`, `gate`, `session`, `liveness`). The shape is niwa's
+#       `niwa reap --verdict-only --json` document (`niwa.verdicts/v1`), where
+#       `judgment` is a top-level array of the five family names. A `held` or
 #       `could-not-check` answer is the ask's answer, with niwa's checks
 #       printed and stored (the first 50 checks, the first 20 paths of each,
 #       cleaned and capped), and `niwa cleanup` is
