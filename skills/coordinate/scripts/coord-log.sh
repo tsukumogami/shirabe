@@ -178,10 +178,15 @@
 #       session_superseded event) isn't live, and neither is one imported to
 #       another host (koto's dashboard detail says it migrated).
 #       With --all, prints every live one, one per line. Exit 0; 1 none.
-#   coord-log.sh live-runs
+#   coord-log.sh live-runs [--execution-dir DIR]
 #       Prints every live coordinate run in the local koto store, whatever its
 #       scope: each root session named coordinate-<slug>-<UTC stamp> that
 #       live-session would call live, one per line, sorted. Exit 0; 1 none.
+#       With --execution-dir, only the runs `koto session list
+#       --execution-dir DIR` returns, the sessions whose recorded
+#       execution_dir is DIR or under it: one list, and with no run among
+#       them, exit 1 with no other koto call. Exit 4 when koto refuses that
+#       list or it doesn't parse, as a koto without the flag would.
 #   coord-log.sh slug --scope SCOPE --name NAME
 #       Prints the scope slug sessions are named by: `<scope>-<name>` lowercased,
 #       every character outside [a-z0-9-] made `-`, runs of `-` squeezed, one
@@ -603,7 +608,7 @@ compat_verdict() {
 default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' "$(cd "$HERE/../../.." && pwd -P)"; }
 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
-SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT=
+SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT= EXEC_DIR=
 WHERE='[]'
 ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0 CITED=0
 CMD=${1-}
@@ -634,6 +639,7 @@ while [ $# -gt 0 ]; do
         --line) [ $# -ge 2 ] || usage; LINE=$2; shift 2 ;;
         --back-to) [ $# -ge 2 ] || usage; BACK_TO=$2; shift 2 ;;
         --deadline) [ $# -ge 2 ] || usage; DEADLINE=$2; shift 2 ;;
+        --execution-dir) [ $# -ge 2 ] || usage; EXEC_DIR=$2; [ -n "$EXEC_DIR" ] || usage; shift 2 ;;
         --where) [ $# -ge 2 ] || usage
             case "$2" in ?*=*) ;; *) usage ;; esac
             WHERE=$(jq -nc --argjson w "$WHERE" --arg f "${2%%=*}" --arg v "${2#*=}" '$w + [[$f, $v]]') || usage
@@ -1067,8 +1073,17 @@ live-session)
     ;;
 live-runs)
     n=0
-    for id in $("$KOTO" session list | jq -r '.[] | select(.parent_workflow == null) | .id | strings
-            | select(test("^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$"))' | LC_ALL=C sort); do
+    RUN_IDS='select(.parent_workflow == null) | .id | strings | select(test("^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$"))'
+    if [ -n "$EXEC_DIR" ]; then
+        # Only the sessions koto finds at or under the directory: one list,
+        # and no other koto call when none of them is a run.
+        IDS=$("$KOTO" session list --execution-dir "$EXEC_DIR" </dev/null 2>/dev/null) || exit 4
+        IDS=$(printf '%s' "$IDS" | jq -r ".sessions | if type == \"array\" then .[] else error(\"rows\") end | $RUN_IDS" 2>/dev/null) || exit 4
+        IDS=$(printf '%s\n' "$IDS" | LC_ALL=C sort)
+    else
+        IDS=$("$KOTO" session list | jq -r ".[] | $RUN_IDS" | LC_ALL=C sort)
+    fi
+    for id in $IDS; do
         live_run "$id" || continue
         printf '%s\n' "$id"
         n=$((n + 1))
