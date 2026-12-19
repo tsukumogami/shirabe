@@ -154,6 +154,11 @@ case "$1" in
         [ -n "$p" ] || { echo "no instance $2" >&2; exit 1; }
         rm -rf "$p"
         jq -c --arg n "$2" '[.[] | select(.name != $n)]' "$ST/niwa.json" >"$ST/n.tmp" && mv "$ST/n.tmp" "$ST/niwa.json" ;;
+    reap)
+        # The removal question: removable, logged apart from the cleanup calls.
+        echo "niwa reap $*" >>"$ST/reap.log"
+        for last; do :; done
+        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         printf '%s | %s\n' "$*" "$(pwd -P)" >>"$ST/cleanup.log"
         mode=$(cat "$ST/cleanup-mode" 2>/dev/null)
@@ -163,7 +168,7 @@ case "$1" in
             echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d"},"records":[{"name":"instance","outcome":"removed"}],"removal_answer":"removed"}'
         }
         held() {
-            jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed commits", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
+            jq -nc '{schema: "niwa.refusal/v1", command: "cleanup", reason: "unpushed-work", detail: "held", losses: [{repo: "widgets", kind: "unpushed", detail: "1 commit on feat/w5"}], records: [], removal_answer: "held"}'
             exit 1
         }
         case "$mode" in

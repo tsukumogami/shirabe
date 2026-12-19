@@ -2688,7 +2688,7 @@ states:
         type: enum
         values: [destroyed, live, kept, retry, defect]
         required: true
-        description: destroyed after the teardown agent's pass reported done (exit 0) and the holding row was removed; live when the worker's job is still running (exit 3); kept when a held item has no reason to be discarded (exit 4); retry when niwa could not check the instance (exit 5); defect for any other exit or no answer.
+        description: destroyed after the teardown agent's pass reported done (exit 0) and the holding row was removed; live when the worker's job is still running (exit 3); kept when a held item has no reason to be discarded (exit 4, after niwa's removal question or cleanup held the instance, the acts and a second ask did not clear it, and the accounting found an item with no reason to discard); retry when niwa could not check the instance (exit 5, when its question or cleanup could not check or an act could not read a clone; the unit stays live and is asked again on a later pass); defect for any other exit or no answer.
       pass_exit:
         type: string
         description: The pass's exit code, as the agent reported it. Read by teardown_defect for the cause when destroyed is defect.

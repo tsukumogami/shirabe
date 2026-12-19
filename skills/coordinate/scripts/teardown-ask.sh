@@ -4,7 +4,38 @@
 #
 # Usage:
 #   teardown-ask.sh --session <s> --instance <name> [--after-acts]
-#       Runs `niwa cleanup --json --workspace <root> <name>` once, at the
+#       First asks niwa's removal question, `niwa reap --verdict-only --json --
+#       <name>`, once at the workspace root. Each niwa call gets its own
+#       TEARDOWN_ASK_SECS deadline. The answer is niwa's `niwa.verdicts/v1`
+#       document, read against closed sets: one unit that names the instance
+#       and was reached, a `removal_answer` of `removed`, `held` or
+#       `could-not-check`, `checks` an array of objects each with a string
+#       `check`, an `answer` of `held` or `could-not-check` and `paths` (an
+#       array of strings), and a top-level `judgment` array of strings naming
+#       all five families (`scan`, `hand`, `gate`, `session`, `liveness`). A
+#       `held` or `could-not-check` answer is the ask's answer, with niwa's
+#       checks printed and stored (the first 50 checks, the first 20 paths of
+#       each, cleaned and capped), and `niwa cleanup` is never run. So is
+#       anything that can't be read: no niwa, a deadline, a non-zero exit, no
+#       document, an unknown schema or word, another instance, a unit or
+#       document that isn't an object, a check with no string name, an older
+#       niwa with no `judgment`, or an answer its own checks contradict. Only
+#       `removed` goes on to the cleanup below, which stays a second guard.
+#       The forced ask (--discard-unpushed) is the deliberate discard of work
+#       the question would hold, so it doesn't ask the question.
+#
+#       A held question answer stores the items the pass's acts read (the same
+#       `losses` list a cleanup refusal gives), one per held check's
+#       structured fields and never from its evidence text: a `scan` or
+#       `forge` check's `items` ({repo, kind, branch?}, the repo relative to
+#       the instance, e.g. `tools/app`) each become an item with niwa's kind
+#       word (the closed set DC_LOSS_CLASSES in dispatch-common.sh reads it);
+#       a `session` check's `sessions` become one `session` item per id. A
+#       check with neither (an older niwa, or a `repository` check) becomes
+#       one item with no repository, which no act touches, so the unit is
+#       kept. The evidence is kept only as the item's detail.
+#
+#       Then runs `niwa cleanup --json --workspace <root> <name>` once, at the
 #       workspace root, with stdin from /dev/null and a deadline, parses the
 #       document with jq, stores the parsed answer in the session's context key
 #       coord/teardown_answer.json, and answers by exit code. The name is
@@ -168,7 +199,7 @@ if [ "$DISCARD" = 1 ]; then
     MISSING=""
     while IFS= read -r b; do
         [ -n "$b" ] || continue
-        grep -Eq '^[A-Za-z0-9_.-]+$' <<<"$b" || { MISSING="$MISSING $b"; continue; }
+        grep -Eq '^[A-Za-z0-9_.~-]+$' <<<"$b" || { MISSING="$MISSING $b"; continue; }
         [ -s "$ARCHIVE/bundles/$b.bundle" ] && [ ! -L "$ARCHIVE/bundles/$b.bundle" ] || MISSING="$MISSING $b"
     done < <(jq -r '(.bundles // [])[]' "$T/judgment.json")
     if [ -n "$MISSING" ]; then
@@ -179,61 +210,141 @@ if [ "$DISCARD" = 1 ]; then
     fi
 fi
 
-# niwa is run at the root, once, and never retried here. Its stdout is the
-# document; its stderr and status are read only as the reason a document is
-# missing.
+# Each niwa call is made once for an ask; this script doesn't run it again. The
+# cleanup's stdout is the document; its stderr and status are read only as the
+# reason a document is missing.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 ask() { (cd "$ROOT" && "$NIWA" cleanup --json --workspace "$ROOT" ${FLAG[@]+"${FLAG[@]}"} "$INSTANCE" </dev/null >"$T/out" 2>"$T/err"); }
+# The removal question comes first on a plain ask. It is an argument list, the
+# name after `--`, and its status is read before its document is. `niwa reap`
+# takes no --workspace flag, so it finds the workspace from its working
+# directory, the root.
+# shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
+question() { (cd "$ROOT" && "$NIWA" reap --verdict-only --json -- "$INSTANCE" </dev/null >"$T/qout" 2>"$T/qerr"); }
+# qanswer: one object from niwa's document, {answer, why, checks}. Every
+# string it keeps loses its control characters and is capped.
+qanswer() {
+    jq -c --arg n "$INSTANCE" --argjson rc "$1" '
+        def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
+        def cnc($w): {answer: "could-not-check", why: $w, checks: []};
+        def fams: ["scan", "hand", "gate", "session", "liveness"];
+        # A cap that cuts, or a field of a shape not read, drops something the
+        # held items would have named: truncated says so.
+        def bad_paths: (.paths // []) | if type != "array" then true else length > 20 end;
+        def bad_items: (.items // []) | if type != "array" then true else (length > 50 or any(.[]; type != "object")) end;
+        def bad_sessions: (.sessions // []) | if type != "array" then true else (length > 20 or any(.[]; type != "string")) end;
+        def shown: .[0:50] | map({check: (.check | clean), answer: .answer, evidence: ((.evidence // "") | if type == "string" then clean else "" end),
+            paths: ((.paths // []) | if type == "array" then (.[0:20] | map(clean)) else [] end),
+            items: ((.items // []) | if type == "array" then (.[0:50] | map(select(type == "object") | {repo: ((.repo // "") | clean), kind: ((.kind // "") | clean), branch: ((.branch // "") | clean)})) else [] end),
+            sessions: ((.sessions // []) | if type == "array" then (.[0:20] | map(select(type == "string") | clean)) else [] end)});
+        if $rc != 0 then cnc("niwa exited \($rc) on the removal question")
+        elif type != "object" then cnc("niwa printed no JSON object for the removal question")
+        elif (.schema // "") != "niwa.verdicts/v1" then cnc("niwa printed a schema this pass does not read for the removal question")
+        elif ((.units | type) != "array") or ((.units | length) != 1) then cnc("niwa did not answer for exactly one unit")
+        elif (.units[0] | type) != "object" then cnc("niwa printed a unit this pass does not read")
+        else .units[0] as $u
+            | if $u.instance != $n then cnc("niwa answered for another instance")
+            elif $u.reached != true then cnc("niwa did not reach the instance")
+            elif ((.judgment | type) != "array") or (.judgment | any(type != "string")) or ((fams - .judgment | length) != 0) then cnc("niwa names no judgment of all five families (an older niwa)")
+            elif (($u.removal_answer // "") | IN("removed", "held", "could-not-check") | not) then cnc("niwa printed an answer word this pass does not read")
+            elif (($u.checks // []) | type) != "array" then cnc("niwa printed checks this pass does not read")
+            elif (($u.checks // []) | any((type != "object") or ((.check | type) != "string") or ((.answer // "") | IN("held", "could-not-check") | not))) then cnc("niwa printed a check this pass does not read")
+            else ($u.checks // []) as $c
+                | if $u.removal_answer == "removed" then
+                    (if ($c | length) > 0 then cnc("niwa said removed beside named checks")
+                    else {answer: "removed", why: "niwa answered removable", checks: []} end)
+                elif $u.removal_answer == "held" and (($c | any(.answer == "held")) | not) then cnc("niwa said held and names no held check")
+                else {answer: $u.removal_answer, why: "niwa kept the instance: \($c | length) check(s) named", checks: ($c | shown),
+                    truncated: ((($c | length) > 50) or ($c | any(bad_paths or bad_items or bad_sessions)))} end
+            end
+        end' "$T/qout" 2>/dev/null
+}
+QSTOP=0
+if [ "$DISCARD" = 0 ]; then
+    dc_with_deadline "$ASK_SECS" question
+    QRC=$?
+    qanswer "$QRC" >"$T/qverdict" || : >"$T/qverdict"
+    if [ ! -s "$T/qverdict" ]; then
+        if [ ! -s "$T/qout" ]; then
+            printf '%s\n' "$(jq -nc --arg w "niwa printed nothing for the removal question (status $QRC): $(tail -n 1 "$T/qerr" 2>/dev/null | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" '{answer: "could-not-check", why: $w, checks: []}')" >"$T/qverdict"
+        else
+            printf '%s\n' '{"answer":"could-not-check","why":"niwa printed no JSON object for the removal question","checks":[]}' >"$T/qverdict"
+        fi
+    fi
+    if [ "$(jq -r '.answer' "$T/qverdict")" != removed ]; then
+        QSTOP=1
+        # The held items the acts (teardown-act.sh) and the accounting read,
+        # from niwa's structured fields only; see the header. "removal-question"
+        # is shirabe's own word for where the answer came from, not niwa's.
+        jq -c --arg i "$INSTANCE" '
+            def detail: if (.evidence // "") != "" then .evidence else "\(.answer): \(.paths | join(", "))" end;
+            def items:
+                . as $c | detail as $d
+                | if ($c.items | length) > 0 then ($c.items | map({repo, kind, detail: $d} + (if .branch != "" then {branch} else {} end)))
+                  elif ($c.sessions | length) > 0 then ($c.sessions | map({repo: "", kind: "session", session: ., detail: $d}))
+                  else [{repo: "", kind: $c.check, detail: $d}] end;
+            {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: "removal-question",
+             losses: (if .answer == "held" then ((.checks | map(select(.answer == "held") | items) | add // [])
+                 + (if (.truncated // false) then [{repo: "", kind: "truncated", detail: "niwa named more than this pass keeps, so the list is incomplete"}] else [] end)) else [] end),
+             checks: .checks}' "$T/qverdict" >"$T/answer.json"
+        ANSWER=$(jq -r '.answer' "$T/answer.json")
+        WHY=$(jq -r '.why' "$T/answer.json")
+        jq -r '.checks[] | "  check \(.check): \(.answer): \(.paths | join(", "))"' "$T/answer.json" | while IFS= read -r line; do say "$line"; done
+    fi
+fi
+
 FLAG=()
 [ "$DISCARD" = 1 ] && FLAG=(--discard-unpushed)
-dc_with_deadline "$ASK_SECS" ask
-NRC=$?
+if [ "$QSTOP" = 0 ]; then
+    dc_with_deadline "$ASK_SECS" ask
+    NRC=$?
 
-# One jq program reads the answer. Every string it keeps loses its control
-# characters and is capped, so a quoted name can't break the one-line result
-# or the stored document. It prints one object: the answer and why.
-jq -c --argjson rc "$NRC" '
-    def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
-    def verdict($a; $w): {answer: $a, why: $w};
-    def rec($n): ((.records // []) | if type == "array" then map(select(type == "object" and .name == $n)) else [] end);
-    def partial:
-        (.reason // "") == "cleanup-incomplete"
-        and ((rec("instance") | map(.outcome) | any(. == "removed" or . == "already-gone")))
-        and ((rec("session-record") | map(.outcome) | any(. == "failed")))
-        and (((.records // []) | map(select(type == "object" and .name != "session-record" and .outcome == "failed")) | length) == 0);
-    if type != "object" then verdict("could-not-check"; "niwa printed no JSON object")
-    elif (.schema // "") != "niwa.cleanup/v1" and (.schema // "") != "niwa.refusal/v1" then verdict("could-not-check"; "niwa printed a schema this pass does not read")
-    elif ((.removal_answer // "") | IN("removed", "held", "could-not-check") | not) then verdict("could-not-check"; "niwa printed an answer word this pass does not read")
-    elif .schema == "niwa.cleanup/v1" then
-        if .removal_answer != "removed" then verdict("could-not-check"; "a success document that does not say removed")
-        elif $rc != 0 then verdict("could-not-check"; "a success document beside exit status \($rc)")
-        else verdict("removed"; "niwa cleaned up the instance") end
-    elif partial then verdict("removed"; "niwa removed the instance; its session record is kept for niwa reap")
-    elif .removal_answer == "removed" then verdict("could-not-check"; "a refusal that says removed")
-    else verdict(.removal_answer; "niwa kept the instance: \((.reason // "no reason") | clean)") end' "$T/out" >"$T/verdict" 2>/dev/null
-if [ ! -s "$T/verdict" ]; then
-    # Not JSON at all: jq printed nothing.
-    printf '%s\n' '{"answer":"could-not-check","why":"niwa printed no JSON object"}' >"$T/verdict"
-fi
-ANSWER=$(jq -r '.answer' "$T/verdict")
-WHY=$(jq -r '.why' "$T/verdict")
-# No output and a non-zero status is worth saying in the reason.
-if [ "$ANSWER" = could-not-check ] && [ ! -s "$T/out" ]; then
-    WHY="niwa printed nothing (status $NRC): $(tail -n 1 "$T/err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
-fi
+    # One jq program reads the answer. Every string it keeps loses its control
+    # characters and is capped, so a quoted name can't break the one-line result
+    # or the stored document. It prints one object: the answer and why.
+    jq -c --argjson rc "$NRC" '
+        def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
+        def verdict($a; $w): {answer: $a, why: $w};
+        def rec($n): ((.records // []) | if type == "array" then map(select(type == "object" and .name == $n)) else [] end);
+        def partial:
+            (.reason // "") == "cleanup-incomplete"
+            and ((rec("instance") | map(.outcome) | any(. == "removed" or . == "already-gone")))
+            and ((rec("session-record") | map(.outcome) | any(. == "failed")))
+            and (((.records // []) | map(select(type == "object" and .name != "session-record" and .outcome == "failed")) | length) == 0);
+        if type != "object" then verdict("could-not-check"; "niwa printed no JSON object")
+        elif (.schema // "") != "niwa.cleanup/v1" and (.schema // "") != "niwa.refusal/v1" then verdict("could-not-check"; "niwa printed a schema this pass does not read")
+        elif ((.removal_answer // "") | IN("removed", "held", "could-not-check") | not) then verdict("could-not-check"; "niwa printed an answer word this pass does not read")
+        elif .schema == "niwa.cleanup/v1" then
+            if .removal_answer != "removed" then verdict("could-not-check"; "a success document that does not say removed")
+            elif $rc != 0 then verdict("could-not-check"; "a success document beside exit status \($rc)")
+            else verdict("removed"; "niwa cleaned up the instance") end
+        elif partial then verdict("removed"; "niwa removed the instance; its session record is kept for niwa reap")
+        elif .removal_answer == "removed" then verdict("could-not-check"; "a refusal that says removed")
+        else verdict(.removal_answer; "niwa kept the instance: \((.reason // "no reason") | clean)") end' "$T/out" >"$T/verdict" 2>/dev/null
+    if [ ! -s "$T/verdict" ]; then
+        # Not JSON at all: jq printed nothing.
+        printf '%s\n' '{"answer":"could-not-check","why":"niwa printed no JSON object"}' >"$T/verdict"
+    fi
+    ANSWER=$(jq -r '.answer' "$T/verdict")
+    WHY=$(jq -r '.why' "$T/verdict")
+    # No output and a non-zero status is worth saying in the reason.
+    if [ "$ANSWER" = could-not-check ] && [ ! -s "$T/out" ]; then
+        WHY="niwa printed nothing (status $NRC): $(tail -n 1 "$T/err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
+    fi
 
-# What is stored: the answer, its reason and the item lists as niwa gave them,
-# cleaned, with the instance asked about. The raw output is not stored.
-jq -c --arg a "$ANSWER" --arg w "$WHY" --arg i "$INSTANCE" '
-    def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
-    def list($k): ((if type == "object" then .[$k] else null end) // []) | if type == "array" then map(if type == "object" then with_entries(.value |= (if type == "string" then clean else . end)) else clean end) else [] end;
-    {answer: $a, why: $w, instance: $i,
-     schema: (if type == "object" then ((.schema // "") | clean) else "" end),
-     reason: (if type == "object" then ((.reason // "") | clean) else "" end),
-     losses: list("losses"), checks: list("checks")}' "$T/out" >"$T/answer.json" 2>/dev/null \
-    || : >"$T/answer.json"
-[ -s "$T/answer.json" ] \
-    || jq -nc --arg a "$ANSWER" --arg w "$WHY" --arg i "$INSTANCE" '{answer: $a, why: $w, instance: $i, schema: "", reason: "", losses: [], checks: []}' >"$T/answer.json"
+    # What is stored: the answer, its reason and the item lists as niwa gave them,
+    # cleaned, with the instance asked about. The raw output is not stored.
+    jq -c --arg a "$ANSWER" --arg w "$WHY" --arg i "$INSTANCE" '
+        def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
+        def list($k): ((if type == "object" then .[$k] else null end) // []) | if type == "array" then map(if type == "object" then with_entries(.value |= (if type == "string" then clean else . end)) else clean end) else [] end;
+        {answer: $a, why: $w, instance: $i,
+         schema: (if type == "object" then ((.schema // "") | clean) else "" end),
+         reason: (if type == "object" then ((.reason // "") | clean) else "" end),
+         losses: list("losses"), checks: list("checks")}' "$T/out" >"$T/answer.json" 2>/dev/null \
+        || : >"$T/answer.json"
+    [ -s "$T/answer.json" ] \
+        || jq -nc --arg a "$ANSWER" --arg w "$WHY" --arg i "$INSTANCE" '{answer: $a, why: $w, instance: $i, schema: "", reason: "", losses: [], checks: []}' >"$T/answer.json"
+fi
 "$KOTO" context add "$SESSION" coord/teardown_answer.json --from-file "$T/answer.json" >/dev/null 2>"$T/koto.err" \
     || { say "cannot store the answer: $(tail -n 1 "$T/koto.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2; exit 2; }
 
