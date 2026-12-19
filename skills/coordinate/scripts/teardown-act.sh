@@ -26,6 +26,11 @@
 #           and the item stays held;
 #         - the unit's own live session (the item names the instance, its
 #           path, the job's session id or the job id): `niwa stop <instance>`.
+#       A held item names its clone by its path under the instance: a plain
+#       name (`app`) or a group and a name (`tools/app`), each part a plain
+#       name, so no `..`, no leading `/`, and the physical path stays inside
+#       the instance. Its kind is read from one closed table (dispatch-common.sh,
+#       DC_LOSS_CLASSES) by equality.
 #       Any other item (a stash, another command's use, a gate's refusal, a
 #       branch that isn't the unit's) gets no act.
 #
@@ -270,7 +275,8 @@ commit_dirty() {
         1) ;;
         *) cannot_check "the unit's file list can't be checked" ;;
     esac
-    sed -n "s|^$repo/||p" "$T/uf" | sort -u >"$T/listed"
+    # The unit's file list names files under the repository's own name.
+    sed -n "s|^${repo##*/}/||p" "$T/uf" | sort -u >"$T/listed"
     : >"$T/listed_ok"
     while IFS= read -r p; do
         case "$p" in '' | /* | ../* | */../* | .. | -*) refused="$refused $p"; continue ;; esac
@@ -367,13 +373,11 @@ pr_for() {
 # ---------------------------------------------------------------------------
 # The items, one line each: class, repo, branch, session, joined by US so an
 # empty field stays empty. niwa's words are matched, never run.
-jq -r '
-    def lc: ascii_downcase;
-    (.losses // [])[] | select(type == "object")
-    | ((.kind // "") | tostring | lc) as $k
-    | [ (if ($k | test("uncommitted|untracked|dirty|modified")) then "dirty"
-         elif ($k | test("session")) then "session"
-         elif ($k | test("unpushed|commit")) then "commits" else "other" end),
+jq -r --arg classes "$DC_LOSS_CLASSES" '
+    ($classes | split("\n") | map(split("|") | {key: .[0], value: .[1]}) | from_entries) as $m
+    | (.losses // [])[] | select(type == "object")
+    | (($m[((.kind // "") | tostring)] // "other") | if . == "untracked" then "dirty" else . end) as $c
+    | [ $c,
         ((.repo // "") | tostring),
         ((.branch // ((.detail // "") | tostring | capture("(?:^|[ ])on (?<b>[A-Za-z0-9._/-]+)$") | .b) // "") | tostring),
         ((.session // .session_id // .short_id // .target // "") | tostring) ]
@@ -384,11 +388,15 @@ if [ ! -s "$T/items" ]; then
 fi
 
 PUSHED=""
+# The last parts that more than one held clone path shares.
+SHARED=$(awk -F'\037' '($1 == "dirty" || $1 == "commits") && $2 != "" { n = split($2, p, "/"); if (!(($2) in seen)) { seen[$2] = 1; c[p[n]]++ } } END { for (k in c) if (c[k] > 1) printf "%s ", k }' "$T/items")
 while IFS=$'\037' read -r CLASS REPO BRANCH SESS; do
     case "$CLASS" in
         session)
+            # niwa lists a session by its full id, a UUID whose first eight
+            # characters are the job's short id.
             if [ -n "$SESS" ] && { [ "$SESS" = "$INSTANCE" ] || [ "$SESS" = "$IPATH" ] || [ "$SESS" = "$SID" ] || [ "$SESS" = "$JOB" ] \
-                || { [ -n "$JOB" ] && [ "$SESS" = "${JOB:0:8}" ]; }; }; then
+                || { [ -n "$JOB" ] && { [ "$SESS" = "${JOB:0:8}" ] || { [ "${SESS:0:8}" = "$JOB" ] && grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' <<<"$SESS"; }; }; }; }; then
                 if (cd "$ROOT" && dc_with_deadline "$ACT_SECS" "$NIWA" stop "$INSTANCE" </dev/null) >"$T/stop.out" 2>&1; then
                     note_act "stopped the unit's own session in $INSTANCE with niwa stop"
                 else
@@ -398,10 +406,16 @@ while IFS=$'\037' read -r CLASS REPO BRANCH SESS; do
                 note_no "a live session held $INSTANCE and it is not the unit's own"
             fi ;;
         dirty | commits)
-            if ! grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$REPO"; then
+            if ! dc_valid_repo_rel "$REPO"; then
                 note_no "a held item names a repository this pass does not act on"
                 continue
             fi
+            # The unit's record names a repository by its bare name, so two held
+            # clones that share a last part can't be told apart by it.
+            case " $SHARED " in *" ${REPO##*/} "*)
+                note_no "two held repositories are both named ${REPO##*/}, and the unit's record can't say which is its own"
+                continue ;;
+            esac
             if ! D=$(clone_dir "$REPO"); then
                 note_no "$REPO has no clone under $INSTANCE"
                 continue
@@ -413,11 +427,11 @@ while IFS=$'\037' read -r CLASS REPO BRANCH SESS; do
                 note_no "a held item in $REPO names no branch this pass acts on"
                 continue
             fi
-            if [ "$BRANCH" != "$ROWBRANCH" ] || [ "${ROWREPO##*/}" != "$REPO" ]; then
+            if [ "$BRANCH" != "$ROWBRANCH" ] || [ "${ROWREPO##*/}" != "${REPO##*/}" ]; then
                 note_no "$BRANCH of $REPO is not the unit's recorded branch and repository"
                 continue
             fi
-            if [ "$CLASS" = commits ] && PR=$(pr_for "$REPO"); then
+            if [ "$CLASS" = commits ] && PR=$(pr_for "${REPO##*/}"); then
                 set -- $PR
                 if (cd "$ROOT" && dc_with_deadline "$ACT_SECS" "$NIWA" release add "$INSTANCE" --repo "$REPO" --branch "$BRANCH" --pr "$2" </dev/null) >"$T/rel.out" 2>&1; then
                     note_act "released $BRANCH of $REPO on the proof of merged pull request $1#$2"

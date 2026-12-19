@@ -32,9 +32,12 @@
 #                            `adopted`), or nothing to take: no roadmap issue,
 #                            discipline scope, a unit with no issue, or no
 #                            unit in coord/pick.json a take could apply to
-#   take-held <issue>        held or contested elsewhere, or a unit this run
-#                            saw crowded twice (raced); failure_reason names
-#                            the holder and the way forward
+#   take-held <issue>        held or contested elsewhere, a unit this run
+#                            saw crowded twice (raced), or a free one in a
+#                            repository where the login can't assign issues
+#                            (unit-claim.sh's exit 14, nothing written);
+#                            failure_reason names the holder, or says to get
+#                            the issue assigned, and the way forward
 #   take-done <issue>        closed, or a merged pull request closes it
 #   take-confirmed <issue>   the write's read-back shows the login alone
 #   take-crowded <issue>     another account is assigned beside the login
@@ -275,6 +278,13 @@ claim_read() {
                 finish "take-own $ref"
             fi
             finish "take-free $ref"
+            ;;
+        14)
+            # Free, but the login can't assign issues in that repository:
+            # nothing is written, and the person gets the issue assigned.
+            printf '%s: %s is free, and @%s cannot assign issues in %s; next: %s\n' "$STATE" "$ref" "$login" "${ref%#*}" "$(line next "$T/read")" > "$T/reason"
+            ctx_put failure_reason "$T/reason"
+            finish "take-held $ref"
             ;;
         10|11|12)
             claim=$(line claim "$T/read"); holders=$(line holders "$T/read"); next=$(line next "$T/read")

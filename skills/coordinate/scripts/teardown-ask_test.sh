@@ -24,6 +24,13 @@
 #   - `cleanup-incomplete` whose instance record reads removed and whose only
 #     failed record is the session record kept for a reap: read as removed,
 #     the pass done, the row retired; with the instance record failed: not.
+#   - a document niwa's question can't be read from (not an object, a unit that
+#     isn't an object, checks that aren't an array, a check with no string name,
+#     a `judgment` that isn't an array of strings naming all five families,
+#     including one missing a family): could-not-check;
+#   - a held answer's losses are only its held checks; checks and paths are
+#     capped at 50 and 20;
+#   - the forced ask (--discard-unpushed) never asks the removal question;
 #   - a name that could be read as a flag is a usage error and niwa isn't run.
 #
 # Usage: bash skills/coordinate/scripts/teardown-ask_test.sh
@@ -67,6 +74,56 @@ cat >"$T/bin/niwa" <<'EOF'
 violate() { echo "$*" >>"$SCRATCH/violations"; }
 case "$1" in
     list) cat "$STUB/niwa.json" ;;
+    reap)
+        # The removal question: logs its call and answers as $STUB/qmode says
+        # (removable when no mode is set).
+        echo "niwa $*" >>"$STUB/log"
+        echo "niwa $*" >>"$STUB/reap.log"
+        case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
+        J='["scan","hand","gate","session","liveness"]'
+        doc() { jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [$1]}"; }
+        U='{instance: "tsuku+w5", reached: true, removal_answer: "removed", checks: []}'
+        case "$(cat "$STUB/qmode" 2>/dev/null || echo removed)" in
+            removed) doc "$U" ;;
+            held) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: ["widgets/a.txt", "widgets/b.txt"]}, {check: "lock", answer: "could-not-check", paths: []}]}' ;;
+            cnc) doc '{instance: "tsuku+w5", reached: true, removal_answer: "could-not-check", checks: [{check: "gate", answer: "could-not-check", paths: ["before_remove"]}]}' ;;
+            sleep) sleep 6 ;;
+            exit3) exit 3 ;;
+            exit1) exit 1 ;;
+            nonzero-doc) doc "$U"; exit 1 ;;
+            garbage) echo 'not json at all' ;;
+            unknown-schema) jq -nc "{schema: \"niwa.verdicts/v9\", judgment: $J, units: [$U]}" ;;
+            other-instance) doc '{instance: "tsuku+other", reached: true, removal_answer: "removed", checks: []}' ;;
+            not-reached) doc '{instance: "tsuku+w5", reached: false, removal_answer: "removed", checks: []}' ;;
+            no-judgment) jq -nc "{schema: \"niwa.verdicts/v1\", units: [$U]}" ;;
+            few-families) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: [\"scan\",\"hand\",\"gate\"], units: [$U]}" ;;
+            judgment-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: {scan: [], hand: [], gate: [], session: [], liveness: []}, units: [$U]}" ;;
+            judgment-not-strings) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: [\"scan\",\"hand\",\"gate\",\"session\",3], units: [$U]}" ;;
+            doc-array) echo '[]' ;;
+            unit-not-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [\"x\"]}" ;;
+            checks-not-array) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: "scan"}' ;;
+            check-no-name) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{answer: "held", paths: []}]}' ;;
+            items) doc "$(jq -nc --arg s1 "$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000001)" --arg s2 "$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000002)" '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [
+                {check: "repository", paths: ["tools/app"], evidence: "tools/app: stashes: stash@{0}", answer: "held", due: false},
+                {check: "repository", paths: ["tools/app/new-file.txt"], evidence: "tools/app: untracked files: new-file.txt", answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 modified or staged file: tracked.txt", items: [{repo: "tools/app", kind: "dirty"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 untracked file: new-file.txt", items: [{repo: "tools/app", kind: "untracked"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: branch unpushed-work: 2 commits not on any remote default branch", items: [{repo: "tools/app", kind: "local-only", branch: "unpushed-work"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: 1 stash entry", items: [{repo: "tools/app", kind: "stash"}], answer: "held", due: false},
+                {check: "forge", paths: ["tools/lib"], evidence: "tools/lib: branch fix/x: its pull request merged", items: [{repo: "tools/lib", kind: "unlanded", branch: "fix/x"}], answer: "held", due: false},
+                {check: "scan", paths: ["tools/app"], evidence: "tools/app: branch feat/z could not be checked", items: [{repo: "tools/app", kind: "unverified", branch: "feat/z"}], answer: "could-not-check", due: false},
+                {check: "session", paths: [], evidence: "a session is running", sessions: [$s1, $s2], answer: "held", due: false},
+                {check: "scan", paths: ["old"], evidence: "old: 1 modified or staged file: a (an older niwa: no items)", answer: "held", due: false}]}')" ;;
+            many-items) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "scan", answer: "held", paths: ["tools/app"], items: [range(60) | {repo: "tools/app\(.)", kind: "dirty"}]}]}')" ;;
+            many-sessions) doc "$(jq -nc --arg p "$(printf '%s-6184-4a48-9e0a-' 4b3597d2)" '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "session", answer: "held", paths: [], sessions: [range(25) | "\($p)0123456789\(. + 10)"]}]}')" ;;
+            many) doc "$(jq -nc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [range(60) | {check: "c\(.)", answer: "held", paths: [range(30) | "p\(.)"]}]}')" ;;
+            unknown-word) doc '{instance: "tsuku+w5", reached: true, removal_answer: "reap", checks: []}' ;;
+            two-units) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: $J, units: [$U, $U]}" ;;
+            removed-with-check) doc '{instance: "tsuku+w5", reached: true, removal_answer: "removed", checks: [{check: "scan", answer: "held", paths: ["x"]}]}' ;;
+            held-no-held-check) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "lock", answer: "could-not-check", paths: []}]}' ;;
+            bad-check-answer) doc '{instance: "tsuku+w5", reached: true, removal_answer: "held", checks: [{check: "scan", answer: "fine", paths: []}]}' ;;
+            control) printf '%s\n' '{"schema":"niwa.verdicts/v1","judgment":["scan","hand","gate","session","liveness"],"units":[{"instance":"tsuku+w5","reached":true,"removal_answer":"held","checks":[{"check":"scan","answer":"held","paths":["a\u001b[31mred\rb\nc"]}]}]}' ;;
+        esac ;;
     cleanup)
         echo "niwa $*" >>"$STUB/log"
         case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
@@ -95,7 +152,7 @@ case "$1" in
             success-bad-status) removed; echo '{"schema":"niwa.cleanup/v1","records":[],"removal_answer":"removed"}'; exit 3 ;;
             empty) exit 3 ;;
             held)
-                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
             partial-ok)
                 rm -rf "$IP"; echo '[]' >"$STUB/niwa.json"; echo '[]' >"$STUB/agents.json"
                 echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"cleanup-incomplete","detail":"the on-reap command failed","records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"failed","reason":"kept for niwa reap"}],"removal_answer":"could-not-check"}'; exit 1 ;;
@@ -223,7 +280,7 @@ setup held
 pass
 eq "the pass exits 2" 2 "$RC"
 case "$LAST" in *"incomplete at ask: held"*) ok "the last line says held at ask" ;; *) bad "the last line says held at ask" "$LAST" ;; esac
-eq "the stored answer keeps the held item" "held 1 unpushed commits" \
+eq "the stored answer keeps the held item" "held 1 unpushed" \
     "$(jq -r '"\(.answer) \(.losses | length) \(.losses[0].kind)"' "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 left_live "held"
 
@@ -239,6 +296,151 @@ pass
 eq "the instance record failed: the pass exits 5" 5 "$RC"
 eq "  ... the stored answer says could-not-check" could-not-check "$(jq -r .answer "$KOTO_STORE/context/$SR/coord/teardown_answer.json")"
 left_live "partial-bad"
+
+echo "== the removal question comes first =="
+setup removed
+pass
+eq "a removable answer: the pass is done" "0" "$RC"
+eq "  ... the call log shows the question, then the cleanup" "reap cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... the question is reap --verdict-only --json, the name after --" "niwa reap --verdict-only --json -- tsuku+w5" "$(grep '^niwa reap ' "$STUB/log")"
+
+# asked <mode> <label>: a question answered as <mode> keeps the unit and never cleans up.
+asked() {
+    setup removed
+    printf '%s\n' "$1" >"$STUB/qmode"
+    pass
+}
+no_cleanup() {
+    eq "$1: niwa cleanup was never called" 0 "$(cleanup_calls)"
+    eq "$1: the question was asked once" 1 "$(grep -c '^niwa reap ' "$STUB/log")"
+    [ -d "$IP" ] && ok "$1: the instance directory is still there" || bad "$1: the instance directory is still there" "$IP"
+    eq "$1: the row stays in the record" w5 "$(rows)"
+}
+STORED="$KOTO_STORE/context/$SR/coord/teardown_answer.json"
+
+echo "== a held question answer =="
+asked held
+eq "the pass exits 2" 2 "$RC"
+case "$LAST" in *"incomplete at ask: held"*) ok "the last line says held at ask" ;; *) bad "the last line says held at ask" "$LAST" ;; esac
+eq "the stored answer is held, with niwa's checks as given" \
+    'held [{"check":"scan","answer":"held","evidence":"","paths":["widgets/a.txt","widgets/b.txt"],"items":[],"sessions":[]},{"check":"lock","answer":"could-not-check","evidence":"","paths":[],"items":[],"sessions":[]}]' \
+    "$(jq -c '"\(.answer) \(.checks | tojson)"' -r "$STORED")"
+eq "  ... only the held check is a loss, not the could-not-check one" "1 2" "$(jq -r '"\(.losses | length) \(.checks | length)"' "$STORED")"
+no_cleanup "held"
+# the ask on its own prints each check's name, answer and paths
+(cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
+eq "teardown-ask.sh exits 10 on held" 10 $?
+grep -q 'check scan: held: widgets/a.txt, widgets/b.txt' "$T/ask.out" && grep -q 'check lock: could-not-check:' "$T/ask.out" \
+    && ok "  ... and prints each check's name, answer and paths" || bad "  ... and prints each check's name, answer and paths" "$(cat "$T/ask.out")"
+eq "  ... its last line says held" "teardown-ask: held:" "$(tail -n 1 "$T/ask.out" | cut -c1-19)"
+
+asked many
+eq "a long answer: the stored checks are the first 50, each with the first 20 paths" "50 20 c49" "$(jq -r '"\(.checks | length) \(.checks[0].paths | length) \(.checks[-1].check)"' "$STORED")"
+eq "a long answer: a truncated item with no repo keeps the unit's list from looking complete" "truncated  1" "$(jq -r '[.losses[] | select(.kind == "truncated")] | "\(.[0].kind) \(.[0].repo) \(length)"' "$STORED")"
+(cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
+eq "  ... and 50 check lines are printed" 50 "$(grep -c '^teardown-ask:   check ' "$T/ask.out")"
+
+# The shape of the `items` stub is that of a real `niwa reap --verdict-only
+# --json` document (niwa.verdicts/v1) from a niwa that gives scan and forge
+# checks structured `items` ({repo, kind, branch?}, the repo relative to the
+# instance as group/repo) and session checks `sessions`; a `repository` check
+# carries neither, and neither does a check from an older niwa.
+asked items
+eq "the held checks become items from their structured fields, never from evidence text" \
+    "|repository||;|repository||;tools/app|dirty||;tools/app|untracked||;tools/app|local-only|unpushed-work|;tools/app|stash||;tools/lib|unlanded|fix/x|;|session||$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000001);|session||$(printf '%s-6184-4a48-9e0a-%s' 4b3597d2 000000000002);|scan||" \
+    "$(jq -r '[.losses[] | "\(.repo)|\(.kind)|\(.branch // "")|\(.session // "")"] | join(";")' "$STORED")"
+eq "  ... the could-not-check check is no item" 10 "$(jq '.losses | length' "$STORED")"
+
+asked many-items
+eq "more than 50 items in a check: the 50 kept and a truncated item" "51 1" "$(jq -r '"\(.losses | length) \([.losses[] | select(.kind == "truncated")] | length)"' "$STORED")"
+asked many-sessions
+eq "more than 20 sessions in a check: the 20 kept and a truncated item" "21 1" "$(jq -r '"\(.losses | length) \([.losses[] | select(.kind == "truncated")] | length)"' "$STORED")"
+asked items
+eq "an answer within every cap names no truncated item" 0 "$(jq -r '[.losses[] | select(.kind == "truncated")] | length' "$STORED")"
+
+echo "== a could-not-check question answer =="
+asked cnc
+eq "the pass exits 5" 5 "$RC"
+case "$LAST" in *"incomplete at ask: could-not-check"*) ok "the last line says could-not-check at ask" ;; *) bad "the last line says could-not-check at ask" "$LAST" ;; esac
+eq "the stored answer keeps the check" "could-not-check gate" "$(jq -r '"\(.answer) \(.checks[0].check)"' "$STORED")"
+no_cleanup "could-not-check"
+(cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
+eq "teardown-ask.sh exits 11 on could-not-check" 11 $?
+grep -q 'check gate: could-not-check: before_remove' "$T/ask.out" && ok "  ... and prints the check" || bad "  ... and prints the check" "$(cat "$T/ask.out")"
+
+echo "== a question niwa can't answer keeps the unit =="
+for mode in sleep exit3 exit1 nonzero-doc garbage unknown-schema other-instance not-reached no-judgment few-families judgment-object judgment-not-strings doc-array unit-not-object checks-not-array check-no-name \
+    unknown-word two-units removed-with-check held-no-held-check bad-check-answer; do
+    setup removed
+    printf '%s\n' "$mode" >"$STUB/qmode"
+    OUT=$(printf 'tsuku+w5\n' | (cd "$T/ws" && TEARDOWN_ASK_SECS=2 bash "$PLUGIN/teardown-pass.sh" run --cleanup --session "$SR" --keyseal "$KS" 2>"$STUB/err"))
+    RC=$?
+    eq "$mode: the pass exits 5" 5 "$RC"
+    eq "$mode: the stored answer is could-not-check" could-not-check "$(jq -r .answer "$STORED")"
+    case "$mode" in
+        sleep | exit3 | exit1) want="printed nothing" ;;
+        nonzero-doc) want="exited 1" ;;
+        garbage | doc-array) want="no JSON object" ;;
+        unknown-schema) want="a schema this pass does not read" ;;
+        other-instance) want="another instance" ;;
+        not-reached) want="did not reach" ;;
+        no-judgment | few-families | judgment-object | judgment-not-strings) want="names no judgment" ;;
+        unit-not-object) want="a unit this pass does not read" ;;
+        checks-not-array) want="checks this pass does not read" ;;
+        check-no-name | bad-check-answer) want="a check this pass does not read" ;;
+        unknown-word) want="an answer word this pass does not read" ;;
+        two-units) want="exactly one unit" ;;
+        removed-with-check) want="removed beside named checks" ;;
+        held-no-held-check) want="names no held check" ;;
+        *) want="UNSET" ;;
+    esac
+    case "$(jq -r .why "$STORED")" in *"$want"*) ok "$mode: rejected for the right reason ($want)" ;; *) bad "$mode: rejected for the right reason ($want)" "$(jq -r .why "$STORED")" ;; esac
+    no_cleanup "$mode"
+done
+# no niwa on PATH: the helper is run with a PATH that has no niwa.
+setup removed
+mkdir -p "$T/nobin"
+for tool in jq bash sed awk tr cut grep cat date mktemp rm mkdir sleep head tail sort uniq dirname basename sha256sum shasum koto git; do
+    p=$(command -v "$tool" 2>/dev/null) && ln -sf "$p" "$T/nobin/$tool"
+done
+(cd "$T/ws" && PATH="$T/nobin:/usr/bin:/bin" NIWA=niwa-not-here bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
+eq "no niwa: teardown-ask.sh exits 11" 11 $?
+eq "  ... and nothing was called" 0 "$(grep -c '^niwa ' "$STUB/log")"
+eq "  ... the stored answer is could-not-check" could-not-check "$(jq -r .answer "$STORED")"
+
+echo "== the forced ask doesn't ask the question =="
+setup removed
+jq -nc --arg p "$IP" '[{name: "tsuku+w5", path: $p, dispatch_id: "disp1"}]' >"$STUB/niwa.json"
+jq -nc '{instance: "tsuku+w5", accounted: [], bundles: []}' >"$T/judgment.json"
+koto context add "$SR" coord/teardown_judgment.json --from-file "$T/judgment.json" >/dev/null 2>&1
+mkdir -p "$T/archive/forced"
+printf '#!/usr/bin/env bash\necho '"'"'{"worker":"w5"}'"'"'\n' >"$T/row-read.sh"
+(cd "$T/ws" && DC_RECORD_HOLDING="$T/row-read.sh" bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 --discard-unpushed --dispatch disp1 --path "$IP" --topic w5 --archive "$T/archive/forced" </dev/null >"$T/ask.out" 2>&1)
+FRC=$?
+eq "the forced ask reaches niwa cleanup and exits 0" "0 1" "$FRC $(cleanup_calls)"
+[ "$FRC" = 0 ] || cat "$T/ask.out" >&2
+eq "  ... and the reap question was never asked" 0 "$(grep -c '^niwa reap ' "$STUB/log")"
+[ ! -s "$STUB/reap.log" ] && ok "  ... the stand-in's reap log is empty" || bad "  ... the stand-in's reap log is empty" "$(cat "$STUB/reap.log")"
+
+echo "== the cleanup stays a second guard =="
+setup held
+pass
+eq "a removable question answer and a cleanup refusal: the pass exits 2" 2 "$RC"
+eq "  ... the question and the cleanup were both asked" "reap cleanup" "$(awk '{print $2}' "$STUB/log" | tr '\n' ' ' | sed 's/ $//')"
+left_live "second guard"
+
+echo "== niwa's words are data =="
+setup removed
+printf 'unknown-word\n' >"$STUB/qmode"
+pass
+eq "an unknown answer word: kept" 5 "$RC"
+asked control
+eq "control characters in an item: the unit is kept" 2 "$RC"
+(cd "$T/ws" && bash "$PLUGIN/teardown-ask.sh" --session "$SR" --instance tsuku+w5 </dev/null >"$T/ask.out" 2>&1)
+eq "  ... held, exit 10" 10 $?
+if LC_ALL=C grep -q '[[:cntrl:]]' "$T/ask.out"; then bad "  ... no control character reaches the output" "$(od -c "$T/ask.out" | head -5)"; else ok "  ... no control character reaches the output"; fi
+if jq -r '.checks[].paths[]' "$STORED" | LC_ALL=C grep -q '[[:cntrl:]]'; then bad "  ... none is stored either" "$(cat "$STORED")"; else ok "  ... none is stored either"; fi
+eq "  ... the item text is otherwise kept" "a[31mredbc" "$(jq -r '.checks[0].paths[0]' "$STORED")"
 
 echo "== a name read as a flag =="
 setup removed

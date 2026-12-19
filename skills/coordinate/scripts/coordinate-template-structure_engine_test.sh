@@ -68,7 +68,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_hand_back roadmap_held_blocked roadmap_held_check roadmap_held_close roadmap_held_take roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -162,9 +162,9 @@ CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
 # cut_capture_close, and each target's seven read the seven codes, one each.
 CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
     | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture_close.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
-[ "$CUTTWIN" = "21|done:-1,0,1,126,127,137,143 done_succeeded:-1,0,1,126,127,137,143 release_roadmap_handed_over:-1,0,1,126,127,137,143" ] \
-    && pass "  ... the twenty-one are done, done_succeeded and release_roadmap_handed_over (the hand-back before done_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" \
-    || fail "  ... the twenty-one are done, done_succeeded and release_roadmap_handed_over (the hand-back before done_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
+[ "$CUTTWIN" = "21|done:-1,0,1,126,127,137,143 done_succeeded:-1,0,1,126,127,137,143 roadmap_hand_back:-1,0,1,126,127,137,143" ] \
+    && pass "  ... the twenty-one are done, done_succeeded and roadmap_hand_back (the hand-back's gate before release_roadmap_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" \
+    || fail "  ... the twenty-one are done, done_succeeded and roadmap_hand_back (the hand-back's gate before release_roadmap_handed_over), each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.
@@ -456,7 +456,12 @@ for c in $CHECKS; do
     f="$HERE/$c"
     [ -f "$f" ] || { fail "check script $c exists"; continue; }
     # Every `gh api` call in a check script is a GET, or a GraphQL query.
-    bad=$(grep -n 'gh api' "$f" | grep -v -- '--method GET' | grep -v 'gh api graphql' | grep -v '^[0-9]*:[[:space:]]*#' || true)
+    # One exception, by name and call: roadmap-held.sh keeps the roadmap's
+    # held pull request current through GitHub's update-branch, pinned to
+    # expected_head_sha, which is a merge GitHub makes on the held branch and
+    # carries no text of the script's.
+    bad=$(grep -n 'gh api' "$f" | grep -v -- '--method GET' | grep -v 'gh api graphql' | grep -v '^[0-9]*:[[:space:]]*#' \
+        | { if [ "$c" = roadmap-held.sh ]; then grep -v 'gh api --method PUT "repos/$REPO/pulls/$PRN/update-branch" -f "expected_head_sha=$PR_HEAD"'; else cat; fi; } || true)
     [ -z "$bad" ] && pass "$c: every gh api call is a GET or a GraphQL query" || fail "$c: every gh api call is a GET or a GraphQL query" "$bad"
     grep -qi 'mutation' "$f" && fail "$c: sends no GraphQL mutation" || pass "$c: sends no GraphQL mutation"
     grep -qE '^[[:space:]]*(\.|source)[[:space:]]+[^#]*state-write-core' "$f" && fail "$c: sources no write core" || pass "$c: sources no write core"
