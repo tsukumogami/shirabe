@@ -196,7 +196,7 @@ step-group.sh" limit "{{MAX_CONCURRENT_STEPS}}"
 whose `waits_on` have all landed, in the PLAN's order, up to the limit
 `--max-concurrent-steps=1` is the run as it was before groups
 step-group.sh" cut {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}
-binds the step's child to that worktree (`koto session rebind`)
+sets the step's child to run in that worktree (`koto session update --execution-dir`)
 Start the group's step agents together, in one message
 No two steps share a tree or a koto session
 It has not landed.
