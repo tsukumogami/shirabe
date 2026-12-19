@@ -825,8 +825,15 @@ make one. It hands over only when it can't continue:
 - its authority no longer covers the work;
 - a new shirabe release needs a fresh session.
 
-`roadmap_close_step` and `rotation_end` hand over as they do now. The session
-runs the check on its first turn, after each cut once the re-anchor steps
+`roadmap_close_step` and `rotation_end` hand over as they do now. With held
+pull requests on, a hand-back from `roadmap_close_step` passes
+`roadmap_hand_back` first, which refuses while a verdict is owed or a side
+effect is in flight: the release after it closes the roadmap's held pull
+request, which that work still needs. A successor in the same fleet reuses
+the held pull request rather than opening another, since `held-open.sh`
+reuses the one its fleet already holds.
+
+The session runs the check on its first turn, after each cut once the re-anchor steps
 are done (so always on a later turn than the cut, since the reader can return
 the pre-cut figure on the first turn after one), and before each report up.
 The report carries the reader's lines and the check's status lines. The

@@ -43,6 +43,9 @@ skills/coordinate/scripts/quiet-check_test.sh
 skills/coordinate/scripts/skill-hygiene_test.sh
 skills/coordinate/scripts/progress-view_test.sh
 skills/coordinate/scripts/coord-verdict-table_test.sh
+# The roadmap's own held pull request: the gh and koto stand-ins
+# with the held scripts stood in, so every case runs on 3.2.
+skills/coordinate/scripts/roadmap-held_test.sh
 # The dispatch path's scripts: test-local niwa, koto, gh and record
 # stand-ins, so every case runs on 3.2.
 skills/coordinate/scripts/dispatch-common_test.sh

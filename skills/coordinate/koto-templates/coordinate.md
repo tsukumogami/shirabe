@@ -630,7 +630,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state dispatch_check --capture "{{DISPATCH_CHECK}}"'
         overridable: false
     transitions:
-      - target: take_milestone
+      - target: roadmap_held_check
         when:
           gates.dispatch_check_verdict.exit_code: 40  # ok
       - target: deferral_dispose
@@ -2999,7 +2999,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_close --capture "{{ROADMAP_CLOSE}}"'
         overridable: false
     transitions:
-      - target: roadmap_close_step
+      - target: roadmap_held_close
         when:
           gates.roadmap_close_verdict.exit_code: 130  # ready
       # A milestone's verdict is owed, or its verdict's roadmap edit isn't
@@ -3183,43 +3183,43 @@ states:
           gates.successor_kept.exists: true
         context_assignments:
           outcome: handed_over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 0
         context_assignments:
           outcome: handed-over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: -1
         context_assignments:
           outcome: handed-over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 1
         context_assignments:
           outcome: handed-over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 126
         context_assignments:
           outcome: handed-over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 127
         context_assignments:
           outcome: handed-over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 137
         context_assignments:
           outcome: handed-over
-      - target: release_roadmap_handed_over
+      - target: roadmap_hand_back
         when:
           step: handed_over
           gates.cut_capture_close.exit_code: 143
@@ -3294,7 +3294,7 @@ states:
       - target: take_roadmap_write
         when:
           gates.take_roadmap_verdict.exit_code: 23  # take-free
-      - target: start_posture
+      - target: roadmap_held_take
         when:
           gates.take_roadmap_verdict.exit_code: 24  # take-own
       - target: done_declined
@@ -3323,7 +3323,7 @@ states:
         required: true
         description: Submit after running the add-assignee command coord/take.json names.
     transitions:
-      - target: start_posture
+      - target: roadmap_held_take
         when:
           gates.take_roadmap_write_verdict.exit_code: 29  # take-confirmed
       - target: release_roadmap_declined
@@ -3336,6 +3336,162 @@ states:
           gates.take_roadmap_write_verdict.exit_code: 57  # take-dropped
         context_assignments:
           outcome: held
+
+  # The roadmap's own held pull request (roadmap-held.sh), with held pull
+  # requests on (SHIRABE_HELD_PR) and the roadmap naming an issue: a draft
+  # on docs/roadmap-<n> that closes the issue, opened once the issue is
+  # taken. held-off passes each of these states through unchanged. Another
+  # session's held pull request for the issue declines the run, which hands
+  # the issue back.
+  roadmap_held_take:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --seal'
+      capture_stdout_as: ROADMAP_HELD_TAKE
+      fallback: >-
+        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
+    gates:
+      roadmap_held_take_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_take --capture "{{ROADMAP_HELD_TAKE}}"'
+        overridable: false
+    transitions:
+      - target: start_posture
+        when:
+          gates.roadmap_held_take_verdict.exit_code: 110  # held-off
+      - target: start_posture
+        when:
+          gates.roadmap_held_take_verdict.exit_code: 111  # held-taken
+      - target: release_roadmap_declined
+        when:
+          gates.roadmap_held_take_verdict.exit_code: 112  # held-declined
+        context_assignments:
+          outcome: held
+
+  # Before each dispatch: the held pull request is still open, still closes
+  # the issue and still this session's; one carrying Done while a milestone
+  # reopened goes back to a draft; the branch is refreshed.
+  roadmap_held_check:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --seal'
+      capture_stdout_as: ROADMAP_HELD_CHECK
+      fallback: >-
+        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
+    gates:
+      roadmap_held_check_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_check --capture "{{ROADMAP_HELD_CHECK}}"'
+        overridable: false
+    transitions:
+      - target: take_milestone
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 110  # held-off
+      - target: take_milestone
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 113  # held-ok
+      - target: release_roadmap_declined
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 112  # held-declined
+        context_assignments:
+          outcome: held
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 114  # held-closed
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 115  # held-merged-early
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 116  # held-unlinked
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 117  # held-setting-changed
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_check_verdict.exit_code: 118  # held-blocked
+
+  # The roadmap read ready: the held pull request carries the move to Done
+  # and merges under the merge grant. Ready and waiting for a person goes to
+  # roadmap_held_blocked, not on to a hand-back, whose release would close it.
+  roadmap_held_close:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --seal'
+      capture_stdout_as: ROADMAP_HELD_CLOSE
+      fallback: >-
+        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
+    gates:
+      roadmap_held_close_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_close --capture "{{ROADMAP_HELD_CLOSE}}"'
+        overridable: false
+    transitions:
+      - target: roadmap_close_step
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 110  # held-off
+      - target: roadmap_close_step
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 119  # held-merged
+      - target: release_roadmap_declined
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 112  # held-declined
+        context_assignments:
+          outcome: held
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 114  # held-closed
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 115  # held-merged-early
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 116  # held-unlinked
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 117  # held-setting-changed
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 118  # held-blocked
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 120  # held-ready-waiting
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_held_close_verdict.exit_code: 121  # held-refresh-pending
+
+  # A hand-back with a verdict owed or a side effect in flight would leave
+  # the held pull request closed under work that still needs it.
+  roadmap_hand_back:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" hand-back --session "{{SESSION_NAME}}" --seal'
+      capture_stdout_as: ROADMAP_HAND_BACK
+      fallback: >-
+        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
+    gates:
+      roadmap_hand_back_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_hand_back --capture "{{ROADMAP_HAND_BACK}}"'
+        overridable: false
+    transitions:
+      - target: release_roadmap_handed_over
+        when:
+          gates.roadmap_hand_back_verdict.exit_code: 122  # held-clear
+      - target: roadmap_held_blocked
+        when:
+          gates.roadmap_hand_back_verdict.exit_code: 118  # held-blocked
+
+  # A held pull request state's stop: what blocks is in
+  # coord/roadmap_held.json, which every one of them writes, so the report
+  # reads no capture a dispatch path may not have.
+  roadmap_held_blocked:
+    accepts:
+      noted:
+        type: enum
+        values: [noted]
+        required: true
+        description: Submit after reporting what blocks the roadmap's held pull request.
+    transitions:
+      - target: wait
+        when:
+          noted: noted
 
   # A milestone's issue is taken after every reason not to dispatch and
   # before any holding exists. The gate reads the one issue fresh, with the
@@ -3584,6 +3740,71 @@ removes its own login at `release_roadmap_declined` and stops, naming the
 other account. A read-back that still lacks the login means GitHub dropped
 the write (no access, or a token without Issues write); the run stops with
 the way forward in `failure_reason`. Don't run any other assignee write.
+
+## roadmap_held_take
+
+Opening the roadmap's held pull request. koto runs `roadmap-held.sh take`
+itself: with held pull requests on and the roadmap naming an issue, it opens
+or reuses a draft on `docs/roadmap-<n>` that closes the issue and records it
+in `coord/held.json`; otherwise it passes as `held-off`. Another session's
+held pull request for the issue declines the run, which hands the issue back.
+
+<!-- details -->
+
+The detail is `coord/roadmap_held.json`. A failed read or write never counts
+as a take: fix what the action's next= line names and tick again.
+
+## roadmap_held_check
+
+Checking the roadmap's held pull request before a dispatch. koto runs
+`roadmap-held.sh check` itself: the pull request must still be open, still
+close the roadmap's issue, and still be this session's, and the setting must
+read as it did at the take. A head carrying Done while a milestone reopened
+goes back to a draft, and the branch takes the default branch through
+GitHub's update-branch, never a force push.
+
+<!-- details -->
+
+Any other answer stops the dispatch at `roadmap_held_blocked`, its reason in
+`coord/roadmap_held.json`'s lines. A refresh GitHub hasn't finished is a
+note, not a stop: the next check runs it again. An exit of 2, 5 or 64 seals
+nothing and matches no route, so the run stays here: the action's `next=`
+line says what to fix, and the next tick runs the check again.
+
+## roadmap_held_close
+
+Closing out the roadmap's held pull request. koto runs `roadmap-held.sh
+close-out` itself: once every milestone closes and every sub-issue of the
+roadmap's issue is closed, it commits the roadmap's move to Done on the held
+branch, checks the diff is only that move, marks the pull request ready and,
+where the posture permits merging, merges it. Merged goes on to the close.
+
+<!-- details -->
+
+Ready but not merged (`held-ready-waiting`) stops at `roadmap_held_blocked`: a
+person who merges roadmap changes merges it, and the next close runs again
+and reads it merged. Every other stop names its blockers in
+`coord/roadmap_held.json`. A failed read or a write that failed part way
+seals nothing and the run stays here: fix what the action's `next=` line
+names and tick again, which finishes the write.
+
+## roadmap_hand_back
+
+Checking the hand-back. koto runs `roadmap-held.sh hand-back` itself: it
+refuses while the record holds a verdict owed or a side effect in flight,
+since the release after it closes the held pull request. It makes no GitHub
+call. With no held pull request to hand back it passes. A failed read seals
+nothing and the run stays here: fix what the action's `next=` line names and
+tick again.
+
+## roadmap_held_blocked
+
+Report what blocks the roadmap's held pull request, the `lines` of
+`coord/roadmap_held.json` (`koto context get {{SESSION_NAME}}
+coord/roadmap_held.json`), and submit `noted: noted`; the loop goes on, and
+the next check or close reads it again. Its `next=` line names who acts: a
+pull request to restore or reopen, a setting to put back, or one ready and
+waiting for a person who merges roadmap changes.
 
 ## start_posture
 
@@ -6891,7 +7112,8 @@ Nothing owed passes at once.
 
 ## release_roadmap_declined
 
-Another account took the roadmap's issue at the same time. Run the command in
+Another account took the roadmap's issue at the same time, or another
+session holds its pull request (`coord/roadmap_held.json`). Run the command in
 `coord/release.json`'s `remove`, which removes only this session's login, and
 tick again with no evidence. The run then ends declined, naming the other
 account.
