@@ -67,6 +67,10 @@
 #     `refused=held`, `holder=<logins>`, `issue=` and `next=`, exit 2;
 #   - done (closed, or merged by a closing pull request): `refused=done`,
 #     `issue=` and `next=`, exit 2;
+#   - free, in a repository where the session's login can't assign issues
+#     (below triage permission): `refused=needs-assignment`, `issue=` and
+#     `next=`, exit 2; the person gets the issue assigned to that login the
+#     repository's way first, and an issue already assigned to it opens;
 #   - unreadable (a failed read, which is never taken as free):
 #     `refused=unreadable`, `issue=`, `reason=` and `next=`, exit 2.
 #
@@ -585,6 +589,12 @@ if [ "$CONTINUE" -eq 0 ]; then
                 printf 'refused=held\nholder=%s\nissue=%s\nnext=%s\n' \
                     "$(claim_line holders)" "$(claim_line issue)" "$(claim_line next)"
                 echo "$PROG: $(claim_line issue) is $(claim_line claim) by $(claim_line holders), so no session was opened" >&2
+                exit 2
+                ;;
+            14)
+                remove_tokens
+                printf 'refused=needs-assignment\nissue=%s\nnext=%s\n' "$(claim_line issue)" "$(claim_line next)"
+                echo "$PROG: $(claim_line issue) is free, but @$(claim_line login) can't assign issues there, so no session was opened" >&2
                 exit 2
                 ;;
             12)
