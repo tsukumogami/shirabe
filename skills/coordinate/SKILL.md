@@ -101,7 +101,7 @@ host; add `--trust-template` only when the operator says so.
 - A finding about any session's behavior goes through the `misbehavior`
   event and is never closed by a rule row or a brief line alone.
 - At `"action": "done"`, print the closing lines verbatim:
-  `koto status <session> | coordinate-report.sh --session <session>`.
+  `koto status <session> | ${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-report.sh --session <session>`.
 
 ## Roles
 
@@ -141,7 +141,7 @@ holds your role; read its list and the shared one.
   (`references/loop.md`, "A Director's Start"). When two lanes diverge,
   name the pull requests and the conflict to every manager
   involved and in your next report. Hold a diverging head until a new head
-  is called, release it as loop.md says, and name each follow-up and each
+  is called, release it as loop.md says, and name each follow-up and
   relayed lift in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
 - Be the owner funnel: route and verify what reaches them. Never block
@@ -170,9 +170,9 @@ For a source ask, see `references/loop.md`.
 
 ## Glossary
 
-- **Coordinator**: this skill's session, in either role, manager or director.
-- **Manager**: a coordinator running one lane through its workers.
-- **Director**: a coordinator that dispatches managers and reviews them.
+- **Coordinator**: this skill's session, in either role.
+- **Manager**: a coordinator running one lane.
+- **Director**: a coordinator that dispatches managers.
 - **The human**: whoever dispatched you, a coordinator included.
 - **Reviewer**: who reads finished work before it merges: a bound
   coordinator's dispatcher, a root coordinator's person.
@@ -180,10 +180,9 @@ For a source ask, see `references/loop.md`.
   yours.
 - **Worker**: a session dispatched for one unit, named by its topic. A
   **local agent** is a subagent in your own session.
-- **Holding**: a unit you dispatched and haven't finished with.
-- **Deferral**: something left for someone to act on later.
+- **Holding**: a unit you dispatched and haven't finished.
+- **Deferral**: something left for someone to do later.
 - **Reconcile**: re-checking the record against GitHub and the host.
 - **Rotation**: one time-boxed turn of a discipline.
 - **Surface**: an area a discipline coordinator owns.
-- **Workspace manager**: the tool that dispatches sessions (niwa), never the
-  role.
+- **Workspace manager**: the tool that dispatches sessions (niwa).
