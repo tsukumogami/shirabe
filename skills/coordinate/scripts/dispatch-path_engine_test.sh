@@ -2,8 +2,8 @@
 # dispatch-path_engine_test.sh -- the dispatch path's states in real koto.
 #
 # The skeleton template is built from coordinate.md itself: the state blocks
-# for dispatch, wait, leg_pick, wait_leg, leg_spent, take_report, teardown,
-# teardown_inventory and promote are cut out of the shipped template
+# for dispatch, wait, leg_pick, wait_leg, leg_spent, take_report and teardown
+# are cut out of the shipped template
 # unchanged, and every state they route to that isn't under test is a
 # terminal stand-in, so a route is read off the state the run stops at. The
 # scripts are the shipped ones; koto, its request store and coord-log.sh are
@@ -43,12 +43,9 @@
 # unit's new leg holds no identity; and a re-dispatch of a stranded unit
 # closes its old leg as superseded first, so a late result on it never passes
 # the wait (shirabe#2681);
-# teardown inventories only after the session is stopped, hands only a
-# durable instance on to teardown_handoff (teardown-pass_engine_test.sh runs
-# the pass from there), sends a unique one to promote, and no override record can
-# stand in for the inventory's gate; a stopped worker niwa lists no instance
-# for is sealed absent and comes back to teardown with its topic kept, and a
-# listed instance with no directory is an error that goes to surface.
+# teardown hands a stopped or removed worker straight to teardown_handoff
+# (teardown-pass_engine_test.sh runs the pass from there), with no inventory
+# or promote state between them.
 #
 # Each section names the hand-offs it walks: `coordinate`, `deliver`,
 # `execute`, `scope` or `work-on`. A refused or opened dispatch walks the entry point its brief
@@ -62,7 +59,7 @@
 # only the sections on the hand-off to that entry point; with it unset every
 # section runs. scripts/check-handoff.sh sets it for its routes check.
 #
-# Needs koto, git and jq; SKIPs (exit 0) without koto.
+# Needs koto, git and jq; skips itself (exit 87) without koto.
 # The superseded case is left out, and says so, on a koto that predates
 # bound_superseded (0.49.0); the floor koto runs the rest.
 # Usage: [HANDOFF_ROUTE=coordinate|deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-path_engine_test.sh
@@ -88,7 +85,7 @@ section() {
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -116,14 +113,16 @@ PR="$T/plugin"
 S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
 for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh leg-origin.sh origin-hold.sh \
-    teardown-inventory.sh inventory-common.sh github-refs.sh teardown-verdict.sh coord-log.sh dispatch-worker.sh render-brief.sh \
-    state-common.sh; do
+    inventory-common.sh github-refs.sh coord-log.sh dispatch-worker.sh render-brief.sh \
+    state-common.sh worker-join.sh state-schema.jq; do
     cp "$HERE/$f" "$S/$f"
 done
 cp "$HERE/../references/entry-points.tsv" "$PR/skills/coordinate/references/"
 # state-common.sh sources scripts/lib/claim-state.sh from the plugin root.
 mkdir -p "$PR/scripts/lib"
 cp "$HERE/../../../scripts/lib/claim-state.sh" "$PR/scripts/lib/"
+# dispatch-worker.sh reads and mints the fleet id with scripts/fleet-id.sh.
+cp "$HERE/../../../scripts/fleet-id.sh" "$PR/scripts/"
 export ST="$T/state"
 mkdir -p "$ST"
 printf '[]\n' >"$ST/rows.json"
@@ -239,7 +238,7 @@ mkdir -p "$W/.niwa"
 # --- the skeleton template, cut from coordinate.md --------------------------------------------
 
 SRC="$HERE/../koto-templates/coordinate.md"
-UNDER="dispatch wait leg_pick wait_leg origin_hold leg_spent take_report teardown teardown_inventory promote"
+UNDER="dispatch wait leg_pick wait_leg origin_hold leg_spent take_report teardown"
 # Every state an UNDER state routes to that isn't under test, as a terminal.
 ENDS="record failure report_facts surface teardown_handoff pick_facts quiet_check decision_apply merged_facts rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen
 decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold off_path_facts checks_facts"
@@ -337,6 +336,7 @@ requests() { (cd "$W" && koto request list --coordinator-of-record "coordinate-$
 if section "" "dispatch"; then
 start
 put dispatch_topic w1
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w1"}'
 rows '[]'
 tick --with-data '{"go":"dispatch"}'
 tick --with-data '{"dispatched":"sent","topic":"w1"}'
@@ -353,6 +353,7 @@ eq  "dispatch: the holding dispatched lets sent leave" record "$(at)"
 
 start
 put dispatch_topic w1
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w1"}'
 tick --with-data '{"go":"dispatch"}'
 tick --with-data '{"dispatched":"failed","topic":"w1"}'
 eq  "dispatch: failed goes to failure" failure "$(at)"
@@ -379,6 +380,7 @@ EOF
 if section "deliver" "a unit whose target an entry point can't take"; then
 start
 put dispatch_topic w9
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w9"}'
 koto context add "$SESS" brief_input.json --from-file "$T/brief-private.json" >/dev/null
 # What pick_facts listed: the brief's unit is a form pick reads.
 put coord/pick.json '{"scope":"roadmap","name":"vault","units":[{"unit":"Feature 9","number":9,"title":"the vault export"}]}'
@@ -418,6 +420,7 @@ sed -e 's/"w9"/"w11"/g' -e 's/"Feature 9: the vault export"/"Feature 9 of ROADMA
 unit_dispatch() { # unit_dispatch <topic> <brief>: a fresh session at dispatch, then dispatch-worker.sh
     start
     put dispatch_topic "$1"
+    put coord/dispatch_check.json "{\"verdict\":\"ok\",\"topic\":\"$1\"}"
     koto context add "$SESS" brief_input.json --from-file "$2" >/dev/null
     rows '[]'
     : >"$ST/niwa.log"
@@ -1256,6 +1259,7 @@ rows "[$STRANDED53]"
     fail "re-dispatch: the stranded worker was bound to its leg" "$(cat "$T/child.err")"
 start
 put dispatch_topic w54
+put coord/dispatch_check.json '{"verdict":"ok","topic":"w54"}'
 put coord/pick.json '{"scope":"roadmap","name":"vault","host":"acme/widgets","units":[{"unit":"Feature 9","number":9,"title":"the vault export"}]}'
 jq -c '.topic = "w54" | .entry_args = ["w54"] | .continues = "w53"' "$T/brief-w20.json" >"$T/brief-w54.json"
 koto context add "$SESS" brief_input.json --from-file "$T/brief-w54.json" >/dev/null
@@ -1300,6 +1304,7 @@ continue_unit() {
         fail "continuation: the stranded worker $1 was bound to its leg" "$(cat "$T/child.err")"
     start
     put dispatch_topic "$2"
+    put coord/dispatch_check.json "{\"verdict\":\"ok\",\"topic\":\"$2\"}"
     put coord/pick.json "{\"scope\":\"roadmap\",\"name\":\"vault\",\"host\":\"acme/widgets\",\"units\":[{\"unit\":\"$3\",\"number\":9,\"title\":\"the vault export\"}]}"
     jq -c --arg t "$2" --arg a "v-$1" --arg c "$1" '.topic = $t | .entry_args = [$a] | .continues = $c' "$T/brief-w20.json" >"$T/brief-$2.json"
     koto context add "$SESS" brief_input.json --from-file "$T/brief-$2.json" >/dev/null
@@ -1582,66 +1587,29 @@ printf 'x\n' >>"$T/inst-dirty/repo/a.txt"
 printf '[{"name":"a","path":"%s","session_name":"w5-1a2b3c4d"},{"name":"b","path":"%s","session_name":"w6-1a2b3c4d"}]\n' \
     "$T/inst-clean" "$T/inst-dirty" >"$ST/sessions.json"
 
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w5"}'
-eq  "teardown: retire arrives at teardown, before any inventory" teardown "$(at)"
-eq  "teardown: teardown_topic is the worker" w5 "$(ctx teardown_topic)"
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: a durable instance goes on to teardown_handoff" teardown_handoff "$(at)"
-case "$(ctx teardown_verdict)" in
-    *"instance $T/inst-clean"*) pass "teardown: the sealed verdict names the inventoried instance" ;;
-    *) fail "teardown: the sealed verdict names the inventoried instance" "$(ctx teardown_verdict)" ;;
-esac
-
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w6"}'
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: an instance with unique material goes to promote" promote "$(at)"
-
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w6"}'
-(cd "$W" && koto overrides record "$SESS" --gate inventory_durable --rationale "claim" >/dev/null 2>&1)
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: an override record can't stand in for the inventory" promote "$(at)"
+# The teardown no longer inventories or promotes: a stopped or removed worker
+# goes straight to teardown_handoff, whatever its instance holds, and niwa's own
+# answer at the ask decides what is removed. The refusals are
+# teardown-pass_engine_test.sh's.
+for pair in w5:stopped:"a clean instance" w6:stopped:"an instance with unique material" w9:stopped:"an instance niwa doesn't list" w5:removed:"a removed unit"; do
+    u=${pair%%:*}; rest=${pair#*:}; how=${rest%%:*}; what=${rest#*:}
+    start
+    tick --with-data '{"go":"wait"}'
+    tick --with-data "{\"event\":\"retire\",\"unit\":\"$u\"}"
+    eq  "teardown: retire arrives at teardown" teardown "$(at)"
+    eq  "teardown: teardown_topic is the worker" "$u" "$(ctx teardown_topic)"
+    tick --with-data "{\"teardown\":\"$how\"}"
+    eq  "teardown: $what, $how, goes straight to teardown_handoff" teardown_handoff "$(at)"
+    eq  "teardown: with teardown_topic kept" "$u" "$(ctx teardown_topic)"
+    case "$(ctx teardown_verdict)" in *"failed to read"*) pass "teardown: no inventory was sealed" ;; *) fail "teardown: no inventory was sealed" "$(ctx teardown_verdict)" ;; esac
+done
 
 start
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"retire","unit":"w5"}'
 tick --with-data '{"teardown":"kept"}'
-eq  "teardown: kept goes to record with no inventory" record "$(at)"
+eq  "teardown: kept goes to record" record "$(at)"
 eq  "teardown: leaving teardown clears teardown_topic" "" "$(ctx teardown_topic)"
-
-
-# A worker niwa lists no instance for is sealed absent, not as an error: a
-# stop that found nothing to stop goes back to teardown with the topic kept
-# (the coordinator then says whether it was removed), rather than holding the
-# run at the inventory or sending it to the human.
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w9"}'
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: no instance for a stopped worker goes back to teardown" teardown "$(at)"
-eq  "teardown: with teardown_topic kept" w9 "$(ctx teardown_topic)"
-case "$(ctx teardown_verdict)" in
-    absent*) pass "teardown: that verdict is sealed as absent" ;;
-    *) fail "teardown: that verdict is sealed as absent" "$(ctx teardown_verdict)" ;;
-esac
-
-# An instance niwa lists whose directory is gone can't be inventoried: the
-# verdict is sealed as an error and goes to the human.
-jq -c --arg p "$T/inst-gone" '. + [{name: "c", path: $p, session_name: "w8-1a2b3c4d"}]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
-start
-tick --with-data '{"go":"wait"}'
-tick --with-data '{"event":"retire","unit":"w8"}'
-tick --with-data '{"teardown":"stopped"}'
-eq  "teardown: a listed instance with no directory goes to surface" surface "$(at)"
-case "$(ctx teardown_verdict)" in
-    error*) pass "teardown: that verdict is sealed as an error" ;;
-    *) fail "teardown: that verdict is sealed as an error" "$(ctx teardown_verdict)" ;;
-esac
 fi
 
 echo

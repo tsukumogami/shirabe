@@ -248,7 +248,7 @@ notice() {
         wf=$(jq -r '.workflow' <<<"$check")
         link=$(jq -r '.link' <<<"$check")
         {
-            printf 'A check outside the ones this change can reach failed. This run did not wait on it.\n\n'
+            printf 'A check outside the ones this change can reach failed, and it was not waited on.\n\n'
             printf '`%s` `%s`\n' "$name" "$link"
         } >"$TMP/body"
         status=not-posted

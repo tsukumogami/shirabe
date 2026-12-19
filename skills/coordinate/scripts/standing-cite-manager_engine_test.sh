@@ -53,7 +53,7 @@
 #
 # Needs koto, jq, git and, for criteria 1, 4 and 5, a shirabe with `question
 # answer` (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH);
-# SKIPs (exit 0) without koto, which run-tests.sh --engine turns into a
+# skips itself (exit 87) without koto, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/standing-cite-manager_engine_test.sh
 set -uo pipefail
@@ -66,7 +66,7 @@ unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 REAL_KOTO=$(command -v koto)
 ORIG_PATH=$PATH

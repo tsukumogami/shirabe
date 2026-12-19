@@ -64,11 +64,14 @@ on:
         default: false
 
 # statuses and checks are read to find the local sign-offs on a pull
-# request's head commit (scripts/signoff-check.sh); nothing is written.
+# request's head commit (scripts/signoff-check.sh), and issues to read the
+# state of the issue each disabled test case names
+# (scripts/check-disabled-cases.sh); nothing is written.
 permissions:
   contents: read
   statuses: read
   checks: read
+  issues: read
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled. The group is this workflow's name plus the pull request; any
@@ -192,3 +195,16 @@ jobs:
       - name: Report every check as not run
         if: failure() && steps.suites.outcome == 'skipped'
         run: bash scripts/run-suites.sh --list scripts/ci/static-checks.list --report-not-run
+
+      # A disabled test case (scripts/lib/case-disabled.sh) whose issue has
+      # closed gets a warning naming the case and the issue; it never fails
+      # the job for that. A ref it can't check, or a lookup that fails, does,
+      # and its own annotations name the ref. It runs after the not-run
+      # report so that its failure is never reported as every check not run.
+      # Of this job's steps only this one is given GH_TOKEN; it needs
+      # `issues: read`. Its offline test is the check-disabled-cases entry of
+      # the list.
+      - name: Warn about disabled cases whose issue closed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-disabled-cases.sh

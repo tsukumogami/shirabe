@@ -13,7 +13,9 @@
 #       github (its vars.ISSUE_NUMBER, in the repository the `repos` key
 #       names) and writes the session key exec/claims.json: a JSON array, one
 #       entry per issue, {task, issue, claim, holders, next}. claim is free,
-#       own, held, contested, done or unreadable; holders is an array of
+#       own, held, contested, done, needs-assignment (free, in a repository
+#       where the login can't assign issues: unit-claim.sh's exit 14) or
+#       unreadable; holders is an array of
 #       logins; next is the way forward unit-claim.sh printed, "" for free and
 #       own. --plan runs skills/plan/scripts/plan-to-tasks.sh on the PLAN;
 #       --tasks takes its output. A task with no GitHub issue (a plan outline
@@ -24,7 +26,8 @@
 #   claim-check.sh spawn --session S --tasks FILE
 #       spawn_and_await's filter. Prints the tasks of FILE (plan-to-tasks.sh's
 #       array) that may be spawned, as a JSON array on stdout: every task
-#       whose issue exec/claims.json reads held, contested, done or unreadable
+#       whose issue exec/claims.json reads held, contested, done,
+#       needs-assignment or unreadable
 #       is left out, and so is every task that waits on a left-out task other
 #       than a done one, transitively. A done issue's name is dropped from the
 #       waits_on of the tasks after it: its work is finished. One line per
@@ -100,7 +103,7 @@ if [ "$MODE" = spawn ]; then
     # a left-out task is left out in turn, until nothing changes.
     jq -c --slurpfile c "$T/claims.json" '
         . as $tasks
-        | [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable"))] as $bad
+        | [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable", "needs-assignment"))] as $bad
         | [$bad[] | select(.claim == "done") | .task] as $done
         | def blocker($o): [.waits_on[]? | select(. as $w | ($done | index($w) | not) and ($o | index($w)))][0];
           def grow: [.[].task] as $o
@@ -144,6 +147,7 @@ while read -r NAME NUM; do
     CLAIM=$(line claim "$T/read"); HOLDERS=$(line holders "$T/read"); NEXT=$(line next "$T/read")
     case "$rc:$CLAIM" in
         0:free|0:own|10:held|10:contested|11:contested|12:done) ;;
+        14:free|14:own) CLAIM=needs-assignment ;;
         *)
             RC=2
             echo "$PROG: the claim read of $ISSUE failed: $(line reason "$T/read") $(tr '\n' ' ' < "$T/read.err")" >&2

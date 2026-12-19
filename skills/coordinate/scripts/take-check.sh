@@ -32,9 +32,12 @@
 #                            `adopted`), or nothing to take: no roadmap issue,
 #                            discipline scope, a unit with no issue, or no
 #                            unit in coord/pick.json a take could apply to
-#   take-held <issue>        held or contested elsewhere, or a unit this run
-#                            saw crowded twice (raced); failure_reason names
-#                            the holder and the way forward
+#   take-held <issue>        held or contested elsewhere, a unit this run
+#                            saw crowded twice (raced), or a free one in a
+#                            repository where the login can't assign issues
+#                            (unit-claim.sh's exit 14, nothing written);
+#                            failure_reason names the holder, or says to get
+#                            the issue assigned, and the way forward
 #   take-done <issue>        closed, or a merged pull request closes it
 #   take-confirmed <issue>   the write's read-back shows the login alone
 #   take-crowded <issue>     another account is assigned beside the login
@@ -49,15 +52,37 @@
 # latest took, adopted or released entry is took or adopted, so a run that
 # never reached a take releases nothing.
 #
+# Held pull requests (scripts/held-setting.sh prints held=on) add three steps
+# to the take and the hand-back, and nothing else; with the setting off none
+# of them runs and no held script is called:
+#
+#   - after a free or own read, skills/execute/scripts/held/held-read.sh reads
+#     who holds the issue from its closing pull requests and the fleet's
+#     record (the coordinator session's fleet_id). holder=other or
+#     assigned-elsewhere is take-held, failure_reason naming the pull request;
+#     a claim of another's that is silent=yes is take-held too, and its
+#     failure_reason asks a person to look at that pull request. Nothing is
+#     taken, closed or edited.
+#   - take_milestone_write, once the assignment is confirmed, runs
+#     held-open.sh on branch docs/milestone-<n>: exit 0 records the pull
+#     request in coord/held.json and confirms the take; exit 3 or 4 (another
+#     holds the unit, or the branch is contested) is take-crowded, so
+#     release_milestone hands the assignment back and the pick moves on.
+#   - a hand-back confirmed by its read-back runs held-release.sh on the pull
+#     request coord/held.json holds for the issue, after the unassign.
+#
 # Exit codes: 0 a verdict was printed (roadmap, release); the verdict's code
 # (milestone, write); 2 a read failed, with next= on stderr; 64 usage.
 #
-# Test hook: UNIT_CLAIM_BIN names the claim reader (scripts/unit-claim.sh).
+# Test hooks: UNIT_CLAIM_BIN names the claim reader (scripts/unit-claim.sh);
+# HELD_SCRIPTS_DIR the directory holding held-read.sh, held-open.sh and
+# held-release.sh.
 set -uo pipefail
 
 PROG=take-check
 HERE=$(cd "$(dirname "$0")" && pwd)
 UC=${UNIT_CLAIM_BIN:-"$HERE/../../../scripts/unit-claim.sh"}
+HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
 # and lib_emit read them under set -u: they must be set before it is sourced.
 SESSION= SCOPE= NAME= REPO= STATE=
@@ -142,6 +167,94 @@ finish() {
     exit $?
 }
 
+# held_on: the held pull request setting is on. A setting that can't be read
+# is a failed read.
+held_on() {
+    local s
+    s=$(bash "$HERE/../../../scripts/held-setting.sh" < /dev/null) || lib_die2 "the held pull request setting can't be read; next: set SHIRABE_HELD_PR to on or off"
+    [ "$s" = held=on ]
+}
+
+# held_gate <issue>: with the setting on, held-read.sh decides whether the
+# take goes on; another's claim, or a silent one, finishes take-held.
+held_gate() {
+    local rc=0 holder by
+    bash "$HELD_DIR/held-read.sh" --issue "$1" --session "$SESSION" > "$T/held" 2> "$T/held.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "$PROG: the held read of $1 failed: $(lib_scrub < "$T/held.err" | tr '\n' ' ')" >&2
+        echo "next=$(line next "$T/held")" >&2
+        exit 2
+    fi
+    holder=$(line holder "$T/held")
+    by=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) silent=yes.*/\1/p' "$T/held" | sed -n 1p)
+    if [ -n "$by" ]; then
+        printf '%s\n' "$STATE: $1 is held by $by, which is silent; next: a person checks $by, and nothing is taken, closed or edited" > "$T/reason"
+        ctx_put failure_reason "$T/reason"
+        finish "take-held $1"
+    fi
+    case "$holder" in
+        mine|free) return 0 ;;
+        other)
+            by=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) .*/\1/p' "$T/held" | sed -n 1p)
+            printf '%s\n' "$STATE: $1 is held by $by; next: take another unit, or a person checks $by" > "$T/reason"
+            ;;
+        assigned-elsewhere)
+            printf '%s\n' "$STATE: $1 is assigned to another account; next: take another unit" > "$T/reason"
+            ;;
+        *) lib_die2 "held-read.sh printed no holder for $1" ;;
+    esac
+    ctx_put failure_reason "$T/reason"
+    finish "take-held $1"
+}
+
+# held_open <issue>: open the milestone's held pull request once its
+# assignment is confirmed. Returns on exit 0, recording it in coord/held.json;
+# finishes take-crowded when another holds the unit or the branch is
+# contested.
+held_open() {
+    local rc=0 pr
+    bash "$HELD_DIR/held-open.sh" --issue "$1" --branch "docs/milestone-${1##*#}" --session "$SESSION" \
+        > "$T/open" 2> "$T/open.err" || rc=$?
+    case "$rc" in
+        0)
+            pr=$(line pr "$T/open")
+            [[ $pr =~ $RE_REF ]] || lib_die2 "held-open.sh printed no pull request for $1"
+            ctx_get coord/held.json "$T/held.json" || echo '{}' > "$T/held.json"
+            jq -c --arg i "$1" --arg p "$pr" '.[$i] = $p' "$T/held.json" > "$T/held.new" || lib_die2 "coord/held.json is not a JSON object"
+            ctx_put coord/held.json "$T/held.new"
+            ;;
+        3|4)
+            printf '%s\n' "$STATE: $1 is not this fleet's to hold$(sed -n 's/^yielded_to=/: it yielded to /p; s/^contested=/: the branch is contested, /p' "$T/open" | sed -n 1p); next: $(line next "$T/open")" > "$T/reason"
+            ctx_put failure_reason "$T/reason"
+            finish "take-crowded $1"
+            ;;
+        *)
+            echo "$PROG: held-open.sh failed for $1: $(lib_scrub < "$T/open.err" | tr '\n' ' ')" >&2
+            echo "next=$(line next "$T/open")" >&2
+            exit 2
+            ;;
+    esac
+}
+
+# held_release <issue>: close the held pull request coord/held.json names for
+# the issue, after its unassign. Nothing held, or nothing the record still
+# holds (exit 3), passes.
+held_release() {
+    local pr rc=0
+    ctx_get coord/held.json "$T/held.json" || return 0
+    pr=$(jq -r --arg i "$1" '.[$i] // ""' "$T/held.json") || lib_die2 "coord/held.json is not a JSON object"
+    [ -n "$pr" ] || return 0
+    bash "$HELD_DIR/held-release.sh" --pr "$pr" --session "$SESSION" > "$T/rel" 2> "$T/rel.err" || rc=$?
+    case "$rc" in
+        0|3) return 0 ;;
+        *)
+            echo "$PROG: held-release.sh failed for $pr: $(lib_scrub < "$T/rel.err" | tr '\n' ' ')" >&2
+            echo "next=$(line next "$T/rel")" >&2
+            exit 2
+            ;;
+    esac
+}
+
 # claim_read <issue> [<parent>]: unit-claim.sh read into $T/read; on a
 # taking verdict, the commands into coord/take.json; finishes on any verdict.
 claim_read() {
@@ -153,6 +266,8 @@ claim_read() {
     case "$rc" in
         0)
             [[ $login =~ $RE_LOGIN ]] && [[ $ref =~ $RE_REF ]] || lib_die2 "unit-claim.sh read printed no issue or login for $1"
+            if held_on; then held_gate "$ref"; fi
+            [[ $ref =~ $RE_REF ]] # BASH_REMATCH again, for the commands below
             jq -n --arg i "$ref" --arg l "$login" --arg n "${BASH_REMATCH[2]}" --arg r "${BASH_REMATCH[1]}" --arg s "$STATE" '
                 {issue: $i, login: $l, state: $s,
                  add: "gh issue edit \($n) --repo \($r) --add-assignee \($l)",
@@ -163,6 +278,13 @@ claim_read() {
                 finish "take-own $ref"
             fi
             finish "take-free $ref"
+            ;;
+        14)
+            # Free, but the login can't assign issues in that repository:
+            # nothing is written, and the person gets the issue assigned.
+            printf '%s: %s is free, and @%s cannot assign issues in %s; next: %s\n' "$STATE" "$ref" "$login" "${ref%#*}" "$(line next "$T/read")" > "$T/reason"
+            ctx_put failure_reason "$T/reason"
+            finish "take-held $ref"
             ;;
         10|11|12)
             claim=$(line claim "$T/read"); holders=$(line holders "$T/read"); next=$(line next "$T/read")
@@ -238,7 +360,10 @@ write)
     takes_add "$ISSUE" took "$LOGIN"
     bash "$UC" verify-take --issue "$ISSUE" --login "$LOGIN" > "$T/read" 2> "$T/read.err"
     case $? in
-        0) finish "take-confirmed $ISSUE" ;;
+        0)
+            if [ "$STATE" = take_milestone_write ] && held_on; then held_open "$ISSUE"; fi
+            finish "take-confirmed $ISSUE"
+            ;;
         10)
             takes_add "$ISSUE" crowded "$LOGIN"
             printf '%s: %s; next: %s\n' "$STATE" "$(line reason "$T/read")" "$(line next "$T/read")" > "$T/reason"
@@ -289,7 +414,13 @@ release)
     [ -f "$UC" ] || lib_die2 "unit-claim.sh not found at $UC"
     bash "$UC" verify-release --issue "$ISSUE" --login "$LOGIN" > "$T/read" 2> "$T/read.err"
     case $? in
-        0) takes_add "$ISSUE" released "$LOGIN"; finish "released $ISSUE" ;;
+        0)
+            # The held pull request goes first: a failed close re-runs the
+            # action, which still owes the issue until `released` is recorded.
+            if held_on; then held_release "$ISSUE"; fi
+            takes_add "$ISSUE" released "$LOGIN"
+            finish "released $ISSUE"
+            ;;
         13) finish "release-pending $ISSUE" ;;
         *)
             echo "$PROG: the read-back of $ISSUE failed: $(line reason "$T/read") $(lib_scrub < "$T/read.err" | tr '\n' ' ')" >&2

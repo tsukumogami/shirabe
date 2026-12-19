@@ -10,9 +10,10 @@
 #
 # Usage: bash scripts/lib/squash-message_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 SM="$HERE/squash-message.sh"
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }

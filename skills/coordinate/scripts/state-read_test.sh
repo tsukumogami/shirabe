@@ -53,7 +53,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # state-entry.sh posts on an item only when its repository opts in to
 # workflow content; acme/widgets does here, through the reader's stand-in.
@@ -301,8 +301,8 @@ grep -q -- '--on owner/repo#n, or --on none' "$T/err" && ok "  ... naming --on" 
 OUT=$(bash "$HERE/state-entry.sh" --session "$S2" --kind cost --text-file "$T/cost.txt" --on acme/widgets#12 2>"$T/err"); rc=$?
 eq "state-entry.sh --session S --kind cost --on <pull request> posts on it" "0 https://github.com/acme/widgets/issues/12#issuecomment-1001" "$rc $OUT"
 BODY=$(jq -r '.comments[0].body' "$GH_DB")
-[ "$(head -1 <<<"$BODY")" = '<!-- coordinator-record-entry v1 kind=cost -->' ] \
-    && ok "  ... a comment whose first line is the cost marker the join selects on" || bad "  ... a comment whose first line is the cost marker the join selects on" "$BODY"
+[ "$(sed -n 2p <<<"$BODY")" = 'Cost' ] \
+    && ok "  ... a comment whose second line is the word Cost the join selects on" || bad "  ... a comment whose second line is the word Cost the join selects on" "$BODY"
 L=$(bash "$HERE/state-entry.sh" --session "$S2" --list 2>"$T/err"); eq "state-entry.sh --session S --list reads" 0 $?
 eq "  ... the entry, with its kind and text" "cost|$(cat "$T/cost.txt")" "$(printf '%s' "$L" | jq -r '.[0] | "\(.kind)|\(.text)"')"
 eq "  ... in the list's shape" '["author","created","edited","id","kind","stamp","text"]' "$(printf '%s' "$L" | jq -c '.[0] | keys')"

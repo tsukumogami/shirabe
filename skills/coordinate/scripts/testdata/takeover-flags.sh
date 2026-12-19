@@ -1,11 +1,15 @@
 # takeover-flags.sh -- whether the running koto can take a run over, for the
 # coordinate engine suites. Not shipped behaviour.
 #
-# entry-floor runs the engine suites against the oldest koto shirabe supports,
-# which has no `koto init --continues` or `--supersede`. A case that needs them
-# can't run there, and a SKIP line would fail run-tests.sh --engine, so a suite
+# entry-floor runs the engine suites against the oldest koto shirabe supports
+# (scripts/assert-koto-floor.sh --print-floor). That floor, 0.49.0, lists both
+# `koto init --continues` and `--supersede` in its `koto init --help`, so every
+# takeover case runs there; this file still guards a koto below it, run
+# locally. A case that needs the flags can't run on such a koto, so a suite
 # declares each such case instead and the case is left out with a line naming
-# it.
+# it. If the floor ever drops below a koto with the flags, a suite that ends
+# through suite_skip on that account skips under CI, and the CI rule fails it
+# until scripts/ci/declared-skips.tsv declares it.
 #
 # Sourced at a suite's top level, after the koto-test-guard.sh line, with koto
 # on PATH and HERE set to the suite's directory (coordinate-engine-lib.sh

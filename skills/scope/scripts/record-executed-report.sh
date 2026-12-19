@@ -17,27 +17,26 @@
 #                      ^https://github\.com/<owner>/<repo>/pull/<n>$
 #   executed_pr_state  on one: merged | open | closed
 #
-# The lookup is skills/execute/scripts/owned-pr.sh --state all on the current
-# branch, called unchanged. /scope maps its codes in one place, here and in
+# The lookup is skills/execute/scripts/held/held-own.sh --state all on the
+# current branch, naming this session (--session). /scope maps its codes in one place, here and in
 # publish-scoping-pr.sh (see SKILL.md, "Owned-PR lookup"):
 #
 #   one URL, exit 0     -> one, then `gh pr view <url> --json state`
 #   empty, exit 0       -> none         (a foreign-only branch included)
-#   exit 5              -> foreign      (the one PR on the branch carries
-#                                        another run's marker: there is a PR,
-#                                        and it is not this topic's run's)
-#   exit 3 or 4         -> several      (4: an ambiguous, marked lookup)
+#   exit 5              -> foreign      (a PR on the branch this fleet can't
+#                                        tell is its own: there is a PR, and
+#                                        it is not known to be this fleet's)
+#   exit 3              -> several
 #   exit 2, or anything else, or a URL outside the pattern -> read-failed
 #
-# The lookup carries this run's identity (`run-id.sh get <session>`, the
-# session's `run_id`, minted by scope-open.sh), so a PR another run marked is never
-# reported as this topic's. /scope's own PR carries no marker and is matched on
-# the login-and-branch fallback.
+# The fleet's record decides which PR is this topic's: /scope's publish writes
+# the PR it opens there. With held pull requests off, a PR the record doesn't
+# list is matched on the login-and-branch fallback.
 #
 # `executed_report` sends one with merged or open to done_executed, and every
 # other verdict (foreign included), an absent one too, to done_error with
 # scope:pr-create.
-# A foreign PR's URL is never written: owned-pr.sh prints only a survivor.
+# A foreign PR's URL is never written: held-own.sh prints only a survivor.
 #
 # Usage:
 #   record-executed-report.sh --session <name> --topic <slug>
@@ -48,16 +47,15 @@
 # Exit codes:
 #   0   a verdict was written (any of the four)
 #   64  usage error; nothing written
-#   66  a `koto context` call failed (including reading run_id)
+#   66  a `koto context` call failed
 #
 # Read-only on GitHub and on the working tree: its only gh calls are
-# `gh repo view`, owned-pr.sh's reads, and `gh pr view`. bash 3.2.
+# `gh repo view`, held-own.sh's reads, and `gh pr view`. bash 3.2.
 set -uo pipefail
 
 PROG=record-executed-report
 HERE=$(cd "$(dirname "$0")" && pwd)
-OWNED="$HERE/../../execute/scripts/owned-pr.sh"
-RUNID="$HERE/../../execute/scripts/run-id.sh"
+OWN="$HERE/../../execute/scripts/held/held-own.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
@@ -118,21 +116,17 @@ if ! [[ "$REPO" =~ $RE_REPO ]]; then
     verdict read-failed
 fi
 
-RUN_ID=$(bash "$RUNID" get "$SESSION" </dev/null) || {
-    printf '%s: could not read this run'"'"'s identity\n' "$PROG" >&2
-    exit 66
-}
-URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state all --run-id "$RUN_ID" </dev/null)
+URL=$(bash "$OWN" --repo "$REPO" --head "$BRANCH" --state all --session "$SESSION" </dev/null)
 RC=$?
 case "$RC" in
     0) ;;
-    3|4) verdict several ;;
+    3) verdict several ;;
     5) verdict foreign ;;
-    *) printf '%s: owned-pr.sh exited %s\n' "$PROG" "$RC" >&2; verdict read-failed ;;
+    *) printf '%s: held-own.sh exited %s\n' "$PROG" "$RC" >&2; verdict read-failed ;;
 esac
 [ -n "$URL" ] || verdict none
 if ! [[ "$URL" =~ $RE_PR_URL ]]; then
-    printf '%s: owned-pr.sh printed a URL outside the pattern\n' "$PROG" >&2
+    printf '%s: held-own.sh printed a URL outside the pattern\n' "$PROG" >&2
     verdict read-failed
 fi
 

@@ -12,7 +12,9 @@
 #       word under work/take_claim, which take_issue's claim gate routes on:
 #       `own` (assigned to the login alone: no
 #       write), `free` (the write is owed), `declined` (held, contested or
-#       done: failure_reason names the holder and the next= way forward) or
+#       done: failure_reason names the holder and the next= way forward; or
+#       free where the login can't assign issues, unit-claim.sh's exit 14:
+#       failure_reason says to get the issue assigned first) or
 #       `unreadable` (the read failed; work/take_read has reason= and next=).
 #       On `free` and `own` it also stores the two commands the run may owe,
 #       work/take_write (`gh issue edit <n> --repo <owner/repo> --add-assignee
@@ -40,6 +42,15 @@
 #       Otherwise it runs `unit-claim.sh verify-release` and exits with its
 #       code: 0 the login is gone, 13 still assigned, 2 the read failed.
 #
+# With the setting on, read also runs held-read.sh after a free or own claim:
+# holder=other or assigned-elsewhere, or a silent claim of another's, is
+# `declined`, failure_reason naming the pull request (a silent one with a
+# next= for a person); nothing is taken, closed or edited. held-read.sh is
+# given the owner/repo#n unit-claim.sh resolved. release, once the unassign
+# is confirmed (or at once, when the run assigned nothing), closes the held
+# pull request the run's setup opened and stored as work/held_pr
+# (held-release.sh); a run that opened its work pull request keeps it.
+#
 # <issue> is `owner/repo#n`, or `#n` for an issue in the current directory's
 # repository: work-on.md passes "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}".
 # A finding's message is the last stderr line, so each refusal ends with the
@@ -51,6 +62,7 @@ set -u
 
 HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
 UC="$HERE/../../../scripts/unit-claim.sh"
+HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
 
 usage() { echo "usage: issue-take.sh read|verify-take|release <session> <issue>" >&2; exit 64; }
 [ "$#" -eq 3 ] || usage
@@ -63,6 +75,29 @@ need_uc() { [ -f "$UC" ] || { echo "unit-claim.sh not found at $UC" >&2; exit 2;
 # line <key> <text>: the value of the first <key>= line.
 line() { sed -n "s/^$1=//p" <<< "$2" | sed -n 1p; }
 put() { printf '%s\n' "$2" | koto context add "$S" "$1" >/dev/null; }
+
+# held_on: the held pull request setting is on. An install without
+# held-setting.sh has no held pull requests; a setting that can't be read
+# stops the caller with exit 2.
+held_on() {
+    local s hs="$HERE/../../../scripts/held-setting.sh"
+    [ -f "$hs" ] || return 1
+    s=$(bash "$hs" </dev/null) \
+        || { echo "the held pull request setting can't be read; next=set SHIRABE_HELD_PR to on or off" >&2; exit 2; }
+    [ "$s" = held=on ]
+}
+# release_held: close $HELD_PR (held-release.sh) once nothing else is owed.
+# 0 or 3 (released, or no longer held) pass; anything else stops the gate.
+release_held() {
+    local rc=0 out
+    out=$(bash "$HELD_DIR/held-release.sh" --pr "$HELD_PR" --session "$S") || rc=$?
+    printf '%s\n' "$out"
+    case "$rc" in
+        0|3) return 0 ;;
+    esac
+    printf 'next=%s\n' "$(line next "$out")" >&2
+    exit 2
+}
 
 case "$MODE" in
     read)
@@ -83,6 +118,11 @@ case "$MODE" in
                     *) WORD=free ;;
                 esac
                 ;;
+            14)
+                put failure_reason "take_issue: $REF is free, and @$LOGIN can't assign issues in ${REF%#*}; next: $(line next "$OUT")" \
+                    || { echo "could not store failure_reason" >&2; exit 1; }
+                WORD=declined
+                ;;
             10|11|12)
                 HOLDERS=$(line holders "$OUT")
                 put failure_reason "take_issue: $REF is $(line claim "$OUT")${HOLDERS:+ by $HOLDERS}; next: $(line next "$OUT")" \
@@ -91,6 +131,34 @@ case "$MODE" in
                 ;;
             *) WORD=unreadable ;;
         esac
+        if { [ "$WORD" = free ] || [ "$WORD" = own ]; } && held_on; then
+            HRC=0
+            HOUT=$(bash "$HELD_DIR/held-read.sh" --issue "$REF" --session "$S" 2>&1) || HRC=$?
+            put work/held_read "$HOUT" || { echo "could not store work/held_read" >&2; exit 1; }
+            if [ "$HRC" -ne 0 ]; then
+                WORD=unreadable
+            else
+                BY=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) silent=yes.*/\1/p' <<< "$HOUT" | sed -n 1p)
+                REASON=""
+                if [ -n "$BY" ]; then
+                    REASON="take_issue: $REF is held by $BY, which is silent; next: a person checks $BY, and nothing is taken, closed or edited"
+                else
+                    case "$(line holder "$HOUT")" in
+                        other)
+                            BY=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) .*/\1/p' <<< "$HOUT" | sed -n 1p)
+                            REASON="take_issue: $REF is held by $BY; next: take another issue, or a person checks $BY"
+                            ;;
+                        assigned-elsewhere) REASON="take_issue: $REF is assigned to another account; next: take another issue" ;;
+                        mine|free) ;;
+                        *) WORD=unreadable ;;
+                    esac
+                fi
+                if [ -n "$REASON" ]; then
+                    put failure_reason "$REASON" || { echo "could not store failure_reason" >&2; exit 1; }
+                    WORD=declined
+                fi
+            fi
+        fi
         put work/take_claim "$WORD" || { echo "could not store work/take_claim" >&2; exit 1; }
         echo "$WORD"
         exit 0
@@ -113,13 +181,22 @@ case "$MODE" in
         exit "$RC"
         ;;
     release)
-        koto context exists "$S" work/took_issue >/dev/null || { echo "this run did not assign the issue; nothing to hand back"; exit 0; }
+        # With the setting on, the held pull request this run opened is
+        # closed once nothing else is owed (release_held, below).
+        HELD_PR=""
+        if held_on && koto context exists "$S" work/held_pr >/dev/null; then
+            HELD_PR=$(koto context get "$S" work/held_pr) || { echo "could not read work/held_pr" >&2; exit 2; }
+        fi
+        koto context exists "$S" work/took_issue >/dev/null || {
+            [ -z "$HELD_PR" ] || release_held
+            echo "this run did not assign the issue; nothing to hand back"; exit 0; }
         koto context exists "$S" pr_url >/dev/null && { echo "this run opened a pull request; the assignment stays"; exit 0; }
         need_uc
         OUT=$(bash "$UC" verify-release --issue "$ISSUE" 2>&1)
         RC=$?
         printf '%s\n' "$OUT"
         [ "$RC" -eq 0 ] || printf 'next=%s\n' "$(line next "$OUT")" >&2
+        [ "$RC" -eq 0 ] && [ -n "$HELD_PR" ] && release_held
         exit "$RC"
         ;;
     *) usage ;;

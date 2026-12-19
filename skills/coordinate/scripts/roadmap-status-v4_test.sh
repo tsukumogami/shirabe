@@ -22,7 +22,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 printf '#!/usr/bin/env bash\necho include\n' > "$T/pr-content-reader"
 export STATE_ENTRY_PR_CONTENT_READER="$T/pr-content-reader"
@@ -233,6 +233,7 @@ grep -q '^roadmap populate ROADMAP-plugin-system.md$' "$T/shirabe.calls" && ok "
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" > "$T/body8"
 grep -qxF -- '- Milestone 1, Loader: Completed; Delivered: #12' "$T/body8" && ok "  ... its body names the milestone on a line" || bad "  ... its body names the milestone on a line" "$(cat "$T/body8")"
 eq "  ... and has one separator" 1 "$(grep -cx -- '---' "$T/body8")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 eq "  ... the record holds one pending edit, Action roadmap-status" \
     "1|roadmap-status|Milestone 1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads Milestone 1 Completed" \
     "$(live | jq -r '"\(.side_effects | length)|\(.side_effects[0].action)|\(.side_effects[0].target)|\(.side_effects[0].how_to_confirm)"')"

@@ -18,7 +18,7 @@
 #      Feature 1 Done and Feature 2 unblocked;
 #   4. the skill never merged the roadmap pull request.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/writeback_engine_test.sh
 set -uo pipefail
@@ -27,7 +27,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
@@ -66,7 +66,7 @@ db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-writeback.md"] = $t' --ar
 # Feature 1's worker: its pull request merged and the merge confirmed (a
 # Verified head, the Pull request cell cleared), waiting for its teardown.
 # Its worker has finished: its one Claude job on this host has stopped
-# (DC_CLAUDE_HOME, dispatch-common.sh dc_topic_stopped; shirabe#2080).
+# (DC_CLAUDE_HOME, worker-join.sh wj_jobs_finished; shirabe#2080).
 export DC_CLAUDE_HOME="$T/claude"
 # A seeded job's listing row (dispatch-common.sh dc_job_row) comes from a
 # stub `claude agents --json --all` that lists nothing, never the host's real

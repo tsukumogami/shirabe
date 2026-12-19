@@ -8,14 +8,18 @@
 # and a script a template starts running gets its line here.
 
 class	engine	**/*-open.sh
+class	engine	scripts/fleet-id.sh
+class	engine	scripts/held-setting.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
+class	engine	scripts/lib/tmp-input.sh
 class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/board-record.sh
 class	engine	skills/coordinate/scripts/checks-facts.sh
+class	engine	skills/coordinate/scripts/checks-read.sh
 class	engine	skills/coordinate/scripts/closeout-read.sh
 class	engine	skills/coordinate/scripts/coord-verdict.sh
 class	engine	skills/coordinate/scripts/cut-capture.sh
@@ -40,6 +44,8 @@ class	engine	skills/coordinate/scripts/quiet-check.sh
 class	engine	skills/coordinate/scripts/rebrief-record.sh
 class	engine	skills/coordinate/scripts/reconcile-pass.sh
 class	engine	skills/coordinate/scripts/reconcile-report-get.sh
+class	engine	skills/coordinate/scripts/report-item.sh
+class	engine	skills/coordinate/scripts/roadmap-held.sh
 class	engine	skills/coordinate/scripts/state-confirm.sh
 class	engine	skills/coordinate/scripts/state-find.sh
 class	engine	skills/coordinate/scripts/state-handover.sh
@@ -50,12 +56,16 @@ class	engine	skills/coordinate/scripts/report-pr.sh
 class	engine	skills/coordinate/scripts/report-questions.sh
 class	engine	skills/coordinate/scripts/report-source.sh
 class	engine	skills/coordinate/scripts/start-check.sh
+class	engine	skills/coordinate/scripts/teardown-act.sh
+class	engine	skills/coordinate/scripts/teardown-ask.sh
+class	engine	skills/coordinate/scripts/teardown-defect.sh
 class	engine	skills/coordinate/scripts/teardown-handoff.sh
-class	engine	skills/coordinate/scripts/teardown-inventory.sh
+class	engine	skills/coordinate/scripts/teardown-locate.sh
 class	engine	skills/coordinate/scripts/teardown-pass.sh
 class	engine	skills/coordinate/scripts/take-check.sh
 class	engine	skills/coordinate/scripts/teardown-questions.sh
-class	engine	skills/coordinate/scripts/teardown-verdict.sh
+class	engine	skills/coordinate/scripts/teardown-row-gate.sh
+class	engine	skills/coordinate/scripts/unit-files.sh
 class	engine	skills/coordinate/scripts/unit-prs.sh
 class	engine	skills/coordinate/scripts/wait-target.sh
 class	engine	skills/deliver/scripts/deliver-absent.sh
@@ -66,6 +76,13 @@ class	engine	skills/execute/scripts/claim-check.sh
 class	engine	skills/execute/scripts/ci-fix-tests.sh
 class	engine	skills/execute/scripts/drift-facts.sh
 class	engine	skills/execute/scripts/owned-pr.sh
+class	engine	skills/execute/scripts/held/held-own.sh
+class	engine	skills/execute/scripts/held/held-read.sh
+class	engine	skills/execute/scripts/held/held-open.sh
+class	engine	skills/execute/scripts/held/held-check.sh
+class	engine	skills/execute/scripts/held/held-withdraw.sh
+class	engine	skills/execute/scripts/held/held-release.sh
+class	engine	skills/execute/scripts/held/held-lib.sh
 class	engine	skills/execute/scripts/park-lib.sh
 class	engine	skills/execute/scripts/park.sh
 class	engine	skills/execute/scripts/parked-state.sh
@@ -153,6 +170,7 @@ class	engine	skills/coordinate/scripts/state-write.sh
 class	engine	skills/coordinate/scripts/template-fingerprint.jq
 class	engine	skills/coordinate/scripts/template-fingerprint.sh
 class	engine	skills/coordinate/scripts/unit-cost.sh
+class	engine	skills/coordinate/scripts/worker-join.sh
 class	engine	skills/coordinate/scripts/reconcile-owe.sh
 class	engine	skills/coordinate/scripts/roadmap-status.sh
 class	engine	skills/coordinate/scripts/owed-answer.sh

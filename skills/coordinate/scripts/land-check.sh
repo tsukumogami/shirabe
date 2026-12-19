@@ -55,9 +55,11 @@
 #    `manager`, gets no gate; a row that can't be read, or reads anything
 #    else, is `unready` with reason `role-unreadable`. It comes after the
 #    holds, so a director's own `diverges` hold reads `held`, not `uncalled`.
-# 8. The merge posture: the start's POSTURE capture narrowed by a fresh
-#    posture-read.sh (board-lib.sh's bl_merge_posture): `permit <pr> <sha>`,
-#    `deny <pr> <sha>` or `confirm <pr> <sha>`.
+# 8. The merge posture, read fresh at the step by posture-read.sh
+#    (board-lib.sh's bl_merge_posture), which decides in both directions;
+#    the start's POSTURE capture counts only for a fresh unread on the
+#    posture_ask path: `permit <pr> <sha>`, `deny <pr> <sha>` or
+#    `confirm <pr> <sha>`.
 # 9. For those three, the tokens goal_fit reads: when the run is at roadmap
 #    scope and the pull request's Holdings row names a unit by its roadmap
 #    heading tag, the roadmap is read on the host's default branch, and on a
@@ -395,8 +397,8 @@ case "$ROLE" in
         unready role-unreadable ;;
 esac
 
-# bl_merge_posture reads the fresh detail's merge source itself (a grant
-# reading stands over a start confirm); the copy in $MS.posture is for the
+# bl_merge_posture's fresh read decides the merge (the start's read no longer
+# narrows or pins it); the copy of its detail in $MS.posture is for the
 # lookup note below.
 P=$(bl_merge_posture "$SESSION" "$MS.posture") || exit 2
 # A merge the posture keeps from this coordinator, read while the grant lookup

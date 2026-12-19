@@ -81,8 +81,9 @@
 # arms `wait-watch.sh --session <new>`, whose slices are koto request
 # watches, from the printed `session=` before the first tick; no script can
 # start a watch whose wake reaches the agent. Once the new run holds its
-# route, each open question waiting on the old run (a worker's question
-# passed up to it) is carried to the new
+# route, each open question waiting on the old run (a question passed up to
+# it, or a worker's question to the anchor that held it, once koto reads that
+# anchor as taken over) is carried to the new
 # run with one koto `carried` event (carry_questions, below), so
 # /shirabe:pending lists it once, waiting on the new run, with its original
 # raiser and age, and nothing raises it again; a question the old run raised
@@ -304,7 +305,10 @@
 # join, and coord/predecessor names it for this skill's readers. A carry
 # writes both as soon as it lands; a write that fails twice is said on stderr
 # and the run goes on. Runs opened before the join held the earlier run as a
-# dispatched-by link, and the readers still accept that link.
+# dispatched-by link, and the readers still accept that link. A carry also
+# writes one key in the run it carried, coord/carried-by naming the new run
+# (carry_point), so a question from a worker the carried run dispatched goes
+# to the new run; a carry that fails after writing it takes it back.
 #
 # --brief <path> names the brief file a dispatched start was given
 # (render-brief.sh puts it on the brief's opener line). It is checked before
@@ -479,6 +483,41 @@ join_pred() {
             || echo "coordinate-open: $1's $k naming $2 wasn't written (two attempts); $1 is open but outside $2's hierarchy, so koto may reclaim it on its own schedule" >&2
     done
 }
+# carry_point: a carry's forward pointer. coord/carried-by in the run carried
+# ($CARRY_FROM) names the new run ($SESSION), written whole with no newline.
+# A worker the carried run dispatched still names it as its dispatcher, and
+# chain/parent is written only in the new run, so without this key `shirabe
+# question raise` from that worker finds a cancelled dispatcher with no
+# successor and steps past it to its dispatcher. The raise reads the key only
+# for a cancelled dispatcher. Written after the copy is checked and before
+# cancel_others, so the pointer is in place when the run is cancelled. A
+# cancel_others that fails before the source's own cancel landed takes it
+# back (carry_unpoint), so a failed carry leaves the source as it was; once
+# the source is cancelled the pointer stays, since the new run then holds
+# its record (carry_keep). A key already there from an earlier carry of
+# the same run is replaced. A write that fails is said on stderr and the
+# carry stands: those workers' questions go to the carried run's dispatcher.
+CARRY_POINTED=
+carry_point() {
+    printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || { echo "coordinate-open: $CARRY_FROM's coord/carried-by naming $SESSION wasn't written (two attempts); a question from a worker $CARRY_FROM dispatched goes to $CARRY_FROM's dispatcher, not to $SESSION" >&2; return 0; }
+    CARRY_POINTED=1
+}
+# carry_keep: the carried run is cancelled (or was never live here), so the
+# new run is the one holding its record and the pointer stays, whatever
+# cancel_others meets after it. carry_unpoint: take back carry_point's key
+# when cancel_others fails before the carried run's own cancel landed (the
+# list failed, or a cancel failed first or was its own). A removal that
+# fails is said, naming the command; the key is read only once its run is
+# cancelled.
+carry_keep() { CARRY_POINTED=; }
+carry_unpoint() {
+    [ -n "$CARRY_POINTED" ] || return 0
+    "$KOTO" context remove "$CARRY_FROM" coord/carried-by < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $CARRY_FROM's coord/carried-by still names $SESSION, though the carry failed; remove it with koto context remove $CARRY_FROM coord/carried-by" >&2
+    CARRY_POINTED=
+}
 # link_route <run> [<predecessor>]: write the run's route. A --dispatched-by
 # naming a session outside this scope is the route; one naming a run of
 # this scope (a successor's brief names the run it continues) isn't, and
@@ -510,34 +549,53 @@ link_route() {
     dl_link "$KOTO" "$run" "$to" || true
 }
 # carry_questions <run> <predecessor>: a takeover's questions. Each open
-# question waiting on the predecessor (`koto decisions open --at <pred>`,
-# addressee session:<pred>) is carried to the new run with one koto
+# question waiting on the predecessor is carried to the new run with one koto
 # `carried` event:
 #
 #   koto decisions carry --in <raiser> --to session:<run>
 #       --reason "the run <pred> was replaced by <run>" --by=session -- <raiser> <id>
 #
-# so it waits on the new run, keeps its raiser and its raise time (its age),
-# and is never raised a second time. The event is recorded in the raiser's own
-# session, since koto judges a carry's writer on read and counts only the
-# raiser, a session continuing it, or one on its dispatcher chain: the new run
-# continues the predecessor, not the raiser, and the predecessor is fenced. A
-# write koto stores without counting (`counts` false) moved nothing and is a
-# failure too. A question already waiting on the new run (a re-run after a
-# crash) is skipped. A question the predecessor raised waits on its own
-# holder (the person or the run's route), not on the predecessor, so it isn't
-# carried: the new run continues its raiser and acts on its answer as the
-# predecessor would have. Runs after link_route, since koto refuses a
-# destination outside the raiser's fleet tree and the route is what places
-# the new run in it. Prints questions_carried=<n>, and questions_left=<ids>
-# (comma-separated) when any question couldn't be carried, each with koto's
-# reason on stderr. A carry that fails never fails the start: the fence is
-# taken and the new run holds the record, so the question stays where it was,
-# waiting on the predecessor, and the same carry can be written by hand. A
-# read of the predecessor's questions that fails says so on stderr and
-# carries nothing.
+# Waiting on the predecessor means either of two addressees:
+#
+#   - session:<pred>, a question passed up to the run, read with `koto
+#     decisions open --at <pred>`;
+#   - anchor:<an anchor holding pred> (pred's koto/links/held-by/<anchor>
+#     links), a worker's question to its manager: a worker the run
+#     dispatched sits under that anchor and addresses it. These are read at
+#     the new run, `koto decisions open --at <run>`, which lists one only once
+#     koto reads the anchor as taken over by the new run (every live run it
+#     held handed to <run>, or the anchor closed; koto after 0.54.1). So a
+#     question is never carried away from an anchor still holding a live run
+#     of its own, and an older koto, which lists none, carries none.
+#
+# koto's read at the new run already lists both beside it; the carry is what
+# lets the new run act on one. koto lets a run answer or pass up a question
+# addressed to a run it continues, but not yet one addressed to the anchor
+# its predecessor sat under, while a carry written in the raiser's session
+# counts. The carried question waits on the new run, keeps its raiser and its
+# raise time (its age), and is never raised a second time. The event is
+# recorded in the raiser's own session, since koto judges a carry's writer on
+# read and counts only the raiser, a session continuing it, or one on its
+# dispatcher chain: the new run continues the predecessor, not the raiser,
+# and the predecessor is fenced. A write koto stores without counting
+# (`counts` false) moved nothing and is a failure too. A question already
+# waiting on the new run (a re-run after a crash) isn't listed again. A
+# question the predecessor raised waits on its own holder (the person or the
+# run's route), not on the predecessor, so it isn't carried: the new run
+# continues its raiser and acts on its answer as the predecessor would have,
+# and koto's combined read names the new run as its raiser now
+# (`raised_by_now`). Runs after link_route, since koto refuses a destination
+# outside the raiser's fleet tree and the route is what places the new run in
+# it. Prints questions_carried=<n>, and questions_left=<ids> (comma-separated)
+# when any question couldn't be carried, each with koto's reason on stderr. A
+# carry that fails never fails the start: the fence is taken and the new run
+# holds the record, so the question stays where it was, waiting on the
+# predecessor or its anchor, and the same carry can be written by hand. A read
+# of the predecessor's questions that fails says so on stderr and carries
+# nothing; a read of its anchor, or of the anchor's questions at the new run,
+# that fails says so and carries only the run's.
 carry_questions() {
-    local run=$1 pred=$2 out list q id did raiser n=0 left="" why
+    local run=$1 pred=$2 out list q id did raiser n=0 left="" why anchor at_run
     if ! list=$("$KOTO" decisions open --at "$pred" < /dev/null 2> "$T_ERR") \
         || ! jq -e '.questions | arrays' <<< "$list" > /dev/null 2>&1; then
         why=$(printf '%s\n' "$list" | cat - "$T_ERR" | tr -s '\t\n' '  ')
@@ -546,6 +604,26 @@ carry_questions() {
         return 0
     fi
     list=$(jq -c --arg p "$pred" '.questions[] | select(.addressee.kind == "session" and .addressee.name == $p)' <<< "$list")
+    # The anchors that held the predecessor (its koto/links/held-by/<anchor>
+    # links, read directly: `koto session origin` names no anchor for a run
+    # with a dispatched-by link, which every lane manager has), and what
+    # waits on them that koto lists at the new run.
+    if ! anchor=$("$KOTO" context list "$pred" --prefix koto/links/held-by/ < /dev/null 2> "$T_ERR" \
+            | jq -r '.[]? | strings | ltrimstr("koto/links/held-by/")' 2> /dev/null); then
+        echo "coordinate-open: the anchor holding $pred couldn't be read, so no question waiting on it was carried to $run: $(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)" >&2
+        anchor=
+    fi
+    anchor=$(printf '%s\n' "$anchor" | grep -vxF -- "$pred" | grep -v '^$')
+    if [ -n "$anchor" ]; then
+        if at_run=$("$KOTO" decisions open --at "$run" < /dev/null 2> "$T_ERR") \
+            && jq -e '.questions | arrays' <<< "$at_run" > /dev/null 2>&1; then
+            at_run=$(jq -c --arg a "$anchor" '($a | split("\n")) as $as | .questions[] | select(.addressee.kind == "anchor" and (.addressee.name as $n | $as | index($n)))' <<< "$at_run")
+            list=$(printf '%s\n%s\n' "$list" "$at_run" | jq -c -s 'map(select(type == "object")) | unique_by(.identity) | .[]')
+        else
+            why=$(printf '%s\n' "$at_run" | cat - "$T_ERR" | tr -s '\t\n' '  ')
+            echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) couldn't be read at $run, so none of them was carried: ${why:0:400}" >&2
+        fi
+    fi
     while IFS= read -r q; do
         [ -n "$q" ] || continue
         id=$(jq -r .identity <<< "$q") did=$(jq -r .id <<< "$q") raiser=$(jq -r .session <<< "$q")
@@ -562,7 +640,7 @@ carry_questions() {
             why=${why% }
             why="koto refused it: ${why:0:400}"
         fi
-        echo "coordinate-open: the question $id, raised by $raiser, still waits on $pred, not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
+        echo "coordinate-open: the question $id, raised by $raiser, still waits on $(jq -r '"\(.addressee.kind):\(.addressee.name)"' <<< "$q"), not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
         left="$left${left:+,}$id"
     done <<< "$list"
     printf 'questions_carried=%s\n' "$n"
@@ -2222,16 +2300,51 @@ RC=$?
 # imported after the listing refuses the cancel as session_migrated (on
 # stdout), as it refuses every write: it isn't live here either, so it is left
 # as it is.
+#
+# handing_over_ended <run>: <run> is the discipline rotation that dispatched
+# this session as its successor from rotation_end (coord/successor_id is this
+# session's Claude id, its reasoning written), and it reached a terminal state
+# within SHIRABE_HANDOVER_WAIT_SECS (default 60): dispatch-worker.sh ends it
+# right after the launch, from its own directory, so a start that comes
+# first waits for that rather than cancelling the run that dispatched it.
+# Still at rotation_end after the wait, it is cancelled as before.
+handing_over_ended() {
+    local st waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60}
+    [ "$SCOPE" = discipline ] && [ -n "$CALLER" ] || return 1
+    [ "$("$KOTO" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$CALLER" ] || return 1
+    "$KOTO" context exists "$1" record/reasoning < /dev/null > /dev/null 2>&1 || return 1
+    while :; do
+        st=$("$KOTO" status "$1" < /dev/null 2> /dev/null | jq -r '.current_state // empty' 2> /dev/null)
+        [ "$st" = rotation_end ] || break
+        [ "$waited" -lt "$limit" ] || break
+        sleep 2; waited=$((waited + 2))
+    done
+    case "$st" in
+        done|done_succeeded) return 0 ;;
+        rotation_end) echo "coordinate-open: $1 dispatched this session from rotation_end but didn't end within ${limit}s, so it is cancelled" >&2 ;;
+    esac
+    return 1
+}
 cancel_others() {
     local live id out
     live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all 2>/dev/null)
-    case $? in 0|1) ;; *) echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    case $? in 0|1) ;; *) carry_unpoint; echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    # A carried run that isn't live has nothing left to cancel: its pointer
+    # stands whatever happens to the other runs (carry_keep).
+    case "
+$live
+" in *"
+$CARRY_FROM
+"*) ;; *) carry_keep ;; esac
     for id in $live; do
         [ "$id" = "$SESSION" ] && continue
+        if handing_over_ended "$id"; then echo "ended=$id"; continue; fi
         out=$("$KOTO" cancel "$id" </dev/null) || {
-            case "$out" in *session_migrated*) continue ;; esac
+            case "$out" in *session_migrated*) [ "$id" = "$CARRY_FROM" ] && carry_keep; continue ;; esac
+            carry_unpoint
             echo "failed=cancel"; echo "coordinate-open: could not cancel the live run $id" >&2; exit 1
         }
+        [ "$id" = "$CARRY_FROM" ] && carry_keep
         echo "cancelled=$id"
     done
 }
@@ -2329,6 +2442,7 @@ if [ -n "$CARRY_FROM" ]; then
     # route is written after session=. A failed join is said on stderr; the
     # carry stands.
     join_pred "$SESSION" "$CARRY_FROM"
+    carry_point
     cancel_others
     # The run chain, once the source is cancelled so chain-start follows the
     # link to it. The carry's record/meta already holds it, so this writes

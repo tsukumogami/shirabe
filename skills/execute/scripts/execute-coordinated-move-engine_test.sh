@@ -36,16 +36,16 @@
 # store that holds a different session under it, which is another host's.
 #
 # In B: follow-up #21 is opened against core; execute-open.sh replaces the
-# imported terminal session and carries its record (same run_id, no recovery
+# imported terminal session and carries its record (same run/setup, no recovery
 # marker); setup records the follow-up; and the loop runs coordinated-next.sh
 # to the end: the follow-up's merge, cli's dispatch (#12) and merge, the
 # cascade, and the coordination PR's merge, gated on the body it just
 # rendered. The run ends merged.
 #
-# Asserted: the final state merged with the first workspace's run_id and no
+# Asserted: the final state merged with the first workspace's run/setup and no
 # run/recovered; the live body still holds no index or run line; the last body
-# posted indexes core, its follow-up and cli, in that order, each merged at the
-# shim's merge commit, with no line for #10; the import refusal's code and the
+# posted lists core, its follow-up and cli, in that order, each merged, as
+# plain lines, with no line for #10; the import refusal's code and the
 # untouched sessions; the source's session_migrated.
 #
 # On one host the koto cache is shared, so the import in B finds the templates
@@ -56,7 +56,7 @@
 # koto's --var allowlist, execute-open.sh can't name a PLUGIN_ROOT koto admits,
 # and the suite SKIPs.
 #
-# Needs koto (with `session import`), jq, git and python3; SKIPs (exit 0)
+# Needs koto (with `session import`), jq, git and python3; skips itself (exit 87)
 # without one. With CI set, a koto without `session import` or a path koto
 # won't admit fails instead, so the move criterion never passes unexercised.
 # Usage: execute-coordinated-move-engine_test.sh
@@ -83,7 +83,7 @@ results() {
 }
 
 for bin in koto jq git python3; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 if ! koto session import --help >/dev/null 2>&1; then
     # On CI a koto without the import would let the move criterion pass
@@ -92,8 +92,7 @@ if ! koto session import --help >/dev/null 2>&1; then
         echo "FAIL: this koto has no session import -- the move cases cannot run on CI"
         exit 1
     fi
-    echo "SKIP: this koto has no session import -- no case ran"
-    exit 0
+    suite_skip "this koto has no session import -- no case ran"
 fi
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -114,10 +113,8 @@ else
     if [[ $CT_WORK/plugin =~ $KOTO_ALLOW ]]; then
         PLUGIN_ROOT_VAR="$CT_WORK/plugin"
     else
-        echo "SKIP: neither this checkout's path nor a link under TMPDIR passes koto's --var allowlist,"
-        echo "      so execute-open.sh can name no PLUGIN_ROOT koto admits -- no case ran"
         [ -z "${CI:-}" ] || { echo "FAIL: a skip on CI would leave the move criterion untested"; exit 1; }
-        exit 0
+        suite_skip "neither this checkout's path nor a link under TMPDIR passes koto's --var allowlist, so execute-open.sh can name no PLUGIN_ROOT koto admits -- no case ran"
     fi
 fi
 export CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_VAR"
@@ -146,7 +143,6 @@ PLAN=docs/plans/PLAN-move.md
 HOME_REPO=acme/repo-a
 COORD_URL="https://github.com/acme/repo-a/pull/10"
 FU_URL="https://github.com/acme/repo-a/pull/21"
-merge_sha_of() { printf 'merge %s#%s' "$1" "$2" | git hash-object --stdin; }
 
 # --- the two workspaces --------------------------------------------------------------
 
@@ -217,10 +213,7 @@ rr() {
 }
 rr_node() { rr "$1" push "$(jq -cn --arg k "run/node/$2" --arg r "$HOME_REPO" --argjson p "$3" --arg h "$CT_HEAD" '{($k): {repo: $r, pr: $p, head: $h}}')"; }
 render() { "$1" bash "$SCRIPT_DIR/coord-render.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" </dev/null 2>>"$CASE/render.err"; }
-# The host wrapper drops CLAUDE_CODE_SESSION_ID; an agent running coord-merge.sh
-# from its own shell carries it, and merge-exec.sh names it to niwa (the stub
-# coord-test-helpers.sh installs), so the merge call puts it back.
-merge() { "$1" env CLAUDE_CODE_SESSION_ID="$CLAUDE_CODE_SESSION_ID" bash "$SCRIPT_DIR/coord-merge.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --node "$2" </dev/null 2>>"$CASE/merge.err"; }
+merge() { "$1" bash "$SCRIPT_DIR/coord-merge.sh" --session "$S" --slug move --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --node "$2" </dev/null 2>>"$CASE/merge.err"; }
 # attempts <runner> -- the session's merge_attempts, empty when it holds none.
 attempts() {
     if "$1" koto context exists "$S" merge_attempts >/dev/null 2>&1; then
@@ -230,14 +223,14 @@ attempts() {
 }
 next_line() {
     "$1" bash "$SCRIPT_DIR/coordinated-next.sh" --session "$S" --plan "$PLAN" --slug move --repos "$HOME_REPO" \
-        --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --merge true --attempts "$(attempts "$1")" --run-id "$ID_A" </dev/null 2>>"$CASE/next.err"
+        --home-repo "$HOME_REPO" --coord-branch "$CT_CB" --merge true --attempts "$(attempts "$1")" </dev/null 2>>"$CASE/next.err"
 }
 state_in() { "$1" koto status "$S" 2>/dev/null | jq -r '.current_state // "gone"'; }
 payload_in() { "$1" koto status "$S" 2>/dev/null | jq -r --arg k "$2" '.result.payload[$k] // ""'; }
-# record_of <runner> -- every run/ key of the session and its value, and run_id.
+# record_of <runner> -- every run/ key of the session and its value.
 record_of() {
     local k
-    for k in $("$1" koto context list "$S" --prefix run/ 2>/dev/null | jq -r '.[]') run_id; do
+    for k in $("$1" koto context list "$S" --prefix run/ 2>/dev/null | jq -r '.[]'); do
         printf '%s=' "$k"
         "$1" koto context get "$S" "$k" 2>/dev/null
         printf '\n'
@@ -267,8 +260,9 @@ grep -qx record=new <<<"$SETUP" && pass "A: setup seals a new run record" \
     || fail "A: setup: [$SETUP] stderr=[$(cat "$CASE/setup.err")]"
 A koto next "$S" --no-cleanup >/dev/null 2>"$CASE/tick.err"
 [ "$(state_in A)" = coord_loop ] && pass "A: the run enters coord_loop" || fail "A: at $(state_in A): $(cat "$CASE/tick.err")"
-ID_A=$(A koto context get "$S" run_id 2>/dev/null)
-[[ $ID_A =~ ^[0-9a-f]{32}$ ]] && pass "A: setup minted the run's identity" || fail "A: run_id [$ID_A]"
+ID_A=$(A koto context get "$S" run/setup 2>/dev/null)
+[ -n "$ID_A" ] && pass "A: setup sealed run/setup" || fail "A: no run/setup"
+A koto context exists "$S" run_id >/dev/null 2>&1 && fail "A: setup minted a run_id" || pass "A: setup mints no run_id"
 
 # Node core's PR, which a merge queue accepts and lands only later.
 model_pr "$HOME_REPO" 11 "impl/move-$CT_CORE" 'merge="stays-open"'
@@ -349,8 +343,8 @@ if [ "$OPEN_RC" -eq 0 ] && grep -qx opened=replaced <<<"$OPEN_OUT" && grep -q '^
 else
     fail "B: execute-open.sh: rc=$OPEN_RC out=[$OPEN_OUT] stderr=[$(cat "$CASE/open.err")]"
 fi
-[ "$(B koto context get "$S" run_id 2>/dev/null)" = "$ID_A" ] && pass "B: the run keeps A's run_id" \
-    || fail "B: run_id [$(B koto context get "$S" run_id 2>/dev/null)], A's [$ID_A]"
+[ "$(B koto context get "$S" run/setup 2>/dev/null)" = "$ID_A" ] && pass "B: the run keeps A's run/setup" \
+    || fail "B: run/setup [$(B koto context get "$S" run/setup 2>/dev/null)], A's [$ID_A]"
 if B koto context exists "$S" recovered >/dev/null 2>&1; then fail "B: the open left a recovered key"; else pass "B: no recovered key"; fi
 [ -z "$(find "$SHIRABE_STATE_DIR" -path "*/execute-carry/$S/*" -type f 2>/dev/null)" ] \
     && pass "B: the carry's snapshot is gone after it" || fail "B: a snapshot remains under the carry root"
@@ -406,7 +400,7 @@ if [ "$(state_in B)" = merged ] && [ "$(payload_in B outcome)" = merged ] && [ "
 else
     fail "B: ended at $(state_in B) outcome=[$(payload_in B outcome)]: $(head -c 600 "$CASE/next.json")"
 fi
-[ "$(B koto context get "$S" run_id 2>/dev/null)" = "$ID_A" ] && pass "B: the merged run's run_id is A's" || fail "B: the final run_id"
+[ "$(B koto context get "$S" run/setup 2>/dev/null)" = "$ID_A" ] && pass "B: the merged run's run/setup is A's" || fail "B: the final run/setup"
 if B koto context exists "$S" run/recovered >/dev/null 2>&1; then fail "B: the run holds run/recovered"; else pass "B: the run never recovered"; fi
 
 # --- the bodies -----------------------------------------------------------------------------
@@ -418,12 +412,12 @@ else
     fail "the live body: [$LIVE_BODY]"
 fi
 LAST=$(find "$MOVE_POSTED" -type f | LC_ALL=C sort | tail -1)
-WANT="- $CT_CORE | $HOME_REPO:docs/plans/PLAN-move.md#11 | merged | head=$(merge_sha_of "$HOME_REPO" 11)
-- $CT_CORE/follow-up-21 | $HOME_REPO:docs/plans/PLAN-move.md#21 | merged | head=$(merge_sha_of "$HOME_REPO" 21)
-- $CT_CLI | $HOME_REPO:docs/plans/PLAN-move.md#12 | merged | head=$(merge_sha_of "$HOME_REPO" 12)"
+WANT="- $HOME_REPO#11 (merged)
+- $HOME_REPO#21 (merged)
+- $HOME_REPO#12 (merged)"
 GOT=$(grep '^- ' "$LAST" 2>/dev/null)
 if [ -n "$LAST" ] && [ "$GOT" = "$WANT" ]; then
-    pass "the last body posted shows both nodes and the follow-up merged at the shim's merge commits, in order"
+    pass "the last body posted lists both nodes and the follow-up merged, in order, as plain lines"
 else
     fail "the last body posted ($LAST) indexes [$GOT], want [$WANT]"
 fi

@@ -636,11 +636,21 @@ states:
     # A resume that names a hop (a partial, a draft's Continue, a boundary's
     # Revise) goes through hop_select to that hop once setup is done; every
     # other run goes to discovery.
+    # held_take_refused: the take at the first step (held-take.sh) wrote bail
+    # or failed, so the unit isn't this run's to take and the run stops at
+    # bail before any hop. off, ready, or no key (a session from before the
+    # take) goes on. A publish with the setting on still finds no held pull
+    # request for a run that skipped the take, and stops there.
     gates:
       resume_hop_set:
         type: context-matches
         key: resume_hop
         pattern: '^(brief|prd|design|plan)$'
+        overridable: false
+      held_take_refused:
+        type: context-matches
+        key: work/held_take
+        pattern: '^(bail|failed)$'
         overridable: false
     accepts:
       setup_result:
@@ -655,10 +665,16 @@ states:
         when:
           setup_result: ready
           gates.resume_hop_set.matches: true
+          gates.held_take_refused.matches: false
       - target: discovery
         when:
           setup_result: ready
           gates.resume_hop_set.matches: false
+          gates.held_take_refused.matches: false
+      - target: bail
+        when:
+          setup_result: ready
+          gates.held_take_refused.matches: true
       - target: bail
         when:
           setup_result: blocked
@@ -1993,8 +2009,8 @@ states:
     # publish-scoping-pr.sh for the PLAN's mode, which reuses or opens the
     # owned PR, rewrites its body for this run's intent, and records that
     # intent as the session key published_intent. No child runs and no BRIEF,
-    # PRD or DESIGN commit is made. A finished run whose PR records
-    # intent=stop, re-invoked with --intent=continue, is not a mismatch: the
+    # PRD or DESIGN commit is made. A finished run that published
+    # stop, re-invoked with --intent=continue, is not a mismatch: the
     # new session has no published_intent, so the body is rewritten, and the
     # key the publish records is what makes the verify below pass.
     gates:
@@ -2107,7 +2123,7 @@ states:
     # The `--intent` shortcut for an executed topic (ladder row 44): the
     # cascade deleted the PLAN and moved the DESIGN under current/. The
     # default action finds the branch's owned PR through the shared
-    # owned-pr.sh --state all and writes executed_verdict, executed_pr and
+    # held/held-own.sh --state all and writes executed_verdict, executed_pr and
     # executed_pr_state; the gates below route on them and refuse overrides.
     # There is nothing to create here, so zero, several, another run's PR
     # (foreign), a failed read, a closed PR, or no verdict at all end at
@@ -2600,6 +2616,18 @@ worktree is the one this run owns. Every later mention of the state record
 or state file in this template means that key. The arguments were checked
 at `koto init` and in `intake`; the branch is settled as `{{BRANCH}}`. Submit
 `setup_result: ready`, or `blocked` with `detail`.
+
+**Take the unit.** Before submitting, run, from the worktree:
+
+`"{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-take.sh" --session "scope-{{TOPIC}}" --topic "{{TOPIC}}"`
+
+It records `work/held_take` in the session. With held pull requests off, or no
+issue handed to this run (`--issue=` at open), it prints `held=off` and does
+nothing else. Otherwise it takes the issue by its pull request: a free unit's
+draft is opened on the branch this run publishes, and a unit this fleet already
+holds is reused. Submit `ready` whatever it printed: when it printed
+`held=bail` or `held=failed`, koto routes the run to `bail` rather than to the
+chain, and the lines it printed are the reason.
 
 <!-- details -->
 
@@ -3420,6 +3448,13 @@ on the tick that reaches the terminal.
 Read the R8 Bail Route section of
 `skills/scope/references/phases/phase-3-exit-finalization.md`.
 
+**A run that couldn't take its unit.** When setup's take printed `held=bail`
+or `held=failed` (the session's `work/held_take` reads `bail` or `failed`),
+the run reached here before any hop. Tell the author, or the caller that
+started this run, the take's lines as it printed them: the `holder=` and
+`pr=` lines name who holds the unit, and its `next=` line says what to do.
+Nothing was written for the chain, so submit `bail_ack: cancel`.
+
 The `child_intermediate_present` gate asks the four children's sessions with
 `skill-session.sh has-work`: a live `<child>-<topic>` on this branch holding a
 `work/` key is a child mid-flight. The parent's own session counts for
@@ -3528,8 +3563,8 @@ Submit `publish_result: attempted` either way. The `published` gate re-checks
 with the script's `--verify`, which writes nothing to GitHub or git -- origin's branch equals `HEAD`, exactly
 one owned open PR exists, and this session's `published_intent` key, which a
 successful publish records, is `{{RUN_INTENT}}` -- and that decides whether
-the run goes to cleanup or to the error terminal. The body's `intent=` line is
-for people reading the PR; nothing reads it back.
+the run goes to cleanup or to the error terminal. The body carries no
+`intent=` line or other record line: the intent lives in the session.
 
 Evidence schema:
 - `publish_result`: `attempted`
@@ -3594,7 +3629,7 @@ script for the PLAN's mode, then submit `publish_result: attempted`.
 The script reuses the owned PR on this branch, or opens it when there is none,
 and rewrites the PR body for `{{RUN_INTENT}}` unless this session's
 `published_intent` key already says it published that intent. A finished run
-whose PR says `intent=stop`, re-invoked with `--intent=continue`, is not a
+that published `stop`, re-invoked with `--intent=continue`, is not a
 mismatch: this session has published nothing yet, so the body is rewritten,
 which is the point. A successful publish records `published_intent`, and the
 `published` gate verifies the push, the one owned PR, and that key.

@@ -12,7 +12,7 @@
 #
 # Served: `version` (`koto <v>`, v the plugin's koto minimum as
 # scripts/assert-koto-floor.sh --print-floor prints it, or KOTO_STUB_VERSION
-# when set), `session dir S`, `session list` (a JSON array of {id,
+# when set), `session dir S`, `session list [--execution-dir D]` (a JSON array of {id,
 # parent_workflow} for every session directory; parent_workflow is null unless
 # the directory holds a .parent file, and created_at and session_id are added
 # from a .created_at or .session_id file there), `status S` ({name, is_terminal}; the
@@ -75,6 +75,27 @@ case "${1:-} ${2:-}" in
         printf '%s\n' "$KOTO_STORE/sessions/${3:-none}"
         ;;
     "session list")
+        if [ "${3:-}" = --execution-dir ]; then
+            # As koto: the sessions whose header's execution_dir is the
+            # directory or under it, by whole components, the directory
+            # resolved when it exists and each execution_dir as recorded,
+            # wrapped as {sessions, excluded_remote_only}. KOTO_NO_EXEC_DIR=1
+            # refuses the flag as a koto without it would.
+            [ -z "${KOTO_NO_EXEC_DIR:-}" ] || { echo "error: unexpected argument '--execution-dir' found" >&2; exit 2; }
+            f=${4:-}
+            [ -n "$f" ] || exit 2
+            [ -d "$f" ] && f=$(cd -P -- "$f" && pwd -P)
+            for d in "$KOTO_STORE"/sessions/*/; do
+                [ -d "$d" ] || continue
+                id=$(basename "$d")
+                ex=$(head -n 1 "$d/koto-$id.state.jsonl" 2>/dev/null | jq -r '.execution_dir // "" | strings' 2>/dev/null)
+                case "$ex" in "$f" | "$f"/*) ;; *) continue ;; esac
+                parent=null
+                [ -f "$d/.parent" ] && parent=$(jq -Rs 'rtrimstr("\n")' < "$d/.parent")
+                jq -nc --arg id "$id" --argjson p "$parent" '{id: $id, parent_workflow: $p}'
+            done | jq -s -c '{sessions: ., excluded_remote_only: 0}'
+            exit 0
+        fi
         for d in "$KOTO_STORE"/sessions/*/; do
             [ -d "$d" ] || continue
             id=$(basename "$d")
@@ -160,6 +181,32 @@ case "${1:-} ${2:-}" in
                     'split("\n") | map(select(. != "" and startswith($p))) | .[0:(length - $h | if . < 0 then 0 else . end)]'
         else
             echo '[]'
+        fi
+        ;;
+    "request create")
+        # --with-data D --requested-by X --coordinator-of-record C: the next
+        # req_<n>, its view kept under requests/ as open, every leg open.
+        # pick-facts_test's skeleton dispatches through dispatch-worker.sh's
+        # leg path, which opens a request here and lists the open ones.
+        mkdir -p "$KOTO_STORE/requests"
+        n=$(( $(cat "$KOTO_STORE/requests/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$KOTO_STORE/requests/.n"
+        d='' c=''
+        shift 2
+        while [ $# -gt 0 ]; do
+            case "$1" in --with-data) d=${2:-} ;; --coordinator-of-record) c=${2:-} ;; esac
+            shift; [ $# -gt 0 ] && shift
+        done
+        jq -c --arg id "req_$n" --arg c "$c" '{request_id: $id, request_state: "open", coordinator_of_record: $c,
+            legs: (.legs | map({key: .name, value: (. + {disposition: "open", bound_child: null})}) | from_entries)}' \
+            <<<"$d" > "$KOTO_STORE/requests/req_$n.json" || exit 1
+        printf '{"request_id":"req_%s"}\n' "$n"
+        ;;
+    "request list")
+        # The open requests kept under requests/, as {requests: [view...]}.
+        if [ -d "$KOTO_STORE/requests" ]; then
+            find "$KOTO_STORE/requests" -name 'req_*.json' -exec cat {} + | jq -sc '{requests: [.[] | select(.request_state == "open")]}'
+        else
+            echo '{"requests":[]}'
         fi
         ;;
     "request get")

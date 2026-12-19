@@ -151,6 +151,9 @@
 #                  dispatch-common.sh dc_successor_pending_msg gave the pass
 #                  for it, the same one dispatch-worker.sh's exit 12 prints.
 #                  Absent, nothing is reported
+#   grant_first_notice optional: true on the run's first start report (the
+#                  pass found no report from an earlier visit); absent or
+#                  any other value, no notice
 #   decisions[]    optional: the escalated entries, {decision, question,
 #                  recommendation, reason, target, identity, koto}. identity
 #                  is the question an entry held by one names (Source
@@ -175,6 +178,9 @@
 #   answers[]      optional: Standing answer rows citing a question,
 #                  {identity, what, owed (an owed-answer row covers it),
 #                  koto: the question read, as for decisions}
+#   inferred_review[] optional: the inferred rule rows no person has
+#                  reviewed (state-schema.jq's rule_awaits_review),
+#                  {standing, what, rule_kind}
 #   findings       optional: the pass's read of the misbehavior findings
 #                  open in the scope's repository (misbehavior.sh read
 #                  --open): {kind: "findings", status: ok|not_verified,
@@ -231,6 +237,11 @@
 #   owner_answers[] one line per owed answer this pass found koto holding
 #                  (recorded by its retry, or already there); the text
 #                  prints them under "Owner answers", only when there are any
+#   inferred_review[] optional: {standing, what, rule_kind}, the facts'
+#                  unreviewed inferred rule rows, present only when there are
+#                  any; the text lists them under "Inferred rules awaiting
+#                  review" with the --review command, and a row confirmed,
+#                  changed or retired is not listed again
 #   successor      optional: {row, status, topic, session, line}, present
 #                  only while the Run successor row reads dispatching or
 #                  dispatched after the pass. line is `Successor pending: `
@@ -238,6 +249,11 @@
 #                  Scope line. A stranded or dispatch-failed row, and no
 #                  row, give no key and no line: the slot is free. The key
 #                  is optional, so the schema stays
+#                  coordinate-reconcile-report/v1
+#   grant_first_notice optional: the one-time line saying the grant-first
+#                  rule is in force, present only on the run's first start
+#                  report; the text prints it after the Scope line and any
+#                  successor line. Optional, so the schema stays
 #                  coordinate-reconcile-report/v1
 #   findings       optional: {repo, lines, grade, reason}, present only when
 #                  the facts hold the findings read. lines are the reader's
@@ -430,13 +446,15 @@ def board_of:
 
 # A leg spent before its worker reported: abandoned, or resolved with a
 # result the session of its worker did not promote (a cancellation, a
-# refusal at the preflight of the entry point). With no pull request and the
-# worker found,
-# the holding is recoverable: its leg is replaced (dispatch-worker.sh
-# --releg), the worker kept.
+# refusal at the preflight of the entry point, the cancellation of a retired
+# batch promoted as a failure). With the worker found, the holding is recoverable
+# whether or not it links a pull request: its leg is replaced
+# (dispatch-worker.sh --releg), the worker and any linked pull request kept.
+# A worker missed or unread gets no such offer.
 def leg_spent_early:
   fact("leg") as $l
   | ok($l) and ($l.disposition == "abandoned" or ($l.disposition == "resolved" and ($l.source // "") != "promoted"));
+def releggable: fact("host") as $h | leg_spent_early and ok($h) and $h.state == "found";
 
 # The next line is decided as a token, the one readers route on (the pick
 # side counts and routes on these); the sentence the agent reads is looked
@@ -448,15 +466,19 @@ def next_code_of:
       (if $pr.state == "MERGED" then "teardown"
        elif $pr.state == "CLOSED" then "decide"
        elif phase_key == "held" then "held"
-       elif ((board_of // "") | startswith("fails")) then "fix_ci"
-       elif ((board_of // "") | startswith("not run")) then "not_run"
        elif (board_of == "holds") and ((.row.verified_head // "") != "")
             and ($pr.head == .row.verified_head) then "land"
+       # An open pull request whose leg was spent before its worker reported:
+       # the worker can never answer that leg, so the leg is replaced before
+       # anything else waits on the worker.
+       elif releggable then "replace_leg"
+       elif ((board_of // "") | startswith("fails")) then "fix_ci"
+       elif ((board_of // "") | startswith("not run")) then "not_run"
        else "wait" end)
     elif merged_awaiting_teardown then "teardown"
     elif merged_pair then "wait"
     elif has_pr then "read_again"
-    elif leg_spent_early and ok($h) and $h.state == "found" then "replace_leg"
+    elif releggable then "replace_leg"
     elif ok($h) and $h.state == "found" then "wait"
     else "read_again" end;
 def next_text:
@@ -509,6 +531,9 @@ def changes_of($written):
 
 . as $in
 | $in.record.written as $w
+| ("Grant-first rule in force: each finishing step reads your posture fresh at the step, and a merge, close"
+   + " or release your grant gives you is yours unless a deny or ask rule, or a narrowing row from a brief"
+   + " you pinned, holds it.") as $grant_first_line
 | {
     schema: "coordinate-reconcile-report/v1",
     header: {scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
@@ -649,6 +674,14 @@ def changes_of($written):
        then {successor: {row: (.row // ""), status: (.status // ""), topic: (.topic // ""), session: (.session // ""),
                          line: ("Successor pending: " + .sentence)}}
        else {} end)
+  # The one-time notice that the grant-first rule is in force, on the first
+  # start report of the run only. No flag, no key, so the report reads as before.
+  + (if $in.grant_first_notice == true then {grant_first_notice: $grant_first_line} else {} end)
+  # The inferred rule rows no person has reviewed, each until a confirm,
+  # change or retire marks it. None, no key, so the report reads as before.
+  + ([$in.inferred_review[]? | select(type == "object" and (.standing | type) == "string" and (.standing | test("^s[1-9][0-9]*$")))
+      | {standing, what: (.what // "" | tostring), rule_kind: (.rule_kind // "standing" | tostring)}]
+     | if length == 0 then {} else {inferred_review: .} end)
 | .waiting = (
     [.holdings[] | select(.next_code == "land" or .next_code == "held") | {topic, why: .next, grade: "inferred"}]
     + [.side_effects[] | select(.action == "merge" and .code == "not_confirmed") | {topic: .target, why: "merge not confirmed", grade: "inferred"}])
@@ -790,6 +823,7 @@ def code: "`" + . + "`";
      elif .header.plugin_root == "outside" then " The reconcile scripts ran from outside the repository being worked on."
      else "" end),
 (if (.successor.line // null) | type == "string" then .successor.line else empty end),
+(if (.grant_first_notice // null) | type == "string" then .grant_first_notice else empty end),
 "",
 section("Changed since then"; [.changes[] | "- \(.topic | code): "
     + (if .what == "head moved" then "head moved past the verified head"
@@ -815,6 +849,11 @@ def prcell: if . == null or . == "" then "N/A" elif startswith("[") then . else 
 "| Waiting to be assigned | N/A | N/A | N/A | not read by reconcile | the scope read after this report lists it, in assignment order |",
 "",
 (if ((.owner_answers // []) | length) > 0 then section("Owner answers"; [.owner_answers[] | "- " + . + "."]) else empty end),
+(if ((.inferred_review // []) | length) > 0 then
+   section("Inferred rules awaiting review";
+     ["Each row below was inferred from a brief and no person has reviewed it. Confirm, change or retire each with `state-stored-set.sh --review <id> confirm|change|retire --by <who>`; a reviewed row is not listed again, and confirming one grants nothing.", ""]
+     + [.inferred_review[] | "- \(.standing | code) (\(.rule_kind)): \(.what | gsub("[\n\r]"; " "))"])
+ else empty end),
 (if (.findings // null) | type == "object" then
    .findings as $fd
    | section("Misbehavior findings";

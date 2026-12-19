@@ -108,8 +108,7 @@ fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 if ! command -v koto >/dev/null 2>&1; then
-    echo "SKIP: koto not on PATH -- the template was not compiled, so nothing was checked"
-    exit 0
+    suite_skip "koto not on PATH -- the template was not compiled, so nothing was checked"
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/execute-structure-test.XXXXXX") || exit 1

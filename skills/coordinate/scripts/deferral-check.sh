@@ -86,10 +86,13 @@
 # not a draft; a row with a Verified head and a cleared Pull request cell, or
 # one whose linked pull request GitHub reads merged and that state-common.sh
 # lib_link_merge_frees allows, is merged and counts as neither; one whose
-# worker's Claude jobs on this host are all finished (dispatch-common.sh
-# dc_topic_stopped) is stopped and leaves the active count, whatever its
+# paired Claude jobs on this host are all finished (worker-join.sh
+# wj_jobs_finished) is stopped and leaves the active count, whatever its
 # pull request's state, though a stopped row that is also parked still
-# counts as parked (shirabe#1419); every other Holdings row is active. CAP and PARKED_BOUND are the
+# counts as parked (shirabe#1419); one whose worker a good niwa listing no
+# longer shows is gone and leaves it too, while one whose listing couldn't be
+# read keeps its slot (worker-join.sh wj_liveness, as pick-facts.sh reads it);
+# every other Holdings row is active. CAP and PARKED_BOUND are the
 # session's variables, each overridden by the record's Run `cap` or
 # `parked-bound` row when there is one. The detail goes to context key coord/dispatch_check.json.
 #
@@ -130,7 +133,11 @@
 # reconcile report's file in the session directory, checked against the
 # reconcile_pass seal (sealed_chain below). GitHub reads:
 # gh api --method GET repos/R/issues/<n> (a filed deferral's issue);
-# gh pr view <n> --repo <repo> --json state,isDraft for each verified holding.
+# and lib_parked's GitHub refresh (worker-join.sh wj_pr_refresh): one gh pr
+# list per repository the holdings with a branch name and a gh pr view per
+# linked pull request those leave out, under the step's read budget. It
+# counts active the way pick-facts.sh does and writes nothing; a failed
+# refresh read leaves the holdings it covers stale, never a failed check.
 set -uo pipefail
 
 PROG=deferral-check
@@ -565,9 +572,10 @@ if { [ "$CHOICE" = dispatch ] || [ "$CHOICE" = scope ] || [ "$CHOICE" = scope_ah
 fi
 
 # The cap and the parked bound.
-lib_parked "$T/holdings.json" "$T/counted.json" || lib_die2 "a holding's pull request read failed"
+[ -s "$T/parsed.json.identity" ] || echo '{}' > "$T/parsed.json.identity"
+lib_parked "$T/holdings.json" "$T/counted.json" "$T/parsed.json.identity" || lib_die2 "the holdings could not be counted"
 PARKED=$(jq '[.[] | select(.parked)] | length' "$T/counted.json")
-ACTIVE=$(jq '[.[] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length' "$T/counted.json")
+ACTIVE=$(jq "$LIB_JQ_ACTIVE"' [.[] | select(lib_active)] | length' "$T/counted.json")
 ATCAP=0
 # send_execution moves a worker already counted only when the unit really is
 # a scoping-ahead holding; otherwise it would start a worker, and is judged as

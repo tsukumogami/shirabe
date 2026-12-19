@@ -53,6 +53,8 @@ case "$WORD" in
     foreign) exit 14 ;; ambiguous) exit 15 ;; malformed) exit 16 ;;
     # record_find (a discipline rotation, with unreadable 172)
     first) exit 205 ;; predecessor-session) exit 206 ;;
+    # teardown_defect (the teardown's fail-closed end: a defect entry, no question)
+    defect-recorded) exit 204 ;;
     # start, start_posture
     active) exit 20 ;; discipline) exit 21 ;; not-active) exit 22 ;;
     readable) exit 25 ;; unread) exit 26 ;;
@@ -91,6 +93,21 @@ case "$WORD" in
     merged) exit 90 ;; unconfirmed) exit 91 ;; not-merged) exit 92 ;;
     # quiet_check
     quiet-none) exit 100 ;; first-silence) exit 101 ;; second-silence) exit 102 ;;
+    # roadmap_held_take, roadmap_held_check, roadmap_held_close (roadmap-held.sh)
+    held-off) exit 110 ;; held-declined) exit 112 ;;
+    # roadmap_held_take
+    held-taken) exit 111 ;;
+    # roadmap_held_check
+    held-ok) exit 113 ;;
+    # roadmap_held_check, roadmap_held_close
+    held-closed) exit 114 ;; held-merged-early) exit 115 ;; held-unlinked) exit 116 ;;
+    held-setting-changed) exit 117 ;;
+    # roadmap_held_check, roadmap_held_close, roadmap_hand_back
+    held-blocked) exit 118 ;;
+    # roadmap_held_close
+    held-merged) exit 119 ;; held-ready-waiting) exit 120 ;; held-refresh-pending) exit 121 ;;
+    # roadmap_hand_back
+    held-clear) exit 122 ;;
     # roadmap_close
     ready) exit 130 ;; features-open) exit 131 ;; holdings) exit 132 ;;
     side-effects) exit 133 ;; deferrals) exit 134 ;; closed) exit 135 ;; decisions) exit 136 ;;
@@ -106,7 +123,7 @@ case "$WORD" in
     # escalate, decision_withdraw, decision_reply, decision_redirect (with refused 62)
     message) exit 180 ;;
     # surface_check (with refused 62)
-    accepted) exit 190 ;;
+    accepted) exit 190 ;; own-step) exit 191 ;;
     # teardown_handoff
     handoff-ready) exit 200 ;; handoff-refused) exit 201 ;;
     # teardown_confirm
@@ -120,7 +137,7 @@ case "$WORD" in
     # off_path_facts (with unreadable 172)
     landed) exit 240 ;; open-pr) exit 241 ;; ended) exit 242 ;; handled) exit 243 ;; bad-decision) exit 244 ;;
     unmerged-work) exit 245 ;;
-    # checks_facts (with closed 135, unreadable 172)
+    # checks_facts (with refused 62, closed 135, unreadable 172)
     failed) exit 250 ;; passed-early) exit 251 ;; passed-ready) exit 252 ;; stale) exit 253 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;

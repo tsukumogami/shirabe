@@ -9,6 +9,10 @@ skill. It checks the file the eval harness reads without running it:
   - the file parses as JSON and is an object with an `evals` list;
   - no two entries share an `id`: an id names one scenario, so a repeat is
     refused, naming both entries. Entries without an `id` aren't compared;
+  - every entry declares its `grader`: `"script"` for a case
+    scripts/lib/script-cases.py runs, or `"description"` for a case that
+    describes a behaviour in prose and never runs. A missing grader, or any
+    other value, is refused, naming the entry;
   - every entry under `evals` has a non-empty `name` and a non-empty `prompt`;
   - every entry has at least one of `expectations` or `assertions` as a
     non-empty list. Both shapes are in use across the suites;
@@ -22,14 +26,14 @@ skill. It checks the file the eval harness reads without running it:
     directory, so both refuse a case with the same rule text;
   - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`
     has <from> the skill whose file holds it and <to> its `handoff`;
-  - `tier`, when present, is 1 or 2; every reader takes tier-2 as any tier
-    other than 1, so no other value is let through;
+  - `tier`, when present, is 1 or 2, so the field holds one of two values;
   - every tier-2 entry (`tier` other than 1) names the behaviour it exercises
     in `behaviour`, a kebab-case slug, and each behaviour has exactly one entry
-    with `"release": true`: the scenario the release eval check runs for it
-    (scripts/run-evals.sh --release-subset). The scheduled runs rotate through
-    the rest (scripts/scheduled-evals.py). `release` is only ever `true`, and
-    a tier-1 entry carries neither key: every tier-1 scenario runs at release.
+    with `"release": true`. `release` is only ever `true`, and a tier-1 entry
+    carries neither key. These keys group the descriptions by behaviour and
+    select nothing: no runner reads `tier`, `behaviour` or `release`, and a
+    description runs nowhere, at release or on a schedule, whatever it
+    carries. Only `grader: script` cases run.
 
 Hand-off targets. The skill's koto templates, every
 skills/<name>/koto-templates/*.md but *.mermaid.md, are read as text (no koto
@@ -83,6 +87,7 @@ HANDOFF_SCRIPT = "scripts/check-handoff.sh"
 TEMPLATED = re.compile(r"\{\{[A-Za-z_][A-Za-z0-9_]*\}\}")
 LEG_FLAG = re.compile(r"--koto-leg=[^\s`'\":]+:([A-Za-z0-9][A-Za-z0-9._-]*|\{\{[A-Za-z_][A-Za-z0-9_]*\}\})")
 DECLARED_NOTE = "declared for the templated leg"
+GRADERS = ("script", "description")
 
 
 def load_script_cases():
@@ -322,12 +327,18 @@ def check(path, skill_md):
                 problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                                 % (where, json.dumps(entry.get("tier"))))
             continue
+        if "grader" not in entry:
+            problems.append("%s: no `grader`; declare `\"grader\": \"description\"` for a case "
+                            "that describes a behaviour, or `\"grader\": \"script\"` for one "
+                            "that runs" % where)
+        elif entry["grader"] not in GRADERS:
+            problems.append("%s: `grader` is %s; it is \"script\" or \"description\""
+                            % (where, json.dumps(entry["grader"])))
         if not non_empty_string(entry.get("prompt")):
             problems.append("%s: missing or empty `prompt`" % where)
         if not tier_ok(entry):
-            # Every reader takes tier-2 as `tier` other than 1 (scripts/run-evals.sh,
-            # scripts/scheduled-evals.py, the release subset below), so a tier of
-            # 3 or "2" would be read as tier-2 by some and not others: refuse it.
+            # The tier-2 rule below takes tier-2 as `tier` other than 1, so a
+            # tier of 3 or "2" would pass as tier-2 unnoticed: refuse it.
             problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                             % (where, json.dumps(entry.get("tier"))))
         if not (non_empty_list(entry.get("expectations"))
@@ -376,7 +387,7 @@ def tier_ok(entry):
 
 
 def check_release_subset(path, evals):
-    """Each tier-2 behaviour has exactly one release scenario."""
+    """Each tier-2 behaviour has exactly one entry marked `release` (a grouping; nothing runs it)."""
     problems = []
     releases = {}
     for index, entry in enumerate(evals):
@@ -392,7 +403,7 @@ def check_release_subset(path, evals):
         if not tier2:
             if "behaviour" in entry or "release" in entry:
                 problems.append("%s: `behaviour` and `release` belong on tier-2 entries; "
-                                "every tier-1 scenario runs at release" % where)
+                                "they group tier-2 descriptions and run nothing" % where)
             continue
         if not (isinstance(behaviour, str) and SLUG.match(behaviour)):
             problems.append("%s: a tier-2 entry needs a kebab-case `behaviour` naming what it "

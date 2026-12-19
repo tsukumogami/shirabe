@@ -101,11 +101,30 @@ eq "an unassigned parent: free" "free none" \
     "$(pick '{"parent":{"state":"OPEN","assignees":[]}}' '.claim, .claim_via')"
 eq "a closed parent: free" "free none" \
     "$(pick '{"parent":{"state":"CLOSED","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "a parent in another repository: free to the login holding it" "free none" \
+    "$(pick '{"repo":"acme/widgets","parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["me"]}}' '.claim, .claim_via')"
+eq "a parent in another repository: free to any other login" "free none" \
+    "$(pick '{"repo":"acme/widgets","parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "a parent in the same repository written in another case: inherited" "own roadmap" \
+    "$(pick '{"repo":"Acme/Widgets","parent":{"repo":"acme/widgets","state":"OPEN","assignees":["me"]}}' '.claim, .claim_via')"
+eq "a parent whose repository wasn't returned: inherited" "held roadmap" \
+    "$(pick '{"repo":"acme/widgets","parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "an issue whose repository wasn't returned: inherited" "held roadmap" \
+    "$(pick '{"parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an issue assigned to the login keeps its own claim under a held parent" "own assignee" \
     "$(pick '{"assignees":["me"],"parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an open collaborator pull request decides before the parent" "held bob pr" \
     "$(pick "{\"closing\":[$(pr bob MEMBER)],\"parent\":{\"state\":\"OPEN\",\"assignees\":[\"me\"]}}" '.claim, (.holders | join(",")), .claim_via')"
 
+echo "== assignable: whether the login can write an assignment =="
+for perm in ADMIN MAINTAIN WRITE TRIAGE; do
+    eq "permission $perm: assignable" "true" "$(pick "{\"permission\":\"$perm\"}" '.assignable')"
+done
+eq "permission READ: not assignable" "false" "$(pick '{"permission":"READ"}' '.assignable')"
+eq "an unknown permission: not assignable" "false" "$(pick '{"permission":"NONE"}' '.assignable')"
+eq "no permission in the facts: assignable" "true" "$(pick '{}' '.assignable')"
+eq "a null permission: assignable" "true" "$(pick '{"permission":null}' '.assignable')"
+eq "permission changes no claim: READ on a free issue reads free" "free" "$(pick '{"permission":"READ"}' '.claim')"
 echo "== activity and silence =="
 eq "last_activity is the latest of the issue and its open pull requests" "2026-12-03T00:00:00Z 120" \
     "$(pick '{"referencing":[{"updatedAt":"2026-12-03T00:00:00Z"}]}' '.last_activity, .age_hours')"
@@ -120,6 +139,22 @@ eq "contested is never silent" "false" "$(pick '{"assignees":["me","someone-else
 eq "held through the roadmap is never silent, at 720 hours" "false" \
     "$(pick '{"parent":{"state":"OPEN","assignees":["someone-else"]}}' '.silent' $((NOW + 3600 * 552)))"
 eq "own is never silent" "false" "$(pick '{"assignees":["me"]}' '.silent')"
+
+echo "== the silence threshold =="
+cs_set_silent_hours 2; eq "cs_set_silent_hours 2 returns 0" 0 $?
+eq "at a threshold of 2, held through an assignee at 2 hours is silent" "true" "$(pick '{"assignees":["someone-else"]}' '.silent' $((NOW - 3600 * 166)))"
+eq "  ... at 1 hour not" "false" "$(pick '{"assignees":["someone-else"]}' '.silent' $((NOW - 3600 * 167)))"
+cs_set_silent_hours 168
+for v in -1 1.5 x 1000000 ""; do
+    ( cs_set_silent_hours "$v" ) && bad "cs_set_silent_hours accepts [$v]" || ok "cs_set_silent_hours refuses [$v]"
+done
+eq "the default stays 168: held at 167 hours is not silent" "false" "$(pick '{"assignees":["someone-else"]}' '.silent' "$H167")"
+
+echo "== SHIRABE_TEST_LOGIN (a test setting) =="
+eq "unset: returns 1, prints nothing" "1|" "$( ( unset SHIRABE_TEST_LOGIN; o=$(cs_test_login); echo "$?|$o" ) )"
+eq "empty: returns 1" "1|" "$( ( SHIRABE_TEST_LOGIN=; o=$(cs_test_login); echo "$?|$o" ) )"
+eq "a login: returns 0 and prints it" "0|tester" "$( ( SHIRABE_TEST_LOGIN=tester; o=$(cs_test_login); echo "$?|$o" ) )"
+eq "outside the login pattern: returns 2" "2|" "$( ( SHIRABE_TEST_LOGIN='a b'; o=$(cs_test_login); echo "$?|$o" ) )"
 
 echo "== the login pattern and the scrubber =="
 for l in someone-else me dependabot[bot] A1; do
