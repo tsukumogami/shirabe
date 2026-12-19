@@ -57,6 +57,11 @@ cat >"$T/bin/niwa" <<'EOF'
 violate() { echo "$*" >>"$SCRATCH/violations"; }
 case "$1" in
     list) cat "$STUB/niwa.json" ;;
+    reap)
+        # The removal question: removable, logged apart from the cleanup calls.
+        echo "niwa reap $*" >>"$STUB/reap.log"
+        for last; do :; done
+        jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         echo "niwa $*" >>"$STUB/log"
         case "$PWD" in "$SCRATCH"/*) ;; *) violate "cwd $PWD" ;; esac
@@ -78,7 +83,7 @@ case "$1" in
                 jq -c 'map(select(.id != "4b3597d2"))' "$STUB/agents.json" >"$STUB/agents.tmp" && mv "$STUB/agents.tmp" "$STUB/agents.json"
                 echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"4b3597d2"},"records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
             tsuku+w6)
-                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w6: 9f3c2ab1d4e5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w6: 9f3c2ab1d4e5"}],"records":[],"removal_answer":"held"}'; exit 1 ;;
             tsuku+w9)
                 rm -rf "$SCRATCH/inst/w9"
                 jq -c 'map(select(.name != "tsuku+w9"))' "$STUB/niwa.json" >"$STUB/niwa.tmp" && mv "$STUB/niwa.tmp" "$STUB/niwa.json"
@@ -94,7 +99,7 @@ case "$1" in
                 jq -c 'map(select(.name != "tsuku+w11"))' "$STUB/niwa.json" >"$STUB/niwa.tmp" && mv "$STUB/niwa.tmp" "$STUB/niwa.json"
                 echo '{"schema":"niwa.cleanup/v1","session":{"short_id":"3c2d1e0f"},"records":[{"name":"agent-entry","outcome":"already-gone"},{"name":"instance","outcome":"removed"},{"name":"session-record","outcome":"removed"}],"removal_answer":"removed"}' ;;
             tsuku+w10)
-                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed commits","detail":"1 commit on feat/w10: 7a1d3e5f9b20"}],"records":[{"name":"agent-entry","outcome":"already-gone"}],"removal_answer":"held"}'; exit 1 ;;
+                echo '{"schema":"niwa.refusal/v1","command":"cleanup","reason":"unpushed-work","detail":"1 repository holds work","losses":[{"repo":"widgets","kind":"unpushed","detail":"1 commit on feat/w10: 7a1d3e5f9b20"}],"records":[{"name":"agent-entry","outcome":"already-gone"}],"removal_answer":"held"}'; exit 1 ;;
             *) violate "name $name" ;;
         esac ;;
     *) echo "niwa $*" >>"$STUB/log"; echo "niwa $*" >>"$STUB/other"; exit 97 ;;
