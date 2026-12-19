@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A coordinate run reads its niwa authority fresh at each merge, close and
   release, but nothing reads it when the session resumes, and the run keeps
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-coordinator-authority-on-resume](docs/briefs/BRIEF-coordinator-authority-on-resume.md); carried in Absorbed Brief.
 

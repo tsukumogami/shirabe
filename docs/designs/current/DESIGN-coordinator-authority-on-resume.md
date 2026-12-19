@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   A coordinate run reads its authority through `posture-read.sh` at start
   and again at each merge, close and release (shirabe#2806), but not when it
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
