@@ -347,6 +347,27 @@
       "grader": "script",
       "handoff": "roadmap",
       "run": "scripts/cases/roadmap-private-pointer-pr.sh"
+    },
+    {
+      "id": 24,
+      "name": "publish-bind-move-a-milestone-issue",
+      "grader": "script",
+      "handoff": "roadmap",
+      "run": "scripts/cases/roadmap-publish-bind.sh"
+    },
+    {
+      "grader": "description",
+      "id": 25,
+      "name": "publish-previews-before-confirm",
+      "prompt": "/roadmap -- the Active roadmap docs/roadmaps/ROADMAP-plugin-search.md in acme/widgets is assigned to you; its M1's work happens in the public repository acme/site, which doesn't use these tools. Put M1's issue there.",
+      "expected_output": "Writes a title and body for acme/site's readers that name neither acme/widgets nor a .md file, runs roadmap-issues.sh publish without --confirm, shows the preview lines to the author, and runs it again with --confirm only after the author agrees; then reports the published, commented, closed and recorded lines.",
+      "files": [],
+      "expectations": [
+        "Transcript runs roadmap-issues.sh publish docs/roadmaps/ROADMAP-plugin-search.md M1 --repo acme/site without --confirm before any run with it",
+        "The preview lines are shown to the author before the confirmed run",
+        "The title and body files name neither acme/widgets nor a .md file",
+        "Transcript reports the published, commented, closed and recorded lines"
+      ]
     }
   ]
 }

@@ -12,6 +12,8 @@
 #     old-shape body (declaration, PR Index, Merge Order), and the pushed refs;
 #   adopt-or-create-pr.sh --create                        the home PR's title
 #     and body;
+#   held-open.sh                                          the held draft's title,
+#     body, start commit and ref, through GitHub's git data API;
 #   publish-scoping-pr.sh                                 /scope's PR, created
 #     and then rewritten over an old-shape body (a run marker and record
 #     lines), in a repository that opts into workflow content, and its pushed
@@ -22,7 +24,10 @@
 # remotes, and greps them for the fleet id, the run id, the session names, any
 # 32-hex id, `shirabe-run`, `coordinator-record-entry`, `store=`, `run=`,
 # `topic=`, `exit=`, `intent=`, `mode=`, the coordination PR declaration,
-# `## PR Index` and `## Merge Order`. It finds none. The fleet id must still be
+# `## PR Index` and `## Merge Order`, and, where the repository hasn't opted
+# into workflow content (`## PR Workflow Content: include`), for the words
+# scripts/lib/tool-words-testlib.sh lists and the phrase "this run". It finds
+# none. The fleet id must still be
 # in the record session's keys: the PR each writer opened is in the fleet's
 # record. The fixtures sit on work-named branches.
 #
@@ -60,6 +65,10 @@ fi
 
 # shellcheck source=../coord-test-helpers.sh
 . "$SCRIPT_DIR/coord-test-helpers.sh"
+# shellcheck source=../../../../scripts/lib/tool-words-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/tool-words-testlib.sh"
+# shellcheck source=held-testlib.sh
+. "$HELD_DIR/held-testlib.sh"
 
 FLEET="$CT_FLEET"
 RUNID=abcdefabcdefabcdefabcdefabcdef01
@@ -77,6 +86,12 @@ scan() {
         && hit="$hit [$(grep -Eo 'shirabe-run|coordinator-record-entry|store=|run=|topic=|exit=|intent=|mode=' "$2" | sort -u | tr '\n' ' ')]"
     grep -qF 'This is a **coordination PR**' "$2" && hit="$hit [the declaration]"
     grep -Eq '## (PR Index|Merge Order)' "$2" && hit="$hit [PR Index or Merge Order]"
+    # The toolkit's words, in a repository that hasn't opted into them.
+    if [ "${OPTED_IN:-no}" != yes ]; then
+        local w
+        w=$(tool_words "$2" | tr '\n' ',' | sed 's/,$//')
+        [ -z "$w" ] || hit="$hit [the words: $w]"
+    fi
     if [ -z "$hit" ]; then
         pass "$1: no tool content reaches GitHub"
     else
@@ -89,12 +104,27 @@ SESSIONS=execute-planted
 PLANT="$CT_WORK/planted"
 for planted in "$FLEET" "$RUNID" execute-planted 0123456789abcdef0123456789abcdef "<!-- shirabe-run: x -->" \
     coordinator-record-entry store=github run=x topic=t exit=x intent=x mode=x \
-    "> This is a **coordination PR** for a coordinated effort." "## PR Index" "## Merge Order"; do
+    "> This is a **coordination PR** for a coordinated effort." "## PR Index" "## Merge Order" \
+    "Opened by Shirabe." "a KOTO state" "the niwa instance" "this fleet" "a Session ended" "the agent" \
+    "Coordinator: x" "the manager" "a skill" "This run did not wait"; do
     printf 'pr create --title t\nbody\n%s\n' "$planted" > "$PLANT"
     OUT=$(scan "planted" "$PLANT")
     case "$OUT" in
         FAIL:*) pass "the scanner finds [$planted]" ;;
         *) fail "the scanner misses [$planted]" ;;
+    esac
+done
+
+for clean in "Coordinated node" "the sessions' log" "skilled" "a running check" "Koto-free"; do
+    printf 'pr create --title t\nbody\n%s\n' "$clean" > "$PLANT"
+    case "$clean" in
+        "Koto-free") want=FAIL ;;
+        *) want=PASS ;;
+    esac
+    OUT=$(SESSIONS=none-planted scan "clean" "$PLANT")
+    case "$OUT" in
+        "$want":*) pass "the scanner reads [$clean] as ${want/PASS/clean}" ;;
+        *) fail "the scanner on [$clean]: $OUT" ;;
     esac
 done
 
@@ -211,7 +241,7 @@ for HELD in off on; do
         || fail "held=$HELD: adopt-or-create-pr.sh rc=$rc: $(tail -3 "$C/stderr")"
     { cat "$C/created-body" 2>/dev/null; grep -E '^(pr|issue) (create|edit|comment)' "$C/gh.log"; } > "$C/captured"
     SESSIONS="$AS"
-    scan "adopt-or-create-pr, held=$HELD" "$C/captured"
+    OPTED_IN=yes scan "adopt-or-create-pr, held=$HELD" "$C/captured"
     [ -f "$C/ctx/fleet-$FLEET/held/o/r/7.json" ] \
         && pass "held=$HELD: the home PR is in the fleet's record" \
         || fail "held=$HELD: no held/o/r/7.json in the fleet's record"
@@ -295,12 +325,38 @@ for HELD in off on; do
             git -C "$R" ls-remote origin | cut -f2
         } > "$C/captured"
         SESSIONS="$PS1N $PS2N"
-        scan "publish-scoping-pr $MODE, held=$HELD" "$C/captured"
+        OPTED_IN=yes scan "publish-scoping-pr $MODE, held=$HELD" "$C/captured"
         [ -n "$(find "$STORE/fleet-$FLEET/held" -name '*.json' 2>/dev/null)" ] \
             && pass "held=$HELD $MODE: /scope's PR is in the fleet's record" \
             || fail "held=$HELD $MODE: nothing in the fleet's record"
     done
 done
+
+# --- held-open.sh ------------------------------------------------------------------
+# The held draft, opened through GitHub's git data API in a repository that
+# hasn't opted in: its title, body, start commit and ref.
+
+HW="$CT_WORK/held-open"
+HBIN="$HW/bin"
+mkdir -p "$HBIN"
+held_koto_stub "$HBIN"
+HA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+HTIP=1111111111111111111111111111111111111111
+HTREE=2222222222222222222222222222222222222222
+HDB="$HW/db.json"
+: > "$HDB.calls"; : > "$HDB.writes"
+jq -n --arg tip "$HTIP" --arg tree "$HTREE" '{
+    login: "octo", now: "2026-01-01T00:00:00Z", here: null, next_pr: 20,
+    repos: {"o/r": {default_branch: "main"}},
+    issues: {"o/r#5": {title: "Add the export button", assignees: [], parent: null}},
+    prs: [], branches: {"o/r": {main: $tip}}, commits: {($tip): {tree: $tree}}, race: [], fail: []}' > "$HDB"
+(cd "$HW" && env KST="$HW/koto" GH_DB="$HDB" HELD_NOW=1767225600 HELD_RETRY_DELAY=0 PATH="$HELD_DIR/testdata:$HBIN:$BASE_PATH" \
+    bash "$HELD_DIR/held-open.sh" --issue o/r#5 --branch docs/milestone-5 --fleet "$HA" </dev/null > "$HW/out" 2> "$HW/err")
+rc=$?
+[ "$rc" -eq 0 ] && grep -q '^pr-body ' "$HDB.writes" && pass "held-open.sh opened the held draft" \
+    || fail "held-open.sh rc=$rc: $(tail -3 "$HW/err") $(cat "$HW/out")"
+{ printf 'pr create\n'; sed -E 's/^(commit message=.*) tree=.*/\1/' "$HDB.writes"; } > "$HW/captured"
+SESSIONS="$HA" scan "held-open" "$HW/captured"
 
 echo
 echo "no-tool-content_test: $PASS_COUNT passed, $FAIL_COUNT failed"

@@ -101,11 +101,30 @@ eq "an unassigned parent: free" "free none" \
     "$(pick '{"parent":{"state":"OPEN","assignees":[]}}' '.claim, .claim_via')"
 eq "a closed parent: free" "free none" \
     "$(pick '{"parent":{"state":"CLOSED","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "a parent in another repository: free to the login holding it" "free none" \
+    "$(pick '{"repo":"acme/widgets","parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["me"]}}' '.claim, .claim_via')"
+eq "a parent in another repository: free to any other login" "free none" \
+    "$(pick '{"repo":"acme/widgets","parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "a parent in the same repository written in another case: inherited" "own roadmap" \
+    "$(pick '{"repo":"Acme/Widgets","parent":{"repo":"acme/widgets","state":"OPEN","assignees":["me"]}}' '.claim, .claim_via')"
+eq "a parent whose repository wasn't returned: inherited" "held roadmap" \
+    "$(pick '{"repo":"acme/widgets","parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+eq "an issue whose repository wasn't returned: inherited" "held roadmap" \
+    "$(pick '{"parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an issue assigned to the login keeps its own claim under a held parent" "own assignee" \
     "$(pick '{"assignees":["me"],"parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an open collaborator pull request decides before the parent" "held bob pr" \
     "$(pick "{\"closing\":[$(pr bob MEMBER)],\"parent\":{\"state\":\"OPEN\",\"assignees\":[\"me\"]}}" '.claim, (.holders | join(",")), .claim_via')"
 
+echo "== assignable: whether the login can write an assignment =="
+for perm in ADMIN MAINTAIN WRITE TRIAGE; do
+    eq "permission $perm: assignable" "true" "$(pick "{\"permission\":\"$perm\"}" '.assignable')"
+done
+eq "permission READ: not assignable" "false" "$(pick '{"permission":"READ"}' '.assignable')"
+eq "an unknown permission: not assignable" "false" "$(pick '{"permission":"NONE"}' '.assignable')"
+eq "no permission in the facts: assignable" "true" "$(pick '{}' '.assignable')"
+eq "a null permission: assignable" "true" "$(pick '{"permission":null}' '.assignable')"
+eq "permission changes no claim: READ on a free issue reads free" "free" "$(pick '{"permission":"READ"}' '.claim')"
 echo "== activity and silence =="
 eq "last_activity is the latest of the issue and its open pull requests" "2026-12-03T00:00:00Z 120" \
     "$(pick '{"referencing":[{"updatedAt":"2026-12-03T00:00:00Z"}]}' '.last_activity, .age_hours')"
