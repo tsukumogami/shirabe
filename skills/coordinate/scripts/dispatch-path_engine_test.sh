@@ -2,7 +2,7 @@
 # dispatch-path_engine_test.sh -- the dispatch path's states in real koto.
 #
 # The skeleton template is built from coordinate.md itself: the state blocks
-# for dispatch, wait, leg_pick, wait_leg, leg_spent, take_report and teardown
+# for dispatch, wait, resume_read, leg_pick, wait_leg, leg_spent, take_report and teardown
 # are cut out of the shipped template
 # unchanged, and every state they route to that isn't under test is a
 # terminal stand-in, so a route is read off the state the run stops at. The
@@ -114,7 +114,7 @@ S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
 for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh leg-origin.sh origin-hold.sh \
     inventory-common.sh github-refs.sh coord-log.sh dispatch-worker.sh render-brief.sh \
-    state-common.sh worker-join.sh state-schema.jq; do
+    state-common.sh worker-join.sh state-schema.jq resume-route.sh; do
     cp "$HERE/$f" "$S/$f"
 done
 cp "$HERE/../references/entry-points.tsv" "$PR/skills/coordinate/references/"
@@ -127,6 +127,13 @@ export ST="$T/state"
 mkdir -p "$ST"
 printf '[]\n' >"$ST/rows.json"
 
+# authority-refresh.sh: resume_read's one authority read on the way out of
+# wait. These runs hold no record for it to write to, and the read is
+# authority-resume_engine_test.sh's to prove, so here it only logs the call.
+cat >"$S/authority-refresh.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$ST/authority-refresh.log"
+EOF
 # state-holding.sh: the rows live in $ST/rows.json, keyed by worker.
 cat >"$S/state-holding.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -238,7 +245,7 @@ mkdir -p "$W/.niwa"
 # --- the skeleton template, cut from coordinate.md --------------------------------------------
 
 SRC="$HERE/../koto-templates/coordinate.md"
-UNDER="dispatch wait leg_pick wait_leg origin_hold leg_spent take_report teardown"
+UNDER="dispatch wait resume_read leg_pick wait_leg origin_hold leg_spent take_report teardown"
 # Every state an UNDER state routes to that isn't under test, as a terminal.
 ENDS="record failure report_facts surface teardown_handoff pick_facts quiet_check decision_apply merged_facts rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen
 decision_answer decision_evidence decision_raise reconcile_pass finding_facts director_hold off_path_facts checks_facts"

@@ -223,6 +223,30 @@ stateDiagram-v2
     report_questions --> rebrief : gates.report_holding.exit_code: 62, gates.report_questions_verdict.exit_code: 171
     report_questions --> wait : gates.report_holding.exit_code: 64, gates.report_questions_verdict.exit_code: 171
     report_questions --> surface : gates.report_questions_verdict.exit_code: 172
+    resume_read --> director_hold : gates.resume_route.exit_code: 31
+    resume_read --> take_report : gates.resume_route.exit_code: 10
+    resume_read --> take_report : gates.resume_route.exit_code: 11
+    resume_read --> leg_pick : gates.resume_route.exit_code: 12
+    resume_read --> quiet_check : gates.resume_route.exit_code: 13
+    resume_read --> decision_apply : gates.resume_route.exit_code: 14
+    resume_read --> decision_apply : gates.resume_route.exit_code: 15
+    resume_read --> merged_facts : gates.resume_route.exit_code: 16
+    resume_read --> finding_facts : gates.resume_route.exit_code: 17
+    resume_read --> teardown : gates.resume_route.exit_code: 18
+    resume_read --> off_path_facts : gates.resume_route.exit_code: 19
+    resume_read --> decision_answer : gates.resume_route.exit_code: 20
+    resume_read --> decision_evidence : gates.resume_route.exit_code: 21
+    resume_read --> decision_raise : gates.resume_route.exit_code: 22
+    resume_read --> roadmap_status : gates.resume_route.exit_code: 23, vars.ROADMAP: {"is_set":true}
+    resume_read --> milestone_reopen : gates.resume_route.exit_code: 24, vars.ROADMAP: {"is_set":true}
+    resume_read --> wait : gates.resume_route.exit_code: 25
+    resume_read --> pick_facts : gates.resume_route.exit_code: 26
+    resume_read --> reconcile_pass : gates.resume_route.exit_code: 27
+    resume_read --> failure : gates.resume_route.exit_code: 28
+    resume_read --> rotation_end : gates.resume_route.exit_code: 29, vars.DISCIPLINE: {"is_set":true}
+    resume_read --> release_roadmap_stopped : gates.resume_route.exit_code: 29, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
+    resume_read --> checks_facts : gates.resume_route.exit_code: 30
+    resume_read --> done_succeeded : gates.resume_route.exit_code: 29, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
     roadmap_blocked --> wait : noted: noted
     roadmap_close --> roadmap_held_close : gates.roadmap_close_verdict.exit_code: 130
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 49
@@ -343,29 +367,29 @@ stateDiagram-v2
     verify_board --> surface : gates.verify_board_verdict.exit_code: 75
     verify_board --> surface : gates.verify_board_verdict.exit_code: 76
     verify_board --> wait : gates.verify_board_verdict.exit_code: 77
-    wait --> director_hold : event: director-hold
-    wait --> take_report : event: report
-    wait --> take_report : event: progress
-    wait --> leg_pick : event: leg
-    wait --> quiet_check : event: quiet
-    wait --> decision_apply : event: decision
-    wait --> decision_apply : event: deferral
-    wait --> merged_facts : event: merged
-    wait --> finding_facts : event: misbehavior
-    wait --> teardown : event: retire
-    wait --> off_path_facts : event: off-path
-    wait --> decision_answer : event: answer, evidence.decision: present, evidence.round: present
-    wait --> decision_evidence : event: evidence, evidence.decision: present
-    wait --> decision_raise : event: raise
-    wait --> roadmap_status : event: landed, vars.ROADMAP: {"is_set":true}
-    wait --> milestone_reopen : event: failure, evidence.unit: present, vars.ROADMAP: {"is_set":true}
-    wait --> pick_facts : event: resume
-    wait --> reconcile_pass : event: moved
-    wait --> failure : event: redispatch
-    wait --> rotation_end : event: end, vars.DISCIPLINE: {"is_set":true}
-    wait --> release_roadmap_stopped : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
-    wait --> checks_facts : event: checks
-    wait --> done_succeeded : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
+    wait --> resume_read : event: director-hold
+    wait --> resume_read : event: report
+    wait --> resume_read : event: progress
+    wait --> resume_read : event: leg
+    wait --> resume_read : event: quiet
+    wait --> resume_read : event: decision
+    wait --> resume_read : event: deferral
+    wait --> resume_read : event: merged
+    wait --> resume_read : event: misbehavior
+    wait --> resume_read : event: retire
+    wait --> resume_read : event: off-path
+    wait --> resume_read : event: answer, evidence.decision: present, evidence.round: present
+    wait --> resume_read : event: evidence, evidence.decision: present
+    wait --> resume_read : event: raise
+    wait --> resume_read : event: landed, vars.ROADMAP: {"is_set":true}
+    wait --> resume_read : event: failure, evidence.unit: present, vars.ROADMAP: {"is_set":true}
+    wait --> resume_read : event: resume
+    wait --> resume_read : event: moved
+    wait --> resume_read : event: redispatch
+    wait --> resume_read : event: end, vars.DISCIPLINE: {"is_set":true}
+    wait --> resume_read : event: end, gates.successor_kept.exists: false, vars.DISCIPLINE: {"is_set":false}
+    wait --> resume_read : event: checks
+    wait --> resume_read : event: end, gates.successor_kept.exists: true, vars.DISCIPLINE: {"is_set":false}
     wait_leg --> take_report : gates.leg_origin.exit_code: 0, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> origin_hold : gates.leg_origin.exit_code: 3, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
     wait_leg --> origin_hold : gates.leg_origin.exit_code: 4, gates.leg_result.disposition: resolved, gates.leg_result.source: promoted
@@ -501,6 +525,12 @@ stateDiagram-v2
     end note
     note left of report_questions
         gate: report_questions_verdict
+    end note
+    note left of resume_read
+        gate: resume_route
+    end note
+    note left of resume_read
+        gate: successor_kept
     end note
     note left of roadmap_close
         gate: roadmap_close_verdict

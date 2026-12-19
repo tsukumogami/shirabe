@@ -63,12 +63,24 @@
 # Who a reserved merge, close, release or teardown goes to follows the
 # coordinator's own grant, read fresh at this step: posture-read.sh
 # --session S --no-seal --detail (NEED_CHECK_POSTURE_READ names another
-# reader, for tests), bounded by NEED_POSTURE_SECONDS (15). When that read
-# fails, times out or leaves no detail, the posture sealed at the start,
-# coord/posture.json, is read instead, to route the need only: a narrowing
-# since the start isn't in it, so it never refuses one. When neither reads,
-# no grant is known and nothing is refused on it. Its grant_check is niwa's
-# `niwa authority check` answer.
+# reader, for tests), bounded by NEED_POSTURE_SECONDS (15). Its grant_check
+# is niwa's `niwa authority check` answer. The read, whatever it left, is
+# recorded on the run's authority entries and baseline with
+# authority-refresh.sh --from-detail, which asks niwa nothing more, so the
+# close and release reads made here reach record/authority.jsonl at no
+# extra read (bounded by NEED_RECORD_SECONDS, 4, and the budget; a record
+# that fails changes nothing here). When the read fails, times out or
+# leaves no detail, the latest read the baseline records,
+# coord/authority_read.json, is read instead, to route the need only: a
+# narrowing since that read isn't in it, so it never refuses one. Its
+# latest read maps onto the routing below: `bound` is a bound answer whose
+# dispatcher is the accepted read's parent, failed or skipped is a lookup
+# with no answer, and any other answered state is that answer. With no
+# baseline (a run in flight from before it, that hasn't read since), or one
+# that can't be read, a merge, close or release is reserved for a person
+# and the cell says so (`..., reserved for a person (no authority baseline
+# is recorded yet)`); nothing is refused on it. The start read sealed in
+# coord/posture.json is no longer read here.
 #
 # A teardown is read for the worker it tears down. Its need names a link;
 # the teardown verdict sealed for this session (teardown-handoff.sh read;
@@ -90,16 +102,18 @@
 # under its 30-second limit for an ordinary action, and kills it there,
 # leaving no verdict. So the reads that can run long share one budget,
 # NEED_CHECK_BUDGET_SECONDS (24), counted from the script's start: the
-# teardown verdict read, the fresh posture read, the raise (need-raise.sh,
-# NEED_RAISE_SECONDS, 10) and the recheck. Each is bounded by its own
-# seconds or by what the budget has left after keeping what comes after
-# it, whichever is less. The fresh posture read keeps the recheck's seconds
+# teardown verdict read, the fresh posture read, its record, the raise
+# (need-raise.sh, NEED_RAISE_SECONDS, 10) and the recheck. Each is bounded
+# by its own seconds or by what the budget has left after keeping what
+# comes after it, whichever is less. The fresh posture read keeps the recheck's seconds
 # and 2 more for the writes that follow; the verdict read, which runs
 # before the fresh read, keeps those and FRESH_FLOOR (2) more, so it never
 # leaves the fresh read it decides nothing to run in; the recheck and the
-# raise keep only the 2 for the writes. One with no second left isn't
-# run, and counts as one that failed: a fresh read that doesn't run leaves
-# the sealed posture, which never refuses; a verdict read that doesn't run
+# raise keep only the 2 for the writes, and the record keeps what the
+# fresh read keeps. One with no second left isn't run, and counts as one
+# that failed: a fresh read that doesn't run leaves the baseline's latest
+# read, which never refuses, and records nothing; a record that doesn't run
+# leaves the read unrecorded; a verdict read that doesn't run
 # leaves the teardown routed; a raise that doesn't run leaves the need
 # unbacked; a recheck that doesn't run drops nothing.
 #
@@ -120,8 +134,8 @@
 #                    so its escalation target is the person who started it:
 #                    `<step> <link>, for the person who started this run`,
 #                    raised in the question queue like any person's need.
-#   no answer        (skipped, niwa absent included, failed, or no
-#                    grant_check at all; shirabe#1744) the record's Run
+#   no answer        (skipped, niwa absent included, or failed;
+#                    shirabe#1744) the record's Run
 #                    `reports-to` row says whom the coordinator reports to: a
 #                    merge, close or release goes to the name it holds
 #                    (`<step> <link>, for <name> (reports-to)`), and the
@@ -212,7 +226,7 @@ RECHECK_S=${NEED_RECHECK_SECONDS:-8}
 # need, the report item); FRESH_FLOOR: the least the verdict read leaves the
 # fresh read it is made for (the header's time budget).
 WRITES_S=2 FRESH_FLOOR=2
-for v in "$BUDGET" "$RECHECK_S" "${NEED_POSTURE_SECONDS:-15}" "${NEED_TEARDOWN_SECONDS:-4}" "${NEED_RAISE_SECONDS:-10}"; do
+for v in "$BUDGET" "$RECHECK_S" "${NEED_POSTURE_SECONDS:-15}" "${NEED_TEARDOWN_SECONDS:-4}" "${NEED_RAISE_SECONDS:-10}" "${NEED_RECORD_SECONDS:-4}"; do
     [[ $v =~ ^[0-9]{1,4}$ ]] || { echo "$PROG: a time bound is a whole number of seconds: [$v]" >&2; exit 64; }
 done
 within() {
@@ -273,22 +287,56 @@ teardown_of() {
 }
 # posture [<dispatch id>]: the grant's detail into $T/posture.json, read fresh
 # (FRESH=1), for the worker the id names when one is given (--teardown-of),
-# else the sealed coord/posture.json (FRESH=0); empty when neither reads.
-FRESH=0
+# else the latest read the baseline records (FRESH=0, baseline_detail). RAN=1
+# when the fresh read was made, whatever it left.
+FRESH=0 RAN=0 NOBASE=
 posture() {
     local b
     b=$(within "${NEED_POSTURE_SECONDS:-15}" $((RECHECK_S + WRITES_S)))
-    if [ "$b" -gt 0 ] && dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
-            --session "$SESSION" --no-seal --detail "$T/fresh.json" ${1:+--teardown-of "$1"} < /dev/null > /dev/null 2> "$T/fresh.err" \
-        && jq -e '(.grant_check | type) == "object" and (.steps | type) == "object"' "$T/fresh.json" > /dev/null 2>&1; then
-        cp "$T/fresh.json" "$T/posture.json"
-        FRESH=1
-        return 0
+    if [ "$b" -gt 0 ]; then
+        RAN=1
+        if dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
+                --session "$SESSION" --no-seal --detail "$T/fresh.json" ${1:+--teardown-of "$1"} < /dev/null > /dev/null 2> "$T/fresh.err" \
+            && jq -e '(.grant_check | type) == "object" and (.steps | type) == "object"' "$T/fresh.json" > /dev/null 2>&1; then
+            cp "$T/fresh.json" "$T/posture.json"
+            FRESH=1
+            return 0
+        fi
     fi
-    echo "$PROG: the fresh posture read failed or timed out; reading the posture sealed at the start" >&2
-    # A missing or unreadable posture leaves koto's or jq's own message on
-    # stderr and no grant known.
-    "$KOTO" context get "$SESSION" coord/posture.json > "$T/posture.json" || : > "$T/posture.json"
+    echo "$PROG: the fresh posture read failed or timed out; routing from the latest read in coord/authority_read.json" >&2
+    baseline_detail
+}
+# baseline_detail: the baseline's latest read (coord/authority_read.json,
+# authority-refresh.sh's) as the detail the routing below reads, into
+# $T/posture.json: a bound latest read with the accepted read's parent, an
+# answered one with its state, a failed or skipped one with its how as the
+# why. With no baseline, or one that can't be read, the detail is empty and
+# NOBASE says which, for the cell.
+baseline_detail() {
+    : > "$T/posture.json"
+    "$KOTO" context exists "$SESSION" coord/authority_read.json > /dev/null 2>&1 \
+        || { NOBASE="no authority baseline is recorded yet"; return 0; }
+    "$KOTO" context get "$SESSION" coord/authority_read.json > "$T/base.json" 2> /dev/null \
+        && jq -ce '(.latest | objects | .lookup) as $l
+            | if $l == "answered" and .latest.state == "bound" then
+                {grant_check: ({lookup: "answered", state: "bound"} + (if (.accepted.parent | type) == "object" then {parent: .accepted.parent} else {} end))}
+              elif $l == "answered" then {grant_check: {lookup: "answered", state: (.latest.state // "unknown" | tostring)}}
+              elif $l == "failed" or $l == "skipped" then {grant_check: {lookup: $l, why: (.latest.how // "" | tostring)}}
+              else null end' "$T/base.json" > "$T/posture.json" 2> /dev/null \
+        || { : > "$T/posture.json"; NOBASE="the authority baseline can't be read"; }
+}
+# record_read: the fresh read, whatever it left, goes on the run's authority
+# entries and baseline (authority-refresh.sh --from-detail, which asks niwa
+# nothing more), bounded by NEED_RECORD_SECONDS (4) and what the budget has
+# left after keeping the recheck's and the writes' seconds. A side record: its
+# failure, or no time left for it, never changes the routing.
+record_read() {
+    local b
+    [ "$RAN" = 1 ] || return 0
+    b=$(within "${NEED_RECORD_SECONDS:-4}" $((RECHECK_S + WRITES_S)))
+    [ "$b" -gt 0 ] || return 0
+    dc_with_deadline "$b" dc_tree bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$T/fresh.json" \
+        < /dev/null > /dev/null 2>&1 || :
 }
 
 # The need comes from the state this visit was entered from: classify_report
@@ -324,14 +372,21 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     TD_ID=
     [ "$NSTEP" != teardown ] || TD_ID=$(teardown_of "$NTARGET") || TD_ID=
     posture "$TD_ID"
-    GC=$(jq -c '.grant_check | objects' "$T/posture.json") || GC=""
+    record_read
+    GC=$(jq -c '.grant_check | objects' "$T/posture.json" 2> /dev/null) || GC=""
     STATE=$(printf '%s' "$GC" | jq -r '.state // "" | strings')
     LOOKUP=$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')
-    if [ "$STATE" = bound ]; then
+    if [ -n "$NOBASE" ]; then
+        # No read to route from: the fresh one failed and the run holds no
+        # baseline (a run in flight from before the baseline, that hasn't
+        # read since) or one that can't be read. A person's, saying so; a
+        # teardown or a way forward is a person's as it always was.
+        need_person_step "$2" || CELL="$CELL ($NOBASE)"
+    elif [ "$STATE" = bound ]; then
         # A step the grant holds is the session's own: refused here, so it is
         # taken rather than shown to anyone. Only a fresh read refuses: the
-        # posture sealed at the start predates any narrowing since, so it
-        # routes the need and never refuses it.
+        # baseline's latest read predates any narrowing since, so it routes
+        # the need and never refuses it.
         HELD=
         [ "$FRESH" != 1 ] \
             || HELD=$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)

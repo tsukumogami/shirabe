@@ -93,7 +93,7 @@ eq "the stored need checks against its seal" "$(koto context get "$S" coord/need
     "$(bash "$CL" check --session "$S" --state surface_check --sealed "$(printf '%s' "$OUT" | tr ' ' '\n' | sed -n 's/^keyseal:/sealed:/p')" --key coord/need.json)"
 check "reserved-step release https://github.com/acme/widgets/issues/40"
 eq "a reserved step on an issue link is accepted" "accepted reserved-step" "$(w)"
-eq "a reserved step's cell" "release https://github.com/acme/widgets/issues/40, reserved for a person" "$(cell)"
+eq "a reserved step's cell, in a run with no baseline" "release https://github.com/acme/widgets/issues/40, reserved for a person (no authority baseline is recorded yet)" "$(cell)"
 check "reserved-step merge acme/widgets#12"
 eq "a reserved step on owner/repo#n is accepted" "accepted reserved-step" "$(w)"
 check "access acme/secret"
@@ -125,14 +125,30 @@ OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>/dev/null)
 eq "the latest surface evidence is the one read" "refused" "$(w | cut -d' ' -f1)"
 bash "$HERE/need-check.sh" >/dev/null 2>&1; eq "no session is usage" 64 "$?"
 
-# Who a reserved step goes to follows the coordinator's own grant answer, as
-# posture-read.sh stored it (the fresh read fails here, so the sealed posture
-# is read). checkp <posture.json or -> <need>: check with it.
+# Who a reserved step goes to follows the coordinator's own grant answer. The
+# fresh read fails here, so the latest read the baseline records
+# (coord/authority_read.json) routes it. as_base: a posture detail on stdin
+# as the baseline authority-refresh.sh writes for that read; input that isn't
+# a detail is passed through as it is.
+as_base() {
+    local d
+    d=$(cat)
+    jq -ce '(.grant_check // {}) as $g | "2026-09-26T07:00:00Z" as $at
+        | if $g.lookup == "answered" and $g.state == "bound" then
+            {accepted: ({read_at: $at, state: "bound", held: [($g.grant // [])[] | {authority: .}], level: ($g.level // "")}
+                        + (if $g.parent then {parent: $g.parent} else {} end)),
+             latest: {read_at: $at, lookup: "answered", state: "bound"}}
+          elif $g.lookup == "answered" then {latest: {read_at: $at, lookup: "answered", state: $g.state}}
+          elif $g.lookup == "failed" or $g.lookup == "skipped" then {latest: {read_at: $at, lookup: $g.lookup, how: $g.why}}
+          else null end' <<<"$d" 2>/dev/null || printf '%s' "$d"
+}
+# checkp <posture detail or -> <need>: check with that read as the baseline's
+# latest; - is a run with no baseline.
 checkp() {
     N=$((N + 1))
     S="coordinate-roadmap-feat-n$N-20260926T080000Z"
     log_new "$S" "$(roadmap_vars feat)"
-    [ "$1" = - ] || printf '%s' "$1" | koto context add "$S" coord/posture.json
+    [ "$1" = - ] || printf '%s' "$1" | as_base | koto context add "$S" coord/authority_read.json
     log_to "$S" start surface
     log_evidence "$S" surface "$(jq -nc --arg n "$2" '{surfaced: "blocker", need: $n}')"
     log_to "$S" surface surface_check
@@ -155,9 +171,11 @@ eq "an unusable dispatch record: a person's, as before" "close acme/widgets#34, 
 checkp '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN"}}' "reserved-step close #34"
 eq "no lookup: a person's, as before" "close #34, reserved for a person" "$(cell)"
 checkp - "reserved-step close #34"
-eq "no posture key: a person's, as before" "close #34, reserved for a person" "$(cell)"
+eq "no baseline: a person's, naming the missing baseline" "close #34, reserved for a person (no authority baseline is recorded yet)" "$(cell)"
 checkp 'not json' "reserved-step close #34"
-eq "an unreadable posture key: a person's, as before" "0 close #34, reserved for a person" "$RC $(cell)"
+eq "an unreadable baseline: a person's, saying so" "0 close #34, reserved for a person (the authority baseline can't be read)" "$RC $(cell)"
+checkp '{"accepted":{"state":"bound"}}' "reserved-step close #34"
+eq "a baseline with no latest read: a person's, as unreadable" "close #34, reserved for a person (the authority baseline can't be read)" "$(cell)"
 
 # When the grant lookup couldn't run, the record's Run reports-to row names
 # whom the step goes to. checkr <posture.json or -> <reports-to value or -> <need>
@@ -166,7 +184,7 @@ checkr() {
     N=$((N + 1))
     S="coordinate-roadmap-feat-n$N-20260926T080000Z"
     found_session "$S" "$(roadmap_vars feat)"
-    [ "$1" = - ] || printf '%s' "$1" | koto context add "$S" coord/posture.json
+    [ "$1" = - ] || printf '%s' "$1" | as_base | koto context add "$S" coord/authority_read.json
     if [ "$2" = - ]; then
         seed_session "$S" "$(record_json roadmap feat | jq -c --argjson h "${4:-[]}" '.holdings = $h')"
     else
@@ -186,7 +204,8 @@ eq "  ... and the stored need says it was routed by reports-to" "reports-to" \
 checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' "director at director-a" "reserved-step release #40"
 eq "lookup failed, a reports-to row: the release goes there too" "release #40, for director (reports-to)" "$(cell)"
 checkr - "director at director-a" "reserved-step close #34"
-eq "no posture key, a reports-to row: the close goes there" "close #34, for director (reports-to)" "$(cell)"
+eq "no baseline, a reports-to row: still a person's, naming the missing baseline" \
+    "close #34, reserved for a person (no authority baseline is recorded yet)" "$(cell)"
 checkr "$SKIPPED" - "reserved-step merge #12"
 eq "lookup skipped, no reports-to row: a person's, saying the lookup was skipped" \
     "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
@@ -294,25 +313,25 @@ eq "  ... and a report item for the dispatcher it was routed to, nothing raised"
 fresh "$(jq -c '.steps.merge.source = "workspace"' <<<"$HELD_MERGE")"
 checkp "$BOUND" "reserved-step merge #12"
 eq "bound, merge permitted by settings alone: not held, to the dispatcher" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
-# The fresh read is what counts: a sealed start that said bound and held is
-# overruled by a fresh read that says not held. The sealed read routes and
-# never refuses: a narrowing since the start isn't in it, so a merge it holds
-# still goes to the dispatcher rather than being refused and lost.
+# The fresh read is what counts: a baseline that said bound is overruled by
+# a fresh read that says not held. The baseline routes and never refuses: a
+# narrowing since its read isn't in it, so a merge goes to the dispatcher
+# rather than being refused and lost.
 unset FRESH_DETAIL
 : > "$SHIRABE_LOG"; checkp "$HELD_MERGE" "reserved-step merge #12"
-eq "the fresh read failed: the sealed posture's held merge is not refused, it is routed" \
+eq "the fresh read failed: the baseline's bound read doesn't refuse a merge, it routes it" \
     "0 accepted reserved-step|merge #12, for dispatcher ws+lead-coord" "$RC $(w)|$(cell)"
 eq "  ... with a report item for the dispatcher, nothing raised" "0 dispatcher ws+lead-coord" "$(raised) $(items | jq -r '.[0].for')"
 grep -q "fresh posture read failed or timed out" "$T/err" && ok "  ... saying the fresh read failed" || bad "  ... saying the fresh read failed" "$(cat "$T/err")"
 fresh "$(jq -c '.steps.merge.verdict = "deny"' <<<"$HELD_MERGE")"
 checkp "$HELD_MERGE" "reserved-step merge #12"
-eq "a fresh read that no longer holds the merge beats a sealed one that did" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+eq "a fresh read that no longer holds the merge beats the baseline's" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
 fresh "$HELD_MERGE"; export FRESH_SLEEP=3 NEED_POSTURE_SECONDS=1
 checkp "$BOUND" "reserved-step merge #12"
-eq "a fresh read past its time bound: the sealed posture, which holds nothing, routes it" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
+eq "a fresh read past its time bound: the baseline's latest read routes it" "0 merge #12, for dispatcher ws+lead-coord" "$RC $(cell)"
 unset FRESH_SLEEP NEED_POSTURE_SECONDS FRESH_DETAIL
 checkp - "reserved-step merge #12"
-eq "neither read: nothing is refused on it" "0 merge #12, reserved for a person" "$RC $(cell)"
+eq "neither read: nothing is refused on it" "0 merge #12, reserved for a person (no authority baseline is recorded yet)" "$RC $(cell)"
 # A held step only counts under a bound answer.
 fresh "$(jq -c '.grant_check = {lookup: "skipped", why: "CLAUDE_CODE_SESSION_ID is not set"}' <<<"$HELD_MERGE")"
 checkp - "reserved-step merge #12"
@@ -551,6 +570,135 @@ checkr - "director at director-a" "reserved-step teardown #12"
 eq "niwa absent: a teardown stays a person's" "teardown #12, reserved for a person []" "$(cell) $(items)"
 eq "  ... the stored need byte for byte" '{"kind":"reserved-step","argument":"teardown #12","cell":"teardown #12, reserved for a person","question":"coord-sid/000000000007"}' "$(koto context get "$S" coord/need.json)"
 unset FRESH_DETAIL
+
+echo "== the fresh read is recorded, and a failed one routes from the latest read =="
+# These sessions hold a record, so authority-refresh.sh can write the run's
+# entries. newb [<reports-to value>]: a found session with its record;
+# runb <need>: its latest surface evidence names the need, then the check.
+newb() {
+    N=$((N + 1))
+    S="coordinate-roadmap-feat-n$N-20260926T080000Z"
+    found_session "$S" "$(roadmap_vars feat)"
+    if [ -z "${1:-}" ]; then
+        seed_session "$S" "$(record_json roadmap feat)"
+    else
+        seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$1" '.run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
+    fi
+}
+runb() {
+    log_to "$S" reconcile surface
+    log_evidence "$S" surface "$(jq -nc --arg n "$1" '{surfaced: "blocker", need: $n}')"
+    log_to "$S" surface surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+}
+# baseline_from <detail json>: the baseline written by the real writer, from a
+# read already made.
+baseline_from() {
+    printf '%s' "$1" > "$T/seed-read.json"
+    bash "$HERE/authority-refresh.sh" --session "$S" --from-detail "$T/seed-read.json" > /dev/null 2>&1
+}
+entries() { koto context get "$S" record/authority.jsonl 2>/dev/null; }
+nentries() { entries | grep -c . | tr -d ' '; }
+
+# The fresh read here is the real posture-read.sh over a niwa double that
+# counts its calls: a session bound with close-issue (niwa's since on it) and
+# merge-pr at level autonomous.
+GW="$T/gate-ws"; GI="$GW/inst"; ND="$T/niwa-double"
+mkdir -p "$GW/.niwa" "$GI/.niwa" "$GI/.claude" "$ND"
+: > "$GW/.niwa/workspace.toml"; printf '{}' > "$GI/.niwa/instance.json"
+cat > "$ND/niwa" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$ND/calls"
+cat "$ND/answer.json"
+EOF
+jq -nc '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping", dispatch_id: "dispatch-under-test",
+         parent: {dispatch_id: "dispatch-of-lead", instance: "ws+lead-coord"},
+         grant: [{authority: "merge-pr", sources: ["dispatch"], since: "2026-09-26T05:00:00Z"},
+                 {authority: "close-issue", sources: ["dispatch"], since: "2026-09-26T06:30:00Z"}],
+         level: "autonomous", points: [("merge-pr", "close-issue", "cut-release") | {point: ., decider: "session", author_exclusion: "off"}]}' \
+    > "$ND/answer.json"
+cat > "$T/real-posture" <<EOF
+#!/usr/bin/env bash
+CLAUDE_CODE_SESSION_ID=session-under-test PATH="$ND:\$PATH" exec bash "$HERE/posture-read.sh" --instance-root "$GI" --workspace-root "$GW" "\$@"
+EOF
+chmod +x "$ND/niwa" "$T/real-posture"
+calls() { [ -f "$ND/calls" ] && grep -c '^authority check' "$ND/calls" | tr -d ' ' || echo 0; }
+
+newb
+baseline_from "$(jq -nc '{grant_check: {lookup: "answered", state: "bound", level: "autonomous",
+    held: [{authority: "merge-pr", since: "2026-09-26T05:00:00Z"}], parent: {instance: "ws+lead-coord"}}}')"
+B0=$(nentries)
+rm -f "$ND/calls"
+NEED_CHECK_POSTURE_READ="$T/real-posture" runb "reserved-step close acme/widgets#34"
+eq "a reserved close the fresh read holds: the session's own step" "0 own-step" "$RC $(w | cut -d' ' -f1)"
+echo "recorded fresh read:"; entries | tail -n +$((B0 + 1)) | sed 's/^/    /'
+eq "  ... the read is recorded: close-issue gained, with niwa's since" "gained close-issue 2026-09-26T06:30:00Z" \
+    "$(entries | tail -n +$((B0 + 1)) | jq -r '"\(.kind) \(.authority) \(.since)"')"
+eq "  ... and the baseline accepts it" "merge-pr,close-issue answered" \
+    "$(koto context get "$S" coord/authority_read.json | jq -r '"\([.accepted.held[].authority] | join(",")) \(.latest.lookup)"')"
+echo "niwa authority check calls for the step: $(calls)"
+eq "  ... one niwa authority check for the whole step" 1 "$(calls)"
+B1=$(nentries); rm -f "$ND/calls"
+NEED_CHECK_POSTURE_READ="$T/real-posture" runb "reserved-step close acme/widgets#34"
+eq "the same read again: recorded, no entry appended, one niwa call" "own-step $B1 1" "$(w | cut -d' ' -f1) $(nentries) $(calls)"
+
+# The fresh read fails (the stand-in with no FRESH_DETAIL): the baseline's
+# latest read routes the step, and the start read in coord/posture.json, not
+# bound, is never read.
+unset FRESH_DETAIL
+newb
+printf '%s' "$ROOT" | koto context add "$S" coord/posture.json
+baseline_from "$BOUND"
+: > "$SHIRABE_LOG"; runb "reserved-step merge acme/widgets#12"
+echo "bound cell: $(cell)"
+eq "the fresh read failed, latest bound: the merge goes to the accepted read's dispatcher" \
+    "0 merge acme/widgets#12, for dispatcher ws+lead-coord" "$RC $(cell)"
+eq "  ... nothing raised, a report item for that dispatcher" "0 dispatcher ws+lead-coord" "$(raised) $(items | jq -r '.[0].for')"
+eq "  ... and the failed read is recorded as unreadable, the accepted read kept" "unreadable failed bound" \
+    "$(entries | tail -n 1 | jq -r .kind) $(koto context get "$S" coord/authority_read.json | jq -r '"\(.latest.lookup) \(.accepted.state)"')"
+grep -q "routing from the latest read in coord/authority_read.json" "$T/err" \
+    && ok "  ... saying it routes from the baseline" || bad "  ... saying it routes from the baseline" "$(cat "$T/err")"
+# The next step's fresh read fails too: the latest read is now the failed one.
+runb "reserved-step merge acme/widgets#13"
+echo "failed cell (no reports-to row): $(cell)"
+eq "latest failed, no reports-to row: a person's, saying the lookup failed" \
+    "0 merge acme/widgets#13, reserved for a person (the grant lookup failed)" "$RC $(cell)"
+newb "director at director-a"
+baseline_from '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}'
+runb "reserved-step release #40"
+echo "failed cell (a reports-to row): $(cell)"
+eq "latest failed, a reports-to row: the release goes to the name it holds" "0 release #40, for director (reports-to)" "$RC $(cell)"
+newb "director at director-a"
+baseline_from '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set"}}'
+runb "reserved-step teardown #12"
+eq "latest skipped, a reports-to row: a teardown stays a person's" "teardown #12, reserved for a person" "$(cell)"
+newb
+baseline_from "$ROOT"
+: > "$SHIRABE_LOG"; runb "reserved-step close #34"
+echo "not-bound cell: $(cell)"
+eq "latest answered, not bound: a root coordinator's, for the person who started it" \
+    "0 close #34, for the person who started this run" "$RC $(cell)"
+eq "  ... raised for that person" "1" "$(raised)"
+newb
+baseline_from '{"grant_check":{"lookup":"answered","state":"record-unusable","grant":[]}}'
+runb "reserved-step merge #12"
+eq "latest answered, an unusable record: a person's" "merge #12, reserved for a person" "$(cell)"
+newb "director at director-a"
+printf '%s' "$BOUND" | koto context add "$S" coord/posture.json
+runb "reserved-step merge #12"
+echo "missing-baseline cell: $(cell)"
+eq "no baseline, though the start read was bound: a person's, naming the missing baseline" \
+    "0 merge #12, reserved for a person (no authority baseline is recorded yet)" "$RC $(cell)"
+for need in "reserved-step teardown #12|teardown #12, reserved for a person" \
+    "reserved-step transition coordinate-manager-a-20260926T080000Z verification|transition coordinate-manager-a-20260926T080000Z past verification, reserved for a person" \
+    "reserved-step host /srv/ws/instance-3|host /srv/ws/instance-3, reserved for a person"; do
+    newb "director at director-a"; runb "${need%%|*}"
+    eq "no baseline: ${need%%|*} stays a person's, as today" "${need#*|}" "$(cell)"
+done
+newb
+baseline_from "$BOUND"
+runb "reserved-step host /srv/ws/instance-3"
+eq "latest bound: a host change stays a person's" "host /srv/ws/instance-3, reserved for a person" "$(cell)"
 
 tokens_ok need-check
 done_tests need-check
