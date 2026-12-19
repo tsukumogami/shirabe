@@ -89,7 +89,8 @@
 #           nothing.
 #   cut     for a step of the current worktrees group: makes (or finds again)
 #           the step's worktree and branch at the shared branch's head and
-#           binds the step's child to it with `koto session rebind`. The
+#           sets the step's child to run in it with `koto session update
+#           --execution-dir`. The
 #           owning session commits a step's PLAN entry before it cuts the
 #           step, so the entry is in the step's tree. Prints worktree=,
 #           branch= and cut=new|reused. The worktree is
@@ -259,14 +260,14 @@ round_done() {
     return 0
 }
 
-# release <session> <step>: bind the child back to the checkout and remove the
+# release <session> <step>: set the child back to run in the checkout and remove the
 # step's worktree. Neither failing undoes a landing.
 release() {
     local wt top
     wt=$(field_of "$2" cut worktree)
     top=$(git rev-parse --show-toplevel) || return 0
-    koto session rebind "$1.$2" --to "$top" >/dev/null \
-        || echo "step-group: warning: could not bind $1.$2 back to $top" >&2
+    koto session update "$1.$2" --execution-dir "$top" >/dev/null \
+        || echo "step-group: warning: could not set $1.$2 back to run in $top" >&2
     [ -d "$wt" ] || return 0
     git worktree remove "$wt" \
         || echo "step-group: warning: left the worktree $wt in place" >&2
@@ -404,8 +405,8 @@ cmd_cut() {
         fi
     fi
     wt=$(CDPATH='' cd -- "$wt" && pwd -P) || die 2 "the worktree $wt is not a directory"
-    koto session rebind "$session.$step" --to "$wt" >/dev/null \
-        || die 2 "could not bind $session.$step to $wt"
+    koto session update "$session.$step" --execution-dir "$wt" >/dev/null \
+        || die 2 "could not set $session.$step to run in $wt"
     if [ "$(state_of "$step")" != cut ] || [ "$(field_of "$step" cut worktree)" != "$wt" ]; then
         append "$session" "$(jq -nc --arg s "$step" --arg wt "$wt" --arg b "$branch" --arg base "$base" \
             --arg at "$(now)" '{event: "cut", step: $s, worktree: $wt, branch: $b, base: $base, at: $at}')"
