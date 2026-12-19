@@ -301,21 +301,34 @@ launch arguments the gained case passes.
 ### Step 6: the skill's prose describes the resume read, the gate-table deny and the record
 
 **Goal**: The skill's own documents say what the run now does: it reads on
-every resume, names a gate-table deny before a step, records what it holds
-and since when, routes from the baseline, reads fresh before an
-authority-passing dispatch, and falls back to the settings reading on an
-unreadable read while saying so.
+every resume (through `resume_read`), names a gate-table deny before a step,
+records what it holds and since when, routes a held step from the baseline
+`coord/authority_read.json`, reads fresh before an authority-passing dispatch
+(`dispatch-worker.sh`, recorded with `authority-refresh.sh --from-detail`),
+and falls back to the settings reading on an unreadable read while saying so.
 
 **Acceptance Criteria**:
 - [ ] `references/state-keys.md` documents `coord/authority_read.json`,
-  `record/authority.jsonl` with each entry kind, and `resume_event`, and
-  names `authority-refresh.sh` as the entries' only writer.
+  `record/authority.jsonl` with each entry kind, and `resume_event` and
+  `resume_unit`, and names `authority-refresh.sh` as the entries' only
+  writer, with `resume_read` in `coordinate.md`, `reconcile-pass.sh`,
+  `land-check.sh`, `land-merge.sh`, `need-check.sh` and `dispatch-worker.sh`
+  as the callers that hand it a read.
 - [ ] `references/loop.md`'s account of the wait says a resume passes
-  through `resume_read`, which reads once, and that the notice is never
-  parsed.
+  through `resume_read`, which reads once, that an idle tick at `wait` reads
+  nothing, and that the notice is never parsed.
 - [ ] `SKILL.md` says a step the gate table denies is handed over naming the
-  table, and that a failed read falls back to the settings reading and shows
-  in the progress view.
+  table, that a failed read falls back to the settings reading and shows in
+  the progress view, and that a dispatch passing `own` or a named grant reads
+  fresh first and is refused before launch on a failed read or on a named
+  authority a bound read lacks.
+- [ ] The prose says a dispatch with no grant, or a niwa without `--grant`,
+  makes no fresh read and records no entry.
+- [ ] `coordinate.md`'s dispatch directive says what the run does when
+  `dispatch-worker.sh` refuses a dispatch for a failed read or for a named
+  authority the read lacks. If that change moves the template's structure or
+  its gate scripts digest, `coordinate.compat.json` is re-recorded and
+  `scripts/check-template-compat.sh --base-table` against main's table holds.
 - [ ] No document under `skills/coordinate/` still says `need-check.sh` or
   `dispatch-worker.sh` reads the grant from `coord/posture.json`, or that
   niwa never changes a running session's grant.
@@ -324,14 +337,21 @@ unreadable read while saying so.
   instruction to read `.niwa/authority.json`.
 
 **Check**: Run `scripts/check-skill.sh --changed coordinate` and see it
-pass; quote the `rg` searches for `coord/posture.json` and `never changes`
-under `skills/coordinate/references/` and `SKILL.md` coming back empty.
+pass (or, if it hits its time limit with every suite run and none failing,
+take the hosted-of-record route). Quote the `rg` searches for
+`coord/posture.json` and `never changes` under `skills/coordinate/references/`
+and `SKILL.md` coming back with no hit about the grant. SKILL.md's "it never
+changes it", about a successor's role, and `teardown-agent.md`'s "never
+changes its exit code" are not about the grant.
 
 **Dependencies**: Step 3, Step 4, Step 5
 
 **Files**: `skills/coordinate/SKILL.md`,
 `skills/coordinate/references/loop.md`,
-`skills/coordinate/references/state-keys.md`
+`skills/coordinate/references/state-keys.md`,
+`skills/coordinate/koto-templates/coordinate.md` (the dispatch directive only),
+`skills/coordinate/koto-templates/coordinate.compat.json` (only if the
+template change moves it)
 
 ## Implementation Sequence
 
