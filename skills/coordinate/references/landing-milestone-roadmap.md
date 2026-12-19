@@ -31,21 +31,42 @@ goes to `milestone_verdict`, where you check the shipped work against each
 Evidence clause and record the verdict. Until that verdict's roadmap edit is
 confirmed, pick never offers the milestone and dependents stay blocked.
 
+With held pull requests on (`SHIRABE_HELD_PR`) and the roadmap naming an
+issue, the roadmap has a held pull request of its own: a draft on
+`docs/roadmap-<n>` that closes the roadmap's issue, opened at
+`roadmap_held_take`. The milestones' held pull requests and their verdict
+edits keep merging to the default branch while it's open, as above. The
+roadmap's own pull request carries only the move to Done, and it merges
+after them, at `roadmap_held_close`, once every milestone closes and every
+sub-issue of the roadmap's issue is closed. It merges through
+`skills/execute/scripts/merge-exec.sh`, the repository's one merge call,
+pinned to the head close-out checked, and only under the run's merge grant;
+without the grant, or with the merge refused, it's left ready and the run
+stops at `roadmap_held_blocked` until the person who merges roadmap changes
+merges it. Before each dispatch,
+`roadmap_held_check` brings its branch up to date with the default branch
+through GitHub's update-branch, so it never meets a conflict of its own.
+
 ## The milestone's issue follows the confirmed verdict
 
-When the milestone has an issue recorded (`**Issue:** owner/repo#n`), the
-merge of the pull request that carries its work closes that issue through
-its closing keyword. That close isn't the verdict, so nothing reopens it
-while the verdict is owed: `roadmap-issues.sh check` reports the milestone
-as `awaiting-verdict <tag> <issue>`, which is agreement, not drift.
+When the milestone has an issue recorded (`**Issue:** owner/repo#n`), that
+issue lives in the roadmap's repository, as a sub-issue of the roadmap's
+issue. The worker's brief doesn't name it, so the merge of the pull request
+that carries the milestone's work, in whatever repository the work lands,
+leaves it open. The issue closes when the confirmed verdict's sync acts on
+it, below, or when a pull request in the roadmap's repository closes it.
+That second kind of close isn't the verdict, so nothing reopens it while
+the verdict is owed: `roadmap-issues.sh check` reports the milestone as
+`awaiting-verdict <tag> <issue>`, which is agreement, not drift.
 
 `roadmap-status.sh --confirm "<tag>"` moves the issue in the same run that
 removes the verdict's row, and prints one line for it before the session's
 name. A verified verdict, or Done, Completed or Verified on the default
-branch, leaves the merge-closed issue closed as completed (`unchanged
-<issue>`) or closes one no pull request closed (`closed <issue>
-completed`). Dropped closes it as not planned (`closed <issue>
-not-planned`), changing the reason when the merge closed it as completed.
+branch, closes the issue as completed (`closed <issue> completed`), or
+leaves one a pull request in the roadmap's repository already closed as
+completed (`unchanged <issue>`). Dropped closes it as not planned (`closed
+<issue> not-planned`), changing the reason when a pull request closed it as
+completed.
 A changes-needed verdict or a reopen leaves the milestone In progress, and
 its issue reopens (`reopened <issue>`).
 

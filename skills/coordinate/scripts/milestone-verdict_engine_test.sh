@@ -35,7 +35,7 @@
 #      does; merge_confirm, a check that passes straight through, is rendered
 #      from the compiled template the same way.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/milestone-verdict_engine_test.sh
 set -uo pipefail
@@ -44,7 +44,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
@@ -168,7 +168,7 @@ EOF
 MV=$(cat "$T/mv.md")
 # MV1's holding is merged and waiting for its teardown, as is Feature 1's on
 # the feature run below: each worker has finished, its one Claude job on this
-# host stopped (DC_CLAUDE_HOME, dispatch-common.sh dc_topic_stopped;
+# host stopped (DC_CLAUDE_HOME, worker-join.sh wj_jobs_finished;
 # shirabe#2080).
 export DC_CLAUDE_HOME="$T/claude"
 # A seeded job's listing row (dispatch-common.sh dc_job_row) comes from a

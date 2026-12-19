@@ -444,7 +444,7 @@ calls or sources a removed name changes: about forty today, among them
 `board-lib.sh` (and through it `land-check.sh` and `land-merge.sh`),
 `board-record.sh`, `start-check.sh`, `pause-read.sh`, `merged-facts.sh`, the
 `reconcile-*`, `report-*` and `decision-*` scripts, `dispatch-worker.sh`,
-`dispatch-common.sh`, `wait-target.sh`, `teardown-verdict.sh`, `pick-facts.sh`,
+`dispatch-common.sh`, `wait-target.sh`, `pick-facts.sh`,
 `roadmap-status.sh` and `coordinate-open.sh`. The rename's change takes the list
 from `grep -l` over the removed names at its base commit, so nothing is missed
 by a list written earlier.
@@ -598,7 +598,7 @@ units of work; the roadmap at the default branch and the roadmap pull requests
 merge-last gate's reads; the worker's handoff comment on its merged pull
 request; and the outward entries posted on the items above (R15). The scripts
 that read these (`board-verdict.sh`, `panel-evidence.sh`, `squash-message.sh`,
-`github-refs.sh`, `teardown-inventory.sh`, `merge-confirm.sh`,
+`github-refs.sh`, `merge-confirm.sh`,
 `merged-facts.sh`, `teardown-handoff.sh`) change only where they called a
 record script.
 
@@ -966,3 +966,11 @@ the directory.
   directory with one call site, so its removal is a deletion.
 - `roadmap-status.sh` pushes the progress commit before it reports, so the pull
   request is never handed over without it.
+
+## Amendment — coordinator teardown question
+
+The instance teardown this design sits beside asks niwa (`niwa cleanup --json`)
+and reads no inventory of its own: `teardown-inventory.sh`, `teardown-verdict.sh`
+and the `promote` state are gone, and no teardown outcome goes to a person.
+`DESIGN-coordinator-teardown-question.md` carries the reasoning. The record rows
+the teardown clears are unchanged.

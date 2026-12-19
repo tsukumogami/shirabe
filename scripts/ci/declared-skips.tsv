@@ -1,0 +1,68 @@
+# declared-skips.tsv -- the suites CI expects to skip themselves, and why.
+#
+# A suite skips itself through suite_skip (scripts/lib/suite-skip.sh): it
+# prints `SUITE-SKIPPED: <reason>` and exits 87, and every launcher reports it
+# as `self-skipped`. With CI set and not empty, a skip no row here declares
+# fails the run. A declared one is reported as `self-skipped (declared)` and
+# never fails. scripts/lib/suite-run.sh reads this file (its header,
+# "Declarations").
+#
+# One row per declaration, four tab-separated fields, none empty:
+#
+#   <scope>  <suite>  <expected-reason>  <why>
+#
+#   scope            where the declaration holds: a CI list's path from the
+#                    repository root (scripts/ci/<name>.list), a bash-floor
+#                    list's path (scripts/bash-floor/<suite>.list), or
+#                    check-skill:<skill> for scripts/check-skill.sh's run of
+#                    that skill's suites and for
+#                    skills/coordinate/scripts/run-tests.sh's whole run
+#   suite            the entry's name for a CI list; the suite's path from
+#                    the repository root otherwise
+#   expected-reason  a fixed string the suite's SUITE-SKIPPED: reason must
+#                    start with: the same suite skipping for another reason
+#                    is undeclared
+#   why              why CI is expected to skip it
+#
+# A row with an empty field, a column count other than four, or a scope that
+# names no existing list (and isn't check-skill:<skill>) makes every launcher
+# exit 2, naming the row. A declared suite that ran in its scope gets a
+# `stale declaration: <scope> <suite>` line and keeps its result.
+#
+# Each row switches off the skip guarantee for one suite in one scope: review
+# a change here as a change to test policy.
+#
+# A skip CI never sees gets no row: a row whose suite runs only prints a
+# stale declaration. skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh
+# has none for that reason. Its CI-only skip fires only when CI is unset, so
+# no CI run takes it, and its no-takeover skip fires only on a koto without
+# `init --supersede`, while the entry floor (scripts/assert-koto-floor.sh,
+# 0.49.0) has both --continues and --supersede, so entry-floor-coordinate runs
+# it in full. If the floor drops below a koto with those flags, that skip
+# needs a check-skill:coordinate row here.
+scripts/bash-floor/execute.list	skills/execute/scripts/settled-branch-record_test.sh	koto not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/execute.list	skills/execute/scripts/terminal-retention_test.sh	koto not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/execute.list	skills/execute/scripts/execute-template-structure_test.sh	koto not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/execute.list	skills/execute/scripts/park-walk_test.sh	koto is not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/execute.list	skills/execute/scripts/execute-coordinated-engine_test.sh	koto not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/execute.list	skills/execute/scripts/execute-coordinated-move-engine_test.sh	koto not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/scope.list	skills/scope/scripts/resolve-intent_test.sh	koto not on PATH	the macOS bash 3.2 floor runs scope.list (check-scope-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate and build-and-test run this suite with koto
+scripts/bash-floor/scope.list	skills/scope/scripts/check-recorded-intent_test.sh	koto not on PATH	the macOS bash 3.2 floor runs scope.list (check-scope-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate and build-and-test run this suite with koto
+scripts/bash-floor/scope.list	skills/scope/scripts/resume-probe_test.sh	koto or jq not on PATH	the macOS bash 3.2 floor runs scope.list (check-scope-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate and build-and-test run this suite with koto
+scripts/bash-floor/scope.list	skills/scope/scripts/scope-check-exit_test.sh	koto is not on PATH	the macOS bash 3.2 floor runs scope.list (check-scope-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate and build-and-test run this suite with koto
+scripts/bash-floor/scope.list	skills/scope/scripts/decide-first-routes_test.sh	koto is not on PATH	the macOS bash 3.2 floor runs scope.list (check-scope-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate and build-and-test run this suite with koto
+scripts/bash-floor/scope.list	scripts/doc-criteria_test.sh	koto is not on PATH	the macOS bash 3.2 floor runs scope.list (check-scope-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate and build-and-test run this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/retry-clearing_test.sh	koto not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/finalization-shape_test.sh	koto not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/check-pre-pr-referents_test.sh	koto not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/scrutiny-decider-routes_test.sh	koto not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/red-first-routes_test.sh	koto not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/test-change-routes_test.sh	koto not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/decide-first-gate_test.sh	koto is not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/decide-first-routes_test.sh	koto is not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/bash-floor/work-on.list	skills/work-on/scripts/setup-plan-backed-baseline_test.sh	koto, jq or git not on PATH	the macOS bash 3.2 floor runs work-on.list (check-work-on-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto
+scripts/ci/static-checks.list	unit-claim	koto is not on PATH	the static-checks job installs no koto, so the entry's last suite, work-on's take-release engine test, skips there; the work-on skill gate runs it with koto, through check-skill and its take-release script case
+scripts/ci/static-checks.list	unit-claim@coordinate-take-release	koto not on PATH	the static-checks job installs no koto, so coordinate's take-release engine test skips there; the coordinate skill gate runs it with koto, through check-skill and its take-release script case
+check-skill:scope	skills/scope/scripts/scope-check-exit_test.sh	shirabe is not on PATH	the macOS legs of check-skill-gate.yml's skill-gate-suites put no shirabe on PATH (only the Linux legs install the tree's build there), so this suite skips on the bash 3.2 floor; the Linux legs run it with shirabe on PATH
+check-skill:scope	skills/scope/scripts/scope-result_test.sh	shirabe not on PATH	the macOS legs of check-skill-gate.yml's skill-gate-suites put no shirabe on PATH (only the Linux legs install the tree's build there), so this suite skips on the bash 3.2 floor; the Linux legs run it with shirabe on PATH
+check-skill:scope	skills/scope/scripts/scope-substrate_test.sh	shirabe is not on PATH	the macOS legs of check-skill-gate.yml's skill-gate-suites put no shirabe on PATH (only the Linux legs install the tree's build there), so this suite skips on the bash 3.2 floor; the Linux legs run it with shirabe on PATH

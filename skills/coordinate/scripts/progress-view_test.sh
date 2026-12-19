@@ -2,12 +2,13 @@
 # progress-view_test.sh -- the progress table: four kinds of row in a fixed
 # order (Ready to merge in merge order, Blocked on you, Ongoing, Waiting to be
 # assigned in assignment order), a pull request as a clickable link, a session as inline
-# code, and no commit hash.
+# code, and no commit hash. A unit held or contested elsewhere is named on
+# one Held elsewhere line above the table and not queued.
 # Usage: bash skills/coordinate/scripts/progress-view_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 V="$HERE/progress-view.sh"
 F="$HERE/testdata/progress/pick.json"
 PASS=0 FAIL=0
@@ -56,8 +57,8 @@ grep -qF '| [#14](https://github.com/acme/widgets/pull/14) |' <<<"$OUT" \
 grep -qF '| merge 1 of 2 |' <<<"$OUT" && ok "a ready row says its merge position" || bad "a ready row says its merge position" "$OUT"
 grep -qF '| `plugin-sandbox` | [#14](https://github.com/acme/widgets/pull/14) | checks passed, ready to merge | merge 1 of 2 |' <<<"$OUT" \
     && ok "a ready row says its checks passed" || bad "a ready row says its checks passed" "$OUT"
-grep -qF '| blocked | credential: NPM_TOKEN |' <<<"$OUT" \
-    && ok "a blocked row says what it needs" || bad "a blocked row says what it needs" "$OUT"
+grep -qF '| blocked; not yet backed (no --queue session to read the question queue in) | credential: NPM_TOKEN |' <<<"$OUT" \
+    && ok "a blocked row says what it needs, and that no queue was read to back it" || bad "a blocked row says what it needs" "$OUT"
 grep -qF '| `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | scoping ahead |' <<<"$OUT" \
     && ok "an ongoing row carries its link and status" || bad "an ongoing row carries its link and status" "$OUT"
 # A merged row waiting for teardown: ongoing, merged, its worker torn down next.
@@ -164,7 +165,7 @@ eq_ "a reserved release still takes a pull request" "release acme/widgets#14, re
 for need in "reserved-step merge https://github.com/acme/widgets/releases" \
     "reserved-step close https://github.com/acme/widgets/releases/tag/v1.4.0" \
     "reserved-step teardown https://github.com/acme/widgets/releases"; do
-    refused "a releases link goes with a release only: [$need]" "reserved-step names a pull request or an issue" \
+    refused "a releases link goes with a release only: [$need]" "names a pull request or an issue" \
         --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=$need" "$F"
 done
 for need in "reserved-step release https://github.com/acme/widgets/releases/tag/" \
@@ -177,15 +178,34 @@ for need in "reserved-step release https://github.com/acme/widgets/releases/tag/
         "reserved-step release names a pull request, an issue, the releases page or a release tag" \
         --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=$need" "$F"
 done
-# A coordinator bound to its dispatch hands a reserved merge, close or
-# release to its dispatcher, never to a person; a teardown stays a person's.
+# A coordinator bound to its dispatch hands a reserved merge, close, release
+# or teardown to its dispatcher, its escalation target, never to a person; a
+# forced transition and a host change stay a person's.
 MO=(--merge-order plugin-sandbox,plugin-manifest --dispatcher lead-1a2b3c4d)
 eq_ "bound: a reserved close goes to the dispatcher" "close https://github.com/acme/widgets/issues/34, for dispatcher lead-1a2b3c4d" \
     "$(needcell 'reserved-step close https://github.com/acme/widgets/issues/34')"
 eq_ "bound: a reserved release by its tag goes to the dispatcher" "release https://github.com/acme/widgets/releases/tag/v1.4.0, for dispatcher lead-1a2b3c4d" \
     "$(needcell 'reserved-step release https://github.com/acme/widgets/releases/tag/v1.4.0')"
-eq_ "bound: a teardown stays a person's" "teardown #34, reserved for a person" "$(needcell 'reserved-step teardown #34')"
+eq_ "bound: a teardown goes to the dispatcher" "teardown #34, for dispatcher lead-1a2b3c4d" "$(needcell 'reserved-step teardown #34')"
+eq_ "bound: a teardown on a handoff comment goes to the dispatcher" \
+    "teardown https://github.com/acme/gadgets/pull/3#issuecomment-77, for dispatcher lead-1a2b3c4d" \
+    "$(needcell 'reserved-step teardown https://github.com/acme/gadgets/pull/3#issuecomment-77')"
+eq_ "bound: a host change stays a person's" "host /srv/ws/instance-3, reserved for a person" "$(needcell 'reserved-step host /srv/ws/instance-3')"
 eq_ "bound: other needs are worded as before" "credential: NPM_TOKEN" "$(needcell 'credential NPM_TOKEN')"
+# A manager nothing dispatched: its escalation target is the person who
+# started it, named in the cell.
+MO=(--merge-order plugin-sandbox,plugin-manifest --root)
+eq_ "root: a merge is for the person who started the run" "merge #14, for the person who started this run" "$(needcell 'reserved-step merge #14')"
+eq_ "root: a teardown too" "teardown #34, for the person who started this run" "$(needcell 'reserved-step teardown #34')"
+eq_ "root: a wedged run's way forward is for the person who started the run, naming the state it skips" \
+    "transition coordinate-manager-a-20260926T080000Z past verification, for the person who started this run" \
+    "$(needcell 'reserved-step transition coordinate-manager-a-20260926T080000Z verification')"
+eq_ "root: a host change stays reserved for a person" "host /srv/ws/instance-3, reserved for a person" \
+    "$(needcell 'reserved-step host /srv/ws/instance-3')"
+MO=(--merge-order plugin-sandbox,plugin-manifest --root --dispatcher lead-1a2b3c4d)
+eq_ "--dispatcher wins over --root" "merge #14, for dispatcher lead-1a2b3c4d" "$(needcell 'reserved-step merge #14')"
+eq_ "bound: a wedged run's way forward is the dispatcher's" "transition manager-a past review, for dispatcher lead-1a2b3c4d" \
+    "$(needcell 'reserved-step transition manager-a review')"
 MO=(--merge-order plugin-sandbox,plugin-manifest --dispatcher -)
 eq_ "bound, dispatcher unnamed: the dispatcher's" "merge #14, for the dispatcher" "$(needcell 'reserved-step merge #14')"
 refused "bound: only the dispatcher's name is left out of the hash scan" "a cell holds a commit hash" \
@@ -365,6 +385,52 @@ NOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2> "$T/err")
 grep -qF 'the table is undated: pass --session' "$T/err" \
     && ok "without --session stderr says the table is undated" || bad "without --session stderr says the table is undated" "$(cat "$T/err")"
 
+# Claims (pick-facts.sh, scripts/lib/claim-state.sh): a unit held or contested
+# elsewhere goes on one Held elsewhere line above the table, after Paused,
+# and out of the queue; an unreadable one stays queued and says so.
+# held <unit> <issue> <claim> <via> <holders-json> <age_hours> <silent>
+held() {
+    jq -nc --arg u "$1" --arg i "$2" --arg c "$3" --arg v "$4" --argjson h "$5" --argjson a "$6" --argjson s "$7" \
+        '{unit: $u, number: 0, title: "T", status: "Not started", done: false, blocked: false, blocked_by: [], blocker_landed: false,
+          holding: null, issue: $i, claim: $c, holders: $h, claim_via: $v, pr_open: ($v == "pr"), last_activity: "",
+          age_hours: $a, silent: $s}'
+}
+CLAIMED=$(jq -nc --argjson a "$(held M8 acme/widgets#12 held assignee '["alice"]' 72 false)" \
+    --argjson b "$(held M9 acme/widgets#14 held pr '["bob"]' 216 true)" \
+    --argjson c "$(held M10 acme/widgets#15 contested assignee '["carol"]' 400 false)" \
+    --argjson d "$(held M11 acme/widgets#16 held roadmap '["dave"]' 720 false)" \
+    --argjson e "$(held M12 acme/tools#17 contested pr '["eve", "ghost"]' 10 false)" \
+    --argjson f "$(held M13 acme/widgets#18 free none '[]' 900 false)" \
+    --argjson g "$(held M14 acme/widgets#19 unreadable none '[]' 0 false | jq -c '.claim_reason = "the claim read failed"')" \
+    '[$a, $b, $c, $d, $e, $f, $g]')
+jq --argjson c "$CLAIMED" '.host = "acme/widgets" | .login = "me" | .units += $c' "$F" > "$T/pick-held.json"
+HOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-held.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && ok "facts with claims render" || bad "facts with claims render" "exit $RC: $(cat "$T/err")"
+[ "$(head -1 <<<"$HOUT")" = "Held elsewhere: #12 by @alice (3d); #14 by @bob, silent (9d); #15 contested by @me and @carol; #16 by @dave with the roadmap, no pull request; acme/tools#17 contested by @eve and @ghost" ] \
+    && ok "one Held elsewhere line names each held unit, a silent one, a contested one and one held with the roadmap" || bad "the Held elsewhere line" "$(head -1 <<<"$HOUT")"
+[ "$(printf '%s\n' "$HOUT" | sed -n 3p)" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
+    && ok "  ... and the table follows it" || bad "  ... and the table follows it" "$HOUT"
+grep -qE '\| (M8|M9|M10|M11|M12): ' <<<"$HOUT" && bad "  ... a held or contested unit is not queued" "$HOUT" || ok "  ... a held or contested unit is not queued"
+grep -qF '| Waiting to be assigned | M13: T (acme/widgets#18) | N/A | N/A | ready to assign |' <<<"$HOUT" \
+    && ok "  ... a free unit is queued as before" || bad "  ... a free unit is queued as before" "$HOUT"
+grep -qF '| Waiting to be assigned | M14: T (acme/widgets#19) | N/A | N/A | claim unreadable | its claim is read again at the next pass |' <<<"$HOUT" \
+    && ok "  ... an unreadable claim stays queued and says so" || bad "  ... an unreadable claim stays queued and says so" "$HOUT"
+# Silence is the facts' (168 hours in claim-state.sh): 167 hours is 6 days, not silent.
+jq --argjson c "[$(held M8 acme/widgets#12 held assignee '["alice"]' 167 false)]" '.host = "acme/widgets" | .units += $c' "$F" > "$T/pick-167.json"
+[ "$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-167.json" 2> "$T/err" | head -1)" = "Held elsewhere: #12 by @alice (6d)" ] \
+    && ok "a unit held 167 hours is not named silent" || bad "a unit held 167 hours" "$(cat "$T/err")"
+jq --argjson c "$CLAIMED" '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "lifted", what: "x", owner: "the human", relayed_by: "", set: "2026-10-01T19:37Z", state: "in-force"}]
+    | .host = "acme/widgets" | .login = "me" | .units += $c' "$F" > "$T/pick-held-paused.json"
+HPOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-held-paused.json" 2> "$T/err")
+[ "$(printf '%s\n' "$HPOUT" | sed -n 1p | cut -c1-8)|$(printf '%s\n' "$HPOUT" | sed -n 2p | cut -c1-15)|$(printf '%s\n' "$HPOUT" | sed -n 3p)" = "Paused: |Held elsewhere:|" ] \
+    && ok "  ... after the Paused line, then a blank line" || bad "  ... after the Paused line" "$HPOUT"
+jq '.units += [{unit: "M15", number: 0, title: "T", status: "Not started", done: false, blocked: false, blocked_by: [], blocker_landed: false,
+                holding: null, issue: "acme/widgets#20", claim: "own", holders: [], claim_via: "roadmap", pr_open: false,
+                last_activity: "", age_hours: 0, silent: false}]' "$F" > "$T/pick-own.json"
+OOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-own.json" 2> "$T/err")
+[ "$(head -1 <<<"$OOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] && grep -qF '| M15: T (acme/widgets#20) | N/A | N/A | ready to assign |' <<<"$OOUT" \
+    && ok "with nothing held there is no Held elsewhere line, and an own unit is queued" || bad "with nothing held" "$OOUT"
+
 # --session: the facts are dated by their own coord/pick.json write and read
 # stale once a record/meta write has a higher seq (the seat-progress design's
 # rule). A stub koto answers `context history` from files and logs each call.
@@ -462,6 +528,123 @@ grep -qF '| Waiting to be assigned | Feature 2: Plugin loader | N/A | N/A | unpa
     && ok "an unpaired unit is marked as such" || bad "an unpaired unit is marked as such" "$IOUT"
 grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest` |' <<<"$IOUT" \
     && ok "a unit with no issue key reads as before" || bad "a unit with no issue key reads as before" "$IOUT"
+
+# What niwa and GitHub report for each holding (pick-facts.sh's liveness,
+# session name and refresh fields): the Session cell names the kept session
+# name and the liveness with its reason; the PR cell is the live pull request
+# with its state, a stale read's stored cell marked unread, or the conflict's
+# candidates; a holding routed off-path says where it goes; and the manager's
+# workers no holding names are listed below the table.
+P='https://github.com/acme/widgets/pull'
+jq --arg p "$P" '
+    def h($w; $u): {worker: $w, unit: $u, phase: "executing", dispatch_status: "dispatched", parked: false, merged: false,
+                    stale: false, conflict: null, route: null, pr_state: "", is_draft: null, pull_request: ""};
+    .holdings = [
+      (.holdings[0] + {session_name: "plugin_manifest-''0000aaa1", liveness: "live", reason: "listed", pr_state: "OPEN", is_draft: false}),
+      (.holdings[1] + {liveness: "live", reason: "listed", pr_state: "OPEN", is_draft: false}),
+      (h("plugin-live"; "Feature 6: CLI") + {session_name: "plugin_live-''0000aaa2", liveness: "live", reason: "listed",
+          pull_request: "[#21](\($p)/21)", pr_state: "OPEN", is_draft: false}),
+      (h("plugin-gone"; "Feature 7: Guides") + {session_name: "plugin_gone-''0000aaa3", liveness: "gone", reason: "not-listed",
+          pull_request: "[#22](\($p)/22)", pr_state: "CLOSED", is_draft: false, route: "off-path"}),
+      (h("plugin-unknown"; "Feature 8: Hooks") + {liveness: "unknown", reason: "listing-failed",
+          pull_request: "[#23](\($p)/23)", pr_state: "OPEN", is_draft: true}),
+      (h("plugin-merged"; "Feature 9: Themes") + {liveness: "gone", reason: "not-listed",
+          pull_request: "[#24](\($p)/24)", pr_state: "MERGED", is_draft: false, merged: true, route: "off-path"}),
+      (h("plugin-stale"; "Feature 10: Ports") + {liveness: "unknown", reason: "ambiguous",
+          pull_request: "[#25](\($p)/25)", stale: true}),
+      (h("plugin-conflict"; "Feature 11: Locks") + {liveness: "live", reason: "listed", conflict: ["#26", "#27"]}),
+      (h("plugin-closed"; "Feature 12: Logs") + {liveness: "live", reason: "listed",
+          pull_request: "[#28](\($p)/28)", pr_state: "CLOSED", is_draft: false})]
+    | .orphans = [{session_name: "stray_one-''0000bbb1", instance_name: "ws+stray_one-''0000bbb1"},
+                  {instance_name: "ws+stray_two-''0000bbb2"}, {session_name: "Not A Name"}]' "$F" > "$T/live.json"
+LOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/live.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && ok "facts carrying liveness and the refresh render" || bad "facts carrying liveness and the refresh render" "exit $RC: $(cat "$T/err")"
+grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest`, session `plugin_manifest-''0000aaa1`, live (listed) | [#12]('"$P"'/12) | checks passed, ready to merge |' <<<"$LOUT" \
+    && ok "a ready holding names its session and reads live with its reason" || bad "a ready holding names its session" "$LOUT"
+grep -qF '| `plugin-sandbox`, live (listed) | [#14]('"$P"'/14) |' <<<"$LOUT" \
+    && ok "a holding that keeps no session name shows its liveness alone" || bad "no kept session name" "$LOUT"
+grep -qF '| Ongoing | Feature 6: CLI | `plugin-live`, session `plugin_live-''0000aaa2`, live (listed) | [#21]('"$P"'/21) | executing |' <<<"$LOUT" \
+    && ok "a live holding whose cell was linked this visit shows that pull request, open" || bad "a linked holding" "$LOUT"
+grep -qF '| Ongoing | Feature 7: Guides | `plugin-gone`, session `plugin_gone-''0000aaa3`, gone (not-listed) | [#22]('"$P"'/22) (closed) | ended outside the run | send it through the off-path event |' <<<"$LOUT" \
+    && ok "a gone holding reads gone with its reason; a closed one routed off-path goes to the off-path event" || bad "a gone off-path holding" "$LOUT"
+grep -qF '| `plugin-unknown`, unknown (listing-failed) | [#23]('"$P"'/23) (draft) |' <<<"$LOUT" \
+    && ok "an unknown holding reads unknown with its reason, and a draft says so" || bad "an unknown draft holding" "$LOUT"
+grep -qF '| `plugin-merged`, gone (not-listed) | [#24]('"$P"'/24) (merged) | ended outside the run | send it through the off-path event |' <<<"$LOUT" \
+    && ok "a pull request merged outside the run reads merged and routes off-path, never merged-and-torn-down" || bad "a merged-outside holding" "$LOUT"
+grep -qF '| `plugin-stale`, unknown (ambiguous) | [#25]('"$P"'/25) (stale, unread) | executing |' <<<"$LOUT" \
+    && ok "a stale holding shows its stored cell marked unread, not a state" || bad "a stale holding" "$LOUT"
+grep -qF '| `plugin-conflict`, live (listed) | conflict: #26, #27 | executing |' <<<"$LOUT" \
+    && ok "a conflict names its candidates" || bad "a conflict names its candidates" "$LOUT"
+grep -qF '| `plugin-closed`, live (listed) | [#28]('"$P"'/28) (closed) | executing | report at its next checkpoint |' <<<"$LOUT" \
+    && ok "a closed pull request with a live worker reads closed and carries no route" || bad "a closed holding with a live worker" "$LOUT"
+LTAIL2=$(tail -2 <<<"$LOUT")
+[ "${LTAIL2%%$'\n'*}" = "" ] \
+    && [ "$(printf '%s\n' "$LOUT" | tail -1)" = 'Workers of this run no holding names: `stray_one-''0000bbb1`, `ws+stray_two-''0000bbb2`, one with no session name' ] \
+    && ok "the orphans are listed below the table, a name out of its shape not shown" || bad "the orphans line" "$(printf '%s\n' "$LOUT" | tail -3)"
+NOUT=$(jq '.orphans = []' "$T/live.json" | bash "$V" --merge-order plugin-sandbox,plugin-manifest 2> "$T/err")
+[ "$(printf '%s\n' "$NOUT" | tail -1 | cut -c1-1)" = "|" ] \
+    && ok "an empty orphans list adds nothing below the table" || bad "an empty orphans list" "$(printf '%s\n' "$NOUT" | tail -2)"
+# Pick facts without the new fields (the base fixture carries none of them)
+# render as they did: the topic alone, the stored cell alone, no line below.
+BOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2> /dev/null)
+if grep -qF '| Ready to merge | Feature 1: Plugin manifest | `plugin-manifest` | [#12]('"$P"'/12) | checks passed, ready to merge | merge 2 of 2 |' <<<"$BOUT" \
+    && grep -qF '| Ongoing | Feature 6: CLI | `plugin-cli` | none yet | executing | report at its next checkpoint |' <<<"$BOUT" \
+    && [ "$(printf '%s\n' "$BOUT" | tail -1 | cut -c1-1)" = "|" ]; then
+    ok "pick facts without the new fields render as before"
+else
+    bad "pick facts without the new fields render as before" "$BOUT"
+fi
+# Every Blocked on you row is backed by a recorded need: a row the question
+# queue's complete read shows no need for, open or met, is left out and named
+# on stderr; a read that fails or runs past its deadline can't tell, and its
+# rows still print marked not yet backed. A shirabe stand-in answers `question
+# pending` with $PENDING_OUT, or fails, or sleeps.
+printf '%s\n' '#!/usr/bin/env bash' \
+    '[ -z "${PENDING_SLEEP:-}" ] || sleep "$PENDING_SLEEP"' \
+    '[ -z "${PENDING_FAIL:-}" ] || { echo "{\"error\":{\"message\":\"koto is down\"}}"; exit 5; }' \
+    'printf "%s\n" "$PENDING_OUT"' > "$T/qbin/shirabe-pending"
+chmod +x "$T/qbin/shirabe-pending"
+KEY_CRED=$(. "$HERE/need-lib.sh"; need_key "credential NPM_TOKEN")
+KEY_TD=$(. "$HERE/need-lib.sh"; need_key "reserved-step teardown #34")
+jq '.holdings += [{worker: "plugin-docs", unit: "Feature 7: Guides", phase: "scoping-ahead", dispatch_status: "dispatched", parked: false, pull_request: "[#15](https://github.com/acme/widgets/pull/15)"}]' "$F" > "$T/pick-back.json"
+backed() { # backed <extra flags...>: the table with plugin-cli and plugin-docs blocked
+    SHIRABE_BIN="$T/qbin/shirabe-pending" bash "$V" --merge-order plugin-sandbox,plugin-manifest --queue coord "$@" \
+        --blocked plugin-cli="credential NPM_TOKEN" --blocked plugin-docs="reserved-step teardown #34" "$T/pick-back.json" 2> "$T/err"
+}
+export PENDING_OUT
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/000000000001"}], met: []}')
+BOUT=$(backed); RC=$?
+[ "$RC" = 0 ] && ok "a table with an unbacked row still renders" || bad "a table with an unbacked row still renders" "exit $RC: $(cat "$T/err")"
+grep -qF '| Blocked on you | Feature 6: CLI | `plugin-cli` |' <<<"$BOUT" && grep -qF '| blocked; question `coord/000000000001` | credential: NPM_TOKEN |' <<<"$BOUT" \
+    && ok "  ... a row the queue backs is Blocked on you, naming its question" || bad "  ... a backed row names its question" "$BOUT"
+grep -F '| Blocked on you |' <<<"$BOUT" | grep -qF '`plugin-docs`' \
+    && bad "  ... a row with no recorded need is left out of Blocked on you" "$BOUT" || ok "  ... a row with no recorded need is left out of Blocked on you"
+grep -qF '| Ongoing | Feature 7: Guides | `plugin-docs` |' <<<"$BOUT" \
+    && ok "  ... its holding reads as Ongoing" || bad "  ... its holding reads as Ongoing" "$BOUT"
+grep -qF "progress-view: refused: plugin-docs: no recorded need under $KEY_TD" "$T/err" \
+    && ok "  ... and it is named on stderr" || bad "  ... and it is named on stderr" "$(cat "$T/err")"
+PENDING_OUT=$(jq -nc --arg k "$KEY_TD" '{needs: [], met: [{key: $k, identity: "coord/000000000002"}]}')
+BOUT=$(backed)
+grep -qF '| met-pending-withdraw; question `coord/000000000002` was last found met |' <<<"$BOUT" && grep -qF "refused: plugin-cli: no recorded need" "$T/err" \
+    && ok "a need last found met still backs its row" || bad "a need last found met still backs its row" "$BOUT $(cat "$T/err")"
+BOUT=$(PENDING_FAIL=1 backed); RC=$?
+[ "$RC" = 0 ] && grep -qF '| `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | blocked; not yet backed (the question queue read failed (exit 5)) |' <<<"$BOUT" \
+    && ! grep -q "no recorded need" "$T/err" \
+    && ok "a failed queue read leaves every row, marked not yet backed" || bad "a failed queue read leaves every row" "exit $RC: $BOUT $(cat "$T/err")"
+BOUT=$(PENDING_SLEEP=3 PROGRESS_QUEUE_DEADLINE=1 backed); RC=$?
+[ "$RC" = 0 ] && grep -qF '| blocked; not yet backed (the question queue read timed out after 1s) | credential: NPM_TOKEN |' <<<"$BOUT" \
+    && ok "a timed-out queue read leaves every row, marked not yet backed" || bad "a timed-out queue read leaves every row" "exit $RC: $BOUT $(cat "$T/err")"
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/000000000001"}], met: [], incomplete: [{session: "other", reason: "unreadable"}]}')
+BOUT=$(backed)
+grep -qF '| blocked; not yet backed (the question queue read was partial; no open need under' <<<"$BOUT" \
+    && ok "a partial read keeps the row it can't confirm, marked not yet backed" || bad "a partial read keeps the row" "$BOUT $(cat "$T/err")"
+# A row routed to the dispatcher asks no person anything and is never looked
+# up, so the queue's answer doesn't touch it: it reads as it did.
+PENDING_OUT='{"needs":[],"met":[]}'
+BOUT=$(backed --dispatcher lead-1a2b3c4d)
+grep -qF '| Blocked on you | Feature 7: Guides | `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | blocked | teardown #34, for dispatcher lead-1a2b3c4d |' <<<"$BOUT" \
+    && ok "a dispatcher's row is unchanged by the queue read" || bad "a dispatcher's row is unchanged" "$BOUT $(cat "$T/err")"
+grep -qF "refused: plugin-docs" "$T/err" && bad "  ... and is never named as unbacked" "$(cat "$T/err")" || ok "  ... and is never named as unbacked"
 
 echo
 echo "progress-view: $PASS passed, $FAIL failed"

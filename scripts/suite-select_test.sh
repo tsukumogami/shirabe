@@ -37,7 +37,7 @@ trap 'rm -rf "$T"' EXIT
 R="$T/repo"
 mkdir -p "$R/scripts/lib" "$R/scripts/ci" "$R/src" "$R/lib" "$R/docs" || exit 1
 cp "$SCRIPT_DIR/run-suites.sh" "$R/scripts/" || exit 1
-cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$R/scripts/lib/" || exit 1
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$SCRIPT_DIR/lib/suite-skip.sh" "$R/scripts/lib/" || exit 1
 if [ -f "$SCRIPT_DIR/suite-select.sh" ]; then
     cp "$SCRIPT_DIR/suite-select.sh" "$R/scripts/"
 else

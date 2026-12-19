@@ -10,9 +10,10 @@
 #
 # Usage: bash scripts/lib/default-remote-ref_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 # shellcheck source=default-remote-ref.sh
 . "$HERE/default-remote-ref.sh"
 

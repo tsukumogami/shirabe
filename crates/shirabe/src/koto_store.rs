@@ -48,8 +48,9 @@ pub struct RunEvent {
     pub kind: String,
     /// Who wrote the key, for a `context_added` event that records it.
     pub writer: Option<String>,
-    /// Where an `execution_anchor_rebound` event moved the run. `None` for
-    /// every other event, and when the path isn't UTF-8.
+    /// The directory an `execution_dir_changed` event (or, in a log written
+    /// before koto renamed it, an `execution_anchor_rebound` event) set the
+    /// run to. `None` for every other event, and when the path isn't UTF-8.
     pub rebound_to: Option<String>,
 }
 
@@ -109,6 +110,18 @@ fn run_event_of(event: Event) -> RunEvent {
         EventPayload::ExecutionAnchorRebound { to, .. } => {
             (None, to.into_os_string().into_string().ok())
         }
+        // The pinned reader predates `execution_dir_changed` and keeps its
+        // payload as raw JSON.
+        EventPayload::Unknown {
+            type_name,
+            raw_payload,
+        } if type_name == "execution_dir_changed" => (
+            None,
+            raw_payload
+                .get("to")
+                .and_then(|t| t.as_str())
+                .map(str::to_string),
+        ),
         _ => (None, None),
     };
     RunEvent {
@@ -1419,6 +1432,22 @@ mod tests {
             assert_eq!(e.writer.is_some(), i == 2, "{e:?}");
             assert_eq!(e.rebound_to.is_some(), i == 3, "{e:?}");
         }
+    }
+
+    #[test]
+    fn a_directory_change_gives_its_to() {
+        let store = Store::new();
+        let mut log = good_log();
+        log.push_str(&event(
+            6,
+            "execution_dir_changed",
+            serde_json::json!({"from": "/w/moved", "to": "/w/again"}),
+        ));
+        log.push('\n');
+        store.write_log(&log);
+        let log = store.read().expect("the log reads");
+        assert_eq!(log.events[5].kind, "execution_dir_changed");
+        assert_eq!(log.events[5].rebound_to.as_deref(), Some("/w/again"));
     }
 
     #[test]

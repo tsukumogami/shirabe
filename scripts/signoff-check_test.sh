@@ -76,7 +76,7 @@ R="$T/repo"
 mkdir -p "$R/scripts/lib" "$R/scripts/ci" "$R/.claude/shirabe-extensions" "$R/src" "$R/lib" "$R/docs"
 cp "$SCRIPT_DIR/run-suites.sh" "$SCRIPT_DIR/signoff-check.sh" "$SCRIPT_DIR/signoff-read.sh" \
     "$SCRIPT_DIR/signoff-decide.sh" "$R/scripts/"
-cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$R/scripts/lib/"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$SCRIPT_DIR/lib/suite-skip.sh" "$R/scripts/lib/"
 g() { git -C "$R" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 
 # The demo list: entries with units of each class, the drift check's entry and

@@ -28,7 +28,15 @@
 # unconfirmed merge, whose Side effects row confirms in a record written
 # before the capture, or carried into a continued run; a record that isn't canonical
 # is a conflict, and a session whose record is gone a failed read; a directed transition is `directed`; a capture with a
-# broken seal is a conflict; the sealed token and its context detail. The
+# broken seal is a conflict; the sealed token and its context detail.
+# off_path_facts: a landed or ended outcome written through state-holding.sh
+# --off-path confirms as off-path-closed while GitHub is as the check read
+# it, and each pull request change after the write (a new one, a state, a
+# draft flag, a merge commit, the merge commit off the default branch, an
+# ended unit's pull request reopened) is a conflict, its detail naming it.
+# Before the write, with GitHub unchanged, an untouched record waits, and a
+# row changed or gone since the check, or a changed Side effects merge row the
+# landed write would drop, is a conflict, its detail naming it. The
 # record is the run's session's, its Written: time record/meta's.
 #
 # Usage: bash skills/coordinate/scripts/state-confirm_test.sh
@@ -36,7 +44,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 C="$HERE/state-confirm.sh"
 CL="$HERE/coord-log.sh"
@@ -387,17 +395,24 @@ echo "== destroy (the dispatch path's teardown) =="
 # destroy became due at DUE, after BEFORE; MID falls between it and the evidence.
 DUE=2026-09-26T09:56:00.000Z
 MID=2026-09-26T09:58:00Z
+# seal_handoff <topic>: the teardown_handoff verdict as the engine holds it,
+# sealed to its key, captured as `handoff-ready keyseal:<seq>:<sha256>`.
+seal_handoff() {
+    printf 'topic %s\ninstance tsuku+%s /x/instances/alpha\n' "$1" "$1" > "$T/inv"
+    local sealed
+    sealed=$(bash "$HERE/coord-log.sh" seal --session "$S" --state teardown_handoff --file "$T/inv" --key teardown_handoff)
+    log_capture "$S" TEARDOWN_HANDOFF "handoff-ready keyseal:${sealed#sealed:}"
+}
 destroy_run() { # destroy_run <outcome> <sealed topic>
     session
     # The teardown became due at the hub, when the retire arrived.
     log_to "$S" pick_facts wait "$DUE"
     log_evidence "$S" wait '{"event":"retire","unit":"alpha"}' "$DUE"
     log_to "$S" wait teardown
-    log_to "$S" teardown teardown_inventory
-    printf 'topic %s\ninstance /x/instances/alpha\n' "$2" > "$T/inv"
-    log_capture "$S" TEARDOWN_SEAL "$(bash "$HERE/coord-log.sh" seal --session "$S" --state teardown_inventory --file "$T/inv" --key teardown_verdict)"
-    log_to "$S" teardown_inventory destroy "$DUE"
-    log_evidence "$S" destroy "{\"outcome\":\"$1\"}" "$EVT"
+    log_to "$S" teardown teardown_handoff
+    seal_handoff "$2"
+    log_to "$S" teardown_handoff destroy "$DUE"
+    log_evidence "$S" destroy "{\"destroyed\":\"$1\"}" "$EVT"
     log_to "$S" destroy record "$EVT"
 }
 destroy_run destroyed alpha
@@ -405,45 +420,37 @@ body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')"
 eq "destroy destroyed: no row for the sealed topic confirms" confirmed "$(confirm)"
 body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
 eq "destroy destroyed: the topic's row still there waits" waiting "$(confirm)"
+# live, kept and retry leave the unit in place: its row stays, and that confirms.
+for o in live kept retry; do
+    destroy_run "$o" alpha
+    body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
+    eq "destroy $o: the unit left in place, its row kept, confirms" confirmed "$(confirm)"
+done
 destroy_run handed_over alpha
-SEH='[{"action":"destroy","target":"instance of alpha","verified_head":"","attempted":"2026-09-26T09:58Z","how_to_confirm":"the instance is gone"}]'
-body "$(rec | jq -c --argjson se "$SEH" '.side_effects = $se')"
-eq "destroy handed_over: a Side effects row naming the topic confirms" confirmed "$(confirm)"
 body "$(rec)"
-eq "destroy handed_over: without the Side effects row it waits" waiting "$(confirm)"
-destroy_run handed_over alpha
-body "$(rec | jq -c '.side_effects = [{"action":"destroy","target":"instance of alpha-2","verified_head":"","attempted":"2026-09-26T09:58Z","how_to_confirm":"gone"}]')"
-eq "destroy handed_over: a row naming alpha-2 does not name alpha" waiting "$(confirm)"
-# The directive writes the record before it submits either outcome
+eq "destroy handed_over: no longer an outcome, a conflict" conflict "$(confirm)"
+# The directive writes the record before it submits the evidence
 # (shirabe#1148), so a write made after the step became due, though before
 # the evidence, confirms.
 destroy_run destroyed alpha
 body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')" "$MID"
 eq "destroy destroyed: a record written after the step became due, before the evidence, confirms" confirmed "$(confirm)"
-destroy_run handed_over alpha
-body "$(rec | jq -c --argjson se "$SEH" '.side_effects = $se')" "$MID"
-eq "destroy handed_over: a record written after the step became due, before the evidence, confirms" confirmed "$(confirm)"
-# Both outcomes are this run's writes, so they keep the time ordering.
+# A destroyed is this run's write, so it keeps the time ordering.
 destroy_run destroyed alpha
 body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')" "$BEFORE"
 eq "destroy destroyed: a record written before the evidence waits" waiting "$(confirm)"
-destroy_run handed_over alpha
-body "$(rec | jq -c --argjson se "$SEH" '.side_effects = $se')" "$BEFORE"
-eq "destroy handed_over: a record written before the evidence waits" waiting "$(confirm)"
 destroy_run destroyed alpha
-printf 'topic beta\ninstance /x\n' > "$KOTO_STORE/context/$S/teardown_verdict"
+printf 'topic beta\ninstance /x\n' > "$KOTO_STORE/context/$S/teardown_handoff"
 body "$(rec)"
-eq "destroy: an inventory edited after sealing is a conflict" conflict "$(confirm)"
+eq "destroy: a handoff edited after sealing is a conflict" conflict "$(confirm)"
 # A destroyed now passes through teardown_confirm before record; that entry
 # is read as destroy's.
 confirm_run() { # confirm_run <sealed topic>
     session
     log_evidence "$S" wait '{"event":"retire","unit":"alpha"}' 2026-09-26T09:50:00.000Z
     log_to "$S" wait teardown
-    log_to "$S" teardown teardown_inventory
-    printf 'topic %s\ninstance /x/instances/alpha\n' "$1" > "$T/inv"
-    log_capture "$S" TEARDOWN_SEAL "$(bash "$HERE/coord-log.sh" seal --session "$S" --state teardown_inventory --file "$T/inv" --key teardown_verdict)"
-    log_to "$S" teardown_inventory teardown_handoff
+    log_to "$S" teardown teardown_handoff
+    seal_handoff "$1"
     log_to "$S" teardown_handoff destroy
     log_evidence "$S" destroy '{"destroyed":"destroyed"}' "$EVT"
     log_to "$S" destroy teardown_confirm "$EVT"
@@ -454,6 +461,12 @@ body "$(rec | jq -c --argjson h "$(holding beta)" '.holdings = [$h]')"
 eq "teardown_confirm: no row for the sealed topic confirms" confirmed "$(confirm)"
 body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
 eq "teardown_confirm: the topic's row still there waits" waiting "$(confirm)"
+# A teardown that ended in a defect entry confirms at once, from either state.
+session
+log_to "$S" teardown_handoff teardown_defect
+log_to "$S" teardown_defect record
+body "$(rec | jq -c --argjson h "$(holding alpha)" '.holdings = [$h]')"
+eq "teardown_defect: the defect entry is its own record, confirmed" confirmed "$(confirm)"
 
 echo "== decision_apply =="
 REV='{"date":"2026-09-26T10:00Z","reversed":"merge on green","now":"hold","reason":"freeze","from":"the human"}'
@@ -813,6 +826,116 @@ for run in "dispatch_run record" "verified_run verified_confirm --verified"; do
     eq "  ... reading no entry and never listing record/" "0 0" \
         "$(grep -c '^context get [^ ]* record/entries/' "$T/kc.calls") $(grep -c '^context list [^ ]* --prefix record/$' "$T/kc.calls")"
 done
+
+echo "== off_path_facts: the written outcome confirmed, or a conflict once a pull request changed =="
+# A run at record after off_path_facts read feat-1 (the real
+# off-path-facts.sh, on the db gh stand-in) and state-holding.sh --off-path
+# wrote it. The confirm reads GitHub again: as the check read it, the verdict
+# is off-path-closed; any change to a pull request the outcome rests on (a
+# new one, a state, a draft flag, a merge commit, or whether that commit is on
+# the default branch) is a conflict, which record routes to record_conflict.
+OPWS="$T/opws"
+mkdir -p "$OPWS/.niwa"
+: > "$OPWS/.niwa/workspace.toml"
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/niwa-none"
+chmod +x "$T/niwa-none"
+OPMC=4444444444444444444444444444444444444444 OPMC2=5555555555555555555555555555555555555555
+# op_pr <n> <state> [draft]: a same-repository pull request from feat/x into
+# main; a merged one with its merge commit, time and merger.
+op_pr() { db '.prs += [{repo: "acme/widgets", number: ($n | tonumber), state: $s, isDraft: ($d == "draft"), isCrossRepository: false,
+    baseRefName: "main", headRefName: "feat/x", headRefOid: "3333333333333333333333333333333333333333", title: "t", body: "", author: "alice"}
+    + (if $s == "MERGED" then {mergeCommit: $m, mergedAt: "2026-12-01T08:00:00Z", mergedBy: "alice"} else {} end)]' \
+    --arg n "$1" --arg s "$2" --arg d "${3-}" --arg m "$OPMC"; }
+# op_db [closed]: #12 merged onto main (each merge commit behind main), or closed.
+op_db() {
+    db_init
+    if [ "${1-}" = closed ]; then op_pr 12 CLOSED; else op_pr 12 MERGED; fi
+    db '.compare = {"acme/widgets": {($b + "..." + $c): "behind", ($b + "..." + $c2): "behind"}}' --arg b "$SHA_MAIN" --arg c "$OPMC" --arg c2 "$OPMC2"
+}
+OPN=0
+# op_written [closed]: a fresh run whose off-path outcome for feat-1 is
+# written, the log and record as the engine leaves them.
+op_written() {
+    [ -z "${S:-}" ] || log_end "$S"
+    op_db "${1-}"
+    OPN=$((OPN + 1))
+    S=coordinate-roadmap-off-path-20261201T08$(printf '%02d' "$OPN")00Z
+    seed_session "$S" "$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1 "${OP_HOLD-}")" '.holdings = [$h]')"
+    found_session "$S" "$(roadmap_vars off-path)"
+    log_to "$S" reconcile wait 2026-12-01T09:00:00.000Z
+    log_evidence "$S" wait '{"event":"off-path","unit":"feat-1","report":"merged by hand"}' 2026-12-01T09:00:01.000Z
+    log_to "$S" wait off_path_facts 2026-12-01T09:00:01.000Z
+    log_capture "$S" OFF_PATH_FACTS "$(cd "$OPWS" && NIWA="$T/niwa-none" bash "$HERE/off-path-facts.sh" --session "$S" 2>"$T/opf.err")" 2026-12-01T09:00:02.000Z
+    log_to "$S" off_path_facts record 2026-12-01T09:00:02.000Z
+    printf 'feat-1' | koto context add "$S" teardown_topic
+    [ "${OP_NOWRITE:-0}" = 1 ] && return 0
+    bash "$HERE/state-holding.sh" --session "$S" --topic feat-1 --off-path > /dev/null 2>"$T/opw.err" \
+        || echo "the off-path write failed: $(cat "$T/opw.err")" >&2
+}
+# op_edit <jq program> [args...]: the run's record changed by hand, written
+# after the capture.
+op_edit() {
+    local p=$1; shift
+    seed_session "$S" "$(session_state "$S" | jq -c "$@" "$p")" 2026-12-01T09:00:05Z
+}
+op_reason() { jq -r '"\(.verdict) \(.reason)"' "$KOTO_STORE/context/$S/coord/record_confirm.json"; }
+op_written
+eq "off_path_facts: landed, written, GitHub as the check read it: off-path-closed" off-path-closed "$(confirm)"
+op_conflict() { # op_conflict <label> <db program> [args...]: GitHub changed after the write
+    local l=$1; shift
+    db "$@"
+    eq "off_path_facts: $l: conflict" conflict "$(confirm)"
+    bash "$C" --session "$S" > /dev/null 2>"$T/err"
+    jq -r '"\(.verdict) \(.reason)"' "$KOTO_STORE/context/$S/coord/record_confirm.json" | grep -q '^conflict off_path_facts read feat-1 as landed' \
+        && ok "  ... the sealed detail says what changed" || bad "  ... the sealed detail says what changed" "$(cat "$KOTO_STORE/context/$S/coord/record_confirm.json")"
+    op_db
+}
+op_conflict "a new pull request from the branch" '.prs += [(.prs[0] | .number = 13 | .state = "OPEN" | del(.mergeCommit, .mergedAt, .mergedBy))]'
+op_conflict "#12 now closed" '.prs[0].state = "CLOSED" | .prs[0] |= del(.mergeCommit, .mergedAt, .mergedBy)'
+op_conflict "#12's draft flag" '.prs[0].isDraft = true'
+op_conflict "#12's merge commit" '.prs[0].mergeCommit = $m' --arg m "$OPMC2"
+op_conflict "#12's merge commit no longer on main" '.compare["acme/widgets"][$k] = "diverged"' --arg k "$SHA_MAIN...$OPMC"
+eq "off_path_facts: GitHub back as it was: off-path-closed again" off-path-closed "$(confirm)"
+op_written closed
+eq "off_path_facts: ended, written: off-path-closed" off-path-closed "$(confirm)"
+db '.prs[0].state = "OPEN"'
+eq "off_path_facts: ended, its pull request reopened: conflict" conflict "$(confirm)"
+# The row was already the merged pair, with a blank Pull request cell, when
+# the check read it: the write adds only the entry and rewrites no record, so
+# the record's Written stays before the capture and the entry orders it.
+OP_HOLD='{"pull_request": "", "verified_head": "3333333333333333333333333333333333333333"}' op_written
+eq "off_path_facts: landed, a blank Pull request cell already the merged pair, entry written: off-path-closed" off-path-closed "$(confirm)"
+OP_HOLD=
+
+# Nothing written yet, and the record changed by hand since the check read it
+# while GitHub didn't: state-holding.sh --off-path refuses to write, so record
+# would wait with nothing that can end the wait. A row that is neither the
+# cells the check read nor the pair the write puts there, or a merge row the
+# write would drop that changed, is a conflict, which goes to record_conflict.
+OP_NOWRITE=1 op_written
+eq "off_path_facts: landed, nothing written and nothing changed: waiting" waiting "$(confirm)"
+op_edit '.holdings[0].verified_head = $h' --arg h "$SHA_OTHER"
+eq "off_path_facts: landed, a changed row before the write: conflict" conflict "$(confirm)"
+bash "$C" --session "$S" > /dev/null 2>"$T/err"
+op_reason | grep -q "^conflict the Holdings row for feat-1 changed since off_path_facts read it" \
+    && ok "  ... the sealed detail names the row" || bad "  ... the sealed detail names the row" "$(op_reason)"
+OP_NOWRITE=1 op_written
+op_edit '.holdings[0].pull_request = ""'
+eq "off_path_facts: landed, a changed row (its cell cleared, its head not the merge's): conflict" conflict "$(confirm)"
+OP_NOWRITE=1 op_written
+op_edit '.side_effects += [{action: "merge", target: "acme/widgets#12", verified_head: $h, attempted: "2026-12-01T09:00Z",
+    how_to_confirm: "gh pr view 12 --repo acme/widgets --json mergeCommit"}]' --arg h 3333333333333333333333333333333333333333
+eq "off_path_facts: landed, a changed Side effects merge row before the write: conflict" conflict "$(confirm)"
+bash "$C" --session "$S" > /dev/null 2>"$T/err"
+op_reason | grep -q "^conflict the Side effects merge row for acme/widgets#12 changed since off_path_facts read it" \
+    && ok "  ... the sealed detail names the merge row" || bad "  ... the sealed detail names the merge row" "$(op_reason)"
+OP_NOWRITE=1 op_written closed
+eq "off_path_facts: ended, nothing written and nothing changed: waiting" waiting "$(confirm)"
+op_edit '.holdings[0].verified_head = $h' --arg h "$SHA_OTHER"
+eq "off_path_facts: ended, a changed row before the entry: conflict" conflict "$(confirm)"
+OP_NOWRITE=1 op_written
+op_edit '.holdings = []'
+eq "off_path_facts: landed, the row gone: conflict" conflict "$(confirm)"
 
 tokens_ok state-confirm
 done_tests state-confirm

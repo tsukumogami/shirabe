@@ -27,7 +27,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 PF="$HERE/pick-facts.sh"
 CR="$HERE/closeout-read.sh"
@@ -141,6 +141,8 @@ echo "== a table the scripts can't read =="
 C="$T/copy"
 mkdir -p "$C/skills/coordinate" "$C/skills/roadmap/references"
 cp -R "$HERE" "$C/skills/coordinate/scripts"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$C/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$C/scripts/lib/"
 TBL="$C/skills/roadmap/references/milestone-statuses.json"
 TBL_REAL=$(cd "${TBL%/*}" && pwd)/milestone-statuses.json
 SHIPPED="$HERE/../../roadmap/references/milestone-statuses.json"

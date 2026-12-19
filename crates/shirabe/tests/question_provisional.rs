@@ -208,17 +208,30 @@ fn review_raises_one_owner_question_with_confirm_and_overturn() {
         .iter()
         .filter(|l| l.starts_with("decisions record"))
         .collect();
-    assert_eq!(rec.len(), 1, "{w:?}");
+    // First the reviewing session's own undecided attempt, which koto 0.55.0
+    // and later require of a question reaching a person, then the question,
+    // citing both the judgment it reviews and that attempt.
+    assert_eq!(rec.len(), 2, "{w:?}");
     assert!(
-        rec[0].starts_with("decisions record manager "),
+        rec[0].starts_with("decisions record manager --kind judgment ")
+            && rec[0].contains("--subject result=undecided")
+            && rec[0].contains("--subject what=review of provisional decision worker:000000000003"),
         "{}",
         rec[0]
     );
-    assert!(rec[0].contains("--basis worker:000000000003"), "{}", rec[0]);
+    let attempt = j["attempt"].as_str().unwrap();
+    assert!(attempt.starts_with("manager:"), "{j}");
     assert!(
-        rec[0].contains("--subject recipient=person:owner"),
+        rec[1].starts_with("decisions record manager --kind escalate "),
         "{}",
-        rec[0]
+        rec[1]
+    );
+    assert!(rec[1].contains("--basis worker:000000000003"), "{}", rec[1]);
+    assert!(rec[1].contains(&format!("--basis {attempt}")), "{}", rec[1]);
+    assert!(
+        rec[1].contains("--subject recipient=person:owner"),
+        "{}",
+        rec[1]
     );
     let stored: Value = serde_json::from_slice(
         &std::fs::read(s.data.join("content").join(identity.replace('/', "_"))).unwrap(),
@@ -235,6 +248,50 @@ fn review_raises_one_owner_question_with_confirm_and_overturn() {
     assert!(
         text.contains("table name") && text.contains("cache_entries"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_refused_review_reverses_the_attempt_it_recorded() {
+    // koto refuses the question (the limit on open needs waiting on a
+    // person): the undecided attempt recorded for it is reversed, so a retry
+    // doesn't leave one more behind, and koto's refusal is what's reported.
+    let s = Standin::new();
+    three(&s);
+    s.write(
+        "fail",
+        "decisions record manager --kind escalate|invalid_decision|the run of 'manager' holds 20 open needs waiting on a person|recipient\n",
+    );
+    let out = s
+        .cmd(&[
+            "provisional",
+            "--review",
+            "worker:000000000003",
+            "--in",
+            "manager",
+        ])
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("invalid_decision"), "{j}");
+    let w = s.writes();
+    let attempt: Vec<&String> = w
+        .iter()
+        .filter(|l| l.starts_with("decisions record manager --kind judgment "))
+        .collect();
+    assert_eq!(attempt.len(), 1, "{w:?}");
+    let log = s.log();
+    let rev: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions reverse"))
+        .collect();
+    assert_eq!(rev.len(), 1, "{log:?}");
+    assert!(
+        rev[0].starts_with("decisions reverse manager 000000000001 --in manager "),
+        "{}",
+        rev[0]
     );
 }
 
@@ -366,4 +423,143 @@ fn raise_still_refuses_a_provisional_attempt() {
     .assert()
     .code(1);
     assert!(s.writes().is_empty());
+}
+
+/// The reasons come from one `decisions list` of each session the
+/// decisions are in, not from one `decisions show` per decision: on a cloud
+/// store each koto call costs a round trip, and `pending` waits on this
+/// listing.
+#[test]
+fn the_reasons_come_from_one_list_per_session_not_a_show_per_decision() {
+    let s = Standin::new();
+    three(&s);
+    let judgment = |id: &str| {
+        json!({"id": id, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled", "reason": REASON,
+            "subject": {"what": "table name", "result": "provisional"},
+        }})
+    };
+    s.write(
+        "list/worker",
+        json!({"v": 1, "session": "worker", "decisions": [
+            judgment("000000000001"), judgment("000000000002"), judgment("000000000003"),
+        ]})
+        .to_string(),
+    );
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    let ds = j["decisions"].as_array().unwrap();
+    assert_eq!(ds.len(), 3, "{j}");
+    for d in ds {
+        assert_eq!(d["chosen"], json!("cache_entries"), "{d}");
+        assert_eq!(d["undo_reason"], json!("a rename touches one migration"));
+    }
+    let log = s.log();
+    let shows: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .collect();
+    assert!(shows.is_empty(), "{log:?}");
+    let lists: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("decisions list"))
+        .collect();
+    assert_eq!(lists.len(), 1, "{log:?}");
+    assert!(
+        lists[0].contains("--format v1") && lists[0].contains("--kind judgment"),
+        "{log:?}"
+    );
+}
+
+/// A decision the session's list doesn't carry still gets its reason, from
+/// `decisions show`.
+#[test]
+fn a_reason_the_list_lacks_is_read_with_show() {
+    let s = Standin::new();
+    three(&s);
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    for d in j["decisions"].as_array().unwrap() {
+        assert_eq!(d["chosen"], json!("cache_entries"), "{d}");
+    }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 3, "{:?}", s.log());
+}
+
+/// A judgment the list carries without a reason has an empty one, as
+/// `decisions show` would give it, and isn't read again with show.
+#[test]
+fn a_listed_judgment_without_a_reason_is_not_shown_again() {
+    let s = Standin::new();
+    three(&s);
+    let judgment = |id: &str| {
+        json!({"id": id, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled",
+            "subject": {"what": "table name", "result": "provisional"},
+        }})
+    };
+    s.write(
+        "list/worker",
+        json!({"v": 1, "session": "worker", "decisions": [
+            judgment("000000000001"), judgment("000000000002"), judgment("000000000003"),
+        ]})
+        .to_string(),
+    );
+    let j = json(
+        &s.cmd(&["provisional", "--in", "manager"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    );
+    for d in j["decisions"].as_array().unwrap() {
+        assert_eq!(d["reason"], json!(""), "{d}");
+        assert_eq!(d["chosen"], json!(null), "{d}");
+    }
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 0, "{:?}", s.log());
+}
+
+/// A session's list that stalls while provisional decisions are listed is
+/// the failure: it is reported as the list's own timeout, and no
+/// `decisions show` is started in the time it ran out of.
+#[test]
+fn a_stalled_reasons_list_is_reported_as_the_list() {
+    let s = Standin::new();
+    three(&s);
+    s.write("sleep", "decisions list\n");
+    let out = s.cmd(&["provisional", "--in", "manager"]).output().unwrap();
+    assert!(!out.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("koto_timeout"), "{text}");
+    assert!(text.contains("koto decisions list"), "{text}");
+    assert!(!text.contains("decisions show"), "{text}");
+    let shows = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && !l.ends_with("--help"))
+        .count();
+    assert_eq!(shows, 0, "{:?}", s.log());
 }

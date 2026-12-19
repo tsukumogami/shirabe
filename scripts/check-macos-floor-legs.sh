@@ -40,7 +40,10 @@
 #     it supersedes instead of queueing behind it. The fallback is the run
 #     ID, not the commit: a push run and a scheduled or dispatched run on one
 #     commit must not share a group. scripts/check-ci-layout.sh requires the
-#     same block of every pull-request workflow;
+#     same block of every pull-request workflow. A workflow with a
+#     workflow_call trigger writes its own `name:` in place of
+#     `${{ github.workflow }}`, which a called workflow reads as its
+#     caller's; check-ci-layout.sh requires that form of it;
 #   - when that workflow runs on pull_request, a job starts a macOS leg for a
 #     ready pull request only in one of the shapes below, and never for a
 #     draft. A ready pull request runs the macOS legs its changed paths would
@@ -83,6 +86,11 @@
 #     request and push run. Any other condition, or none, fails as a fixed
 #     macOS runner always has. These are the one copies of the seven
 #     expressions.
+#   - a job whose whole condition is PROOF_IF runs only when a person
+#     dispatches the workflow and asks for an injected download failure, so
+#     no pull request starts it and its runner is not read. It is how
+#     build-and-test.yml calls the other workflows to prove their downloads
+#     retry.
 #
 # A job counts for the concurrency rule when it runs a floor script, or when
 # a step that can run on macOS makes a floor call that names its suite, so a
@@ -257,6 +265,20 @@ CONCURRENCY = {
     "group": "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
 }
+
+
+def concurrency_for(wf):
+    """The block this workflow must carry: CONCURRENCY, or for one with a
+    workflow_call trigger the same block with its own name written out,
+    since a called workflow reads github.workflow as its caller's."""
+    if not triggers(wf, "workflow_call") or not wf.get("name"):
+        return CONCURRENCY
+    return dict(CONCURRENCY, group=CONCURRENCY["group"].replace(
+        "${{ github.workflow }}", str(wf["name"]), 1))
+
+# A job that runs only when a person dispatches the workflow and asks for an
+# injected download failure: no pull request starts it.
+PROOF_IF = "github.event_name == 'workflow_dispatch' && inputs.inject-download-failure"
 
 # The rule: a suite's macOS leg runs on a ready pull request, on the push to
 # main and in macos-floor.yml, and on no draft. A newer push to the pull
@@ -644,13 +666,14 @@ for job_name, job in (wf.get("jobs") or {}).items():
                 "on 3.2; add it to the suite's list, scripts/bash-floor/<suite>.list"))
 
 concurrency_problem = ""
-if suite_jobs and wf.get("concurrency") != CONCURRENCY:
+want_concurrency = concurrency_for(wf)
+if suite_jobs and wf.get("concurrency") != want_concurrency:
     concurrency_problem = (
         f"{label}: concurrency: the workflow runs shell suites on macOS (job "
         + ", job ".join(suite_jobs) + ") without the workflow-level block\n"
         "    concurrency:\n"
-        f"      group: {CONCURRENCY['group']}\n"
-        f"      cancel-in-progress: {CONCURRENCY['cancel-in-progress']}\n"
+        f"      group: {want_concurrency['group']}\n"
+        f"      cancel-in-progress: {want_concurrency['cancel-in-progress']}\n"
         "    so a superseded pull request run keeps its place in the macOS queue")
 
 PR_SHAPES = (
@@ -685,6 +708,8 @@ if on_pull_request:
     shapes_hold = not triggers(wf, "pull_request_target")
     for job_name, job in (wf.get("jobs") or {}).items():
         if not isinstance(job, dict):
+            continue
+        if str(job.get("if") or "").strip() == PROOF_IF:
             continue
         matrix = matrix_of(job)
         os_expr = matrix.get("os") if isinstance(matrix, dict) else None

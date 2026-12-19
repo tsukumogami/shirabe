@@ -15,14 +15,27 @@
 # check confirms, never of a live leg-bound holding or a merged one the check
 # doesn't confirm; and --retire of a holding torn down outside the run, merged
 # or not, once the check's reason carries the removed marker, with an entry
-# saying the teardown was not the run's own (shirabe#1196).
+# saying the teardown was not the run's own (shirabe#1196). --merge-row
+# printing the Side effects merge row the merged pair drops, with its index,
+# null, or refused when two match. --off-path after the real off-path-facts.sh
+# and --off-path --withdraw putting the row and Side effects back byte for
+# byte with one `withdrawn` entry; a second withdrawal, and one with nothing
+# written, changing nothing; refusals with nothing written (a capture from an
+# earlier visit, another unit, a row that is neither the cells read nor the
+# written pair, --off-path on a withdrawn capture or a merge row moved since
+# the check); --retire refusing a withdrawn row; an ended outcome withdrawn
+# by its entry alone; and partial writes (exit 14) finished by a re-run that
+# reads GitHub again, or refused with no entry when GitHub changed.
+# --by-session printing the Worker of the one holding whose kept session name
+# is the one given, exiting 1 for none or a holding with no kept identity and
+# 3 for two, a name with regex characters matching only itself.
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 H="$HERE/state-holding.sh"
 
@@ -43,6 +56,12 @@ seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding zeta)" 
 eq "--list keeps record order" "zeta alpha mid" "$(h --list | jq -r 'map(.worker) | join(" ")')"
 eq "--read prints the topic's row as compact JSON" "$(holding alpha)" "$(h --topic alpha --read)"
 h --topic beta --read >/dev/null 2>&1; eq "--read for an absent topic exits 1" 1 $?
+h --topic alpha --check-row >/dev/null 2>&1; eq "--check-row exits 1 while the topic's row stands" 1 $?
+eq "--check-row says the row stands" "the holding row for alpha still stands" "$(h --topic alpha --check-row 2>&1)"
+h --topic beta --check-row >/dev/null 2>&1; eq "--check-row exits 0 for a topic with no row" 0 $?
+eq "--check-row says the row is gone" "no holding row for beta" "$(h --topic beta --check-row 2>&1)"
+h --check-row >/dev/null 2>&1; eq "--check-row without --topic is a usage error" 64 $?
+eq "--check-row writes nothing and reads nothing on GitHub" "" "$(calls)"
 eq "reads write nothing, and read nothing on GitHub" "" "$(calls)"
 h --topic 'a/b' --read >/dev/null 2>&1; eq "a topic outside the worker grammar is a usage error" 64 $?
 h --read >/dev/null 2>&1; eq "--read without --topic is a usage error" 64 $?
@@ -164,6 +183,67 @@ eq "  ... which lands beside the row, alpha's kept" "$HEAD1|$HEAD2" "$(koto cont
 shw --topic alpha --pushed-head nothex >/dev/null 2>"$T/err"; eq "a malformed head is refused" 65 $?
 shw --topic gamma --pushed-head "$HEAD1" >/dev/null 2>"$T/err"; eq "a topic with no holding is refused" 65 $?
 
+echo "== a worker identity kept beside its row =="
+# niwa's identity for a holding's worker (dispatch-worker.sh --identity),
+# kept beside the row the way a pushed head is: cleaned to the members that
+# hold their shape, read back with the row, replaced whole, and cleared by {}.
+DIDA=5d0c1a2b-''3c4d-4e5f-8a6b-7c8d9e0f1a2b
+jq -nc --arg d "$DIDA" '{dispatch_id: $d, session_name: "alpha-0000abcd", instance_name: "ws+alpha-''0000abcd",
+    session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba", workspace_root: "/ws", extra: "x"}' > "$T/id-alpha.json"
+ROWS_BEFORE=$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')
+shw --topic alpha --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "--identity sets alpha's identity" 0 $?
+eq "  ... --read prints it, its extra member dropped" "$DIDA alpha-0000abcd ws+alpha-""0000abcd /ws null" \
+    "$(shr --topic alpha --read | jq -r '.identity | "\(.dispatch_id) \(.session_name) \(.instance_name) \(.workspace_root) \(.extra)"')"
+eq "  ... --list prints it beside its row only" "$DIDA|null" "$(shr --list | jq -r 'map(.identity.dispatch_id) | map(tostring) | join("|")')"
+eq "  ... the pushed heads are kept" "$HEAD1|$HEAD2" "$(shr --list | jq -r 'map(.pushed_head) | join("|")')"
+eq "  ... and no row cell changed" "$ROWS_BEFORE" "$(koto context get "$SH" record/holdings | jq -c 'map(del(.identity))')"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+jq -nc '{dispatch_id: "not-a-uuid", session_name: "Bad Name", workspace_root: "relative", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba"}' > "$T/id-bad.json"
+shw --topic alpha --identity "$T/id-bad.json" >/dev/null 2>"$T/err"; eq "an identity with malformed members is written" 0 $?
+eq "  ... keeping only the members that hold their shape, the earlier ones replaced" '["session_id"]' \
+    "$(shr --topic alpha --read | jq -c '.identity | keys')"
+jq -nc --arg d "$DIDA" '{dispatch_id: ($d + "\n"), session_name: "alpha-0000abcd\n", instance_name: "ws+alpha-''0000abcd\n",
+    workspace_root: "/ws\n", session_id: "9f8e7d6c-''5b4a-4321-9876-543210fedcba\n"}' > "$T/id-nl.json"
+shw --topic alpha --identity "$T/id-nl.json" >/dev/null 2>"$T/err"; eq "an identity whose members end in a newline is written" 0 $?
+eq "  ... dropping every one of them" '{}' "$(shr --topic alpha --read | jq -c '.identity // {}')"
+shr --topic beta --read | jq -c --arg d "$DIDA" 'del(.pushed_head) | .identity = {dispatch_id: $d}' > "$T/beta-id.json"
+shw --topic beta --row-file "$T/beta-id.json" >/dev/null 2>"$T/err"; eq "a row file may carry identity" 0 $?
+eq "  ... which lands beside the row, as --identity keeps it" "$DIDA $DIDA" \
+    "$(shr --topic beta --read | jq -r .identity.dispatch_id) $(koto context get "$SH" record/holdings | jq -r .[1].identity.dispatch_id)"
+echo '{}' > "$T/id-none.json"
+shw --topic alpha --identity "$T/id-none.json" >/dev/null 2>"$T/err"; eq "{} clears alpha's identity" 0 $?
+eq "  ... --read prints none, beta's kept" "null $DIDA" "$(shr --topic alpha --read | jq -c .identity) $(shr --topic beta --read | jq -r .identity.dispatch_id)"
+echo '"x"' > "$T/id-str.json"
+shw --topic alpha --identity "$T/id-str.json" >/dev/null 2>"$T/err"; eq "an identity that isn't an object is refused" 65 $?
+shw --topic gamma --identity "$T/id-alpha.json" >/dev/null 2>"$T/err"; eq "an identity for a topic with no holding is refused" 65 $?
+shw --topic alpha --identity "$T/no-such.json" >/dev/null 2>"$T/err"; eq "an identity file that can't be read is a usage error" 64 $?
+
+echo "== --by-session: the holding a report's sender keeps =="
+# A report names its unit by its sender: the niwa session name a holding's
+# kept identity carries. One match prints the worker; none (no identity, or
+# another name) exits 1; two exit 3, naming both. The name is data.
+jq -nc '{session_name: "alpha-0000abcd"}' > "$T/id-sa.json"
+jq -nc '{session_name: "beta-0000abcd"}' > "$T/id-sb.json"
+shw --topic alpha --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+shw --topic beta --identity "$T/id-sb.json" >/dev/null 2>"$T/err"
+reset_calls
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "a session name one holding keeps prints its worker" "0 alpha" "$RC $OUT"
+OUT=$(shr --by-session gamma-0000abcd 2>"$T/err"); RC=$?
+eq "a name no holding keeps exits 1, printing nothing" "1 " "$RC $OUT"
+OUT=$(shr --by-session 'alpha-0000....' 2>"$T/err"); RC=$?
+eq "a name holding regex characters matches only itself" "1 " "$RC $OUT"
+eq "  ... nor was GitHub edited" "" "$(gh_writes)"
+shw --topic beta --identity "$T/id-none.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session beta-0000abcd 2>"$T/err"); RC=$?
+eq "a holding with no kept identity never matches" "1 " "$RC $OUT"
+shw --topic beta --identity "$T/id-sa.json" >/dev/null 2>"$T/err"
+OUT=$(shr --by-session alpha-0000abcd 2>"$T/err"); RC=$?
+eq "two holdings keeping the name exit 3, printing nothing" "3 " "$RC $OUT"
+grep -qF 'alpha, beta' "$T/err"; eq "  ... and say which on stderr" 0 $?
+shr --by-session alpha-0000abcd --topic alpha >/dev/null 2>&1; eq "--by-session with a topic is a usage error" 64 $?
+shr --by-session '' >/dev/null 2>&1; eq "an empty name is a usage error" 64 $?
+
 echo "== stranded (PRD R15; shirabe#732) =="
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" --argjson b "$(holding beta '{"return_path": "leg req_1:deliver"}')" \
     --argjson c "$(holding gamma '{"dispatch_status": "dispatching"}')" '.holdings = [$a, $b, $c]')"
@@ -238,9 +318,17 @@ echo "== retired after a teardown outside the run (shirabe#1196) =="
 # entry says the teardown was not the run's own; without the marker, or
 # unconfirmed, it stays.
 OUTSIDE_ENTRY="retired after a teardown that was not this run's own: its instance and job were removed outside the run's teardown pass, which archived only what survived and removed nothing."
+# dbpr <n> <state> [branch]: a same-repository pull request from the branch
+# (feat/x) into main. A merged one carries its merge commit, time and merger.
+dbpr() { db '.prs += [{repo: "acme/widgets", number: ($n | tonumber), state: $s, isDraft: false, isCrossRepository: false,
+    baseRefName: "main", headRefName: $b, headRefOid: "3333333333333333333333333333333333333333", title: "t", body: "", author: "alice"}
+    + (if $s == "MERGED" then {mergeCommit: "4444444444444444444444444444444444444444", mergedAt: "2026-12-01T10:00:00Z", mergedBy: "alice"} else {} end)]' \
+    --arg n "$1" --arg s "$2" --arg b "${3:-feat/x}"; }
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
     --argjson d "$(holding delta '{"return_path": "leg req_7:work-on", "entry_point": "/shirabe:work-on", "pull_request": "[#768](https://github.com/acme/widgets/pull/768)"}')" \
     --argjson g "$(holding gamma "$MERGED")" '.holdings = [$a, $d, $g]')"
+# GitHub has delta's #768 closed and the branch's #12 merged: none open.
+dbpr 768 CLOSED; dbpr 12 MERGED
 : >"$CHECK_LOG"
 : >"$CHECK_MSG"
 SNAP=$(session_snapshot "$SR")
@@ -283,6 +371,7 @@ eq "  ... the writes go to the session, nothing to GitHub" "" "$(gh_writes)"
 # exit is 0, and stderr and the entry say how to release the leg by hand.
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
     --argjson e "$(holding epsilon '{"return_path": "leg req_5:work-on", "entry_point": "/shirabe:work-on"}')" '.holdings = [$a, $e]')"
+dbpr 12 CLOSED
 : >"$KOTO_STORE/calls"
 KOTO_ABANDON_FAIL=1 hr --topic epsilon --retire >/dev/null 2>"$T/err"; rc=$?
 eq "--retire whose leg's abandon fails still exits 0" 0 "$rc"
@@ -293,6 +382,17 @@ grep -q '^state-holding: .*req_5' "$T/err" && ok "  ... and stderr names the req
 eq "  ... and the entry says the release failed and how to finish it" \
     "entry|Holding epsilon (unit $(holding epsilon | jq -r .unit)) $OUTSIDE_ENTRY The release of its leg req_5:work-on failed; abandon it with koto request abandon-request req_5." \
     "$(koto context get "$SR" record/entries/000001 | jq -r '"\(.kind)|\(.text)"')"
+# A row removed outside the run whose pull request is still open stays:
+# a merge could still land after the retirement (exit 65, the row kept).
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson e "$(holding epsilon '{"return_path": "leg req_5:work-on", "entry_point": "/shirabe:work-on"}')" '.holdings = [$a, $e]')"
+dbpr 12 MERGED; dbpr 13 OPEN
+SNAP=$(session_snapshot "$SR")
+: >"$KOTO_STORE/calls"
+hr --topic epsilon --retire >/dev/null 2>"$T/err"; eq "--retire refuses a row removed outside the run whose pull request is open" 65 $?
+grep -q 'acme/widgets#13 is still open' "$T/err" && ok "  ... and names it" || bad "  ... and names it" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
+eq "  ... and no leg was released" "" "$(grep request "$KOTO_STORE/calls")"
 : >"$CHECK_MSG"
 
 echo "== retired after a unit that ended with no pull request (shirabe#1075) =="
@@ -337,11 +437,64 @@ eq "  ... with the entry alone" "entry|Holding eta (unit $(holding eta | jq -r .
     "$(koto context get "$SR" record/entries/000002 | jq -r '"\(.kind)|\(.text)"')"
 : >"$CHECK_MSG"
 
+echo "== a report holding (result kind, shirabe#1270) =="
+# A holding carries a result kind, `pr` (the default, never written) or
+# `report`. --result-kind sets it beside the row; a report row is sealed by its
+# handoff comment alone, so --retire confirms it with no pull request on the
+# row, and --check-row says its row is gone once it is retired. A report row
+# that has since linked a pull request is refused until put back to `pr`.
+REPORT_ENTRY="retired after its teardown pass: the unit ended as a report, and its handoff comment is on GitHub."
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson r "$(holding rho '{"branch": "", "pull_request": ""}')" '.holdings = [$a, $r]')"
+eq "a row has no result kind to begin with" "" "$(h --topic rho --read | jq -r '.result_kind // ""')"
+hw --topic rho --result-kind bogus >/dev/null 2>&1; eq "--result-kind refuses a kind that isn't pr or report" 64 $?
+hw --topic rho --result-kind report >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ok "--result-kind report sets the kind" || bad "--result-kind report sets the kind" "exit $rc: $(cat "$T/err")"
+eq "  ... --read prints it" "report" "$(h --topic rho --read | jq -r '.result_kind')"
+eq "  ... --list prints it" "report" "$(h --list | jq -r '.[] | select(.worker == "rho") | .result_kind')"
+eq "  ... and the other row has none" "" "$(h --topic alpha --read | jq -r '.result_kind // ""')"
+eq "  ... and its other cells are as they were" "$(holding rho '{"branch": "", "pull_request": ""}')" "$(h --topic rho --read | jq -c 'del(.result_kind)')"
+hw --topic nobody --result-kind report >/dev/null 2>&1; eq "--result-kind refuses a topic with no row" 65 $?
+echo 0 >"$CHECK_RC"
+echo "teardown-pass: teardown-confirmed: the instance and the job are gone and the archive is whole; no pull request of it merged; handoff $HLINK" >"$CHECK_MSG"
+h --topic rho --check-row >/dev/null 2>&1; eq "--check-row says a report row stands while it does" 1 $?
+hr --topic rho --retire >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ok "--retire removes a report row with no pull request on it" \
+    || bad "--retire removes a report row with no pull request on it" "exit $rc: $(cat "$T/err")"
+eq "  ... and only it" "alpha" "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
+eq "  ... and its entry says the unit ended as a report" \
+    "entry|Holding rho (unit $(holding rho | jq -r .unit)) $REPORT_ENTRY" \
+    "$(for N in 1 2 3 4 5 6 7 8; do koto context get "$SR" "record/entries/$(printf '%06d' "$N")" 2>/dev/null | jq -r '"\(.kind)|\(.text)"'; done | grep -F 'Holding rho' | tail -1)"
+h --topic rho --check-row >/dev/null 2>&1; eq "--check-row says it is gone once retired" 0 $?
+# A row written with the kind in its row file keeps it, and `pr` writes none.
+ROWF="$T/rho-row.json"
+holding sigma '{"branch": "", "pull_request": "", "result_kind": "report"}' >"$ROWF"
+hw --topic sigma --row-file "$ROWF" >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ok "a row file carrying result_kind report is written" || bad "a row file carrying result_kind report is written" "exit $rc: $(cat "$T/err")"
+eq "  ... and read back as a report" "report" "$(h --topic sigma --read | jq -r '.result_kind')"
+holding sigma '{"branch": "", "pull_request": "", "result_kind": "pr"}' >"$ROWF"
+hw --topic sigma --row-file "$ROWF" >/dev/null 2>&1
+eq "  ... and a row file saying pr leaves no kind" "" "$(h --topic sigma --read | jq -r '.result_kind // ""')"
+holding sigma '{"branch": "", "pull_request": "", "result_kind": "other"}' >"$ROWF"
+hw --topic sigma --row-file "$ROWF" >/dev/null 2>&1; eq "  ... and an unknown kind is refused" 65 $?
+# A report unit that expects a pull request can't be a report.
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson m "$(holding mu "$MERGED")" '.holdings = [$a, $m]')"
+hw --topic mu --result-kind report >/dev/null 2>"$T/err"; eq "--result-kind report refuses a row with a verified head" 65 $?
+seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+    --argjson r "$(holding rho '{"branch": "", "pull_request": "", "result_kind": "report", "verified_head": "3333333333333333333333333333333333333333"}')" '.holdings = [$a, $r]')"
+SNAP=$(session_snapshot "$SR")
+hr --topic rho --retire >/dev/null 2>"$T/err"; eq "--retire refuses a report row that holds a verified head" 65 $?
+grep -q 'result kind back to pr' "$T/err" && ok "  ... and says to put the kind back" || bad "  ... and says to put the kind back" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
+: >"$CHECK_MSG"
+
 echo "== a dispatch-failed holding retired (shirabe#1612) =="
 # A failed launch's row goes through --retire only when no worker exists for
-# its topic: niwa lists no session for it, and no unfinished Claude job carries
-# its session name. Either one found refuses it, and a listing that can't be
-# read writes nothing. The runs start in a stand-in workspace root, with
+# its topic: niwa's listing reads its worker gone (worker-join.sh
+# wj_liveness), and no unfinished Claude job carries its session name. Either
+# one found refuses it, and a listing that reads unknown (failed, not JSON,
+# two rows pairing) exits 2 and writes nothing. The runs start in a stand-in workspace root, with
 # stand-ins for niwa's listing and the Claude job directory.
 WS="$T/ws"
 mkdir -p "$WS/.niwa" "$T/claude/jobs"
@@ -367,8 +520,18 @@ grep -q "niwa lists delta's session delta-0123abcd" "$T/err" && ok "  ... and sa
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 : >"$NIWA_FAIL"
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing can't be read" 2 $?
+grep -q "listing-failed), so delta's worker can't be ruled out" "$T/err" && ok "  ... reading it unknown, not gone" || bad "  ... reading it unknown, not gone" "$(cat "$T/err")"
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 rm -f "$NIWA_FAIL"
+# worker-join.sh wj_liveness reads these unknown too: never gone.
+echo 'not json' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when niwa's listing isn't JSON" 2 $?
+grep -q "listing-invalid" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+echo '[{"name": "tsuku+delta", "session_name": "delta-0123abcd", "path": "/ws/tsuku+delta"},
+       {"name": "tsuku+delta-b", "session_name": "delta-89abcdef", "path": "/ws/tsuku+delta-b"}]' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire of a dispatch-failed holding exits 2 when two listing rows pair with it" 2 $?
+grep -q "ambiguous" "$T/err" && ok "  ... naming why" || bad "  ... naming why" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
 echo '[{"name": "tsuku+deltav2", "session_name": "deltav2-0123abcd", "path": "/ws/tsuku+deltav2"}]' >"$NIWA_OUT"
 job 0a1b2c3d delta-89abcdef working
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire refuses a dispatch-failed holding while an unfinished job carries its session" 65 $?
@@ -479,7 +642,7 @@ TW="$TT/ws"
 mkdir -p "$TS" "$TB" "$TW/.niwa" "$TT/home" "$TT/claude" "$TT/koto-sessions"
 : >"$TW/.niwa/workspace.toml"
 : >"$TW/.niwa/instance.json"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$TS/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$TS/"
 cp "$HERE/teardown-handoff.sh" "$TS/teardown-handoff.real.sh"
 cat >"$TS/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -492,11 +655,10 @@ if [ "${1-}" = read ]; then
 fi
 exec bash "$(dirname "$0")/teardown-handoff.real.sh" "$@"
 EOF
-# The inventory answers absent (5): niwa lists no instance for the topic.
-cat >"$TS/teardown-verdict.sh" <<'EOF'
+# The locator answers absent (5): niwa lists no instance for the topic.
+cat >"$TS/teardown-locate.sh" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = read ] || exit 64
-printf 'absent\ntopic %s\n' "$(cat "$TH_ST/topic")"
+printf 'absent\n'
 exit 5
 EOF
 # coord-log.sh: a file seal stores the file under ctx/<key>; a token seal is
@@ -564,6 +726,8 @@ gone workindex req_24 work-on /shirabe:work-on "Feature 7" "[#802](https://githu
 gone worksearch req_25 work-on /shirabe:work-on "Feature 8" ""
 gone reviewfix req_26 work-on /shirabe:work-on "Feature 9" "[#803](https://github.com/acme/widgets/pull/803)"
 seed "$(record_json roadmap plugin-system | jq -c --argjson g "$GONE_ROWS" '.holdings = $g')"
+# GitHub has the three linked pull requests closed unmerged.
+dbpr 801 CLOSED feat/workdocs; dbpr 802 CLOSED feat/workindex; dbpr 803 CLOSED feat/reviewfix
 : >"$KOTO_STORE/calls"
 (cd "$TW" && gone_env && hw --topic scopeauth --strand) >/dev/null 2>"$T/err"
 eq "--strand still refuses a leg-bound holding whose worker is gone" 65 $?
@@ -593,5 +757,200 @@ for topic in scopeauth scopecache workdocs workindex worksearch reviewfix; do
 done
 eq "  ... every one of the six is gone" "" "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
 eq "  ... and nothing is written on GitHub" "" "$(gh_writes)"
+
+echo "== --merge-row: the Side effects merge row the merged pair drops =="
+# Read-only: the row the drop would remove at that head, with its index, or
+# null; two rows refuse, since no write could tell which one to put back.
+OPH=3333333333333333333333333333333333333333 OPMC=4444444444444444444444444444444444444444
+OPSE=$(jq -nc --argjson a "$(MERGE_ROW acme/widgets#40 "$SHA_OTHER")" --argjson m "$(MERGE_ROW acme/widgets#12 "$OPH")" \
+    --argjson t "$(MERGE_ROW acme/widgets#12 "$OPH" teardown)" '[$a, $m, $t]')
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding feat-1)" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')"
+eq "the merge row for #12 at the head, with its index" "$(jq -nc --argjson r "$(MERGE_ROW acme/widgets#12 "$OPH")" '{at: 1, row: $r}')" \
+    "$(h --topic feat-1 --merge-row "$OPH")"
+eq "none at another head: null" null "$(h --topic feat-1 --merge-row "$SHA_HEAD")"
+h --topic feat-9 --merge-row "$OPH" >/dev/null 2>&1; eq "no holding for the topic: exit 1" 1 $?
+h --topic feat-1 --merge-row nothex >/dev/null 2>&1; eq "a head that isn't a sha: usage" 64 $?
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding feat-1 '{"pull_request": ""}')" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')"
+eq "a cell that links no pull request: null" null "$(h --topic feat-1 --merge-row "$OPH")"
+seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding feat-1)" \
+    --argjson se "$(jq -c --argjson u "$(MERGE_ROW 'merge of https://github.com/acme/widgets/pull/12' "$OPH")" '. + [$u]' <<< "$OPSE")" \
+    '.holdings = [$h] | .side_effects = $se')"
+h --topic feat-1 --merge-row "$OPH" >/dev/null 2>"$T/err"; eq "two merge rows for #12 at the head: refused" 65 $?
+grep -q 'rows 1, 3' "$T/err" && ok "  ... naming both" || bad "  ... naming both" "$(cat "$T/err")"
+
+echo "== --off-path and --withdraw (DESIGN-cf2-off-path-exit) =="
+# A run at record after off_path_facts read feat-1, its row linking
+# acme/widgets#12, with Side effects holding a merge row for #12 at its head
+# between two other rows. The real off-path-facts.sh reads GitHub (the db
+# stand-in) and the record, and its token is captured as koto would.
+printf '[]' > "$NIWA_OUT"; rm -f "$NIWA_FAIL"
+OPREC=$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1)" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')
+# op_db [closed]: GitHub has #12 merged onto main (its merge commit behind
+# main), or closed unmerged.
+op_db() {
+    db_init
+    if [ "${1-}" = closed ]; then dbpr 12 CLOSED; else dbpr 12 MERGED; fi
+    db '.compare = {"acme/widgets": {($m + "..." + $c): "behind"}}' --arg m "$SHA_MAIN" --arg c "$OPMC"
+}
+OPN=0 SO=
+# op_run: a fresh run of roadmap off-path, at record after off_path_facts
+# read feat-1 from GitHub as the DB has it, teardown_topic feat-1. OPTOK is
+# the captured token.
+op_run() {
+    [ -z "$SO" ] || log_end "$SO"
+    OPN=$((OPN + 1))
+    SO=coordinate-roadmap-off-path-20261201T07$(printf '%02d' "$OPN")00Z
+    seed_session "$SO" "$OPREC"
+    found_session "$SO" "$(roadmap_vars off-path)"
+    log_to "$SO" reconcile wait 2026-12-01T09:00:00.000Z
+    log_evidence "$SO" wait '{"event":"off-path","unit":"feat-1","report":"merged by hand"}' 2026-12-01T09:00:01.000Z
+    log_to "$SO" wait off_path_facts 2026-12-01T09:00:01.000Z
+    OPTOK=$(cd "$WS" && NIWA="$T/niwa-stand-in.sh" NIWA_OUT=$NIWA_OUT NIWA_FAIL=$NIWA_FAIL bash "$HERE/off-path-facts.sh" --session "$SO" 2>"$T/opf.err")
+    log_capture "$SO" OFF_PATH_FACTS "$OPTOK" 2026-12-01T09:00:02.000Z
+    log_to "$SO" off_path_facts record 2026-12-01T09:00:02.000Z
+    printf 'feat-1' | koto context add "$SO" teardown_topic
+}
+op() { (cd "$WS" && bash "$H" --session "$SO" --topic "${OPT:-feat-1}" "$@" >/dev/null 2>"$T/err"); }
+op_rec() { session_state "$SO" | jq -c '{holdings, side_effects}'; }
+op_entries() { bash "$HERE/state-entry.sh" --session "$SO" --list | jq -r '[.[] | select(.kind == "off-path") | .text | split(";")[0]] | join("|")'; }
+op_row() { session_state "$SO" | jq -r '.holdings[] | select(.worker == "feat-1") | "[\(.pull_request)] [\(.verified_head)]"'; }
+CELL12='[#12](https://github.com/acme/widgets/pull/12)'
+
+op_db; op_run
+eq "off_path_facts reads landed" "landed feat-1 keyseal" "$(printf '%s' "$OPTOK" | cut -d: -f1)"
+eq "  ... and keeps the merge row the write drops in prior.merge_row" \
+    "$(jq -nc --argjson r "$(MERGE_ROW acme/widgets#12 "$OPH")" '{at: 1, row: $r}')" \
+    "$(koto context get "$SO" coord/off_path_facts.json | jq -c '.prior.merge_row')"
+BEFORE=$(op_rec)
+op --off-path; eq "--off-path writes the landed outcome" 0 $?
+eq "  ... the row holds the merged pair" "[] [$OPH]" "$(op_row)"
+eq "  ... and the merge row for #12 at that head is dropped" 2 "$(op_rec | jq '.side_effects | length')"
+op --off-path --withdraw; eq "--withdraw puts it back" 0 $?
+eq "  ... the row and Side effects are the record before the write, byte for byte" "$BEFORE" "$(op_rec)"
+eq "  ... and the entries are the outcome, then its withdrawal" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+SNAP=$(session_snapshot "$SO")
+op --off-path --withdraw; eq "a second --withdraw exits 0" 0 $?
+grep -q 'already withdrawn' "$T/err" && ok "  ... saying it is already withdrawn" || bad "  ... saying it is already withdrawn" "$(cat "$T/err")"
+eq "  ... changes nothing" "$SNAP" "$(session_snapshot "$SO")"
+eq "  ... and appends no second entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+op --off-path; eq "--off-path on a withdrawn capture is refused" 65 $?
+grep -q 'was withdrawn' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+eq "  ... and writes nothing" "$SNAP" "$(session_snapshot "$SO")"
+echo 0 > "$CHECK_RC"; echo "teardown-pass: teardown-confirmed: the instance and the job are gone and the archive is whole" > "$CHECK_MSG"
+(export STATE_HOLDING_TEARDOWN_PASS=$CHECK && op --retire); eq "--retire doesn't take a row whose latest off-path entry is a withdrawal" 65 $?
+grep -q 'no off-path entry closed it as ended or handled' "$T/err" && ok "  ... saying why" || bad "  ... saying why" "$(cat "$T/err")"
+: > "$CHECK_MSG"
+
+op_db; op_run
+SNAP=$(session_snapshot "$SO")
+op --off-path --withdraw; eq "--withdraw with nothing written exits 0" 0 $?
+grep -q 'nothing to withdraw' "$T/err" && ok "  ... saying there is nothing to withdraw" || bad "  ... saying there is nothing to withdraw" "$(cat "$T/err")"
+eq "  ... changes nothing" "$SNAP" "$(session_snapshot "$SO")"
+eq "  ... and appends no entry" "" "$(op_entries)"
+
+# Refusals, each with nothing written.
+op_db; op_run
+op --off-path
+SNAP=$(session_snapshot "$SO") ENTS=$(op_entries)
+log_to "$SO" record wait 2026-12-01T09:01:00.000Z
+log_evidence "$SO" wait '{"event":"off-path","unit":"feat-1","report":"again"}' 2026-12-01T09:01:01.000Z
+log_to "$SO" wait off_path_facts 2026-12-01T09:01:01.000Z
+op --off-path --withdraw; eq "--withdraw of a capture from an earlier visit is refused" 65 $?
+eq "  ... nothing written" "$SNAP $ENTS" "$(session_snapshot "$SO") $(op_entries)"
+op_db; op_run
+op --off-path
+SNAP=$(session_snapshot "$SO") ENTS=$(op_entries)
+OPT=feat-2 op --off-path --withdraw; eq "--withdraw for a unit the capture doesn't name is refused" 65 $?
+grep -q 'read feat-1, not feat-2' "$T/err" && ok "  ... naming both" || bad "  ... naming both" "$(cat "$T/err")"
+eq "  ... nothing written" "$SNAP $ENTS" "$(session_snapshot "$SO") $(op_entries)"
+holding feat-1 "{\"verified_head\": \"$SHA_OTHER\"}" > "$T/third.json"
+(cd "$WS" && bash "$H" --session "$SO" --topic feat-1 --row-file "$T/third.json" >/dev/null 2>&1)
+SNAP=$(session_snapshot "$SO")
+op --off-path --withdraw; eq "--withdraw of a row that is neither the cells read nor the written pair is refused" 65 $?
+grep -q 'is neither the cells off_path_facts read nor the pair the write put there' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+eq "  ... nothing written" "$SNAP $ENTS" "$(session_snapshot "$SO") $(op_entries)"
+
+# ended: the write leaves the cells, so the withdrawal only appends its entry.
+op_db closed; op_run
+eq "a closed pull request reads ended, with prior.merge_row null" "ended feat-1 keyseal null" \
+    "$(printf '%s' "$OPTOK" | cut -d: -f1) $(koto context get "$SO" coord/off_path_facts.json | jq -c '.prior.merge_row')"
+BEFORE=$(op_rec)
+op --off-path; eq "--off-path writes the ended outcome" 0 $?
+op --off-path --withdraw; eq "--withdraw of an ended outcome exits 0" 0 $?
+eq "  ... the row and Side effects as they were" "$BEFORE" "$(op_rec)"
+eq "  ... and the withdrawn entry follows the ended one" "off-path feat-1: ended|off-path feat-1: withdrawn" "$(op_entries)"
+
+# A Side effects merge row that moved since the check: no write could put it back.
+op_db; op_run
+jq -c '.[1].attempted = "2026-12-01T09:30Z"' "$KOTO_STORE/context/$SO/record/side-effects" > "$T/se.json" \
+    && cp "$T/se.json" "$KOTO_STORE/context/$SO/record/side-effects"
+SNAP=$(session_snapshot "$SO")
+op --off-path; eq "--off-path with the merge row changed since the check is refused" 65 $?
+grep -q 'Side effects merge row for acme/widgets#12 changed' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+eq "  ... nothing written" "$SNAP " "$(session_snapshot "$SO") $(op_entries)"
+
+echo "== --off-path, landed, with a blank Pull request cell =="
+# The row's cell is blank, so off-path-facts.sh reads the unit's pull
+# requests from its branch and keeps no merge row (prior.merge_row null):
+# the write has no cell to link a merge row to, and drops none.
+OPREC_LINKED=$OPREC
+OPREC=$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1 '{"pull_request": ""}')" --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')
+op_db; op_run
+eq "landed with a blank Pull request cell: off_path_facts reads landed, prior.merge_row null" "landed feat-1 keyseal null" \
+    "$(printf '%s' "$OPTOK" | cut -d: -f1) $(koto context get "$SO" coord/off_path_facts.json | jq -c '.prior.merge_row')"
+BEFORE=$(op_rec)
+op --off-path; eq "landed with a blank Pull request cell: --off-path writes the outcome" 0 $?
+eq "  ... the row holds the merged pair" "[] [$OPH]" "$(op_row)"
+eq "  ... Side effects as they were" "$(jq -c '.side_effects' <<< "$BEFORE")" "$(op_rec | jq -c '.side_effects')"
+eq "  ... and the entry is written" "off-path feat-1: landed" "$(op_entries)"
+op --off-path --withdraw; eq "landed with a blank Pull request cell: --withdraw puts it back" 0 $?
+eq "  ... the record before the write" "$BEFORE" "$(op_rec)"
+eq "  ... the entries are the outcome, then its withdrawal" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+# The row already in the merged pair when the check read it (an earlier
+# write): only the entry is owed, and the withdrawal only appends its own.
+OPREC=$(record_json roadmap off-path | jq -c --argjson h "$(holding feat-1 "$(jq -nc --arg h "$OPH" '{pull_request: "", verified_head: $h}')")" \
+    --argjson se "$OPSE" '.holdings = [$h] | .side_effects = $se')
+op_db; op_run
+BEFORE=$(op_rec)
+op --off-path; eq "landed, the row already the merged pair: --off-path writes the entry" 0 $?
+eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
+eq "  ... with the entry" "off-path feat-1: landed" "$(op_entries)"
+op --off-path --withdraw; eq "landed, the row already the merged pair: --withdraw exits 0" 0 $?
+eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
+eq "  ... with the withdrawn entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+OPREC=$OPREC_LINKED
+
+echo "== a partial off-path write finishes, or is refused, on a re-run =="
+# The row written and the entry not (exit 14): a re-run reads GitHub again
+# before it writes only the entry, and writes none when GitHub changed.
+op_db; op_run
+BEFORE=$(op_rec)
+KOTO_FAIL_ADD=record/entries/000001 op --off-path; eq "the entry's add fails: exit 14" 14 $?
+eq "  ... the row is written" "[] [$OPH]" "$(op_row)"
+eq "  ... and no entry" "" "$(op_entries)"
+reset_calls
+op --off-path; eq "a re-run with GitHub unchanged writes the entry" 0 $?
+grep -q 'pr view 12' "$GH_DB.calls" && ok "  ... after reading the pull requests again" || bad "  ... after reading the pull requests again" "$(calls)"
+eq "  ... once" "off-path feat-1: landed" "$(op_entries)"
+op_db; op_run
+KOTO_FAIL_ADD=record/entries/000001 op --off-path; eq "a second partial write: exit 14" 14 $?
+dbpr 13 OPEN
+reset_calls
+op --off-path; eq "a re-run once a pull request opened from the branch is refused" 65 $?
+grep -q 'pr list' "$GH_DB.calls" && ok "  ... after reading the pull requests again" || bad "  ... after reading the pull requests again" "$(calls)"
+grep -q 'acme/widgets#13' "$T/err" && ok "  ... naming it" || bad "  ... naming it" "$(cat "$T/err")"
+eq "  ... with no entry written" "" "$(op_entries)"
+op --off-path --withdraw; eq "--withdraw puts the partly written row back" 0 $?
+eq "  ... the record before the write" "$BEFORE" "$(op_rec)"
+eq "  ... with only the withdrawn entry" "off-path feat-1: withdrawn" "$(op_entries)"
+op_db; op_run
+op --off-path
+KOTO_FAIL_ADD=record/entries/000002 op --off-path --withdraw; eq "a withdrawal whose entry's add fails: exit 14" 14 $?
+eq "  ... the row is put back" "$BEFORE" "$(op_rec)"
+eq "  ... with no withdrawn entry yet" "off-path feat-1: landed" "$(op_entries)"
+op --off-path --withdraw; eq "  ... a re-run appends it" 0 $?
+eq "  ... once" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+eq "  ... and the record is still the one before the write" "$BEFORE" "$(op_rec)"
+eq "nothing is written on GitHub" "" "$(gh_writes)"
 
 done_tests state-holding

@@ -2,8 +2,8 @@ name: Set up the suite tools
 description: >-
   Install what a job needs before it runs a suite list: jq, the pinned yq,
   the Rust toolchain, the cargo cache, the shirabe binary built from the
-  checkout, tsuku, and the newest koto. Each is behind an input and off by
-  default.
+  checkout, tsuku, the newest koto, and other tsuku tools. Each is behind an
+  input and off by default.
 
 # The one copy of the setup steps the suite jobs share. Each tool is an
 # input, so a job asks for what its suites need and nothing else.
@@ -18,14 +18,24 @@ description: >-
 # installed the newest koto here can't then install the floor release: one
 # job runs its suites on one koto, and setup-floor-koto refuses the mix.
 #
-# One retry. Every step that downloads makes one more attempt when the first
-# fails, and no more, so a transient download error doesn't fail the job and
-# a real one fails it after two attempts. A `run:` step retries in its own
-# shell after a pause; a `uses:` step can't loop, so it is written twice,
-# the first with continue-on-error and the second only when the first
-# failed. The cargo build is not retried: it downloads through the cache and
-# a second failure there is a real one. Nothing here retries a suite: a
-# suite that fails has failed.
+# Retried downloads. A command download (the yq fetch with its checksum
+# check, each `tsuku install`) runs through retry-download.sh beside this
+# file: up to three attempts, pausing 5 then 10 seconds, and a final failure
+# names the download in an ::error line. A `uses:` download (tsuku's setup
+# action, the Rust toolchain) can't loop, so it is a guarded pair: a guard
+# that fails on purpose when CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt
+# 1, a pause, attempt 2 only if the guard or attempt 1 failed, and a closing
+# step that fails the job with the download's name when attempt 2 failed
+# too. The guard and the helper are what let a hand-triggered run show the
+# retries working; a workflow sets the switch only on a workflow_dispatch
+# that asks for it. jq comes from apt or Homebrew, not a GitHub download,
+# and keeps its own single retry. The cargo build is not retried: it
+# downloads through the cache and a second failure there is a real one.
+# Nothing here retries a suite: a suite that fails has failed.
+#
+# scripts/check-tsuku-install-token.sh refuses a setup-tsuku use outside
+# this action and setup-floor-koto, and a `tsuku install` that doesn't go
+# through the helper or lacks GITHUB_TOKEN in its step's env.
 #
 # Inputs reach the scripts through `env:`, never spliced into a `run:` body.
 # The third-party actions are the ones the workflows already use, at the
@@ -55,7 +65,7 @@ inputs:
     required: false
     default: 'false'
   tsuku:
-    description: Install tsuku. Implied by `koto`.
+    description: Install tsuku. Implied by `koto` and by `tools`.
     required: false
     default: 'false'
   koto:
@@ -64,6 +74,13 @@ inputs:
       assert it meets the floor.
     required: false
     default: 'false'
+  tools:
+    description: >-
+      `tsuku install` targets, one per line (for example
+      `tsukumogami/niwa`), each installed after koto. A target is installed
+      at the version it pins (`<target>@<version>`), else the latest.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -97,7 +114,8 @@ runs:
     # The version and checksum are the ones the workflows pin, so the runner
     # image moving to another yq can't change what a check parses. The binary
     # lands in $RUNNER_TEMP/yq-bin, which a job may keep in the Actions cache
-    # so it isn't downloaded on every run.
+    # so it isn't downloaded on every run. A proof run downloads it whatever
+    # the cache holds, so the retry is exercised.
     - name: Install pinned mikefarah yq
       if: inputs.yq == 'true'
       shell: bash
@@ -114,19 +132,21 @@ runs:
         fi
         dir="$RUNNER_TEMP/yq-bin"
         mkdir -p "$dir"
+        # One attempt: the download and its checksum check, so a corrupt
+        # download is retried like a failed one.
         fetch_yq() {
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
-            && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" || return 1
+          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - || return 1
         }
         # A job that restored this directory from its cache has the binary
         # already; it is used only when it is the pinned build, and anything
-        # else there is downloaded over. Otherwise two attempts, no more.
-        if [ -f "$dir/yq" ] && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - >/dev/null 2>&1; then
+        # else there is downloaded over.
+        if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" != true ] && [ -f "$dir/yq" ] \
+          && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - >/dev/null 2>&1; then
           echo "the pinned yq is already at $dir/yq"
-        elif ! fetch_yq; then
-          echo "::warning title=setup-suites::downloading yq failed; trying once more"
-          sleep 10
-          fetch_yq
+        else
+          . "$GITHUB_ACTION_PATH/retry-download.sh"
+          retry_download yq "$YQ_VERSION" fetch_yq
         fi
         chmod +x "$dir/yq"
         out=$("$dir/yq" --version)
@@ -136,15 +156,43 @@ runs:
         esac
         echo "$dir" >> "$GITHUB_PATH"
 
-    - name: Install Rust toolchain
-      id: rust
+    # The Rust toolchain, through dtolnay/rust-toolchain, as a guarded pair.
+    - name: Inject a Rust toolchain download failure (proof runs only)
+      id: inject-rust
       if: inputs.rust == 'true'
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" = "true" ]; then
+          echo "download: injected failure for rust-toolchain stable on attempt 1 of 2"
+          exit 1
+        fi
+
+    - name: Install Rust toolchain
+      id: rust-1
+      if: inputs.rust == 'true' && steps.inject-rust.outcome == 'success'
       continue-on-error: true
       uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
 
+    - name: Pause before the second Rust toolchain attempt
+      if: inputs.rust == 'true' && (steps.inject-rust.outcome == 'failure' || steps.rust-1.outcome == 'failure')
+      shell: bash
+      run: |
+        echo "::warning title=download::rust-toolchain stable: attempt 1 of 2 failed; retrying in 10s"
+        sleep 10
+
     - name: Install Rust toolchain (second and last attempt)
-      if: inputs.rust == 'true' && steps.rust.outcome == 'failure'
+      id: rust-2
+      if: inputs.rust == 'true' && (steps.inject-rust.outcome == 'failure' || steps.rust-1.outcome == 'failure')
+      continue-on-error: true
       uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+
+    - name: Fail when both Rust toolchain attempts failed
+      if: inputs.rust == 'true' && steps.rust-2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::error title=download::downloading rust-toolchain stable failed after 2 attempts"
+        exit 1
 
     # A cache that can't be restored is a slower build, not a failed job:
     # actions/cache reports a failed restore as a miss, so there is nothing
@@ -172,18 +220,51 @@ runs:
         install -m 0755 target/release/shirabe "$dir/shirabe"
         echo "$dir" >> "$GITHUB_PATH"
 
+    # tsuku, through tsuku's setup action, as a guarded pair. The steps carry
+    # the token so the action isn't on the anonymous API allowance.
+    - name: Inject a tsuku download failure (proof runs only)
+      id: inject-tsuku
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1'
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" = "true" ]; then
+          echo "download: injected failure for tsuku 0.15.6 on attempt 1 of 2"
+          exit 1
+        fi
+
     - name: Install tsuku
-      id: tsuku
-      if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1'
+      id: tsuku-1
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1' && steps.inject-tsuku.outcome == 'success'
       continue-on-error: true
       uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Pause before the second tsuku attempt
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
+      shell: bash
+      run: |
+        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 10s"
+        sleep 10
 
     - name: Install tsuku (second and last attempt)
-      if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1' && steps.tsuku.outcome == 'failure'
+      id: tsuku-2
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
+      continue-on-error: true
       uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Fail when both tsuku attempts failed
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1' && steps.tsuku-2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::error title=download::downloading tsuku 0.15.6 failed after 2 attempts"
+        exit 1
 
     - name: Record that tsuku is installed
-      if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1'
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1'
       shell: bash
       run: |
         set -euo pipefail
@@ -202,12 +283,8 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        # Two attempts, no more.
-        if ! tsuku install -y; then
-          echo "::warning title=setup-suites::tsuku install failed; trying once more"
-          sleep 10
-          tsuku install -y
-        fi
+        . "$GITHUB_ACTION_PATH/retry-download.sh"
+        retry_download koto latest tsuku install -y
         echo "SHIRABE_CI_KOTO=newest" >> "$GITHUB_ENV"
 
     # The suites skip their engine cases with exit 0 when koto is absent.
@@ -225,3 +302,31 @@ runs:
         fi
         command -v koto
         bash scripts/assert-koto-floor.sh
+
+    # Each listed target, one helper call apiece, after koto. The list is read
+    # into an array first, so an install can't read the rest of it from
+    # standard input. The helper escapes the target before it names it in a
+    # workflow command.
+    - name: Install the listed tools
+      if: inputs.tools != ''
+      shell: bash
+      env:
+        TSUKU_TELEMETRY: "0"
+        GITHUB_TOKEN: ${{ github.token }}
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        set -euo pipefail
+        . "$GITHUB_ACTION_PATH/retry-download.sh"
+        targets=()
+        while IFS= read -r line || [ -n "$line" ]; do
+          target=${line#"${line%%[![:space:]]*}"}
+          target=${target%"${target##*[![:space:]]}"}
+          [ -z "$target" ] || targets+=("$target")
+        done <<< "$TOOLS"
+        for target in "${targets[@]+"${targets[@]}"}"; do
+          case "$target" in
+            ?*@?*) tool=${target%@*}; version=${target##*@} ;;
+            *) tool=$target; version=latest ;;
+          esac
+          retry_download "$tool" "$version" tsuku install -y "$target" </dev/null
+        done

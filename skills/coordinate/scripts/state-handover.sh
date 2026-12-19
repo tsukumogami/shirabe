@@ -20,8 +20,10 @@
 # one, so a record with no such row reads as it did before the row existed),
 # work (every
 # Work row, local agents included), standing (every Standing row but a `rule`
-# row, so a record holding rules hands over the same events it did before it
-# held any; the rules are read through state-stored-set.sh --rules), holds
+# or `narrowing` row, so a record holding rules hands over the same events it
+# did before it held any; both are read through state-stored-set.sh --rules.
+# Nothing copies the predecessor's narrowing rows: a successor's own intake
+# writes narrowing rows from the briefs it pins, and it holds only those), holds
 # (the Holds section as it stands) and gaps. It also prints the crash set (PRD
 # R17): each worker's pushed_head when kept, reports_to (the row, or null),
 # rules and briefs (their rows' values), friction, and host (record/host).
@@ -155,8 +157,9 @@
 # teardown: a row whose Dispatch status is `dispatched`, unless it carries a
 # Verified head with a blank Pull request (state-common.sh lib_row_merged)
 # and its worker has finished (lib_worker_finished: its leg resolved or
-# abandoned, or, on the message path, every Claude job of it on this host
-# finished), so it has nothing left to report. The pair alone doesn't leave
+# abandoned, or, on the message path, its worker gone from niwa's listing or
+# every Claude job paired with it on this host finished), so it has nothing
+# left to report. The pair alone doesn't leave
 # the live set: a worker that goes on to its unit's next pull request carries
 # it while it is live (shirabe#2080), and a worker not seen to have finished
 # is treated as live; handover-classify.sh records one that isn't as pending
@@ -289,13 +292,18 @@ if [ -n "$RT_ADDR" ]; then
 fi
 
 # The holdings merged and waiting only for their teardown: the pair
-# lib_row_merged reads, and a worker that has finished (lib_worker_finished).
-# Every other dispatched holding is live, the pair with a live worker included
-# (shirabe#2080).
+# lib_row_merged reads, and a worker that has finished (lib_worker_finished:
+# on the message path, gone from niwa's listing or its paired Claude jobs all
+# finished, each holding paired by its kept identity). Every other dispatched
+# holding is live, the pair with a live worker included (shirabe#2080). The
+# worker-join step opens in WD, so niwa's listing is read at most once.
+declare -F wj_open > /dev/null || . "$HERE/worker-join.sh" || lib_die2 "worker-join.sh could not be loaded"
+wj_open "$WD" || lib_die2 "cannot open the worker-join step"
+[ -s "$WD/parsed.json.identity" ] || echo '{}' > "$WD/parsed.json.identity"
 : > "$WD/finished.lines"
 while IFS= read -r HROW; do
     [ -n "$HROW" ] || continue
-    if lib_row_merged "$HROW" && lib_worker_finished "$HROW"; then
+    if lib_row_merged "$HROW" && lib_worker_finished "$HROW" "$WD/parsed.json.identity"; then
         printf '%s' "$HROW" | jq -c '.worker' >> "$WD/finished.lines" || lib_die2 "jq failed"
     fi
 done <<EOF
@@ -470,7 +478,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
                          # it did.
                          | .worker as $w | if ($pending | index($w)) != null then .pending = true else . end
                          | if ($missing | index($w)) != null then .missing = true else . end],
-       work: (.work // []), standing: [(.standing // [])[] | select(.kind != "rule")], holds: (.holds // [])}
+       work: (.work // []), standing: [(.standing // [])[] | select(.kind != "rule" and .kind != "narrowing")], holds: (.holds // [])}
     | if ($pending | length) > 0 then .pending = $pending else . end
     | if ($missing | length) > 0 then .missing = $missing else . end
     | .workers |= map(.worker as $w | if $pushed[0][$w] then . + {pushed_head: $pushed[0][$w]} else . end)

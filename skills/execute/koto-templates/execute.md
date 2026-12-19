@@ -35,7 +35,7 @@
 #
 # Two gates were renamed on the way, and on purpose: ci_monitor's
 # owned_ci_passing and owned_merge_state_clean resolve the PR through
-# owned-pr.sh instead of the first `gh pr list --head` hit.
+# held/held-own.sh instead of the first `gh pr list --head` hit.
 # work-on.md still carries the old commands under the old names
 # (ci_passing, merge_state_clean), and scripts/validate-template-mermaid.sh
 # check 4 holds one name to one command across templates.
@@ -47,6 +47,16 @@ description: >
   batch completion, finalizes the PR description, marks it ready, monitors CI,
   and decides from a recorded verdict whether the PR merges.
 initial_state: write_set_record
+
+# koto runs gates and actions in a cleared environment. claim_check's gate
+# runs claim-check.sh, which reads the PLAN through plan-to-tasks.sh, and that
+# script takes the shirabe binary from SHIRABE_BIN before PATH. Without the
+# name here a SHIRABE_BIN the caller set is dropped, and on a host whose
+# shirabe is reached only through it the gate can't read the PLAN.
+# SHIRABE_HELD_PR is the held pull request setting (scripts/held-setting.sh):
+# the owned-PR gates run held/held-own.sh, which reads it, and without the
+# name here every gate would read the setting as off.
+pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR]
 
 variables:
   PLAN_DOC:
@@ -241,7 +251,7 @@ states:
     gates:
       # A routing gate (DESIGN-output-gates Decision 9): which PR does this run
       # own on the branch it is on? check-pr-output.sh --owned-pr runs
-      # owned-pr.sh, bounded in time, and answers 0 for exactly one owned PR,
+      # held/held-own.sh, bounded in time, and answers 0 for exactly one owned PR,
       # 3 for none or several, 2 for a read that failed. Its non-zero exits are
       # answers, not violations, so it prints no finding. The branch is the
       # checked-out one: settled_branch_record, the next state, records it.
@@ -252,7 +262,7 @@ states:
       # gate alone would end every fresh run at execute:pr-adopt on entry.
       setup_owned_pr:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(git rev-parse --abbrev-ref HEAD)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(git rev-parse --abbrev-ref HEAD)" --state open --session execute-{{PLAN_SLUG}}'
     accepts:
       status:
         type: enum
@@ -527,7 +537,7 @@ states:
         type: string
         description: Why the branch could not be brought onto main.
     transitions:
-      - target: spawn_and_await
+      - target: claim_check
         when:
           gates.current_with_main.exit_code: 0
           gates.drift_clear.matches: true
@@ -587,7 +597,7 @@ states:
         required: false
         description: Rationale required when impact is intent-changing
     transitions:
-      - target: spawn_and_await
+      - target: claim_check
         when:
           impact: informational
       # The covered exit: the run arrives at decide_first before it may stop.
@@ -731,7 +741,7 @@ states:
         key: parked_ever
         overridable: false
     transitions:
-      - target: spawn_and_await
+      - target: claim_check
         when:
           gates.question_recorded.exit_code: 0
           gates.own_parked.exists: true
@@ -744,6 +754,57 @@ states:
       - target: worktree_discipline_check
         when:
           gates.question_recorded.exit_code: 1
+
+  # Reads each plan issue the spawn would start before spawn_and_await starts
+  # any (docs/designs/DESIGN-assignment-take-release.md). Every edge that
+  # reached spawn_and_await comes here first. claim-check.sh runs
+  # scripts/unit-claim.sh read once per task that names a GitHub issue and
+  # writes exec/claims.json; spawn_and_await's directive passes the tasks
+  # through `claim-check.sh spawn`, which leaves out an issue held elsewhere.
+  # Nothing is assigned here: a spawned issue's own /work-on child takes it.
+  #
+  # The gate is the read, so a pass re-reads GitHub. 0 every read decided, 2 a
+  # read failed: both go on, since the failed read's issue is recorded
+  # unreadable and left out of the spawn. 3 (the record could not be written,
+  # the tasks could not be computed) and 64 hold the state. A missing script
+  # is exit 3, not 2, so it can't pass. A plan-outline run reads nothing and
+  # passes with [].
+  #
+  # The gate stays overridable, as most of this template's are: an override
+  # goes on without a read, and claim-check.sh spawn then refuses (exit 3)
+  # while no exec/claims.json was ever written, so the spawn's directive stops
+  # rather than spawn issues nobody read.
+  claim_check:
+    gates:
+      claims_read:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/claim-check.sh" || exit 3; "{{PLUGIN_ROOT}}/skills/execute/scripts/claim-check.sh" read --session "{{SESSION_NAME}}" --plan "{{PLAN_DOC}}"'
+        timeout: 300
+    accepts:
+      claims_status:
+        type: enum
+        values: [blocked]
+        description: >-
+          Absent on the passing path. The state advances with no evidence when
+          the read ran, so the agent never sees it.
+      detail:
+        type: string
+        description: Why the plan's issues could not be read.
+    transitions:
+      - target: spawn_and_await
+        when:
+          gates.claims_read.exit_code: 0
+      - target: spawn_and_await
+        when:
+          gates.claims_read.exit_code: 2
+      - target: done_blocked
+        when:
+          gates.claims_read.exit_code: 3
+          claims_status: blocked
+        context_assignments:
+          outcome: error
+          step: "execute:claim_check"
+          failure_reason: "claim_check blocked: ${evidence.detail}"
 
   spawn_and_await:
     gates:
@@ -884,7 +945,7 @@ states:
           reason: open-questions
           waiting: ""
           failure_reason: "execute: waiting on open questions"
-      - target: spawn_and_await
+      - target: claim_check
         when:
           gates.none_open.matches: true
 
@@ -946,18 +1007,18 @@ states:
     # at 0 and `updated`, and update_failed is accepted only while the body
     # gate fails.
     #
-    # gh reads GH_TOKEN, which is on koto's default pass-through list, so the
-    # template declares no pass_env.
+    # gh reads GH_TOKEN, which is on koto's default pass-through list, so
+    # pass_env needs no entry for it.
     gates:
       # Not overridable: an override can't make a PR exist, and every state
       # after this one reads the PR the lookup found.
       final_owned_pr:
         type: command
         overridable: false
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}}'
       owned_pr_body_conformant:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --pr-body --owned --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --pr-body --owned --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}}'
       settled_commits:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-branch-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-branch-output.sh" --commits --base-ref "$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || echo origin/main)"'
@@ -980,7 +1041,7 @@ states:
       # body isn't checked again.
       deferral_recorded:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-deferral-record.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-deferral-record.sh" --session execute-{{PLAN_SLUG}} --verification "{{VERIFICATION}}" --reason "{{VERIFICATION_DEFERRAL_REASON}}" -- --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-deferral-record.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-deferral-record.sh" --session execute-{{PLAN_SLUG}} --verification "{{VERIFICATION}}" --reason "{{VERIFICATION_DEFERRAL_REASON}}" -- --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}}'
       # The verification re-runs the children carry. A child that re-ran a
       # failed verification command at the same head holds one
       # verification_attempts line per archived attempt. Each child's
@@ -1000,7 +1061,7 @@ states:
       # by an edge the agent can choose.
       rerun_recorded:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-rerun-record.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-rerun-record.sh" --session execute-{{PLAN_SLUG}} -- --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-rerun-record.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/execute/scripts/shared-rerun-record.sh" --session execute-{{PLAN_SLUG}} -- --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}}'
     accepts:
       finalization_status:
         type: enum
@@ -1008,7 +1069,7 @@ states:
         description: >-
           updated once the title and body edit ran (exit=0); the run goes on
           only when every gate also passes on the PR as it now stands. Submit
-          update_failed only when the read, the carry or the edit failed and
+          update_failed only when the edit failed and
           owned_pr_body_conformant is failing; it ends the run.
     transitions:
       # Reordered for the DRAFT-vs-READY discipline (#117): the
@@ -1098,10 +1159,11 @@ states:
       # within the grace window, then awaiting:no-checks).
       #   semantics: scripts/ci-gate-expression_test.sh
       #
-      # The PR is resolved through owned-pr.sh on the recorded repository and
-      # settled branch, never the first `gh pr list --head` hit, so a fork's or
-      # another author's same-named PR is never the one whose checks count --
-      # and, with this run's --run-id, neither is a PR another run opened.
+      # The PR is resolved through held/held-own.sh on the recorded repository
+      # and settled branch, never the first `gh pr list --head` hit, so a fork's
+      # or another author's same-named PR is never the one whose checks count --
+      # and, with --session naming the run's fleet record, neither is a PR the
+      # record doesn't list.
       # Resolving the PR this way is why these two gates no longer share
       # work-on.md's names (ci_passing, merge_state_clean):
       # validate-template-mermaid.sh check 4 holds one gate name to one
@@ -1113,8 +1175,9 @@ states:
       # PR, whoever opened it. (A shell variable can't carry the URL here:
       # koto hands the command to sh -c unresolved, and
       # scripts/check-template-interpolation.sh refuses $NAME in a gate.)
-      # `run-id.sh get` only reads: the id was minted by execute-open.sh, and a
-      # failed read fails the gate rather than giving the run a new identity.
+      # held-own.sh only reads the record: a failed read is exit 2, which fails
+      # the gate, and a pull request it can't tell is its own (exit 5) prints
+      # no URL, so the gate fails on that too.
       #
       # All four gates look up with --state open-else-merged (#958): the open
       # PR while there is one, exactly as --state open answers, and the run's
@@ -1157,7 +1220,7 @@ states:
       # Like work-on.md's ci_passing, the gate carries its own time limit
       # (#1809): under koto's 30 s command-gate default, pr-checks.sh's REST
       # fallback, one pass of which took about 28 s on a loaded host, plus
-      # owned-pr.sh's lookups and the fallback scripts' own reads don't fit,
+      # held-own.sh's lookups and the fallback scripts' own reads don't fit,
       # and a command koto kills reads exit -1, which no edge matches. 180 s
       # covers three fallback reads at about twice that.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
@@ -1168,11 +1231,11 @@ states:
       # matches no edge, so the run holds and the next tick reads again.
       owned_ci_passing:
         type: command
-        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --run-id \"$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get execute-{{PLAN_SLUG}})\" | xargs -r -I{} \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" {} --json bucket --jq 'length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0)' | grep -q true || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --run-id \"$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get execute-{{PLAN_SLUG}})\" || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --run-id \"$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get execute-{{PLAN_SLUG}})\" || exit 1"
+        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} | xargs -r -I{} \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" {} --json bucket --jq 'length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0)' | grep -q true || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} || exit 1"
         timeout: 180
       owned_merge_state_clean:
         type: command
-        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --run-id \"$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get execute-{{PLAN_SLUG}})\" | xargs -r -I{} gh pr view {} --json mergeStateStatus --jq .mergeStateStatus | awk '$0 == \"DIRTY\" {dirty = 1} NF && $0 != \"DIRTY\" {ok = 1} END {exit ok ? 0 : (dirty ? 1 : 2)}'"
+        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} | xargs -r -I{} gh pr view {} --json mergeStateStatus --jq .mergeStateStatus | awk '$0 == \"DIRTY\" {dirty = 1} NF && $0 != \"DIRTY\" {ok = 1} END {exit ok ? 0 : (dirty ? 1 : 2)}'"
       # A routing gate (DESIGN-output-gates Decision 9): the same lookup the
       # two gates above run, through check-pr-output.sh --owned-pr, so its
       # answer routes. 0 is exactly one owned PR; 3 (none or several) and 2 (a
@@ -1182,7 +1245,7 @@ states:
       monitor_owned_pr:
         type: command
         overridable: false
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open-else-merged --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open-else-merged --session execute-{{PLAN_SLUG}}'
       # Has the run's own PR already merged (#917)? Someone else can merge it
       # while the run watches CI, and once it is MERGED its checks decide
       # nothing: there is no fix to push, and merge-verdict.sh's first row
@@ -1202,8 +1265,8 @@ states:
       #
       # 0 only on an exact `MERGED` line from the same lookup the gates above
       # run. Every other answer is 1: an OPEN PR, an empty lookup (no PR, a
-      # CLOSED-unmerged one, or another run's or another author's, which
-      # owned-pr.sh never prints), and a failed lookup or gh read. So a read
+      # CLOSED-unmerged one, or one the record doesn't list or another author's,
+      # which held-own.sh never prints), and a failed lookup or gh read. So a read
       # that fails leaves the routes as they were before this gate. Keep
       # `--jq .state` and the whole-line match: a gh that printed raw JSON
       # instead would read 1, never 0. Not overridable: an override can't
@@ -1211,7 +1274,7 @@ states:
       owned_pr_merged:
         type: command
         overridable: false
-        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --run-id \"$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get execute-{{PLAN_SLUG}})\" | xargs -r -I{} gh pr view {} --json state --jq .state | awk '$0 == \"MERGED\" {m = 1} END {exit m ? 0 : 1}'"
+        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} | xargs -r -I{} gh pr view {} --json state --jq .state | awk '$0 == \"MERGED\" {m = 1} END {exit m ? 0 : 1}'"
       # Has a panel judged every test the shared branch changed (shirabe#1730)?
       # A CI fix pushed from here comes after every child reached `done`, so
       # no child's panels saw it. ci-fix-tests.sh reads the `counted_head`
@@ -1397,7 +1460,7 @@ states:
       ready_owned_pr:
         type: command
         overridable: false
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}}'
       # The hosted-of-record route for the shared PR. A child that took it
       # recorded hosted_of_record and submitted pr_status: shared, so this run
       # does the read for the PR it owns: verification-route.sh --parent-read
@@ -1423,11 +1486,11 @@ states:
       shared_hosted_read:
         type: command
         timeout: 180
-        command: 'koto context get "{{SESSION_NAME}}" cascade_result.json | grep -Eq "^\{\"cascade_status\":\"(completed|skipped)\"," || exit 75; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --parent-read --session "{{SESSION_NAME}}" --base "$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || echo origin/main)" --pr "$("{{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})")"'
+        command: 'koto context get "{{SESSION_NAME}}" cascade_result.json | grep -Eq "^\{\"cascade_status\":\"(completed|skipped)\"," || exit 75; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --parent-read --session "{{SESSION_NAME}}" --base "$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || echo origin/main)" --pr "$("{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}})"'
       shared_hosted_ready:
         type: command
         timeout: 120
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --ready --absent-ok --session "{{SESSION_NAME}}" --pr "$("{{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --run-id "$("{{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh" get execute-{{PLAN_SLUG}})")"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --ready --absent-ok --session "{{SESSION_NAME}}" --pr "$("{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head "$(koto context get execute-{{PLAN_SLUG}} settled_branch)" --state open --session execute-{{PLAN_SLUG}})"'
     accepts:
       cascade_detail:
         type: string
@@ -1512,7 +1575,7 @@ states:
   merge_readiness:
     # The verdict, recorded by koto, not by the agent. record-merge-verdict.sh
     # clears merge_verdict, home_pr, reason, step, and waiting; resolves the PR
-    # through owned-pr.sh --state all on the recorded repository and settled
+    # through held/held-own.sh --state all on the recorded repository and settled
     # branch; runs merge-verdict.sh with this invocation's MERGE and the
     # recorded expected head (or `none`); and writes the verdict line, plus its
     # condition as `reason` or its step as `step`, only when each matches its
@@ -1883,6 +1946,17 @@ states:
 
 Find the home PR this run owns, or create one. The PLAN slug is already available as `{{PLAN_SLUG}}` -- a declared, compile-time-validated template variable -- so do not re-derive it. The run's write set, the one repository it may write to, was recorded by `write_set_record` before this state; every lookup below takes it from there.
 
+**0. The held branch.** First, put the checkout on the branch of the pull request `/scope` held for this PLAN, when there is one:
+
+```bash
+REPO=$(koto context get {{SESSION_NAME}} repos)
+{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-branch.sh adopt \
+  --session {{SESSION_NAME}} --plan-slug {{PLAN_SLUG}} --repo "$REPO"
+echo "exit=$?"
+```
+
+It changes nothing (`adopted=none`) unless held pull requests are on and you are on a niwa `session/` branch whose PLAN `/scope` published as `docs/{{PLAN_SLUG}}` with this fleet's pull request on it. Then it switches to a local `docs/{{PLAN_SLUG}}` caught up with origin's (`adopted=docs/{{PLAN_SLUG}} pr=<url>`), and step 1 adopts that pull request, so the unit keeps its one pull request. Exit 0 either way goes on to step 1. Exit 3 (several pull requests there, or one this fleet can't tell is its own), exit 4 (your branch conflicts with origin's) and exit 2 (a read or a git step failed) stop here: submit `status: blocked` with its message and `next=` line as `detail`.
+
 **1. The current branch.** If you are on a branch other than the default branch and `impl/{{PLAN_SLUG}}`, check whether you own a PR on it:
 
 ```bash
@@ -1893,7 +1967,7 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD)
 echo "exit=$?"
 ```
 
-Exit 0 means you own exactly one open PR there. That PR (including a `docs/<topic>` scoping PR, or the topic branch `/scope --intent=continue` pushed) is **ADOPTED** as the home PR and the branch you stay on is the **settled branch**: `/execute` opens no second PR, cuts no `impl/<slug>`, and pushes nothing here. Submit `status: completed`. Exit 4 means you own no PR on this branch (a fork's or another author's PR there doesn't count): go on to step 2. Exit 3 (several owned PRs, or an ambiguous lookup) and exit 2 (a failed read) stop here: submit `status: completed` and koto routes the lookup's answer. Exit 6 (the PR on this branch was opened by another run) also stops here: submit `status: completed` with `detail` naming the PR, and the lookup ends the run at `execute:pr-adopt`. The current branch may belong to another PLAN or another run entirely, so it is never taken over. A takeover exists only for this PLAN's own `impl/{{PLAN_SLUG}}`, in step 2.
+Exit 0 means you own exactly one open PR there. That PR (including a `docs/<topic>` scoping PR, or the topic branch `/scope --intent=continue` pushed) is **ADOPTED** as the home PR and the branch you stay on is the **settled branch**: `/execute` opens no second PR, cuts no `impl/<slug>`, and pushes nothing here. Submit `status: completed`. Exit 4 means you own no PR on this branch (a fork's or another author's PR there doesn't count): go on to step 2. Exit 3 (several owned PRs) and exit 2 (a failed read) stop here: submit `status: completed` and koto routes the lookup's answer. Exit 6 (a PR on this branch this fleet can't tell is its own) also stops here: submit `status: completed` with `detail` naming the PR, and the lookup ends the run at `execute:pr-adopt`. The current branch may belong to another PLAN or another run entirely, so it is never taken over. A takeover exists only for this PLAN's own `impl/{{PLAN_SLUG}}`, in step 2.
 
 **2. The shared branch.** Otherwise create the shared branch and its draft PR. This runs once before children are spawned:
 
@@ -1906,7 +1980,7 @@ git checkout impl/{{PLAN_SLUG}} 2>/dev/null || git checkout -b impl/{{PLAN_SLUG}
 echo "exit=$?"
 ```
 
-Exit 0 (this run's PR, or an unmarked one it adopts) or exit 4 (none yet) goes on to the start commit, the push and the create below. Anything else stops here, **before the push**, so this run never pushes onto a branch whose PR another run opened: exit 6 is **Another run's PR** below (after a takeover that exits 0, go on to the push); exit 3 and exit 2 submit `status: completed`, and koto routes the lookup's answer.
+Exit 0 (this fleet's PR, or, with the setting off, one your login opened that the record doesn't list) or exit 4 (none yet) goes on to the start commit, the push and the create below. Anything else stops here, **before the push**, so this run never pushes onto a branch whose PR another run opened: exit 6 is **Another run's PR** below; exit 3 and exit 2 submit `status: completed`, and koto routes the lookup's answer.
 
 ```bash
 {{PLUGIN_ROOT}}/skills/execute/scripts/start-commit.sh --plan-slug {{PLAN_SLUG}}
@@ -1925,14 +1999,11 @@ echo "exit=$?"
 
 `push-and-record.sh` pushes with an explicit `HEAD:refs/heads/<branch>` refspec and no force option, refuses the default branch and a detached HEAD, and records the pushed commit as `expected_head` only after the push succeeds. Every push this run makes goes through it (or through `run-cascade.sh --push --session`); nothing else writes `expected_head`, and you never write it yourself.
 
-`adopt-or-create-pr.sh --create` reuses an owned PR if one is already there (after a crash and re-run) and otherwise makes exactly one `gh pr create --draft`, stamped with this run's marker, then resolves the PR again and records it. Exit 0, exit 3 (several owned PRs, an ambiguous lookup, or still none after the create) and exit 2 all submit `status: completed`; exit 5 (the create failed) submits `status: blocked` with `detail`; exit 6 is **Another run's PR** below.
+`adopt-or-create-pr.sh --create` reuses an owned PR if one is already there (after a crash and re-run) and otherwise makes exactly one `gh pr create --draft` with a plain body, writes the new PR to the fleet's record, then resolves the PR again and records it. Exit 0, exit 3 (several owned PRs, or still none after the create) and exit 2 all submit `status: completed`; exit 5 (the create failed) submits `status: blocked` with `detail`; exit 6 is **Another run's PR** below.
 
-**Another run's PR (exit 6 on `impl/{{PLAN_SLUG}}`, step 2).** The one PR on this PLAN's shared branch carries a marker naming a different run, so it is neither adopted nor replaced (GitHub allows one open PR per head). Nothing was recorded, created, or pushed. A PR marked by a run that is still going looks exactly the same as one marked by a run that ended and lost its identity, and nothing in this checkout can tell a live session in another checkout or on another machine apart from a finished one. So the default is **not** to take it over, and taking over needs a positive signal:
+**Another run's PR (exit 6 on `impl/{{PLAN_SLUG}}`, step 2).** A PR on this PLAN's shared branch was opened by your login but isn't in this fleet's record, and the setting that turns held pull requests on is on, so this fleet can't tell whether it is its own: another session of another fleet may be working on it. It is neither adopted nor replaced (GitHub allows one open PR per head), and nothing was recorded, created, or pushed. `adopt-or-create-pr.sh` relays the lookup's `next=` line on stderr. Submit `status: completed` with `detail` naming the PR and saying this fleet can't tell it is its own; the run ends at `execute:pr-adopt`, and a person closes the PR or adopts it by hand before /execute is invoked again. Nothing here rewrites the PR.
 
-- **Take it over** only when the invocation that started this run says the earlier run on this PLAN has ended and this is its re-entry (the user or the coordinating session said so, in so many words). A replaced session is not that signal: `execute-open.sh` carries a finished session's identity into its replacement, so after a replacement a foreign marker usually means a run somewhere else marked the PR; the exception is a carry that failed (`execute-open.sh` says so on stderr), and the default of not taking over covers both. Then re-run step 2's pre-push lookup with `--take-over --plan-slug {{PLAN_SLUG}}` added (`adopt-or-create-pr.sh` refuses `--take-over` on any head other than `impl/{{PLAN_SLUG}}`). `owned-pr.sh --take-over` rewrites only that PR's marker line to name this run, and only for a PR that already passed every other ownership check (this repository, your login, the base, the branch). Submit `status: completed`, and name the PR you took over in `detail`.
-- **Otherwise** -- no such signal, or any doubt -- don't take it over: submit `status: completed` with `detail` naming the PR and saying it carries another run's marker, so whoever re-invokes can confirm the earlier run is over. The lookup still finds no PR this run owns, so the run ends at `execute:pr-adopt`.
-
-`--take-over` is never passed on the first attempt and never by any other lookup; only this exit-6 decision, on step 2's `impl/{{PLAN_SLUG}}`, adds it.
+`--take-over` is never passed on the first attempt and no longer changes anything: no PR is restamped, and ownership comes only from the fleet's record.
 
 **You do not report the lookup's answer.** koto reads it through `setup_owned_pr`, which runs `check-pr-output.sh --owned-pr` over the checked-out branch when you submit: exactly one owned PR goes on to `settled_branch_record`, none or several ends the run at `execute:pr-adopt`, and a failed read at `execute:status-read`. `status: completed` says only that the steps above ran. Submit it whatever they answered, `status: blocked` with `detail` if a step failed for another reason (a create that failed), or `status: override` to go on without the lookup, which is a person's call, never a way past an answer you don't like.
 
@@ -1999,7 +2070,7 @@ Bringing the current `origin/main` into the shared branch. koto merges it in its
 
 <!-- details -->
 
-The `drift_clear` gate reads `drift_facts.json` and matches only when its `route` is `none`. A clean merge with `drift_clear` passing advances straight to `spawn_and_await`, with no evidence and no drift question. A clean merge with any other facts advances to `worktree_discipline_check`. A branch that already contains main passes without a merge having done anything.
+The `drift_clear` gate reads `drift_facts.json` and matches only when its `route` is `none`. A clean merge with `drift_clear` passing advances straight to `spawn_and_await` (through `claim_check`), with no evidence and no drift question. A clean merge with any other facts advances to `worktree_discipline_check`. A branch that already contains main passes without a merge having done anything.
 
 You are here because the merge failed, and the response above carries git's own output. A conflict is the usual cause and it leaves the merge in progress: resolve it, `git add` the files, and `git commit --no-edit`, or `git merge --abort` and merge by hand, then tick again. Re-entering re-runs the merge, and git refuses to start a second merge while one is in progress, so a retry reports the conflict rather than compounding it. Never rebase or force-push the shared branch: it catches up with main by merging, and every push stays plain (per `docs/decisions/DECISION-contradiction-force-push-after-rebase-2026-09-28.md`).
 
@@ -2022,7 +2093,7 @@ koto context get {{SESSION_NAME}} plan_intent.md
 
 Submit `impact` as one of:
 
-- `informational` — main touched paths the PLAN references, but the PLAN's intent still holds (e.g., docs edits, unrelated tests, a reformat). Routes to `spawn_and_await`.
+- `informational` — main touched paths the PLAN references, but the PLAN's intent still holds (e.g., docs edits, unrelated tests, a reformat). Routes to `spawn_and_await`, through `claim_check`.
 - `intent-changing` — main changed something the PLAN depends on so it no longer holds (e.g., a referenced file was deleted, a contract the PLAN relies on changed). Routes to `escalate_upstream_drift` with `rationale` (required).
 
 ## escalate_upstream_drift
@@ -2064,7 +2135,7 @@ not hold; each finding says what is missing, and neither can be overridden.
 ## park_own
 
 koto runs this state itself: it records the open question, parks the steps it
-names and goes on to `spawn_and_await`. If the question closed before this
+names and goes on to `spawn_and_await`, through `claim_check`. If the question closed before this
 tick, nothing is parked and the run goes back to `worktree_discipline_check`
 to classify the upstream change again; read the answer there with
 `shirabe question precedent`. There is nothing to submit. If it holds here, read
@@ -2080,8 +2151,36 @@ nothing to submit.
 
 koto runs this state itself: it records the questions the run waits on and
 ends it at `done_waiting`, or, when none is open any more (a run rewound
-after its questions closed), goes back to `spawn_and_await`. There is nothing
+after its questions closed), goes back to `spawn_and_await` through `claim_check`. There is nothing
 to submit.
+
+## claim_check
+
+Reading each plan issue the spawn would start before any is started. koto runs
+the read itself; you only see this state if it could not.
+
+<!-- details -->
+
+The `claims_read` gate runs `skills/execute/scripts/claim-check.sh read`, which
+calls `scripts/unit-claim.sh read` once for each task that names a GitHub issue
+and writes the session key `exec/claims.json`: one entry per issue with its
+`claim` (free, own, held, contested, done or unreadable), its `holders` and the
+`next` way forward. Exit 0 (every read decided) and exit 2 (a read failed, and
+its issue is recorded unreadable) both go on to `spawn_and_await`, which leaves
+out every issue that is not free or the session's own. A plan whose tasks name
+no GitHub issue reads nothing and goes on. Nothing is assigned here: a spawned
+issue's own `/work-on` child takes it.
+
+You are here because the gate exited 3: `exec/claims.json` could not be
+written, the PLAN's tasks could not be computed, or the script is missing. The
+gate's output above names which. Fix the cause and tick again with
+`koto next {{SESSION_NAME}} --no-cleanup`; the read re-runs on every tick.
+Submit `claims_status: blocked` with `detail` to stop the run at `done_blocked`
+if it cannot be fixed.
+
+Evidence schema (optional; the passing path submits neither):
+- `claims_status`: `blocked`
+- `detail`: why the plan's issues could not be read
 
 ## spawn_and_await
 
@@ -2099,23 +2198,27 @@ forced-stop operator summary. A decision with a reasonable default is NOT a bloc
 take the default, record it in the decision log, continue. In interactive mode the
 existing approval behavior is unchanged.
 
-**Tick 1 — spawn**: run `plan-to-tasks.sh`, inject the shared branch and the PLAN's path into each task's vars, then submit `tasks`:
+**Tick 1 — spawn**: run `plan-to-tasks.sh`, pass its tasks through `claim-check.sh spawn` so an issue held elsewhere is left out, inject the shared branch and the PLAN's path into each task's vars, then submit `tasks`:
 
 ```bash
 TMP=$(mktemp)
-TASKS=$(${CLAUDE_PLUGIN_ROOT}/skills/plan/scripts/plan-to-tasks.sh {{PLAN_DOC}})
+ALL_TASKS=$(mktemp)
+${CLAUDE_PLUGIN_ROOT}/skills/plan/scripts/plan-to-tasks.sh {{PLAN_DOC}} > "$ALL_TASKS"
+TASKS=$("{{PLUGIN_ROOT}}/skills/execute/scripts/claim-check.sh" spawn --session {{SESSION_NAME}} --tasks "$ALL_TASKS")
 SETTLED_BRANCH="{{SETTLED_BRANCH}}"
 TASKS_WITH_BRANCH=$(echo "$TASKS" | jq --arg b "$SETTLED_BRANCH" --arg p "${CLAUDE_PLUGIN_ROOT}" --arg d "{{PLAN_DOC}}" --arg f "{{REVIEW_FLOOR}}" --arg c "{{REVIEW_CEILING}}" --arg v "{{VERIFICATION}}" --arg r "{{VERIFICATION_DEFERRAL_REASON}}" '[.[] | .vars.SHARED_BRANCH = $b | .vars.PLUGIN_ROOT = $p | .vars.PLAN_DOC = $d | if $f != "" then .vars.REVIEW_FLOOR = $f else . end | if $c != "" then .vars.REVIEW_CEILING = $c else . end | if $v == "hosted-ci" then .vars.VERIFICATION = $v | .vars.VERIFICATION_DEFERRAL_REASON = $r else . end]')
 echo "{\"tasks\": $TASKS_WITH_BRANCH}" > "$TMP"
 koto next {{SESSION_NAME}} --with-data @"$TMP" --no-cleanup
-rm -f "$TMP"
+rm -f "$TMP" "$ALL_TASKS"
 ```
+
+**Issues held elsewhere are left out.** `claim_check` read each GitHub issue the PLAN's tasks name, before this state, into `exec/claims.json`. `claim-check.sh spawn` keeps a free issue and one already assigned to the session's own login, and leaves out one that reads held, contested, done or unreadable, with every task that waits on a left-out one that isn't done (a done issue's dependents keep going, without that wait). It prints the kept tasks and, on stderr, one `left-out issue=<owner/repo#n> claim=<claim> holders=<logins> next=<the way forward>` line per left-out issue and one `left-out task=<name> waits-on=<task>` line per dependent. Name each left-out issue, its holder and its `next=` line in the run's report, word for word: the person who reads it decides what to do about it. Assign nothing: a spawned issue's own `/work-on` child takes it. Where this directive says the PLAN's tasks below (the lead shape's tasks file, a re-submission), it means this filtered list, `claim-check.sh spawn` run again on `plan-to-tasks.sh`'s output. A plan whose tasks name no GitHub issue loses nothing. When every task is left out, submit nothing: end the invocation with the forced-stop summary naming each left-out issue. When `claim-check.sh spawn` exits 3 (no `exec/claims.json`: `claim_check` was overridden without a read), submit nothing either: stop with the forced-stop summary and its message.
 
 koto materializes one child per task using `work-on.md` with `failure_policy: skip_dependents`. Children receive `SHARED_BRANCH` and commit directly to it without creating their own branches. Every child also receives this run's `PLAN_DOC`, the same path this run reads the PLAN from: a child runs in this checkout, and its `plan_validation` reads its step from that path (`step_detail` refuses a child that has none). When this run was given a review-level bound (`--review-floor`, `--review-ceiling`), every child also receives it as `REVIEW_FLOOR` and `REVIEW_CEILING`; an empty one is left off the task, so a run without the flags builds exactly the tasks it did before. When this run defers verification to hosted CI (`--verification=hosted-ci`), every child also receives `VERIFICATION=hosted-ci` and this run's `VERIFICATION_DEFERRAL_REASON`, and goes to `verification_deferred` instead of running the verification map, as a standalone `/work-on` run with the same flags does; a run with `VERIFICATION=local` (the default) adds neither, so its tasks are the ones it built before. Don't add either variable to a task by hand: the deferral is the run's, and `pr_finalization` checks the shared PR records it.
 
 **The lead shape.** Each child goes to one step agent: a subagent the owning session (the one ticking `{{SESSION_NAME}}`) starts in the foreground, in this checkout or, for a step of a group, in that step's own worktree, from the hand-off template in `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/step-agent-handoff.md`. The step agent drives the child from where it stands to its terminal under `/work-on`'s plan-backed child mode, panels included. The owning session never runs `koto next` on a child. The loop:
 
-- **Ready steps start together, up to the limit.** Steps start in groups. With no step agent running, write the PLAN's tasks (Tick 1's `plan-to-tasks.sh` output) to a `mktemp` file outside the work tree and ask for the next group: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" next {{SESSION_NAME}} "$("{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" limit "{{MAX_CONCURRENT_STEPS}}")" <tasks-file>`. The limit is `--max-concurrent-steps`, 1 to 6; empty is the default, 2. The group is the steps whose child koto lists, whose child is not terminal and whose `waits_on` have all landed, in the PLAN's order, up to the limit. Name each child as the `step=` lines do; when a step's child is not listed yet, a bare `koto next {{SESSION_NAME}} --no-cleanup` lets koto materialize it once the children it waits on are terminal, so tick before you ask. `group=none` means nothing is ready. `mode=open` means a group still has a step to land, the last group or an earlier one whose held step is in its fix round: finish "Landing a group" for the steps it lists first.
+- **Ready steps start together, up to the limit.** Steps start in groups. With no step agent running, write the PLAN's tasks (Tick 1's `plan-to-tasks.sh` output, passed through `claim-check.sh spawn`) to a `mktemp` file outside the work tree and ask for the next group: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" next {{SESSION_NAME}} "$("{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" limit "{{MAX_CONCURRENT_STEPS}}")" <tasks-file>`. The limit is `--max-concurrent-steps`, 1 to 6; empty is the default, 2. The group is the steps whose child koto lists, whose child is not terminal and whose `waits_on` have all landed, in the PLAN's order, up to the limit. Name each child as the `step=` lines do; when a step's child is not listed yet, a bare `koto next {{SESSION_NAME}} --no-cleanup` lets koto materialize it once the children it waits on are terminal, so tick before you ask. `group=none` means nothing is ready. `mode=open` means a group still has a step to land, the last group or an earlier one whose held step is in its fix round: finish "Landing a group" for the steps it lists first.
 - **One step (`mode=checkout`).** A group of one is handed off in this checkout, on the shared branch, and the next group is asked for only after `koto status` on its child shows a terminal. With the limit at 1 every group is one step, in PLAN order: `--max-concurrent-steps=1` is the run as it was before groups.
 - **A group in worktrees (`mode=worktrees`).** Two or more steps each work in their own worktree, on their own step branch. Detail every step of the group first ("Detail the next step" below), so each entry is committed on the shared branch. Then cut each step, in the group's order: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" cut {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}` makes the worktree and the branch `{{SETTLED_BRANCH}}--<step>` at the shared branch's head, binds the step's child to that worktree (`koto session rebind`), and prints both. Start the group's step agents together, in one message, each in the foreground in its own step's worktree, with the hand-off's checkout filled with that worktree and its branch with the step branch. They run at the same time and return together. No two steps share a tree or a koto session, and no step agent works in this checkout while a group runs. Commit nothing on the shared branch until the group has landed.
 - **Landing a group.** A step's child at `done` in its worktree means the step was built, reviewed and verified on its step branch. It has not landed. Once every agent of the group has returned and `koto status` shows each child terminal, land the group in this checkout, one step at a time in the group's order, with `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" land {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}`. It rebases the step branch onto the tip (the shared head, or the step of the group rebased before it) and prints `outcome=`:
@@ -2189,10 +2292,10 @@ Author the title and body to the mechanical rule in `references/pr-body-conforma
 # The owned PR on the settled branch, never the first `gh pr list --head` hit.
 # Empty output or a non-zero exit: edit nothing, and tick; koto's own lookup
 # (final_owned_pr) ends the run.
-PR_NUMBER=$({{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh \
+PR_NUMBER=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
   --repo "$(koto context get {{SESSION_NAME}} repos)" \
   --head "$(koto context get {{SESSION_NAME}} settled_branch)" --state open \
-  --run-id "$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get {{SESSION_NAME}})")
+  --session {{SESSION_NAME}})
 echo "lookup=$? pr=${PR_NUMBER:-none}"
 PR_TYPE=feat   # feat, fix, docs or chore, per step 1
 case "$PR_TYPE" in feat|fix|docs|chore) ;; *) PR_TYPE=feat ;; esac
@@ -2204,26 +2307,19 @@ cat > "$BODY_FILE" <<'BODY'
 
 <Part 2: reviewer context (the per-child outcome table only under include); Fixes #N only for GitHub-issue children>
 BODY
-# Keep the PR's run marker: this rewrite replaces the whole body, and the
-# marker line is what tells the next lookup which run opened the PR. carry
-# drops any marker line the new body has and appends the live body's; an
-# adopted PR with no marker (a /scope PR) stays unmarked.
-# The three steps are chained: a failed read must never reach the edit, or
-# carry would see an empty live body and the edit would drop the marker.
-# An empty PR_NUMBER stops the chain: gh would otherwise fall back to the
-# checked-out branch's PR, whoever opened it.
-LIVE_FILE=$(mktemp)
+# The body replaces the whole live body and is plain: ownership lives in the
+# fleet's record, so nothing of an old body (a run marker, record lines) is
+# carried. An empty PR_NUMBER stops the edit: gh would otherwise fall back to
+# the checked-out branch's PR, whoever opened it.
 [ -n "$PR_NUMBER" ] \
-  && gh pr view "$PR_NUMBER" --json body --jq .body > "$LIVE_FILE" \
-  && {{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh carry "$LIVE_FILE" "$BODY_FILE" \
   && gh pr edit "$PR_NUMBER" --title "$PR_TYPE: {{PLAN_SLUG}}" --body-file "$BODY_FILE"
 echo "exit=$?"
-rm -f "$BODY_FILE" "$LIVE_FILE"
+rm -f "$BODY_FILE"
 ```
 
 Run this title+body edit **unconditionally** on every finalization (clean and attention runs) — a zero-issue or all-skipped run still yields a conformant title, so R4's no-fix-up guarantee holds.
 
-`PR_NUMBER` holds the owned PR's URL, which `gh pr edit` accepts as the PR argument. Don't write a `<!-- shirabe-run: ... -->` line into the body yourself and don't skip the `carry` step: the carried marker is the only one the PR keeps. The `lookup=` line is for you; you don't report it. The DRAFT-before-READY ordering (no `gh pr ready` here — that stays in `plan_completion`) is unchanged.
+`PR_NUMBER` holds the owned PR's URL, which `gh pr edit` accepts as the PR argument. Write the body plain: no `<!-- shirabe-run: ... -->` line, no record lines (`topic=`, `exit=`, `intent=`, `mode=`, `store=`, `run=`), and nothing that names the run, the session or the fleet. The fleet's record says the PR is this run's; the body doesn't. The `lookup=` line is for you; you don't report it. The DRAFT-before-READY ordering (no `gh pr ready` here — that stays in `plan_completion`) is unchanged.
 
 **4. Submit `updated`, and let koto check the result.** When the edit ran (`exit=0`), write `{"finalization_status":"updated"}` to a file in a private scratch directory and submit it with `koto next {{SESSION_NAME}} --with-data @<file> --no-cleanup`, then remove the file; evidence goes in a file, never inline, as `skills/execute/SKILL.md` Step 3 says. That is your record that you wrote this run's body; the run doesn't go on without it, even when the PR's existing body would pass. A PR adopted from `/scope` already carries a conformant body (its scoping description), so the checks alone can't tell that the implementation body was written. With an empty `PR_NUMBER` (the lookup found no single owned PR), tick with nothing submitted; koto's own lookup ends the run. koto runs this state's gates over the PR and the branch as they now stand:
 
@@ -2243,13 +2339,13 @@ When `updated` is submitted and every check passes, koto routes the run on the `
 - `true`: the run stops at the non-failure terminal `paused_for_review`. The PR body is assembled but the chain is intact (PLAN present, BRIEF/PRD/DESIGN un-transitioned) and the PR is still DRAFT; the operator reviews the DRAFT PR and resumes to finalize.
 - `false` (the `--auto` path, the default, and a resume of a paused run): the run goes on to `plan_completion`, which runs the cascade and then `gh pr ready`, driving straight through to a ready-to-merge, green PR -- unless the cascade reports `partial`, which halts there instead.
 
-Submit `finalization_status: update_failed` only when the `gh pr view` read, the `carry` or the edit failed (`lookup=0` with an `exit=` other than 0) and `owned_pr_body_conformant` fails on the PR as it stands: the body was not edited unless the edit itself ran, and the run ends at `done_blocked`.
+Submit `finalization_status: update_failed` only when the edit failed (`lookup=0` with an `exit=` other than 0) and `owned_pr_body_conformant` fails on the PR as it stands: the body was not edited unless the edit itself ran, and the run ends at `done_blocked`.
 
 ## ci_monitor
 
 Monitor CI on the shared branch until all checks pass AND merge state is clean.
 
-Four gates read the PR this run owns on its settled branch, resolved through `owned-pr.sh` on the recorded repository: `owned_ci_passing` is the `ci_passing` check (at least one check, and every check in the `pass` or `skipping` bucket), `owned_merge_state_clean` is the `merge_state_clean` check (the merge state is not `DIRTY`), `owned_pr_merged` is whether GitHub reports the PR `MERGED`, and `monitor_owned_pr` is the lookup itself, through `check-pr-output.sh --owned-pr`. koto routes on them without asking you:
+Four gates read the PR this run owns on its settled branch, resolved through `held/held-own.sh` on the recorded repository: `owned_ci_passing` is the `ci_passing` check (at least one check, and every check in the `pass` or `skipping` bucket), `owned_merge_state_clean` is the `merge_state_clean` check (the merge state is not `DIRTY`), `owned_pr_merged` is whether GitHub reports the PR `MERGED`, and `monitor_owned_pr` is the lookup itself, through `check-pr-output.sh --owned-pr`. koto routes on them without asking you:
 
 - A PR that has already merged (someone else merged it while the run watched CI) goes on to `merge_readiness`, whatever its checks or merge state say, and the run ends at `merged`.
 - Green CI on a clean, open PR goes on to `merge_readiness`.
@@ -2259,10 +2355,10 @@ Four gates read the PR this run owns on its settled branch, resolved through `ow
 You see this state only while `owned_ci_passing` fails on a clean, open PR: a check failed, one is still running, or no check has been reported at all. Zero checks is not green: just after a push, before GitHub creates the check suites, `gh pr checks` answers `no checks reported`, which is pending. Submit `ci_outcome: pending`, and `merge_readiness` bounds the wait (`pending:checks` for its grace window, then `awaiting:no-checks`). The one exception is a repository that has no hosted CI and says so on its default branch, in `.claude/shirabe-extensions/hosted-ci.json` with `"hosted_ci": "none"` and a one-line `"reason"`: then `owned_ci_passing` passes a PR with no checks once the PR body records the exception (a line saying the repository declares no hosted CI, and the line `Reason: <reason>` with the reason verbatim), and koto records `ci_none_declared.txt`. The gate's stderr says what the body is missing. `merge_readiness` still never merges a PR with no checks, so that PR ends ready for a person to merge. Never add or edit that file to get past the gate; it is read from the default branch, which the run's PR can't change. To read the PR yourself, resolve it the same way:
 
 ```bash
-PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh \
+PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
   --repo "$(koto context get {{SESSION_NAME}} repos)" \
   --head "$(koto context get {{SESSION_NAME}} settled_branch)" --state open-else-merged \
-  --run-id "$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get {{SESSION_NAME}})")
+  --session {{SESSION_NAME}})
 ```
 
 Empty output or a non-zero exit means no single owned PR this run can use, or a failed read; tick with nothing submitted, and `monitor_owned_pr` ends the run.
@@ -2341,10 +2437,10 @@ Surface the failing step's `detail` and stop. The shapes differ in what recovery
 ```bash
 # The owned PR on the settled branch. Empty output or a non-zero exit: mark
 # nothing ready, and tick; koto's own lookup (ready_owned_pr) ends the run.
-PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/owned-pr.sh \
+PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
   --repo "$(koto context get {{SESSION_NAME}} repos)" \
   --head "$(koto context get {{SESSION_NAME}} settled_branch)" --state open \
-  --run-id "$({{PLUGIN_ROOT}}/skills/execute/scripts/run-id.sh get {{SESSION_NAME}})")
+  --session {{SESSION_NAME}})
 # An empty $PR would make gh fall back to the checked-out branch's PR,
 # whoever opened it, so nothing runs without one.
 [ -n "$PR" ] && gh pr ready "$PR"
@@ -2387,7 +2483,7 @@ Recording the merge verdict. koto runs the record script itself on entry; you on
 
 <!-- details -->
 
-The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `owned-pr.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
+The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
 
 On the passing path the run advances to `merge_route` with no evidence and you never read this.
 

@@ -40,9 +40,12 @@ ktg_on_exit 'rm -rf "$WORK"'
 BIN="$WORK/bin"
 mkdir -p "$BIN"
 
-# koto stub: logs "<args>|<stdin>" per call; KOTO_FAIL=1 makes it fail.
+# koto stub: logs "<args>|<stdin>" per call; KOTO_FAIL=1 makes it fail. The
+# held-branch read answers that the session has no held_branch, unlogged: the
+# held push is held/held-branch_test.sh's.
 cat > "$BIN/koto" <<'STUB'
 #!/usr/bin/env bash
+[ "$1 $2 $4" = "context exists held_branch" ] && exit 1
 data=""
 [ -t 0 ] || data=$(cat)
 printf '%s|%s\n' "$*" "$data" >> "${KOTO_LOG:?}"

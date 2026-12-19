@@ -5,7 +5,7 @@
 # shirabe's CI gets koto through tsuku from the project manifest, which tracks
 # the newest koto 0.x rather than an exact release (an exact pin would make
 # `tsuku install` downgrade a newer koto a developer already has). Every suite
-# that drives a real koto session skips with exit 0 when koto is absent, so a
+# that drives a real koto session skips itself (exit 87) when koto is absent, so a
 # workflow that installs koto runs this right after the install: it prints
 # `koto version`, and fails the job when koto is missing or older than the
 # floor. Without it, a skip, or a stale koto left on a runner, would pass as
@@ -75,6 +75,11 @@
 # couldn't read as `unread`. `shirabe question pending`, `question render
 # --person owner` and /coordinate's report-questions.sh read through it, and
 # an older koto has no `--format v1`.
+# 0.49.0 is the release that stamps a request leg with who bound it and who
+# wrote its result (`bound_by`, `promoted_by`, and `different_driver` on a
+# self-attached leg, tsukumogami/koto#930 and #931): /coordinate's
+# leg-origin.sh compares them with the worker it launched before a leg result
+# lands, and an older koto writes neither stamp.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -113,7 +118,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.48.0}"
+FLOOR="${KOTO_FLOOR:-0.49.0}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically

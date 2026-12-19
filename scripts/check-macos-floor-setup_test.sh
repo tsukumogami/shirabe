@@ -147,6 +147,53 @@ else
     fail "unreadable input (rc=$RC): $OUT"
 fi
 
+# setup-suites' tools input installs tsuku and each listed target. A step
+# that gives it in a suite's own job (insert_tools <file> <job> <index>) and
+# one limited to the suite in macos-floor.yml's matrix job match.
+insert_tools() { # insert_tools <file> <job> <step index> <value> [<condition>]
+    V=$4 C=${5:-} yq -i ".jobs.$2.steps |= (.[:$3] + [{\"name\": \"Install the listed tools\", \"uses\": \"./.github/actions/setup-suites\", \"with\": {\"tools\": strenv(V)}} + (select(strenv(C) != \"\") | {\"if\": strenv(C)})] + .[$3:])" \
+        "$CASE/$1"
+}
+fresh
+insert_tools floor-a.yml test 3 "tsukumogami/niwa" "runner.os == 'macOS'"
+insert_tools macos-floor.yml floor 1 "tsukumogami/niwa" "matrix.suite == 'demo'"
+check
+if [ "$RC" -eq 0 ]; then
+    pass "a tools input listing the same targets in both setups passes"
+else
+    fail "matching tools (rc=$RC): $OUT"
+fi
+
+fresh
+insert_tools floor-a.yml test 3 "tsukumogami/niwa" "runner.os == 'macOS'"
+check
+if [ "$RC" -eq 1 ] && has "suite demo: setup differs from floor-a.yml job test" \
+    && has '"install:tsukumogami/niwa"' && ! has "suite other"; then
+    pass "a target the suite's own job installs and macos-floor.yml doesn't fails, naming it"
+else
+    fail "missing target (rc=$RC): $OUT"
+fi
+
+fresh
+insert_tools floor-a.yml test 3 "tsukumogami/niwa" "runner.os == 'macOS'"
+insert_tools macos-floor.yml floor 1 "tsukumogami/koto" "matrix.suite == 'demo'"
+check
+if [ "$RC" -eq 1 ] && has "suite demo: setup differs from floor-a.yml job test" \
+    && has '"install:tsukumogami/koto"'; then
+    pass "a different target in macos-floor.yml fails"
+else
+    fail "different target (rc=$RC): $OUT"
+fi
+
+fresh
+set_input floor tools "\${{ matrix.suite == 'demo' && 'tsukumogami/niwa' || '' }}"
+check
+if [ "$RC" -eq 1 ] && has "input tools is" && has "list the targets literally"; then
+    pass "a tools input given as an expression fails"
+else
+    fail "expression tools (rc=$RC): $OUT"
+fi
+
 fresh
 set_input floor ruby true
 check

@@ -553,10 +553,24 @@ fn a_turn_niwas_ledger_claims_is_denied_when_unattended() {
     // An entry whose window ended before the turn claims nothing.
     write_ledger(&state, &observe_entry(woke - 121_000));
     assert_eq!(h.run(&input, &[UNATT, var]), "", "outside the window");
-    // A state file that can't be read: denied unattended, allowed attended.
+    // A state file that can't be read claims nothing: the typed turn is a
+    // person's, unattended or attended.
     write_ledger(&state, "not json");
-    assert_deny(&h.run(&input, &[UNATT, var]), "unreadable state file");
+    assert_eq!(h.run(&input, &[UNATT, var]), "", "unreadable state file");
     assert_eq!(h.run(&input, &[ATT, var]), "", "unreadable, attended");
+    // niwa's v2 file, with the entry its resumed-turn hook writes.
+    let resumed = |at_ms: i64| {
+        json!({"schema":"niwa.session-state/v2","session_id":"woken-1",
+               "ledger":[{"at":stamp(at_ms),"kind":"outside-resume"}]})
+        .to_string()
+    };
+    write_ledger(&state, &resumed(woke - 121_000));
+    assert_eq!(h.run(&input, &[UNATT, var]), "", "v2, resume long before");
+    write_ledger(&state, &resumed(woke - 1000));
+    assert_deny(
+        &h.run(&input, &[UNATT, var]),
+        "v2, the turn the resume brought",
+    );
     // A notification is denied as before, ledger or not.
     assert_deny(
         &h.run(&h.input("background-notification"), &[ATT, var]),

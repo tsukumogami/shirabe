@@ -14,7 +14,7 @@ description: >-
   use it for a single feature (`/deliver`), a single issue (`/work-on`), only
   the documents for one feature (`/scope`), or a PLAN that already exists
   (`/execute`).
-argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [-- decisions...]'
+argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [--koto-leg=<request-id>:coordinate] [-- decisions...]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -45,7 +45,9 @@ named below are in `scripts/`.
 - A question addressed to you gets a decision entry before the run moves
   on; a typed reply or rule isn't the owner's word (`references/loop.md`).
 - Never run a cleanup or cancel verb against a session this run didn't open,
-  and never `koto next --to`. A takeover acts only on the run it took over.
+  and never `koto next --to`, except on a run you opened, after a decision
+  entry in it names the target state; the escalation target decides it. A
+  takeover acts only on the run it took over.
 
 ## Starting
 
@@ -75,8 +77,7 @@ host; add `--trust-template` only when the operator says so.
 3. **Open.**
    `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh --plugin-root ${CLAUDE_PLUGIN_ROOT} "$ARGS_DIR/args.json"`.
    It prints `key=value` lines; keep `session=` and `role=`. Keep its stderr:
-   a takeover, import, carry or refusal prints there what to do before the
-   first tick. `ask=<setting>` means ask the person once (for `role`, with no
+   it says what to do before the first tick. `ask=<setting>` means ask the person once (for `role`, with no
    recommendation) and start again with it, from step 2: the opener consumes
    the args file.
 
@@ -84,8 +85,8 @@ host; add `--trust-template` only when the operator says so.
 
 - Call `koto next <session> --no-cleanup`, do what the directive says, submit
   its evidence, and repeat. Every `koto next` carries `--no-cleanup`.
-- Between pieces of work the run waits at `wait`: tick it on each
-  message or notification, naming the event, and never poll.
+- Between pieces of work the run waits at `wait`: tick each message or
+  `wait-watch.sh` wake as its event; never poll.
 - `koto status <session>` re-reads a lost directive without ticking.
 - Write the record only through the scripts a state names, and an entry only
   with `state-entry.sh`; keep no state in a local file.
@@ -118,13 +119,13 @@ holds your role; read its list and the shared one.
 - Run one lane: the roadmap's features or the rotation your scope names.
   Anything outside it goes to your reviewer as a proposal.
 - Dispatch and brief the workers your lane's units need.
-- Review your workers' pull requests at your land step.
+- Review your workers' pull requests at your land step (loop.md,
+  "The Manager's Standing Procedure").
 - Send every pull request you author to your reviewer before it merges.
 - Report your lane's worker pull requests to your reviewer by link: ready
   ones in your verify report, every one merged since your last report.
-  Run `render-result.sh` for every report to your director, with `--unit` for
-  each unit finished since the last and `--open` for each open lane pull
-  request, and name your director's standing hold in each until it lifts.
+  Run `render-result.sh` for each director report, naming its standing hold
+  until it lifts (flags: loop.md).
 
 **Director**
 
@@ -140,9 +141,9 @@ holds your role; read its list and the shared one.
   is called, release it as loop.md says, and name each follow-up and each
   relayed lift in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
-- Be the owner funnel: route and verify what reaches the owner. Never block
-  on the owner from a turn the owner didn't start. `/shirabe:pending` lists
-  what waits.
+- Be the owner funnel: route and verify what reaches them. Never block
+  on the owner from a turn the owner didn't start. Prompts block your loop:
+  one bounded `/shirabe:pending` pass.
 
 ## Reporting
 

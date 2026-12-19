@@ -128,7 +128,7 @@ fresh_copy() {
     cp "$REPO_ROOT/scripts/check-handoff.sh" "$REPO_ROOT/$RESULTS" "$REPO_ROOT/$ROUTES" \
         "$COPY/scripts/" || return 1
     cp "$REPO_ROOT/scripts/lib/check-handoff.py" "$REPO_ROOT/scripts/lib/koto-test-guard.sh" \
-        "$COPY/scripts/lib/" || return 1
+        "$REPO_ROOT/scripts/lib/suite-skip.sh" "$COPY/scripts/lib/" || return 1
     for s in deliver execute scope work-on coordinate; do
         mkdir -p "$COPY/skills/$s" || return 1
         cp "$REPO_ROOT/skills/$s/SKILL.md" "$COPY/skills/$s/" || return 1
@@ -519,6 +519,12 @@ small "work-on.md renamed, against the templated leg" coordinate work-on \
 
 small "a route suite that SKIPs and exits 0" deliver execute "routes" "SKIP: jq not on PATH" \
     -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "SKIP: jq not on PATH"
+# The case above reports no count, so the no-passing-case branch fails it too.
+# This one SKIPs beside a passing count: only the skip branch catches it
+# (shirabe#1822).
+small "a route suite that SKIPs beside a passing case" deliver execute "routes" "skipped: SKIP: jq not on PATH" \
+    -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "SKIP: jq not on PATH" \
+    "ok   stand-in route suite" "Results: 1 passed, 0 failed"
 small "a route suite that passes no case" deliver execute "routes" "reported no passing case" \
     -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "Results: 0 passed, 0 failed"
 

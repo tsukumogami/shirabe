@@ -53,7 +53,7 @@
 # install route instead. The one-directional requires check does not look for
 # them in this skill's own files, because the call site is the shared script.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.48.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.49.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, and a child's result is delivered under --no-cleanup) is
 # behaviour with no flag to declare, so no record here carries it. The preflight
 # compares koto's version with that minimum at load instead
@@ -73,7 +73,7 @@ gh	-	-	mode:coordinated
 # The publish surface fires only on intent runs (RUN_INTENT is continue or
 # stop): publish-scoping-pr.sh pushes the branch and reuses or opens the one
 # owned PR with `gh pr create` / `gh pr edit`, and reads PRs through
-# skills/execute/scripts/owned-pr.sh; executed_report and the exit records read
+# skills/execute/scripts/held/held-own.sh; executed_report and the exit records read
 # the owned PR the same way, each lookup carrying the session's run identity
 # (skills/execute/scripts/run-id.sh, under the `koto context` record above).
 # A rewrite of the PR body keeps its run marker line (run-id.sh carry, after

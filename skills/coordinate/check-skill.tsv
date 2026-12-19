@@ -64,8 +64,8 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # driver-check_engine_test.sh, directive-ceiling_engine_test.sh,
 # entry-ceiling_test.sh, coordinate-open-guidance_engine_test.sh,
 # successor-handover_engine_test.sh, standing-provenance_engine_test.sh,
-# state-write-race_test.sh and legacy-import-takeover_engine_test.sh were
-# each measured alone in one run;
+# state-write-race_test.sh, legacy-import-takeover_engine_test.sh and
+# off-path_engine_test.sh were each measured alone in one run;
 # lib-status_test.sh, reconcile-owe_test.sh, roadmap-status-v4_test.sh,
 # roadmap-status-v4-verdict_test.sh and alignment_engine_test.sh were each
 # measured alone in one run on a loaded host.
@@ -83,9 +83,8 @@ cost	decision-archive_test.sh	191
 cost	state-decision_test.sh	186
 cost	decisions-replay_engine_test.sh	176
 cost	unit-cost_test.sh	164
-cost	teardown-inventory_test.sh	154
 cost	land-check_test.sh	141
-cost	state-confirm_test.sh	139
+cost	state-confirm_test.sh	157
 cost	roadmap-status_test.sh	135
 cost	successor-handover_engine_test.sh	134
 cost	pause_engine_test.sh	118
@@ -93,6 +92,7 @@ cost	reconcile-check_test.sh	113
 cost	state-stored-set_test.sh	112
 cost	milestone-verdicts_test.sh	106
 cost	report-questions_test.sh	100
+cost	state-narrowing_test.sh	90
 cost	milestone-verdict_engine_test.sh	71
 cost	roadmap-status-entry_test.sh	71
 cost	report-facts_test.sh	63
@@ -104,6 +104,7 @@ cost	teardown-pass_engine_test.sh	55
 cost	question-ladder_engine_test.sh	55
 cost	discipline-session_engine_test.sh	55
 cost	land-merge_test.sh	53
+cost	take-release_engine_test.sh	52
 cost	holding-link_test.sh	48
 cost	board-land_engine_test.sh	47
 cost	quiet-check_test.sh	46
@@ -125,9 +126,10 @@ cost	rebrief-record_engine_test.sh	22
 cost	read-once_test.sh	20
 cost	render-brief_test.sh	19
 cost	handover-classify_engine_test.sh	19
-cost	state-holding_test.sh	17
+cost	state-holding_test.sh	32
 cost	state-write-race_test.sh	17
 cost	legacy-import-takeover_engine_test.sh	17
+cost	off-path_engine_test.sh	18
 cost	state-find_test.sh	16
 cost	dispatch-path_engine_test.sh	15
 cost	merged-facts_test.sh	15
@@ -149,6 +151,7 @@ cost	reconcile-settle_test.sh	7
 cost	decision-phrasings_test.sh	6
 cost	milestone_test.sh	6
 cost	need-check_test.sh	6
+cost	need-raise_engine_test.sh	3
 cost	progress-view_test.sh	6
 cost	reconcile-pass_engine_test.sh	6
 cost	reconcile-legs_test.sh	6
@@ -163,6 +166,11 @@ cost	wait-target_test.sh	5
 cost	find-reads_test.sh	4
 cost	state-structure_test.sh	4
 cost	teardown-handoff_test.sh	4
+cost	teardown-ask_test.sh	8
+cost	teardown-act_test.sh	25
+cost	teardown-defect_test.sh	15
+cost	teardown-three_test.sh	11
+cost	teardown-rerun_test.sh	8
 cost	state-handover_test.sh	4
 cost	coord-log_engine_test.sh	3
 cost	coord-log-chain_engine_test.sh	3
@@ -175,6 +183,7 @@ cost	report-pr_test.sh	2
 cost	start-check_test.sh	2
 cost	newest-member_engine_test.sh	2
 cost	dispatch-common_test.sh	1
+cost	report-item_test.sh	1
 cost	panel-evidence_test.sh	1
 cost	review-round_test.sh	1
 cost	pause-read_test.sh	1
@@ -248,3 +257,39 @@ cost	teardown-questions_engine_test.sh	2
 # pause-cite_engine_test.sh was measured alone in one run (11.9 user plus
 # 23.4 system CPU seconds), rounded.
 cost	pause-cite_engine_test.sh	35
+# unit-prs_test.sh (3.8 user plus 5.8 system CPU seconds) and
+# off-path-facts_test.sh (8.2 user plus 13.5 system) were each measured alone
+# in one run on a loaded host, rounded up. off-path-facts_test.sh was measured
+# again once it covered the Side effects merge row (9.1 user plus 14.9
+# system). The off-path withdrawal grew three rows above by each suite's
+# after/before ratio, both measured alone on one host: state-holding_test.sh
+# by 1.89, state-confirm_test.sh by 1.13 and off-path_engine_test.sh by 1.06,
+# rounded up.
+cost	unit-prs_test.sh	10
+cost	off-path-facts_test.sh	25
+# checks-route_engine_test.sh and wait-watch_test.sh were each measured
+# alone in one run, and again once the checks read moved to REST routes and
+# covered refusals (11.0 user plus 18.7 system, and 7.7 user plus 14.0
+# system CPU seconds), rounded up.
+cost	checks-route_engine_test.sh	30
+cost	wait-watch_test.sh	22
+# leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
+# run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
+# rounded.
+cost	leg-origin_test.sh	4
+cost	origin-hold_test.sh	9
+# blocked-report_engine_test.sh and manager-role_test.sh were each measured in
+# one run on a loaded host (12 and under 1 wall seconds), rounded up.
+cost	blocked-report_engine_test.sh	12
+cost	manager-role_test.sh	1
+# reader-agreement_test.sh was measured alone in one run (8.5 user plus 10.9
+# system CPU seconds), rounded up.
+cost	reader-agreement_test.sh	20
+# worker-join_test.sh was measured alone in one run (2.1 user plus 2.8
+# system CPU seconds), rounded up.
+cost	worker-join_test.sh	5
+# roadmap-held_test.sh and coordinate-roadmap-held_engine_test.sh were each
+# measured alone in one run on a loaded host (12.3 user plus 22.5 system, and
+# 21.5 user plus 34.2 system CPU seconds), rounded up.
+cost	roadmap-held_test.sh	35
+cost	coordinate-roadmap-held_engine_test.sh	56

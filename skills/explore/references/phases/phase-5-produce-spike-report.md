@@ -73,7 +73,9 @@ Tell the user:
 The arm is done. Close the session; its keys stay readable:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic> done \
+  --outcome spike-report --artifact docs/spikes/SPIKE-<topic>.md \
+  --reason "<one sentence: what the spike found>"
 ```
 
 ## Artifact State

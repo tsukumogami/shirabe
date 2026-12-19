@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# held-take.sh -- take a unit by its held pull request at a skill's first
+# step: /scope's setup and an issue-backed /work-on's setup run it once the
+# branch exists. It stores what it found in the session, where the step's
+# gate reads it, and prints the same lines for the agent to relay.
+#
+# The issue is --issue, else the session's held_issue (scripts/held-issue.sh
+# get). With the setting off, or no issue, nothing runs: held=off, and the
+# session's work/held_take reads off. With the setting on:
+#
+#   - The issue is in this checkout's repository (--repo, else `gh repo
+#     view`): held-open.sh takes it. A free unit gets its draft pull request
+#     on the work-named branch (a session/ branch maps to docs/<topic> with
+#     --topic); a unit this fleet already holds is reused and nothing is
+#     opened. On exit 0 work/held_pr holds the pull request (owner/repo#n)
+#     and work/held_take reads ready. When held-open refuses (exit 3: another
+#     holder, a contested branch) or yields (exit 4: a lower-numbered claim),
+#     work/held_take reads bail: held-read.sh's holder= and pr= lines name
+#     who holds it, then held-open's own lines (contested=, yielded_to=,
+#     next=) follow unchanged.
+#   - The issue is in another repository: there is no pull request to open
+#     here. held-read.sh reads it; this fleet's own claim (a pr= line of class
+#     mine, not through the roadmap) is ready with no work/held_pr; anything
+#     else is bail, printing the read's holder= and pr= lines and a next=
+#     line naming the take in the issue's own repository.
+#
+# A claim of class cant-tell (the fleet's login, a pull request the record
+# doesn't list) is never taken: it reads as another holder, and next= says the
+# fleet can't tell that pull request is its own.
+#
+# Usage:
+#   held-take.sh --session <name> [--issue <owner/repo#n>]
+#                (--branch <branch> | --topic <topic> [--branch <branch>])
+#                [--repo <owner/repo>]
+#
+#   --branch  the branch the work is on; defaults to the current branch.
+#   --topic   maps a session/ branch to docs/<topic> (held-lib.sh
+#             held_branch_name), as /scope publishes it.
+#
+# Output (stdout): held=off, or held=ready with pr= and url= when a pull
+# request is held here, or held=bail with the lines that say why; held=failed
+# with one next= line when a read or write failed.
+#
+# Exit codes:
+#   0   off or ready
+#   3   bail: the unit isn't this fleet's to take
+#   2   a read or a write failed (work/held_take reads failed when it could
+#       be written)
+#   64  usage
+#
+# Test hooks: HELD_OPEN_BIN and HELD_READ_BIN name held-open.sh and
+# held-read.sh.
+#
+# Requires: bash 3.2+, git, gh, jq, koto.
+set -uo pipefail
+
+PROG=held-take
+SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
+TOP="$SELF_DIR/../../../.."
+OPEN_BIN=${HELD_OPEN_BIN:-"$SELF_DIR/held-open.sh"}
+READ_BIN=${HELD_READ_BIN:-"$SELF_DIR/held-read.sh"}
+KOTO_CMD="${KOTO_BIN:-koto}"
+
+say() { printf '%s: %s\n' "$PROG" "$1" >&2; }
+usage() {
+    say "$1"
+    echo "usage: held-take.sh --session <name> [--issue <owner/repo#n>] (--branch <branch> | --topic <topic>) [--repo <owner/repo>]" >&2
+    printf 'next=run held-take.sh --session <name> --topic <topic>, or --branch <branch>\n'
+    exit 64
+}
+
+SESSION="" ISSUE="" BRANCH="" TOPIC="" REPO=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --session|--issue|--branch|--topic|--repo)
+            [ $# -ge 2 ] || usage "$1 needs a value"
+            case "$1" in
+                --session) SESSION="$2" ;;
+                --issue) ISSUE="$2" ;;
+                --branch) BRANCH="$2" ;;
+                --topic) TOPIC="$2" ;;
+                --repo) REPO="$2" ;;
+            esac
+            shift 2 ;;
+        *) usage "unexpected argument: $1" ;;
+    esac
+done
+[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage "--session must name a koto session"
+[ -z "$TOPIC" ] || [[ $TOPIC =~ ^[a-z0-9-]+$ ]] || usage "--topic must match ^[a-z0-9-]+$"
+
+put() { printf '%s' "$2" | "$KOTO_CMD" context add "$SESSION" "$1" >/dev/null 2>&1; }
+# store <word> -- record work/held_take; a failed write is a failed take.
+store() {
+    put work/held_take "$1" && return 0
+    say "could not record work/held_take in session $SESSION"
+    printf 'held=failed\nnext=check that the session store can write session %s, then run held-take.sh again\n' "$SESSION"
+    exit 2
+}
+failed() {
+    say "$1"
+    put work/held_take failed || true
+    printf 'held=failed\nnext=%s\n' "$2"
+    exit 2
+}
+
+SETTING=$(bash "$TOP/scripts/held-setting.sh" 2>/dev/null) \
+    || failed "the held pull request setting can't be read" "set SHIRABE_HELD_PR to on or off in the environment the session starts with"
+if [ -z "$ISSUE" ]; then
+    OUT=$(bash "$TOP/scripts/held-issue.sh" get "$SESSION" 2>/dev/null)
+    case "$?" in
+        0) ISSUE=$(sed -n 's/^issue=//p' <<<"$OUT") ;;
+        3) ISSUE="" ;;
+        *) failed "could not read held_issue from session $SESSION" "check that the session store can read session $SESSION, then run held-take.sh again" ;;
+    esac
+else
+    bash "$TOP/scripts/held-issue.sh" check "$ISSUE" >/dev/null 2>&1 \
+        || usage "--issue must be <owner>/<repo>#<number>"
+fi
+
+if [ "$SETTING" != held=on ] || [ -z "$ISSUE" ]; then
+    store off
+    printf 'held=off\n'
+    exit 0
+fi
+
+if [ -z "$REPO" ]; then
+    REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner </dev/null 2>/dev/null) \
+        || failed "reading this checkout's repository failed" "check gh auth status and the network, then run held-take.sh again"
+fi
+[[ $REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] \
+    || failed "this checkout's repository read back malformed" "run held-take.sh again with --repo <owner/repo>"
+ISSUE_REPO=${ISSUE%%#*}
+
+if [ "$ISSUE_REPO" = "$REPO" ]; then
+    if [ -z "$BRANCH" ]; then
+        BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) && [ "$BRANCH" != HEAD ] \
+            || failed "the current branch can't be read" "check out the work's branch, then run held-take.sh again"
+    fi
+    set -- --issue "$ISSUE" --branch "$BRANCH" --session "$SESSION"
+    [ -z "$TOPIC" ] || set -- "$@" --topic "$TOPIC"
+    RC=0
+    OUT=$(bash "$OPEN_BIN" "$@") || RC=$?
+    case "$RC" in
+        0)
+            PR=$(sed -n 's/^pr=//p' <<<"$OUT" | sed -n 1p)
+            [ -n "$PR" ] || failed "held-open.sh named no pull request" "run held-take.sh again"
+            put work/held_pr "$PR" \
+                || failed "could not record work/held_pr in session $SESSION" "check that the session store can write session $SESSION, then run held-take.sh again"
+            store ready
+            printf 'held=ready\n%s\n' "$OUT"
+            exit 0 ;;
+        3|4)
+            store bail
+            # held-open names the refusal; the read names who holds it. A
+            # read that fails here adds nothing: the refusal stands.
+            READ=$(bash "$READ_BIN" --issue "$ISSUE" --session "$SESSION" 2>/dev/null | grep -E '^(holder|pr)=') || READ=""
+            CT=$(awk '/^pr=/ && / class=cant-tell / { sub(/^pr=/, "", $1); print $1; exit }' <<<"$READ")
+            printf 'held=bail\n'
+            [ -z "$READ" ] || printf '%s\n' "$READ"
+            if [ -n "$CT" ]; then
+                grep -v '^next=' <<<"$OUT"
+                printf 'next=the fleet can'"'"'t tell %s is its own: a person checks whose it is before the unit is taken\n' "$CT"
+            else
+                printf '%s\n' "$OUT"
+            fi
+            exit 3 ;;
+        *)
+            put work/held_take failed || true
+            printf 'held=failed\n%s\n' "$OUT"
+            exit 2 ;;
+    esac
+fi
+
+# The issue is in another repository: read it, open nothing.
+RC=0
+OUT=$(bash "$READ_BIN" --issue "$ISSUE" --session "$SESSION") || RC=$?
+[ "$RC" -eq 0 ] || { put work/held_take failed || true; printf 'held=failed\n%s\n' "$OUT"; exit 2; }
+if awk '/^pr=/ && / class=mine / && !/ via=roadmap/ { f = 1 } END { exit !f }' <<<"$OUT"; then
+    store ready
+    printf 'held=ready\n%s\n' "$OUT"
+    exit 0
+fi
+store bail
+printf 'held=bail\n%s\n' "$OUT"
+CT=$(awk '/^pr=/ && / class=cant-tell / { sub(/^pr=/, "", $1); print $1; exit }' <<<"$OUT")
+if [ -n "$CT" ]; then
+    printf 'next=the fleet can'"'"'t tell %s is its own: a person checks whose it is before the unit is taken\n' "$CT"
+else
+    printf 'next=take %s in %s first, so this run works under the pull request that holds it\n' "$ISSUE" "$ISSUE_REPO"
+fi
+exit 3
