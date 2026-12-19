@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # roadmap-held.sh -- the roadmap's own held pull request: the one pull request
 # that closes the roadmap's issue while a manager drives the roadmap
-# (docs/designs/DESIGN-roadmap-held-pull-request.md).
+# (docs/designs/current/DESIGN-roadmap-held-pull-request.md).
 #
 # With the held pull request setting on (scripts/held-setting.sh prints
 # held=on), a manager holds a unit only while a pull request closing its

@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   With the one-login setting on, a claim counts only while a pull request
   closing the unit's issue is open, and the coordinator opens no such pull
@@ -38,7 +38,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
@@ -514,3 +514,17 @@ fleet identifier, a tool name or a marker.
 - The Done move still goes to a reviewer before it merges.
 - A stop closes the pull request and hands the issue back, so the next
   manager starts from GitHub as R14 requires.
+
+### Known limitations
+
+- A required check that fails on the Done commit doesn't return the held
+  pull request to draft. The return to draft in `check` fires only when the
+  roadmap at the held head reads Done and a milestone on the default branch
+  no longer closes; it reads no check results. Close-out treats a failing
+  check like any merge verdict that refuses: `merge-exec.sh` refuses the
+  merge, close-out exits 10 with the verdict on its `next=` line, and the run
+  reports it at `roadmap_held_blocked` and waits, with the pull request
+  ready and carrying the Done commit. A person fixes the check, and the next
+  close-out merges it under the run's merge grant, or a person returns the
+  pull request to draft by hand. R12 asks for the return to draft in this
+  case as well; the build covers only the reopened milestone.
