@@ -530,11 +530,18 @@ is deleted then. Directories older than seven days are swept.
 and flushes it before it records its result, so the next tick, on this host or
 another, sees the writes.
 
-**Visit check.** Before each retry and each external write the stand-in reads the
-session's log file and stops the run unless the log is readable, the session
-isn't cancelled or superseded, and the visit is still the latest. A new visit
-to the state ends older runs, and waits for a write one of them still has in
-flight. A held run ends by itself after 24 hours.
+**Visit check.** Before each retry and each write, koto writes included, the
+stand-in reads the session's log file and stops the run unless the log is
+readable, the session isn't cancelled or superseded, and the visit is still the
+latest. A new visit to the state ends older runs, and waits for a write one of
+them still has in flight. A held run ends by itself after 24 hours.
+
+**No irreversible act on old reads.** Launching a worker, merging a pull request
+and removing a worker (`niwa dispatch`, `gh pr merge`, `niwa destroy`,
+`niwa cleanup`) each follow reads that say the act is allowed: pauses, holds, the
+merge posture, the worker's state. If any read of the run was held before one of
+these, the stand-in ends the run there instead of making the call, and the same
+command starts again from the top with fresh reads.
 
 **Manager commands.** Exit 75 means "not finished": the output names the read
 and says to run the same command again. Any other code is the script's own. A
@@ -610,6 +617,8 @@ Independent of Phase 1, and needed before any of these scripts is detached.
 Deliverables:
 
 - the seven reordered scripts, each with a case that cuts it and runs it again
+- a case that stops a dispatch, a merge and a removal just before the call that
+  can't be undone, and runs each again
 
 ### Phase 3: Budgets
 
@@ -669,7 +678,60 @@ The whole change fits one pull request in shirabe, in this order.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The change adds no privilege, no dependency and no download. What it adds is
+time: a process that checked something can now act on it much later. Most of
+what follows is about that.
+
+**Acting on authority that has lapsed.** A merge, a launch or a removal held
+through an outage could go ahead on a pause, a hold or a worker's state it read
+hours before. So a run that was held doesn't make one of those calls; it ends,
+and the command starts again with fresh reads. `merge-exec.sh` also still merges
+only the commit that was verified. Every write first checks that the session is
+live and the visit current, and a log that can't be read stops the run.
+
+**Repeating a write by mistake.** Only reads are tried again, and reads are an
+allowlist. `gh api` counts as a read only when its method is GET, stated or by
+default, and it carries no field or input flag that would change that; a GraphQL
+call only when its document is a query. Anything not recognised is a write. The
+suites cover each subcommand the scripts use, and a new one starts as a write.
+
+**Text from outside in a directive.** Pull request titles, branch names and
+worker reports pass through these runs. None of it reaches the runner's tokens:
+a read's name comes from a fixed list of subcommands and the digits of its
+arguments. koto also refuses characters outside its own list. A verdict token
+keeps its seal, checked against the session's log, so a captured output can't
+stand in for a verdict. The runner's own tokens have no seal and can only hold a
+state.
+
+**What is on disk.** A run's output and input can hold worker reports, record
+text and the names of private repositories. They are kept under the user's home,
+never in a shared temporary directory, with directories 0700 and files 0600. The
+runner refuses a run directory that is a symbolic link or belongs to another
+user. Output and input are deleted when the result is handed back, and the sweep
+removes what is left after seven days. The environment is never written, and
+arguments are kept only as a digest.
+
+**Finding programs by PATH.** The stand-in directory is the installed plugin's
+absolute path, put on PATH only inside a run. A stand-in finds the real program
+by taking its own directory out of PATH and looking again. Anyone able to change
+that PATH could already change what the scripts run.
+
+**Stopping the wrong process.** A process id is signalled only when its start
+time matches too, so one the system has reused is left alone.
+
+**Supply chain.** Doesn't apply: the programs called are the ones called today,
+at the same minimum versions, and nothing new is installed or fetched.
+
+What remains:
+
+- A write already past its check when its session is cancelled can land once.
+- A held process keeps its environment, a GitHub token included, for up to 24
+  hours. Only the same user can read it, which is already true of the manager's
+  own session.
+- Other processes of the same user can change a run directory, as they can
+  change koto's own session files today.
+
+None of these needs a decision beyond this document.
 
 ## Consequences
 
