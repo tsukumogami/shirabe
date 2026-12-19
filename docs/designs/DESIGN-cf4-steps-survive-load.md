@@ -2,12 +2,13 @@
 schema: design/v1
 status: Draft
 problem: |
-  Every command in the coordinate template runs inside `koto next` under a
-  30-second limit: ordinary actions can't be given more, and none of the 41
-  command gates sets its own timeout. Scripts carry about two dozen budgets
-  sized to that limit, a hung read dies with generic "fix it" text, and a tick
-  that chains several action-and-gate states has no time ceiling at all, so on
-  a loaded host steps fail or ticks outlast the agent shell's 120-second limit.
+  Every command in the coordinate template runs inside `koto next`, and all
+  but three of its 99 run under a 30-second limit: an ordinary action can't be
+  given more, and 55 of the 58 command gates don't ask for it. Scripts carry
+  about two dozen budgets sized to that limit, a hung read dies with generic
+  "fix it" text, and a tick that chains several action-and-gate states has no
+  time ceiling at all, so on a loaded host steps fail or ticks outlast the
+  agent shell's 120-second limit.
 upstream: docs/prds/PRD-cf4-steps-survive-load.md
 ---
 
@@ -20,44 +21,65 @@ Draft
 ## Context and Problem Statement
 
 The coordinate workflow is a koto template (`skills/coordinate/koto-templates/coordinate.md`)
-plus about forty shell scripts under `skills/coordinate/scripts/`. Of its
-states, 36 run commands: 29 through a `default_action` and 7 through gates
-alone, with 41 command gates in all. None uses `background`, `timeout_secs`
-or a gate `timeout`. The common shape for a check state is an action that
-prints a sealed verdict token captured into a template variable, followed by
-a gate (`coord-verdict.sh --capture`) that reads the verdict back out of the
-session log and routes on it.
+plus about a hundred shell scripts under `skills/coordinate/scripts/`. Of its
+states, 52 run commands: 41 through a `default_action` and 11 through gates
+alone, with 58 command gates in all. None uses `background` or
+`timeout_secs`; three gates, the ones that check and write a unit's claim, set
+`timeout: 60`. The common shape for a check state is an action that prints a
+sealed verdict token captured into a template variable, followed by a gate
+(`coord-verdict.sh --capture`, 41 of the 58) that reads the verdict back out
+of the session log and routes on it.
 
 koto gives that shape three time limits, and the coordinate scripts are
 written around all of them:
 
 - An ordinary action runs in-tick for at most 30 seconds. The literal sits
-  at `src/cli/mod.rs:9331` in koto, and the compiler refuses `timeout_secs`
-  without `background: true`.
+  at `src/cli/mod.rs:9575` in koto 0.58.0, and the compiler refuses
+  `timeout_secs` without `background: true`.
 - A command gate runs in-tick for its `timeout`, 30 seconds when unset, with
   no upper cap. A state's gates run one after another.
 - A tick has no limit. `koto next` walks every auto-advancing state in a
   chain, running each one's action and gates, so `start`, `start_posture`
-  and `record_find` together can hold one tick for three minutes on a busy
-  host without any single command breaking its own limit.
+  and `record_find` together can hold one tick for three minutes without any
+  single command breaking its own limit. The longest chain in the logs
+  described below took 48.8 seconds.
 
 The scripts fit inside the first two by budgeting: a 24-second board
-deadline with 10-second runs and retry waits of 2, 5 and 10 seconds; a
-26-second report deadline; a reconcile cutoff of 20 seconds with reads ending
-at 24; a teardown scan of 6 seconds per fetch and 24 in total; cut-capture
-reads of 5, 3 and 20 seconds; and more. 24 constants exist only for this,
-seven script comments state the 30-second invariant, and some environment
-overrides can only lower a value (`BOARD_DEADLINE_SECS` from 1 to 24). Where
-a step couldn't fit, it was split into multi-visit pending passes (the
-reconcile pass's `pending:<seq>:<n>:<sha>` protocol). On a loaded host these
-budgets run out: a holdings read alone averaged 24 seconds in measured runs,
-and the teardown scan turns an exhausted budget into an error verdict for a
-person.
+deadline with 10-second runs; a 26-second report deadline; a reconcile cutoff
+of 20 seconds; cut-capture reads of 5, 12 and 20 seconds; need checks of 8
+within 24; and more. About two dozen constants exist only for this, about
+twenty script comments give the 30-second limit as the reason, and some
+environment overrides can only lower a value (`BOARD_DEADLINE_SECS` from 1 to
+24). Where a step couldn't fit, it was split into multi-visit pending passes
+(the reconcile pass's `pending:<seq>:<n>:<sha>` protocol).
 
-A hung read has no distinct report. Every action shares one generic fallback
-("fix the cause and tick again"), a gate killed at its limit exits -1, which
-no transition matches, and only the reconcile pass names the read it was
-waiting on.
+One read is not slow. On a manager's host at a load average between 35 and
+46, measured on 19 December 2026, a read of one koto context key took 0.4
+seconds at the median, a `gh` read 0.4 to 0.5 and `niwa list --json` 0.26.
+Steps are slow because they make many: reading the whole holdings record takes
+about a dozen koto calls and took 5.7 seconds, and the manager runs measured
+between 12 and 15 December averaged 24 seconds for it. The koto logs of seven
+manager sessions on that host between 12 and 19 December put a tick's chain at
+4 to 10 seconds at the median. The tail is what breaks: in the busiest session
+the step that picks the next unit (`pick_facts`) took 10.8 seconds at the
+median and 20 at the 90th percentile, was killed at 30 seconds seven times, and
+finished between 29.7 and 31.6 seconds four more times. So most steps fit in a
+tick, a tail doesn't, and which step lands in the tail depends on the host.
+
+A hung read has no distinct report. Every action has a generic fallback ("fix
+the cause and tick again"), a gate killed at its limit exits -1, which no
+transition matches, and only the reconcile pass names the read it was waiting
+on. Reads that have a bound have a short one (8 to 24 seconds, shared), and
+many have none: the holdings record, the session log, and the GitHub reads in
+`pick_facts`, `report_link`, `verified_confirm` and `quiet_check` are bounded
+only by the kill.
+
+The kill itself does harm in a few places, because a script that is cut between
+two writes can't always be run again. A dispatch cut after it records the
+worker and before it writes the worker's ids leaves a result that is later
+handed to a person as unrecognised; `teardown-defect.sh` cut before its entry
+says the entry exists; a teardown pass cut between the removal and its result
+refuses to run again.
 
 The PRD sets what this design must meet. Every state that runs a command has
 to complete on a host held between load average 25 and 35 when its
@@ -79,8 +101,8 @@ retire, and no step makes an unused or repeated read. If the design relies
 on background runs, a manager on a host without them says so and stops at
 start; if it changes koto, shirabe's minimum koto version rises with it. A
 static test must prove every auto-advance chain's in-tick bound stays under 90
-seconds, and the shared capacity-count, stopped-check and name-join helpers
-and the waiting state's transitions must not change shape.
+seconds. The shared capacity-count, stopped-check and name-join helpers may be
+edited with small changes, and the waiting state's transitions must not change.
 
 ## Decision Drivers
 
@@ -94,15 +116,22 @@ and the waiting state's transitions must not change shape.
 - **Ship on released koto where it is enough.** A koto change is allowed, but
   each one means a koto release and a minimum-version bump before shirabe can
   rely on it, and it changes the engine every other template runs on.
-- **Leave the shared helpers' logic alone.** `dispatch-common.sh`,
+- **Keep edits to shared helpers small.** `dispatch-common.sh`,
   `state-common.sh` and `pick-facts.sh` (cap counting, the stopped check, the
-  name join) may only see time bounds and late-read reporting change.
+  name join) may change their time bounds, their reporting and how often they
+  read. What they decide stays as it is.
+- **A cut script can't always be repeated.** Not cutting the work is worth more
+  than cutting it cleanly, and reads belong before writes where a script can be
+  reordered.
 - **Keep the verdict-token routing.** The action-prints-a-token,
   gate-reads-the-token shape is how every check state routes today; a design
   that preserves it changes far fewer transitions.
 - **Atomic holdings writes.** A hold that interrupts a write must leave the
-  record whole, which the existing write path (`state-confirm.sh` and
-  `holding-recorded.sh`) must be checked against.
+  record whole, which the existing write path (`state-write-core.sh`) must be
+  checked against.
+- **A quiet host shouldn't pay.** Most ticks finish a chain of several states in
+  under ten seconds today. A design that makes every state cost another manager
+  turn fixes the tail by slowing the rest.
 - **Platform reach.** koto background runs work only on Linux and macOS and
   can be disabled per host in `~/.koto/config.toml`.
 

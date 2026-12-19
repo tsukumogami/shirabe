@@ -63,34 +63,38 @@ its koto template) does its bookkeeping in steps koto runs for it: reading and
 writing the holdings record, asking GitHub about pull requests, checks and
 issues, asking niwa about workers, and reading the koto session log. koto
 kills an ordinary action at 30 seconds, and a command gate at 30 seconds
-unless the gate sets its own timeout. The template uses neither koto's
-background actions nor gate timeouts. It has 36 states that run commands (29
-actions and 41 command gates), and every one of them runs under that fixed
-limit.
+unless the gate sets its own timeout. The template uses no koto background
+action, and only three of its gates set a timeout (60 seconds). It has 52
+states that run commands (41 actions and 58 command gates), and all but those
+three gates run under the fixed limit.
 
-The workflow was written to fit under the limit rather than past it. Of the 36
-time budgets in its scripts, 24 exist only to finish inside 30 seconds (a
+The workflow was written to fit under the limit rather than past it. About
+two dozen time budgets in its scripts exist only to finish inside 30 seconds (a
 24-second board deadline, a 26-second report deadline, a 20-second reconcile
-cutoff, a 24-second teardown scan and others), and where a step can't fit,
-it is split into several "pending" visits the manager has to make in turn.
-Most of the actions a unit passes through have no budget of their own at all
-and are bounded only by the kill.
+cutoff and others), and where a step can't fit, it is split into several
+"pending" visits the manager has to make in turn. Most of the actions a unit
+passes through have no budget of their own at all and are bounded only by the
+kill.
 
 That holds on a quiet machine and breaks on a busy one, which is where
 managers run: the same host carries the workers they dispatch. In three
-measured manager runs in December 2026 a holdings read or write took 24
-seconds on average, a dispatch with its bookkeeping took two to three and a
-half minutes, and the sessions moved 15 coordinate commands to the background
-because they ran too long. Each was a step someone had to notice and re-run.
-On the teardown path a scan that runs out of its budget becomes an error
-verdict handed to a person, so a busy host turns a finished worker into an
-owner's question.
+manager runs measured between 12 and 15 December 2026 a holdings read or
+write took 24 seconds on average, a dispatch with its bookkeeping took two to
+three and a half minutes, and the sessions moved 15 coordinate commands to the
+background because they ran too long. Each was a step someone had to notice
+and re-run. The koto logs of seven manager sessions on the same host between
+12 and 19 December show where the kill lands: in the busiest one the step that
+picks the next unit took 10.8 seconds at the median, was killed at 30 seconds
+seven times, and four more times finished within two seconds of the
+limit. On the teardown path the step that gathers what the worker's
+removal needs reads niwa, Claude Code and GitHub under the same limit, so a
+busy host can leave a finished worker in place.
 
 When a read never returns, as when the host loses its route to GitHub, the
 step is killed with the same generic "fix the cause and tick again" text as a
-slow step. Only the reconcile pass names the read it was waiting on; a gate
-that times out comes back as an exit code no transition matches, and the name
-of the read is lost in stderr everywhere else. The supervising owner can't
+slow step. The reconcile pass names the read it was waiting on; a gate that
+times out comes back as an exit code no transition matches, and nearly
+everywhere else the name of the read is at best in stderr. The supervising owner can't
 tell a busy host from a broken dependency, or when it is safe to go on.
 
 A second limit sits above the per-step one. koto puts no time budget on a
@@ -148,8 +152,8 @@ count as external reads too.
   host when its dependencies answer. On a unit's path from dispatch to worker
   removal, no step produces a timeout, meaning any of: a koto `timed_out`
   result, a gate exit code of -1, an action failure or error verdict caused
-  by a script budget running out (including the teardown scan's
-  out-of-budget error verdict), or a gate exit code no transition matches.
+  by a script budget running out (including any read the teardown steps
+  make), or a gate exit code no transition matches.
 - **R2. Bounded tick.** Every `koto next` on a coordinate session returns
   within 90 seconds of wall time on a loaded host, across the whole
   auto-advance chain of that tick, including a tick on which a read is held
@@ -219,12 +223,14 @@ count as external reads too.
   answer, and cover R2 with a static check: for every chain of
   auto-advancing states in the coordinate template, the sum of the longest
   time each in-tick action and gate may run stays under 90 seconds.
-- **R14. Concurrent work is left alone.** The change doesn't restructure the
+- **R14. Shared helpers change only where needed.** The change may edit the
   shared helpers that count a manager's capacity, check whether a worker has
-  stopped, or join workers to their records by name, and doesn't change how
-  the manager's waiting state ends. Their existing tests pass unchanged, and
-  the waiting state's transitions in the template are identical before and
-  after.
+  stopped, or join workers to their records by name, where a step's time
+  needs it, and keeps those edits small: what they count, check and join
+  stays the same, and their existing tests pass, altered only where a test
+  asserts a time bound or a read this change removes. It doesn't change how
+  the manager's waiting state ends: that state's transitions in the template
+  are identical before and after.
 
 ## Acceptance Criteria
 
@@ -234,7 +240,7 @@ CPU and disk stress tool plus the manager's own dispatched workers, and the
 load average sampled every 30 seconds into the run's log.
 
 - [ ] A manager with five open units takes one unit from dispatch to worker
-      removal, including the teardown scan, and no step produces a timeout
+      removal, including the teardown steps, and no step produces a timeout
       as R1 defines it (R1).
 - [ ] In the same run, every `koto next` returned within 90 seconds, each
       manager command (dispatch, merge, worker destroy, holdings write)
@@ -285,20 +291,21 @@ load average sampled every 30 seconds into the run's log.
 - [ ] A test computes, from the template, the longest total in-tick bound of
       every auto-advance chain, and fails if any is 90 seconds or more (R13).
 - [ ] The capacity-count, stopped-check and name-join helpers' existing tests
-      pass unchanged, and the waiting state's transitions are identical
-      before and after (R14).
+      pass, with no change to an expected count, check or join, and the
+      waiting state's transitions are identical before and after (R14).
 
 ## Out of Scope
 
 - Refusing or delaying new work because the host is overloaded; admission
   control on a loaded host is separate work.
 - Tests that fail intermittently under load.
-- How a manager's wait for its workers ends, which other work is
-  redesigning.
+- How a manager's wait for its workers ends, which
+  `docs/designs/current/DESIGN-cf1-manager-wait.md` settled and shipped.
 - A general way out of the workflow for a unit that ends off the listed
-  path, also being designed elsewhere.
-- Reworking the shared helpers that count a manager's capacity, check whether
-  a worker has stopped, or join workers to their records by name.
+  path, which `docs/designs/current/DESIGN-cf2-off-path-exit.md` covers.
+- Reworking what the shared helpers decide: how a manager's capacity is
+  counted, when a worker counts as stopped, or how workers are joined to
+  their records by name.
 - Lowering the manager's token cost per unit, even where fewer reads would
   help it.
 - Making reads faster in themselves, such as caching GitHub responses across
@@ -327,7 +334,7 @@ load average sampled every 30 seconds into the run's log.
 - **"Holds" means staying in the same state.** The brief left open whether a
   held step stays in place or moves to a named waiting state. Staying in
   place keeps one prompt sufficient to resume and doesn't change the waiting
-  state, which other work owns. A move to the owner's surface on time alone
+  state, which has its own design. A move to the owner's surface on time alone
   was rejected for the same reason.
 - **Background runs or a koto per-step limit is left to the design.** The
   brief deferred this. A longer in-tick limit (a koto change) conflicts with
