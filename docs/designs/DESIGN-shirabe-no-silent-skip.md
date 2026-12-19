@@ -18,7 +18,7 @@ decision: |
   suite with its expected reason (the failure names that route), and count
   `DISABLED` lines printed by a `case_disabled` helper. A static check keeps
   suites and lists on the helpers, and a `ci-static.yml` step warns when an
-  issue a disabled case names is closed. The 743 unrun eval cases are
+  issue a disabled case names is closed. Every unrun eval case is
   marked `"grader": "description"`, a selection that ran no case says so
   and exits 0, uncovered skills are named in warnings, and the unreachable
   model-graded path is removed.
@@ -133,8 +133,9 @@ Key assumptions:
 a subshell (`BASH_SUBSHELL` non-zero) or with an empty reason, prints one
 plain line `SUITE-SKIPPED: <reason>`, and exits 87.
 `scripts/lib/koto-test-guard.sh` sources it, which covers 181 of the 205
-skip-bearing files; the rest add a source line. A Python twin ends a
-unittest run with 87 when every test that ran was skipped. A shared
+skip-bearing files; the rest add a source line. A Python twin,
+`scripts/lib/suite_skip.py`, ends a unittest run with 87 when every test that
+ran was skipped. A shared
 `suite_skip_verdict <rc> <log>` gives the result: any code but 87 keeps
 today's meaning; on 87 it takes the last colour-stripped `SUITE-SKIPPED: `
 line, and the result is `self-skipped` with that reason, or `failed` when
@@ -164,10 +165,10 @@ fallback that breaks R1. With 87 unused, it adds almost no safety.
 
 Resolved inline.
 
-Some skips are expected in CI by design: the bash-floor Docker leg has no
-koto, the entry-floor job's koto lacks what the takeover load suite needs,
-and one load suite runs only in CI. The four launchers read different input
-formats, so a declaration needs a form of its own.
+Some skips are expected in CI by design: the macOS bash-floor legs and the
+static-checks job install no koto, and the macOS legs of the skill gate put no
+`shirabe` on PATH. The four launchers read different input formats, so a
+declaration needs a form of its own.
 
 Key assumptions:
 
@@ -178,7 +179,8 @@ Key assumptions:
 #### Chosen: One committed table, `scripts/ci/declared-skips.tsv`
 
 Four tab-separated columns: scope (a CI list path, a bash-floor list path,
-or `check-skill:<skill>`), suite (the entry name for CI lists, the suite
+or `check-skill:<skill>`, which a whole run of coordinate's `run-tests.sh`
+also uses), suite (the entry name for CI lists, the suite
 path otherwise), the expected reason (a fixed string the suite's
 `SUITE-SKIPPED:` reason must start with), and why the skip is expected.
 `suite_run_declared <scope> <suite> <reason>` matches all three, so a
@@ -186,12 +188,15 @@ declared suite that skips for a different reason is undeclared and fails
 under `CI`. A row with an empty field, the wrong column count or a scope
 naming no existing list makes the launcher exit 2 with the row named. A
 declared suite that ran in its scope gets a `stale declaration:` line and
-no change of result, which is what lets one bash-floor row be live on the
-Docker leg and stale on macOS. The failure an undeclared skip causes under
-`CI` names this file and the two fields a row needs (the expected reason and
-why), so an agent that judges the skip expected can add the row itself; the
-row is the trace it leaves, and `CLAUDE.md` and `AGENTS.md` describe it as
-the agent's own route past a red skip.
+no change of result, so a leg that gains the missing tool doesn't turn red.
+A skip no CI run takes gets no row: the takeover load suite has none, because
+the entry-floor koto has the flags it needs and its other skip fires only when
+`CI` is unset. The failure an undeclared skip causes under
+`CI` names this file and the four fields a row needs, with the scope and suite
+filled in, so an agent that judges the skip expected can add the row itself;
+the row is the trace it leaves, and `CLAUDE.md` and `AGENTS.md` describe it as
+the agent's own route past a red skip. A change to the table re-runs the
+bash-floor jobs: every floor workflow that filters on paths names it.
 
 #### Alternatives Considered
 
@@ -270,17 +275,22 @@ Key assumptions:
 #### Chosen: `"grader": "description"`, an advisory no-case line, an additive `uncovered` field, and a shrunken `run-evals.sh`
 
 A one-off edit inserts `"grader": "description"` as the first member of
-each of the 743 case objects as text. `check-evals-shape.py` requires
+each case object with no `grader`, as text: 755 of them when it landed.
+`check-evals-shape.py` requires
 `grader` to be `"script"` or `"description"`. `script-cases.py` prints
 `DESCRIBED <id> <name>` for a description and never counts it; `REFUSED`
-stays for an unknown grader and a containment refusal. A `<skill>` or
+stays for a missing or unknown grader, and a script case the containment
+rules refuse is a `FAIL` naming the rule. A `<skill>` or
 `--scenario` selection that ran no case prints
-`no case ran: <skill>: <why>` (only descriptions, or nothing matched the
-selection) and exits 0. `--all` keeps its exit, prints
+`no case ran: <skill>: <why>` (only descriptions, or no script case in the
+selection) and exits 0; a `--scenario` name no case has stays a usage error,
+exit 2. `--all` keeps its exit, prints
 `warning: uncovered: <skill>` per uncovered skill, and adds
 `"uncovered": true|false` per skill to its `script-cases-summary/v1` JSON.
-`--for` keeps exit 0 and prints `script cases: no case touches <skill>`.
-`check-evals-exist.sh` counts script cases, prints
+`--for` keeps exit 0 and, when nothing is selected, prints a
+`no case ran: <skill>: <why>` line and `script cases: no case touches <skill>`;
+`check-skill.sh` shows the first.
+`check-evals-exist.sh` counts script cases next to the total, prints
 `warning: uncovered: <skill>` for a skill with none, and doesn't fail on
 it; it keeps no list of uncovered skills. `run-evals.sh` keeps its
 argument parse, the `--withhold` block unchanged, a `--list` that runs
@@ -385,19 +395,24 @@ skill; `run-evals.sh` loses its graded path.
 New files:
 
 - `scripts/lib/suite-skip.sh`: `suite_skip` and `suite_skip_verdict`, plus
-  a constant for 87 that a Python twin in the ablation suite mirrors, with
-  a test keeping the two equal.
+  a constant for 87.
+- `scripts/lib/suite_skip.py`: the Python twin, whose `main()` the ablation
+  suite ends through in place of `unittest.main()`. A test keeps its constant
+  equal to the shell one.
 - `scripts/lib/case-disabled.sh`: `case_disabled`.
 - `scripts/ci/declared-skips.tsv`.
 - `scripts/check-whole-suite-skip.sh` and its test, modelled on
-  `check-koto-test-guard.sh` (skips comments, quotes and heredocs). It
+  `check-koto-test-guard.sh` (skips comments and heredocs, and reads quoted
+  text only for the strings it forbids). It
   fails on: a `SKIP` or `skipped` print followed within three lines by
-  `exit 0` or a bare `exit`; a literal 87 or `SUITE-SKIPPED` outside the
-  helper, the verdict function and allowlisted runner tests; `suite_skip`
+  `exit 0` or a bare `exit`; an `exit 87` or `SUITE-SKIPPED` text outside the
+  helpers, the launchers that read them back and allowlisted runner tests;
+  `suite_skip`
   inside `( )`, `$( )` or a pipeline; `suite_skip` in a file that doesn't
   source the lib; a whole-class Python skip without the exit shim; a suite
   that can skip anywhere but last in a list entry's chain; and, from Phase
-  4, a `DISABLED` print outside `case-disabled.sh`. It's a guard for honest
+  4, a `DISABLED` print outside `case-disabled.sh` and allowlisted runner
+  tests. It's a guard for honest
   mistakes, not proof: a `printf` with a computed code or an EXIT trap that
   calls `exit` can still get past it.
 - `scripts/check-disabled-cases.sh` and its test, driven through
@@ -407,25 +422,33 @@ Changed shared code in `scripts/lib/suite-run.sh`: `_sr_finish` calls
 `suite_skip_verdict` before its non-zero branch; `suite_run_declared` and
 `suite_run_skip_policy` apply declarations and the `CI` rule (`CI` set and
 non-empty fails an undeclared skip, with a message naming
-`scripts/ci/declared-skips.tsv` and the expected-reason and why fields as
-the route past it; unset or empty only reports);
-`suite_run_disabled <log>` prints `<case-id>\t<issue-ref>` per marker; the
+`scripts/ci/declared-skips.tsv` and the fields of the row that gets past it;
+unset or empty only reports), and `suite_run_skip_decide` gives the same
+answer for one suite to the two launchers with their own loops,
+`check-skill.sh` and `check-bash-floor.sh`; `suite_run_pass_up` hands a
+single suite's skip to the launcher above;
+`suite_run_disabled <log>` prints `<case-id>\t<issue-ref>` per marker, which
+the launchers count and log by case and issue; the
 summary table gains the two new words, a `disabled` column and a block of
 `stale declaration:` lines. Reasons and marker text are cleaned before
 they reach a summary or an `::error` annotation: control characters
-dropped, a leading `::` removed, Markdown table pipes escaped, and the text
-cut at 200 characters.
+dropped, a leading `::` removed, the text cut at 200 characters, and
+Markdown table pipes escaped.
 
 Changed launchers:
 
-- `scripts/run-suites.sh`: the list path is the scope; the suite form exits
-  87 when its one suite self-skipped and nothing failed.
+- `scripts/run-suites.sh`: the list path is the scope; the suite form, given
+  one suite, exits 87 when that suite self-skipped, whatever `CI` holds, and
+  leaves the judgement to the launcher that started it. Given several, it
+  applies the `CI` rule with no scope, so nothing can be declared there.
 - `skills/coordinate/scripts/run-tests.sh`: drops its `^SKIP` hook in
-  favour of the verdict; `--suite` exits 87 like the suite form above;
+  favour of the verdict; a whole run takes `check-skill:coordinate` as its
+  scope; `--suite` exits 87 like the one-suite form above;
   case 15 calls `case_disabled 15 tsukumogami/shirabe#2546 "<reason>"`.
 - `scripts/check-skill.sh` step 4: a `skip:` line, a `self-skipped` row and
-  a `self_skipped` count in `--summary`, with `check-skill:<skill>` as the
-  scope; its readers in work-on and execute accept the key.
+  a `self_skipped` list in the JSON summary it writes to the file
+  `SHIRABE_SUITE_SUMMARY` names, with `check-skill:<skill>` as the scope; its
+  one reader, work-on's `run-verification.sh`, accepts the key.
 - `scripts/check-bash-floor.sh`: `run_harnesses` records `rc=$?` and saves
   each harness's output with stderr merged, on both legs.
 - `scripts/ci/pinned-koto.sh`, `scripts/ci/floor-koto.sh` and
@@ -438,8 +461,10 @@ Changed eval tooling: `script-cases.py`, `check-evals-shape.py`,
 `uncovered skills: <names>` after `model-graded cases: not run`),
 `check-evals-exist.sh`, `run-evals.sh`, and one inserted key per
 description case in the `skills/*/evals/evals.json` files.
-`scripts/lib/classify-eval-session.py` and `scripts/run-evals/fixtures/`
-are removed. `.github/workflows/run-evals.yml` needs no change: a
+`scripts/lib/classify-eval-session.py` and the session transcripts under
+`scripts/run-evals/fixtures/` are removed; the stub `claude` there stays, since
+the runner's test uses it to show no run starts one.
+`.github/workflows/run-evals.yml` changes only a comment: a
 selection that ran no case exits 0, so the manual run passes and its log
 shows the no-case line; its test pins that.
 
@@ -451,25 +476,29 @@ caller job grants, so the `proof-ci-static` caller job gains `issues: read` too.
 `MERGED_EXTRA_READ`, and a caller to its callee's permissions; it gains
 `issues` in `MERGED_EXTRA_READ`, at `read` only, with its test. The
 static-checks list gains entries for the new checks; CI path lists drop
-removed files and the two workflow names that don't exist.
+removed files and the two workflow names that don't exist, and
+`check-ci-layout.sh` treats a recorded path that names no file in the tree as
+covered, so a removed file doesn't have to stay in a list. Each bash-floor
+workflow's path filter gains `scripts/ci/declared-skips.tsv`.
 
 ### Key Interfaces
 
-- Exit 87 from a suite or a single-suite runner: skipped itself; it must
-  come with a `SUITE-SKIPPED: <reason>` line or it reads as failed.
+- Exit 87 from a suite or a runner started on one suite: skipped itself; it
+  must come with a `SUITE-SKIPPED: <reason>` line or it reads as failed.
 - `no case ran: <skill>: <why>` from `script-cases.py` and `run-evals.sh`,
   with exit 0: the selection ran no case. `warning: uncovered: <skill>` from
   `--all` and `check-evals-exist.sh`.
-- `warning: closed issue: <case-id> <issue-ref>` (with the suite) from
-  `check-disabled-cases.sh`, with the step passing.
+- `::warning::<file>:<line>: case <case-id> is disabled against <issue-ref>,
+  which is closed; re-enable the case` from `check-disabled-cases.sh`, with
+  the step passing.
 - Result words: `passed`, `failed`, `self-skipped`,
   `self-skipped (declared)`, and the engine's existing `skipped` and
   `not run`.
 - `DISABLED <case-id>: <issue-ref> <reason>`, printed only by
   `case_disabled`.
 - `declared-skips.tsv`: `<scope>\t<suite>\t<expected-reason>\t<why>`.
-- `script-cases-summary/v1` per-skill `"uncovered"`;
-  `check-skill.sh --summary` `"self_skipped"`.
+- `script-cases-summary/v1` per-skill `"uncovered"`; `"self_skipped"` in the
+  JSON `check-skill.sh` writes to `SHIRABE_SUITE_SUMMARY`.
 - The closed-issue check's ref grammar: `#<n>` or `<owner>/<repo>#<n>`,
   `<n>` digits without a leading zero, owner and repo starting with a
   letter or digit and drawn from `[A-Za-z0-9._-]`, owner equal to this
@@ -480,7 +509,8 @@ removed files and the two workflow names that don't exist.
 
 A suite ends with a code and a log. The launcher calls
 `suite_skip_verdict`; for `self-skipped` it calls `suite_run_declared` with
-its scope, the suite and the reason, then the `CI` rule. Whatever the
+its scope, the suite and the reason, then the `CI` rule; a runner started on
+one suite skips both and passes the 87 up. Whatever the
 result, it counts `DISABLED` lines and adds them to its summary. After the
 run it prints a stale line for each declaration in its scope whose suite
 ran. A failure under `CI` makes the launcher exit 1, as a failed suite does
@@ -531,12 +561,14 @@ Deliverables:
 - `scripts/run-suites.sh`, `skills/coordinate/scripts/run-tests.sh`,
   `scripts/check-skill.sh`, `scripts/check-bash-floor.sh`
 - `scripts/ci/declared-skips.tsv`
-- the readers of `check-skill.sh --summary`
+- `skills/work-on/scripts/run-verification.sh`, which reads
+  `check-skill.sh`'s JSON summary
 
 ### Phase 3: Migrate the whole-suite skips and add the static rule
 
-A script rewrites the roughly 254 regular sites to `suite_skip`; about 25
-more are edited by hand (the three silent skippers, the two exiting helper
+A script rewrites the regular sites to `suite_skip`, and the rest are edited
+by hand: 258 sites in 210 suites when it landed. The hand edits are the
+irregular sites (the three silent skippers, the two exiting helper
 functions, the "rest of suite" sites, the koto wrappers,
 `coordinate-engine-lib.sh`, and the Python shim). "Rest of suite" sites
 that already ran cases become per-case skips instead. The static rule and
@@ -549,9 +581,9 @@ its docs describe that route (see Phase 7).
 
 Deliverables:
 
-- about 212 suite files and the testdata libraries
+- 210 suite files and the testdata libraries
 - `scripts/ci/pinned-koto.sh`, `scripts/ci/floor-koto.sh`
-- `scripts/ablation/ablation_test.py`
+- `scripts/lib/suite_skip.py`, `scripts/ablation/ablation_test.py`
 - `scripts/check-whole-suite-skip.sh` and its test
 - `scripts/ci/declared-skips.tsv`, `scripts/ci/*.list`
 
@@ -599,9 +631,10 @@ on Phase 5, which removed the graded summary branch.
 Deliverables:
 
 - `scripts/run-evals.sh`, `scripts/run-evals_test.sh`
-- `scripts/lib/classify-eval-session.py` (removed),
-  `scripts/run-evals/fixtures/` (removed)
+- `scripts/lib/classify-eval-session.py` (removed), the
+  `scripts/run-evals/fixtures/*.jsonl` transcripts (removed)
 - CI path lists naming `check-run-evals.yml` and `check-evals.yml`
+- `scripts/check-ci-layout.sh` and its test
 
 ### Phase 7: Docs
 
@@ -683,11 +716,11 @@ as test-policy changes.
   an agent can take past it, and the rest are warnings.
 - Eval coverage counts only cases that run, and a refusal means a refusal
   again.
-- About a thousand lines of unreachable eval code go, with their tests.
+- More than two thousand lines of unreachable eval code go, with their tests.
 
 ### Negative
 
-- About 212 suite files change in one migration, touching nearly every
+- 210 suite files change in one migration, touching nearly every
   skill directory and firing every skill gate on that pull request.
 - Exit 87 is a new reserved code that contributors have to learn.
 - The closed-issue check reaches GitHub on every pull request and can fail
@@ -696,16 +729,16 @@ as test-policy changes.
   merge, so they rely on someone reading the warning.
 - `check-skill.sh --summary` and `script-cases-summary/v1` gain keys their
   readers must accept.
-- A bash-floor declaration is stale on one leg by design, so stale lines
-  are noise there.
+- A declaration whose suite no longer skips stays in the table, with only a
+  stale line to show for it.
 - Disabled counts can be inflated by a fixture log that prints a marker.
 
 ### Mitigations
 
 - The migration is mostly scripted, lands after the launchers already
   read 87, and the static rule catches the usual ways back to `exit 0`.
-- The helper owns the code, and the static rule refuses a literal 87
-  anywhere else.
+- The helper owns the code, and the static rule refuses an `exit 87`
+  anywhere else but the launchers and the allowlisted runner tests.
 - A failed lookup names the issue and is easy to rerun, in a step separate
   from the suites.
 - Both key additions are tested against every in-repo reader in the phase
