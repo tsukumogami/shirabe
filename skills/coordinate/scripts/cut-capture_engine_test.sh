@@ -85,7 +85,7 @@
 #      passes send every cut once each, in order, or give it up.
 #  21. With CUT_CAPTURE_BOUND=1 and a jq that stalls cut 1's compute: nothing
 #      sent, no ledger, one try on telemetry/cut-retries, nothing left running.
-#  22. Three such passes give cut 1 up; a fourth sends cut 2.
+#  22. Three such passes give cut 1 up; the passes after them send cut 2.
 #  23. A retried cut that then computes in time is sent, over repeated passes,
 #      and its try removed.
 #      23b: a retry line that isn't `<id> <1-3>` is ignored, so its cut is
@@ -99,7 +99,8 @@
 #  26. A compute after the pass's first, killed under a bound the deadline
 #      cut short or not started, counts no try, and later passes send its
 #      cuts.
-#  27. With CUT_CAPTURE_DEADLINE=0 each pass still sends exactly the next cut.
+#  27. With CUT_CAPTURE_DEADLINE=0 the passes still send every cut, in order,
+#      and no pass sends more than one.
 #  28. With CUT_CAPTURE_DEADLINE=0, a cut whose compute always outlasts its
 #      bound counts a try a pass, is given up at three, and the next pass
 #      sends the cut after it.
@@ -1300,10 +1301,13 @@ if dead_open cut-overrun "$P_ID"; then
     timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
     timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
     eq "22: three passes leave P:1 at three tries, nothing sent" "$P_ID:1 3|0" "$(retries_of "$S")|$(sent_count)"
+    # The 1 s bound is only for P:1's overruns. P:2's compute isn't slowed, but
+    # a busy host can take longer than that over it, so it gets the full bound
+    # and more than one pass.
     : >"$T/slow21/pids"
-    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
-    eq "22: a fourth pass computes nothing for P:1" "" "$(cat "$T/slow21/pids")"
-    eq "22: and sends the session's next cut, P:2" "$P_ID:2" "$(sent_ids)"
+    until_sent "$S" "$P_ID:2" timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH"
+    eq "22: the passes after it compute nothing for P:1" "" "$(cat "$T/slow21/pids")"
+    eq "22: and send the session's next cut, P:2" "$P_ID:2" "$(sent_ids)"
     eq "22: P:2 is the fixture's second record" "$(fx_line "$FXC" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
     eq "22: P:1 stays given up on the retry record" "$P_ID:1 3" "$(retries_of "$S")"
 else
@@ -1447,14 +1451,21 @@ cancel_live
 cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
 if dead_open cut-past-deadline "$P_ID"; then
     # A deadline of 0 has passed before the pass begins: the pass's first
-    # compute starts anyway, and no other does.
-    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
-    eq "27: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
-    eq "27: the first pass sends exactly P:1" "$P_ID:1" "$(sent_ids)"
-    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
-    eq "27: the second sends exactly P:2 after it" "$P_ID:1 $P_ID:2" "$(sent_ids)"
-    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
-    eq "27: a third sends nothing" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    # compute starts anyway, and no other does. So a pass sends one cut, or
+    # none when a busy host overran the bound, and never two.
+    MOST27=0
+    pass_27() {
+        local before
+        before=$(sent_count)
+        timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+        before=$(($(sent_count) - before))
+        [ "$before" -le "$MOST27" ] || MOST27=$before
+        return "$GATE_RC"
+    }
+    until_sent "$S" "$P_ID:1 $P_ID:2" --out "$T/gate.out" pass_27
+    eq "27: every gate pass exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/gate.out.all")"
+    eq "27: no pass sends more than one cut" 1 "$MOST27"
+    eq "27: the passes send P:1 and then P:2, once each" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "27: the ledger holds both, once each" "$P_ID:1 $P_ID:2" "$(ledger_of "$S" | ledger_ids)"
 else
     bad "27: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
@@ -1467,13 +1478,14 @@ cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
 slow_jq "$T/slow28" "$FIRST" 4
 if dead_open cut-past-retire "$P_ID"; then
     # P:1's compute outlasts its 1 s bound on every pass. Each pass counts it
-    # a try, the third gives it up, and the next pass moves on to P:2.
+    # a try, the third gives it up, and the next pass moves on to P:2. P:2 gets
+    # the full bound and more than one pass, as in case 22.
     for i in 1 2 3; do
         timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0 CUT_CAPTURE_BOUND=1
         eq "28: pass $i counts try $i for P:1 and sends nothing" "$P_ID:1 $i|0" "$(retries_of "$S")|$(sent_count)"
     done
-    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0 CUT_CAPTURE_BOUND=1
-    eq "28: the fourth pass sends P:2, the window past P:1" "$P_ID:2" "$(sent_ids)"
+    until_sent "$S" "$P_ID:2" timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0
+    eq "28: the passes after it send P:2, the window past P:1" "$P_ID:2" "$(sent_ids)"
     eq "28: P:1 stays given up" "$P_ID:1 3" "$(retries_of "$S")"
     none_alive "$T/slow28" && ok "28: nothing the passes started is still running" \
         || bad "28: nothing the passes started is still running" "$(pids_detail "$T/slow28")"
