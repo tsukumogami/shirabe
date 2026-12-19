@@ -152,6 +152,13 @@
 #                            surface_check's need carries, and the row is not
 #                            looked up in the question queue. --dispatcher
 #                            wins when both are given
+#   --held KEY=CAUSE         the gate table denies KEY's reserved merge, close
+#                            or release (coord/need.json's `cause`, `held by
+#                            the gate table: ...`), so that one row is a
+#                            person's whatever --dispatcher, --root or
+#                            --reports-to says of the others: the cell reads
+#                            `reserved for a person (CAUSE)`, the words
+#                            surface_check's need carries (repeatable)
 #   --session NAME           the run whose coord/pick.json this is: date the
 #                            facts and say when they may be stale (below)
 #
@@ -228,7 +235,7 @@ PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 KOTO=${KOTO_BIN:-koto}
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE='' ROOT=0
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' HELD='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE='' ROOT=0
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -239,6 +246,9 @@ while [ $# -gt 0 ]; do
         --merge-order) [ $# -ge 2 ] || usage; ORDER=$2; shift 2 ;;
         --blocked) [ $# -ge 2 ] || usage; BLOCKED=$(pair "$BLOCKED" "$2") || exit 64; shift 2 ;;
         --next) [ $# -ge 2 ] || usage; NEXT=$(pair "$NEXT" "$2") || exit 64; shift 2 ;;
+        --held) [ $# -ge 2 ] || usage
+            [[ ${2#*=} == "held by the gate table: "?* ]] && [[ ${2#*=} != *[[:cntrl:]]* ]] || usage
+            HELD=$(pair "$HELD" "$2") || exit 64; shift 2 ;;
         --called) [ $# -ge 2 ] || usage; [[ ${2#*=} =~ ^[0-9a-f]{40}$ ]] || usage
             CALLED=$(pair "$CALLED" "$2") || exit 64; shift 2 ;;
         --dispatcher)
@@ -347,7 +357,12 @@ while IFS= read -r k; do
             STEP="$STEP at $CH"
         fi
         CELL="$STEP, reserved for a person"
-        if [ -n "$DISPATCHER" ] && ! need_workspace_step "$NSTEP"; then
+        HC=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$HELD")
+        if [ -n "$HC" ]; then
+            case "$NSTEP" in merge|close|release) ;; *) refuse "$k: --held goes with a reserved-step merge, close or release" ;; esac
+            not_a_decision "$k's cause" "$HC"
+            CELL="$CELL ($HC)"
+        elif [ -n "$DISPATCHER" ] && ! need_workspace_step "$NSTEP"; then
             OWNER_BOUND=0
             if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
         elif [ "$ROOT" = 1 ] && ! need_workspace_step "$NSTEP"; then

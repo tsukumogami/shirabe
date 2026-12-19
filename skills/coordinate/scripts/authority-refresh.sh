@@ -55,7 +55,9 @@
 # Exit codes: 0 recorded, whatever the read said; 2 a read of the session
 # failed; 10 the session holds no record yet; 11 a write failed; 12 the
 # record's write lock wasn't had in time; 64 usage. A caller
-# records as a side effect and never fails its own step on this exit.
+# that records as a side effect never fails its own step on this exit.
+# resume_read is the exception: this is its own action, so a failure there
+# holds the run until a later tick's write succeeds.
 set -uo pipefail
 
 PROG=authority-refresh

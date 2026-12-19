@@ -217,8 +217,12 @@ answer today. A close's two operations can differ (a point with only some
 operations denied isn't refused), so `posture-read.sh` gains `--operation
 issue-close|pr-close`: with it, the close verdict reads that operation
 alone; without it, close is `deny` only when both are refused, and the
-detail lists any one refused in `grant_check.gate_denies`. The close
-directive runs the read with `--operation` for the thing it closes.
+detail lists any one refused in `grant_check.gate_denies`. `need-check.sh`,
+which reads the posture for every close the run is asked to take, passes
+`--operation` for the kind its target's link names, and refuses a target that
+doesn't say its kind while the table denies one of the two. The roadmap close
+passes none: it ends the run's own record and runs no gated command. A deny
+from the table goes to a person, with the read's `why` in the need's cell.
 
 The merge's hand-off is worded by `merge-order-entry.sh` from the land
 check's detail. `land-check.sh` adds the fresh read's merge `why` and
@@ -464,7 +468,7 @@ only when an event leaves `wait`.
 
 ```
 merge:   land-check / land-merge --> bl_merge_posture --> posture-read.sh --no-seal --detail
-close:   directive --> posture-read.sh --no-seal --detail --operation issue-close|pr-close
+close:   need-check.sh --> posture-read.sh --no-seal --detail --operation issue-close|pr-close
 release: directive --> posture-read.sh --no-seal --detail
            grant side  <- the answer: held, decider, author exclusion,
                           and the step's gate operation (gate-table deny first)

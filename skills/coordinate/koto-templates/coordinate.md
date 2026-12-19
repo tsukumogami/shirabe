@@ -4492,8 +4492,9 @@ so that landing step stays yours at your land step, and run the script
 again. `fresh authority read failed` means the read failed or ran past its
 bound, and nothing is passed on a grant you can't see: submit
 `dispatched: paused` with the topic, and the run goes back to `wait` with
-nothing written and dispatches the unit again at its next pass, on a new
-read. Never fall back to the start read or the baseline for a grant.
+nothing written. `wait` starts no pass by itself, so tick it with
+`event: resume` once nothing else is due: the run picks again and dispatches
+the unit on a new read. Never fall back to the start read or the baseline for a grant.
 
 Before anything is written, the script checks the unit's targets against the
 entry point's requirement in `references/entry-points.tsv`: an entry point
@@ -5337,7 +5338,8 @@ in `worker_report` and the facts about it in `coord/report.json`.
 A `blocked` report also names who resolves it, as `resolve`. When the step the
 worker waits on is one your grant holds (a merge, close or release, or a
 teardown of your own worker), submit `resolve: own_grant` with the step as
-`need` (`reserved-step <merge|release|close|teardown> <link>`), before taking
+`need` (`reserved-step <merge|release|close|teardown> <link>`, a close by its
+full `.../issues/<n>` or `.../pull/<n>` link), before taking
 it. `surface_check` reads the posture fresh: when it permits the step, the
 step is yours, the run goes back to `wait`, and nothing reaches `surface`, the
 owner's pending list or a "Blocked on you" row; take the step then and message
@@ -6152,7 +6154,9 @@ for each pull request, paste the block `merge-order-entry.sh` printed at that
 pull request's own surface visit, as it is (it prints only for the pull
 request the latest land visit judged). For a blocked worker, show the
 human nothing yet: name what it needs as `need`, one of `credential <name>`,
-`reserved-step <merge|release|close|teardown> <link>`, `reserved-step
+`reserved-step <merge|release|close|teardown> <link>` (a close by its full
+link, `.../issues/<n>` or `.../pull/<n>`, since the gate can deny one kind and
+not the other), `reserved-step
 transition <session> <state>` (a wedged run's way forward, naming the state it
 skips), `reserved-step host <path>` (a host change teardown refused) or
 `access <owner/repo>`, and submit `surfaced: blocker`. Once `surface_check`
@@ -6195,7 +6199,11 @@ reads `for the person who started this run`: pass `--root`, and the row is
 that person's, raised in the question queue. When it reads `for <name>
 (reports-to)`, pass `--reports-to <name>`, so the row isn't read as a
 person's need. A host change stays reserved for a person, as does a step
-`surface_check` words `reserved for a person`.
+`surface_check` words `reserved for a person`. One whose stored need has a
+`cause` starting `held by the gate table:` is a person's whatever your grant
+says: pass that row `--held <session>=<the cause>` beside any of the flags
+above, and the row names the table. For any other hand-off with a `cause`, say
+it in the report up, in its own words.
 
 A wedged run is one whose workflow refuses every next step it offers: no
 evidence it can submit moves it, and no gate it waits on will pass. Its way
@@ -7049,7 +7057,8 @@ The roadmap is clear ({{ROADMAP_CLOSE}}). Read the posture fresh with
 "{{SESSION_NAME}}" --from-detail <file> > /dev/null || true`, which reads
 nothing more; where the read permits closing, submit `step: closed`
 and the run ends; otherwise hand the close over
-(`step: handed_over`): to the coordinator that dispatched you when your session
+(`step: handed_over`), quoting the `why` and `source` of `.steps.close` in
+`<file>`: to a person when that source is `gate-table`, else to the coordinator that dispatched you when your session
 is bound, and to a person only when you are a root coordinator.
 
 <!-- details -->

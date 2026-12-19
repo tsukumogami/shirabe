@@ -261,14 +261,16 @@ either one takes away is no longer yours, whatever the grant holds.
 
 What the grant covers is read fresh at each merge, close and release, never
 taken from the start read or the baseline. A step the workspace's gate table
-denies (its operation marked refused, or the table unreadable) is handed over
+denies (its operation marked refused, or the table unreadable) is handed to a person
 naming the table and its reason, and never tried. A read that fails or runs
 past its bound falls back to the settings reading for that step, as a run
 did before grants existed; niwa's gate still decides the command, and the
 record's `unreadable` entry and the progress view's failed-read line say the
 run is reading its settings. A step handed back to you routes from the
-baseline's latest read when its own fresh read fails, and to a person,
-naming it, when the run has no baseline yet. A dispatch that passes `own` or
+baseline's latest read when its own fresh read can't be made or leaves no
+detail, and to a person, saying so, when the run has no baseline yet. When
+the read is made and only niwa's answer is missing from it, the step goes to
+the `reports-to` row's name, else to a person. A dispatch that passes `own` or
 a named grant reads fresh first, and `own` passes what that read shows: a
 failed read, or a named authority a bound read doesn't show, refuses it
 before launch. A dispatch with no grant, or one through a niwa that takes no

@@ -192,6 +192,14 @@ eq_ "bound: a teardown on a handoff comment goes to the dispatcher" \
     "$(needcell 'reserved-step teardown https://github.com/acme/gadgets/pull/3#issuecomment-77')"
 eq_ "bound: a host change stays a person's" "host /srv/ws/instance-3, reserved for a person" "$(needcell 'reserved-step host /srv/ws/instance-3')"
 eq_ "bound: other needs are worded as before" "credential: NPM_TOKEN" "$(needcell 'credential NPM_TOKEN')"
+# A step the gate table denies is a person's whatever the other rows' seat.
+HC="held by the gate table: gate table denies issue-close: [gate.operations] issue-close, issue-close is mapped to deny"
+MO=(--merge-order plugin-sandbox,plugin-manifest --dispatcher lead-1a2b3c4d --held "plugin-cli=$HC")
+eq_ "--held: the row is a person's, naming the table, under --dispatcher" "close #34, reserved for a person ($HC)" "$(needcell 'reserved-step close #34')"
+refused "--held goes with a merge, close or release" "--held goes with a reserved-step merge, close or release" \
+    "${MO[@]}" --blocked "plugin-cli=reserved-step teardown #34" "$F"
+bash "$V" --held "plugin-cli=the owner said no" "$F" > /dev/null 2>&1
+eq_ "--held takes only a gate table's cause" 64 $?
 # A manager nothing dispatched: its escalation target is the person who
 # started it, named in the cell.
 MO=(--merge-order plugin-sandbox,plugin-manifest --root)

@@ -20,8 +20,8 @@
 # what the kind takes, or when its argument matches the decision phrasing
 # list (phrasing-lib.sh): a choice goes to decision_raise, never into a need.
 # An accepted need is worded for the progress table's cell and stored in the
-# context key coord/need.json ({kind, argument, cell, routed_by?, question? or
-# unbacked? or dropped?}) with coord-log.sh seal --file --key.
+# context key coord/need.json ({kind, argument, cell, routed_by?, cause?,
+# question? or unbacked? or dropped?}) with coord-log.sh seal --file --key.
 #
 # A teardown may name a comment on a pull request or an issue
 # (https://github.com/<o>/<r>/(pull|issues)/<n>#issuecomment-<n>), the
@@ -82,6 +82,26 @@
 # is recorded yet)`); nothing is refused on it. The start read sealed in
 # coord/posture.json is no longer read here.
 #
+# A close is read for the operation it runs, since the workspace's gate
+# table can deny one and not the other: a target that is an issue's link
+# passes --operation issue-close, one that is a pull request's link
+# --operation pr-close. `<owner>/<repo>#<n>` and `#<n>` don't say which, so
+# they are read with neither; when the grant then permits the close but the
+# table denies one of the two, the need is refused, asking for the full link.
+#
+# A step the gate table denies (its verdict's source is `gate-table`: the
+# operation denied, or the table unreadable) is reserved for a person
+# whatever the grant answers, since no coordinator's grant lets it through:
+# the cell ends `(held by the gate table: <why>)`, the question carries it,
+# and it is never the session's own step. Any other merge, close or release a
+# fresh read doesn't permit keeps its seat below, and the report item and the
+# stored need's `cause` say what held it, in the words merge-order-entry.sh
+# uses (`held by the grant: ...`, `held by a narrowing row: ...`, `held by a
+# workspace rule: ...`, `held by the workspace's settings: ...`). A merge,
+# close or release routed because niwa gave no answer has `the grant lookup
+# failed` or `the grant lookup was skipped` as its `cause`, and none with
+# niwa absent.
+#
 # A teardown is read for the worker it tears down. Its need names a link;
 # the teardown verdict sealed for this session (teardown-handoff.sh read;
 # NEED_CHECK_HANDOFF_READ names another reader, for tests), bounded by
@@ -117,6 +137,8 @@
 # leaves the teardown routed; a raise that doesn't run leaves the need
 # unbacked; a recheck that doesn't run drops nothing.
 #
+#   gate-table deny  (a fresh read, whatever the state) a person's, naming
+#                    the table, as above.
 #   bound            A step the grant holds is the session's own: its verdict
 #                    in the fresh read's detail is `permit` with source
 #                    `grant` (the grant entry merge-pr, close-issue or
@@ -285,18 +307,46 @@ teardown_of() {
     awk -v p="$r#$n" '$1 == "pr" && $2 == p { f = 1 } END { exit !f }' <<< "$v" || return 1
     printf '%s\n' "$id"
 }
+# close_operation <target>: the gate operation closing it runs, printed, when
+# the target is a link that says which kind it is; nothing otherwise.
+close_operation() {
+    case "$1" in
+        https://github.com/*/issues/*) echo issue-close ;;
+        https://github.com/*/pull/*) echo pr-close ;;
+    esac
+}
+# held_cause <step>: what held the step in the fresh read, with its source,
+# as one line of at most 200 characters; nothing when no fresh read was made,
+# niwa didn't answer it (the routing names that itself), the read permits the
+# step, or the step is none of merge, close and release.
+held_cause() {
+    [ "$FRESH" = 1 ] || return 0
+    case "$1" in merge|close|release) ;; *) return 0 ;; esac
+    jq -r --arg s "$1" '
+        select(.grant_check.lookup == "answered")
+        | .steps[$s] | objects | select(.verdict != "permit" and (.why | type) == "string" and .why != "")
+        | (.why | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+"; " ")) as $w
+        | (if .source == "gate-table" then "held by the gate table: \($w)"
+           elif .source == "grant" then "held by the grant: \($w)"
+           elif .source == "record" then "held by a narrowing row: \($w)"
+           elif .source == "workspace" then
+               (if ($w | test("^(deny|ask) ")) then "held by a workspace rule: \($w)"
+                else "held by the workspace'"'"'s settings: \($w)" end)
+           else empty end) | .[0:200]' "$T/posture.json" 2> /dev/null
+}
 # posture [<dispatch id>]: the grant's detail into $T/posture.json, read fresh
 # (FRESH=1), for the worker the id names when one is given (--teardown-of),
 # else the latest read the baseline records (FRESH=0, baseline_detail). RAN=1
 # when the fresh read was made, whatever it left.
-FRESH=0 RAN=0 NOBASE=
+FRESH=0 RAN=0 NOBASE= OPERATION=
 posture() {
     local b
     b=$(within "${NEED_POSTURE_SECONDS:-15}" $((RECHECK_S + WRITES_S)))
     if [ "$b" -gt 0 ]; then
         RAN=1
         if dc_with_deadline "$b" dc_tree bash "${NEED_CHECK_POSTURE_READ:-$HERE/posture-read.sh}" \
-                --session "$SESSION" --no-seal --detail "$T/fresh.json" ${1:+--teardown-of "$1"} < /dev/null > /dev/null 2> "$T/fresh.err" \
+                --session "$SESSION" --no-seal --detail "$T/fresh.json" ${1:+--teardown-of "$1"} \
+                ${OPERATION:+--operation "$OPERATION"} < /dev/null > /dev/null 2> "$T/fresh.err" \
             && jq -e '(.grant_check | type) == "object" and (.steps | type) == "object"' "$T/fresh.json" > /dev/null 2>&1; then
             cp "$T/fresh.json" "$T/posture.json"
             FRESH=1
@@ -349,7 +399,7 @@ case $? in 0) ;; 1) refuse "no evidence was submitted at $SRC" ;; *) die2 "canno
 NEED=$(printf '%s' "$EV" | jq -r '.fields.need // ""') || die2 "the $SRC evidence is not JSON"
 . "$HERE/need-lib.sh"
 need_parse "$NEED" || refuse "$NERR"
-KIND=$NK ARG=$NARG CELL=$NCELL ADDRESSEE= SEAT=
+KIND=$NK ARG=$NARG CELL=$NCELL ADDRESSEE= SEAT= CAUSE=
 # The argument is a token by now, but the list is the backstop behind that.
 # Its patterns are phrases, so the token is read with its separators as
 # spaces: `should-we-ship` is checked as `should we ship`.
@@ -371,8 +421,10 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     set -- "$KIND" "$NSTEP" "$NTARGET"
     TD_ID=
     [ "$NSTEP" != teardown ] || TD_ID=$(teardown_of "$NTARGET") || TD_ID=
+    [ "$NSTEP" != close ] || OPERATION=$(close_operation "$NTARGET")
     posture "$TD_ID"
     record_read
+    CAUSE=$(held_cause "$2")
     GC=$(jq -c '.grant_check | objects' "$T/posture.json" 2> /dev/null) || GC=""
     STATE=$(printf '%s' "$GC" | jq -r '.state // "" | strings')
     LOOKUP=$(printf '%s' "$GC" | jq -r '.lookup // "" | strings')
@@ -382,6 +434,10 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         # read since) or one that can't be read. A person's, saying so; a
         # teardown or a way forward is a person's as it always was.
         need_person_step "$2" || CELL="$CELL ($NOBASE)"
+    elif [[ $CAUSE == "held by the gate table: "* ]]; then
+        # No grant lets the step through, so it goes to a person, who can
+        # change the table, and not to the dispatcher.
+        CELL="$CELL ($CAUSE)"
     elif [ "$STATE" = bound ]; then
         # A step the grant holds is the session's own: refused here, so it is
         # taken rather than shown to anyone. Only a fresh read refuses: the
@@ -390,6 +446,13 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         HELD=
         [ "$FRESH" != 1 ] \
             || HELD=$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)
+        # A close whose target doesn't say which operation it runs isn't the
+        # session's own while the table denies one of the two.
+        if [ "$HELD" = permit/grant ] && [ "$2" = close ] && [ -z "$OPERATION" ]; then
+            DENIED=$(jq -r '[.grant_check.gate_denies[]? | .operation | select(. == "issue-close" or . == "pr-close")][0] // ""' "$T/posture.json" 2> /dev/null)
+            [ -z "$DENIED" ] \
+                || refuse "the gate table denies $DENIED, and $3 doesn't say whether it is an issue or a pull request; name the close again with its full link, https://github.com/<owner>/<repo>/issues/<n> or .../pull/<n>"
+        fi
         [ "$HELD" != permit/grant ] \
             || own_step "$2 $3 is this session's own step: its grant holds it ($(need_grant_for "$2")), so take it; nothing is shown to a person"
         DISP=$(printf '%s' "$GC" | jq -r '(.parent | objects | .instance) // "" | strings') || DISP=""
@@ -408,22 +471,20 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         SEAT="the person who started this run"
         CELL="$(need_step_words), for $SEAT" ADDRESSEE=root
     elif ! need_person_step "$2" && [ "$LOOKUP" != answered ]; then
+        # Say the grant was never read, so a reservation can be told from a
+        # lookup that didn't run. With niwa absent there is no grant to miss,
+        # so nothing is said. posture-read.sh marks it `niwa: absent`; a
+        # posture sealed by an older reader has only its "no niwa ..." why, so
+        # both are read (the same test as land-check.sh's posture_lookup).
+        case "$(printf '%s' "$GC" | jq -r 'if .niwa == "absent" or ((.why // "") | tostring | startswith("no niwa")) then "" else (.lookup // "" | strings) end')" in
+            skipped) CAUSE="the grant lookup was skipped" ;;
+            failed) CAUSE="the grant lookup failed" ;;
+        esac
         RT=$(reports_to_name) || RT=""
         if [[ $RT =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
             CELL="$(need_step_words), for $RT (reports-to)" ADDRESSEE=reports-to
         else
-            # Still a person's, but say the grant was never read, so a
-            # reservation can be told from a lookup that didn't run.
-            # niwa absent took the reports-to fallback above when a row
-            # names one; here, with none, there is no grant to miss, so
-            # the cell adds nothing. posture-read.sh marks
-            # it `niwa: absent`; a posture sealed by an older reader
-            # has only its "no niwa ..." why, so both are read (the
-            # same test as land-check.sh's posture_lookup).
-            case "$(printf '%s' "$GC" | jq -r 'if .niwa == "absent" or ((.why // "") | tostring | startswith("no niwa")) then "" else (.lookup // "" | strings) end')" in
-                skipped) CELL="$CELL (the grant lookup was skipped)" ;;
-                failed) CELL="$CELL (the grant lookup failed)" ;;
-            esac
+            CELL="$CELL${CAUSE:+ ($CAUSE)}"
         fi
     fi
 fi
@@ -465,12 +526,13 @@ if [ -n "$DROPPED" ]; then
 elif [ "$ADDRESSEE" = dispatcher ] || [ "$ADDRESSEE" = root ]; then
     # The item is for the seat chosen here, never one report-item.sh works
     # out again from the reports-to row.
-    bash "$HERE/report-item.sh" add --session "$SESSION" --kind need --step "$NSTEP" --target "$NTARGET" --message "$CELL" --for "$SEAT" \
+    bash "$HERE/report-item.sh" add --session "$SESSION" --kind need --step "$NSTEP" --target "$NTARGET" --message "$CELL${CAUSE:+; $CAUSE}" --for "$SEAT" \
         > /dev/null 2> "$T/item.err" || die2 "cannot add the report item: $(head -c 300 "$T/item.err" | tr '\n' ' ')"
 fi
 jq -nc --arg k "$KIND" --arg a "$ARG" --arg c "$CELL" --arg r "$([ "$ADDRESSEE" != reports-to ] || printf '%s' "$ADDRESSEE")" \
-    --arg q "$QUESTION" --arg u "$UNBACKED" --arg d "$DROPPED" '
+    --arg h "$CAUSE" --arg q "$QUESTION" --arg u "$UNBACKED" --arg d "$DROPPED" '
     {kind: $k, argument: $a, cell: $c} + (if $r == "" then {} else {routed_by: $r} end)
+    + (if $h == "" then {} else {cause: $h} end)
     + (if $d != "" then {dropped: $d} elif $q != "" then {question: $q} elif $u != "" then {unbacked: $u} else {} end)' > "$T/need.json" || die2 "cannot build the need"
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state surface_check --file "$T/need.json" --key coord/need.json) || die2 "cannot store the need"
 [[ $KS =~ ^sealed:[0-9]+:[0-9a-f]{64}$ ]] || die2 "the need's seal is malformed"

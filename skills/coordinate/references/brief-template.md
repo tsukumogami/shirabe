@@ -132,7 +132,7 @@ at the start, is what `own` resolves from, so a grant niwa widened or
 narrowed since then is what the successor gets. A named authority the read
 shows you don't hold is refused before launch, naming it, and so is any
 authority when the read fails or times out; nothing is launched, and the
-run dispatches again at its next pass. `dispatch-worker.sh` passes
+run dispatches again once `wait` is ticked with `event: resume`. `dispatch-worker.sh` passes
 it to `niwa dispatch` as `--grant`, with your instance as `--parent-from`, when
 the installed niwa takes those flags, and replaces it with what the launch
 asked for, so the brief's Goal carries one `Named authority:` line that names

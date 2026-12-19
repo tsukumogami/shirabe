@@ -307,7 +307,7 @@ eq "  ... nothing raised, no stored need" "0 absent" \
 eq "own_grant: a step the grant doesn't hold is routed to the dispatcher, not taken" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
 : > "$SHIRABE_LOG"; checkp "$BOUND" "reserved-step close acme/widgets#34"
 eq "bound, the grant doesn't hold close: to the dispatcher" "0 close acme/widgets#34, for dispatcher ws+lead-coord" "$RC $(cell)"
-eq "  ... and a report item for the dispatcher it was routed to, nothing raised" '0 [{"kind":"need","step":"close","target":"acme/widgets#34","message":"close acme/widgets#34, for dispatcher ws+lead-coord","for":"dispatcher ws+lead-coord"}]' \
+eq "  ... and a report item for the dispatcher it was routed to, nothing raised" '0 [{"kind":"need","step":"close","target":"acme/widgets#34","message":"close acme/widgets#34, for dispatcher ws+lead-coord; held by the grant: niwa authority check: close-issue not held","for":"dispatcher ws+lead-coord"}]' \
     "$(raised) $(items | jq -c 'map(del(.at))')"
 # A permit that isn't the grant's (a settings allow) doesn't make the step held.
 fresh "$(jq -c '.steps.merge.source = "workspace"' <<<"$HELD_MERGE")"
@@ -668,6 +668,7 @@ baseline_from '{"grant_check":{"lookup":"failed","why":"niwa authority check exi
 runb "reserved-step release #40"
 echo "failed cell (a reports-to row): $(cell)"
 eq "latest failed, a reports-to row: the release goes to the name it holds" "0 release #40, for director (reports-to)" "$RC $(cell)"
+eq "  ... the stored need saying the lookup failed" "the grant lookup failed" "$(koto context get "$S" coord/need.json | jq -r .cause)"
 newb "director at director-a"
 baseline_from '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set"}}'
 runb "reserved-step teardown #12"
@@ -699,6 +700,61 @@ newb
 baseline_from "$BOUND"
 runb "reserved-step host /srv/ws/instance-3"
 eq "latest bound: a host change stays a person's" "host /srv/ws/instance-3, reserved for a person" "$(cell)"
+
+echo "== a step the gate table denies is a person's, naming the table =="
+# The same real posture-read.sh over the niwa double, the answer now marking
+# gate operations. gate <jq patch>: the answer with the patch applied.
+cp "$ND/answer.json" "$ND/held.json"
+gate() { jq -c "$1" "$ND/held.json" > "$ND/answer.json"; }
+# op <authority> <operation> <refused>: a patch adding one listed operation.
+op() {
+    printf '(.points[] | select(.point == "%s") | .operations) += [{operation: "%s"%s}]' "$1" "$2" \
+        "$([ "$3" = true ] && printf ', refused: true, source: "[gate.operations] %s", reason: "%s is mapped to deny"' "$2" "$2" || printf ', decider: "session"')"
+}
+rung() { newb; : > "$SHIRABE_LOG"; NEED_CHECK_POSTURE_READ="$T/real-posture" runb "$1"; }
+I=https://github.com/acme/widgets/issues/34 P=https://github.com/acme/widgets/pull/12
+WHY="gate table denies issue-close: [gate.operations] issue-close, issue-close is mapped to deny"
+gate "$(op close-issue issue-close true) | $(op close-issue pr-close false)"
+rung "reserved-step close $I"
+eq "issue-close denied, pr-close not: an issue's close is a person's, naming the deny" \
+    "0 accepted close $I, reserved for a person (held by the gate table: $WHY)" "$RC $(w | cut -d' ' -f1) $(cell)"
+eq "  ... asked in the question queue, nothing sent to the dispatcher" "1 []" "$(raised) $(items)"
+eq "  ... and the stored need carries the cause" "held by the gate table: $WHY" "$(koto context get "$S" coord/need.json | jq -r .cause)"
+rung "reserved-step close $P"
+eq "  ... while a pull request's close is the session's own" "0 own-step" "$RC $(w | cut -d' ' -f1)"
+rung "reserved-step close acme/widgets#34"
+eq "  ... and a close that doesn't say which it is gets refused" "0 refused" "$RC $(w | cut -d' ' -f1)"
+grep -q "the gate table denies issue-close, and acme/widgets#34 doesn't say whether it is an issue or a pull request" "$T/err" \
+    && ok "  ... asking for the full link" || bad "  ... asking for the full link" "$(cat "$T/err")"
+gate "$(op close-issue issue-close false) | $(op close-issue pr-close true)"
+rung "reserved-step close $P"
+eq "pr-close denied, issue-close not: a pull request's close is a person's" \
+    "0 close $P, reserved for a person (held by the gate table: gate table denies pr-close: [gate.operations] pr-close, pr-close is mapped to deny)" "$RC $(cell)"
+rung "reserved-step close $I"
+eq "  ... while an issue's close is the session's own" "0 own-step" "$RC $(w | cut -d' ' -f1)"
+gate "$(op close-issue issue-close true) | $(op close-issue pr-close true)"
+rung "reserved-step close #34"
+[[ $(cell) == "close #34, reserved for a person (held by the gate table: gate table denies "* ]] \
+    && ok "both closes denied: a person's, whatever the link" || bad "both closes denied: a person's, whatever the link" "$(cell)"
+gate "$(op merge-pr pr-merge true)"
+rung "reserved-step merge $P"
+eq "pr-merge denied: the merge is a person's, naming the deny" \
+    "0 merge $P, reserved for a person (held by the gate table: gate table denies pr-merge: [gate.operations] pr-merge, pr-merge is mapped to deny)" "$RC $(cell)"
+gate '.gate_table = "unreadable"'
+for need in "close $I" "merge $P" "release acme/widgets#40"; do
+    rung "reserved-step $need"
+    eq "an unreadable table: ${need%% *} is a person's, naming the table" \
+        "0 $need, reserved for a person (held by the gate table: the gate table is unreadable; the gate refuses every operation)" "$RC $(cell)"
+done
+# Not the table's: the seat stays the dispatcher's, and the report item and
+# the stored need say what held the step.
+gate '.grant |= map(select(.authority != "close-issue"))'
+rung "reserved-step close $I"
+eq "the grant doesn't hold the close: still the dispatcher's, the cell as before" \
+    "0 close $I, for dispatcher ws+lead-coord 0" "$RC $(cell) $(raised)"
+eq "  ... the report item naming the grant" "close $I, for dispatcher ws+lead-coord; held by the grant: the grant holds merge-pr; needs close-issue" \
+    "$(items | jq -r '.[0].message')"
+cp "$ND/held.json" "$ND/answer.json"
 
 tokens_ok need-check
 done_tests need-check
