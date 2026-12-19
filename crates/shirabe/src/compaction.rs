@@ -723,19 +723,20 @@ fn anchored_run(sid: &str, budget: &Budget) -> Option<String> {
     }
 }
 
-/// The `to` of the latest `execution_anchor_rebound` event in a run's log.
-/// Only those events carry one.
+/// The `to` of the latest directory change (`execution_dir_changed`, or
+/// `execution_anchor_rebound` in an older log) in a run's log. Only those
+/// events carry one.
 fn rebound_to(log: &RunLog) -> Option<String> {
     log.events.iter().rev().find_map(|e| e.rebound_to.clone())
 }
 
-/// The directory a run's log says it executes in: the latest rebind when
+/// The directory a run's log says it executes in: the latest directory change when
 /// there is one, else the header's `execution_dir`.
 fn log_dir(log: &RunLog) -> Option<String> {
     rebound_to(log).or_else(|| log.execution_dir.clone())
 }
 
-/// The directory koto session `ks` runs in: the latest rebind in its event
+/// The directory koto session `ks` runs in: the latest directory change in its event
 /// log when there is one, else the header's `execution_dir`. It must pass
 /// the repository path grammar and still be a work tree.
 fn run_dir(ks: &str, budget: &Budget) -> Option<String> {
