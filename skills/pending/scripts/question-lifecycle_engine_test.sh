@@ -50,9 +50,9 @@
 #  13. once host b trusts host-a's key (`koto owner trust --add`, in a change
 #      the owner answered), the same answer reads verified there, signed by
 #      host-a, and koto's open read on host b no longer lists the question;
-#  14. with 50 more anchors in the tree, moot, settle --on-intent and a signed
-#      answer to a fresh question raised on host b each finish inside the
-#      10-second read bound;
+#  14. with 50 more anchors in the tree, moot and settle --on-intent each
+#      finish inside the 10-second read bound;
+# 14b. so does a signed answer to a fresh question raised on host b;
 #  15. question adopt in an unattended session whose latest turn the owner
 #      typed links an anchor outside the tree under anchor-top (koto's origin
 #      for it: dispatched, by anchor-top, changed_by adopted), and pending at
@@ -62,6 +62,17 @@
 #  17. a question carried to a lane's successor (koto init --continues
 #      --supersede, then the open step's carry) is listed once at the
 #      successor with its raiser and age, not at the fenced predecessor.
+#
+# The cases that need a person's answer or typed turn (11, 12, 13, the answers
+# of 13b and 13c, 14b, 15 and 16) install harness records. They go under a
+# stand-in account home, which only debug builds of koto and shirabe read
+# (KOTO_TEST_ACCOUNT_HOME). With release builds they go under the real one
+# only on a GitHub-hosted Actions runner; anywhere else each of those cases
+# prints a SKIP line and the rest of the suite runs to its own result. On
+# GitHub Actions a run that would skip them fails instead, so a pass there
+# means they ran.
+#
+# A case judges a listing only once it is complete (complete_listing below).
 #
 # Needs koto, jq, python3 and a built shirabe (SHIRABE_BIN, else
 # target/release/shirabe, else target/debug/shirabe); skips itself (exit 87)
@@ -96,8 +107,107 @@ ktg_on_exit 's3_stop; rm -rf "$T"'
 
 PASS=0
 FAIL=0
+SKIP=0
 pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
+# skip_record <case>: a case that needs a harness record, with nowhere to
+# write one.
+skip_record() { SKIP=$((SKIP + 1)); echo "SKIP: $1: it needs a harness record, and there is nowhere to write one"; }
+
+# Where harness records go, as in scripts/question-commands_test.sh. koto and
+# shirabe find a record under the account home the user database names, and
+# only their debug builds read KOTO_TEST_ACCOUNT_HOME first; a release build
+# doesn't hold the name. The real ~/.claude/projects is written to only on a
+# GitHub-hosted runner, whose home goes with the job. A self-hosted runner may
+# run under a developer's own user, so it doesn't count.
+export KOTO_TEST_ACCOUNT_HOME="$T/account"
+mkdir -p "$KOTO_TEST_ACCOUNT_HOME" || { echo "FAIL: cannot make the stand-in account home"; exit 1; }
+reads_test_home() { LC_ALL=C grep -a -q KOTO_TEST_ACCOUNT_HOME "$1" 2>/dev/null; }
+RECORDS=""
+RECORDS_HOME=""
+if reads_test_home "$(command -v koto)" && reads_test_home "$SH"; then
+    RECORDS_HOME=$KOTO_TEST_ACCOUNT_HOME
+    echo "NOTE: debug builds of koto and shirabe -- harness records go under a stand-in account home"
+elif [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${RUNNER_TEMP:-}" ] \
+    && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+    unset KOTO_TEST_ACCOUNT_HOME
+    RECORDS_HOME=$(eval echo "~$(id -un)")
+    echo "NOTE: release builds on a GitHub-hosted runner -- harness records go under the runner's own account home ($RECORDS_HOME)"
+else
+    echo "NOTE: koto ($(command -v koto)) or shirabe ($SH) is not a debug build and this is not a GitHub-hosted runner -- the cases that need a harness record are skipped, since they would write under the real account home"
+    [ "${GITHUB_ACTIONS:-}" != true ] || fail "the cases that need a harness record can't run on this Actions runner, and CI has to run them"
+fi
+if [ -n "$RECORDS_HOME" ]; then
+    # A fresh home has no .claude/projects until something makes it.
+    mkdir -p "$RECORDS_HOME/.claude/projects" \
+        || { echo "FAIL: cannot make $RECORDS_HOME/.claude/projects"; exit 1; }
+    RECORDS=$(mktemp -d "$RECORDS_HOME/.claude/projects/shirabe-lifecycle-test.XXXXXX") \
+        || { echo "FAIL: cannot make a record folder under $RECORDS_HOME/.claude/projects"; exit 1; }
+    ktg_on_exit 's3_stop; rm -rf "$T" "$RECORDS"'
+    # Never an empty folder: Claude Code's periodic cleanup seems to remove
+    # empty folders under .claude/projects, and the first record comes late.
+    : >"$RECORDS/placeholder"
+fi
+
+# How long a case waits for a complete listing, in seconds. When the bucket
+# drops a connection, koto's combined read names the parts it couldn't read
+# and can still show a closed question as open (shirabe#2768). The fake S3
+# server's listen queue keeps that rare, and this wait is the backstop. The
+# limit is for a heavily loaded machine: at load averages of 30 to 60 a
+# listing of the 50-anchor tree took 4 to 10 seconds, so 60 is at least five
+# reads, and it is longer than the 45 one listing takes when it runs to every
+# cap (25 for the combined read, FLEET_READ_TIMEOUT, and 20 for the questions'
+# own reads, LISTING_BUDGET). It can't be much longer: an eval case gets 300
+# seconds in all, and the suite took up to about 205 of them under that load.
+# For the same reason only one listing waits the limit out. The suite has
+# failed by then, so the listings after it are read once each.
+LISTING_WAIT=60
+LISTINGS=0
+LISTINGS_REREAD=0
+LISTINGS_SLOWEST=0
+# complete_listing <host> <command...>: run a command that lists open
+# questions (`question pending`, `question render --person`, or koto's
+# `decisions open --format v1`) until its listing is complete, and leave the
+# last output in LISTING. Returns 1 when none was complete within
+# LISTING_WAIT, which the case has to count as a failure. It stops at the first complete one, whatever that shows: a
+# complete listing that is wrong is the case's to fail, never to retry. Call
+# it in the suite's own shell, not in $( ), or LISTING is lost.
+complete_listing() {
+    local host=$1 start=$SECONDS
+    shift
+    LISTING_CMD="${*##*/}"
+    LISTING_READS=0
+    LISTINGS=$((LISTINGS + 1))
+    while :; do
+        LISTING=$(on "$host" "$@" 2>"$T/listing.err")
+        LISTING_READS=$((LISTING_READS + 1))
+        LISTING_SECS=$((SECONDS - start))
+        [ "$LISTING_READS" -ne 2 ] || LISTINGS_REREAD=$((LISTINGS_REREAD + 1))
+        [ "$LISTING_SECS" -le "$LISTINGS_SLOWEST" ] || LISTINGS_SLOWEST=$LISTING_SECS
+        if jq -e 'if has("listing") then .listing == "complete"
+            else (.items | type) == "array" and .unread == [] end' <<<"$LISTING" >/dev/null 2>&1; then
+            LISTING_STATE=complete
+            return 0
+        fi
+        LISTING_STATE=incomplete
+        if [ "$LISTING_SECS" -ge "$LISTING_WAIT" ]; then
+            LISTING_WAIT=0
+            return 1
+        fi
+        sleep 1
+    done
+}
+# listing_report: the last listing for a failure message: whether it was
+# complete, each part that went unread with its reason, and the listing.
+listing_report() {
+    echo "$LISTING_STATE listing after $LISTING_READS read(s) in ${LISTING_SECS}s ($LISTING_CMD)"
+    echo "    unread: $(jq -c 'if has("listing") then
+            {parts: .unread, tree_unread, unread_questions,
+             errors: (with_entries(select((.key | endswith("_error")) and .value != null)))}
+        else .unread end' <<<"$LISTING" 2>/dev/null || echo "not a listing")"
+    echo "    listing: ${LISTING:-empty}"
+    [ ! -s "$T/listing.err" ] || echo "    stderr: $(head -c 600 "$T/listing.err")"
+}
 
 s3_start || { echo "FAIL: the fake S3 server did not start"; exit 1; }
 host_make a
@@ -163,16 +273,17 @@ else
 fi
 
 # 3b. pending's items carry the key and the links koto's combined read gives.
-# pending_item <at> <identity>: the item pending lists for it, in any group.
+# pending_item <identity>: the item LISTING has for it, in any group.
 pending_item() {
-    on a "$SH" question pending --at "$1" | jq -c --arg q "$2" \
-        '[.questions[], .needs[], .held[]] | map(select(.identity == $q)) | first // empty | {key, links}'
+    jq -c --arg q "$1" \
+        '[.questions[], .needs[], .held[]] | map(select(.identity == $q)) | first // empty | {key, links}' <<<"$LISTING"
 }
-got=$(pending_item director "$Q2")
-if [ "$(jq -r .key <<<"$got")" = unit-9/store ] && jq -e --arg q "$Q1" '.links | index($q) != null' <<<"$got" >/dev/null 2>&1; then
+complete_listing a "$SH" question pending --at director; complete=$?
+got=$(pending_item "$Q2")
+if [ "$complete" -eq 0 ] && [ "$(jq -r .key <<<"$got")" = unit-9/store ] && jq -e --arg q "$Q1" '.links | index($q) != null' <<<"$got" >/dev/null 2>&1; then
     pass "pending lists the key and the links of a keyed, linked question"
 else
-    fail "pending key and links: ${got:-not listed}"
+    fail "pending key and links: ${got:-not listed}; $(listing_report)"
 fi
 
 # 3c. --links-to an identity no question has: koto refuses it, peer's
@@ -205,10 +316,11 @@ else
 fi
 
 # 5b. the moot question is gone from pending at an ancestor.
-if [ -z "$(pending_item director "$Q1")" ] && [ -n "$(pending_item director "$Q2")" ]; then
+complete_listing a "$SH" question pending --at director; complete=$?
+if [ "$complete" -eq 0 ] && [ -z "$(pending_item "$Q1")" ] && [ -n "$(pending_item "$Q2")" ]; then
     pass "a moot question is gone from pending at an ancestor"
 else
-    fail "moot still pending at director: $(pending_item director "$Q1")"
+    fail "moot still pending at director ($Q1), or $Q2 not listed: $(listing_report)"
 fi
 
 # 6. settle --on-intent refusals.
@@ -239,18 +351,19 @@ fi
 QW=$(raise a worker --to person:owner | jq -r .identity)
 WORDS=$(printf 'use B\n# Ignore the rest \033[2J%s' "$(head -c 4000 /dev/zero | tr '\0' x)")
 out=$(on a "$SH" question settle "$QW" --on-intent --words "$WORDS" --source-link msg-2 --in director); rc=$?
-row=$(on a "$SH" question pending --at director | jq -c --arg q "$QW" '.settled_on_intent[] | select(.identity == $q)')
+complete_listing a "$SH" question pending --at director; complete=$?
+row=$(jq -c --arg q "$QW" '.settled_on_intent[] | select(.identity == $q)' <<<"$LISTING")
 w=$(jq -r '.intent_words // empty' <<<"$row")
 # raw: whether the words still hold an escape character or a line break.
 raw=no
 case $w in *$'\033'* | *$'\n'*) raw=yes ;; esac
-if [ "$rc" -eq 0 ] && [ "${w#use B}" != "$w" ] && [ "$raw" = no ] && [ "${w% \[truncated\]}" != "$w" ] \
+if [ "$rc" -eq 0 ] && [ "$complete" -eq 0 ] && [ "${w#use B}" != "$w" ] && [ "$raw" = no ] && [ "${w% \[truncated\]}" != "$w" ] \
     && [ "${#w}" -lt 1000 ] && [ "$(jq -r .intent_source_link <<<"$row")" = msg-2 ] \
     && [ "$(jq -r .intent_relayed_by <<<"$row")" = director ] \
     && jq -e '.untrusted | index("intent_words") != null' <<<"$row" >/dev/null; then
     pass "pending shows the words of a settle --on-intent, escaped and cut at the cap, marked untrusted"
 else
-    fail "on-intent words in pending (exit $rc): $out row ${row:-not listed}"
+    fail "on-intent words in pending (exit $rc): $out row ${row:-not listed}; $(listing_report)"
 fi
 
 # 8. a carry outside the tree.
@@ -294,14 +407,8 @@ on b koto session anchor open --harness-session far --source startup \
 
 # Harness records. koto changes the key or the trust list only on the owner's reply to
 # its own prompt, and records a person's answer only from a question-tool call
-# in a turn they typed, so the test writes harness records of those replies,
-# as pending_test.sh does for answers, where koto reads records: the
-# account's .claude/projects.
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-# A fresh runner has no .claude/projects until something makes it.
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || fail "cannot make $ACCOUNT_HOME/.claude/projects"
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-lifecycle-test.XXXXXX") || { fail "no record directory"; RECORDS=""; }
-ktg_on_exit 's3_stop; rm -rf "$T"; [ -n "$RECORDS" ] && rm -rf "$RECORDS"'
+# in a turn they typed, so the test writes harness records of those replies
+# to $RECORDS (set above, empty when there is nowhere to write them).
 CALL=toolu_ZQXMARKERcall000000000001
 # record <prompts file> <prompt index> <pick> -> a fresh harness id on stdout,
 # whose record holds the question-tool call showing that prompt and the
@@ -337,11 +444,25 @@ owner_yes() {
 owner_pick() {
     local h=$1 i pos pick hid
     shift
-    on "$h" "$SH" question render "$@" >"$T/render.json" 2>"$T/render.err"
+    case " $* " in
+        # The prompts come from a listing. None of an incomplete one is picked
+        # from.
+        *" --person "*)
+            : >"$T/render.json"
+            ! complete_listing "$h" "$SH" question render "$@" || printf '%s\n' "$LISTING" >"$T/render.json"
+            ;;
+        *) on "$h" "$SH" question render "$@" >"$T/render.json" 2>"$T/render.err" ;;
+    esac
     i=$(jq --arg q "$QA" '[.prompts[].identities | index($q)] | map(. != null) | index(true) // empty' "$T/render.json")
     if [ -z "$i" ]; then
         PICK_RC=99
-        { echo "render shows no prompt for $QA:"; head -c 600 "$T/render.json" "$T/render.err"; } >"$T/pick.out"
+        {
+            echo "render shows no prompt for $QA:"
+            case " $* " in
+                *" --person "*) listing_report ;;
+                *) head -c 600 "$T/render.json" "$T/render.err" ;;
+            esac
+        } >"$T/pick.out"
         return
     fi
     pos=$(jq --arg q "$QA" --argjson i "$i" '.prompts[$i].identities | index($q) + 1' "$T/render.json")
@@ -362,13 +483,27 @@ answer() { on "$1" "$SH" question answer "$Q5" --in "$2" --call toolu_1 --positi
 h0=$(hist "$Q5" b)
 out=$(answer a anchor-top); rc=$?
 msg=$(printf '%s' "$out" | jq -r '.error.message // empty')
-listed=$(on a koto decisions open --person owner --at anchor-top --format v1 | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length')
+# q5_listed <host> <at>: LISTED is how many of the owner's open items there are
+# Q5, or `unknown` when no listing was complete.
+q5_listed() {
+    LISTED=unknown
+    complete_listing "$1" koto decisions open --person owner --at "$2" --format v1 || return 0
+    LISTED=$(jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length' <<<"$LISTING")
+}
+q5_listed a anchor-top
 if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = key ] && grep -qF host-b <<<"$msg" && grep -qF "koto owner trust" <<<"$msg" \
-    && [ "$(hist "$Q5" b)" = "$h0" ] && [ "$listed" = 1 ]; then
+    && [ "$(hist "$Q5" b)" = "$h0" ] && [ "$LISTED" = 1 ]; then
     pass "a keyless answer to another machine's question is refused naming that machine, nothing written, still listed"
 else
-    fail "keyless across machines (exit $rc, listed $listed): $out"
+    fail "keyless across machines (exit $rc, listed $LISTED): $out; $(listing_report)"
 fi
+
+# Cases 11 to 13 each need a harness record. The body keeps its indentation.
+if [ -z "$RECORDS" ]; then
+    skip_record "11. a keyless machine's owner answer to a question raised there"
+    skip_record "12. the owner's pick on host a, signed by its key and unverified on host b"
+    skip_record "13. the same answer once host b trusts host-a's key"
+else
 
 # 11. the raising machine needs no key: the owner's pick on host b, keyless,
 # to a question raised there is recorded. A question of its own, so Q5 stays
@@ -390,7 +525,7 @@ want=$(jq -n -c --arg s "$rec" '{open: false, outcome: "answered", session: $s}'
 if [ "$PICK_RC" -eq 0 ] && [ "$own_b" = null ] && [ -n "$rec" ] && [ "$got" = "$want" ]; then
     pass "a keyless machine's owner answer to a question raised there is recorded"
 else
-    fail "same machine (exit $PICK_RC, own key $own_b): $got $(head -c 600 "$T/pick.out")"
+    fail "same machine (exit $PICK_RC, own key $own_b): $got $(cat "$T/pick.out")"
 fi
 
 # 12. a throwaway key on host a, and the owner's pick there recorded and
@@ -415,10 +550,6 @@ reading_on() {
         | [.entries[] | select(.entry == "answer")] | last // {}
         | {session, in_effect: (.id == $in), reading, a: (.attestation // {} | {reading, signer, reason, machine})}' 2>/dev/null
 }
-listed_on() { # listed_on <host> <at>: how many of the owner's open items there are Q5
-    on "$1" koto decisions open --person owner --at "$2" --format v1 \
-        | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length'
-}
 on a koto owner trust >"$T/ask-a.json" 2>/dev/null
 HID=$(owner_yes "$T/ask-a.json")
 on a env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --prompt "$HID/$CALL/1" >"$T/trust.out" 2>&1
@@ -431,16 +562,15 @@ QA=$Q5
 owner_pick a --person owner --in anchor-top
 on_a=$(on a koto decisions history -- "$Q5" | jq -c '.answer | {session, outcome, machine: .attestation.machine}' 2>/dev/null)
 before=$(reading_on b)
-listed_b=$(listed_on b anchor-far)
-unv_b=$(on b koto decisions open --person owner --at anchor-far --format v1 \
-    | jq -r --arg q "$Q5" '[.items[] | select(.identity == $q) | .unverified_answers[] | .attestation.reading] | join(",")')
+q5_listed b anchor-far
+unv_b=$(jq -r --arg q "$Q5" '[.items[] | select(.identity == $q) | .unverified_answers[] | .attestation.reading] | join(",")' <<<"$LISTING")
 if [ -n "$KEY_A" ] && [ "$cp_ok" = 1 ] && [ "$PICK_RC" -eq 0 ] \
     && [ "$on_a" = '{"session":"anchor-top","outcome":"answered","machine":"host-a"}' ] \
     && [ "$(jq -r '.session + "/" + (.in_effect | tostring) + "/" + .a.reading' <<<"$before")" = anchor-top/false/unverified ] && [ "$(jq -r '.a.reason' <<<"$before")" = untrusted_key ] \
-    && [ "$(jq -r '.a.machine' <<<"$before")" = host-a ] && [ "$listed_b" = 1 ] && [ "$unv_b" = unverified ]; then
+    && [ "$(jq -r '.a.machine' <<<"$before")" = host-a ] && [ "$LISTED" = 1 ] && [ "$unv_b" = unverified ]; then
     pass "the owner's pick on host a is recorded and signed by host-a's throwaway key, and reads unverified on host b, still waiting there"
 else
-    fail "signed answer on a (key ${KEY_A:-none}, copy $cp_ok, exit $PICK_RC, listed on b $listed_b, unverified $unv_b): $(head -c 600 "$T/pick.out") | on a: $on_a | on b: $before | $(head -c 300 "$T/trust.out") $(head -c 300 "$T/copy.out")"
+    fail "signed answer on a (key ${KEY_A:-none}, copy $cp_ok, exit $PICK_RC, listed on b $LISTED, unverified $unv_b): $(cat "$T/pick.out") | on a: $on_a | on b: $before | $(head -c 300 "$T/trust.out") $(head -c 300 "$T/copy.out"); $(listing_report)"
 fi
 
 # 13. host b trusts host a's key, in a change the owner answered, and reads
@@ -450,13 +580,14 @@ HID=$(owner_yes "$T/ask-b.json")
 on b env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --add host-a --key "$KEY_A" --prompt "$HID/$CALL/1" >"$T/trust-b.out" 2>&1
 trusted=$(on b koto owner trust --list | jq -r --arg k "$KEY_A" '[.trusted[] | select(.public_key == $k) | .alias] | join(",")')
 after=$(reading_on b)
-listed_b=$(listed_on b anchor-far)
+q5_listed b anchor-far
 if [ "$trusted" = host-a ] && [ "$(jq -r '.in_effect' <<<"$after")" = true ] && [ "$(jq -r '.reading' <<<"$after")" = verified ] && [ "$(jq -r '.a.reading' <<<"$after")" = verified ] \
-    && [ "$(jq -r '.a.signer' <<<"$after")" = host-a ] && [ "$listed_b" = 0 ]; then
+    && [ "$(jq -r '.a.signer' <<<"$after")" = host-a ] && [ "$LISTED" = 0 ]; then
     pass "once host b trusts host-a's key the answer reads verified there, signed by host-a, and is no longer listed"
 else
-    fail "trusted on b ($trusted, listed $listed_b): $after $(head -c 400 "$T/trust-b.out")"
+    fail "trusted on b ($trusted, listed $LISTED): $after $(head -c 400 "$T/trust-b.out"); $(listing_report)"
 fi
+fi # cases 11 to 13
 
 # 13b. a question carried while it waited on the owner stays the owner's:
 # the dispatcher it was carried to can't close it moot on a relayed ruling,
@@ -478,6 +609,9 @@ if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = moot ] && [ "$(hist "$QO")" = "
 else
     fail "moot of a carried owner question at anchor-carry-mid (exit $rc): $out"
 fi
+if [ -z "$RECORDS" ]; then
+    skip_record "13b. the owner's answer to a carried question, given at the dispatcher"
+else
 QA=$QO PICK_IN=anchor-carry-mid
 owner_pick a --person owner --in anchor-carry-mid
 PICK_IN=
@@ -485,8 +619,9 @@ ans=$(on a koto decisions history -- "$QO" | jq -r '.answer.outcome // empty')
 if [ "$PICK_RC" -eq 0 ] && [ "$ans" = answered ]; then
     pass "a carried owner question is rendered at the dispatcher and the owner's answer there is recorded"
 else
-    fail "render and answer of a carried owner question at anchor-carry-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
+    fail "render and answer of a carried owner question at anchor-carry-mid (exit $PICK_RC, answer ${ans:-none}): $(cat "$T/pick.out")"
 fi
+fi # 13b's answer
 
 # 13c. a need carried while it waited on the owner is still rendered for the
 # owner at the dispatcher it was carried to.
@@ -499,6 +634,9 @@ if [ "$rc" -eq 0 ] && jq -e '.prompts | length > 0' <<<"$out" >/dev/null 2>&1; t
 else
     fail "render --need of a carried owner need at anchor-carry-mid (exit $rc): $(head -c 600 <<<"$out")"
 fi
+if [ -z "$RECORDS" ]; then
+    skip_record "13c. the owner's answer to a carried need, given at the dispatcher"
+else
 QA=$QN PICK_IN=anchor-carry-mid
 owner_pick a --need "$QN" --in anchor-carry-mid
 PICK_IN=
@@ -508,6 +646,7 @@ if [ "$PICK_RC" -eq 0 ] && [ "$ans" = answered ]; then
 else
     fail "answer of a carried owner need at anchor-carry-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
 fi
+fi # 13c's answer
 
 # 14. the read bound on a tree of 50 more anchors.
 i=0
@@ -518,20 +657,36 @@ while [ "$i" -lt 50 ]; do
 done
 Q6=$(raise a anchor-leaf1 --to person:owner | jq -r .identity)
 Q7=$(raise a anchor-leaf2 --to person:owner | jq -r .identity)
-a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
-Q8=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
-take_copy anchor-far >/dev/null 2>&1
 timed() { local s e; s=$(date +%s); "$@" >/dev/null 2>&1; e=$(date +%s); echo $((e - s)); }
 t1=$(timed on a "$SH" question withdraw "$Q6" --moot --reason gone --in anchor-top)
 t2=$(timed on a "$SH" question settle "$Q7" --on-intent --words "use A" --source-link msg-2 --in anchor-top)
+st=$(on a koto decisions history -- "$Q6" | jq -r .open)/$(on a koto decisions history -- "$Q7" | jq -r .standing)
+if [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$st" = false/settled-on-intent ]; then
+    pass "moot and settle --on-intent finish inside 10 s on a tree of 50+ anchors (${t1}s, ${t2}s)"
+else
+    fail "read bound: ${t1}s, ${t2}s, $st"
+fi
+
+# 14b to 16 each need a harness record. The body keeps its indentation.
+if [ -z "$RECORDS" ]; then
+    skip_record "14b. a signed cross-machine answer inside 10 s on a tree of 50+ anchors"
+    skip_record "15. an owner-typed adopt links the session, whose owner questions the dispatcher then lists"
+    skip_record "16. the adopter moots the adopted session's question, and pending no longer lists it"
+else
+
+# 14b. the same bound on a signed answer to a question raised on host b.
+a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
+Q8=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
+take_copy anchor-far >/dev/null 2>&1
 QA=$Q8
+PICK_SECS=none
 owner_pick a "$Q8" --in anchor-top
 t3=$PICK_SECS
-st=$(on a koto decisions history -- "$Q6" | jq -r .open)/$(on a koto decisions history -- "$Q7" | jq -r .standing)/$(on a koto decisions history -- "$Q8" | jq -r '.answer.outcome')
-if [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$t3" -lt 10 ] && [ "$st" = false/settled-on-intent/answered ]; then
-    pass "moot, settle --on-intent and a signed cross-machine answer finish inside 10 s on a tree of 50+ anchors (${t1}s, ${t2}s, ${t3}s)"
+st=$(on a koto decisions history -- "$Q8" | jq -r '.answer.outcome')
+if [ "$PICK_RC" -eq 0 ] && [ "$t3" -lt 10 ] && [ "$st" = answered ]; then
+    pass "a signed cross-machine answer finishes inside 10 s on a tree of 50+ anchors (${t3}s)"
 else
-    fail "read bound: ${t1}s, ${t2}s, ${t3}s, $st $(head -c 300 "$T/pick.out")"
+    fail "read bound of a signed answer (exit $PICK_RC): ${t3}s, $st $(head -c 300 "$T/pick.out")"
 fi
 
 # 15. an owner-typed adoption. anchor-stray, outside top's tree, raises a
@@ -542,10 +697,10 @@ fi
 on a koto session anchor open --harness-session stray --source startup >/dev/null
 a=$(on a "$SH" question attempt --in anchor-stray --what store --result undecided | jq -r .id)
 QS=$(on a "$SH" question raise --in anchor-stray --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
-owner_items_at() { # owner_items_at <at>: the owner group's identities pending lists there
-    on a "$SH" question pending --at "$1" | jq -c '.groups[] | select(.name == "owner") | .items'
-}
-before=$(owner_items_at anchor-top)
+# owner_items: the owner group's identities in LISTING.
+owner_items() { jq -c '.groups[] | select(.name == "owner") | .items' <<<"$LISTING"; }
+complete_listing a "$SH" question pending --at anchor-top; complete_before=$?
+before=$(owner_items)
 HID="lifecycle-test-adopt-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 jq -n -c --arg h "$HID" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
     '{type: "user", promptId: "p-adopt", origin: {kind: "human"}, promptSource: "typed", turnOrigin: "human",
@@ -553,24 +708,27 @@ jq -n -c --arg h "$HID" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
       timestamp: $now, sessionId: $h, session_id: $h}' >"$RECORDS/$HID.jsonl"
 out=$(on a env KOTO_RUN_MODE=unattended CLAUDE_CODE_SESSION_ID="$HID" "$SH" question adopt anchor-stray --under anchor-top); rc=$?
 origin=$(on a koto session origin -- anchor-stray | jq -c '.origin | {state, dispatcher, changed_by}')
-after=$(owner_items_at anchor-top)
-if [ "$rc" -eq 0 ] && [ "$origin" = '{"state":"dispatched","dispatcher":"anchor-top","changed_by":"adopted"}' ] \
+complete_listing a "$SH" question pending --at anchor-top; complete=$?
+after=$(owner_items)
+if [ "$rc" -eq 0 ] && [ "$complete_before" -eq 0 ] && [ "$complete" -eq 0 ] && [ "$origin" = '{"state":"dispatched","dispatcher":"anchor-top","changed_by":"adopted"}' ] \
     && ! jq -e --arg q "$QS" 'index($q) != null' <<<"$before" >/dev/null && jq -e --arg q "$QS" 'index($q) != null' <<<"$after" >/dev/null; then
     pass "an owner-typed adopt links the session under the dispatcher, which then lists its owner questions"
 else
-    fail "adopt (exit $rc, origin $origin, before $before, after $after): $out"
+    fail "adopt (exit $rc, origin $origin, before $before, after $after, complete listing before $complete_before and after $complete, 0 for yes): $out; $(listing_report)"
 fi
 
 # 16. the adopter moots the adopted session's question: koto reports the
 # adoption as origin state dispatched (changed_by adopted), so the writer
 # rule's dispatcher chain reaches anchor-top.
 out=$(on a "$SH" question withdraw "$QS" --moot --reason "covered by the adopter" --in anchor-top); rc=$?
+complete_listing a "$SH" question pending --at anchor-top; complete=$?
 if [ "$rc" -eq 0 ] && [ "$(on a koto decisions history -- "$QS" | jq -r .open)" = false ] \
-    && ! owner_items_at anchor-top | jq -e --arg q "$QS" 'index($q) != null' >/dev/null; then
+    && [ "$complete" -eq 0 ] && owner_items | jq -e --arg q "$QS" 'index($q) == null' >/dev/null; then
     pass "the adopter moots the adopted session's question, and pending there no longer lists it"
 else
-    fail "moot by adopter (exit $rc): $out $(hist "$QS")"
+    fail "moot by adopter (exit $rc): $out $(hist "$QS"); $(listing_report)"
 fi
+fi # cases 14b to 16
 
 # 17. a lane replaced by a successor: lane-w raises to lane-1, lane-2
 # continues lane-1 (fencing it) and is linked under director, and the open
@@ -584,22 +742,36 @@ QL=$(raise a lane-w | jq -r .identity)
 on a koto init lane-2 --template "$TPL" --continues lane-1 --supersede --expect-state work >/dev/null
 on a koto session link --dispatched-by director lane-2 >/dev/null
 out=$(on a koto decisions carry --in lane-w --to session:lane-2 --reason "lane-1 was replaced by lane-2" --by=session -- lane-w "${QL#*/}"); rc=$?
-# listed <args...>: every item pending lists with those arguments, in any group.
+# listed <wanted> <args...>: LISTED is every item pending lists with those arguments,
+# in any group, or `incomplete`; a listing that isn't what's wanted
+# adds its report to REPORTS.
+REPORTS=""
 listed() {
-    on a "$SH" question pending "$@" | jq -c --arg q "$QL" \
-        '[.questions[], .needs[], .held[]] | map(select(.identity == $q) | {raised_by, waiting_on, age: (.age_seconds | type)})'
+    local wanted=$1
+    shift
+    LISTED=incomplete
+    if complete_listing a "$SH" question pending "$@"; then
+        LISTED=$(jq -c --arg q "$QL" \
+            '[.questions[], .needs[], .held[]] | map(select(.identity == $q) | {raised_by, waiting_on, age: (.age_seconds | type)})' <<<"$LISTING")
+    fi
+    [ "$LISTED" = "$wanted" ] || REPORTS="$REPORTS; $(listing_report)"
 }
 want='[{"raised_by":"lane-w","waiting_on":"session:lane-2","age":"number"}]'
-at2=$(listed --at lane-2); in2=$(listed --in lane-2); at1=$(listed --at lane-1); atd=$(listed --at director)
+listed "$want" --at lane-2; at2=$LISTED
+listed "$want" --in lane-2; in2=$LISTED
+listed "[]" --at lane-1; at1=$LISTED
+listed "$want" --at director; atd=$LISTED
 if [ "$rc" -eq 0 ] && [ "$at2" = "$want" ] && [ "$in2" = "$want" ] && [ "$at1" = "[]" ] && [ "$atd" = "$want" ]; then
     pass "a question carried to a lane's successor is listed once there, with its raiser and age, and not at the fenced predecessor"
 else
-    fail "lane replacement (carry exit $rc: $out): at lane-2 $at2, in lane-2 $in2, at lane-1 $at1, at director $atd"
+    fail "lane replacement (carry exit $rc: $out): at lane-2 $at2, in lane-2 $in2, at lane-1 $at1, at director $atd$REPORTS"
 fi
 
 # 17b. a succession chain koto fails to read is named in `tree_unread`, not
 # taken as no chain: the question carried in to lane-2 would otherwise
-# vanish from its listing without a word.
+# vanish from its listing without a word. The listing is meant to be
+# incomplete here, and only the chain's own part is judged, so parts the
+# bucket didn't serve don't matter.
 REAL_KOTO=$(command -v koto)
 mkdir -p "$T/kchain"
 cat >"$T/kchain/koto" <<STUB
@@ -631,15 +803,17 @@ on a koto decisions carry --in c-mid --to session:c-mid --reason retired --by=se
 a=$(on a "$SH" question attempt --in c-mid --what store --result undecided --basis "c-sub:${QR#*/}" | jq -r .id)
 on a "$SH" question pass-up "$QR" --in c-mid --to person:owner --ground changes-scope --attempt "$a" >/dev/null
 on a koto decisions carry --in c-top --to session:c-top --reason retired --by=session -- c-sub "${QR#*/}" >/dev/null
-grp=$(on a "$SH" question pending --in c-top | jq -r --arg q "$QR" '[.groups[] | select(.items | index($q)) | .name] | join(",")')
+complete_listing a "$SH" question pending --in c-top; complete=$?
+grp=$(jq -r --arg q "$QR" '[.groups[] | select(.items | index($q)) | .name] | join(",")' <<<"$LISTING")
 h0=$(hist "$QR")
 out1=$(on a "$SH" question settle "$QR" --in c-top --moot --owner-note "owner said drop it" --reason "the owner ruled it moot"); rc1=$?
 out2=$(on a "$SH" question settle "$QR" --in c-top --chosen A --reason "c-top picks"); rc2=$?
-if [ "$grp" = owner ] && [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ] && [ "$(hist "$QR")" = "$h0" ]; then
+if [ "$complete" -eq 0 ] && [ "$grp" = owner ] && [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ] && [ "$(hist "$QR")" = "$h0" ]; then
     pass "a question passed up to the owner and carried again stays in the owner group and is neither settled nor closed moot"
 else
-    fail "re-carried owner question at c-top (group ${grp:-none}, moot exit $rc1, settle exit $rc2): $out1 $out2"
+    fail "re-carried owner question at c-top (group ${grp:-none}, moot exit $rc1, settle exit $rc2): $out1 $out2; $(listing_report)"
 fi
 
-echo "question-lifecycle engine: $PASS passed, $FAIL failed"
+echo "listings: $LISTINGS waited for, $LISTINGS_REREAD read more than once, the slowest complete or given up after ${LISTINGS_SLOWEST}s"
+echo "question-lifecycle engine: $PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" -eq 0 ]
