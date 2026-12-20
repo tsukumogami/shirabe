@@ -346,10 +346,16 @@ new_case short local
 git -C "$CASE/clone" checkout -q -b feature/5-x
 mkdir -p "$KST/sessions/issue_5/ctx"
 held_seed issue_5 fleet_id "$A"
-run held-take.sh --session issue_5 --issue "#5"
+# The arguments come from the line /work-on's setup directive prints, with the
+# variables filled in as for an issue in the checkout's own repository.
+LINE=$(sed -n 's/^`"{{PLUGIN_ROOT}}\/skills\/execute\/scripts\/held\/held-take\.sh" \(.*\)`$/\1/p' "$HERE/../../../work-on/koto-templates/work-on.md" \
+    | sed -e 's/{{SESSION_NAME}}/issue_5/' -e 's/{{ISSUE_REPO}}//' -e 's/{{ISSUE_NUMBER}}/5/' -e 's/"//g')
+check "short: /work-on's setup directive prints one held-take.sh command" '[ "$LINE" = "--session issue_5 --issue #5" ]'
+read -r -a TAKE <<<"$LINE"
+run held-take.sh "${TAKE[@]}"
 check "short: #5 is this checkout's issue, on the current branch" '[ "$RC" = 0 ] && has held=ready && has "pr=o/r#20" && [ -n "$(tip feature/5-x)" ]'
 SHIRABE_HELD_PR=off
-run held-take.sh --session issue_5 --issue "#5"
+run held-take.sh "${TAKE[@]}"
 check "short: with the setting off it reads off" '[ "$RC" = 0 ] && [ "$OUT" = held=off ]'
 run held-take.sh --session issue_5 --issue "5x"
 check "short: anything else is still a usage error" '[ "$RC" = 64 ] && one_next'
