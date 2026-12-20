@@ -340,6 +340,45 @@ for way in local api; do
     check "$way stale: the take moves on to $BR-2 and drops the old entry" '[ "$RC" = 0 ] && [ -n "$(tip "$BR-2")" ] && [ "$(tip "$BR")" = "$OLD" ] && ! [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
 done
 
+# --- the search for an unfinished take costs the same however many names -----
+
+# koto runs held-open.sh under a time limit, and a koto call can take seconds
+# on a remote store, so --next-name's twenty names must not cost twenty calls.
+# koto_reads <fleet> -- how many koto calls the open made before its first
+# write to the fleet's record.
+koto_reads() { awk -v s="fleet-$1" '$0 ~ ("^context add " s " ") { exit } { n++ } END { print n + 0 }' "$KST/calls"; }
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "count-one-$way" "$way"
+    open --fleet "$A"
+    ONE=$(koto_reads "$A")
+    new_case "count-many-$way" "$way"
+    open --fleet "$A" --next-name
+    MANY=$(koto_reads "$A")
+    check "$way: a fresh take with --next-name makes no more koto calls than one without ($ONE, $MANY)" '[ "$RC" = 0 ] && [ "$ONE" -gt 0 ] && [ "$MANY" = "$ONE" ]'
+    # An unfinished take on a numbered name is still found.
+    new_case "count-pending-$way" "$way"
+    held_seed "fleet-$A" pending/o/r/docs/roadmap-5-7.json \
+        "$(jq -nc '{branch: "docs/roadmap-5-7", created_at: "2026-01-01T00:00:00Z", issue: "o/r#5", repo: "o/r"}')"
+    open --fleet "$A" --next-name
+    check "$way: a pending entry on the seventh name is this take's, recovered there" '[ "$RC" = 0 ] && [ -n "$(tip docs/roadmap-5-7)" ] && [ -z "$(tip docs/roadmap-5)" ]'
+    check "$way:   ... found with the same few koto calls ($(koto_reads "$A"))" '[ "$(koto_reads "$A")" -le $((ONE + 3)) ]'
+done
+
+# held-read.sh reads the record for the pull requests it found, not every
+# entry the fleet ever held.
+for size in 1 40; do
+    BR=docs/roadmap-5
+    new_case "count-read-$size" local
+    open --fleet "$A"
+    for ((k = 1; k <= size; k++)); do held_record "$A" o/r $((100 + k)) "docs/old-$k" released; done
+    : >"$KST/calls"
+    run held-read.sh --issue o/r#5 --fleet "$A"
+    eval "READ_$size=\$(grep -c . \"\$KST/calls\")"
+    check "held-read with $size old entries still reads its own pull request as mine" '[ "$RC" = 0 ] && has holder=mine'
+done
+check "held-read makes as many koto calls with 40 old entries as with 1 ($READ_1, $READ_40)" '[ "$READ_1" -gt 0 ] && [ "$READ_40" = "$READ_1" ]'
+
 # --- held-take.sh with a short issue reference -------------------------------
 
 new_case short local

@@ -217,19 +217,28 @@ finish_held() {
 # --- 2. a pending entry -----------------------------------------------------
 
 # The names an open may use: the branch, then with --next-name its numbered
-# successors. A pending entry on one of them is this take's, unfinished.
+# successors. A pending entry on one of them is this take's, unfinished. The
+# record's pending keys are listed once and the names matched here, so the
+# search costs the same few koto calls however many names there are: koto
+# runs this script under a time limit, and each call can take seconds.
 MAX_NAMES=20
 CANDIDATES="$TARGET"
 if [ "$NEXT_NAME" -eq 1 ]; then
     for ((i = 2; i <= MAX_NAMES; i++)); do CANDIDATES="$CANDIDATES $TARGET-$i"; done
 fi
 RECOVER=""
+PKEYS=$(hl_list_keys "$FLEET" "pending/$OWNER/$NAME/") || fail "the fleet record can't be read" 2 "$NEXT_RECORD"
+RC=1
 for c in $CANDIDATES; do
     PKEY=$(hl_key_pending "$OWNER" "$NAME" "$c") || fail "the branch is not one the record can hold" 2 "pass a work-named branch"
+    grep -qxF -- "$PKEY" <<<"$PKEYS" || continue
     RC=0
     PENDING=$(hl_read "$FLEET" "$PKEY") || RC=$?
-    [ "$RC" -eq 1 ] || { TARGET="$c"; break; }
+    TARGET="$c"
+    break
 done
+# No pending entry: the key of the name the open starts on.
+[ "$RC" -ne 1 ] || PKEY=$(hl_key_pending "$OWNER" "$NAME" "${CANDIDATES%% *}")
 case "$RC" in
     0)
         AT=$(printf '%s' "$PENDING" | jq -r '.created_at')

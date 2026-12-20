@@ -8,7 +8,8 @@
 #       stdin), exists, get, remove and list --prefix, the calls held-lib.sh,
 #       fleet-id.sh and the scripts under test make. Every init and add is
 #       logged to $KST/ops as `init <session>` or `add <session> <key>`, and
-#       every remove as `remove <session> <key>`.
+#       every remove as `remove <session> <key>`. Every call, whatever it
+#       is, is logged to $KST/calls as its arguments, one line each.
 #
 #   held_seed <session> <key> <value>
 #       Store a context key directly, as a session that already holds it.
@@ -23,6 +24,7 @@ held_koto_stub() {
 #!/usr/bin/env bash
 d="$KST/sessions"
 mkdir -p "$d"
+echo "$*" >>"$KST/calls"
 case "$1 ${2-}" in
     "status "*) [ -d "$d/$2" ] || { echo "{\"error\":\"workflow '$2' not found\"}"; exit 2; } ;;
     "init "*)

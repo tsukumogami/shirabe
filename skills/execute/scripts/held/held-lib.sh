@@ -328,6 +328,23 @@ hl_read() {
     printf '%s' "$json" | jq -cS .
 }
 
+# hl_list_keys <id> <prefix> -- the fleet record's keys under <prefix>, one
+# per line, in one koto call (two when the record session doesn't exist yet,
+# which holds none). rc 0 listed, possibly nothing; rc 2 a koto call failed or
+# its answer is not a key list.
+hl_list_keys() {
+    local id="${1-}" prefix="${2-}" s out
+    s=$(hl_session "$id") || { hl_say "the fleet id is not 32 lowercase hexadecimal characters"; return 2; }
+    if ! out=$(hl_koto context list "$s" --prefix "$prefix" </dev/null 2>/dev/null); then
+        hl_koto status "$s" </dev/null >/dev/null 2>&1 || return 0
+        hl_say "could not list the fleet record's keys under $prefix"
+        return 2
+    fi
+    printf '%s' "$out" | jq -r --arg p "$prefix" \
+        'if type == "array" and all(.[]; type == "string") then .[] | select(startswith($p)) else error("not a key list") end' \
+        || { hl_say "the fleet record's key list is not a list of keys"; return 2; }
+}
+
 # hl_remove <id> <key> -- drop one entry (a pending/ entry once its pull
 # request is recorded). rc 0 removed or already absent, rc 1 a refused key,
 # rc 2 a koto call failed.

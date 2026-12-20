@@ -287,6 +287,15 @@ dispatches as `--fleet=<id>` on the invocation line, beside `--koto-leg`; each
 skill's entry script records it. One key per pull request means two sessions of
 a fleet never rewrite the same key.
 
+The record only grows: an ended entry stays as the audit of what the fleet
+held. A read that koto runs as a gate or an action has a time limit, and on a
+remote session store each koto call can take a second or more, longest on a
+record that doesn't exist yet. So the reads that run on every take cost the
+same however many names or entries there are: `held-read.sh` lists a
+repository's keys once and reads only the entries of the pull requests GitHub
+returned, and `held-open.sh` lists the pending keys once to find an
+unfinished take under any of its names.
+
 #### Alternatives Considered
 
 - **A file under the workspace's `.niwa` directory.** Rejected: per host and not
