@@ -409,6 +409,20 @@ run held-take.sh --session issue_5 --issue "#5"
 check "a worker with commits of its own stops, naming the steps" '[ "$RC" = 3 ] && has held=bail && one_next && grep -q "git switch -c docs/milestone-5 FETCH_HEAD" <<<"$OUT"'
 check "  ... and its branch and checkout are as they were" \
     '[ "$(git -C "$CASE/clone" rev-parse --abbrev-ref HEAD)" = feature/5-x ] && [ "$(git -C "$CASE/clone" rev-parse HEAD)" = "$OWN" ] && ! forced'
+# The pull request is the coordinator's: a run that stopped short of it must
+# not record it as its own, or its release would close it, and the issue's
+# assignment stays with the coordinator.
+check "  ... and the run records no held pull request of its own, and keeps the assignment" \
+    '! [ -e "$KST/sessions/issue_5/ctx/work/held_pr" ] && [ "$(cat "$KST/sessions/issue_5/ctx/work/held_keep" 2>/dev/null)" = yes ]'
+
+# Work the worker already pushed to its own branch is still its own.
+coordinator_holds worker-pushed feature/5-x
+echo early >"$CASE/clone/early.txt"; git -C "$CASE/clone" add early.txt; git -C "$CASE/clone" commit -q -m "feat: early work"
+git -C "$CASE/clone" push -q origin feature/5-x 2>/dev/null
+OWN=$(git -C "$CASE/clone" rev-parse HEAD)
+run held-take.sh --session issue_5 --issue "#5"
+check "a worker whose own commits are already on origin stops too" \
+    '[ "$RC" = 3 ] && has held=bail && grep -q "has 1 commit(s)" <<<"$OUT" && [ "$(git -C "$CASE/clone" rev-parse --abbrev-ref HEAD)" = feature/5-x ] && [ "$(git -C "$CASE/clone" rev-parse HEAD)" = "$OWN" ]'
 
 coordinator_holds worker-scope session/abc
 mkdir -p "$KST/sessions/scope-t/ctx"

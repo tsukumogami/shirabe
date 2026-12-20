@@ -147,7 +147,7 @@ You don't have to clean it up: any fleet can take the unit again.
   still stops, read the branch's commits, delete the branch with the command in
   the message when nobody needs them, and take the unit again.
 
-Nothing here deletes a branch or force-pushes.
+Nothing here deletes a branch or rewrites its history.
 
 ## When a session can't tell whose a pull request is
 
@@ -177,9 +177,12 @@ and switches its checkout to that pull request's branch, printing `branch=`,
 so every push lands there.
 
 A worker whose own branch already holds commits the pull request doesn't have
-isn't switched, since that would strand them. The take stops with `held=bail`,
+isn't switched, since that would strand them. That counts commits the worker
+already pushed to its own branch on origin. The take stops with `held=bail`,
 and its `next=` line gives the steps: fetch the pull request's branch, switch
-to it, merge the worker's branch into it, and start again.
+to it, merge the worker's branch into it, and start again. The stopped run
+doesn't record the pull request as its own, so ending the run leaves it open,
+and the issue stays assigned.
 
 ## When two sessions take the same unit
 
