@@ -2414,7 +2414,7 @@ The PR's merge state is DIRTY (conflicts with the target branch); GitHub has sup
 
 Run the completion cascade that pulls the chain to its strict-mode passing state, then mark the PR ready -- unless the cascade reports `partial`, which halts the run instead (see below). The DRAFT-vs-READY discipline (#117) requires this ordering: cascade BEFORE `gh pr ready` so the CI re-run on the `ready_for_review` event sees the chain at its terminal.
 
-**Step 1: Run the cascade.** `run-cascade.sh --push` runs the pre-cascade probe (expects a strict-mode failure naming the present PLAN), performs the atomic finalization commit (PLAN deletion + BRIEF/PRD/DESIGN transitions), pushes, and runs the post-cascade verification (expects a clean pass). All three points are inside the script. The cascade also runs `handle_roadmap_deletion` which transitions the ROADMAP Active -> Done and `git rm`s the file in the same atomic finalization commit, gated by all-features-Done AND all-referenced-issues-closed.
+**Step 1: Run the cascade.** `run-cascade.sh --push` runs the pre-cascade probe (expects a strict-mode failure naming the present PLAN), performs the atomic finalization commit (PLAN deletion + BRIEF/PRD/DESIGN transitions), pushes it to the branch of the same name, and runs the post-cascade verification (expects a clean pass). All three points are inside the script. The cascade also runs `handle_roadmap_deletion` which transitions the ROADMAP Active -> Done and `git rm`s the file in the same atomic finalization commit, gated by all-features-Done AND all-referenced-issues-closed.
 
 ```bash
 RESULT=$(${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/run-cascade.sh --push --session {{SESSION_NAME}} {{PLAN_DOC}})
@@ -2443,7 +2443,7 @@ esac
 
 Surface the failing step's `detail` and stop. The shapes differ in what recovery means, so name which one you hit:
 
-- A failed `push`: the finalization commit is in local history and the fix is to push it.
+- A failed `push`: the finalization commit is in local history. Fix what the step's `detail` names, then run step 1's command again, unchanged. The PLAN is gone by then, and the script knows its own commit: it pushes it to this branch by name, verifies the chain and records a new verdict. It never forces; a push refused because the remote branch holds other commits needs those merged in first. Pushing with `push-and-record.sh` yourself is fine too, and the same command still has to run again after it, since only the cascade records the verdict.
 - A failed `commit`: nothing landed, and the transitions are still staged in the working tree. Read the step's `detail` for what git refused, fix that, and re-run the cascade from a restored tree (`git reset --hard HEAD`) -- the PLAN has already been removed from the working tree, so the script will not start again without it.
 - A refused `transition_*` with NO `commit` step: the cascade published nothing on purpose. The full chain is still in HEAD, so `git reset --hard HEAD` restores the tree; fix the node that was refused and run the cascade again.
 - A refused `transition_*` WITH `commit` and `push` at `ok`: the walk stopped partway and published what it had reached. The remote already carries that commit, so recovery is a follow-up commit or a revert, not a reset.

@@ -6953,7 +6953,8 @@ to disagree about what a partial result means. A refused transition *without*
 `commit` and `push` at `ok` published nothing, so recovery is local. One *with*
 them published what it reached: the remote carries that commit, and recovery is
 a follow-up commit or a revert rather than a reset. Inspect the `steps` array to
-tell which shape you have; the verdict alone does not say.
+tell which shape you have; the verdict alone does not say. A failed `push` left
+the commit in local history: fix its cause and run the same command again.
 
 ## result_report
 

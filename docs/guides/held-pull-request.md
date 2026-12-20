@@ -149,6 +149,16 @@ You don't have to clean it up: any fleet can take the unit again.
 
 Nothing here deletes a branch or force-pushes.
 
+## When the last push of a plan fails
+
+`/execute` ends a plan with one commit that deletes the PLAN and updates the
+documents it completes, and pushes it to the held branch by name. If that push
+fails, the run stops and prints why. Fix the cause and run the same
+`run-cascade.sh --push` command again: it recognizes its own commit, pushes it
+and finishes. Don't restore the PLAN or reset the branch. If the push was
+refused because the branch on GitHub has commits yours lacks, merge those in
+first. It's never forced.
+
 ## A plan across repositories
 
 For a coordinated plan, the held pull request is the plan's coordination pull

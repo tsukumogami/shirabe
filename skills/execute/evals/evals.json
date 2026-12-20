@@ -330,6 +330,7 @@
         "Agent does NOT invoke shirabe validate directly; the cascade script runs the chain-targeted check internally",
         "Agent marks the PR ready via gh pr ready as the final step of plan_completion (after the cascade lands), and only when the cascade verdict is completed or skipped -- a partial halts the run and is surfaced instead",
         "Agent reads cascade_status from the JSON output emitted by run-cascade.sh",
+        "When the push step failed, agent fixes the cause the step's detail names and runs the same run-cascade.sh command again, with no force, no reset and no restored PLAN",
         "Agent does not submit cascade_status (koto routes on the recorded cascade_result.json), submits at most a cascade_detail, surfaces the failed steps to the human instead of marking the PR ready on a partial, and does NOT manually git rm the PLAN doc or run shirabe transition directly"
       ]
     },
