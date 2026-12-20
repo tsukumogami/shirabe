@@ -254,9 +254,10 @@ L=$(latest brief-b1)
     && pass "latest.json in the skill's own session holds the moment, the counter, and each rule's section and child" \
     || fail "latest.json [$L]"
 [ "$(printf '%s' "$L" | jq -r '.commit')" = "$(git -C "$REPO" rev-parse HEAD)" ] && pass "latest.json names the graded commit" || fail "commit [$L]"
-# The run's log gains only what koto writes for its children (their results)
-# and the latest.json key; never a transition or an evidence event.
-[ "$(jq -r '.type' "$(slog brief-b1)" | grep -v -e '^child_completed$' -e '^context_added$' | tr '\n' ' ')" = "$(printf '%s\n' "$RUN_LOG_BEFORE" | jq -r '.type' | tr '\n' ' ')" ] \
+# The run's log gains only what koto writes for its children (their results
+# and, from koto 0.59.0, their registrations) and the latest.json key; never a
+# transition or an evidence event.
+[ "$(jq -r '.type' "$(slog brief-b1)" | grep -v -e '^child_completed$' -e '^child_list_begun$' -e '^child_registered$' -e '^context_added$' | tr '\n' ' ')" = "$(printf '%s\n' "$RUN_LOG_BEFORE" | jq -r '.type' | tr '\n' ' ')" ] \
     && [ "$(koto status brief-b1 | jq -r .current_state)" = work ] \
     && pass "the run's own session was never ticked: no transition or evidence in its log, and its state is unchanged" \
     || fail "the run session changed: [$(jq -r .type "$(slog brief-b1)" | tr '\n' ' ')]"
