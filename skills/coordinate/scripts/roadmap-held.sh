@@ -166,7 +166,7 @@ WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
 # and lib_emit read them under set -u: they must be set before it is sourced.
-SESSION= SCOPE= NAME= REPO=
+SESSION= SCOPE= NAME= REPO= DEFAULT_BRANCH=
 NO_SEAL=1 SEAL=0
 SUB=${1-}
 [ $# -gt 0 ] && shift
@@ -293,6 +293,13 @@ held_pr() {
 
 # pr_view: the held pull request's PR_STATE, PR_DRAFT, PR_HEAD, PR_HEADREF and
 # PR_URL, each checked.
+# default_branch: DEFAULT_BRANCH, read from GitHub once per run; the close-out
+# and the refresh inside it both need it.
+default_branch() {
+    [ -n "${DEFAULT_BRANCH:-}" ] && return 0
+    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+}
+
 pr_view() {
     gh pr view "$PRN" --repo "$REPO" --json state,isDraft,headRefOid,headRefName,url \
         --jq '[.state, (.isDraft | tostring), .headRefOid, .headRefName, .url] | @tsv' \
@@ -348,7 +355,7 @@ check_reads() {
 refresh_core() {
     local st rc=0 now waited=0
     RF_NEXT=
-    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+    default_branch
     st=$(gh api --method GET "repos/$REPO/compare/$DEFAULT_BRANCH...$PR_HEAD" --jq .status 2> "$T/cmp.err" < /dev/null) \
         || fail "the compare of $DEFAULT_BRANCH with $PR's head failed: $(lib_scrub < "$T/cmp.err" | tr '\n' ' ')" "check gh's access to $REPO and tick again"
     case "$st" in
@@ -513,7 +520,7 @@ back_to_draft() {
         *) fail "cannot read $ROADMAP at $PR's head" "check gh's access to $REPO and tick again" ;;
     esac
     [ "$(fm_status "$T/head.md")" = Done ] || return 0
-    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+    default_branch
     lib_roadmap_at "$DEFAULT_BRANCH" "$T/main.md"
     case $? in
         0)
@@ -601,7 +608,7 @@ do_close() {
     local rc blob files posture why mline commit
     [ -n "$RMI" ] || finish held-off 0
     check_reads
-    lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
+    default_branch
     lib_roadmap_at "$DEFAULT_BRANCH" "$T/main.md"
     case $? in
         0) ;;

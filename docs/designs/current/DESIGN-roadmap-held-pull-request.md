@@ -371,8 +371,14 @@ action's `next=` line, and the next tick runs the step again. The detail goes to
 `held-refresh-pending` 121, `held-clear` 122.
 
 **Template additions** (`skills/coordinate/koto-templates/coordinate.md`),
-four check states, each a default action running `roadmap-held.sh <sub>
---session --seal` and one `coord-verdict.sh` gate:
+four check states. `roadmap_hand_back` is a default action running
+`roadmap-held.sh hand-back --session --seal` and one `coord-verdict.sh` gate.
+The other three make GitHub calls that can outlast koto's 30-second limit on
+a default action, so each is one command gate with a 120-second limit that
+runs `roadmap-held.sh <sub> --session --seal` and hands its token to
+`coord-verdict.sh`. A tick that stays in the state runs the gate again, and
+each subcommand finds the work an earlier run finished or left part way and
+goes on from there, so a second run opens, commits and merges nothing twice:
 
 - `roadmap_held_take`, after `take_roadmap_write`'s take-confirmed and
   `take_roadmap`'s take-own, which both went to `start_posture` before:

@@ -3317,7 +3317,7 @@ states:
       take_roadmap_write_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_roadmap_write'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       write:
@@ -3347,15 +3347,11 @@ states:
   # session's held pull request for the issue declines the run, which hands
   # the issue back.
   roadmap_held_take:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_TAKE
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_take_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_take --capture "{{ROADMAP_HELD_TAKE}}"'
+        command: 'T=$("{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --seal) || exit $?; exec "{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_take --capture "$T"'
+        timeout: 120
         overridable: false
     transitions:
       - target: start_posture
@@ -3374,15 +3370,11 @@ states:
   # the issue and still this session's; one carrying Done while a milestone
   # reopened goes back to a draft; the branch is refreshed.
   roadmap_held_check:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_CHECK
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_check_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_check --capture "{{ROADMAP_HELD_CHECK}}"'
+        command: 'T=$("{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --seal) || exit $?; exec "{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_check --capture "$T"'
+        timeout: 120
         overridable: false
     transitions:
       - target: take_milestone
@@ -3416,15 +3408,11 @@ states:
   # and merges under the merge grant. Ready and waiting for a person goes to
   # roadmap_held_blocked, not on to a hand-back, whose release would close it.
   roadmap_held_close:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_CLOSE
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_close_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_close --capture "{{ROADMAP_HELD_CLOSE}}"'
+        command: 'T=$("{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --seal) || exit $?; exec "{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_close --capture "$T"'
+        timeout: 120
         overridable: false
     transitions:
       - target: roadmap_close_step
@@ -3506,7 +3494,7 @@ states:
       take_milestone_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" milestone --session "{{SESSION_NAME}}"'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       unit:
@@ -3535,7 +3523,7 @@ states:
       take_milestone_write_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_milestone_write'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       write:
@@ -3755,7 +3743,8 @@ held pull request for the issue declines the run, which hands the issue back.
 <!-- details -->
 
 The detail is `coord/roadmap_held.json`. A failed read or write never counts
-as a take: fix what the action's next= line names and tick again.
+as a take: the gate runs the take, so fix what its next= line names and tick
+again, and the take runs again and finishes what it started.
 
 ## roadmap_held_check
 
@@ -3771,7 +3760,7 @@ GitHub's update-branch, never a force push.
 Any other answer stops the dispatch at `roadmap_held_blocked`, its reason in
 `coord/roadmap_held.json`'s lines. A refresh GitHub hasn't finished is a
 note, not a stop: the next check runs it again. An exit of 2, 5 or 64 seals
-nothing and matches no route, so the run stays here: the action's `next=`
+nothing and matches no route, so the run stays here: the gate's `next=`
 line says what to fix, and the next tick runs the check again.
 
 ## roadmap_held_close
@@ -3789,7 +3778,7 @@ Ready but not merged (`held-ready-waiting`) stops at `roadmap_held_blocked`: a
 person who merges roadmap changes merges it, and the next close runs again
 and reads it merged. A check failing on it is named there too, and comes first. Every other stop names its blockers in
 `coord/roadmap_held.json`. A failed read or a write that failed part way
-seals nothing and the run stays here: fix what the action's `next=` line
+seals nothing and the run stays here: fix what the gate's `next=` line
 names and tick again, which finishes the write.
 
 ## roadmap_hand_back

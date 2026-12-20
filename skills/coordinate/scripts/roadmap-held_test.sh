@@ -737,6 +737,59 @@ eq "--seal prints held-clear with the pull request" "held-clear acme/widgets/200
 bash "$CL" check --session "$S" --state roadmap_hand_back --sealed "$TOK" > /dev/null \
     && ok "  ... sealed to roadmap_hand_back" || bad "  ... sealed to roadmap_hand_back" "$TOK"
 
+echo "== the template's gates, run twice =="
+# coordinate.md runs take, check and close-out as one command gate each, with
+# a 120-second limit, and koto runs a gate again on every tick that stays in
+# the state. Each gate here is the template's own command, run twice on the
+# same fixtures: the second run finds the first's work and routes the same
+# way, opening nothing and committing nothing again.
+TPL="$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md"
+gate_cmd() { # gate_cmd <state>: the state's gate command, substituted
+    awk -v st="  $1:" '$0 == st { f = 1; next } f && /^  [a-z_0-9]+:$/ { exit } f && /^        command: / { sub(/^        command: \x27/, ""); sub(/\x27$/, ""); print; exit }' "$TPL" \
+        | sed -e "s#{{PLUGIN_ROOT}}#$PLUG#g" -e "s#{{SESSION_NAME}}#$S#g"
+}
+gate_twice() { # gate_twice <state>: RC1 and RC2, the two runs' exits
+    G=$(gate_cmd "$1")
+    sh -c "$G" > /dev/null 2> "$T/err"; RC1=$?
+    sh -c "$G" > /dev/null 2> "$T/err"; RC2=$?
+}
+for st in roadmap_held_take roadmap_held_check roadmap_held_close; do
+    case "$(gate_cmd "$st")" in
+        *roadmap-held.sh*--seal*coord-verdict.sh*) ok "gate $st: runs roadmap-held.sh and routes its sealed token" ;;
+        *) bad "gate $st: runs roadmap-held.sh and routes its sealed token" "$(gate_cmd "$st")" ;;
+    esac
+    eq "gate $st: ... with a 120-second limit" 120 \
+        "$(awk -v st="  $st:" '$0 == st { f = 1; next } f && /^  [a-z_0-9]+:$/ { exit } f && /^        timeout: / { print $2; exit }' "$TPL")"
+done
+
+# take: held-open's second answer is the reuse, as the real one gives.
+fresh
+stand held-open 0 "$OPENED"
+log_to "$S" take_roadmap_write roadmap_held_take
+gate_twice roadmap_held_take
+eq "take gate twice: held-taken (111) both times" "111 111" "$RC1 $RC2"
+eq "  ... held-open asked each time for the same issue and branch, never a second branch" 2 \
+    "$(grep -c '^held-open .*docs/roadmap-100' "$FX/calls")"
+eq "  ... and coord/held.json still maps the issue to its one pull request" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
+
+# check: an open, linked pull request reads held-ok both times, writing nothing.
+fresh; held; pr_add 200 OPEN true; stand held-read 0 "$LINKED"; stand held-check 0 "held=ok"
+log_to "$S" dispatch_check roadmap_held_check
+gate_twice roadmap_held_check
+eq "check gate twice: held-ok (113) both times" "113 113" "$RC1 $RC2"
+eq "  ... and nothing written to GitHub" "" "$(writes)"
+
+# close-out: one Done commit, one merge, the second run reading it merged.
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0 ROADMAP_HELD_POSTURE_BIN="$POST"
+closing
+log_to "$S" roadmap_close roadmap_held_close
+gate_twice roadmap_held_close
+eq "close-out gate twice: held-merged (119) both times" "119 119" "$RC1 $RC2"
+eq "  ... one Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+eq "  ... one merge" 1 "$(wc -l < "$MX/merge-exec.calls" | tr -d ' ')"
+eq "  ... and the pull request marked ready once" 1 "$(grep -c '^pr ready 200' "$GH_DB.calls")"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS ROADMAP_HELD_POSTURE_BIN
+
 echo "== no identifying text =="
 HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)
 eq "no title or body carries a marker, a tool's name or the session" "" "$HITS"
