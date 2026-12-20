@@ -4254,6 +4254,15 @@ lacks "reasons: ... and no unpassed line" "$(cat "$SBRIEF")" "Grant reasons:"
 eq  "reasons: the successor's own check holds the grant passed" "bound close-issue,merge-pr" \
     "$(niwa authority check --json --session 0 -C "$W/inst" --point merge-pr | jq -r '"\(.state) \([.grant[].authority] | join(","))"')"
 
+# reasons_unpassed is this script's alone: an input's own is dropped, so a
+# successor whose reasons did go on gets no unpassed line.
+sreset "$(jq -c '.reasons_unpassed = true' <<<"$SUCC_INPUT")"; reason_seed
+export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr close-issue" NIWA_AUTH_REASONS="$REASONS_SPLIT"
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "reasons: an input's own reasons_unpassed: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+has "reasons: ... the reason still goes on" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant-reason] [merge-pr=check answer reason]"
+lacks "reasons: ... and the brief has no unpassed line" "$(cat "$SBRIEF")" "Grant reasons:"
+
 # A niwa whose help doesn't list --grant-reason (only names it in prose):
 # the successor is dispatched as before, stderr says so, and the brief says it
 # holds no reason for its direct grants.
@@ -4306,7 +4315,8 @@ if [ -e "$T/pwned" ] || [ -e "$T/pwned2" ]; then bad "reasons, hostile: nothing 
 lacks "reasons, hostile: the brief carries none of it" "$(cat "$SBRIEF")" "pwned"
 
 # A credential-shaped reason is never passed, and its text appears in no
-# output, brief or detail: stderr names only its authority.
+# output, brief or detail: stderr names only its authority. The token is
+# split in the source ('"p_"') so the file holds no token-shaped literal.
 sreset; export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr close-issue" \
     NIWA_AUTH_REASONS='{"merge-pr": {"reason": "use gh'"p_"'abcdefghijklmnopqrstuvwxyz0123456789", "reason_source": "dispatch"},
       "close-issue": {"reason": "triage owner", "reason_source": "dispatch"}}'

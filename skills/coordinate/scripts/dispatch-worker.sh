@@ -695,10 +695,10 @@ read_inputs() {
     # or once a carried or imported run has taken over, it names the run that
     # rendered the new brief, whatever an older input said. A new leg's
     # --requested-by is read from the same field, so it names this run too.
-    # answered_question and fix_round are this script's alone
-    # (rebrief_waiting, from koto, and the /work-on re-leg), so an input's own
-    # are deleted.
-    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round)' "$INPUT" >"$WORK/in.json" \
+    # answered_question, fix_round and reasons_unpassed are this script's
+    # alone (rebrief_waiting, from koto, the /work-on re-leg, and
+    # resolve_reasons), so an input's own are deleted.
+    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     input_role
 }
@@ -895,7 +895,7 @@ successor_inputs() {
     role=$(jq -r '[(.run // [])[] | select(.key == "role") | .value][0] // empty | strings' "$WORK/state.json")
     [ -n "$role" ] || successor_refuse "role: a successor takes this run's role, the record's Run role row, and the record has none; set it with state-stored-set.sh --session $SESSION --run role <manager|director> --by <who named it>"
     jq --argjson a "$args" --arg h "$host" --arg r "$role" --arg u "$scope $name" --arg addr "$ADDRESS" --arg s "$SESSION" \
-        'del(.held_rerender, .role_change_by, .role_change) + {entry_point: "coordinate", entry_args: $a, repo: $h,
+        'del(.held_rerender, .role_change_by, .role_change, .reasons_unpassed) + {entry_point: "coordinate", entry_args: $a, repo: $h,
           run_mode: "", role: $r, successor: true, grant: "own", unit: $u, phase: "executing",
           reports_to: $addr, dispatcher_session: $s}' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
 }
@@ -961,7 +961,10 @@ authority_read() {
 # `--grant-reason <authority>=<reason>` argument (REASON_ARGS), never through
 # a shell string. When it doesn't, none goes on, stderr says so, and the
 # input gets `reasons_unpassed: true`, so the brief says the successor holds
-# no reason for its direct grants. A grant with no dispatch reason passes
+# no reason for its direct grants; an input's own is deleted before this, so
+# only this function sets it. The cleaning here repeats posture-read.sh's as
+# a second guard on what reaches argv; the ANSI strip and the credential test
+# live only there. A grant with no dispatch reason passes
 # nothing and says nothing: a reason is optional everywhere.
 REASON_ARGS=()
 resolve_reasons() {
