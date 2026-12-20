@@ -66,7 +66,7 @@
 # needs a whole coordinate run, which this suite doesn't open.
 #
 # Usage: bash skills/coordinate/scripts/question-ladder_engine_test.sh
-#   koto 0.49.0 or later and jq on PATH; shirabe from SHIRABE_BIN, else the
+#   koto 0.59.0 or later and jq on PATH; shirabe from SHIRABE_BIN, else the
 #   tree's target/release/shirabe, else PATH, and it must have `question
 #   pass-up`. skips itself (exit 87) without koto, which run-tests.sh --engine turns
 #   into a failure; fails without such a shirabe.

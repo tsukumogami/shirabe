@@ -80,6 +80,10 @@
 # self-attached leg, tsukumogami/koto#930 and #931): /coordinate's
 # leg-origin.sh compares them with the worker it launched before a leg result
 # lands, and an older koto writes neither stamp.
+# 0.59.0 is the release that sets the directory a session runs in (`koto
+# session update --execution-dir`) and deprecates `koto session rebind`:
+# /execute's step-group.sh sets each step's child to run in the step's own
+# worktree and back with it, and an older koto refuses the flag.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -118,7 +122,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.49.0}"
+FLOOR="${KOTO_FLOOR:-0.59.0}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically

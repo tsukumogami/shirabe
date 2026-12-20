@@ -19,7 +19,7 @@ use super::Failure;
 /// shirabe's koto minimum, as the binary holds it. Its one definition is
 /// `FLOOR` in scripts/assert-koto-floor.sh; scripts/koto-minimum-consistency_test.sh
 /// fails when this copy disagrees.
-pub const KOTO_MINIMUM: &str = "0.49.0";
+pub const KOTO_MINIMUM: &str = "0.59.0";
 
 /// A version's MAJOR.MINOR.PATCH, and whether a pre-release suffix
 /// (`-rc1`) follows it.
@@ -126,21 +126,10 @@ pub fn check_fleet_read(command: &str) -> Result<Duration, Failure> {
     }
 }
 
-/// The last koto release whose `decisions answer` has no `--typed`: no
-/// release up to it records a person's typed reply, so a release at or below
-/// it is refused without being asked. A pre-release build is asked, since one
-/// built from koto's main branch reports the last release's number.
-pub const TYPED_UNOFFERED_THROUGH: &str = "0.51.0";
-
 /// Refuse a koto that can't record a person's typed reply
-/// (`decisions answer --typed`): one at or below [`TYPED_UNOFFERED_THROUGH`],
-/// or a newer one (or a pre-release) whose `decisions answer --help` doesn't
-/// list the flag.
-/// Runs after [`check_version`], whose reading it uses.
+/// (`decisions answer --typed`): one whose `decisions answer --help` doesn't
+/// list the flag. Runs after [`check_version`], whose reading it uses.
 pub fn check_typed_answer() -> Result<(), Failure> {
-    let through = parse_version(TYPED_UNOFFERED_THROUGH)
-        .expect("TYPED_UNOFFERED_THROUGH is MAJOR.MINOR.PATCH")
-        .0;
     let need = || {
         "shirabe question answer --typed needs a koto whose `decisions answer` supports --typed (koto#980); nothing was recorded".to_string()
     };
@@ -157,12 +146,6 @@ pub fn check_typed_answer() -> Result<(), Failure> {
         have[2],
         if pre { " (a pre-release)" } else { "" }
     );
-    if have < through || (have == through && !pre) {
-        return Err(Failure::koto_missing(format!(
-            "koto {shown} is installed; {}",
-            need()
-        )));
-    }
     let offered = match exec(&["decisions", "answer", "--help"], None) {
         Ok(o) => {
             let flag = |b: &[u8]| String::from_utf8_lossy(b).contains("--typed");

@@ -9,7 +9,7 @@ beside it. shirabe checks what a question contains and how it's shown. The
 procedure a session follows around these commands is in
 `references/question-procedure.md`.
 
-The commands need koto 0.49.0 or later on `PATH`. Every subcommand prints one
+The commands need koto 0.59.0 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
 standard error.
 
@@ -165,9 +165,9 @@ list. koto checks the turn against the record it reads, including that the
 session's message right before the turn names the question by its header,
 stores the typed text with the answer, which then reads and counts as the
 owner's like a prompt answer, and refuses a question that is closed or no
-longer waiting on the owner. koto 0.51.0 and older can't record it: exit 3,
-and a later koto is asked whether its `decisions answer` lists `--typed`. A
-typed reply koto refuses is never kept, since the owner can type it again.
+longer waiting on the owner. A koto whose `decisions answer --help` doesn't
+list `--typed` can't record it: exit 3. A typed reply koto refuses is never
+kept, since the owner can type it again.
 
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
