@@ -372,6 +372,17 @@ if wanted 5 && from_other hrun gone; then
     eq "5: the stranded successor turning up at another compat number is refused, the run not fenced" "1 " "$((ORC != 0)) $(superseded_by "$A")"
 fi
 
+# A koto that can't drop RK_RUN's hand-over deadline, saying why on stderr.
+mkdir -p "$T/rk"
+cat > "$T/rk/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = context ] && [ "\${2-}" = remove ] && [ "\${3-}" = "\${RK_RUN-}" ] && [ "\${4-}" = coord/handover_by ]; then
+    echo 'error: the bucket could not be reached' >&2; exit 1
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/rk/koto"
+
 # ---- 6. niwa can't answer, then still lists the successor, which comes late ---------------
 if wanted 6 && hrun late; then
     A=$S
@@ -380,6 +391,11 @@ if wanted 6 && hrun late; then
     eq "6: a listing that fails strands nothing" "handover=unread topic=late-successor-1 dispatched late-successor-1 $TODAY $B_ID" \
         "$(settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_late)"
     eq "6: ... and the run no longer reads as handed over" "" "$(kctx "$A" coord/successor_id)$(kctx "$A" coord/successor)"
+    expire "$A"; : > "$NS/list-fail"
+    PATH="$T/rk:$PATH" RK_RUN=$A settle "$A" > /dev/null; rc=$?
+    grep -q "deadline couldn't be dropped (error: the bucket could not be reached *)" "$T/settle.err" \
+        && [ "$rc" = 2 ] && ok "6: a deadline koto can't drop stops the settle with koto's reason" \
+        || bad "6: a deadline koto can't drop stops the settle with koto's reason" "rc=$rc $(cat "$T/settle.err")"
     expire "$A"; rm -f "$NS/list-fail"; : > "$NS/list-hang"
     SECONDS=0
     eq "6: a listing that hangs strands nothing" "handover=unread topic=late-successor-1 dispatched late-successor-1 $TODAY $B_ID" \

@@ -57,6 +57,8 @@ usage() { echo "$PROG: usage: $PROG --session S" >&2; exit 64; }
 S=$2
 die2() { echo "$PROG: $1" >&2; exit 2; }
 # why: what the last call said on stderr, for the message that stops on it.
+# fenced writes the same file, so a stop that reads the fence first keeps the
+# reason in W before it does.
 E=$(mktemp "${TMPDIR:-/tmp}/handover-settle.XXXXXX") || die2 "could not make a scratch file"
 trap 'rm -f "$E"' EXIT
 why() { tr -s '\t\n' '  ' < "$E" | head -c 400; }
@@ -87,7 +89,7 @@ if [ "$LEFT" -gt 0 ]; then
 fi
 
 FACT=$(bash "$HERE/reconcile-settle.sh" --successor --session "$S" </dev/null 2>"$E")
-jq -e '.kind == "successor"' <<<"$FACT" >/dev/null || { fenced; die2 "the successor row couldn't be settled ($(why))"; }
+jq -e '.kind == "successor"' <<<"$FACT" >/dev/null || { W=$(why); fenced; die2 "the successor row couldn't be settled ($W)"; }
 NOW=$(jq -r '.now' <<<"$FACT")
 LISTING=$(jq -r '.listing' <<<"$FACT")
 NAME=$(jq -r '.session' <<<"$FACT")
@@ -113,9 +115,9 @@ esac
 "$KOTO" context exists "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>"$E"
 case $? in
     0) "$KOTO" context remove "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>"$E" \
-           || { fenced; die2 "the hand-over's deadline couldn't be dropped ($(why)); run this again"; } ;;
+           || { W=$(why); fenced; die2 "the hand-over's deadline couldn't be dropped ($W); run this again"; } ;;
     1) ;;
-    *) fenced; die2 "whether the hand-over's deadline is still kept couldn't be read ($(why)); run this again" ;;
+    *) W=$(why); fenced; die2 "whether the hand-over's deadline is still kept couldn't be read ($W); run this again" ;;
 esac
 DRIVE="report that up, then drive $S again from wait: tick the events you held while you waited, then quiet, and arm the watcher"
 LATE="If koto answers session_superseded on a later tick, the successor has taken the run over: stop there."
