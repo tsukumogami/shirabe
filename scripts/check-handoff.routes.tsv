@@ -1,16 +1,32 @@
 # check-handoff.routes.tsv -- the caller's suites that walk each hand-off,
 # run by the routes check of scripts/check-handoff.sh. scripts/check-handoff.sh
 # and scripts/check-handoff_test.sh both read this file, so a new edge or a
-# new suite is one row here and no edit to either script.
+# new suite is one row here and no edit to either script. handoff_parts in
+# scripts/lib/script-cases.py reads it too, for the parts an eval case may
+# name: change the row format there and in check-handoff.sh together.
 #
-# One record per line, three tab-separated fields:
+# One record per line, three tab-separated fields and an optional fourth:
 #
-#   from  to  suite
+#   from  to  suite  [variable/slices]
 #
 # `suite` is a path relative to the repository. Each suite runs with
 # HANDOFF_ROUTE=<to>; one that takes the selector runs only its sections on
 # the hand-off to <to>, and one that doesn't runs whole. An edge with no
 # record fails the routes check.
+#
+# The fourth field is for a suite too long to share or fill an eval case's
+# 300 s limit: DW_SECTION/8 cuts its sections on the route into eight slices,
+# `check-handoff.sh <from> <to> <suite>.1-of-8` to `.8-of-8`, each run by a
+# case of its own. The variable is the one the suite reads to run only the
+# section of that title. The suite must be able to run any section alone, and
+# write each one `if section "<routes>" "<title>"; then` at the start of a
+# line. When the slices grow long, raise the number. Sections are dealt out
+# in turn, not by cost, so slices differ in length: with four, the longest came
+# close to the limit on a loaded host.
+#
+# A hand-off whose cases run it part by part needs a case for every part. After
+# a new row for it or a new slice count, the evals shape check names each `run`
+# to add, and scripts/check-skill_test.sh lists those cases by id and name.
 deliver	execute	skills/deliver/scripts/deliver-engine_test.sh
 deliver	execute	skills/deliver/scripts/deliver-execute-leg_test.sh
 deliver	execute	skills/deliver/scripts/deliver-template-structure_test.sh
@@ -18,7 +34,7 @@ deliver	scope	skills/deliver/scripts/deliver-engine_test.sh
 deliver	scope	skills/deliver/scripts/deliver-template-structure_test.sh
 execute	work-on	skills/execute/scripts/execute-template-structure_test.sh
 execute	work-on	skills/execute/scripts/assert-child-template_test.sh
-coordinate	deliver	skills/coordinate/scripts/dispatch-worker_test.sh
+coordinate	deliver	skills/coordinate/scripts/dispatch-worker_test.sh	DW_SECTION/8
 coordinate	deliver	skills/coordinate/scripts/wait-target_test.sh
 coordinate	deliver	skills/coordinate/scripts/dispatch-path_engine_test.sh
 coordinate	execute	skills/coordinate/scripts/dispatch-worker_test.sh
