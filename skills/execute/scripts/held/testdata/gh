@@ -214,7 +214,7 @@ case "${POS[0]-} ${POS[1]-}" in
         n=${POS[2]-} r=$REPO
         case "$n" in https://github.com/*/pull/*) r=$(sed -E 's#^https://github.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#' <<<"$n"); n=${n##*/} ;; esac
         jq -ce --arg r "$r" --argjson n "$n" '.prs[] | select(.repo == $r and .number == $n)
-            | {url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, title: (.title // ""), body: (.body // ""), isDraft: (.isDraft // false)}' "$DB" | emit || exit 1
+            | {url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, title: (.title // ""), body: (.body // ""), isDraft: (.isDraft // false), headRefName: (.headRefName // "")}' "$DB" | emit || exit 1
         ;;
     "pr create")
         body=$(cat "$BODYFILE")

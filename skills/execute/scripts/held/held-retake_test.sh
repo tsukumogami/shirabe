@@ -379,6 +379,50 @@ for size in 1 40; do
 done
 check "held-read makes as many koto calls with 40 old entries as with 1 ($READ_1, $READ_40)" '[ "$READ_1" -gt 0 ] && [ "$READ_40" = "$READ_1" ]'
 
+# --- a worker continues in the pull request its coordinator opened -----------
+
+# The coordinator took the milestone and opened its held pull request on
+# docs/milestone-5; the worker it dispatched starts on a branch of its own.
+coordinator_holds() { # coordinator_holds <case> <worker branch>
+    new_case "$1" local
+    BR=docs/milestone-5
+    open --fleet "$A"
+    git -C "$CASE/clone" checkout -q -b "$2"
+    mkdir -p "$KST/sessions/issue_5/ctx"
+    held_seed issue_5 fleet_id "$A"
+}
+coordinator_holds worker-work-on feature/5-x
+run held-take.sh --session issue_5 --issue "#5"
+check "work-on worker: its take reuses the coordinator's pull request and moves onto its branch" \
+    '[ "$RC" = 0 ] && has held=ready && has "pr=o/r#20" && has branch=docs/milestone-5 && [ "$(creates)" = 1 ]'
+check "work-on worker:   ... its checkout is on docs/milestone-5" '[ "$(git -C "$CASE/clone" rev-parse --abbrev-ref HEAD)" = docs/milestone-5 ]'
+echo work >"$CASE/clone/work.txt"; git -C "$CASE/clone" add work.txt; git -C "$CASE/clone" commit -q -m "feat: the work"
+OUT=$(cd "$CASE/clone" && bash "$HERE/../../../work-on/scripts/held-pr-push.sh" --session issue_5 2>"$CASE/err"); RC=$?
+check "work-on worker: its push lands in the coordinator's pull request" \
+    '[ "$RC" = 0 ] && has held=pushed && in_history "$(git -C "$CASE/clone" rev-parse HEAD)" docs/milestone-5'
+check "work-on worker:   ... and nothing goes to a branch no pull request uses" '[ -z "$(tip feature/5-x)" ] && [ "$(creates)" = 1 ]'
+
+coordinator_holds worker-own-commits feature/5-x
+echo early >"$CASE/clone/early.txt"; git -C "$CASE/clone" add early.txt; git -C "$CASE/clone" commit -q -m "feat: early work"
+OWN=$(git -C "$CASE/clone" rev-parse HEAD)
+run held-take.sh --session issue_5 --issue "#5"
+check "a worker with commits of its own stops, naming the steps" '[ "$RC" = 3 ] && has held=bail && one_next && grep -q "git switch -c docs/milestone-5 FETCH_HEAD" <<<"$OUT"'
+check "  ... and its branch and checkout are as they were" \
+    '[ "$(git -C "$CASE/clone" rev-parse --abbrev-ref HEAD)" = feature/5-x ] && [ "$(git -C "$CASE/clone" rev-parse HEAD)" = "$OWN" ] && ! forced'
+
+coordinator_holds worker-scope session/abc
+mkdir -p "$KST/sessions/scope-t/ctx"
+held_seed scope-t fleet_id "$A"
+run held-take.sh --session scope-t --issue o/r#5 --topic t
+check "scope worker: its take moves onto the coordinator's branch, not docs/t" \
+    '[ "$RC" = 0 ] && has "pr=o/r#20" && has branch=docs/milestone-5 && [ "$(git -C "$CASE/clone" rev-parse --abbrev-ref HEAD)" = docs/milestone-5 ] && [ "$(creates)" = 1 ]'
+
+# A worker on the pull request's own branch moves nowhere.
+coordinator_holds worker-same feature/5-y
+git -C "$CASE/clone" checkout -q docs/milestone-5
+run held-take.sh --session issue_5 --issue "#5"
+check "a worker already on the pull request's branch takes it with no move" '[ "$RC" = 0 ] && has "pr=o/r#20" && ! grep -q "^branch=" <<<"$OUT"'
+
 # --- held-take.sh with a short issue reference -------------------------------
 
 new_case short local

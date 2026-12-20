@@ -143,6 +143,8 @@ cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" |
 mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$DW/scripts/lib/" || exit 1
 # The fleet id a worker joins comes from the repository's one helper.
 cp "$HERE/../../../scripts/fleet-id.sh" "$DW/scripts/" || exit 1
+# So does the held pull request setting, which decides whether --issue= goes on.
+cp "$HERE/../../../scripts/held-setting.sh" "$DW/scripts/" || exit 1
 S="$DW/skills/coordinate/scripts/dispatch-worker.sh"
 G="$DW/skills/coordinate/scripts/holding-recorded.sh"
 # The copied skill's decision-next.sh is a stand-in: it logs its arguments to
@@ -4267,6 +4269,40 @@ unset KOTO_ADD_FAIL_KEY
 LEAK=""
 for id in $FLEET_IDS; do grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"; done
 eq "fleet: no gh or git call carried a fleet id" "" "$LEAK"
+fi
+
+if section "deliver scope work-on" "the held issue on the invocation"; then
+# With held pull requests on, take_milestone opened the unit's held pull
+# request and recorded it in coord/held.json. A /deliver or /scope worker is
+# handed the issue as --issue=, so its take continues in that pull request
+# rather than opening its own; /work-on names the issue as its argument.
+held_pick() { # held_pick <issue form>: Feature 2 with that issue in pick
+    printf '%s' "$PICK_ROADMAP" | jq -c --arg i "$1" '.units |= map(if .unit == "Feature 2" then .issue = $i else . end)' >"$ST/ctx/coord/pick.json"
+    printf '{"acme/widgets#12":"acme/widgets#200","acme/widgets#100":"acme/widgets#150"}' >"$ST/ctx/coord/held.json"
+}
+inv() { sed -n 's/^[^`]*`\([^`]*\)`.*/\1/p' "$ST/prompt" | head -1; }
+export SHIRABE_HELD_PR=on
+for ep in deliver scope; do
+    case $ep in deliver) IN=$INPUT_DELIVER ;; scope) IN=$INPUT_SCOPE ;; esac
+    reset "$IN"; held_pick acme/widgets#12
+    run >/dev/null 2>"$T/err"; eq "held /$ep: dispatched" 0 "$?"
+    case "$(inv)" in
+        *" --fleet=$FLEET_FIXED --issue=acme/widgets#12") ok "held /$ep: the invocation ends --issue=<the held issue>" ;;
+        *) bad "held /$ep: the invocation ends --issue=<the held issue>" "$(inv)" ;;
+    esac
+done
+reset "$INPUT_DELIVER"; held_pick "#12"
+run >/dev/null 2>&1; has "held: pick's short form finds the same issue" "$(inv)" "--issue=acme/widgets#12"
+reset "$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")"; held_pick acme/widgets#12
+run >/dev/null 2>&1; lacks "held /work-on: its argument names the issue, so no --issue=" "$(inv)" "--issue="
+reset "$INPUT_DELIVER"; held_pick acme/widgets#13
+run >/dev/null 2>&1; lacks "held: an issue coord/held.json doesn't record adds nothing" "$(inv)" "--issue="
+reset "$INPUT_DELIVER"; held_pick acme/widgets#12; rm -f "$ST/ctx/coord/held.json"
+run >/dev/null 2>&1; lacks "held: no coord/held.json adds nothing" "$(inv)" "--issue="
+export SHIRABE_HELD_PR=off
+reset "$INPUT_DELIVER"; held_pick acme/widgets#12
+run >/dev/null 2>&1; lacks "held off: the invocation is as before" "$(inv)" "--issue="
+unset SHIRABE_HELD_PR
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

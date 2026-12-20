@@ -13,7 +13,12 @@
 #     on the work-named branch (a session/ branch maps to docs/<topic> with
 #     --topic); a unit this fleet already holds is reused and nothing is
 #     opened. On exit 0 work/held_pr holds the pull request (owner/repo#n)
-#     and work/held_take reads ready. When held-open refuses (exit 3: another
+#     and work/held_take reads ready. When that pull request's branch isn't
+#     the one this run works on (a coordinator opened it, then dispatched
+#     this run on a branch of its own), the checkout moves onto it and
+#     branch= names it, so the run's pushes land there; a branch holding
+#     commits the pull request lacks moves nowhere: bail, with next= naming
+#     the steps. When held-open refuses (exit 3: another
 #     holder, a contested branch) or yields (exit 4: a lower-numbered claim),
 #     work/held_take reads bail: held-read.sh's holder= and pr= lines name
 #     who holds it, then held-open's own lines (contested=, yielded_to=,
@@ -117,6 +122,47 @@ keep() {
     fi
 }
 
+# onto_held_branch <owner/repo#n>: a pull request this fleet already holds can
+# be on another branch than this run's, as when a coordinator took the unit on
+# docs/milestone-<n> before it dispatched this worker. The run's work has to
+# land on that pull request's branch, so the checkout moves onto it: the
+# branch is fetched and checked out under its own name, and the run's branch
+# is left as it was. Only a run whose branch has no commit origin lacks
+# moves; one with work of its own stops with the steps a person takes, and
+# nothing is reset, deleted or forced. Sets MOVED to the branch moved onto,
+# or leaves it empty when the run is on it already.
+MOVED=""
+onto_held_branch() {
+    local pr="$1" head mapped own
+    head=$(gh pr view "${pr##*#}" --repo "${pr%%#*}" --json headRefName --jq .headRefName </dev/null) \
+        || failed "reading the head branch of $pr failed" "check gh auth status and the network, then run held-take.sh again"
+    git check-ref-format --branch "$head" >/dev/null 2>&1 \
+        || failed "$pr names a head branch that isn't a branch name" "a person checks $pr"
+    mapped="$BRANCH"
+    case "$BRANCH" in session/*) [ -z "$TOPIC" ] || mapped="docs/$TOPIC" ;; esac
+    [ "$head" != "$mapped" ] || return 0
+    git fetch -q origin "refs/heads/$head" </dev/null >&2 \
+        || failed "fetching origin's $head failed" "check the network, then run held-take.sh again"
+    own=$(git rev-list --count HEAD --not FETCH_HEAD --remotes=origin) \
+        || failed "the commits of $BRANCH can't be counted" "run held-take.sh again"
+    if [ "$own" != 0 ]; then
+        store bail
+        printf 'held=bail\npr=%s\n' "$pr"
+        printf "next=%s holds %s on %s, and this run's %s has %s commit(s) origin lacks; nothing was moved. In this checkout run \`git fetch origin %s\` and \`git switch -c %s FETCH_HEAD\`, merge %s into it, then start the run again\n" \
+            "$pr" "$ISSUE" "$head" "$BRANCH" "$own" "$head" "$head" "$BRANCH"
+        exit 3
+    fi
+    if git show-ref --verify -q "refs/heads/$head"; then
+        git merge-base --is-ancestor "refs/heads/$head" FETCH_HEAD \
+            && git switch -q "$head" </dev/null >&2 && git merge -q --ff-only FETCH_HEAD </dev/null >&2 \
+            || failed "this checkout's $head can't be moved to origin's" "make this checkout's $head match origin's $head, then run held-take.sh again"
+    else
+        git switch -q -c "$head" FETCH_HEAD </dev/null >&2 \
+            || failed "checking out $head failed" "check that the working tree is clean and $head isn't checked out elsewhere, then run held-take.sh again"
+    fi
+    MOVED="$head"
+}
+
 SETTING=$(bash "$TOP/scripts/held-setting.sh" 2>/dev/null) \
     || failed "the held pull request setting can't be read" "set SHIRABE_HELD_PR to on or off in the environment the session starts with"
 if [ -z "$ISSUE" ]; then
@@ -163,9 +209,11 @@ if [ "$ISSUE_REPO" = "$REPO" ]; then
             [ -n "$PR" ] || failed "held-open.sh named no pull request" "run held-take.sh again"
             put work/held_pr "$PR" \
                 || failed "could not record work/held_pr in session $SESSION" "check that the session store can write session $SESSION, then run held-take.sh again"
+            onto_held_branch "$PR"
             keep ""
             store ready
             printf 'held=ready\n%s\n' "$OUT"
+            [ -z "$MOVED" ] || printf 'branch=%s\n' "$MOVED"
             exit 0 ;;
         3|4)
             keep "$(grep -x 'login=keep' <<<"$OUT")"

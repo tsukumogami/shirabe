@@ -284,7 +284,14 @@ so the pull requests it finds open are its own; when the predecessor's id
 can't be read the start says so and mints none, since a new one would make
 them another fleet's. A coordinator hands it to every session it
 dispatches as `--fleet=<id>` on the invocation line, beside `--koto-leg`; each
-skill's entry script records it. One key per pull request means two sessions of
+skill's entry script records it. When the coordinator has already opened the
+unit's held pull request, a `/scope` or `/deliver` worker also gets
+`--issue=<owner/repo#n>` for the unit's issue, and a `/work-on` worker gets the
+issue as its argument. The worker's take finds that pull request through the
+fleet's record and moves its checkout onto the pull request's branch, so its
+pushes land there and it opens nothing of its own. A worker branch that
+already carries commits the pull request lacks isn't moved: the take stops and
+names the steps to bring them across, since moving would strand them. One key per pull request means two sessions of
 a fleet never rewrite the same key.
 
 The record only grows: an ended entry stays as the audit of what the fleet
@@ -778,7 +785,8 @@ side.
 - **Skill entry points.** `scope-open.sh`, `deliver-open.sh`,
   `execute-open.sh` and work-on's setup accept `--fleet=<id>`, record it, and
   mint one when they are a fleet's root. `dispatch-worker.sh` adds `--fleet=`
-  to every invocation it composes. `/deliver` hands it on as two words,
+  to every invocation it composes, and `--issue=` to a scope or deliver one
+  whose unit has a held pull request in `coord/held.json`. `/deliver` hands it on as two words,
   `--fleet <id>`, because koto refuses a captured value holding `=`;
   `fleet-id.sh take` reads both forms.
 - **Body writers.** `adopt-or-create-pr.sh`, `node-push.sh`,

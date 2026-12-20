@@ -333,6 +333,9 @@ The reading rule and taking:
   taken by a fleet asked for work, which opens its held pull request before
   the worker starts, so a second fleet of the login reads it as held; so is an unassigned one whose roadmap's issue
   has no open closing pull request.
+- [ ] A worker a fleet dispatches for a milestone whose held pull request the
+  fleet already opened, through `/scope`, `/deliver` or `/work-on`, pushes its
+  work to that pull request and opens no pull request of its own.
 - [ ] A milestone assigned to a different account is not taken, with or without
   a closing pull request.
 - [ ] With a pull request closing a roadmap's issue held in one fleet's record,

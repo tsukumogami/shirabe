@@ -166,6 +166,21 @@ request before it starts a worker, because the assignment alone doesn't say
 which session holds the unit: every session of the login would read it as its
 own. The assignment stays as you made it.
 
+## A worker a coordinator dispatched
+
+When a coordinator takes a milestone with the setting on, it opens the
+milestone's held pull request before it dispatches the worker. The worker
+carries on in that pull request. A `/scope` or `/deliver` worker gets the
+milestone's issue as `--issue=` beside `--fleet=`, and a `/work-on` worker gets
+it as its argument. The worker's take finds the coordinator's pull request
+and switches its checkout to that pull request's branch, printing `branch=`,
+so every push lands there.
+
+A worker whose own branch already holds commits the pull request doesn't have
+isn't switched, since that would strand them. The take stops with `held=bail`,
+and its `next=` line gives the steps: fetch the pull request's branch, switch
+to it, merge the worker's branch into it, and start again.
+
 ## When two sessions take the same unit
 
 The pull request with the lower number keeps the unit. The other session closes
