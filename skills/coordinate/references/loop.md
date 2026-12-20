@@ -893,9 +893,12 @@ run again: tick the events held since the dispatch, then `quiet`.
   The run forgets it, so a later close names no successor. To hand over after
   all, dispatch one under a new topic.
 - `handover=still_listed`: its session is still there, so it may start yet. The
-  row stays `dispatched`, and it can still take the run over: koto then
-  refuses this run's next tick, and the dispatch and merge scripts refuse
-  before they touch niwa or GitHub, so two sessions never drive it.
+  row stays `dispatched`, and while this run is live it can still take it over:
+  koto then refuses this run's next tick, and the dispatch and merge scripts
+  refuse before they touch niwa or GitHub, so two sessions never drive it. Its
+  id moves to `coord/successor_late`, so this run's own close answers `closed`
+  or `stopped`, not `handed_over`, and a successor that comes after that close
+  is refused `run-finished` instead of starting a finished scope again.
 - `handover=unread`: niwa couldn't answer within a minute. The successor counts
   as still listed, never as stranded.
 - `handover=unlaunched`: the launch was never confirmed.
@@ -909,6 +912,18 @@ minute. A `stranded` successor that turns up after all has lost that claim: at
 the same compat number it takes the run over as any start does, and at
 another it is refused `template-incompatible`, with nothing written, while
 this session drives.
+
+Ignoring the compat number there doesn't carry the old run's state machine
+over: the successor starts at its own template's first state and reads only
+the record and the legs. koto copies those unchecked, so the opener first moves
+every row and key its version can't read into `coord/set-aside.json`, and
+prints them as `set_aside=<section>:<row>,...`. Settle each from GitHub and the
+host at the first reconcile, before any dispatch, merge or close. A holding
+set aside may still have a worker running: look in `niwa list` before its unit
+is dispatched again. The lane's questions move whatever was set aside.
+
+A run that has ended is taken over only when it ended `handed_over` and names
+this session. Running the opener again after a takeover resumes the same run.
 
 The successor holds the lane only when it holds the whole of this session's
 anchor. koto reads the anchor as taken over, and lists its workers' questions

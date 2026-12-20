@@ -376,7 +376,17 @@ leave the lane and its waiting questions behind. It is safe because the
 successor starts at its own template's first state and reconciles the carried
 record, never entering the predecessor's state. The predecessor's variables
 are fitted to the shipped template before the fence, and a required one with
-no value refuses `variables-incompatible` with nothing written.
+no value refuses `variables-incompatible` with nothing written. The record
+and the legs, which the fence copies unchecked, are fitted right after it: a
+row or key the successor's version can't read is moved to
+`coord/set-aside.json`, named in the opener's output and counted in the
+takeover entry, and settled from GitHub and the host. Nothing is
+reinterpreted, and the questions move either way.
+
+A run that has ended is taken over only when it ended `handed_over` naming
+this session. A successor that missed its hand-over's deadline keeps its claim
+in `coord/successor_late`, good only while the run is live, so a scope its own
+coordinator finished isn't started again.
 
 #### Alternatives Considered
 

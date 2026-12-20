@@ -28,6 +28,11 @@
 # after it landed settles the role first: a change its first run didn't write
 # is written then, and a role-less landed copy given --role gets the row.
 #
+# core_fit_carried, which a takeover runs on what koto's fence copied: every
+# row and key that reads is left as it was, every one that doesn't is moved
+# whole into coord/set-aside.json and named, the record then reads, and a
+# second call changes nothing.
+#
 # Usage: bash skills/coordinate/scripts/state-carry_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -402,6 +407,64 @@ OUT=$(bash "$HERE/state-open.sh" --session "$S" --carry --role manager 2>"$T/err
 eq "  ... run again with --role it reads as carried" "0 carried=$P" "$rc $(printf '%s\n' "$OUT" | grep '^carried=')"
 eq "  ... having written the row, set by the start's --role" "manager|start --role" "$(srole)"
 grep -Eq '^(pr create|pr ready|api --method (POST|DELETE|PUT))' "$GH_DB.calls" && bad "no role write reached GitHub" "$(cat "$GH_DB.calls")" || ok "no role write reached GitHub"
+
+echo "== a fenced record is made readable: core_fit_carried =="
+# What koto's fence copied as it was, with none of core_carry's checks.
+FIT=coordinate-roadmap-fit-20260926T090000Z
+fit() { # the opener's call; its output in $T/fit.out
+    ( PROG=fit SCOPE=roadmap NAME=fit SESSION=$FIT SKIP_CHECKS=0 REPO=$REPO
+      . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+      core_fit_carried "$FIT" ) > "$T/fit.out" 2> "$T/err"
+}
+fkey() { printf '%s' "$2" | koto context add "$FIT" "$1" > /dev/null; }
+fget() { koto context get "$FIT" "$1"; }
+freads() { RS_SESSION=$FIT bash "$HERE/state-read.sh" --session "$FIT" --run > /dev/null 2>&1; echo $?; }
+fnames() { tr ',' '\n' < "$T/fit.out" | sort | tr '\n' ' ' | sed 's/^ *//; s/ *$//'; }
+fseed() {
+    rm -rf "$KOTO_STORE/context/$FIT"
+    seed_session "$FIT" "$(record_json roadmap fit | jq -c --argjson a "$(holding feat-a)" --argjson b "$(holding feat-b '{"unit":"Feature 3"}')" \
+        '.holdings = [$a, $b] | .run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T07:00Z"}]')"
+    log_new "$FIT" "$(roadmap_vars fit)"
+    fkey legs/req-1/work-on '{"request":"req-1","leg":"work-on","topic":"feat-a","state":"open"}'
+    fkey record/entries/000001 '{"n":1,"stamp":"2026-09-26T08:00:00Z","kind":"entry","text":"a note"}'
+}
+fseed; SNAP=$(session_snapshot "$FIT")
+fit; eq "a record that reads: nothing is set aside" "0 " "$? $(cat "$T/fit.out")"
+eq "  ... and no key changes" "$SNAP" "$(session_snapshot "$FIT")"
+
+fseed
+fkey record/holdings "$(fget record/holdings | jq -c '.[1].lane = "plugins"')"
+fkey record/deferrals '{"not":"a list"}'
+fkey record/notes '"later"'
+fkey legs/req-2/work-on '{"request":"another","leg":"work-on"}'
+fkey wait_target '[]'; fkey leg_consumed 'x'
+fkey record/meta "$(fget record/meta | jq -c '.pending = true')"
+A_ROW=$(fget record/holdings | jq -cS '.[0]')
+fit; eq "a record of another shape is fitted" 0 $?
+[ -s "$T/err" ] && cat "$T/err"
+eq "  ... naming everything it set aside" "deferrals:all holdings:feat-b legs/req-2/work-on:all meta:pending notes:all wait_target:all" "$(fnames)"
+eq "  ... each value kept whole" '"plugins" {"not":"a list"} "later" "another" []' \
+    "$(fget coord/set-aside.json | jq -r '(map({(.name + " " + .key): .value}) | add) as $v
+        | [$v["feat-b record/holdings"].lane, $v["all record/deferrals"], $v["all record/notes"], $v["all legs/req-2/work-on"].request, $v["all wait_target"]] | map(tojson) | join(" ")')"
+eq "  ... the row that reads left as it was" "[$A_ROW]" "$(fget record/holdings | jq -cS .)"
+eq "  ... the keys that don't read gone, the rest kept" "legs/req-1/work-on" \
+    "$(for k in record/deferrals record/notes legs/req-1/work-on legs/req-2/work-on wait_target leg_consumed; do koto context exists "$FIT" "$k" && echo "$k"; done)"
+eq "  ... the cut-short write marked over" false "$(fget record/meta | jq -r .pending)"
+eq "  ... and the record reads" 0 "$(freads)"
+SNAP=$(session_snapshot "$FIT"); WAS=$(fnames)
+fit; eq "run again it changes nothing, and says the same" "0 $WAS $SNAP" "$? $(fnames) $(session_snapshot "$FIT")"
+
+# A missing key reads as it does everywhere: a section with no rows.
+fseed; koto context remove "$FIT" record/holdings > /dev/null; koto context remove "$FIT" record/run > /dev/null
+fit; eq "missing sections set nothing aside, and the record reads" "0  0" "$? $(cat "$T/fit.out") $(freads)"
+# Every decision id stays spent when the section can't be read.
+fseed; fkey record/decisions '{"next":7,"entries":[{"decision":"9","ballot":"x"}],"later":1}'
+fit; eq "a decisions section of another shape keeps its next id above every one named" "0 10 []" "$? $(fget record/decisions | jq -rc '"\(.next) \(.entries)"')"
+case ",$(cat "$T/fit.out")," in *,decisions:9,*) ok "  ... naming the entry" ;; *) bad "  ... naming the entry" "$(cat "$T/fit.out")" ;; esac
+# Cut short between the aside key and the record: the next call finishes it.
+fseed; fkey record/holdings "$(fget record/holdings | jq -c '.[1].lane = "plugins"')"; WAS=$(fget record/holdings)
+fit; fkey record/holdings "$WAS"; fit
+eq "a call cut short after the first write is finished by the next, nothing doubled" "0 holdings:feat-b 1" "$? $(cat "$T/fit.out") $(fget coord/set-aside.json | jq length)"
 
 echo "== the flush's retry follows koto's code, not its message =="
 # core_flush_window decides by the `code` of the object koto prints; the

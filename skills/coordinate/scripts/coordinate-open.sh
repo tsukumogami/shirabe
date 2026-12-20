@@ -74,7 +74,11 @@
 # host before the fence and has exited, `absent` when none ran here, and
 # `unobserved` when the old run's session names another host as its last
 # writer (koto's version.json), whose watches no ring here reaches, or a
-# watch found here still runs 5 seconds on. `leg_wake=supported` on koto
+# watch found here still runs 5 seconds on. `set_aside=<section>:<row>,...`
+# follows those two when the copied record held rows or keys this version
+# can't read: each was moved, as it was written, to the new run's
+# coord/set-aside.json before anything else was read or written there
+# (state-write-core.sh, core_fit_carried). `leg_wake=supported` on koto
 # 0.31.0 and later, which follows supersede events when it rings a request's
 # principals, so a leg an earlier member opened wakes the new run's watch;
 # `unsupported` on an older koto, which still takes the run over. The skill
@@ -1286,14 +1290,58 @@ pred_of() {
     h=$("$KOTO" session hierarchy "$1" < /dev/null 2> /dev/null)
     sed -n '/^continues: /{s///p;q;}' <<< "$h"
 }
+# run_live <run>: whether the run is live (coord-log.sh live-session). A read
+# that fails stops the start: an ended run is never taken for a live one.
+run_live() {
+    local all
+    all=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all < /dev/null 2> "$T_ERR")
+    case $? in 0|1) ;; *) read_failed "whether $1 is live couldn't be read" "$T_ERR" ;; esac
+    grep -qxF -- "$1" <<< "$all"
+}
+# run_key <run> <key>: the context key's value, "" when the run has none.
+run_key() { local v; v=$("$KOTO" context get "$1" "$2" < /dev/null 2> /dev/null) && printf '%s' "$v"; }
 # handed_here <run>: <run> dispatched this Claude session as its successor
 # (dispatch-worker.sh --successor kept the session's id in coord/successor_id),
 # so its coordinator has handed it over, whatever that coordinator's own
 # session is still doing. The key is dropped when the hand-over is given up
-# (dispatch-common.sh, dc_successor_unkeep).
+# (dispatch-common.sh, dc_successor_unkeep). A run that has ended counts only
+# when it ended handed over to this session. One whose hand-over passed its
+# deadline names this session in coord/successor_late instead
+# (dc_successor_late) and counts only while it is live: if it ended, its own
+# coordinator finished it (finished_without).
 handed_here() {
     [ -n "$CALLER" ] || return 1
-    [ "$("$KOTO" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$CALLER" ]
+    if [ "$(run_key "$1" coord/successor_id)" = "$CALLER" ]; then
+        [ "$(run_key "$1" outcome)" = handed_over ] || run_live "$1"
+        return
+    fi
+    [ "$(run_key "$1" coord/successor_late)" = "$CALLER" ] && run_live "$1"
+}
+# mine_to_finish <run>: the run was handed to this session, or this session's
+# own takeover of it, or the one that made it, isn't finished. Such a start
+# goes on past a record it can't read whole: the predecessor waits for it, or
+# is fenced already (core_fit_carried sets aside what doesn't read).
+mine_to_finish() {
+    local p
+    [ -n "$CALLER" ] || return 1
+    fence_of "$1"
+    if [ -n "$FENCE" ]; then [ "$FENCE_ACTOR" = "$CALLER" ]; return; fi
+    handed_here "$1" && return 0
+    p=$(pred_of "$1")
+    [ -n "$p" ] || return 1
+    fence_of "$p"
+    [ "$FENCE_BY" = "$1" ] && [ "$FENCE_ACTOR" = "$CALLER" ]
+}
+# finished_without <run>: this session is <run>'s late successor and <run> has
+# ended by its own coordinator's close, so a start here would begin a finished
+# scope again. A run cancelled instead has no outcome, and is carried as any
+# cancelled run is.
+finished_without() {
+    [ -n "$CALLER" ] && [ "$(run_key "$1" coord/successor_late)" = "$CALLER" ] \
+        && [ -n "$(run_key "$1" outcome)" ] && ! run_live "$1"
+}
+refuse_finished() {
+    refuse_takeover run-finished "$1 ended ($(run_key "$1" outcome | tr -cd 'A-Za-z_-')) after this session, its successor, missed the hand-over's deadline: its own coordinator finished it, so there is nothing to take over; nothing was written"
 }
 # await_handed <run>: the predecessor keeps its successor's id only once `niwa
 # dispatch` has returned, and the successor may start before that. While
@@ -1470,7 +1518,15 @@ successor_clear() {
 # record/host, one takeover entry, and record/meta's takeover_done last.
 # Then the result.
 finish_takeover() {
-    local succ=$1 pred=$2 stopped=$3 d
+    local succ=$1 pred=$2 stopped=$3 d aside
+    # First, what the fence copied is made readable: every read and write
+    # below takes the record whole. Before any write names this session, so a
+    # re-run after one cut short comes back here.
+    aside=$( PROG=coordinate-open SESSION=$succ SKIP_CHECKS=0 REPO=${HOST:-}
+        . "$HERE/state-common.sh" && . "$HERE/state-write-core.sh" && core_fit_carried "$succ" ) 2> "$T_ERR" \
+        || takeover_failed "$pred is fenced and $succ holds its record, but what this plugin can't read in it wasn't set aside: $(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)"
+    # The role row went with it: written again below, from what was decided.
+    case ",$aside," in *,run:role,*|*,run:all,*) [ -z "$ROLE_OUT" ] || { ROLE_FIRST=1; ROLE_FROM=; } ;; esac
     if [ "$(meta_field "$succ" driver)" != "$CALLER" ] || [ "$(meta_field "$succ" takeover_done)" = true ]; then
         # The fence carried the predecessor's record/meta whole, its template
         # compat with it; the successor runs this plugin's template, so its
@@ -1514,6 +1570,10 @@ finish_takeover() {
         d=$(mktemp "${TMPDIR:-/tmp}/coordinate-open-entry.XXXXXX") || takeover_failed "a scratch file for $succ's takeover entry couldn't be made"
         printf 'takeover %s: %s continues %s, which it fenced; %s was %s when it was taken over.\n' \
             "$succ" "$succ" "$pred" "$pred" "$([ "$stopped" = yes ] && echo live || echo "not live")" > "$d"
+        # Counts by section, never the rows' own text: the writer refuses an
+        # entry holding what may be just why a row was set aside.
+        [ -z "$aside" ] || printf 'Set aside in coord/set-aside.json, unreadable to this version: %s.\n' \
+            "$(tr ',' '\n' <<< "$aside" | sed 's/:.*//; s/^legs\/.*/legs/' | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }')" >> "$d"
         bash "$HERE/state-entry.sh" --session "$succ" --kind takeover --text-file "$d" > /dev/null 2> "$T_ERR" \
             || { rm -f "$d"; takeover_failed "$succ's takeover entry wasn't written: $(head -c 400 "$T_ERR")"; }
         rm -f "$d"
@@ -1523,8 +1583,10 @@ finish_takeover() {
     [ -n "${WATCH_READ:-}" ] || read_watch "$pred"
     printf 'outcome=continued\npredecessor=%s\nsession=%s\npredecessor_stopped=%s\nwatcher=%s\nleg_wake=%s\n' \
         "$pred" "$succ" "$stopped" "$(watcher_result "$pred")" "$(leg_wake)"
+    [ -z "$aside" ] || printf 'set_aside=%s\n' "$aside"
     bind_leg "$succ"
     guide takeover "$succ"
+    [ -z "$aside" ] || guide takeover-set-aside "$succ"
     role_lines
     join_pred "$succ" "$pred"
     link_route "$succ" "$pred"
@@ -1578,14 +1640,21 @@ takeover() {
     missing=$(koto_takeover_missing)
     [ -z "$missing" ] || refuse_takeover koto-too-old \
         "this koto ($("$KOTO" version < /dev/null 2> /dev/null | head -1)) lacks koto init $missing; the fence a takeover of $pred makes shipped in koto 0.28.0, so it runs on koto 0.28.0 and later; nothing was written and $pred still drives"
-    pd=$(meta_field "$pred" driver) || driver_unread "$pred"
-    pa=$(run_address "$pred") || address_unread "$pred" $?
+    # Both only tell whether the driver still runs, so a run handed here, or
+    # fenced by this session already, goes on without one that doesn't read.
+    pd=$(meta_field "$pred" driver) || { [ "$HANDED" = 1 ] || [ -n "$given" ] || driver_unread "$pred"; }
+    pa=$(run_address "$pred") || { code=$?; [ "$HANDED" = 1 ] || [ -n "$given" ] || address_unread "$pred" "$code"; }
     read_watch "$pred"
     while :; do
         # koto puts a refusal on stdout, so a failed read keeps both streams.
         out=$("$KOTO" status "$pred" < /dev/null 2> "$T_ERR")
         state=$(jq -r '.current_state // empty' <<< "$out" 2> /dev/null)
         [ -n "$state" ] || { printf '%s\n' "$out" >> "$T_ERR"; read_failed "$pred's state couldn't be read" "$T_ERR"; }
+        # It moved between the last read and the fence, and may have ended.
+        if [ $tries -gt 0 ] && [ -z "$given" ] && ! run_live "$pred" && ! handed_here "$pred"; then
+            finished_without "$pred" && refuse_finished "$pred"
+            refuse_takeover predecessor-unstoppable "$pred ended while this start was taking it over; nothing was written. Start again"
+        fi
         [ -n "$given" ] || [ "$HANDED" = 1 ] || jq -e --arg s "$state" '.states | has($s)' "$COMPILED" > /dev/null 2>&1 \
             || compat_refusal "$pred" "$pred is at $state, a state this plugin's coordinate.md doesn't have"
         if dc_session_live "$pred" "$pd" "$pa" > "$T_ERR" 2>&1; then stopped=yes; else stopped=no; fi
@@ -1685,6 +1754,9 @@ takeover() {
 #     while its driver waits for this very session would stop both. That
 #     covers a run on a template this plugin can't drive, and one that ended
 #     handed over before this session started.
+#   - a run this session was handed too late, which its own coordinator then
+#     finished (finished_without), is refused run-finished: carrying it would
+#     start a finished scope again.
 takeover_check() {
     local run=$1 action=$2 code=$3 p stopped rd rt
     fence_of "$run"
@@ -1695,10 +1767,10 @@ takeover_check() {
     p=$(pred_of "$run")
     # The run's driver, read once: a failed read stops the start, never reads
     # as no driver.
-    rd=$(meta_field "$run" driver) || driver_unread "$run"
+    rd=$(meta_field "$run" driver) || mine_to_finish "$run" || driver_unread "$run"
     if [ -n "$p" ]; then
+        rt=$(meta_field "$run" takeover_done) || mine_to_finish "$run" || driver_unread "$run"
         fence_of "$p"
-        rt=$(meta_field "$run" takeover_done) || driver_unread "$run"
         if [ "$FENCE_BY" = "$run" ] && [ -n "$CALLER" ] && [ "$FENCE_ACTOR" = "$CALLER" ]; then
             [ "$rd" = "$CALLER" ] && [ "$rt" = true ] && return 0
             "$KOTO" context exists "$run" koto/superseded-carry-complete < /dev/null > /dev/null 2>&1 || takeover "$p" "$run"
@@ -1720,8 +1792,11 @@ takeover_check() {
         fi
         return 0
     fi
+    # Before driven_by_another, which stops at a coordinator row it can't
+    # read: a run that dispatched this session is another session's.
+    if [ "$code" != several-live ] && [ "$rd" != "$CALLER" ] && handed_here "$run"; then HANDED=1; takeover "$run"; fi
+    if [ "$action" = carry ] && finished_without "$run"; then refuse_finished "$run"; fi
     driven_by_another "$run" || return 0
-    if [ "$action" = carry ] && [ "$code" != several-live ] && handed_here "$run"; then HANDED=1; takeover "$run"; fi
     case "$action:$code" in
         resume:*) takeover "$run" ;;
         carry:several-live) refuse_takeover ambiguous-scope \
@@ -1875,6 +1950,14 @@ read_rows() {
     fi
     rc=$?
     [ $rc -eq 0 ] && jq -e 'type == "array"' <<< "$ROWS" > /dev/null 2>&1 && return 0
+    # A run this session was handed, or whose takeover it already began, is
+    # taken over whatever its record reads as: its role is then the start's
+    # own --role, or asked for.
+    if [ -z "${2:-}" ] && "$KOTO" context get "$1" record/run < /dev/null > /dev/null 2>&1 && mine_to_finish "$1"; then
+        echo "coordinate-open: $1's Run section isn't one this plugin can read, so no role is taken from it" >&2
+        ROWS='[]'
+        return 0
+    fi
     role_unread "$1" "${2:-}" "$rc" "$ROWS"
 }
 # role_is_self <run> [<workspace>]: the change names the run itself: its own
@@ -1966,11 +2049,8 @@ takes_over() {
     fence_of "$1"
     if [ -n "$FENCE" ]; then [ -n "$CALLER" ] && [ "$FENCE_ACTOR" = "$CALLER" ]; return; fi
     [ -n "$CALLER" ] || return 1
-    case "$2" in
-        resume) ;;
-        carry) [ "${3:-}" != several-live ] && handed_here "$1" || return 1 ;;
-        *) return 1 ;;
-    esac
+    if [ "${3:-}" != several-live ] && handed_here "$1" && [ "$(meta_field "$1" driver)" != "$CALLER" ]; then return 0; fi
+    [ "$2" = resume ] || return 1
     p=$(pred_of "$1")
     if [ -n "$p" ]; then
         fence_of "$p"
@@ -2302,6 +2382,8 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     # every path (not_self below and in takeover).
     if [ -n "$OLD" ] && [ "$ACTION" != none ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] \
         && ! takes_over "$OLD" "$ACTION" "$(printf '%s' "$CAND" | jq -r '.code // empty')"; then
+        # Said before the advice below, which would carry the finished run.
+        if [ "$ACTION" = carry ] && finished_without "$OLD"; then refuse_finished "$OLD"; fi
         guide dispatched-self
         usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry joins the new run to $OLD itself)"
     fi

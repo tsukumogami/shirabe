@@ -17,10 +17,12 @@
 # --successor, the one settling rule: the row is `stranded` only when niwa's
 # listing was read and doesn't name the successor, and what the run's context
 # kept about that successor is dropped with it. A successor niwa still lists,
-# or a listing that can't be read, leaves the row as it is and keeps the
-# successor's id, so it can still take the run over later; koto refuses this
-# run's every tick from then on. Either way the deadline is dropped, so the
-# wait ends once.
+# or a listing that can't be read, leaves the row as it is and moves the
+# successor's id to coord/successor_late (dc_successor_late), so it can still
+# take the run over while the run is live, and koto refuses this run's every
+# tick from then on; a run that finishes first answers closed or stopped, and
+# the late successor is refused rather than starting it again. Either way the
+# deadline is dropped, so the wait ends once.
 #
 # Output, key=value lines on stdout, exit 0. `handover=` is one of:
 #   none          no hand-over is waiting; nothing written
@@ -97,6 +99,10 @@ esac
 # The settle above is refused once the run is fenced, but a settle that had
 # nothing to write isn't, so the fence is read again before the wait ends.
 fenced
+case $KIND in
+    still_listed | unread)
+        dc_successor_late "$S" || { fenced; die2 "the successor's id couldn't be moved to coord/successor_late; run this again"; } ;;
+esac
 if "$KOTO" context exists "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1; then
     "$KOTO" context remove "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1 \
         || { fenced; die2 "the hand-over's deadline couldn't be dropped; run this again"; }

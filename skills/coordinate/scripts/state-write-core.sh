@@ -829,6 +829,160 @@ core_carry() {
     [ -z "$crow" ] || printf 'carrier_row=%s\n' "$crow"
 }
 
+# core_fit_carried <session>: make what koto's fence copied into this
+# successor readable here. The fence copies the predecessor's keys as they
+# are, without the checks core_carry makes, and by then the predecessor drives
+# no more, so a record one row of which this version can't read would leave
+# the takeover stuck halfway with the predecessor's questions behind it
+# (tsukumogami/shirabe#2844). Each row and key this version reads stays as
+# written; each one it can't is moved out of the record into the context key
+# coord/set-aside.json, an array of {key, name, value}, never dropped and never
+# reinterpreted:
+#   - a section's row that state-schema.jq refuses, alone or beside the rows
+#     kept before it (an unknown column, a value of another shape, a missing
+#     required cell), and a holding's malformed pushed_head by itself;
+#   - a section that isn't a list, and a record/ key this version doesn't
+#     know. A decisions section keeps a `next` above every id it named;
+#   - a leg key that isn't the object dispatch-common.sh's dc_leg_put writes,
+#     and a wait_target wait-target.sh can't read, with leg_consumed.
+# An absent cell the schema lets be blank reads as blank, and an absent
+# section as one with no rows, as everywhere. record/meta gets this scope, a
+# `written` time and `pending: false` when it lacks them: no writer is left to
+# finish a write the fence cut short, and `meta:pending` says the last one may
+# be half made. The entries, the rotation, the reasoning, the brief input and
+# telemetry/ are left alone: their readers take each as it stands.
+# The set-aside key is written first and record/meta last, so one cut short is
+# finished by the next call, which keeps what the first set aside. Prints
+# everything set aside for this session, `<section>:<name>` comma-separated,
+# or nothing. Only coordinate-open.sh calls it. Exits 12 another writer holds
+# the record; 65 the record still doesn't read; 11 a write failed; 2 a read
+# failed.
+core_fit_carried() {
+    local s=$1 d k n=0 p
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-fit.XXXXXX") || lib_die2 "mktemp failed"
+    core_lock "$s"
+    : > "$d/keys"
+    for p in record/ legs/ wait_target coord/set-aside.json; do
+        rs_list "$s" "$p" "$d/list" && jq -r '.[] | select(test("^record/(entries|posted|archive)/") | not)' "$d/list" >> "$d/keys" \
+            || { rm -rf "$d"; lib_die2 "cannot list session $s's $p keys"; }
+    done
+    : > "$d/all"
+    while IFS= read -r k; do
+        "$KOTO" context get "$s" "$k" < /dev/null > "$d/v" 2> "$d/k.err" || { rm -rf "$d"; lib_die2 "cannot read $k: $(lib_scrub < "$d/k.err")"; }
+        jq -c -Rs --arg k "$k" '{key: $k, value: (. as $t | try fromjson catch $t)}' "$d/v" >> "$d/all" || { rm -rf "$d"; lib_die2 "jq failed"; }
+    done < "$d/keys"
+    jq -c -s -L "$HERE" --arg kind "$SCOPE" --arg name "$NAME" --arg now "$(lib_now)" --arg secs "$RS_SECTIONS" '
+        include "state-schema";
+        def base: {scope: {kind: $kind, name: $name}, written: $now};
+        def good: try (normalize_state([]) | true) catch false;
+        def bare($f): if $f == "holdings" then map(if type == "object" then del(.pushed_head, .identity) else . end) else . end;
+        def reads($f): . as $v | base + {($f): ($v | bare($f))} | good;
+        def rowname($f): (if type == "object"
+            then [{holdings: (.worker // .unit), run: .key, standing: .standing, work: .item, decisions: .decision,
+                   deferrals: .deferral, side_effects: .action, reversals: .reversed, holds: .on}[$f] | strings, (numbers | tostring)][0]
+            else null end) // "";
+        # A row list, each row kept when it reads beside those kept before it.
+        def fit_rows($f; reads_with): . as $rows
+            | reduce range(length) as $i ({keep: [], drop: []};
+                ($rows[$i]) as $r
+                | (if $f == "holdings" and ($r | type) == "object" and ($r | has("pushed_head"))
+                       and ($r.pushed_head // "" | type == "string" and test("^([0-9a-f]{40})?$") | not)
+                   then {row: ($r | del(.pushed_head)), part: $r.pushed_head} else {row: $r} end) as $c
+                | (.keep + [$c.row]) as $try
+                | if ($try | reads_with)
+                  then .keep = $try | if $c | has("part") then .drop += [{name: "\($r | rowname($f)).pushed_head", value: $c.part}] else . end
+                  else .drop += [{name: (($r | rowname($f)) | if . == "" then "row\($i + 1)" else . end), value: $r}] end);
+        def ids: [.. | objects | .decision? | (numbers, (strings | select(test("^[0-9]{1,6}$")) | tonumber))];
+        def fit_decisions: . as $d
+            | ([$d | if type == "object" then .next else empty end | numbers | floor | select(. < 1000000)] + [$d | ids[] + 1] + [1] | max) as $next
+            | ([$d | if type == "object" then .entries else empty end | arrays][0] // []) as $rows
+            | ($rows | fit_rows("decisions"; . as $e | base + {decisions: {next: $next, entries: $e}} | good)) as $f
+            | ({next: $next, entries: $f.keep}) as $plain
+            | if ($d | type) != "object" then {value: $plain, drop: [{name: "all", value: $d}]}
+              else ($plain + ($d | with_entries(select(.key == "archived" or .key == "kept")))) as $whole
+                | (if base + {decisions: $whole} | good then $whole else $plain end) as $value
+                | {$value, drop: ($f.drop + (if ($value | del(.entries)) == ($d | del(.entries)) then []
+                    else [{name: "fields", value: ($d | del(.entries))}] end))} end;
+        ($secs | split(" ") | map(split(":") | {("record/" + .[1]): .[0]}) | add) as $field
+        | (map({(.key): .value}) | add // {}) as $in
+        | reduce (.[] | select(.key != "coord/set-aside.json")) as $k ({set: {}, drop: [], aside: []};
+            $k.key as $key | $k.value as $v | $field[$key] as $f
+            | if $f == "decisions" then
+                (if $v | reads($f) then . else ($v | fit_decisions) as $r
+                    | .set[$key] = $r.value | .aside += [$r.drop[] | . + {key: $key}] end)
+              elif $f != null then
+                (if ($v | type) != "array" then .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}]
+                 elif ($v | reads($f)) and ($f != "holdings"
+                     or all($v[]; (.pushed_head // "") | type == "string" and test("^([0-9a-f]{40})?$"))) then .
+                 else ($v | fit_rows($f; reads($f))) as $r
+                    | .set[$key] = $r.keep | .aside += [$r.drop[] | . + {key: $key}] end)
+              elif $key == "record/meta" then
+                (if ($v | type) == "object" then $v else {} end) as $m
+                | ($m + {scope: base.scope, pending: false}
+                    | if (.written | type) == "string" then . else .written = $now end
+                    | if (.standing_used | type) == "number" then .
+                      else .standing_used = ([0] + [$in["record/standing"] | arrays[] | objects | .standing | strings
+                          | select(test("^s[0-9]{1,6}$")) | .[1:] | tonumber] | max) end) as $n
+                | if $n == $v or $n == ({pending: false} + $m + {standing_used: $n.standing_used}) then .
+                  else .set[$key] = $n
+                    | .aside += [(if ($v | type) != "object" then {name: "all"} elif $m.scope != $n.scope then {name: "scope"}
+                          elif $m.pending == true then {name: "pending"} else {name: "fields"} end) + {key: $key, value: $v}] end
+              elif $key == "record/host" then
+                (if ($v | type) == "object" then . else .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}] end)
+              elif $key == "record/rotation" or $key == "record/reasoning" then .
+              elif $key | startswith("record/") then .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}]
+              elif $key | test("^legs/[^/]+/[^/]+$") then
+                ($key | split("/")) as $n
+                | (if ($v | type) == "object" and $v.request == $n[1] and $v.leg == $n[2]
+                       and ($v.state // "" | type == "string" and test("^(open|taken|spent|replaced|releg-pending|relegged|unwatchable)$"))
+                       and all($v | (.topic, .child, .rebriefed, .opened, .harness_id, .dispatch_id, .origin_answer); . == null or type == "string")
+                   then . else .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}] end)
+              elif $key == "wait_target" then
+                (if ($v | type) == "object" and ($v.path | type) == "string"
+                       and ($v.path != "leg" or (($v.request | type == "string" and test("^[a-z0-9_][a-z0-9_-]{0,63}$"))
+                            and ($v.leg | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$"))))
+                   then . else .drop += ["leg_consumed", $key] | .aside += [{key: $key, name: "all", value: $v}] end)
+              else . end)
+        | . as $out
+        # Every section together, as a reader takes them.
+        | if (reduce ($field | to_entries[]) as $e (base;
+                ($out.set[$e.key] // (if ($out.drop | index($e.key)) then null else $in[$e.key] end)) as $v
+                | if $v == null then . else .[$e.value] = ($v | if $e.value == "holdings" then bare("holdings") else . end) end) | good)
+          then . else error("the fitted record does not read") end
+        | .all = ([$in["coord/set-aside.json"] | arrays[]] + .aside | unique)
+        | .names = [.all[] | "\(.key | ltrimstr("record/")):\(.name)" | gsub("[^A-Za-z0-9._:#/-]+"; "-") | .[0:96]]' \
+        "$d/all" > "$d/fit" 2> "$d/k.err" \
+        || { echo "$PROG: refused: session $s's carried record couldn't be made readable: $(lib_scrub < "$d/k.err" | head -3)" >&2; rm -rf "$d"; exit 65; }
+    if [ "$(jq '.aside | length' "$d/fit")" != 0 ]; then
+        jq -c '.all' "$d/fit" > "$d/v"
+        core_fit_put "$s" coord/set-aside.json "$d"
+        while IFS= read -r k; do
+            "$KOTO" context exists "$s" "$k" < /dev/null > /dev/null 2>&1 || continue
+            "$KOTO" context remove "$s" "$k" < /dev/null > /dev/null 2> "$d/k.err" \
+                || { echo "$PROG: $k, set aside, couldn't be removed: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
+        done <<EOF
+$(jq -r '.drop[]' "$d/fit")
+EOF
+        while IFS= read -r k; do
+            [ -n "$k" ] || continue
+            jq -c --arg k "$k" '.set[$k]' "$d/fit" > "$d/v"
+            core_fit_put "$s" "$k" "$d"
+        done <<EOF
+$(jq -r '.set | (keys - ["record/meta"])[], (if has("record/meta") then "record/meta" else empty end)' "$d/fit")
+EOF
+    fi
+    core_unlock
+    jq -r '.names | join(",")' "$d/fit"
+    rm -rf "$d"
+}
+# core_fit_put <session> <key> <dir>: core_fit_carried's write of <dir>/v.
+core_fit_put() {
+    "$KOTO" context add "$1" "$2" --from-file "$3/v" < /dev/null > /dev/null 2> "$3/k.err" && return 0
+    echo "$PROG: the write of $2 into $1 failed: $(lib_scrub < "$3/k.err")" >&2
+    rm -rf "$3"
+    exit 11
+}
+
 # core_validate <state-file> [<out>]: the state's JSON checked by
 # state-schema.jq's normalize_state, with the repositories the host can't show
 # public ($PRIVATE), before anything is written; <out>, when given, gets the

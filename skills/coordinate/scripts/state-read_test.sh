@@ -596,6 +596,22 @@ grep -q 'the read of' <<< "$(jq -r .reason "$T/cand.json")" && ok "  ... its rea
 clear_rp; mk "$R1"; log_end "$R1"; mk "$R2"
 eq "an unreadable run older than the newest holder changes nothing" "resume $R2" "$(KOTO_BOUND_ELSEWHERE=$R1 cand)"
 clear_rp
+# A discipline rotation past its end date, handed to this Claude session.
+RO=coordinate-discipline-late-probe-20261001T100000Z ME=0a0b0c0d-0000-4000-8000-000000000001
+late_cand() { CLAUDE_CODE_SESSION_ID=${1-$ME} KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err" | jq -r '"\(.action) \(.session)"'; }
+late_run() { # late_run <key>: the rotation, ended 2026-10-07, with this session's id in <key>
+    rm -rf "$KOTO_STORE/sessions/$RO" "$KOTO_STORE/context/$RO"
+    found_session "$RO" "$(discipline_vars late-probe)" "$HS"
+    jq -c '.scope = {kind: "discipline", name: "late-probe"}' "$T/rec.json" > "$T/ro.json"; session_keys "$RO" "$T/ro.json"
+    jq -nc '{start: "2026-10-01", end: "2026-10-07", host_repo: "acme/widgets", predecessor: null}' | koto context add "$RO" record/rotation
+    printf '{"source":"session","reason":"found"}' | koto context add "$RO" coord/source.json
+    printf '%s' "$ME" | koto context add "$RO" "$1"
+}
+late_run coord/successor_id; eq "an ended rotation handed to this session is its candidate" "resume $RO" "$(late_cand)"
+log_end "$RO"; eq "  ... once the run has ended too" "carry $RO" "$(late_cand)"
+late_run coord/successor_late; eq "  ... after its hand-over's deadline, while the run is live" "resume $RO" "$(late_cand)"
+eq "  ... and for no other session" "none $RO" "$(late_cand 0a0b0c0d-0000-4000-8000-000000000002)"
+log_end "$RO"; eq "  ... but not once that run has ended" "none $RO" "$(late_cand)"
 bash "$RS" --candidate --scope roadmap --name resume-probe --hash abc >/dev/null 2>&1; eq "--candidate refuses a hash that isn't 64 hex" 64 $?
 # The carry's write path: core_carry is called only by the opener.
 eq "only coordinate-open.sh calls core_carry" "" "$(fn_callers "$HERE" core_carry '^coordinate-open\.sh$')"

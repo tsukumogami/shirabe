@@ -119,9 +119,20 @@
 #
 #   dc_successor_unkeep <session>
 #       Drops what the run's context keeps about its successor
-#       (coord/successor_id, coord/successor and the hand-over's deadline,
-#       DC_HANDOVER_KEY), so a later close doesn't name a successor that is
-#       gone. Returns 1 when a key couldn't be dropped.
+#       (coord/successor_id, coord/successor, the hand-over's deadline,
+#       DC_HANDOVER_KEY, and coord/successor_late), so a later close doesn't
+#       name a successor that is gone. Returns 1 when a key couldn't be
+#       dropped.
+#
+#   dc_successor_late <session>
+#       The successor didn't come in time, but may still: moves its id from
+#       coord/successor_id to coord/successor_late and drops coord/successor.
+#       The run's own close then answers closed or stopped, not handed_over,
+#       while a successor that does come can still take the run over as long
+#       as the run hasn't ended (coordinate-open.sh, handed_here). The new key
+#       is written before the old ones are dropped, so one cut short names the
+#       successor in both and the next call finishes it. Nothing to move is
+#       not a failure. Returns 2 when koto refuses a read or a write.
 #
 #   dc_handover_arm <session>
 #   dc_handover_by <session>
@@ -618,11 +629,24 @@ dc_handover_by() {
 
 dc_successor_unkeep() {
     local k n=${KOTO:-koto} rc=0
-    for k in coord/successor_id coord/successor "$DC_HANDOVER_KEY"; do
+    for k in coord/successor_id coord/successor coord/successor_late "$DC_HANDOVER_KEY"; do
         "$n" context exists "$1" "$k" </dev/null >/dev/null 2>&1 || continue
         "$n" context remove "$1" "$k" </dev/null >/dev/null 2>&1 || rc=1
     done
     return $rc
+}
+
+dc_successor_late() {
+    local k id n=${KOTO:-koto}
+    for k in coord/successor_id coord/successor; do
+        "$n" context exists "$1" "$k" </dev/null >/dev/null 2>&1
+        case $? in 0) ;; 1) continue ;; *) return 2 ;; esac
+        if [ "$k" = coord/successor_id ]; then
+            id=$("$n" context get "$1" "$k" </dev/null 2>/dev/null) && [ -n "$id" ] || return 2
+            printf '%s' "$id" | "$n" context add "$1" coord/successor_late >/dev/null 2>&1 || return 2
+        fi
+        "$n" context remove "$1" "$k" </dev/null >/dev/null 2>&1 || return 2
+    done
 }
 
 dc_successor_settle() {

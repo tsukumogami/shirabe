@@ -434,7 +434,9 @@ successor, its context key `coord/handover_by` holds the deadline in epoch
 seconds (30 minutes after the launch was confirmed): `dispatch-worker.sh
 --successor` writes it, `wait-watch.sh` ends its wait then, and
 `handover-settle.sh` settles the row and drops it. A row written `stranded`
-also drops `coord/successor` and `coord/successor_id`. `--successor clear --by <who>`
+also drops `coord/successor` and `coord/successor_id`. A successor that is
+late but not known to be gone has its id moved to `coord/successor_late`,
+which lets it take the run over only while the run is live. `--successor clear --by <who>`
 removes the row; the successor's opener runs it when it takes the run over
 with `--dispatched-by` naming the run in the row's Set by, and any other
 takeover keeps the row, carried with the rest of the record.
@@ -1247,6 +1249,13 @@ the scope's live one or after a `koto next --to` (10), when the state changed
 since it was read (12), or when it changes a section its writer doesn't own
 (65). A person reads the keys through koto's session view, `koto context get
 <session> <key>`.
+
+What a takeover copied that the new run's version can't read is moved out of
+the record into `coord/set-aside.json`, an array of `{key, name, value}`
+(`core_fit_carried` in `state-write-core.sh`): rows `state-schema.jq` refuses,
+`record/` keys it doesn't know, malformed leg keys and a malformed
+`wait_target`. No reader takes it for state; the successor settles each item
+from GitHub and the host.
 
 Two more things live only in the session. `record/host` holds host facts, never
 sent to GitHub: where the crash set's files are

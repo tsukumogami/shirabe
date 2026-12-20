@@ -29,12 +29,23 @@
 #      successor's id, and says what to report; the run ticks on; the stranded
 #      successor turning up at another compat number is refused with nothing
 #      written;
-#   6. a listing that fails, or hangs, leaves the row dispatched and the id in
-#      place, as does a successor still listed; the run drives on, and the
-#      late successor then takes it over, after which the predecessor's next
-#      tick and its worker dispatch are refused, niwa never called;
+#   6. a listing that fails, or hangs, leaves the row dispatched and keeps the
+#      id as coord/successor_late, as does a successor still listed; the run
+#      drives on, and the late successor then takes it over, after which the
+#      predecessor's next tick and its worker dispatch are refused, niwa never
+#      called;
 #   7. a template that requires a variable the run has none of is refused
-#      before the fence: the run isn't superseded and still ticks.
+#      before the fence: the run isn't superseded and still ticks;
+#   8. a run whose hand-over expired and which then ended by its own close,
+#      stopped or with its scope complete: the late successor is refused
+#      run-finished, with no run opened and nothing written;
+#   9. the successor's start run twice: the second resumes the run the first
+#      made, its record, entries, legs and question as they were;
+#  10. a run at another compat number whose record and keys differ in shape
+#      from this version's (a row with an unknown column, an unknown section,
+#      a leg and a wait target of another shape, a write cut short): it is
+#      taken over, the question carried, each thing that doesn't read named in
+#      set_aside= and kept in coord/set-aside.json, and the rest kept.
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
@@ -315,16 +326,17 @@ if wanted 6 && hrun late; then
     successor late-successor-1
     expire "$A"; : > "$NS/list-fail"
     eq "6: a listing that fails strands nothing" "handover=unread topic=late-successor-1 dispatched late-successor-1 $TODAY $B_ID" \
-        "$(settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_id)"
+        "$(settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_late)"
+    eq "6: ... and the run no longer reads as handed over" "" "$(kctx "$A" coord/successor_id)$(kctx "$A" coord/successor)"
     expire "$A"; rm -f "$NS/list-fail"; : > "$NS/list-hang"
     SECONDS=0
     eq "6: a listing that hangs strands nothing" "handover=unread topic=late-successor-1 dispatched late-successor-1 $TODAY $B_ID" \
-        "$(DC_LIST_SECS=2 settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_id)"
+        "$(DC_LIST_SECS=2 settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_late)"
     [ "$SECONDS" -lt 45 ] && ok "6: ... and is given up on" || bad "6: ... and is given up on" "${SECONDS}s"
     expire "$A"; rm -f "$NS/list-hang"
     eq "6: a successor still listed is named, and keeps its claim" \
         "handover=still_listed topic=late-successor-1 session=late_successor_1-""1a2b3c4d dispatched late-successor-1 $TODAY $B_ID" \
-        "$(settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_id)"
+        "$(settle "$A" | head -1) $(succ_value "$A") $(kctx "$A" coord/successor_late)"
     st=$(at --with-data '{"event":"quiet"}')
     [ -n "$st" ] && ok "6: the predecessor drives on (quiet, to $st)" || bad "6: the predecessor drives on" "$(cat "$T/tick.err")"
     opener_from late "$B_ID" --dispatched-by "$A"
@@ -342,6 +354,109 @@ if wanted 7 && hrun needs; then
     S=$A WD=$T/work
     st=$(at --with-data '{"event":"quiet"}')
     [ -n "$st" ] && ok "7: ... and the run still ticks (quiet, to $st)" || bad "7: ... and the run still ticks" "$(cat "$T/tick.err")"
+fi
+
+# ---- 8. the run finishes after its deadline, then the late successor comes ----------------
+# late_claim <run>: its hand-over expires with the successor still listed.
+late_claim() { expire "$1"; settle "$1" | head -1 | cut -d' ' -f1; }
+runs_of() { (cd "$WD" && koto session list 2>/dev/null) | grep -o "coordinate-roadmap-$1-[0-9TZ]*" | sort -u; }
+# finished_refused <label> <name> <run>: the late successor is refused, with
+# no run opened, the finished one not fenced, and its context as it was.
+finished_refused() {
+    local before ctx
+    before=$(runs_of "$2"); ctx=$(cd "$WD" && koto context list "$3" 2>/dev/null)
+    opener_from "$2" "$B_ID" --dispatched-by "$3"
+    eq "$1: the late successor is refused, the run finished" "1 run-finished " "$((ORC != 0)) $(line reason) $SB"
+    eq "$1: ... with no run opened, and the finished one neither fenced nor written" "$before||$ctx" \
+        "$(runs_of "$2")|$(superseded_by "$3")|$(cd "$WD" && koto context list "$3" 2>/dev/null)"
+    opener_from "$2" "$B_ID"
+    eq "$1: ... and so it is without --dispatched-by" "1 run-finished " "$((ORC != 0)) $(line reason) $SB"
+}
+if wanted 8 && hrun finished; then
+    A=$S
+    successor finished-successor-1
+    eq "8: the hand-over expires with its successor still listed" "handover=still_listed" "$(late_claim "$A")"
+    at --with-data '{"event":"end"}' > /dev/null
+    eq "8: the run's own end is a stop, not a hand-over" stopped "$(kctx "$A" outcome)"
+    finished_refused 8 finished "$A"
+fi
+if wanted 8 && hrun complete; then
+    A=$S
+    successor complete-successor-1
+    late_claim "$A" > /dev/null
+    # Every milestone done: the run closes its roadmap, its scope complete.
+    db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-complete.md"] |= sub("\\*\\*Status:\\*\\* In progress"; "**Status:** Done")'
+    st=$(at --with-data '{"event":"quiet"}'); n=0
+    while [ $n -lt 8 ]; do
+        case "$st" in
+            reconcile) st=$(at --with-data '{"reconciled":"reported"}') ;;
+            roadmap_close_step) st=$(at --with-data '{"step":"closed"}') ;;
+            done_*) break ;;
+            *) st=$(at) ;;
+        esac
+        n=$((n + 1))
+    done
+    eq "8: a run whose roadmap is done ends closed" closed "$(kctx "$A" outcome)"
+    finished_refused 8 complete "$A"
+fi
+
+# ---- 9. taking over twice ------------------------------------------------------------------
+if wanted 9 && hrun twice; then
+    A=$S
+    successor twice-successor-1
+    opener_from twice "$B_ID" --dispatched-by "$A"
+    eq "9: the successor takes the run over" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
+    FIRST=$SB
+    # rec <run>: what the record holds, the time of its last write aside.
+    rec() { (cd "$T/work2" && session_record "$1" | jq -cS 'del(.written)'; koto context list "$1" --prefix record/entries/; koto context list "$1" --prefix legs/) 2>/dev/null; }
+    WAS=$(rec "$FIRST"); RUNS=$(runs_of twice)
+    opener_from twice "$B_ID" --dispatched-by "$A"
+    eq "9: the same start again resumes the run it made" "0 resumed $FIRST" "$ORC $(line outcome) $SB"
+    eq "9: ... with the record, its entries and its legs as they were, and no new run" "$WAS|$RUNS" "$(rec "$FIRST")|$(runs_of twice)"
+    if [ -n "$LQ" ]; then
+        (cd "$T/work2" && "$SHIRABE_BIN" question pending --in "$FIRST") > "$T/qp.json" 2>"$T/q.err"
+        eq "9: ... and the question still listed once" 1 "$(jq -r --arg q "$LQ" '[.questions[]? | select(.identity == $q)] | length' "$T/qp.json")"
+    fi
+fi
+
+# ---- 10. a run whose state this version can't read whole -----------------------------------
+if wanted 10 && from_other hrun shape; then
+    A=$S
+    from_other successor shape-successor-1
+    raw() { (cd "$WD" && koto context add "$A" "$1" > /dev/null); } # raw <key>: stdin as it is
+    kctx "$A" record/run | jq -c 'map(if .key == "cap" then . + {unit: "workers"} else . end)' > "$T/rows.json"
+    raw record/run < "$T/rows.json"
+    jq -nc --argjson a "$(holding kept-1 '{"unit":"MV1"}')" --argjson b "$(holding moved-1 '{"unit":"MV2"}')" \
+        '[$a, ($b + {lane: "plugins"}), ($a + {worker: "head-1", unit: "MV3", pushed_head: {sha: "abc"}})]' | raw record/holdings
+    printf '[{"note":"from a later version"}]' | raw record/notes
+    printf '["req-old","work-on"]' | raw legs/req-old/work-on
+    jq -nc '{request: "req-new", leg: "work-on", topic: "kept-1", state: "open"}' | raw legs/req-new/work-on
+    printf '{"path":"leg","request":7}' | raw wait_target
+    kctx "$A" record/meta | jq -c '.pending = true | del(.standing_used)' > "$T/meta.json"
+    raw record/meta < "$T/meta.json"
+    (cd "$T/work2" && bash "$PS/state-read.sh" --session "$A" --run > /dev/null 2>&1)
+    eq "10: the old run's record doesn't read here" 1 "$(($? != 0))"
+    opener_from shape "$B_ID" --dispatched-by "$A"
+    eq "10: the successor takes it over all the same" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
+    [ "$ORC" = 0 ] || cat "$T/open.err"
+    lane_carried 10
+    ASIDE=$(line set_aside | tr ',' '\n' | sort | tr '\n' ' ')
+    eq "10: ... naming each thing it couldn't use" \
+        "holdings:head-1.pushed_head holdings:moved-1 legs/req-old/work-on:all meta:pending notes:all run:cap wait_target:all " "$ASIDE"
+    AS=$(cd "$T/work2" && koto context get "$SB" coord/set-aside.json 2>/dev/null)
+    eq "10: ... and keeping each as it was written" "plugins workers req-old" \
+        "$(jq -r '[(.[] | select(.name == "moved-1") | .value.lane), (.[] | select(.name == "cap") | .value.unit), (.[] | select(.key | startswith("legs/")) | .value[0])] | join(" ")' <<< "$AS")"
+    SR=$(cd "$T/work2" && session_record "$SB")
+    eq "10: ... what did read is kept as it was" "kept-1,head-1 the human" \
+        "$(jq -r '([.holdings[].worker] | join(",")) + " " + ([.run[] | select(.key == "reports-to") | .value][0])' <<< "$SR")"
+    eq "10: ... the leg that reads too, and the one that doesn't is gone" '["legs/req-new/work-on"]' \
+        "$(cd "$T/work2" && koto context list "$SB" --prefix legs/ 2>/dev/null | jq -c .)"
+    eq "10: the new run's record reads whole" 0 "$(cd "$T/work2" && bash "$PS/state-read.sh" --session "$SB" --run > /dev/null 2>"$T/r.err"; echo $?)"
+    grep -q 'coord/set-aside.json' "$T/open.err" <(printf '%s' "$OUT") && ok "10: ... and the start says where they are and what to do" || bad "10: ... and the start says where they are and what to do" "$OUT"
+    eq "10: ... the predecessor's own copy untouched" '"plugins"' "$(kctx "$A" record/holdings | jq -c '.[1].lane')"
+    eq "10: the run goes on to reconcile" reconcile "$(S=$SB WD=$T/work2; st=$(at); n=0; while [ "$st" != reconcile ] && [ $n -lt 6 ]; do st=$(at); n=$((n + 1)); done; echo "$st")"
+    opener_from shape "$B_ID" --dispatched-by "$A"
+    eq "10: a second start resumes it, setting nothing more aside" "0 resumed $AS" "$ORC $(line outcome) $(cd "$T/work2" && koto context get "$SB" coord/set-aside.json 2>/dev/null)"
 fi
 
 echo; echo "handover-deadline engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

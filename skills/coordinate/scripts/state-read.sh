@@ -498,11 +498,17 @@ rs_migrated() {
 # rs_handed_to_caller <session>: <session> dispatched this Claude session
 # (CLAUDE_CODE_SESSION_ID) as its successor (coord/successor_id), holds no
 # record/reasoning (its rotation wasn't closed). Whether it is still live is
-# judged below, as for any candidate.
+# judged below, as for any candidate. A successor that came after the
+# hand-over's deadline (coord/successor_late) counts only while the run is
+# live.
 rs_handed_to_caller() {
-    local k=${KOTO:-${KOTO_BIN:-koto}} id=${CLAUDE_CODE_SESSION_ID:-}
+    local k=${KOTO:-${KOTO_BIN:-koto}} id=${CLAUDE_CODE_SESSION_ID:-} slug
     [[ $id =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || return 1
-    [ "$("$k" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$id" ] || return 1
+    if [ "$("$k" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" != "$id" ]; then
+        [ "$("$k" context get "$1" coord/successor_late < /dev/null 2> /dev/null)" = "$id" ] || return 1
+        slug=${1#coordinate-}
+        bash "$HERE/coord-log.sh" live-session --scope-slug "${slug%-*}" --all 2> /dev/null | grep -xF -- "$1" > /dev/null || return 1
+    fi
     ! "$k" context exists "$1" record/reasoning < /dev/null > /dev/null 2>&1
 }
 rs_resume_candidate() {
