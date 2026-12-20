@@ -3,7 +3,7 @@
 # does its word arrive?
 #
 # Usage:
-#   parent-read.sh [--session S]
+#   parent-read.sh
 #   parent-read.sh --from-detail FILE
 #
 # The parent's address comes from niwa's check answer, never from a brief or
@@ -51,17 +51,14 @@ set -uo pipefail
 
 PROG=parent-read
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= FROM=
+FROM=
 usage() { sed -n '/^# Usage:/,/^# The parent/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
     case "$1" in
-        --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --from-detail) [ $# -ge 2 ] && [ -n "$2" ] || usage; FROM=$2; shift 2 ;;
         *) usage ;;
     esac
 done
-[ -z "$SESSION" ] || [ -z "$FROM" ] || usage
-[ -z "$SESSION" ] || [[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
 die2() { echo "$PROG: $*" >&2; exit 2; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/parent-read.XXXXXX") || die2 "cannot make a temporary directory"
@@ -73,8 +70,8 @@ if [ -n "$FROM" ]; then
 else
     # shellcheck source=dispatch-common.sh
     . "$HERE/dispatch-common.sh" || die2 "cannot load dispatch-common.sh"
-    # The session isn't passed on: the parent is in the check answer, and the
-    # record's narrowing rows aren't needed for it.
+    # No session is passed to the posture read: the parent is in the check
+    # answer, and the record's narrowing rows aren't needed for it.
     if ! dc_with_deadline "${PARENT_READ_SECONDS:-15}" dc_tree bash "$HERE/posture-read.sh" --no-seal --detail "$T/detail.json" \
             < /dev/null > /dev/null 2> "$T/read.err" || ! [ -s "$T/detail.json" ]; then
         echo '{"grant_check": {"lookup": "failed", "why": "the posture read failed or ran past its bound"}}' > "$T/detail.json"

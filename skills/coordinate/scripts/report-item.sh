@@ -37,7 +37,8 @@
 #            parent-read.sh names (`parent <address>`, `the parent (no
 #            recorded address)` or, for a parentless session, `the person
 #            running the sessions`), and to lib_escalation_target's seat
-#            when niwa gave no answer
+#            when niwa gave no answer. That add asks niwa each time
+#            (parent-read.sh, bounded at 15 seconds); --for skips the ask
 #   at       when the item was added, UTC (YYYY-MM-DDTHH:MM:SSZ)
 #
 # add appends one item and prints `added`; an item with the same kind, step,
