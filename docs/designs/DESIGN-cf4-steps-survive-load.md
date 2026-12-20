@@ -319,7 +319,7 @@ scripts:
 | Step | Script | Calls today | Calls after |
 |------|--------|-------------|-------------|
 | `pick_facts`, five open units | `pick-facts.sh` | 36: koto 27, GitHub 3, niwa 1, Claude Code 5 | 19: koto 16, GitHub 2, niwa 1 |
-| `land`, unit on a roadmap without milestones | `land-check.sh` | 37: koto 32, GitHub 5 | 16: koto 12, GitHub 4 |
+| `land`, unit on a roadmap without milestones | `land-check.sh` | 37: koto 32, GitHub 5 | 19: koto 15, GitHub 4 |
 | `verify_board`, two workflow runs | `board-record.sh` | 21: koto 13, GitHub 8 | 13: koto 6, GitHub 7 |
 
 Where a grant lookup applies, `land` makes one more call, to niwa, before and
@@ -773,9 +773,9 @@ Deliverables:
 - the next compatibility number after main's in `coordinate.compat.json`
 - the suite for the tick's ceiling, and one that compares the waiting state's
   transitions with main's
-- `references/default-action-conversion.md` and the coordinate skill's
-  `MAINTAINING.md`, which today say that a failing action exits non-zero and that
-  a state doesn't show its own capture
+- `references/default-action-conversion.md`, which today says that a failing
+  action exits non-zero and that a state doesn't show its own capture, and the
+  coordinate skill's `MAINTAINING.md`
 - evals for the held step
 
 #### Phase 7: The manager's commands
