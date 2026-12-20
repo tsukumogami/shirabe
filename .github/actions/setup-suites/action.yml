@@ -2,20 +2,25 @@ name: Set up the suite tools
 description: >-
   Install what a job needs before it runs a suite list: jq, the pinned yq,
   the Rust toolchain, the cargo cache, the shirabe binary built from the
-  checkout, tsuku, the newest koto, and other tsuku tools. Each is behind an
-  input and off by default.
+  checkout, tsuku, koto (held at one release for now), and other tsuku tools.
+  Each is behind an input and off by default.
 
 # The one copy of the setup steps the suite jobs share. Each tool is an
 # input, so a job asks for what its suites need and nothing else.
 #
-# Run after actions/checkout: the shirabe build, the koto install (which
-# reads .tsuku.toml) and the floor assertion all read the checkout.
+# Run after actions/checkout: the shirabe build and the floor assertion read
+# the checkout.
+#
+# koto is held at the release KOTO_RELEASE names below, not the newest one:
+# see the comment on the "Install koto" step for why and until when. Where a
+# workflow's comment or step name says this action installs the newest koto,
+# that is what it does once the hold is gone.
 #
 # Once per job. tsuku and koto are installed at most once in a job however
 # often the action runs there: the first install exports a marker through
 # GITHUB_ENV (SHIRABE_CI_TSUKU, SHIRABE_CI_KOTO), and a later run of this
 # action, or of setup-floor-koto, sees it and skips the step. A job that
-# installed the newest koto here can't then install the floor release: one
+# installed koto here can't then install the floor release: one
 # job runs its suites on one koto, and setup-floor-koto refuses the mix.
 #
 # Retried downloads. A command download (the yq fetch with its checksum
@@ -70,7 +75,7 @@ inputs:
     default: 'false'
   koto:
     description: >-
-      Install the newest koto the project manifest (.tsuku.toml) allows, and
+      Install koto at the release the "Install koto" step holds it to, and
       assert it meets the floor.
     required: false
     default: 'false'
@@ -271,21 +276,33 @@ runs:
         command -v tsuku
         echo "SHIRABE_CI_TSUKU=1" >> "$GITHUB_ENV"
 
-    # `tsuku install` with no argument installs the project manifest's tools,
-    # which is the newest koto of the major version shirabe tracks. It lists
-    # recipes through the GitHub API, and the token keeps it off the
-    # anonymous allowance every job on the runner's address shares.
-    - name: Install the newest koto
+    # A temporary hold. In koto 0.59.0, `koto workflows --children` lists
+    # nothing for a batch that was moved aside (tsukumogami/koto#1116), which
+    # fails skills/execute/scripts/retire-stalled_test.sh. The hold comes out
+    # in its own small pull request right after koto v0.59.1 is released,
+    # before anyone upgrades to it and before shirabe#2887 merges, so that
+    # shirabe's main is tested on the koto people are about to run. Taking it
+    # out means dropping KOTO_RELEASE and going back to
+    # `retry_download koto latest tsuku install -y`, which installs the newest
+    # koto .tsuku.toml allows. .tsuku.toml itself stays as it is: an exact
+    # release there would downgrade a newer koto for anyone who runs
+    # `tsuku install` in this repository.
+    #
+    # `tsuku install` lists recipes through the GitHub API, and the token
+    # keeps it off the anonymous allowance every job on the runner's address
+    # shares.
+    - name: Install koto
       if: inputs.koto == 'true' && env.SHIRABE_CI_KOTO == ''
       shell: bash
       env:
+        KOTO_RELEASE: "0.58.0"
         TSUKU_TELEMETRY: "0"
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         . "$GITHUB_ACTION_PATH/retry-download.sh"
-        retry_download koto latest tsuku install -y
-        echo "SHIRABE_CI_KOTO=newest" >> "$GITHUB_ENV"
+        retry_download koto "$KOTO_RELEASE" tsuku install -y "tsukumogami/koto@$KOTO_RELEASE"
+        echo "SHIRABE_CI_KOTO=suites" >> "$GITHUB_ENV"
 
     # The suites skip their engine cases with exit 0 when koto is absent.
     # This fails the job instead, and also when koto is older than the floor.
