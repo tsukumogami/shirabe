@@ -4,8 +4,8 @@
 # branch exists. It stores what it found in the session, where the step's
 # gate reads it, and prints the same lines for the agent to relay.
 #
-# The issue is --issue, else the session's held_issue (scripts/held-issue.sh
-# get). With the setting off, or no issue, nothing runs: held=off, and the
+# The issue is --issue, where a bare #<n> is an issue in this checkout's
+# repository, else the session's held_issue (scripts/held-issue.sh get). With the setting off, or no issue, nothing runs: held=off, and the
 # session's work/held_take reads off. With the setting on:
 #
 #   - The issue is in this checkout's repository (--repo, else `gh repo
@@ -29,9 +29,8 @@
 # fleet can't tell that pull request is its own.
 #
 # Usage:
-#   held-take.sh --session <name> [--issue <owner/repo#n>]
-#                (--branch <branch> | --topic <topic> [--branch <branch>])
-#                [--repo <owner/repo>]
+#   held-take.sh --session <name> [--issue <[owner/repo]#n>]
+#                [--branch <branch>] [--topic <topic>] [--repo <owner/repo>]
 #
 #   --branch  the branch the work is on; defaults to the current branch.
 #   --topic   maps a session/ branch to docs/<topic> (held-lib.sh
@@ -64,12 +63,12 @@ KOTO_CMD="${KOTO_BIN:-koto}"
 say() { printf '%s: %s\n' "$PROG" "$1" >&2; }
 usage() {
     say "$1"
-    echo "usage: held-take.sh --session <name> [--issue <owner/repo#n>] (--branch <branch> | --topic <topic>) [--repo <owner/repo>]" >&2
-    printf 'next=run held-take.sh --session <name> --topic <topic>, or --branch <branch>\n'
+    echo "usage: held-take.sh --session <name> [--issue <[owner/repo]#n>] [--branch <branch>] [--topic <topic>] [--repo <owner/repo>]" >&2
+    printf 'next=run held-take.sh --session <name> --issue <owner/repo#n>, from the branch the work is on\n'
     exit 64
 }
 
-SESSION="" ISSUE="" BRANCH="" TOPIC="" REPO=""
+SESSION="" ISSUE="" BRANCH="" TOPIC="" REPO="" SHORT=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session|--issue|--branch|--topic|--repo)
@@ -112,9 +111,11 @@ if [ -z "$ISSUE" ]; then
         3) ISSUE="" ;;
         *) failed "could not read held_issue from session $SESSION" "check that the session store can read session $SESSION, then run held-take.sh again" ;;
     esac
+elif [[ $ISSUE =~ ^#[1-9][0-9]{0,9}$ ]]; then
+    SHORT=1 # completed below, once the setting says a read is needed
 else
     bash "$TOP/scripts/held-issue.sh" check "$ISSUE" >/dev/null 2>&1 \
-        || usage "--issue must be <owner>/<repo>#<number>"
+        || usage "--issue must be #<number> or <owner>/<repo>#<number>"
 fi
 
 if [ "$SETTING" != held=on ] || [ -z "$ISSUE" ]; then
@@ -129,6 +130,7 @@ if [ -z "$REPO" ]; then
 fi
 [[ $REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] \
     || failed "this checkout's repository read back malformed" "run held-take.sh again with --repo <owner/repo>"
+[ "$SHORT" -eq 0 ] || ISSUE="$REPO$ISSUE"
 ISSUE_REPO=${ISSUE%%#*}
 
 if [ "$ISSUE_REPO" = "$REPO" ]; then
