@@ -154,7 +154,7 @@ edited with small changes, and the waiting state's transitions must not change.
   under ten seconds today. A design that makes every state cost another manager
   turn fixes the tail by slowing the rest.
 - **Platform reach.** koto background runs work only on Linux and macOS and
-  can be disabled per host in `~/.koto/config.toml`.
+  can be disabled per host in koto's own `config.toml`.
 
 ## Considered Options
 
@@ -575,8 +575,9 @@ They carry no seal, since all they can do is hold the state. The
 instruction sits inside the value because the skill's entry file and several
 directives are at their size ceiling.
 
-**Run directory.** `~/.local/state/shirabe/coordinate-runs/<key>/`, mode 0700,
-on this host only. It holds the process id and start time, the current read and
+**Run directory.** `shirabe/coordinate-runs/<key>/` in the user's state directory
+(`$XDG_STATE_HOME`, or `.local/state` in the home directory), mode 0700, on this
+host only. It holds the process id and start time, the current read and
 since when, the script's output and exit code, the wake file and the slots of
 the attempts in flight. The key is the session, the state and the number of the
 entry into the state. A reading gate's key adds the latest evidence, so new
@@ -718,7 +719,8 @@ Deliverables:
 The choice rests on a launcher that finishes inside koto's 30 seconds on a loaded
 host, so this is settled before anything uses it. It takes the sandbox described
 below and the launcher's claim, detach and wait, run by koto on a template of its
-own.
+own. The launcher, its suite and the timing script come first, because they need no
+sandbox.
 
 200 launches are timed at a load average of 25 or more, and the longest is
 recorded beside the load at that moment. A launch is everything the launcher does
@@ -810,6 +812,11 @@ CPUs and 8 GB. The cap is what keeps the load off the host, which gives up at
 most those 4 CPUs while a run lasts. Inside it, a stress tool with many CPU
 workers and one small disk worker is adjusted to hold the load average between 25
 and 35.
+
+The launch measurement needs only koto, `jq`, git, the branch and the stress tool in
+the guest. Its template runs the launcher on a script that sleeps, so it needs no niwa
+instance and no sign-in. The acceptance run needs niwa, Claude Code and `gh` as well,
+and its instances are made inside the guest.
 
 Three things can't be shown there. The load is made by a tool and the sandbox's
 own workers, not by other people's sessions. It falls on 4 CPUs, where the hosts
