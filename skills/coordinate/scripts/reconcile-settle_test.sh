@@ -154,6 +154,14 @@ printf '%s\n' "$DEAD" >"$LOCK"
 DEAD_OUT=$(succ "dispatched succ-one 2026-09-26" no)
 eq "a lock whose process is gone is taken over, the row settled and the lock removed" "0|ok true unlisted gone" \
     "${DEAD_OUT%% |stranded*} $([ -e "$LOCK" ] || echo gone)"
+# A live process whose pid the lock names, but that started after the lock
+# was written: the pid was reused after the owner died, so it owns nothing.
+sleep 60 & REUSED=$!
+printf '%s\n' "$REUSED" >"$LOCK"; touch -t 202001010000 "$LOCK"
+REUSED_OUT=$(succ "dispatched succ-one 2026-09-26" no)
+eq "a lock naming a live process started after it was written is taken over" "0|ok true unlisted gone" \
+    "${REUSED_OUT%% |stranded*} $([ -e "$LOCK" ] || echo gone)"
+kill "$REUSED" 2>/dev/null; wait "$REUSED" 2>/dev/null
 rm -f "$LOCK"
 OUT=$(cd "$SS/root" && DC_RECORD_STATE=/bin/false NIWA="$SS/niwa" bash "$ST" --successor --session coord 2>/dev/null); rc=$?
 eq "a row that can't be read is not verified, exit 0" "0 not_verified successor" "$rc $(printf '%s' "$OUT" | jq -r '"\(.status) \(.kind)"')"

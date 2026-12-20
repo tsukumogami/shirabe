@@ -147,8 +147,10 @@
 #       Takes the lock file, writing this process's pid in it. One whose
 #       owner's pid no longer runs is taken over, and so is one with no pid
 #       once it is over a minute old (its owner died between creating it and
-#       writing). Returns 1 when a live process holds it, with the pid, when
-#       one could be read, in DC_LOCK_OWNER. The caller removes the file.
+#       writing), and one whose pid is now a process that started after the
+#       lock was written (a reused pid). Returns 1 when a live process holds
+#       it, with the pid, when one could be read, in DC_LOCK_OWNER. The caller
+#       removes the file.
 #
 #   dc_successor_pending_msg <run> <row> <listed|unlisted|unread> [<session>]
 #       Prints the one sentence that says what a pending Run `successor` row
@@ -627,14 +629,34 @@ EOF
 # directory, so two runs could both take a mkdir lock. flock isn't on macOS. A
 # lock directory an earlier version left, its pid in `pid` inside, is read the
 # same.
+#
+# A live pid owns the lock only if its process is older than the lock file: a
+# process that started more than two minutes after the file was last written
+# is a reuse of a dead owner's pid, and the lock is taken over. The age is
+# compared in minutes (ps etime against find -mmin), so a slow dispatch that
+# is still running, which wrote the lock after it started, is never taken
+# from. Two takers that find the same dead owner at the same moment can both
+# take the lock: the second's rm removes the first's new lock
+# (dispatch-worker.sh, the per-topic lock, says why that is left as is).
 DC_LOCK_OWNER=""
 dc_lock_take() {
+    local et m
     (set -C && printf '%s\n' "$$" >"$1") 2>/dev/null && return 0
     DC_LOCK_OWNER=$(cat "$1" 2>/dev/null) || DC_LOCK_OWNER=$(cat "$1/pid" 2>/dev/null) || DC_LOCK_OWNER=""
     case "$DC_LOCK_OWNER" in
         '') [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1 ;;
         *[!0-9]*) return 1 ;;
-        *) kill -0 "$DC_LOCK_OWNER" >/dev/null 2>&1 && return 1 ;;
+        *)
+            if kill -0 "$DC_LOCK_OWNER" >/dev/null 2>&1; then
+                et=$(ps -p "$DC_LOCK_OWNER" -o etime= 2>/dev/null | tr -d ' ')
+                m=$(awk -v e="$et" 'BEGIN {
+                        if (e !~ /^([0-9]+-)?[0-9:]+$/) exit 1
+                        d = 0; if (index(e, "-")) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
+                        n = split(e, p, ":"); s = 0
+                        for (k = 1; k <= n; k++) s = s * 60 + p[k]
+                        print int((d * 86400 + s) / 60) + 2 }') || return 1
+                [ -n "$(find "$1" -maxdepth 0 -mmin +"$m" 2>/dev/null)" ] || return 1
+            fi ;;
     esac
     rm -rf "$1"
     (set -C && printf '%s\n' "$$" >"$1") 2>/dev/null
