@@ -163,8 +163,9 @@ One script, `step-run.sh`, goes in front of the real script in a default
 action, in a gate that reads, and in the commands the manager runs. It starts
 the real script detached, once per visit to the state, waits a bounded share of
 the tick, and prints either the script's own result or an unfinished token that
-names the outstanding read. It always exits 0. The state's gate reports an
-unfinished token as pending through `poll:`, so koto tells the manager to wait,
+names the
+outstanding read. In front of an action it always exits 0. The state's gate
+reports an unfinished token as pending through `poll:`, so koto tells the manager to wait,
 and the next evidence-free tick attaches to the same run. Thin stand-ins for
 `gh`, `niwa`, `koto`, `claude` and `git`, first on PATH inside a run, bound each
 read at 90 seconds. Past that the run is marked held, and a later tick makes it
@@ -188,8 +189,9 @@ alternatives would carry koto's background runs as well.
 What the shell supervisor costs, and how each case is settled:
 
 - **A lost run** (a reboot, a kill) is found by its process id and start time,
-  and started again from the top. The scripts that can't be repeated today are
-  reordered so that they can.
+    and started again from the top. The scripts that can't be repeated today are
+  reordered so that they can, with one exception: a worker removal cut between
+  the removal and its result still needs a person, as it does now.
 - **Two ticks at once** are settled by an atomic directory claim. One starts the
   run, the other attaches.
 - **A run left behind** by a cancel, a rewind or a takeover checks that its visit
@@ -248,7 +250,10 @@ bound is the only one and nothing unwinds. Overrides that were capped keep
 their names and accept values up to 90. The reconcile pass loses its `pending:`
 visits except the niwa re-read 30 seconds later, the chain walk loses its
 partial cursor, and the report step always makes its pushed-head write. Waits on
-things outside the host stay, and so do limits on writes.
+things outside the host stay, and so do limits on writes. The telemetry pass in
+`cut-capture.sh` keeps a cap, worked out from its own steps, because nothing
+waits for it; since it now runs outside the tick, it takes a lock so that two
+passes of one session don't overlap.
 
 One bound in one place is what lets a maintainer add a read without measuring
 what is left of a window. It also makes the hold possible: a script whose own
@@ -367,7 +372,8 @@ dead (a lost connection that will never answer) or only very slow.
 
 The stand-in marks the run held and sleeps. Each evidence-free tick touches a
 wake file; the stand-in then starts a fresh attempt beside the one in flight and
-takes whichever answers first, with at most two at a time. Only reads are tried
+takes whichever answers first, with at most two at a time and at least ten
+seconds between starts. Only reads are tried
 again. An unknown subcommand counts as a write, which is named when it is late
 and otherwise left alone.
 
@@ -384,10 +390,10 @@ and otherwise left alone.
 **Chosen: a step runner with bounded stand-ins, on released koto, with the
 30-second budgets and the wasted reads removed.**
 
-Every command in the coordinate template, and every coordinate script the
-manager runs, starts through `step-run.sh`. On a quiet host the script finishes
-within the runner's wait and the tick looks as it does today. On a loaded host
-the wait ends first: the tick returns with the name of the outstanding read and
+Every command in the coordinate template except the verdict gates, and every
+coordinate script the manager runs, starts through `step-run.sh`. On a quiet
+host the script finishes within the runner's wait and the tick looks as it does
+today. On a loaded host the wait ends first: the tick returns with the name of the outstanding read and
 koto's "wait" category, the script goes on outside the tick, and the next tick
 picks up its result. If a read never returns, the same thing happens with a
 token that says the run is held and what it is held on, and the first tick after
@@ -437,7 +443,7 @@ paths below are under `skills/coordinate/scripts/` unless they say otherwise.
 |---|---|---|
 | `action` | every `default_action` that runs a script | starts or attaches, waits, prints the script's output or an unfinished token |
 | `gate` | every command gate that reads through koto, GitHub or niwa and routes on the script's exit code | the same, and exits with the script's code, or the pending code |
-| `note` | a small action added to the nine states that have only gates | prints the gate run's unfinished token, or `clear`, so the directive can name the read |
+| `note` | a small action added to nine of the eleven states that have only gates; the other two, `goal_fit` and `roadmap_close_step`, have no reading gate | prints the gate run's unfinished token, or `clear`, so the directive can name the read |
 | `ready` | `leg_pick`, which routes on a stored value and not on a token | pending while the capture is unfinished, 0 otherwise |
 
 It can also be sourced, which gives the manager's scripts the function that
@@ -483,7 +489,8 @@ command and isn't touched. The template's structure changes, so
 is carried by the start that the compatibility check already does.
 
 **Reordered scripts.** Seven scripts can't be run again safely today. Each is
-changed so that a repeat finishes what the first run left:
+changed so that a repeat finishes what the first run left, or so that its work
+isn't taken for abandoned:
 
 | Script | What a repeat does after the change |
 |---|---|
@@ -494,6 +501,13 @@ changed so that a repeat finishes what the first run left:
 | `land-merge.sh` | reports a pull request that is already merged as landed |
 | `state-holding.sh` | a retire that already happened succeeds |
 | `state-read.sh` | a record lock whose live holder started before the lock was taken stays held however old it is; today it goes stale after 300 seconds |
+
+**Record writes** keep their present path, which was checked against a hold. A
+change to the record marks it pending, writes each section as its own key, and
+clears the mark, all under the record's lock. A run that waits in the middle
+keeps the mark and the lock, so nobody reads the half-written record as whole,
+and it finishes the change when it goes on. If the run is lost there, the next
+write sees the mark and rewrites every section, as today.
 
 **Read trimming** follows Decision 3. The result is a committed inventory, one
 row per state with its reads and the deliberate repeats, and a suite that counts
@@ -512,7 +526,7 @@ run-failed <exit code>
 
 `<dependency>` is `github`, `niwa`, `claude`, `holdings-record` or
 `koto-session`; `<read>` is made from the subcommand and its numbers
-(`checks-of-pr-123`). They keep to the characters koto lets into a directive.
+(`checks-of-pr-123`). The tokens keep to the characters koto lets into a directive.
 They carry no seal, since all they can do is hold the state. The
 instruction sits inside the value because the skill's entry file and several
 directives are at their size ceiling.
@@ -521,10 +535,14 @@ directives are at their size ceiling.
 on this host only. It holds the process id and start time, the current read and
 since when, the script's output and exit code, the wake file and the slots of
 the attempts in flight. The key is the session, the state and the number of the
-entry into the state; a gate's key adds the latest evidence, and a manager
-command's is the script, its arguments, its directory and its input. The run
-writes its result last, by rename. A result is handed back once, and the output
-is deleted then. Directories older than seven days are swept.
+entry into the state. A reading gate's key adds the latest evidence, so new
+evidence is judged by a new run and the older one is ended. A manager command's
+key is the session it names, the script, its arguments, its directory and its
+input. It attaches to an unfinished run of the same command whenever that
+started, but takes a finished result only from the state entry the session is
+still in, so a command repeated later in the run never gets an old answer. The
+run writes its result last, by rename. A result is handed back once, and the
+output and input are deleted then. Directories older than seven days are swept.
 
 **Writes to koto from a run.** The run opens a write window on its session
 and flushes it before it records its result, so the next tick, on this host or
@@ -532,16 +550,32 @@ another, sees the writes.
 
 **Visit check.** Before each retry and each write, koto writes included, the
 stand-in reads the session's log file and stops the run unless the log is
-readable, the session isn't cancelled or superseded, and the visit is still the
-latest. A new visit to the state ends older runs, and waits for a write one of
-them still has in flight. A held run ends by itself after 24 hours.
+readable, the session isn't cancelled or superseded, and, for a template command,
+the visit is still the latest. A manager command is checked for the session
+alone, because a teardown agent's work can outlast a state. A change to the
+record that has begun isn't stopped between its keys. A new visit to the state
+ends older runs, and waits for a write one of them still has in flight, so a
+session has one live run per state and gate. A held run ends by itself after 24
+hours.
 
 **No irreversible act on old reads.** Launching a worker, merging a pull request
 and removing a worker (`niwa dispatch`, `gh pr merge`, `niwa destroy`,
 `niwa cleanup`) each follow reads that say the act is allowed: pauses, holds, the
-merge posture, the worker's state. If any read of the run was held before one of
-these, the stand-in ends the run there instead of making the call, and the same
-command starts again from the top with fresh reads.
+merge posture, the worker's state. The stand-in ends the run instead of making
+the call if any of its reads was held, and for a launch or a merge also if the
+run is more than ten minutes old. A removal has no age limit, because archiving a
+worker can take longer than that, and niwa makes its own check for a running
+session and for unsaved work at the moment it removes.
+
+**A run that was ended** is treated like a lost one. The next tick on the visit,
+or the next repeat of the command, starts it again from the top with fresh reads.
+
+**Runs are local to a host.** The claim and the wake file are on one host. After
+a takeover on another host nothing wakes a held run on the first, and if its
+last attempt does answer, the rule above ends it before any of those four calls.
+Between two hosts the scripts rely on what they rely on today: the `dispatching`
+row written before a launch, GitHub's refusal to merge twice, and an instance
+that can only be removed once, on the host that has it.
 
 **Manager commands.** Exit 75 means "not finished": the output names the read
 and says to run the same command again. Any other code is the script's own. A
@@ -593,7 +627,8 @@ attempt answers, and the script carries on. If what is left of it outlasts the
 wait, that tick says `running` and the manager ticks again without a prompt.
 
 *Evidence while a run is out.* koto skips the state's action on an evidence tick
-and runs its gates, so the gate still finds the unfinished token and holds.
+and runs its gates. A verdict gate reads the token the action last printed, finds
+it unfinished, and holds.
 
 ## Implementation Approach
 
@@ -607,7 +642,8 @@ Deliverables:
 
 - `step-run.sh`, `bounded/` and their suites: a forced kill of the launcher, two
   ticks at once, a lost run, a stale visit, a read just under and just over its
-  bound, and a stand-in that never answers for GitHub, niwa and the record
+  bound, a stand-in that never answers for GitHub, niwa and the record, and calls
+  in a shape the stand-in can't parse
 - rows for the new suites in `skills/coordinate/check-skill.tsv`
 
 ### Phase 2: Scripts that can be run again
@@ -619,6 +655,8 @@ Deliverables:
 - the seven reordered scripts, each with a case that cuts it and runs it again
 - a case that stops a dispatch, a merge and a removal just before the call that
   can't be undone, and runs each again
+- a case that holds a change to the record between two of its keys, checks that
+  no reader takes the record for whole, and lets the change finish
 
 ### Phase 3: Budgets
 
@@ -684,31 +722,43 @@ what follows is about that.
 
 **Acting on authority that has lapsed.** A merge, a launch or a removal held
 through an outage could go ahead on a pause, a hold or a worker's state it read
-hours before. So a run that was held doesn't make one of those calls; it ends,
-and the command starts again with fresh reads. `merge-exec.sh` also still merges
-only the commit that was verified. Every write first checks that the session is
-live and the visit current, and a log that can't be read stops the run.
+hours before, and a run that is only slow could do the same over many minutes. So
+a run that was held, or that is more than ten minutes old when it comes to launch
+or merge, doesn't make the call; it ends, and the command starts again with fresh
+reads. `land-merge.sh` still reads the pauses, the holds and the posture again
+just before it merges, and `merge-exec.sh` still merges only the commit that was
+verified. Every write first checks that the session is live, and a log that can't
+be read stops the run.
+
+**Doing it twice.** On one host the atomic claim and the per-session key leave one
+run for a command, and a finished result isn't handed to a later visit. Across
+hosts the runner has no claim, and the guards are the ones the scripts have today;
+a held run left on the first host can't reach an irreversible call.
 
 **Repeating a write by mistake.** Only reads are tried again, and reads are an
 allowlist. `gh api` counts as a read only when its method is GET, stated or by
 default, and it carries no field or input flag that would change that; a GraphQL
-call only when its document is a query. Anything not recognised is a write. The
-suites cover each subcommand the scripts use, and a new one starts as a write.
+call only when the word `mutation` is nowhere in its document. The whole command
+line has to be understood: an option before the subcommand that isn't on the list,
+an alias, an extension or a shape the stand-in can't parse makes the call a write.
+The suites cover each call the scripts make today and those shapes.
 
 **Text from outside in a directive.** Pull request titles, branch names and
 worker reports pass through these runs. None of it reaches the runner's tokens:
 a read's name comes from a fixed list of subcommands and the digits of its
-arguments. koto also refuses characters outside its own list. A verdict token
-keeps its seal, checked against the session's log, so a captured output can't
-stand in for a verdict. The runner's own tokens have no seal and can only hold a
-state.
+arguments. koto also refuses characters outside its own list. What a script
+prints, including its error when it fails, still reaches the manager as it does
+today, and can quote such text. A verdict token keeps its seal, which names one
+entry in the session's log, so neither a captured output nor a half-appended log
+line can stand in for a verdict. The runner's own tokens have no seal and can only
+hold a state.
 
 **What is on disk.** A run's output and input can hold worker reports, record
 text and the names of private repositories. They are kept under the user's home,
 never in a shared temporary directory, with directories 0700 and files 0600. The
 runner refuses a run directory that is a symbolic link or belongs to another
-user. Output and input are deleted when the result is handed back, and the sweep
-removes what is left after seven days. The environment is never written, and
+user. Output and input are deleted when the result is handed back; a result nobody
+collects stays until the sweep, up to seven days. The environment is never written, and
 arguments are kept only as a digest.
 
 **Finding programs by PATH.** The stand-in directory is the installed plugin's
@@ -716,11 +766,18 @@ absolute path, put on PATH only inside a run. A stand-in finds the real program
 by taking its own directory out of PATH and looking again. Anyone able to change
 that PATH could already change what the scripts run.
 
-**Stopping the wrong process.** A process id is signalled only when its start
-time matches too, so one the system has reused is left alone.
+**Stopping the wrong process.** A run's process group is signalled only when its
+leader's process id and start time both match, so one the system has reused is
+left alone.
 
-**Supply chain.** Doesn't apply: the programs called are the ones called today,
-at the same minimum versions, and nothing new is installed or fetched.
+**Loading a host or a service that is struggling.** A session has one live run per
+state and gate, a read has at most two attempts in flight and ten seconds between
+them, and nothing retries while nobody ticks.
+
+**Supply chain.** Nothing new is installed or fetched, and the programs called are
+the ones called today at the same minimum versions. The stand-ins do sit in front
+of programs that hold credentials. They ship in the plugin, which is already
+trusted to run the scripts that call those programs.
 
 What remains:
 
@@ -728,10 +785,14 @@ What remains:
 - A held process keeps its environment, a GitHub token included, for up to 24
   hours. Only the same user can read it, which is already true of the manager's
   own session.
-- Other processes of the same user can change a run directory, as they can
-  change koto's own session files today.
+- Other processes of the same user can change a run directory. They are inside
+  the same trust boundary as the scripts.
+- Two hosts driving one session aren't kept apart by the runner. A launch is the
+  case that matters, since niwa on the second host doesn't list the first one's
+  instance. This is so today as well, and a longer step widens the window.
 
-None of these needs a decision beyond this document.
+They are accepted here. The last would need a claim held in the session itself,
+which belongs with how a coordinator is taken over and not with this change.
 
 ## Consequences
 
@@ -758,6 +819,8 @@ None of these needs a decision beyond this document.
   can't be repeated, as today.
 - A write that hangs isn't read back or repeated. It is named, and it holds the
   step until the program gives up on its own.
+- A merge or a launch that was held, or took over ten minutes to reach its call,
+  starts again and repeats its reads.
 - The bound on a tick leaves out koto's wait for another tick of the same
   session.
 
