@@ -1315,19 +1315,26 @@ run_live() {
 # koto's get exits alike for a key the run hasn't and a store it can't read,
 # so one that fails is asked again as a listing. A failed read stops the start:
 # taken for no key, it would carry a run handed to this session, its questions
-# left behind, or start a finished scope again. Call it in this shell, never in
-# a substitution, which the stop wouldn't leave.
+# left behind, or start a finished scope again. A listing that names the key
+# may only mean it was written between the two reads (the dispatch keeps the
+# successor's id while its successor may already be starting), so the key is
+# read once more before a read counts as failed. Call it in this shell, never
+# in a substitution, which the stop wouldn't leave.
 run_key() {
-    local keys
-    RK=$("$KOTO" context get "$1" "$2" < /dev/null 2> "$T_ERR") && return 0
-    printf '%s\n' "$RK" >> "$T_ERR"
-    RK=
-    if keys=$("$KOTO" context list "$1" --prefix "$2" < /dev/null 2>> "$T_ERR"); then
-        jq -e --arg k "$2" 'type == "array" and index($k) == null' <<< "$keys" > /dev/null 2>&1 && return 0
-    else
-        printf '%s\n' "$keys" >> "$T_ERR"
-    fi
-    read_failed "$1's $2 couldn't be read, so whether $1 was handed to this session isn't known" "$T_ERR"
+    local keys tries=0
+    while :; do
+        RK=$("$KOTO" context get "$1" "$2" < /dev/null 2> "$T_ERR") && return 0
+        printf '%s\n' "$RK" >> "$T_ERR"
+        RK=
+        if keys=$("$KOTO" context list "$1" --prefix "$2" < /dev/null 2>> "$T_ERR"); then
+            jq -e --arg k "$2" 'type == "array" and index($k) == null' <<< "$keys" > /dev/null 2>&1 && return 0
+            tries=$((tries + 1))
+            [ "$tries" -lt 2 ] && continue
+        else
+            printf '%s\n' "$keys" >> "$T_ERR"
+        fi
+        read_failed "$1's $2 couldn't be read, so whether $1 was handed to this session isn't known" "$T_ERR"
+    done
 }
 # handed_here <run>: <run> dispatched this Claude session as its successor
 # (dispatch-worker.sh --successor kept the session's id in coord/successor_id),

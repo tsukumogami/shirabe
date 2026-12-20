@@ -581,6 +581,19 @@ unread() {
     grep -q "$4 couldn't be read.*bucket could not be reached" "$T/open.err" && ok "$1: ... naming the key and koto's reason" || bad "$1: ... naming the key and koto's reason" "$(cat "$T/open.err")"
     eq "$1: ... with no run opened and nothing written" "$before||$ctx" "$(runs_of "$2")|$(superseded_by "$3")|$(cd "$WD" && koto context list "$3" 2>/dev/null)"
 }
+# A koto whose first get of LK_KEY on LK_RUN answers as for a key the run
+# hasn't yet, as when the dispatch writes it just after the opener reads: the
+# listing that follows then finds it.
+mkdir -p "$T/lk"
+cat > "$T/lk/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = context ] && [ "\${2-}" = get ] && [ "\${3-}" = "\${LK_RUN-}" ] && [ "\${4-}" = "\${LK_KEY-}" ] &&
+    [ -n "\${LK_RUN-}" ] && mkdir "$T/lk/done" 2>/dev/null; then
+    echo '{"error":"context key not found"}'; exit 3
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/lk/koto"
 if wanted 12 && hrun unread; then
     A=$S
     successor unread-successor-1
@@ -589,8 +602,10 @@ if wanted 12 && hrun unread; then
     unread "12 named" unread "$A" coord/successor_id --dispatched-by "$A"
     unread 12 unread "$A" coord/successor_id
     unread 12 unread "$A" outcome
-    opener_from unread "$B_ID" --dispatched-by "$A"
-    eq "12: once it reads, the successor takes the run over" "0 continued $A " "$ORC $(line outcome) $(line predecessor) $(line carried)"
+    rm -rf "$T/lk/done"
+    PATH="$T/lk:$PATH" LK_RUN=$A LK_KEY=coord/successor_id opener_from unread "$B_ID" --dispatched-by "$A"
+    eq "12: once it reads, the successor takes the run over, its id read again when it appeared between the read and the listing" \
+        "0 continued $A  yes" "$ORC $(line outcome) $(line predecessor) $(line carried) $([ -d "$T/lk/done" ] && echo yes)"
     lane_carried 12
 fi
 if wanted 12 && hrun unreadlate; then
