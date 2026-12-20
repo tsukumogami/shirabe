@@ -94,9 +94,11 @@
 # raiser and age, and nothing raises it again; a question the old run raised
 # keeps its holder. It prints `questions_carried=<n>` and, when koto refused
 # or didn't count a carry, `questions_left=<identities>`, each one's reason
-# and the carry to run by hand on stderr. A carry that fails never fails the
-# takeover: the fence is taken and the new run already holds the record, so
-# the question just keeps waiting on the old run. The same opener run again from
+# and the carry to run by hand on stderr; `unknown` among them when koto, at
+# 0.54.1 or older, couldn't list the anchor's questions, which stay behind.
+# A carry that fails never fails the takeover: the fence is taken and the new
+# run already holds the record, so the question just keeps waiting on the old
+# run. The same opener run again from
 # this session finds the new run its own and resumes it, printing
 # `outcome=resumed` and writing nothing. One cut short after any step
 # converges on the same command run again: before the fence nothing was
@@ -598,7 +600,14 @@ link_route() {
 # predecessor or its anchor, and the same carry can be written by hand. A read
 # of the predecessor's questions that fails says so on stderr and carries
 # nothing; a read of its anchor, or of the anchor's questions at the new run,
-# that fails says so and carries only the run's.
+# that fails says so and carries only the run's. A koto of 0.54.1 or older
+# can't list the anchor's questions at the new run at all: the opener says so
+# on stderr and prints `unknown` among questions_left, since what waits on the
+# anchor wasn't read and stays there.
+koto_lists_anchor() {
+    "$KOTO" version < /dev/null 2> /dev/null | head -n 1 \
+        | awk '{ split($2, v, "."); exit !(v[1] > 0 || v[2] > 54 || (v[2] == 54 && v[3] > 1)) }'
+}
 carry_questions() {
     local run=$1 pred=$2 out list q id did raiser n=0 left="" why anchor at_run
     if ! list=$("$KOTO" decisions open --at "$pred" < /dev/null 2> "$T_ERR") \
@@ -619,7 +628,10 @@ carry_questions() {
         anchor=
     fi
     anchor=$(printf '%s\n' "$anchor" | grep -vxF -- "$pred" | grep -v '^$')
-    if [ -n "$anchor" ]; then
+    if [ -n "$anchor" ] && ! koto_lists_anchor; then
+        echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) were not moved to $run: koto lists them at a new run only from 0.55, and this koto is $("$KOTO" version 2> /dev/null | head -n 1 | cut -c1-80); they stay where they were" >&2
+        left=unknown
+    elif [ -n "$anchor" ]; then
         if at_run=$("$KOTO" decisions open --at "$run" < /dev/null 2> "$T_ERR") \
             && jq -e '.questions | arrays' <<< "$at_run" > /dev/null 2>&1; then
             at_run=$(jq -c --arg a "$anchor" '($a | split("\n")) as $as | .questions[] | select(.addressee.kind == "anchor" and (.addressee.name as $n | $as | index($n)))' <<< "$at_run")
