@@ -217,7 +217,8 @@ pull request has merged, it's marked ready and merges last.
 ## Landing a roadmap milestone
 
 A roadmap milestone held the same way gets its done edit on its held pull
-request. The coordinator does it in this order:
+request when the milestone's work lands somewhere else, so the held pull
+request carries nothing but that edit. The coordinator does it in this order:
 
 1. At the verdict step, once the verdict entry passes its check, run
    `roadmap-status.sh --session <run> --confirm "<tag>"`. It commits the
@@ -236,6 +237,17 @@ step 3 is done, then goes on.
 `--verdict` is still the command for a verdict that asks for changes or names
 follow-ups, and for every verdict on a `roadmap/v4` roadmap. It's also the
 command when the held pull request merged without its done edit.
+
+That's the route when a dispatched worker did the milestone's work in its held
+pull request (see "A worker a coordinator dispatched"). The pull request is
+then that unit's pull request, and it lands at the land step like any other:
+merged there when the run holds the merge permission, or sent to your
+reviewer when it doesn't. Either way it merges before the milestone's verdict
+is owed, because a verdict checks the milestone against its Evidence on the
+default branch, and the work isn't there until the merge. At the verdict step
+`--confirm` exits 1 saying the pull request merged without its done edit.
+Run `--verdict` with the entry, as it says; it opens the done edit as a
+roadmap pull request of its own.
 
 Two milestones can be in flight at once. The done edit is checked against the
 roadmap the held branch started from, so another milestone landing first

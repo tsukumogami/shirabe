@@ -488,6 +488,13 @@ the verdict owed, the pull request lands as any other, and a second
 verdict is settled: no verdict-owed row for the milestone, and the entry
 `--confirm` wrote at or after the step began. So a run that submitted it early
 waits and goes on, with no forced transition.
+That order holds when the held pull request carries only the done edit. When
+a dispatched worker carried the milestone's work in it, it's that unit's pull
+request and merges at `land`, before the verdict is owed: the verdict checks
+the Evidence on the default branch, which needs the work merged. `--confirm`
+then finds it merged without its done edit and names `--verdict`, which opens
+the edit as a roadmap pull request of its own
+(DESIGN-fleet-held-pull-request.md, the dispatched worker).
 
 **Two milestones in flight.** The check that a held pull request changes only
 its milestone's section compares its roadmap with the copy at the merge base,

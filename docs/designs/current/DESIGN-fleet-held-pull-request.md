@@ -291,8 +291,17 @@ issue as its argument. The worker's take finds that pull request through the
 fleet's record and moves its checkout onto the pull request's branch, so its
 pushes land there and it opens nothing of its own. A worker branch that
 already carries commits the pull request lacks isn't moved: the take stops and
-names the steps to bring them across, since moving would strand them. One key per pull request means two sessions of
-a fleet never rewrite the same key.
+names the steps to bring them across, since moving would strand them.
+A milestone's held pull request that a worker carried its work in is that
+unit's pull request, so it lands at `land` like any unit's, under the merge
+grant or through the reviewer. That's before the milestone's verdict, which
+checks the milestone's Evidence on the default branch, where the work is only
+after the merge. Its done edit then goes the after-merge route,
+`roadmap-status.sh --verdict`, which opens a roadmap pull request of its own
+(`--confirm` names that route when it finds the held pull request merged
+without the edit). The done edit rides the held pull request only when the
+milestone's work landed elsewhere. One key per pull request means two
+sessions of a fleet never rewrite the same key.
 
 The record only grows: an ended entry stays as the audit of what the fleet
 held. A read that koto runs as a gate or an action has a time limit, and on a
