@@ -456,6 +456,10 @@ with `--seal` its sealed token. It relies on:
 
 - `coord/roadmap_issue` (stored by `start-check.sh`) and `coord/held.json`
   (written by `take-check.sh`'s `held_open` and by `take`);
+- the run's `fleet_id`, recorded by `coordinate-open.sh` at every start, so a
+  fresh manager can take its roadmap before it dispatches anything; a run that
+  takes another over, or carries its record, keeps that run's id and
+  `coord/held.json`;
 - `scripts/held-setting.sh`; `held-open.sh`, `held-read.sh`,
   `held-check.sh` and `held-mark.sh` under `skills/execute/scripts/held/`,
   named by the test hook `HELD_SCRIPTS_DIR`; `held-lib.sh`'s

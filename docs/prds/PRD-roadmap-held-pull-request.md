@@ -187,7 +187,8 @@ pull request doesn't hold the roadmap.
 **R4. A roadmap held by this fleet is resumed.** When the fleet's record
 lists a closing pull request of the roadmap's issue as held, a manager of
 that fleet keeps holding it and opens no second one. A successor that takes
-over the run inside the same fleet inherits the held pull request this way.
+over the run, or that a start opens carrying its record, stays in the same
+fleet and inherits the held pull request this way.
 
 **R5. Two managers that take a roadmap at once settle it.** The manager
 reads the issue's closing pull requests again right after opening its own
@@ -428,6 +429,11 @@ record file.
 - [ ] A hand-back made to fail after unassigning and before closing the
   pull request, run again, ends with the pull request closed and released and
   no other change.
+- [ ] A run started on a roadmap nobody holds, with the held scripts as
+  shipped, takes it before it has dispatched anything.
+- [ ] A run that takes another over, or that a start opens carrying its
+  record, has the earlier run's fleet id, and its take keeps the held pull
+  request and opens none.
 - [ ] After a hand-back, a take from a second fleet with an empty record of
   its own succeeds, and its first pick offers no milestone the default
   branch's roadmap shows finished.

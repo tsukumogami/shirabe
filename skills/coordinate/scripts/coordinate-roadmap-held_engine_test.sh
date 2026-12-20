@@ -79,8 +79,8 @@ for e in "$REPO_ROOT"/skills/coordinate/scripts/*; do ln -s "$e" "$HP/skills/coo
 for e in "$REPO_ROOT"/skills/execute/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$HP/skills/execute/${e##*/}"; done
 for e in "$REPO_ROOT"/skills/execute/scripts/*; do case "${e##*/}" in held|merge-exec.sh) ;; *) ln -s "$e" "$HP/skills/execute/scripts/${e##*/}" ;; esac; done
 merge_standin "$HP/skills/execute/scripts/merge-exec.sh" "$FX"
-# held-lib.sh is sourced, not stood in.
-ln -s "$REPO_ROOT/skills/execute/scripts/held/held-lib.sh" "$HP/skills/execute/scripts/held/held-lib.sh"
+# held-lib.sh is sourced and held-body.sh runs as shipped, neither stood in.
+for s in held-lib held-body; do ln -s "$REPO_ROOT/skills/execute/scripts/held/$s.sh" "$HP/skills/execute/scripts/held/$s.sh"; done
 for s in held-read held-open held-check held-mark held-release; do
     printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n' "$s" "$FX" > "$HP/skills/execute/scripts/held/$s.sh"
 done
@@ -106,8 +106,12 @@ held_start() {
 }
 # held_pr <name> <state> <draft>: #200 on GitHub, closing #100 from
 # docs/roadmap-100, its head holding the default branch's roadmap; and
-# held-read lists it for #100.
+# held-read lists it for #100. The fleet the start gave the run records it, as
+# the stood-in held-open doesn't.
 held_pr() {
+    (cd "$WD" && . "$REPO_ROOT/skills/execute/scripts/held/held-lib.sh" \
+        && hl_held_json acme/widgets 200 'acme/widgets#100' docs/roadmap-100 held | hl_write "$(koto context get "$S" fleet_id)" held/acme/widgets/200.json) \
+        || bad "the fleet's record holds #200" ""
     db '.prs += [{repo: "acme/widgets", number: 200, title: "Roadmap", body: "Closes #100.", state: $s, isDraft: $d,
             isCrossRepository: false, baseRefName: "main", headRefName: "docs/roadmap-100", headRefOid: $o, author: "coord", editor: null}]
         | .branches["acme/widgets"]["docs/roadmap-100"] = $o | .history["acme/widgets"] = [$m]
@@ -172,6 +176,8 @@ eq "  ... the Done commit is on the held branch" "Mark the roadmap done" "$(jq -
 eq "  ... the roadmap reads Done on main once merged" Done \
     "$(jq -r --arg k "main:$(RP_OF r5)" '.files["acme/widgets"][$k]' "$GH_DB" | awk '/^status:/ { print $2; exit }')"
 eq "  ... the pull request ready and merged" "false MERGED" "$(pr200 .isDraft) $(pr200 .state)"
+eq "  ... with a title and a body of its own, closing the issue" "docs(roadmap): mark r5 done 1 1" \
+    "$(pr200 .title) $(pr200 .body | grep -c '^Closes #100\.$') $(pr200 .body | grep -c '^---$')"
 eq "  ... a squash merge pinned to the head" 1 "$(grep -c '^pr merge 200 --repo acme/widgets --squash --match-head-commit ' "$GH_DB.calls")"
 eq "  ... through merge-exec.sh (stood in), once" 1 "$(grep -c "^acme/widgets 200 " "$FX/merge-exec.calls" 2>/dev/null)"
 eq "  ... the record marked merged" 1 "$(held_calls "^held-mark --pr acme/widgets#200 --state merged --session $S$")"
@@ -192,7 +198,7 @@ unset SHIRABE_HELD_PR
 
 echo "== R7. the writes =="
 eq "every write is an assignee edit of coord or the held pull request's own" "" \
-    "$(grep -vE '^issue edit [0-9]+ --repo acme/widgets --(add|remove)-assignee coord$|^pr ready 200 --repo acme/widgets$|^pr merge 200 --repo acme/widgets --squash --match-head-commit [0-9a-f]{40}$|^api --method PUT repos/acme/widgets/contents/docs/roadmaps/ROADMAP-r[0-9]\.md ' "$T/writes")"
+    "$(grep -vE '^issue edit [0-9]+ --repo acme/widgets --(add|remove)-assignee coord$|^pr edit 200 --repo acme/widgets --title docs\(roadmap\): mark r[0-9] done --body-file |^pr ready 200 --repo acme/widgets$|^pr merge 200 --repo acme/widgets --squash --match-head-commit [0-9a-f]{40}$|^api --method PUT repos/acme/widgets/contents/docs/roadmaps/ROADMAP-r[0-9]\.md ' "$T/writes")"
 eq "  ... none forced" "" "$(grep -iE 'force|rebase' "$T/writes")"
 
 echo

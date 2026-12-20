@@ -276,7 +276,13 @@ fleet's root session: the coordinator's own session for a coordinated fleet,
 or the workflow session (`scope-`, `deliver-`, `execute-`, `work-on`) of a
 session working on its own. The root keeps it as context key `fleet_id` and
 carries it across a replace of a finished session, as `scope-open.sh` already
-carries `review_round.json`. A coordinator hands it to every session it
+carries `review_round.json`. `coordinate-open.sh` records the coordinator's at
+every start, before the run takes a roadmap or a milestone, which is earlier
+than its first dispatch. A run that continues another, through a takeover or
+a carry of its record, takes the predecessor's id and its `coord/held.json`,
+so the pull requests it finds open are its own; when the predecessor's id
+can't be read the start says so and mints none, since a new one would make
+them another fleet's. A coordinator hands it to every session it
 dispatches as `--fleet=<id>` on the invocation line, beside `--koto-leg`; each
 skill's entry script records it. One key per pull request means two sessions of
 a fleet never rewrite the same key.

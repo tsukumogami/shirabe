@@ -74,12 +74,18 @@ starts with (docs/guides/held-pull-request.md)`. The value isn't echoed.
 
 ## The fleet id
 
-Every session that opens through `/scope`, `/deliver`, `/execute` or
-`/work-on` carries a fleet id in its koto context (`fleet_id`). A session
-working on its own mints one; a coordinator passes its own to every session it
+Every session that opens through `/scope`, `/deliver`, `/execute`, `/work-on`
+or `/coordinate` carries a fleet id in its koto context (`fleet_id`). A
+session working on its own mints one; a coordinator mints its own when it
+starts, before it takes anything, and passes it to every session it
 dispatches as `--fleet=<id>` on the invocation line. The id is local state: it
 names the koto session that holds the fleet's record (`fleet-<id>`), and it
 never appears in a pull request, issue, comment or branch name.
+
+A coordinator's run that continues an earlier one, by taking it over or by
+carrying its record into a new run, keeps that run's fleet id, so it still
+holds the pull requests the earlier run opened. A new run that continues
+nothing is a fleet of its own.
 
 A `/deliver` run keeps one pull request from the start of scoping to the merge.
 It hands its own id to both `/scope` and `/execute`, so `/execute` goes on in

@@ -392,6 +392,7 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
 KOTO_OPEN="$HERE/../../../scripts/koto-open.sh"
 WORDING="$HERE/coordinate-open.wording.tsv"
 KOTO="${KOTO_BIN:-koto}"
@@ -864,6 +865,35 @@ brief_store() {
     echo "warning=brief-unrecorded"
     guide brief-unrecorded "$1" "$BRIEF_LABEL"
     echo "coordinate-open: $1's brief wasn't stored for record_open to record; the start goes on" >&2
+}
+# fleet_ensure <run> [<predecessor>]: the run's fleet id, the key its pull
+# requests are recorded under (scripts/fleet-id.sh). A run that has one keeps
+# it. A successor takes its predecessor's, with coord/held.json, the pull
+# requests the predecessor held its units through, so it still knows them as
+# its own; any other run is its fleet's root and gets a new one. Both are
+# local. A step that fails is said and the start goes on: held-open.sh then
+# stops the take with the command to run.
+fleet_ensure() {
+    local id= rc=0 f
+    if [ -n "${2-}" ] && ! bash "$FLEET_ID_SH" get "$1" < /dev/null > /dev/null 2>&1; then
+        id=$(bash "$FLEET_ID_SH" get "$2" < /dev/null 2> /dev/null) || rc=$?
+        id=${id#fleet_id=}
+        case "$rc" in
+            0) ;;
+            3) id= ;;
+            *) echo "coordinate-open: $2's fleet id couldn't be read, so $1 has none yet; run scripts/fleet-id.sh get $2, then scripts/fleet-id.sh ensure $1 <that id>" >&2
+               return 0 ;;
+        esac
+    fi
+    bash "$FLEET_ID_SH" ensure "$1" ${id:+"$id"} < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: could not record a fleet id in $1; run scripts/fleet-id.sh ensure $1${id:+ $id}" >&2
+    [ -n "${2-}" ] || return 0
+    "$KOTO" context exists "$2" coord/held.json < /dev/null > /dev/null 2>&1 || return 0
+    "$KOTO" context exists "$1" coord/held.json < /dev/null > /dev/null 2>&1 && return 0
+    f=$(mktemp "${TMPDIR:-/tmp}/coordinate-open-held.XXXXXX") && "$KOTO" context get "$2" coord/held.json < /dev/null > "$f" 2> /dev/null \
+        && "$KOTO" context add "$1" coord/held.json --from-file "$f" < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $1 doesn't hold $2's coord/held.json, the pull requests its units are held through; a hand-back from $1 leaves them open" >&2
+    [ -z "$f" ] || rm -f "$f"
 }
 # The run's role (docs/designs/DESIGN-coordinator-named-roles.md, Decision 1;
 # PRD R5): --role, and a change from above, --role-change-by and
@@ -1491,6 +1521,7 @@ finish_takeover() {
             || { rm -f "$d"; takeover_failed "$succ's takeover entry wasn't written: $(head -c 400 "$T_ERR")"; }
         rm -f "$d"
     fi
+    fleet_ensure "$succ" "$pred"
     meta_set "$succ" '.takeover_done = true' \
         || takeover_failed "$succ's takeover wasn't marked done"
     [ -n "${WATCH_READ:-}" ] || read_watch "$pred"
@@ -1961,6 +1992,7 @@ if [ -n "$IMPORT" ]; then
                 fi
                 if [ -n "$FINISHED" ]; then
                     role_write_or_stop "$IMPORT_SUCC" "run the same import again to resume $IMPORT_SUCC"
+                    fleet_ensure "$IMPORT_SUCC" "$IMPORT"
                     printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$IMPORT_SUCC"
                     compat_guide "$IMPORT_SUCC"
                     role_lines
@@ -2154,6 +2186,7 @@ EOF
     # An older koto's import is a resume of the copy: its role row is written
     # as a resume writes it, before the result lines.
     role_write_or_stop "$IMPORT" "$IMPORT is imported here; run the same import again to write it"
+    fleet_ensure "$IMPORT"
     printf 'resumed=1\nsession=%s\n' "$IMPORT"
     compat_guide "$IMPORT"
     role_lines
@@ -2264,6 +2297,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             # fails is said and the resume goes on: the next start writes it.
             chain_set "$OLD" '{}' resume \
                 || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
+            fleet_ensure "$OLD"
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
             bind_leg "$OLD"
             compat_guide "$OLD"
@@ -2533,6 +2567,7 @@ if [ "$ROLE_WARN" != 0 ]; then
     echo "warning=role-change-unwritten"
     guide role-unwritten
 fi
+fleet_ensure "$SESSION" "$CARRY_FROM"
 printf 'session=%s\n' "$SESSION"
 # A new run whose brief names a run of this scope (a discipline's next
 # rotation, dispatched by the rotation it follows) is joined to that run, not
