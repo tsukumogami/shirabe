@@ -66,9 +66,9 @@ the skill at all.
 - Who settles a finishing step comes from the authority answer, read at that
   step, and from nowhere else. Where the lookup can't run, the step falls
   back to the settings reading and says the lookup was skipped (R6).
-  Teardown follows a grant-first rule of its own (R9), and the review before
-  a merge keeps today's source until D5 ships (R10); they are the only
-  exceptions, and the review's is named as interim.
+  That fallback, teardown's grant-first rule of its own (R9) and the review
+  before a merge, which keeps today's source until D5 ships (R10), are the
+  only exceptions, and the review's is named as interim.
 - Where the workspace declares a step needs review, the step goes to the
   settler the answer names whether or not the coordinator holds the grant;
   without the declaration it proceeds as the grant allows, after the review
@@ -146,7 +146,8 @@ or script.
   a step only when the answer says the session holds the step's grant, names
   `session` as settler and has author exclusion off, and no deny or ask rule
   or narrowing row holds it (R6, R8); it then takes it after the review R10
-  keeps. A lookup that gives no usable answer falls back as R6 says. In
+  keeps. A lookup that is skipped, fails, times out or answers a recognized
+  state other than `bound` falls back as R6 says. In
   every other case the step goes to the settler the
   answer names, at the target the answer gives for it: when the settler is
   `dispatcher`, or the settler is `session` with author exclusion on, that
@@ -166,7 +167,8 @@ or script.
   are R9 and R10.
 - **R6. A skipped lookup falls back; a refused answer holds.** A lookup
   that is skipped (no niwa, no session id, no instance root), fails, times
-  out or answers a state other than `bound` doesn't hold the step on that
+  out or answers a recognized state other than `bound` doesn't hold the
+  step on that
   account. The read falls back to the settings reading, which takes or holds
   the step as it does today, and stamps the posture
   `grant lookup skipped: <reason>` wherever the skill shows it (the start
@@ -201,7 +203,8 @@ or script.
   a state snapshot), a citation, a Reversals row, a relayed `posture_ask`
   answer and a review round each leave the step as the answer reads. No row
   can let the session take a step R4 doesn't, change the settler or target
-  the answer named, or stand as proof that another settler acted. A step
+  the answer named (a narrowing row's hold sending the step to the
+  escalation target aside), or stand as proof that another settler acted. A step
   sent to another settler counts as done only when GitHub records the result
   (the pull request merged, the issue closed, the release published), read
   from GitHub, never from the record. This is #1473's rule applied to
@@ -213,9 +216,11 @@ or script.
   session dispatched, once the worker's handoff is written, is the session's
   step unless a deny or ask rule for the teardown command or a narrowing row
   holds it; a teardown so held, or one that fails, goes to the session's
-  escalation target, never to a person as reserved. When the lookup isn't
-  `bound` (skipped, failed, timed out or another state), teardown follows
-  the settings posture as today and carries R6's skipped stamp. If the
+  escalation target, never to a person as reserved (it reaches a person
+  only when a person is the escalation target). When the lookup isn't
+  `bound` (skipped, failed, timed out or another recognized state),
+  teardown follows the settings posture as today and carries R6's skipped
+  stamp. If the
   workspace authority work later names a teardown point (D4), teardown reads
   it like every other finishing step.
 - **R10. The always-expected review keeps its source.** Review before merge
@@ -247,11 +252,11 @@ or script.
 
 ### Dependencies on authority work
 
-The implementation waits on these, D4 aside. None is assumed shipped, and
-the skill builds nothing around its absence. D1 to D5 belong to the
-workspace authority work that makes the workspace's gates honour the authority a session was
-dispatched with; this document needs each of them and assumes no shape for
-any. D6 is a separate dispatch bug.
+All but D4 block the implementation. None is assumed shipped, and the
+skill builds nothing around its absence. D1 to D5 belong to the workspace
+authority work that makes the workspace's gates honour the authority a
+session was dispatched with; this document needs each of them and assumes
+no shape for any. D6 is a separate dispatch bug.
 
 - **D1.** A per-point declaration that a step needs review (the author may not
   settle its own work), reflected in the answer. niwa has the slot but no
@@ -304,10 +309,11 @@ wording as a run with the same fake answer and no record rows written.
 - [ ] Refused answers: an unknown schema, `state`, `decider`, or
   `author_exclusion` value in an answer that exits 0 each hold the step.
 - [ ] Skipped lookup: a timed-out read, a non-zero exit, a skipped read (no
-  niwa; no session id; no instance root) and an answer whose state isn't
-  `bound` each take or hold the step as the settings reading does with no
-  niwa on PATH, and the start report, the step's entry and any need show
-  `grant lookup skipped: <reason>`.
+  niwa; no session id; no instance root) and an answer with a recognized
+  state other than `bound` each take or hold the step as the settings
+  reading does with no niwa on PATH: with settings that allow the step's
+  command it is taken, not held. The start report, the progress table, the
+  step's entry and any need show `grant lookup skipped: <reason>`.
 - [ ] Holds: an answer with no entry for the point and a settler with no
   target each hold the step, record the reason, send one report naming the
   step, point and reason, and route by neither bound nor root.
@@ -357,21 +363,23 @@ wording as a run with the same fake answer and no record rows written.
   teardown that fails; none of these puts it in front of a person as
   reserved.
 - [ ] Teardown, not bound: with the lookup skipped, failing, timing out or
-  answering another state, teardown's outcome follows the settings posture
-  as it does today and shows the `grant lookup skipped:` reason.
+  answering another recognized state, teardown's outcome follows the
+  settings posture as it does today and shows the `grant lookup skipped:` reason.
 - [ ] Review kept: a coordinator the answer lets merge still sends a pull
   request it authored to its R10 reviewer before merging.
 - [ ] The worker brief's `Named authority:` line is byte-for-byte unchanged.
 - [ ] `SKILL.md` names the read as `niwa authority check -C <instance>
-  --session <id> --point <p>`, says a record row may restrict its answer but
-  never widen it, and claims nothing about the answer being unforgeable.
+  --session <id> --point <p>`, says only a narrowing row may restrict its
+  answer and no row widens it, and claims nothing about the answer being
+  unforgeable.
 - [ ] No new table: no file under `skills/coordinate/` maps levels, grants or
   settlers; the only mapping is R1's.
 
 ## Out of Scope
 
-- Defining the declaration, levels, escalation targets, level caps or any
-  grant, and where any of them is computed.
+- Defining the declaration, levels, escalation targets (beyond the
+  no-parent case the Terms paragraph states), level caps or any grant, and
+  where any of them is computed.
 - Changes to niwa.
 - A grant model in shirabe.
 - Workers' own finishing steps (R11).
@@ -394,7 +402,7 @@ wording as a run with the same fake answer and no record rows written.
 - Teardown has no point in niwa's answer and no workspace gate, so R9 gives
   it a rule of its own: it reads whether the lookup answers `bound`, and
   covers only workers the session dispatched whose handoff is written.
-- Because of those two passages, this feature alone doesn't leave the skill
+- Because of those two exceptions, this feature alone doesn't leave the skill
   with no rule of its own about levels, parents or who may decide a step. A
   reader after this change finds the answer read at every other finishing
   step, teardown's own rule, and the review's source named as interim. The
