@@ -217,8 +217,8 @@ Two more flags, on both paths:
   `/execute` answers; both are checked before any koto call. It changes nothing
   but where the result goes: the run, its prints, and its exit lines are the same
   as without it.
-- `--fleet=<id>` — the fleet a dispatching coordinator runs this session in, 32
-  lowercase hexadecimal characters. `execute-open.sh` takes it out of the
+- `--fleet=<id>`, or `--fleet <id>` — the fleet a dispatching coordinator or
+  `/deliver` runs this session in, 32 lowercase hexadecimal characters. `execute-open.sh` takes it out of the
   tokens before anything else reads them and records it as the session's
   `fleet_id`; without it the session keeps a replaced run's `fleet_id`, or
   mints one as its fleet's root. A malformed or repeated value exits 2 with a

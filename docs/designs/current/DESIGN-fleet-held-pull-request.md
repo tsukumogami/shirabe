@@ -460,7 +460,12 @@ its first step and never creates a second pull request for the unit:
 - `/scope` (and so `/deliver`) opens it at `setup`, on the session's branch, or
   on `docs/<topic>` when the session sits on the default branch. Its publish
   step finds it through the record and rewrites its body; it never creates.
-- `/execute` single-pr adopts it from the record in `orchestrator_setup`.
+- `/execute` single-pr adopts it from the record in `orchestrator_setup`. It
+  can read that record only as a session of the same fleet, so `/deliver` hands
+  it the run's fleet id along with the plan (`deliver-execute-leg.sh
+  handover`). A person who runs the two by hand carries the id: `/scope`'s
+  closing `next=` line has it. Without it `/execute` is its own fleet's root,
+  can't tell whose the pull request is, and stops before building.
 - For a coordinated plan the held pull request is the coordination pull
   request. `/deliver` passes it with `--coordination-pr` as today, and
   `record-coord-setup.sh` checks it against the record's `plan` entry, stopping
@@ -743,7 +748,9 @@ side.
 - **Skill entry points.** `scope-open.sh`, `deliver-open.sh`,
   `execute-open.sh` and work-on's setup accept `--fleet=<id>`, record it, and
   mint one when they are a fleet's root. `dispatch-worker.sh` adds `--fleet=`
-  to every invocation it composes.
+  to every invocation it composes. `/deliver` hands it on as two words,
+  `--fleet <id>`, because koto refuses a captured value holding `=`;
+  `fleet-id.sh take` reads both forms.
 - **Body writers.** `adopt-or-create-pr.sh`, `node-push.sh`,
   `publish-scoping-pr.sh`, `coord-render.sh` and work-on's `pr_creation` write
   plain bodies: a description a person would write, the closing line when the

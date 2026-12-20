@@ -232,8 +232,10 @@ without finishing.
 - **R12.** A unit delivered from scoping to merge, or a plan executed as a
   whole, holds one pull request for its whole life. The scoping documents and,
   for a plan landing in one pull request, the implementation land on it. It
-  turns from draft to ready when the work is done, as today. A milestone is
-  held as R25 says.
+  turns from draft to ready when the work is done, as today. Going from
+  scoping to execution doesn't change whose unit it is: one command that does
+  both stays on the pull request by itself, and someone who starts the second
+  step by hand is given the command that does. A milestone is held as R25 says.
 - **R13.** A plan landing in several repositories holds one pull request,
   opened when the unit is taken, that closes the unit's issue and merges after
   every other pull request of the plan. The plan's other pull requests don't

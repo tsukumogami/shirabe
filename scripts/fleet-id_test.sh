@@ -138,7 +138,11 @@ printf '["my-topic","--auto"]' >"$A"
 O=$(fid take "$A"); RC=$?
 [ "$RC" -eq 0 ] && [ -z "$O" ] && [ "$(jq -c . "$A")" = '["my-topic","--auto"]' ] \
     && ok "take on a file without --fleet prints nothing and leaves it" || bad "take none" "rc=$RC out=[$O]"
-for case_ in '["t","--fleet=ABC"]' '["t","--fleet="]' '["t","--fleet"]' \
+printf '["my-topic","--fleet","%s","--auto"]' "$ID" >"$A"
+O=$(fid take "$A" 2>"$WORK/err"); RC=$?
+[ "$RC" -eq 0 ] && [ "$O" = "fleet=$ID" ] && [ "$(jq -c . "$A")" = '["my-topic","--auto"]' ] \
+    && ok "take reads the id from the next token and removes both" || bad "take two tokens" "rc=$RC out=[$O] $(cat "$A")"
+for case_ in "[\"t\",\"--fleet\",\"--auto\",\"$ID\"]" "[\"t\",\"--fleet\",\"$ID\",\"--fleet=$ID\"]" '["t","--fleet=ABC"]' '["t","--fleet="]' '["t","--fleet"]' \
     "[\"t\",\"--fleet=$ID\",\"--fleet=$ID\"]" '["t","--fleet=0123456789abcdef0123456789abcdef; rm -rf x"]'; do
     printf '%s' "$case_" >"$A"
     O=$(fid take "$A" 2>"$WORK/err"); RC=$?

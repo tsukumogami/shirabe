@@ -65,8 +65,8 @@
 #   - outcome=merged is assigned only by merged_check and executed_check, on
 #     an arm requiring both the verdict and a non-empty checked_pr; every
 #     other merged_check arm ends ready-awaiting-merge
-#   - the three terminals declare the same fourteen-key result map (the ten
-#     report keys, execute_state, worktree_repo, other_repos and question), each read
+#   - the three terminals declare the same fifteen-key result map (the ten
+#     report keys, checked_pr, execute_state, worktree_repo, other_repos and question), each read
 #     as ${context.<key>};
 #     done_error is a failure
 #   - the child directives name --intent=continue and the legs; execute_run's
@@ -220,7 +220,7 @@ CHECKS=(
 "isolation_check: pass to mode_route, isolated to done_error as deliver:worktree-isolated|[.states.isolation_check.transitions[] | [.target, (.context_assignments.step // \"\"), (.context_assignments.reason // \"\")]] == [[\"mode_route\",\"\",\"\"],[\"done_error\",\"deliver:worktree-isolated\",\"worktree-isolated\"]] and .states.isolation_check.gates.isolation_pass.pattern == \"^pass\$\" and .states.isolation_check.gates.isolation_isolated.pattern == \"^isolated\$\""
 "mode_route: 0 and 10 to confirm, 20 to done_stopped as handed-off-multi-pr, 4 to an error|[.states.mode_route.transitions[] | [.when[\"gates.plan_mode.exit_code\"], .target, (.context_assignments.outcome // \"\")]] == [[0,\"confirm\",\"\"],[10,\"confirm\",\"\"],[20,\"done_stopped\",\"handed-off-multi-pr\"],[4,\"done_error\",\"error\"]]"
 "confirm: auto goes on without evidence; stop ends scoped with next=/deliver <topic>|(.states.confirm.transitions[0] | .target == \"execute_run\" and .when == {\"gates.mode_auto.exit_code\": 0}) and ([.states.confirm.transitions[] | select(.target == \"done_stopped\") | .context_assignments] == [{\"outcome\":\"scoped\",\"next\":\"/deliver {{TOPIC}}\"}])"
-"the three terminals declare the fourteen-key result map read from context|[.states[] | select(.terminal == true) | .result | (keys == ([\"outcome\",\"step\",\"reason\",\"pr\",\"pr_state\",\"repos\",\"resume\",\"waiting\",\"next\",\"startable\",\"execute_state\",\"worktree_repo\",\"other_repos\",\"question\"] | sort) and (to_entries | all(.value == (\"\${context.\" + .key + \"}\"))))] | length == 3 and all"
+"the three terminals declare the fifteen-key result map read from context|[.states[] | select(.terminal == true) | .result | (keys == ([\"outcome\",\"step\",\"reason\",\"pr\",\"checked_pr\",\"pr_state\",\"repos\",\"resume\",\"waiting\",\"next\",\"startable\",\"execute_state\",\"worktree_repo\",\"other_repos\",\"question\"] | sort) and (to_entries | all(.value == (\"\${context.\" + .key + \"}\"))))] | length == 3 and all"
 "the three terminals' result maps are equal|[.states[] | select(.terminal == true) | .result] | (length == 3 and (unique | length) == 1)"
 "done_error is a failure; done and done_stopped are not|.states.done_error.failure == true and ((.states.done.failure // false) == false) and ((.states.done_stopped.failure // false) == false)"
 "scope_run's directive runs /scope --intent=continue on the scope leg|.states.scope_run.directive | (contains(\"--intent=continue\") and contains(\"--koto-leg={{REQ}}:scope\"))"

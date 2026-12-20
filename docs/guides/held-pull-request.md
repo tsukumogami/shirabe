@@ -81,6 +81,23 @@ dispatches as `--fleet=<id>` on the invocation line. The id is local state: it
 names the koto session that holds the fleet's record (`fleet-<id>`), and it
 never appears in a pull request, issue, comment or branch name.
 
+A `/deliver` run keeps one pull request from the start of scoping to the merge.
+It hands its own id to both `/scope` and `/execute`, so `/execute` goes on in
+the pull request `/scope` opened.
+
+When you run `/scope` and then `/execute` by hand, you carry the id yourself.
+`/scope` ends with the command to use:
+
+```text
+next=/execute docs/plans/PLAN-<topic>.md --fleet=<id>
+```
+
+Run that command as printed. Without `--fleet=`, `/execute` starts a fleet of
+its own, can't tell that the pull request is yours, and stops with
+`step=execute:pr-adopt` before it builds anything. If you lost the line, run
+`scripts/fleet-id.sh get scope-<topic>` from the shirabe plugin to print the
+id, then run `/execute` again with it. Nothing on GitHub needs changing.
+
 ## Taking a unit that was handed back
 
 Handing a unit back closes its pull request and leaves the branch on GitHub.

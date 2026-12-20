@@ -38,7 +38,7 @@ case "$1 ${2-}" in
         echo "add $3 $4" >>"$KST/ops" ;;
     "context exists") [ -f "$d/$3/ctx/$4" ] ;;
     "context remove")
-        [ -f "$d/$3/ctx/$4" ] || exit 1
+        [ -f "$d/$3/ctx/$4" ] || exit 0
         rm -f "$d/$3/ctx/$4"
         echo "remove $3 $4" >>"$KST/ops" ;;
     "context get") [ -f "$d/$3/ctx/$4" ] || exit 3; cat "$d/$3/ctx/$4" ;;
