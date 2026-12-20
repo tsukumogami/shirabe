@@ -171,8 +171,8 @@ ASIDE='[]'
 if [ -n "$SESSION" ]; then
     rs_key "$SESSION" coord/set-aside.json "$T/aside"
     case $? in
-        0) ASIDE=$(jq -c -L "$HERE" 'include "state-schema"; [.[] | aside_label]' "$T/aside" 2>/dev/null) \
-               || refuse 5 failed "what the takeover set aside (coord/set-aside.json) is unreadable" ;;
+        0) ASIDE=$(jq -c -L "$HERE" 'include "state-schema"; [.[] | aside_label]' "$T/aside" 2>"$T/aside.err") \
+               || refuse 5 failed "what the takeover set aside (coord/set-aside.json) is unreadable: $(tr -s '\t\n' '  ' < "$T/aside.err" | head -c 300)" ;;
         1) ;;
         *) refuse 5 failed "what the takeover set aside (coord/set-aside.json) could not be read" ;;
     esac

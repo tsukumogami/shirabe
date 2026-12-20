@@ -597,7 +597,7 @@ clear_rp; mk "$R1"; log_end "$R1"; mk "$R2"
 eq "an unreadable run older than the newest holder changes nothing" "resume $R2" "$(KOTO_BOUND_ELSEWHERE=$R1 cand)"
 clear_rp
 # A discipline rotation past its end date, handed to this Claude session.
-RO=coordinate-discipline-late-probe-20261001T100000Z ME=0a0b0c0d-0000-4000-8000-000000000001
+RO=coordinate-discipline-late-probe-20261001T100000Z ME=0a0b0c0d0001
 late_cand() { CLAUDE_CODE_SESSION_ID=${1-$ME} KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err" | jq -r '"\(.action) \(.session)"'; }
 late_run() { # late_run <key>: the rotation, ended 2026-10-07, with this session's id in <key>
     rm -rf "$KOTO_STORE/sessions/$RO" "$KOTO_STORE/context/$RO"
@@ -628,7 +628,7 @@ late_run coord/successor_late
 OUT=$(PATH="$T/fk:$PATH" FK_KEY=coord/successor_late CLAUDE_CODE_SESSION_ID=$ME KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err"); rc=$?
 eq "  ... nor with coord/successor_late unreadable" "2 " "$rc $OUT"
 late_run coord/successor_late; eq "  ... after its hand-over's deadline, while the run is live" "resume $RO" "$(late_cand)"
-eq "  ... and for no other session" "none $RO" "$(late_cand 0a0b0c0d-0000-4000-8000-000000000002)"
+eq "  ... and for no other session" "none $RO" "$(late_cand 0a0b0c0d0002)"
 log_end "$RO"; eq "  ... but not once that run has ended" "none $RO" "$(late_cand)"
 bash "$RS" --candidate --scope roadmap --name resume-probe --hash abc >/dev/null 2>&1; eq "--candidate refuses a hash that isn't 64 hex" 64 $?
 # The carry's write path: core_carry is called only by the opener.

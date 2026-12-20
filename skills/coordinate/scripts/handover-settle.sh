@@ -56,21 +56,25 @@ usage() { echo "$PROG: usage: $PROG --session S" >&2; exit 64; }
 [ $# -eq 2 ] && [ "$1" = --session ] && [[ $2 =~ $DC_RE_SESSION ]] || usage
 S=$2
 die2() { echo "$PROG: $1" >&2; exit 2; }
+# why: what the last call said on stderr, for the message that stops on it.
+E=$(mktemp "${TMPDIR:-/tmp}/handover-settle.XXXXXX") || die2 "could not make a scratch file"
+trap 'rm -f "$E"' EXIT
+why() { tr -s '\t\n' '  ' < "$E" | head -c 400; }
 
 # fenced: prints the taken_over answer and exits when another session holds
 # the run; returns when none does.
 fenced() {
     local f by
-    f=$(bash "$DC_COORD_LOG" fence --session "$S" </dev/null 2>/dev/null)
-    case $? in 0) ;; 1) return 0 ;; *) die2 "$S's log couldn't be read for a takeover; run this again" ;; esac
-    by=$(jq -r '.by // "" | strings' <<<"$f" 2>/dev/null)
+    f=$(bash "$DC_COORD_LOG" fence --session "$S" </dev/null 2>"$E")
+    case $? in 0) ;; 1) return 0 ;; *) die2 "$S's log couldn't be read for a takeover ($(why)); run this again" ;; esac
+    by=$(jq -r '.by // "" | strings' <<<"$f")
     [[ $by =~ $DC_RE_SESSION ]] || die2 "$S's fence names no run"
     printf 'handover=taken_over by=%s\nnext: stop: tick nothing more on %s, write nothing, arm no watch, and report %s to whoever launched this session\n' "$by" "$S" "$by"
     exit 0
 }
 fenced
-STATE=$("$KOTO" status "$S" </dev/null 2>/dev/null) || die2 "$S's state couldn't be read"
-if jq -e '.is_terminal == true' <<<"$STATE" >/dev/null 2>&1; then
+STATE=$("$KOTO" status "$S" </dev/null 2>"$E") || die2 "$S's state couldn't be read ($(why))"
+if jq -e '.is_terminal == true' <<<"$STATE" >/dev/null; then
     printf 'handover=ended state=%s\nnext: nothing is left to drive; stop\n' "$(jq -r '.current_state' <<<"$STATE")"
     exit 0
 fi
@@ -82,8 +86,8 @@ if [ "$LEFT" -gt 0 ]; then
     exit 0
 fi
 
-FACT=$(bash "$HERE/reconcile-settle.sh" --successor --session "$S" </dev/null 2>/dev/null)
-jq -e '.kind == "successor"' <<<"$FACT" >/dev/null 2>&1 || { fenced; die2 "the successor row couldn't be settled"; }
+FACT=$(bash "$HERE/reconcile-settle.sh" --successor --session "$S" </dev/null 2>"$E")
+jq -e '.kind == "successor"' <<<"$FACT" >/dev/null || { fenced; die2 "the successor row couldn't be settled ($(why))"; }
 NOW=$(jq -r '.now' <<<"$FACT")
 LISTING=$(jq -r '.listing' <<<"$FACT")
 NAME=$(jq -r '.session' <<<"$FACT")
@@ -104,10 +108,15 @@ case $KIND in
     still_listed | unread)
         dc_successor_late "$S" || { fenced; die2 "the successor's id couldn't be moved to coord/successor_late; run this again"; } ;;
 esac
-if "$KOTO" context exists "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1; then
-    "$KOTO" context remove "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1 \
-        || { fenced; die2 "the hand-over's deadline couldn't be dropped; run this again"; }
-fi
+# The deadline is dropped once it is settled. A read of it that fails is no
+# absent deadline: the wait would come back expired, so it stops here instead.
+"$KOTO" context exists "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>"$E"
+case $? in
+    0) "$KOTO" context remove "$S" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>"$E" \
+           || { fenced; die2 "the hand-over's deadline couldn't be dropped ($(why)); run this again"; } ;;
+    1) ;;
+    *) fenced; die2 "whether the hand-over's deadline is still kept couldn't be read ($(why)); run this again" ;;
+esac
 DRIVE="report that up, then drive $S again from wait: tick the events you held while you waited, then quiet, and arm the watcher"
 LATE="If koto answers session_superseded on a later tick, the successor has taken the run over: stop there."
 case $KIND in

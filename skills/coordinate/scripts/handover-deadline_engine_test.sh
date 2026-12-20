@@ -208,8 +208,17 @@ lane_ask() {
 }
 # lane_carried <label>: the question waits on the successor SB, and shirabe
 # lists it there.
+# lane_follows: koto lists a question to the old run's anchor at the new run,
+# so the opener can carry it, only after 0.54.1 (coordinate-open.sh,
+# carry_questions); koto's minimum, 0.49.0, carries none.
+lane_follows() {
+    koto version 2>/dev/null | awk '{ split($2, v, "."); exit !(v[1] > 0 || v[2] > 54 || (v[2] == 54 && v[3] > 1)) }'
+}
 lane_carried() {
     if [ -z "$LQ" ]; then echo "left out $1: the lane's question (no shirabe with the question commands)"; return; fi
+    if ! lane_follows; then
+        echo "left out $1: the lane's question (koto 0.54.1 and older carry no question from the old run's anchor)"; return
+    fi
     eq "$1: the lane's question is carried, none left" "1 " "$(line questions_carried) $(line questions_left)"
     (cd "$T/work2" && "$SHIRABE_BIN" question pending --in "$SB") > "$T/qp.json" 2>"$T/q.err"
     eq "$1: shirabe question pending at the successor lists it, waiting on it" "1 session:$SB" \
@@ -452,7 +461,7 @@ if wanted 9 && hrun twice; then
     opener_from twice "$B_ID" --dispatched-by "$A"
     eq "9: the same start again resumes the run it made" "0 resumed $FIRST" "$ORC $(line outcome) $SB"
     eq "9: ... with the record, its entries and its legs as they were, and no new run" "$WAS|$RUNS" "$(rec "$FIRST")|$(runs_of twice)"
-    if [ -n "$LQ" ]; then
+    if [ -n "$LQ" ] && lane_follows; then
         (cd "$T/work2" && "$SHIRABE_BIN" question pending --in "$FIRST") > "$T/qp.json" 2>"$T/q.err"
         eq "9: ... and the question still listed once" 1 "$(jq -r --arg q "$LQ" '[.questions[]? | select(.identity == $q)] | length' "$T/qp.json")"
     fi
@@ -522,7 +531,16 @@ if wanted 11 && HRUN_QUIET=1 from_other hrun again; then
     opener_from again "$B_ID" --dispatched-by "$A"
     eq "11: its own start run again names them again" "0 resumed holdings:moved-1,notes:all" "$ORC $(line outcome) $(line set_aside)"
     eq "11: its reconcile report names them" "holdings:moved-1 notes:all" "$(aside_of "$B")"
-    kctx "$B" reconcile/report.md | grep -q 'set-aside.sh --session' && ok "11: ... and says how one is settled" || bad "11: ... and says how one is settled" "$(kctx "$B" reconcile/report.md)"
+    # Read once and judged on that read; under load in CI one read came back
+    # without the line while the next had it, so a read is tried up to three
+    # times, each failure kept for the message.
+    MD= n=0
+    while [ $n -lt 3 ]; do
+        MD=$(kctx "$B" reconcile/report.md 2>&1); n=$((n + 1))
+        grep -q 'set-aside.sh --session' <<< "$MD" && break
+        echo "     11: read $n of reconcile/report.md lacked the line: $(head -c 300 <<< "$MD" | tr '\n' ' ')"; sleep 1
+    done
+    grep -q 'set-aside.sh --session' <<< "$MD" && ok "11: ... and says how one is settled" || bad "11: ... and says how one is settled" "$MD"
     eq "11: settling one leaves the other" "0 left=1" "$(OUT=$(cd "$WD" && bash "$PS/set-aside.sh" --session "$B" --settle notes:all 2> "$T/w.err"); echo "$? $(line left | sed 's/^/left=/')")"
     if [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] && [ "$(at --with-data '{"choice":"hold"}')" = wait ]; then ok "11: it drives on to wait"
     else bad "11: it drives on to wait" "$(now_at) $(cat "$T/tick.err")"; fi
