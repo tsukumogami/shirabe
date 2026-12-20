@@ -950,8 +950,11 @@ authority_read() {
 # stderr. The run ends here, before it takes a lock or writes anything, unless
 # the topic's holding reads `dispatching` or `dispatched`: an earlier run may
 # have launched the worker and been cut before it finished, and finishing
-# passes no authority on. Such a run goes on holding no authority, and ends,
-# exit 1, at the first point that would launch, re-brief or find nothing owed.
+# passes no authority on. Such a run goes on holding no authority, reads the
+# holding again, and ends, exit 1 (grant_ok), at the first point that would
+# launch a worker, send a scoping worker its execution or find nothing owed.
+# Before that point it only creates the briefs directory and takes the topic's
+# own lock, which its exit releases; it writes nothing to the record.
 GRANT_REFUSED=0
 grant_refused() {
     local row
@@ -2537,6 +2540,8 @@ grant_finishes() {
     [ "$GRANT_REFUSED" = 0 ] ||
         printf '%s: %s was launched by a run cut before it finished: what that run owed is done now, and nothing is launched or passed on\n' "$PROG" "$TOPIC" >&2
 }
+# The holding is read again above, after grant_refused read it: a row gone in
+# between leaves nothing to finish.
 [ -n "$STATUS" ] || grant_ok
 case "$STATUS" in
     dispatched)
