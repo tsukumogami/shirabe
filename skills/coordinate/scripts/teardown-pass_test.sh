@@ -634,6 +634,22 @@ run_pass
     && ok "removed mode, gone, off the disk, every paired job finished: the pass is done" \
     || bad "removed mode, gone, off the disk, every paired job finished: the pass is done" "exit $RC: $OUT $ERR"
 
+echo "== a pass stopped just before niwa destroy and run again =="
+# Everything before the destroy is done (the archive, the capture) and nothing
+# is removed; the second pass finishes the removal, with one destroy in all.
+. "$HERE/testdata/test_cut.sh"
+setup_run
+cd "$T/ws" || exit 1
+PATH="$B2:$PATH" cut_run before 'niwa destroy *' bash "$P2/teardown-pass.sh" run --session s --keyseal "$KS"
+cd "$HERE" || exit 1
+cut_hit && [ -e "$IP" ] && [ ! -e "$ST/destroy.calls" ] && ok "the pass is stopped before niwa destroy, the instance still there" \
+    || bad "the pass is stopped before niwa destroy, the instance still there" "$(cat "$T/cut/out" "$T/cut/err")"
+run_pass
+[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done $ARCHD" ] && [ "$RES" = "done" ] && ok "  ... run again, the pass is done" \
+    || bad "  ... run again, the pass is done" "exit $RC: $OUT $ERR"
+eq_ "  ... and niwa destroy was called once over both passes" "destroy tsuku+w5|stdin=devnull" "$(tr '\n' '|' <"$ST/destroy.calls" 2>&1 | sed 's/|$//')"
+[ ! -e "$IP" ] && ok "  ... and the instance directory is gone" || bad "  ... and the instance directory is gone" "$IP"
+
 echo "== a job niwa destroy already removed =="
 setup_run
 : >"$ST/destroy-takes-job"
