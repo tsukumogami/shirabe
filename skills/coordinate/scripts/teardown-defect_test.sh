@@ -593,6 +593,21 @@ eq "a run that isn't cut leaves one entry and one row" "0 1 w5|confirm-incomplet
 bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>&1
 eq "  ... and a second visit adds no second entry" "0 1" "$? $(defect_entries)"
 
+# A reason the record refuses (a home-directory path, on a public host) is
+# refused every time, and the entry now goes first: without its own answer the
+# defect would never be recorded and every visit would end here.
+defect_setup
+printf '{"reason":"the instance is still at /home/someone/ws"}' | koto context add "$SR" coord/teardown_confirm.json
+OUT=$(bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
+eq "a reason the record refuses: the entry is written without it, once, with its row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
+case "$(bash "$HERE/state-entry.sh" --session "$SR" --list 2>/dev/null | jq -r '.[].text')" in
+    *"/home/someone"*) bad "  ... saying the reason can't be kept" "the path is in the record" ;;
+    *"its reason can't be kept in this record"*) ok "  ... saying the reason can't be kept" ;;
+    *) bad "  ... saying the reason can't be kept" "$OUT $(cat "$T/err")" ;;
+esac
+bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>&1
+eq "  ... and a second visit adds no second entry" "0 1" "$? $(defect_entries)"
+
 echo "== nothing here raises a question or adds a step =="
 eq "no other niwa command ran" "" "$(cat "$STUB/other" 2>/dev/null)"
 [ -z "$(cat "$T/violations" 2>/dev/null)" ] && ok "no case called anything outside the scratch root" || bad "no case called anything outside the scratch root" "$(cat "$T/violations")"
