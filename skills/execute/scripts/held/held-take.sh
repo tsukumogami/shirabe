@@ -140,16 +140,16 @@ keep() {
 # the branch moved onto, or leaves it empty when the run is on it already.
 MOVED=""
 onto_held_branch() {
-    local pr="$1" head mapped own
-    head=$(gh pr view "${pr##*#}" --repo "${pr%%#*}" --json headRefName --jq .headRefName </dev/null) \
+    local pr="$1" held_branch mapped own
+    held_branch=$(gh pr view "${pr##*#}" --repo "${pr%%#*}" --json headRefName --jq .headRefName </dev/null) \
         || failed "reading the head branch of $pr failed" "check gh auth status and the network, then run held-take.sh again"
-    git check-ref-format --branch "$head" >/dev/null 2>&1 \
+    git check-ref-format --branch "$held_branch" >/dev/null 2>&1 \
         || failed "$pr names a head branch that isn't a branch name" "a person checks $pr"
     mapped="$BRANCH"
     case "$BRANCH" in session/*) [ -z "$TOPIC" ] || mapped="docs/$TOPIC" ;; esac
-    [ "$head" != "$mapped" ] || return 0
-    git fetch -q origin "refs/heads/$head" </dev/null >&2 \
-        || failed "fetching origin's $head failed" "check the network, then run held-take.sh again"
+    [ "$held_branch" != "$mapped" ] || return 0
+    git fetch -q origin "refs/heads/$held_branch" </dev/null >&2 \
+        || failed "fetching origin's $held_branch failed" "check the network, then run held-take.sh again"
     own=$(git rev-list --count HEAD --not FETCH_HEAD --exclude="origin/$BRANCH" --remotes=origin) \
         || failed "the commits of $BRANCH can't be counted" "run held-take.sh again"
     if [ "$own" != 0 ]; then
@@ -157,18 +157,18 @@ onto_held_branch() {
         store bail
         printf 'held=bail\npr=%s\n' "$pr"
         printf "next=%s holds %s on %s, and this run's %s has %s commit(s) the pull request lacks; nothing was moved. In this checkout run \`git fetch origin %s\` and \`git switch -c %s FETCH_HEAD\`, merge %s into it, then start the run again\n" \
-            "$pr" "$ISSUE" "$head" "$BRANCH" "$own" "$head" "$head" "$BRANCH"
+            "$pr" "$ISSUE" "$held_branch" "$BRANCH" "$own" "$held_branch" "$held_branch" "$BRANCH"
         exit 3
     fi
-    if git show-ref --verify -q "refs/heads/$head"; then
-        git merge-base --is-ancestor "refs/heads/$head" FETCH_HEAD \
-            && git switch -q "$head" </dev/null >&2 && git merge -q --ff-only FETCH_HEAD </dev/null >&2 \
-            || failed "this checkout's $head can't be moved to origin's" "make this checkout's $head match origin's $head, then run held-take.sh again"
+    if git show-ref --verify -q "refs/heads/$held_branch"; then
+        git merge-base --is-ancestor "refs/heads/$held_branch" FETCH_HEAD \
+            && git switch -q "$held_branch" </dev/null >&2 && git merge -q --ff-only FETCH_HEAD </dev/null >&2 \
+            || failed "this checkout's $held_branch can't be moved to origin's" "make this checkout's $held_branch match origin's $held_branch, then run held-take.sh again"
     else
-        git switch -q -c "$head" FETCH_HEAD </dev/null >&2 \
-            || failed "checking out $head failed" "check that the working tree is clean and $head isn't checked out elsewhere, then run held-take.sh again"
+        git switch -q -c "$held_branch" FETCH_HEAD </dev/null >&2 \
+            || failed "checking out $held_branch failed" "check that the working tree is clean and $held_branch isn't checked out elsewhere, then run held-take.sh again"
     fi
-    MOVED="$head"
+    MOVED="$held_branch"
 }
 
 SETTING=$(bash "$TOP/scripts/held-setting.sh" 2>/dev/null) \
