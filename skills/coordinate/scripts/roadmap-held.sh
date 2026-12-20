@@ -577,7 +577,7 @@ ready_waiting() {
     bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket \
         --jq '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
         > "$T/checks" 2> /dev/null < /dev/null
-    lib_scrub < "$T/checks" | cut -c1-120 | head -10 | sed 's/^/failing=/' >> "$T/out"
+    lib_scrub < "$T/checks" | awk 'NR <= 10 { print "failing=" substr($0, 1, 120) }' >> "$T/out"
     failing=$(sed -n 's/^failing=//p' "$T/out" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
     finish held-ready-waiting 10 "${failing:+these checks fail on $PR_URL: $failing. Fix what each one names first. }$1"
 }

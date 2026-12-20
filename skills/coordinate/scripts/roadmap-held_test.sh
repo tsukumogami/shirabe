@@ -485,7 +485,7 @@ eq "a title and body someone wrote are left alone" "10 docs: close the plugin ro
 closing confirm
 db '(.prs[] | select(.number == 200)).body = "All of it shipped.\n\nCloses #100."'
 run close-out
-eq "  ... and a body with no --- keeps its words above one" "All of it shipped.|Closes #100.|---" "$(pr200 .body | grep -v '^$' | head -3 | tr '\n' '|' | sed 's/|$//')"
+eq "  ... and a body with no --- keeps its words above one" "All of it shipped.|Closes #100.|---|" "$(pr200 .body | awk 'NF && n++ < 3 { printf "%s|", $0 }')"
 closing confirm
 db '.fail = [{match: "pr edit", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
 run close-out

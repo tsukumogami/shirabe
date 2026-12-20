@@ -85,9 +85,11 @@ cp "$SCRIPT_DIR/run-record.sh" "$SCRIPT_DIR/run-record-lib.sh" "$SCRIPT_DIR/coor
     "$SCRIPT_DIR/coord-render.sh" "$STUBDIR/"
 cp "$SCRIPT_DIR/../../../scripts/lib/coordination-body.sh" "$SCRIPT_DIR/../../../scripts/lib/plain-body.sh" \
     "$CT_WORK/tree/scripts/lib/"
-# The ownership lookup runs from its own place, so it finds its library and
-# the setting.
-printf '#!/usr/bin/env bash\nexec bash "%s/held/held-own.sh" "$@"\n' "$SCRIPT_DIR" > "$STUBDIR/held/held-own.sh"
+# The ownership lookup and the held body's keep run from their own place, so
+# they find their library and the setting.
+for t in held-own.sh held-body.sh; do
+    printf '#!/usr/bin/env bash\nexec bash "%s/held/%s" "$@"\n' "$SCRIPT_DIR" "$t" > "$STUBDIR/held/$t"
+done
 cat > "$STUBDIR/coordination-verdict.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${VERDICT_ARGS_LOG:?}"

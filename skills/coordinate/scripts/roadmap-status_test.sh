@@ -1095,7 +1095,7 @@ eq "MV2's landing isn't read as the pull request's own change" "1|held-edit http
 eq "  ... the commit on the held branch changes MV1's Status line alone" "$(printf '%s\n' "$MVI" | set_status MV1 Done)" "$(held_branch)"
 printf '%s\n' "$MVI" > "$T/m.base"; held_branch > "$T/m.ours"; main_rm > "$T/m.theirs"
 git merge-file -p "$T/m.ours" "$T/m.base" "$T/m.theirs" > "$T/m.out"; rc=$?
-eq "  ... and the merge keeps both milestones Done" "0 $(printf '%s\n' "$MVI" | set_status MV1 Done | set_status MV2 Done | cksum)" "$rc $(cksum < "$T/m.out")"
+eq "  ... and the merge keeps both milestones Done" "0 $(printf '%s\n' "$MVI" | set_status MV1 Done | set_status MV2 Done)" "$rc $(cat "$T/m.out")"
 db '.files["acme/widgets"][$k] |= sub("The host answers on its public name."; "The host answers on any name.")' --arg k "$HB:$HRM"
 reset_calls
 held_confirm

@@ -324,8 +324,8 @@ if open_run held "$HMV" "$(held_rec held)" yes; then
     OUT=$(tick --with-data '{"status":"verdict_owed","unit":"MV1"}')
     eq "verdict_owed reaches milestone_verdict" milestone_verdict "$(jq -r .state <<<"$OUT")"
     TXT=$(jq -r '.. | strings' <<<"$OUT")
-    eq "  ... whose text names the command, what it prints and the answer" "yes yes yes" \
-        "$(for w in '--confirm "<tag>"' 'held-edit <url>' 'verdict: deferred'; do grep -qF -- "$w" <<<"$TXT" && echo yes || echo no; done | paste -sd' ' -)"
+    eq "  ... whose text names the command, what it prints and the answer" "yes:yes:yes:" \
+        "$(for w in '--confirm "<tag>"' 'held-edit <url>' 'verdict: deferred'; do grep -qF -- "$w" <<<"$TXT" && printf yes: || printf no:; done)"
     verdict_entry MV1 2
     eq "--confirm puts the done edit on the held pull request" "1 held-edit https://github.com/acme/widgets/pull/9" "$(confirm_held MV1)"
     eq "deferred goes back to wait" wait "$(at --with-data '{"verdict":"deferred"}')"

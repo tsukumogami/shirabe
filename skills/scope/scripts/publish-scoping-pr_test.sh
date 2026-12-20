@@ -999,7 +999,7 @@ hrun --topic topic --exit full-run --intent continue --session s-hm-multi
 eq "held, multi-pr: exit 0" "0" "$RC"
 eq "held, multi-pr: one pr ready" "1" "$(calls ready)"
 eq "held, multi-pr: marked ready" "false" "$(jq -r '.[0].isDraft' "$GHF/prs.json")"
-eq "held, multi-pr: titled before it was marked ready" "title ready" "$(awk '/^pr edit .*--title/ { print "title" } /^pr ready/ { print "ready" }' "$GHF/calls" | paste -sd ' ' -)"
+eq "held, multi-pr: titled before it was marked ready" "title ready " "$(awk '/^pr edit .*--title/ { printf "title " } /^pr ready/ { printf "ready " }' "$GHF/calls")"
 eq "held, multi-pr: no pr create" "0" "$(calls create)"
 
 held_setup s-hm-none

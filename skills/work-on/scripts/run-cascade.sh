@@ -1355,7 +1355,7 @@ resume_finalization() {
     jq -e '(.steps | type) == "array" and (.files | type) == "array"
         and (.failed | type) == "boolean" and (.skipped | type) == "boolean"' "$dir/$sha.json" >/dev/null || return 1
     log_info "$plan was already deleted by this cascade's commit $sha; pushing it and finishing"
-    STEPS_JSON=$(jq -c '.steps[]' "$dir/$sha.json" | paste -sd, -)
+    STEPS_JSON=$(jq -r '[.steps[] | tojson] | join(",")' "$dir/$sha.json")
     ANY_FAILED=$(jq -r .failed "$dir/$sha.json")
     CASCADE_SKIPPED=$(jq -r .skipped "$dir/$sha.json")
     while IFS= read -r f; do STAGED_FILES+=("$f"); done < <(jq -r '.files[]' "$dir/$sha.json")
