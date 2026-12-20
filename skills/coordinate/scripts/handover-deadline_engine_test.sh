@@ -531,16 +531,12 @@ if wanted 11 && HRUN_QUIET=1 from_other hrun again; then
     opener_from again "$B_ID" --dispatched-by "$A"
     eq "11: its own start run again names them again" "0 resumed holdings:moved-1,notes:all" "$ORC $(line outcome) $(line set_aside)"
     eq "11: its reconcile report names them" "holdings:moved-1 notes:all" "$(aside_of "$B")"
-    # Read once and judged on that read; under load in CI one read came back
-    # without the line while the next had it, so a read is tried up to three
-    # times, each failure kept for the message.
-    MD= n=0
-    while [ $n -lt 3 ]; do
-        MD=$(kctx "$B" reconcile/report.md 2>&1); n=$((n + 1))
-        grep -q 'set-aside.sh --session' <<< "$MD" && break
-        echo "     11: read $n of reconcile/report.md lacked the line: $(head -c 300 <<< "$MD" | tr '\n' ' ')"; sleep 1
-    done
-    grep -q 'set-aside.sh --session' <<< "$MD" && ok "11: ... and says how one is settled" || bad "11: ... and says how one is settled" "$MD"
+    # One read, judged as it came back. A read without the line keeps koto's
+    # exit code, its stderr and what it printed, so a short or failed read
+    # shows what koto returned rather than a second, good read.
+    MD=$(cd "$WD" && koto context get "$B" reconcile/report.md 2> "$T/md.err"); MDRC=$?
+    if grep -q 'set-aside.sh --session' <<< "$MD"; then ok "11: ... and says how one is settled"
+    else bad "11: ... and says how one is settled" "koto exited $MDRC, ${#MD} bytes; stderr: $(head -c 300 "$T/md.err"); read: $(head -c 600 <<< "$MD")"; fi
     eq "11: settling one leaves the other" "0 left=1" "$(OUT=$(cd "$WD" && bash "$PS/set-aside.sh" --session "$B" --settle notes:all 2> "$T/w.err"); echo "$? $(line left | sed 's/^/left=/')")"
     if [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] && [ "$(at --with-data '{"choice":"hold"}')" = wait ]; then ok "11: it drives on to wait"
     else bad "11: it drives on to wait" "$(now_at) $(cat "$T/tick.err")"; fi
