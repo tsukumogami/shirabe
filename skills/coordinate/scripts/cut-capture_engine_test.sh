@@ -1212,6 +1212,65 @@ pids_detail() {
     [ -s "$1/pids" ] || { printf 'never started (no pid recorded)'; return 0; }
     printf 'at the check: %s' "$(tr '\n' ';' <"$1/seen" 2>/dev/null)"
 }
+# A pass that stalls until its hard cap fails its case with nothing to say why
+# (shirabe#2891), so cases 25 and 29 run theirs watched, and a failure prints
+# what the pass was waiting on.
+#
+# watch_start <dir> <secs>: BASH_ENV for the pass, left in WATCH_ENV, that has
+# every bash it starts trace its commands to <dir>/trace, each with its time,
+# its pid and its line; and, <secs> seconds from now, this suite's processes
+# listed in <dir>/procs, with the files each holds where /proc shows them. A
+# bash before 5.0 has no clock to stamp a trace with, so it writes none.
+# watch_stop ends the watch.
+watch_start() {
+    mkdir -p "$1"
+    WATCH=$1 WATCH_ENV=$1/env WATCH_FAIL=$FAIL
+    cat >"$WATCH_ENV" <<EOF
+if [ -n "\${EPOCHREALTIME:-}" ]; then
+    exec {CC_WATCH_FD}>>"$1/trace"
+    BASH_XTRACEFD=\$CC_WATCH_FD
+    PS4='+\$EPOCHREALTIME \$BASHPID \${BASH_SOURCE##*/}:\$LINENO '
+    set -x
+fi
+EOF
+    (
+        sleep "$2"
+        ps -A -o pid=,ppid=,pgid=,stat=,wchan=,etime=,args= | awk -v root="$$" '
+            { line[NR] = $0; pid[NR] = $1; up[$1] = $2 }
+            END {
+                for (i = 1; i <= NR; i++) {
+                    p = pid[i]
+                    for (n = 0; n < 64 && p != root && p in up; n++) p = up[p]
+                    if (p == root) print line[i]
+                }
+            }' >"$1/procs"
+        while read -r p _; do
+            [ -d "/proc/$p/fd" ] || continue
+            echo "files of $p:"
+            ls -l "/proc/$p/fd" 2>/dev/null | awk 'NF > 8 { print "  " $(NF - 2), $(NF - 1), $NF }'
+        done <"$1/procs" >"$1/files"
+    ) >/dev/null 2>&1 &
+    WATCH_PID=$!
+}
+# watch_stop: when a check failed since watch_start, print the processes
+# listed, the trace's longest silence and its last lines.
+watch_stop() {
+    kill "$WATCH_PID" 2>/dev/null
+    wait "$WATCH_PID" 2>/dev/null
+    [ "$FAIL" -gt "$WATCH_FAIL" ] || return 0
+    echo "     the pass's processes, listed while it ran (pid ppid pgid stat wchan etime args):"
+    [ -s "$WATCH/procs" ] && cut -c1-200 "$WATCH/procs" "$WATCH/files" | sed 's/^/       /' \
+        || echo "       none listed: the pass ended first"
+    if [ -s "$WATCH/trace" ]; then
+        echo "     the trace before and after its longest silence:"
+        awk '{ t = $1; gsub(/^\++/, "", t); line[NR] = $0 }
+            t + 0 > 0 { if (last && t - last > gap) { gap = t - last; at = NR }; last = t }
+            END { for (i = at - 12; i < at + 4; i++) if (i in line) print line[i] }' "$WATCH/trace" \
+            | cut -c1-240 | sed 's/^/       /'
+        echo "     the trace's last lines:"
+        tail -n 12 "$WATCH/trace" | cut -c1-240 | sed 's/^/       /'
+    fi
+}
 FIRST='"base":0,'                                      # the window of a session's first cut
 
 echo "== 20. a 100 MB transcript: each pass ends in time and every cut is sent once =="
@@ -1377,14 +1436,16 @@ cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
 slow_jq "$T/slow25" "$FIRST" 4
 if dead_open cut-reap-slow "$P_ID"; then
     EX=$(exec_dir_of "$S")
+    watch_start "$T/watch25" 8
     (cd "$WD" && PATH="$T/slow25:$PATH" CUT_CAPTURE_BOUND=1 NIWA_SESSION_ID=$P_ID NIWA_INSTANCE_PATH=${EX%/*} \
-        bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
+        BASH_ENV="$WATCH_ENV" bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
     eq "25: reap exits 0 and prints nothing" "0 " "$? $(cat "$T/reap.out")"
     eq "25: nothing is sent" 0 "$(sent_count)"
     eq "25: the dead run's retry record holds P:1's try" "$P_ID:1 1" "$(retries_of "$S")"
     has_ledger && bad "25: no ledger is written" "$(ledger)" || ok "25: no ledger is written"
     [ -s "$T/slow25/pids" ] && none_alive "$T/slow25" && ok "25: nothing the reap started is still running" \
         || bad "25: nothing the reap started is still running" "pids [$(tr '\n' ' ' <"$T/slow25/pids")]"
+    watch_stop
 else
     bad "25: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
@@ -1479,7 +1540,8 @@ if dead_open cut-two-b "$Q_ID" && B=$S && dead_open cut-two-d "$F_ID" && D=$S \
     && dead_open cut-two-c "$P_ID" "$P_ID:1 1795946403"$'\n'"$P_ID:2 1795946409"$'\n'; then
     C=$S
     : >"$WD/workspace-context.md"
-    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow29:$PATH" CUT_CAPTURE_DEADLINE=3
+    watch_start "$T/watch29" 15
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow29:$PATH" CUT_CAPTURE_DEADLINE=3 BASH_ENV="$WATCH_ENV"
     eq "29: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
     [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "29: it returns within the hard cap ($GATE_MS ms)" \
         || bad "29: it returns within the hard cap" "$GATE_MS ms"
@@ -1488,6 +1550,7 @@ if dead_open cut-two-b "$Q_ID" && B=$S && dead_open cut-two-d "$F_ID" && D=$S \
     eq "29: nothing is sent" 0 "$(sent_count)"
     none_alive "$T/slow29" && ok "29: nothing the pass started is still running" \
         || bad "29: nothing the pass started is still running" "$(pids_detail "$T/slow29")"
+    watch_stop
     rm -f "$WD/workspace-context.md"
 else
     bad "29: runs B, D and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
