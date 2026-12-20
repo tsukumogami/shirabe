@@ -4743,8 +4743,8 @@ tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
 every write and names the newest (`newest`). The
 takeover rings this run's wake file once, so a watch that wakes with no
 worker's message behind it may be that ring: the tick it brings is refused.
-Stop: tick and write nothing, arm no watch, report the newest session's name
-to whoever launched you, and end your turn.
+Stop: tick and write nothing, don't re-arm the watch, report that name to
+whoever launched you, and end your turn.
 
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
