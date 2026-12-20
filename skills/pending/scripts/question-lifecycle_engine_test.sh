@@ -117,7 +117,7 @@ skip_record() { SKIP=$((SKIP + 1)); echo "SKIP: $1: it needs a harness record, a
 # Where harness records go, as in scripts/question-commands_test.sh. koto and
 # shirabe find a record under the account home the user database names, and
 # only their debug builds read KOTO_TEST_ACCOUNT_HOME first; a release build
-# doesn't hold the name. The real ~/.claude/projects is written to only on a
+# doesn't hold the name. The real account home is written to only on a
 # GitHub-hosted runner, whose home goes with the job. A self-hosted runner may
 # run under a developer's own user, so it doesn't count.
 export KOTO_TEST_ACCOUNT_HOME="$T/account"
