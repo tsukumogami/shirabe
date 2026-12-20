@@ -1775,9 +1775,19 @@ parent-word)
             PON="$PWACTION $PIDS"
         fi
         SOURCE="parent $PWFROM"
-        # The same word already recorded: nothing to write.
+        # The same word already recorded, and still the latest word on every
+        # row it names: nothing to write. An identical row that a later,
+        # opposite word has overridden doesn't count, or repeating the earlier
+        # word would leave the later one in force. A name row needs no such
+        # check: a new naming or a revoke removes the one before it.
         if jq -e --arg on "$PON" --arg src "$SOURCE" --arg w "$WHAT" -L "$HERE" 'include "state-schema";
-                any((.standing // [])[]; .kind == "parent-word" and .on == $on and .source == $src and ((.what // "") | norm_match($w)))' "$P" > /dev/null; then
+                (.standing // []) as $rows
+                | [$rows[] | select(.kind == "parent-word" and .on == $on and .source == $src and ((.what // "") | norm_match($w))) | .standing] as $same
+                | if ($same | length) == 0 then false
+                  elif ($on | startswith("name ")) then true
+                  else parent_word_effects($rows) as $e
+                    | ($on | split(" ")[1:]) | all(. as $i | ($e[$i].by // "") as $b | any($same[]; . == $b))
+                  end' "$P" > /dev/null; then
             exit 0
         fi
         n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"

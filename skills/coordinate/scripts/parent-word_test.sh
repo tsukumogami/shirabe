@@ -154,6 +154,12 @@ pw --parent-word hold --id s1 --from lead-coord --what "Stop merging; keep merge
 eq "a later hold overrides the earlier lift" "0 in-force deny" "$? $(rules | jq -r 'select(.standing == "s1") | .status') $(merge_verdict | cut -d' ' -f1)"
 pw --parent-word lift --id s1 --from lead-coord --what "Merge again." --by coord
 eq "  ... and a later lift wins again" "0 lifted permit" "$? $(rules | jq -r 'select(.standing == "s1") | .status') $(merge_verdict | cut -d' ' -f1)"
+pw --parent-word hold --id s1 --from lead-coord --what "Stop merging; keep merges for me again." --by coord
+eq "the earlier hold, repeated word for word after a later lift, is written again and wins" "0 in-force deny" \
+    "$? $(rules | jq -r 'select(.standing == "s1") | .status') $(merge_verdict | cut -d' ' -f1)"
+pw --parent-word lift --id s1 --from lead-coord --what "Go ahead and merge your own pull requests." --by coord
+eq "  ... and so is the first lift repeated after it" "0 lifted permit" \
+    "$? $(rules | jq -r 'select(.standing == "s1") | .status') $(merge_verdict | cut -d' ' -f1)"
 
 refused "an empty quote is refused" "quote is empty" --parent-word lift --id s2 --from lead-coord --what "" --by coord
 refused "a sender that says it is the parent from another address writes nothing" "neither the parent's address" \
