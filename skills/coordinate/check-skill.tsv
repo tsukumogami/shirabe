@@ -296,3 +296,9 @@ cost	coordinate-roadmap-held_engine_test.sh	56
 # handover-deadline_engine_test.sh was measured in one run beside four other
 # suites (114.2 user plus 144.0 system CPU seconds), rounded up.
 cost	handover-deadline_engine_test.sh	260
+# authority-refresh_test.sh, resume-route_test.sh and
+# authority-resume_engine_test.sh were each measured alone in one run on a
+# lightly loaded host, rounded.
+cost	authority-refresh_test.sh	5
+cost	resume-route_test.sh	1
+cost	authority-resume_engine_test.sh	47

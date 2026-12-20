@@ -38,7 +38,8 @@
 # then `report: <sentence>` (what to say up) where there is something to
 # report, and `next: <what to do>`.
 #
-# Exit codes: 0 above; 2 a read failed, the run's successor lock is held, or
+# Exit codes: 0 above; 2 a read failed, a live process holds the run's
+# successor lock (a dispatch still running; one that was killed doesn't), or
 # the record refused the settle: the deadline stays, so the next visit to
 # `wait` says it again; 64 usage.
 #

@@ -609,6 +609,24 @@ late_run() { # late_run <key>: the rotation, ended 2026-10-07, with this session
 }
 late_run coord/successor_id; eq "an ended rotation handed to this session is its candidate" "resume $RO" "$(late_cand)"
 log_end "$RO"; eq "  ... once the run has ended too" "carry $RO" "$(late_cand)"
+# A key that can't be read isn't one that says it was handed to nobody.
+mkdir -p "$T/fk"
+cat > "$T/fk/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = context ] && [ -n "\${FK_KEY-}" ]; then
+    case "\${2-} \$* " in "get "*" \$FK_KEY "*|"exists "*" \$FK_KEY "*|"list "*" \$FK_KEY "*) echo '{"error":"the bucket could not be reached"}'; exit 7 ;; esac
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/fk/koto"
+for k in coord/successor_id record/reasoning; do
+    late_run coord/successor_id
+    OUT=$(PATH="$T/fk:$PATH" FK_KEY=$k CLAUDE_CODE_SESSION_ID=$ME KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err"); rc=$?
+    eq "  ... and with $k unreadable there is no answer, only a failed read" "2 " "$rc $OUT"
+done
+late_run coord/successor_late
+OUT=$(PATH="$T/fk:$PATH" FK_KEY=coord/successor_late CLAUDE_CODE_SESSION_ID=$ME KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err"); rc=$?
+eq "  ... nor with coord/successor_late unreadable" "2 " "$rc $OUT"
 late_run coord/successor_late; eq "  ... after its hand-over's deadline, while the run is live" "resume $RO" "$(late_cand)"
 eq "  ... and for no other session" "none $RO" "$(late_cand 0a0b0c0d-0000-4000-8000-000000000002)"
 log_end "$RO"; eq "  ... but not once that run has ended" "none $RO" "$(late_cand)"

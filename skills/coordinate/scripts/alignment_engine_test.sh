@@ -951,6 +951,10 @@ cat > "$NS/niwa" <<'EOF'
 #!/usr/bin/env bash
 case "${1-}" in
     list) cat "$NS/sessions.json" ;;
+    # The fresh read a successor's `grant: own` dispatch makes (posture-read.sh
+    # finds niwa on PATH, so the dispatch puts $NS first): a coordinator niwa
+    # didn't dispatch, so the successor is passed no named authority.
+    authority) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
     dispatch)
         if [ "${2-}" = --help ]; then
             printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n'
@@ -1112,7 +1116,7 @@ else
                     acceptance: ["The first report names this run."]}' > "$T/succ.json"
                 (cd "$WD" && koto context add "$S" successor_input.json --from-file "$T/succ.json" > /dev/null)
                 : > "$WD/.niwa/workspace.toml"
-                (cd "$WD" && NIWA="$NS/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor > "$T/succ.out" 2> "$T/succ.err"); SRC=$?
+                (cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor > "$T/succ.out" 2> "$T/succ.err"); SRC=$?
                 rm -f "$WD/.niwa/workspace.toml"
                 eq "13 successor: B dispatches its successor" 0 "$SRC"
                 grep '^Run `/shirabe:coordinate ' "$WD/.niwa/dispatch-briefs/dstart-successor-1.md" \

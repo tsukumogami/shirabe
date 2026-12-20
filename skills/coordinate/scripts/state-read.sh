@@ -500,16 +500,28 @@ rs_migrated() {
 # record/reasoning (its rotation wasn't closed). Whether it is still live is
 # judged below, as for any candidate. A successor that came after the
 # hand-over's deadline (coord/successor_late) counts only while the run is
-# live.
+# live. Returns 0 it is; 1 it isn't; 2 a read failed, which is never taken for
+# a run handed to nobody.
 rs_handed_to_caller() {
-    local k=${KOTO:-${KOTO_BIN:-koto}} id=${CLAUDE_CODE_SESSION_ID:-} slug
+    local id=${CLAUDE_CODE_SESSION_ID:-} slug d rc live
     [[ $id =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || return 1
-    if [ "$("$k" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" != "$id" ]; then
-        [ "$("$k" context get "$1" coord/successor_late < /dev/null 2> /dev/null)" = "$id" ] || return 1
-        slug=${1#coordinate-}
-        bash "$HERE/coord-log.sh" live-session --scope-slug "${slug%-*}" --all 2> /dev/null | grep -xF -- "$1" > /dev/null || return 1
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-read.XXXXXX") || return 2
+    rs_key "$1" coord/successor_id "$d/id"; rc=$?
+    if [ $rc -eq 1 ] || { [ $rc -eq 0 ] && [ "$(cat "$d/id")" != "$id" ]; }; then
+        rs_key "$1" coord/successor_late "$d/late"; rc=$?
+        if [ $rc -eq 0 ]; then
+            slug=${1#coordinate-}
+            live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "${slug%-*}" --all 2> /dev/null)
+            case $? in 0|1) ;; *) rm -rf "$d"; return 2 ;; esac
+            [ "$(cat "$d/late")" = "$id" ] && grep -qxF -- "$1" <<< "$live" || rc=1
+        fi
     fi
-    ! "$k" context exists "$1" record/reasoning < /dev/null > /dev/null 2>&1
+    if [ $rc -eq 0 ]; then
+        rs_key "$1" record/reasoning "$d/reasoning"
+        case $? in 0) rc=1 ;; 1) rc=0 ;; *) rc=2 ;; esac
+    fi
+    rm -rf "$d"
+    return $rc
 }
 rs_resume_candidate() {
     local scope=$1 name=$2 hash=$3 today=${4:-$(date -u +%Y-%m-%d)} holders s slug live d src reason= u
@@ -539,10 +551,13 @@ rs_resume_candidate() {
                # closed is still this session's to take over, so the lane and
                # the reasoning the rotation owes move with it; the successor
                # ends the rotation at rotation_end.
-               if ! rs_handed_to_caller "$s"; then
-                   jq -nc --arg s "$s" '{session: $s, action: "none", live: false, reason: "its rotation has ended: a start opens the next rotation"}'
-                   return 0
-               fi ;;
+               rs_handed_to_caller "$s"
+               case $? in
+                   0) ;;
+                   1) jq -nc --arg s "$s" '{session: $s, action: "none", live: false, reason: "its rotation has ended: a start opens the next rotation"}'
+                      return 0 ;;
+                   *) return 2 ;;
+               esac ;;
             3) jq -nc --arg s "$s" '{session: $s, action: "none", live: false, reason: "it holds no rotation window"}'
                return 0 ;;
             *) return 2 ;;

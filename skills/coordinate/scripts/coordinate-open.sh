@@ -78,7 +78,8 @@
 # follows those two when the copied record held rows or keys this version
 # can't read: each was moved, as it was written, to the new run's
 # coord/set-aside.json before anything else was read or written there
-# (state-write-core.sh, core_fit_carried). `leg_wake=supported` on koto
+# (state-write-core.sh, core_fit_carried), and a later resume or plain carry of
+# the run prints what is still there. `leg_wake=supported` on koto
 # 0.31.0 and later, which follows supersede events when it rings a request's
 # principals, so a leg an earlier member opened wakes the new run's watch;
 # `unsupported` on an older koto, which still takes the run over. The skill
@@ -1298,8 +1299,24 @@ run_live() {
     case $? in 0|1) ;; *) read_failed "whether $1 is live couldn't be read" "$T_ERR" ;; esac
     grep -qxF -- "$1" <<< "$all"
 }
-# run_key <run> <key>: the context key's value, "" when the run has none.
-run_key() { local v; v=$("$KOTO" context get "$1" "$2" < /dev/null 2> /dev/null) && printf '%s' "$v"; }
+# run_key <run> <key>: the context key's value in RK, "" when the run has none.
+# koto's get exits alike for a key the run hasn't and a store it can't read,
+# so one that fails is asked again as a listing. A failed read stops the start:
+# taken for no key, it would carry a run handed to this session, its questions
+# left behind, or start a finished scope again. Call it in this shell, never in
+# a substitution, which the stop wouldn't leave.
+run_key() {
+    local keys
+    RK=$("$KOTO" context get "$1" "$2" < /dev/null 2> "$T_ERR") && return 0
+    printf '%s\n' "$RK" >> "$T_ERR"
+    RK=
+    if keys=$("$KOTO" context list "$1" --prefix "$2" < /dev/null 2>> "$T_ERR"); then
+        jq -e --arg k "$2" 'type == "array" and index($k) == null' <<< "$keys" > /dev/null 2>&1 && return 0
+    else
+        printf '%s\n' "$keys" >> "$T_ERR"
+    fi
+    read_failed "$1's $2 couldn't be read, so whether $1 was handed to this session isn't known" "$T_ERR"
+}
 # handed_here <run>: <run> dispatched this Claude session as its successor
 # (dispatch-worker.sh --successor kept the session's id in coord/successor_id),
 # so its coordinator has handed it over, whatever that coordinator's own
@@ -1311,11 +1328,14 @@ run_key() { local v; v=$("$KOTO" context get "$1" "$2" < /dev/null 2> /dev/null)
 # coordinator finished it (finished_without).
 handed_here() {
     [ -n "$CALLER" ] || return 1
-    if [ "$(run_key "$1" coord/successor_id)" = "$CALLER" ]; then
-        [ "$(run_key "$1" outcome)" = handed_over ] || run_live "$1"
+    run_key "$1" coord/successor_id
+    if [ "$RK" = "$CALLER" ]; then
+        run_key "$1" outcome
+        [ "$RK" = handed_over ] || run_live "$1"
         return
     fi
-    [ "$(run_key "$1" coord/successor_late)" = "$CALLER" ] && run_live "$1"
+    run_key "$1" coord/successor_late
+    [ "$RK" = "$CALLER" ] && run_live "$1"
 }
 # mine_to_finish <run>: the run was handed to this session, or this session's
 # own takeover of it, or the one that made it, isn't finished. Such a start
@@ -1337,24 +1357,28 @@ mine_to_finish() {
 # scope again. A run cancelled instead has no outcome, and is carried as any
 # cancelled run is.
 finished_without() {
-    [ -n "$CALLER" ] && [ "$(run_key "$1" coord/successor_late)" = "$CALLER" ] \
-        && [ -n "$(run_key "$1" outcome)" ] && ! run_live "$1"
+    [ -n "$CALLER" ] || return 1
+    run_key "$1" coord/successor_late
+    [ "$RK" = "$CALLER" ] || return 1
+    run_key "$1" outcome
+    [ -n "$RK" ] && ! run_live "$1"
 }
 refuse_finished() {
-    refuse_takeover run-finished "$1 ended ($(run_key "$1" outcome | tr -cd 'A-Za-z_-')) after this session, its successor, missed the hand-over's deadline: its own coordinator finished it, so there is nothing to take over; nothing was written"
+    run_key "$1" outcome
+    refuse_takeover run-finished "$1 ended ($(tr -cd 'A-Za-z_-' <<< "$RK")) after this session, its successor, missed the hand-over's deadline: its own coordinator finished it, so there is nothing to take over; nothing was written"
 }
 # await_handed <run>: the predecessor keeps its successor's id only once `niwa
 # dispatch` has returned, and the successor may start before that. While
-# <run>'s successor row, set by <run>, still reads `dispatching`, wait for the
-# id, up to SHIRABE_HANDOVER_WAIT_SECS (default 60). Returns 0 when it waited,
+# <run>'s successor row, set by <run>, still reads `dispatching`, or can't be
+# read, wait for the id, up to SHIRABE_HANDOVER_WAIT_SECS (default 60). Returns 0 when it waited,
 # so the caller reads the candidate again; 1 when there was nothing to wait for.
 await_handed() {
-    local waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60} began=0
+    local waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60} began=0 rows
     [ -n "$CALLER" ] || return 1
     while ! handed_here "$1"; do
-        bash "$HERE/state-read.sh" --session "$1" --run 2> /dev/null \
-            | jq -e --arg r "$1" 'any(.[]; .key == "successor" and .set_by == $r and (.value | startswith("dispatching ")))' > /dev/null 2>&1 \
-            || break
+        if rows=$(bash "$HERE/state-read.sh" --session "$1" --run 2> /dev/null); then
+            jq -e --arg r "$1" 'any(.[]; .key == "successor" and .set_by == $r and (.value | startswith("dispatching ")))' <<< "$rows" > /dev/null 2>&1 || break
+        fi
         began=1
         [ "$waited" -lt "$limit" ] || { echo "coordinate-open: $1 is still confirming its successor's dispatch after ${limit}s, so this start goes on without knowing whether it is that successor" >&2; break; }
         sleep 2; waited=$((waited + 2))
@@ -1595,6 +1619,19 @@ finish_takeover() {
     rules_record "$succ"
     exit 0
 }
+# aside_lines <run>: on a resume or a plain carry, set_aside= with what an earlier takeover set
+# aside and nobody has settled yet, and how to settle it; nothing when nothing
+# is left. A failed read is said and stops nothing: every reconcile report
+# reads the key again.
+aside_lines() {
+    local left
+    left=$(bash "$HERE/set-aside.sh" --session "$1" < /dev/null 2> "$T_ERR") \
+        || { echo "coordinate-open: what an earlier takeover set aside on $1 couldn't be read ($(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)); the next reconcile report reads it again" >&2; return 0; }
+    left=$(sed -n 's/^item=\([^ ]*\) .*/\1/p' <<< "$left" | tr '\n' ',')
+    [ -n "$left" ] || return 0
+    printf 'set_aside=%s\n' "${left%,}"
+    guide takeover-set-aside "$1"
+}
 # takeover <predecessor>: continue the predecessor's run in a new session
 # through koto's fence (koto init --continues --supersede), carrying the
 # record and the legs from the fenced state, then finish_takeover. The
@@ -1650,8 +1687,10 @@ takeover() {
         out=$("$KOTO" status "$pred" < /dev/null 2> "$T_ERR")
         state=$(jq -r '.current_state // empty' <<< "$out" 2> /dev/null)
         [ -n "$state" ] || { printf '%s\n' "$out" >> "$T_ERR"; read_failed "$pred's state couldn't be read" "$T_ERR"; }
-        # It moved between the last read and the fence, and may have ended.
-        if [ $tries -gt 0 ] && [ -z "$given" ] && ! run_live "$pred" && ! handed_here "$pred"; then
+        # It may have ended since this start chose it, whatever its driver did
+        # meanwhile. koto fences it only at the state just read, so an end
+        # after this is a stale_state, and comes back here.
+        if [ -z "$given" ] && ! run_live "$pred" && ! handed_here "$pred"; then
             finished_without "$pred" && refuse_finished "$pred"
             refuse_takeover predecessor-unstoppable "$pred ended while this start was taking it over; nothing was written. Start again"
         fi
@@ -1684,9 +1723,12 @@ takeover() {
         # leg_consumed to mark a leg wait_leg's gate consumed. telemetry/ is
         # the cut ledger, so the successor never sends a cut the predecessor
         # sent; a predecessor holding none gives a successor with none.
+        # coord/set-aside.json is what an earlier takeover couldn't read and
+        # nobody has settled yet (set-aside.sh).
         set -- init "$succ" --template "$TEMPLATE" --vars-file "$d/vars.json" --continues "$pred" --supersede \
             --expect-state "$state" --carry record/ --carry legs/ --carry taken_legs --carry leg_children \
-            --carry brief_input.json --carry wait_target --carry leg_consumed --carry telemetry/
+            --carry brief_input.json --carry wait_target --carry leg_consumed --carry telemetry/ \
+            --carry coord/set-aside.json
         case "${SHIRABE_KOTO_LEGACY_ENVIRONMENT:-}" in ''|0|false) ;; *) set -- "$@" --legacy-environment ;; esac
         out=$("$KOTO" "$@" < /dev/null 2> "$T_ERR")
         rc=$?
@@ -2114,6 +2156,7 @@ if [ -n "$IMPORT" ]; then
                 if [ -n "$FINISHED" ]; then
                     role_write_or_stop "$IMPORT_SUCC" "run the same import again to resume $IMPORT_SUCC"
                     printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$IMPORT_SUCC"
+                    aside_lines "$IMPORT_SUCC"
                     compat_guide "$IMPORT_SUCC"
                     role_lines
                     link_route "$IMPORT_SUCC" "$IMPORT"
@@ -2430,6 +2473,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             chain_set "$OLD" '{}' resume \
                 || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
+            aside_lines "$OLD"
             bind_leg "$OLD"
             compat_guide "$OLD"
             role_lines
@@ -2559,7 +2603,7 @@ if [ -n "$CARRY_FROM" ]; then
         exit 1
     }
     # carry_verify: the carry landed when every record/ and legs/ key of the
-    # source is listed in the new run (each copy's write has exited 0), the
+    # source, and coord/set-aside.json when it holds one, is listed in the new run (each copy's write has exited 0), the
     # new run's record/meta reads back, not pending, at the source's written
     # time, and the source's record/meta still carries that time, so nothing
     # wrote the source during the carry. A listing per prefix and one read of
@@ -2567,7 +2611,7 @@ if [ -n "$CARRY_FROM" ]; then
     # cloud backend each call is a bucket round trip. Sets WHY on failure.
     carry_verify() {
         local p
-        for p in record/ legs/; do
+        for p in record/ legs/ coord/set-aside.json; do
             rs_list "$CARRY_FROM" "$p" "$T/src-keys" && rs_list "$SESSION" "$p" "$T/new-keys" \
                 || { WHY="the $p keys couldn't be listed to check the carry"; return 1; }
             jq -e --slurpfile n "$T/new-keys" 'all(.[]; . as $k | $n[0] | index($k) != null)' "$T/src-keys" > /dev/null \
@@ -2600,6 +2644,7 @@ if [ -n "$CARRY_FROM" ]; then
     fi
     echo "carried=$CARRY_FROM"
     guide carry
+    aside_lines "$SESSION"
     # The recycled coordinator: the new run is joined to the run it carried
     # (join_pred: chain/parent and coord/predecessor in the new run's own
     # session), so the earlier run and the workers it dispatched stay in one

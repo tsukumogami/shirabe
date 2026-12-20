@@ -99,8 +99,9 @@ if [ "$SUCCESSOR" = 1 ]; then
     ROOT=$(dc_workspace_root) || succ_fact not_verified "" "" false "" "" "no workspace root found from $(pwd)"
     LOCK="$ROOT/.niwa/dispatch-briefs/.successor.$SESSION.lock"
     mkdir -p "$ROOT/.niwa/dispatch-briefs" 2>/dev/null
-    # The lock dispatch-worker.sh --successor takes; one held is left as it is.
-    (set -C && printf '%s\n' "$$" >"$LOCK") 2>/dev/null ||
+    # The lock dispatch-worker.sh --successor takes; one a live process holds
+    # is left as it is, and one a killed dispatch left is taken over.
+    dc_lock_take "$LOCK" ||
         succ_fact not_verified "" "" false "" "" "another process holds the run's successor lock ($LOCK); nothing written"
     trap 'rm -f "$LOCK"' EXIT
     succ_row() {

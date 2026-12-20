@@ -259,6 +259,23 @@ or teardown your grant covers; the grant already answers it. A brief line that
 explicitly narrows your grant, or your parent's word, still decides: a step
 either one takes away is no longer yours, whatever the grant holds.
 
+What the grant covers is read fresh at each merge, close and release, never
+taken from the start read or the baseline. A step the workspace's gate table
+denies (its operation marked refused, or the table unreadable) is handed to a person
+naming the table and its reason, and never tried. A read that fails or runs
+past its bound falls back to the settings reading for that step, as a run
+did before grants existed; niwa's gate still decides the command, and the
+record's `unreadable` entry and the progress view's failed-read line say the
+run is reading its settings. A step handed back to you routes from the
+baseline's latest read when its own fresh read can't be made or leaves no
+detail, and to a person, saying so, when the run has no baseline yet. When
+the read is made and only niwa's answer is missing from it, the step goes to
+the `reports-to` row's name, else to a person. A dispatch that passes `own` or
+a named grant reads fresh first, and `own` passes what that read shows: a
+failed read, or a named authority a bound read doesn't show, refuses it
+before launch. A dispatch with no grant, or one through a niwa that takes no
+`--grant`, makes no fresh read and records no entry.
+
 ## Before Dispatching an Issue
 
 The read is the workflow's, not yours. `pick_facts` reads every roadmap
@@ -630,6 +647,22 @@ either, the bound, or a takeover koto refused. The harness's
 notice that a background command exited is your turn: nothing else gives
 you one while no person types.
 
+**The resume read.** Every event that leaves `wait` passes through
+`resume_read` before its handler. It reads niwa's answer once
+(`authority-refresh.sh --session`) and records what changed in the baseline
+and the authority entries (`references/state-keys.md`), then goes on to the
+handler the event reached from `wait`, so the run keeps its units, legs,
+rows and review rounds. The read never routes: the handler is chosen from
+the event `wait`'s edge wrote, and the read decides nothing about it. An
+idle tick at `wait` doesn't leave `wait`, so it reads nothing. The read
+comes on every resume, whether or not a retask notice arrived, because a
+notice can come late, come once for several changes, or never come. The
+notice is never parsed: it's a wake-up like any other message, and no grant,
+level or role is taken from its text or from any other message. A failed
+read is recorded once as `unreadable` and leaves the baseline's last bound
+read in place; every merge, close and release still reads fresh at its own
+turn.
+
 `wait-watch.sh --check --session <run>` runs on every visit and reads only
 this host's processes. `armed=yes` needs nothing. `armed=no` prints the
 arming command on its `arm:` line; run it in the background. `armed=extra`
@@ -898,7 +931,9 @@ run again: tick the events held since the dispatch, then `quiet`.
   refuse before they touch niwa or GitHub, so two sessions never drive it. Its
   id moves to `coord/successor_late`, so this run's own close answers `closed`
   or `stopped`, not `handed_over`, and a successor that comes after that close
-  is refused `run-finished` instead of starting a finished scope again.
+  is refused `run-finished` instead of starting a finished scope again. To
+  wait for it once more, run the same `--successor` dispatch again: it
+  launches nothing and sets a new deadline.
 - `handover=unread`: niwa couldn't answer within a minute. The successor counts
   as still listed, never as stranded.
 - `handover=unlaunched`: the launch was never confirmed.
@@ -908,7 +943,10 @@ The successor takes over the run it was handed (the run's
 `coord/successor_id` is its own harness id) whatever the two templates'
 compat numbers are, so a release that bumps the number doesn't hold a
 hand-over. One that starts before that id is written waits for it, up to a
-minute. A `stranded` successor that turns up after all has lost that claim: at
+minute. A dispatch killed before it kept the id leaves the run naming nobody:
+the successor still takes a live run over at the same compat number, but at
+another one it is refused, and once the run has ended it is taken for any
+other start. A `stranded` successor that turns up after all has lost that claim: at
 the same compat number it takes the run over as any start does, and at
 another it is refused `template-incompatible`, with nothing written, while
 this session drives.
@@ -920,7 +958,14 @@ every row and key its version can't read into `coord/set-aside.json`, and
 prints them as `set_aside=<section>:<row>,...`. Settle each from GitHub and the
 host at the first reconcile, before any dispatch, merge or close. A holding
 set aside may still have a worker running: look in `niwa list` before its unit
-is dispatched again. The lane's questions move whatever was set aside.
+is dispatched again. Then drop it with `set-aside.sh --session <run> --settle
+<section>:<row>`. Until then every reconcile report names it, and a hand-over
+carries it on. The lane's questions move whatever was set aside.
+
+A start that can't read which session a run was handed to stops with
+`failed=takeover_read` or `failed=resume_candidate`, and writes nothing: taken
+for a run handed to nobody, it would be carried with its questions left
+behind. Run the opener again once koto answers.
 
 A run that has ended is taken over only when it ended `handed_over` and names
 this session. Running the opener again after a takeover resumes the same run.

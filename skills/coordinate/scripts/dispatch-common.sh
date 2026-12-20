@@ -143,6 +143,13 @@
 #       when none is set, and returns 2 when it can't be read. wait-watch.sh
 #       ends its wait at the deadline and handover-settle.sh acts on it.
 #
+#   dc_lock_take <file>
+#       Takes the lock file, writing this process's pid in it. One whose
+#       owner's pid no longer runs is taken over, and so is one with no pid
+#       once it is over a minute old (its owner died between creating it and
+#       writing). Returns 1 when a live process holds it, with the pid, when
+#       one could be read, in DC_LOCK_OWNER. The caller removes the file.
+#
 #   dc_successor_pending_msg <run> <row> <listed|unlisted|unread> [<session>]
 #       Prints the one sentence that says what a pending Run `successor` row
 #       means and what to run: dispatch-worker.sh --successor's exit 12
@@ -612,6 +619,25 @@ dc_find_session() {
 $(printf '%s' "$list" | jq -r '.[] | select((.session_name | type) == "string") | [.session_name, (.path // "")] | @tsv')
 EOF
     return 1
+}
+
+# The lock is a file holding its owner's pid, created with bash's noclobber,
+# which is one open(O_CREAT|O_EXCL) bash makes itself. Not mkdir: the uutils
+# mkdir Ubuntu 26.04 ships reports success when it loses a race to create the
+# directory, so two runs could both take a mkdir lock. flock isn't on macOS. A
+# lock directory an earlier version left, its pid in `pid` inside, is read the
+# same.
+DC_LOCK_OWNER=""
+dc_lock_take() {
+    (set -C && printf '%s\n' "$$" >"$1") 2>/dev/null && return 0
+    DC_LOCK_OWNER=$(cat "$1" 2>/dev/null) || DC_LOCK_OWNER=$(cat "$1/pid" 2>/dev/null) || DC_LOCK_OWNER=""
+    case "$DC_LOCK_OWNER" in
+        '') [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1 ;;
+        *[!0-9]*) return 1 ;;
+        *) kill -0 "$DC_LOCK_OWNER" >/dev/null 2>&1 && return 1 ;;
+    esac
+    rm -rf "$1"
+    (set -C && printf '%s\n' "$$" >"$1") 2>/dev/null
 }
 
 dc_handover_arm() {

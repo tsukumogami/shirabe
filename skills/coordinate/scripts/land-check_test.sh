@@ -136,8 +136,11 @@ case "$MOE" in
 esac
 scenario "$PERMIT" "$CONFIRM_NOW"
 echo '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' > "$BT_STATE/posture.json"
+rm -f "$BT_STATE/posture.calls"
 token >/dev/null
 eq "a confirm read with the lookup failed says it failed" failed "$(landpl)"
+eq "  ... and the read goes on the authority entries as unreadable, with no second read" "unreadable|1" \
+    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r .kind)|$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
 scenario "$PERMIT" "$CONFIRM_NOW"
 echo '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' > "$BT_STATE/posture.json"
 token >/dev/null
@@ -150,6 +153,75 @@ scenario "$PERMIT" "$PERMIT"
 echo '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}}' > "$BT_STATE/posture.json"
 token >/dev/null
 eq "a permitted merge says nothing about the lookup" none "$(landpl)"
+
+echo "== the hand-over names what held the merge =="
+# The posture here is the real posture-read.sh, reading a niwa double for a
+# session bound with merge-pr, close-issue and cut-release at level
+# autonomous; its token and detail stand in for the land step's fresh read.
+GW="$T/gate-ws"; GI="$GW/inst"
+mkdir -p "$GW/.niwa" "$GI/.niwa" "$GI/.claude" "$T/niwa-double"
+: > "$GW/.niwa/workspace.toml"; printf '{}' > "$GI/.niwa/instance.json"
+cat > "$T/niwa-double/niwa" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$T/niwa-double/calls"
+cat "$T/niwa-double/answer.json"
+EOF
+chmod +x "$T/niwa-double/niwa"
+niwa_answer() { # niwa_answer <jq patch>: the bound answer with the patch applied
+    jq -nc '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping", dispatch_id: "dispatch-under-test",
+             grant: [("merge-pr", "close-issue", "cut-release") | {authority: ., sources: ["dispatch"]}],
+             level: "autonomous", points: [("merge-pr", "close-issue", "cut-release") | {point: ., decider: "session", author_exclusion: "off"}]}' \
+        | jq -c "$1" > "$T/niwa-double/answer.json"
+}
+# real_read: the real reader's token and detail, as the land step's read.
+real_read() {
+    CLAUDE_CODE_SESSION_ID=session-under-test PATH="$T/niwa-double:$PATH" bash "$HERE/posture-read.sh" \
+        --instance-root "$GI" --workspace-root "$GW" --no-seal --detail "$BT_STATE/posture.json" > "$BT_STATE/posture" 2>"$T/pr.err"
+}
+moe() { bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>"$T/moe.err" | head -1; }
+PR12="**[#12](https://github.com/acme/widgets/pull/12)**"
+
+scenario "$PERMIT" "$PERMIT"
+niwa_answer '(.points[] | select(.point == "merge-pr")) |= (.refused = true | .decider = "person" | .author_exclusion = "on" | .source = "pr-merge is mapped to deny"
+    | .operations = [{operation: "pr-merge", refused: true, source: "[gate.operations] pr-merge", reason: "pr-merge is mapped to deny"}])'
+rm -f "$T/niwa-double/calls"
+real_read
+eq "the real read of a refused pr-merge prints merge:deny" "readable merge:deny close:permit teardown:confirm release:permit" "$(cat "$BT_STATE/posture")"
+: > "$GH_BOARD_DIR/calls"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+eq "  ... and the land check prints deny" "deny 12 $H" "${OUT% sealed:*}"
+eq "  ... with the read's why and source in coord/land.json" \
+    "gate-table|gate table denies pr-merge: [gate.operations] pr-merge, pr-merge is mapped to deny" \
+    "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r '.posture | "\(.source)|\(.why)"')"
+bt_capture "$S" LAND "$OUT"
+eq "  ... and the hand-over block names the gate table and its entry" \
+    "$PR12, ready; held by the gate table: gate table denies pr-merge: [gate.operations] pr-merge, pr-merge is mapped to deny" "$(moe)"
+grep -q 'pr merge' "$GH_BOARD_DIR/calls" && bad "  ... with no gh pr merge call" "$(grep 'pr merge' "$GH_BOARD_DIR/calls")" \
+    || ok "  ... with no gh pr merge call"
+eq "  ... and one niwa authority check for the read" 1 "$(wc -l < "$T/niwa-double/calls" | tr -d ' ')"
+
+scenario "$PERMIT" "$PERMIT"
+niwa_answer '.grant = [{authority: "close-issue", sources: ["dispatch"]}]'
+real_read
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+bt_capture "$S" LAND "$OUT"
+eq "a merge the grant doesn't hold names what the grant holds and needs merge-pr" \
+    "$PR12, ready; held by the grant: the grant holds close-issue; needs merge-pr" "$(moe)"
+
+scenario "$PERMIT" "$PERMIT"
+niwa_answer '.'
+printf '{"permissions":{"deny":["Bash(gh pr merge:*)"]}}' > "$GI/.claude/settings.json"
+real_read
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+bt_capture "$S" LAND "$OUT"
+eq "a merge a deny rule holds names the rule" \
+    "$PR12, ready; held by a workspace rule: deny Bash(gh pr merge:*)" "$(moe)"
+rm -f "$GI/.claude/settings.json"
+
+scenario "$PERMIT" "readable merge:deny close:permit teardown:permit release:permit"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+bt_capture "$S" LAND "$OUT"
+eq "a detail with no merge step keeps the plain wording" "$PR12, ready; the workspace reserves the merge for you" "$(moe)"
 
 echo "== the fresh read decides =="
 scenario "readable merge:deny close:permit teardown:permit release:permit" "$PERMIT"
@@ -997,6 +1069,10 @@ koto_calls() {
     bt_record_here
     main_roadmap "$T/v2.md"
     filler "$S" "$1"
+    # Both counts run in the one session (scenario's N doesn't leave the
+    # command substitution): the authority baseline the first left would
+    # cost the second a read the first didn't make.
+    rm -f "$KOTO_BOARD_DIR/sessions/$S/ctx/coord__authority_read.json"
     : > "$KOTO_BOARD_DIR/koto.calls"
     OUT=$(bash "$LC" --session "$S" 2>"$T/err")
     printf '%s %s %s' "${OUT% sealed:*}" "$(landjson | jq -r '.milestone.tag')" "$(wc -l < "$KOTO_BOARD_DIR/koto.calls" | tr -d ' ')"

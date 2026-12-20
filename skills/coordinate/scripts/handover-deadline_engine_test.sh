@@ -45,7 +45,25 @@
 #      from this version's (a row with an unknown column, an unknown section,
 #      a leg and a wait target of another shape, a write cut short): it is
 #      taken over, the question carried, each thing that doesn't read named in
-#      set_aside= and kept in coord/set-aside.json, and the rest kept.
+#      set_aside= and kept in coord/set-aside.json, and the rest kept; the old
+#      run's authority entries come over, and the new run reads its own grant;
+#  11. that run handed on again before every item is settled: the reconcile
+#      report names what is left, one item settled with set-aside.sh leaves
+#      it, and the second successor is told the rest, and only the rest, and
+#      names it in its own report;
+#  12. a key that says who a run was handed to, or that it ended, can't be
+#      read: the start stops, saying so, with no run opened and nothing
+#      written, for a run that ended handed over and for a finished one whose
+#      successor is late; once the key reads again each is answered as before;
+#  13. a run that ends by its own close while its late successor is taking it
+#      over, after the start chose it and before the fence: refused
+#      run-finished, with nothing written;
+#  14. a dispatch killed during the launch, its lock left behind: the settle
+#      after the deadline takes the lock over and ends the wait, and the
+#      successor, whose id was never kept, still takes the live run over;
+#  15. the dispatch run again after the deadline passed with the successor
+#      still listed: it launches nothing and sets a new deadline, which the
+#      check counts down.
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
@@ -94,6 +112,9 @@ case "${1-}" in
     list) [ ! -f "$NS/list-fail" ] || exit 1
           [ ! -f "$NS/list-hang" ] || exec sleep 60
           cat "$NS/sessions.json" ;;
+    # The fresh grant read a hand-over makes (posture-read.sh finds niwa on
+    # PATH): a coordinator niwa didn't dispatch, so no authority is passed on.
+    authority) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
     dispatch)
         if [ "${2-}" = --help ]; then
             printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n'
@@ -103,14 +124,16 @@ case "${1-}" in
         while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done
         n="$(printf '%s' "$name" | tr 'A-Z-' 'a-z_' | cut -c1-40)-1a2b3c4d"
         jq -nc --arg n "$n" '[{name: "x", path: "/p", session_name: $n}]' > "$NS/sessions.json"
+        # A launch that never returns, for a dispatch killed during it.
+        if [ -f "$NS/hang-launch" ]; then echo $$ > "$NS/launch.pid"; exec sleep 60; fi
         if [ -f "$NS/on-launch" ]; then bash "$NS/on-launch" < /dev/null > /dev/null 2>&1 & sleep 3; fi
         printf 'Dispatched session %s\n  instance: /p\n  session name: %s\n' "$NS_HID" "$n" ;;
     *) exit 64 ;;
 esac
 EOF
 chmod +x "$NS/niwa"
-export NIWA="$NS/niwa" NS_HID="$B_ID"
-ns_reset() { echo '[]' > "$NS/sessions.json"; : > "$NS/calls.log"; rm -f "$NS/on-launch" "$NS/list-fail" "$NS/list-hang"; }
+export NIWA="$NS/niwa" NS_HID="$B_ID" PATH="$NS:$PATH"
+ns_reset() { echo '[]' > "$NS/sessions.json"; : > "$NS/calls.log"; rm -f "$NS/on-launch" "$NS/hang-launch" "$NS/launch.pid" "$NS/list-fail" "$NS/list-hang"; }
 
 # copy_plugin <dir> <awk line>...: a plugin copy whose template declares
 # COMPAT_PROBE with those lines, so its structure differs, at the next compat
@@ -141,7 +164,8 @@ RUN_ROWS='[{"key":"arguments","value":"--roadmap","set_by":"the human","set":"20
  {"key":"reports-to","value":"the human","set_by":"the human","set":"2026-10-07T10:00Z"}]'
 # hrun <name>: a manager run of a one-milestone roadmap, opened by A under a
 # lane's own anchor, held at wait with nothing in flight, its scripts those of
-# PR. With HRUN_CLEAR set the milestone owes no verdict. Sets S and WD.
+# PR. With HRUN_CLEAR set the milestone owes no verdict, and with HRUN_QUIET
+# set no worker asks the lane a question. Sets S and WD.
 hrun() {
     export CLAUDE_CODE_SESSION_ID=$A_ID
     WD=$T/work
@@ -154,7 +178,7 @@ hrun() {
         write_as_agent state-stored-set.sh --run role manager --by "the human" &&
         { [ -n "${HRUN_CLEAR-}" ] || write_as_agent roadmap-status.sh --unit MV1; } &&
         [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] &&
-        [ "$(at --with-data '{"choice":"hold"}')" = wait ] && { lane_ask "$1"; return 0; }
+        [ "$(at --with-data '{"choice":"hold"}')" = wait ] && { [ -n "${HRUN_QUIET-}" ] || lane_ask "$1"; return 0; }
     bad "$1: the run reaches wait" "$(cat "$T/open.err" "$T/tick.err" "$T/w.err" 2>/dev/null)"
     return 1
 }
@@ -218,6 +242,14 @@ check() { (cd "$WD" && bash "$PS/wait-watch.sh" --check --session "$1"); }
 settle() { (cd "$WD" && bash "$PS/handover-settle.sh" --session "$1") 2> "$T/settle.err"; }
 expire() { printf 1 | (cd "$WD" && koto context add "$1" coord/handover_by > /dev/null); }
 superseded_by() { (cd "$WD" && bash "$PS/coord-log.sh" fence --session "$1") 2>/dev/null | jq -r .by; }
+# to_reconcile <run>: the run, opened in work2, ticked to its first reconcile;
+# prints the state it reached.
+to_reconcile() {
+    local S=$1 WD=$T/work2 st n=0
+    st=$(at)
+    while [ "$st" != reconcile ] && [ $n -lt 6 ]; do st=$(at); n=$((n + 1)); done
+    echo "$st"
+}
 # drives_no_more <label> <predecessor>: its next tick is refused as
 # superseded, and so is a worker dispatch, with niwa never called.
 drives_no_more() {
@@ -278,7 +310,7 @@ if wanted 3 && from_other hrun bump; then
     eq "3: the successor takes it over" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
     grep -q 'sets COMPAT_PROBE, which' "$T/open.err" && ok "3: ... saying which variable it leaves out" || bad "3: ... saying which variable it leaves out" "$(cat "$T/open.err")"
     lane_carried 3
-    eq "3: ... and drives on the shipped template" reconcile "$(S=$SB WD=$T/work2; st=$(at); n=0; while [ "$st" != reconcile ] && [ $n -lt 6 ]; do st=$(at); n=$((n + 1)); done; echo "$st")"
+    eq "3: ... and drives on the shipped template" reconcile "$(to_reconcile "$SB")"
 fi
 
 # ---- 4. the successor starts before the run keeps its id ----------------------------------
@@ -438,6 +470,7 @@ if wanted 10 && from_other hrun shape; then
     printf '["req-old","work-on"]' | raw legs/req-old/work-on
     jq -nc '{request: "req-new", leg: "work-on", topic: "kept-1", state: "open"}' | raw legs/req-new/work-on
     printf '{"path":"leg","request":7}' | raw wait_target
+    printf '%s\n' '{"read_at":"2026-10-07T10:00:00Z","kind":"start","authority":"merge"}' | raw record/authority.jsonl
     kctx "$A" record/meta | jq -c '.pending = true | del(.standing_used)' > "$T/meta.json"
     raw record/meta < "$T/meta.json"
     (cd "$T/work2" && bash "$PS/state-read.sh" --session "$A" --record > /dev/null 2>&1)
@@ -460,9 +493,163 @@ if wanted 10 && from_other hrun shape; then
     eq "10: the new run's record reads whole" 0 "$(cd "$T/work2" && bash "$PS/state-read.sh" --session "$SB" --record > /dev/null 2>"$T/r.err"; echo $?)"
     grep -q 'coord/set-aside.json' "$T/open.err" <(printf '%s' "$OUT") && ok "10: ... and the start says where they are and what to do" || bad "10: ... and the start says where they are and what to do" "$OUT"
     eq "10: ... the predecessor's own copy untouched" '"plugins"' "$(kctx "$A" record/holdings | jq -c '.[1].lane')"
-    eq "10: the run goes on to reconcile" reconcile "$(S=$SB WD=$T/work2; st=$(at); n=0; while [ "$st" != reconcile ] && [ $n -lt 6 ]; do st=$(at); n=$((n + 1)); done; echo "$st")"
+    eq "10: ... the old run's authority entries come over whole" "$(kctx "$A" record/authority.jsonl)" "$(cd "$T/work2" && koto context get "$SB" record/authority.jsonl 2>/dev/null)"
+    eq "10: the run goes on to reconcile" reconcile "$(to_reconcile "$SB")"
+    AUTH=$(cd "$T/work2" && koto context get "$SB" record/authority.jsonl 2>/dev/null)
+    eq "10: ... and the new run makes a grant read of its own, which adds none here" "$(kctx "$A" record/authority.jsonl)|answered not-dispatched" \
+        "$AUTH|$(cd "$T/work2" && koto context get "$SB" coord/authority_read.json 2>/dev/null | jq -r '.latest | "\(.lookup) \(.state)"')"
     opener_from shape "$B_ID" --dispatched-by "$A"
     eq "10: a second start resumes it, setting nothing more aside" "0 resumed $AS" "$ORC $(line outcome) $(cd "$T/work2" && koto context get "$SB" coord/set-aside.json 2>/dev/null)"
+fi
+
+# ---- 11. two hand-overs in a row, what was set aside not all settled ----------------------
+# aside_of <run>: the set-aside items its last reconcile report names.
+aside_of() { kctx "$1" reconcile/report.json | jq -r '(.set_aside // []) | join(" ")'; }
+if wanted 11 && HRUN_QUIET=1 from_other hrun again; then
+    A=$S
+    from_other successor again-successor-1
+    raw() { (cd "$WD" && koto context add "$A" "$1" > /dev/null); }
+    jq -nc --argjson a "$(holding moved-1 '{"unit":"MV2"}')" '[$a + {lane: "plugins"}]' | raw record/holdings
+    printf '[{"note":"from a later version"}]' | raw record/notes
+    opener_from again "$B_ID" --dispatched-by "$A"
+    B=$SB
+    eq "11: the first successor is told both items" "0 continued holdings:moved-1,notes:all" "$ORC $(line outcome) $(line set_aside)"
+    # B drives on from its own directory, as a session that forgot the start.
+    export CLAUDE_CODE_SESSION_ID=$B_ID
+    to_reconcile "$B" > /dev/null
+    S=$B WD=$T/work2
+    opener_from again "$B_ID" --dispatched-by "$A"
+    eq "11: its own start run again names them again" "0 resumed holdings:moved-1,notes:all" "$ORC $(line outcome) $(line set_aside)"
+    eq "11: its reconcile report names them" "holdings:moved-1 notes:all" "$(aside_of "$B")"
+    kctx "$B" reconcile/report.md | grep -q 'set-aside.sh --session' && ok "11: ... and says how one is settled" || bad "11: ... and says how one is settled" "$(kctx "$B" reconcile/report.md)"
+    eq "11: settling one leaves the other" "0 left=1" "$(OUT=$(cd "$WD" && bash "$PS/set-aside.sh" --session "$B" --settle notes:all 2> "$T/w.err"); echo "$? $(line left | sed 's/^/left=/')")"
+    if [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] && [ "$(at --with-data '{"choice":"hold"}')" = wait ]; then ok "11: it drives on to wait"
+    else bad "11: it drives on to wait" "$(now_at) $(cat "$T/tick.err")"; fi
+    : > "$NS/calls.log"
+    NS_HID=$C_ID successor again-successor-2
+    eq "11: the first successor hands the run on" "0 $C_ID" "$SRC $(kctx "$B" coord/successor_id)"
+    opener_from again "$C_ID" --dispatched-by "$B"
+    eq "11: the second successor takes it over, told only what is left" "0 continued $B holdings:moved-1" "$ORC $(line outcome) $(line predecessor) $(line set_aside)"
+    eq "11: ... with its value as it was written" "plugins" "$(kctx "$SB" coord/set-aside.json | jq -r '.[0].value.lane')"
+    export CLAUDE_CODE_SESSION_ID=$C_ID
+    to_reconcile "$SB" > /dev/null
+    eq "11: ... and its own report names it" "holdings:moved-1" "$(aside_of "$SB")"
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+fi
+
+# ---- 12. a hand-over key that can't be read ------------------------------------------------
+# A koto whose reads of key FK_KEY on run FK_RUN fail as a bucket's do: with
+# an exit code that is neither koto's for a missing key nor its `exists` no.
+mkdir -p "$T/fk"
+cat > "$T/fk/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = context ] && [ -n "\${FK_KEY-}" ] && [ "\${3-}" = "\${FK_RUN-}" ]; then
+    case "\${2-}" in get|exists|list) case " \$* " in *" \$FK_KEY "*) echo '{"error":"the bucket could not be reached"}'; exit 7 ;; esac ;; esac
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/fk/koto"
+# unread <label> <name> <run> <key> [flags...]: the successor's start with
+# that key unreadable: it stops, names the key, opens no run and writes
+# nothing. Taken for a missing key, the start without --dispatched-by carries
+# a run handed to it, or starts a finished one again.
+unread() {
+    local before ctx
+    before=$(runs_of "$2"); ctx=$(cd "$WD" && koto context list "$3" 2>/dev/null)
+    PATH="$T/fk:$PATH" FK_RUN=$3 FK_KEY=$4 opener_from "$2" "$B_ID" "${@:5}"
+    eq "$1: with $4 unreadable the start stops" "1 takeover_read " "$((ORC != 0)) $(line failed) $(line outcome)"
+    grep -q "$4 couldn't be read.*bucket could not be reached" "$T/open.err" && ok "$1: ... naming the key and koto's reason" || bad "$1: ... naming the key and koto's reason" "$(cat "$T/open.err")"
+    eq "$1: ... with no run opened and nothing written" "$before||$ctx" "$(runs_of "$2")|$(superseded_by "$3")|$(cd "$WD" && koto context list "$3" 2>/dev/null)"
+}
+if wanted 12 && hrun unread; then
+    A=$S
+    successor unread-successor-1
+    at --with-data '{"event":"end"}' > /dev/null
+    eq "12: the run ended, handed over" "done_succeeded handed_over" "$(now_at) $(kctx "$A" outcome)"
+    unread "12 named" unread "$A" coord/successor_id --dispatched-by "$A"
+    unread 12 unread "$A" coord/successor_id
+    unread 12 unread "$A" outcome
+    opener_from unread "$B_ID" --dispatched-by "$A"
+    eq "12: once it reads, the successor takes the run over" "0 continued $A " "$ORC $(line outcome) $(line predecessor) $(line carried)"
+    lane_carried 12
+fi
+if wanted 12 && hrun unreadlate; then
+    A=$S
+    successor unreadlate-successor-1
+    late_claim "$A" > /dev/null
+    at --with-data '{"event":"end"}' > /dev/null
+    eq "12: a run whose successor is late ends stopped" stopped "$(kctx "$A" outcome)"
+    unread "12 late" unreadlate "$A" coord/successor_late
+    unread "12 late" unreadlate "$A" outcome
+    finished_refused "12 late" unreadlate "$A"
+fi
+
+# ---- 13. the run finishes while its late successor is taking it over -----------------------
+# A koto that, once, ends the run as its own driver just before the opener
+# itself reads its state, which it does only for the fence (the scripts that
+# tell it the run is live read theirs earlier).
+mkdir -p "$T/ek"
+cat > "$T/ek/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = status ] && [ "\${2-}" = "\${EK_RUN-}" ] && [ -n "\${EK_RUN-}" ] &&
+    case "\$(ps -o command= -p "\$PPID")" in *coordinate-open.sh*) true ;; *) false ;; esac && mkdir "$T/ek/done" 2>/dev/null; then
+    (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$A_ID "$(command -v koto)" next "\$EK_RUN" --with-data '{"event":"end"}' --no-cleanup) > "$T/ek/out" 2>&1
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/ek/koto"
+if wanted 13 && hrun ending; then
+    A=$S
+    successor ending-successor-1
+    late_claim "$A" > /dev/null
+    eq "13: the late successor's claim is kept, and the run is live" "$B_ID wait" "$(kctx "$A" coord/successor_late) $(now_at)"
+    BEFORE=$(runs_of ending)
+    PATH="$T/ek:$PATH" EK_RUN=$A opener_from ending "$B_ID" --dispatched-by "$A"
+    eq "13: the run stopped while the start was under way" stopped "$(kctx "$A" outcome)"
+    eq "13: ... so the start is refused, the run finished" "1 run-finished " "$((ORC != 0)) $(line reason) $SB"
+    eq "13: ... with no run opened, and the finished one not fenced" "$BEFORE|" "$(runs_of ending)|$(superseded_by "$A")"
+fi
+
+# ---- 14. a dispatch killed during the launch -----------------------------------------------
+if wanted 14 && hrun killed; then
+    A=$S
+    : > "$NS/hang-launch"
+    successor killed-successor-1 & DP=$!
+    n=0; while [ ! -s "$NS/launch.pid" ] && [ $n -lt 300 ]; do sleep 0.2; n=$((n + 1)); done
+    LOCK="$T/.niwa/dispatch-briefs/.successor.$A.lock"
+    kill -9 "$(cat "$LOCK")" "$(cat "$NS/launch.pid")" 2>/dev/null
+    wait "$DP" 2>/dev/null
+    rm -f "$NS/hang-launch"
+    eq "14: the killed dispatch left its lock, the row and the deadline, and no id" "yes dispatching killed-successor-1 $TODAY yes " \
+        "$([ -f "$LOCK" ] && echo yes) $(succ_value "$A") $([ -n "$(kctx "$A" coord/handover_by)" ] && echo yes) $(kctx "$A" coord/successor_id)"
+    expire "$A"
+    ST=$(settle "$A"); rc=$?
+    eq "14: the settle takes the dead lock over and ends the wait" "0 handover=still_listed topic=killed-successor-1 session=killed_successor_1-""1a2b3c4d" "$rc $(head -1 <<< "$ST")"
+    eq "14: ... so the check has nothing waiting, and the lock is gone" "armed=not-needed gone" "$(check "$A") $([ -f "$LOCK" ] || echo gone)"
+    printf '%s\n' "$$" > "$LOCK"; expire "$A"
+    settle "$A" > /dev/null; eq "14: a lock a live process holds is left to it" "2 $$" "$? $(cat "$LOCK")"
+    rm -f "$LOCK"; settle "$A" > /dev/null
+    opener_from killed "$B_ID" --dispatched-by "$A"
+    eq "14: the successor whose id was never kept still takes the live run over" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
+    lane_carried 14
+fi
+
+# ---- 15. the dispatch run again after the deadline -------------------------------------------
+if wanted 15 && hrun redo; then
+    A=$S
+    successor redo-successor-1
+    eq "15: the hand-over expires with its successor still listed" "handover=still_listed" "$(late_claim "$A")"
+    N=$(grep -c '^dispatch$' "$NS/calls.log")
+    successor redo-successor-1
+    eq "15: the same dispatch again launches nothing" "0 session=redo_successor_1-""1a2b3c4d $N" "$SRC $(head -1 <<< "$SO") $(grep -c '^dispatch$' "$NS/calls.log")"
+    LEFT=$(( $(kctx "$A" coord/handover_by || echo 0) - $(date +%s) ))
+    if [ "$LEFT" -gt 1700 ] && [ "$LEFT" -le 1800 ]; then ok "15: ... and sets a new deadline"; else bad "15: ... and sets a new deadline" "left=$LEFT"; fi
+    grep -q "wait-watch.sh --check --session $A" "$T/succ.err" && ok "15: ... saying how to arm the watcher" || bad "15: ... saying how to arm the watcher" "$(cat "$T/succ.err")"
+    eq "15: the check counts it down" "armed=no 1" "$(check "$A" | head -1) $(check "$A" | grep -c '^handover=waiting left=')"
+    BY=$(kctx "$A" coord/handover_by); successor redo-successor-1
+    eq "15: run once more it keeps that deadline" "$BY" "$(kctx "$A" coord/handover_by)"
+    opener_from redo "$B_ID" --dispatched-by "$A"
+    eq "15: the successor takes the run over when it comes" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
 fi
 
 echo; echo "handover-deadline engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

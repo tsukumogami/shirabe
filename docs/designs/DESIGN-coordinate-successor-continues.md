@@ -380,8 +380,10 @@ no value refuses `variables-incompatible` with nothing written. The record
 and the legs, which the fence copies unchecked, are fitted right after it: a
 row or key the successor's version can't read is moved to
 `coord/set-aside.json`, named in the opener's output and counted in the
-takeover entry, and settled from GitHub and the host. Nothing is
-reinterpreted, and the questions move either way.
+takeover entry, and settled from GitHub and the host. Every reconcile report
+names an item until `set-aside.sh --settle` drops it, and the next hand-over
+carries what is left. Nothing is reinterpreted, and the questions move either
+way.
 
 A run that has ended is taken over only when it ended `handed_over` naming
 this session. A successor that missed its hand-over's deadline keeps its claim
@@ -589,6 +591,7 @@ successor agent
     (b) koto init S --continues P --supersede --expect-state s
           --carry record/ --carry legs/ --carry taken_legs --carry leg_children
           --carry brief_input.json --carry wait_target --carry leg_consumed
+          --carry telemetry/ --carry coord/set-aside.json
           1 check   P's log: fenced? by whom? state still s?
           2 fence   P log += session_superseded{by:S, id, actor}  (per-append flock /
                     conditional push: first wins; nothing written on failure)
