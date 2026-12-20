@@ -192,7 +192,15 @@
 #      authority, and none at all for a worker granted nothing; when it
 #      doesn't, no grant goes on and the brief says the worker holds no named
 #      authority (the grant is settled before the brief renders, so the brief
-#      names exactly what the launch asks for). When it lists `--parent-from`
+#      names exactly what the launch asks for). A successor's `own` grant
+#      (resolve_reasons) also carries, as one `--grant-reason
+#      <authority>=<reason>` argument each, the reasons the fresh authority
+#      read shows came from this coordinator's own dispatch flag
+#      (`reason_source: dispatch`), only for an authority also on `--grant`
+#      and only when the help lists --grant-reason; a role's reason is never
+#      passed, since the successor reads it live from the role. When the
+#      help lacks the flag, stderr says so and the brief says the successor
+#      holds no reason for its direct grants. When it lists `--parent-from`
 #      and this script runs inside a niwa instance (the first directory at or
 #      above the current one holding .niwa/instance.json), `--parent-from
 #      <that instance root>` goes on too, so the worker's record names this
@@ -937,6 +945,46 @@ authority_read() {
         echo "failed the read failed or ran past its bound and left no detail"
 }
 
+# resolve_reasons: for `own`, the reasons this coordinator's direct grants
+# carry on to its successor, read from the fresh authority read's detail
+# ($WORK/authority.json, grant_check.reasons) and nowhere else: never the
+# input, a handoff, a prior brief or a worker's output. posture-read.sh keeps
+# a reason there only when niwa's check answer gives it `reason_source:
+# dispatch` (the coordinator was dispatched with --grant-reason), already
+# cleaned, and never one that looks like a credential; a role's reason isn't
+# there, since the successor reads it live from the role, so nothing is ever
+# passed for it. Each reason is cleaned again here (control and format
+# characters dropped, whitespace collapsed, cut at 200 characters) and kept
+# only for an authority in the grant the launch passes (`req`), so every
+# `--grant-reason` pairs with a `--grant` on the same dispatch, as niwa
+# requires. When the help lists --grant-reason, each goes on as one
+# `--grant-reason <authority>=<reason>` argument (REASON_ARGS), never through
+# a shell string. When it doesn't, none goes on, stderr says so, and the
+# input gets `reasons_unpassed: true`, so the brief says the successor holds
+# no reason for its direct grants. A grant with no dispatch reason passes
+# nothing and says nothing: a reason is optional everywhere.
+REASON_ARGS=()
+resolve_reasons() {
+    local a r n kept=0
+    REASON_ARGS=()
+    n=$(jq -r --argjson g "$req" '(.grant_check.reasons_withheld // []) | arrays | map(strings | select(. as $a | $g | index($a))) | join(", ")' \
+        "$WORK/authority.json" 2>/dev/null) || n=""
+    [ -n "$n" ] && printf "%s: the reason for %s looks like a credential, so it isn't passed to the successor\n" "$PROG" "$n" >&2
+    while IFS=$'\t' read -r a r; do
+        [ -n "$a" ] && [ -n "$r" ] && REASON_ARGS+=(--grant-reason "$a=$r") && kept=1
+    done <<EOF
+$(jq -r --argjson g "$req" '(.grant_check.reasons // {}) | objects | to_entries[]
+    | select(.key as $a | $g | index($a)) | select(.value | type == "string")
+    | [.key, (.value | gsub("[\\s\u0085\u2028\u2029]+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "") | sub("^ +"; "") | .[0:200] | sub(" +$"; ""))]
+    | select(.[1] != "") | join("\t")' "$WORK/authority.json" 2>/dev/null)
+EOF
+    [ "$kept" = 1 ] || return 0
+    help_lists --grant-reason && return 0
+    printf '%s: this niwa dispatch takes no --grant-reason, so the successor is dispatched holding no reason for its direct grants\n' "$PROG" >&2
+    REASON_ARGS=()
+    jq '.reasons_unpassed = true' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
+}
+
 resolve_grant() {
     local req own=0 got held lacking
     req=$(jq -c '.grant // []' "$INPUT") || die 2 "jq failed"
@@ -961,6 +1009,7 @@ resolve_grant() {
                         held=${got#bound }
                         if [ "$own" = 1 ]; then
                             req=$held
+                            resolve_reasons
                         else
                             lacking=$(jq -nr --argjson r "$req" --argjson h "$held" '$r - $h | join(", ")')
                             if [ -n "$lacking" ]; then
@@ -1014,7 +1063,8 @@ launch_flag() {
 }
 
 # launch_flags: the flags that carry the grant and the parent, from the help:
-# one `--grant <authority>` per authority, and `--parent-from` with the first
+# one `--grant <authority>` per authority, then resolve_reasons'
+# `--grant-reason <authority>=<reason>` pairs, and `--parent-from` with the first
 # directory at or above this one holding .niwa/instance.json. Then the input's
 # launch field, which render-brief.sh has already held to its fixed sets:
 # `--model <model>`, `--permission-mode <mode>`, and
@@ -1034,6 +1084,8 @@ launch_flags() {
             done <<EOF
 $(jq -r '.[]' <<<"$GRANT")
 EOF
+            # resolve_reasons' pairs, each already for an authority above.
+            GRANT_ARGS+=(${REASON_ARGS[@]+"${REASON_ARGS[@]}"})
             ;;
     esac
     case "$HELP" in

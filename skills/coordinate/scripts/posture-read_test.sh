@@ -964,6 +964,37 @@ for patch in '.grant[0].since = "yesterday"' '.grant[0].since = 1758873600' '.gr
     skipped "a malformed member [$patch]" "niwa error" "$(read_s "$GF")"
 done
 
+echo "== dispatch reasons =="
+# A reason given on the coordinator's own dispatch (reason_source dispatch)
+# is carried, cleaned, into grant_check.reasons; a role's isn't, and neither
+# is one that looks like a credential, which only names its authority in
+# reasons_withheld.
+HOSTILE=$(jq -nr '"ship it \"now\"\n\u001b[31mred\u001b[0m\r\n$(touch /tmp/pwned) `id` \u202eevil\u202c " + ("x" * 5000)')
+answer "$(gate_doc | jq -c --arg h "$HOSTILE" '.grant |= map(if .authority == "merge-pr" then .reason = $h | .reason_source = "dispatch"
+        elif .authority == "close-issue" then .reason = "the role says so" | .reason_source = "role"
+        else .reason = "token ghp_abcdefghijklmnopqrstuvwxyz0123" | .reason_source = "dispatch" end)')"
+eq "reasons: a bound answer with reasons still decides" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
+R=$(jq -r '.grant_check.reasons["merge-pr"]' "$T/d.json")
+eq "  ... a dispatch reason is carried, cut at 200 characters" 200 "${#R}"
+case "$R" in 'ship it "now" red $(touch /tmp/pwned) `id` evil xxx'*) ok "  ... collapsed to one line, its quotes and shell text kept as text" ;;
+    *) bad "  ... collapsed to one line, its quotes and shell text kept as text" "$R" ;; esac
+eq "  ... with no control or format character left" 0 \
+    "$(jq -r '.grant_check.reasons["merge-pr"] | [test("[\\p{Cc}\\p{Cf}]")] | map(select(.)) | length' "$T/d.json")"
+eq "  ... a role's reason isn't carried" "merge-pr" "$(jq -r '.grant_check.reasons | keys | join(",")' "$T/d.json")"
+eq "  ... a credential-shaped reason is withheld, naming only its authority" '["cut-release"]' \
+    "$(jq -c '.grant_check.reasons_withheld' "$T/d.json")"
+if grep -q ghp_abcdefghij "$T/d.json"; then bad "  ... and its text is nowhere in the detail" "$(cat "$T/d.json")"; else ok "  ... and its text is nowhere in the detail"; fi
+eq "  ... held and grant are as before" "merge-pr,close-issue,cut-release|merge-pr,close-issue,cut-release" \
+    "$(jq -r '.grant_check | "\([.held[].authority] | join(","))|\(.grant | join(","))"' "$T/d.json")"
+for patch in '.grant[0].reason = 7 | .grant[0].reason_source = "dispatch"' '.grant[0].reason = "x" | .grant[0].reason_source = "telepathy"' \
+             '.grant[0].reason = "\u0007\u0008 " | .grant[0].reason_source = "dispatch"' '.grant[0].reason_source = "dispatch"'; do
+    answer "$(gate_doc "$patch")"
+    eq "reasons: an advisory member is no reason, never a failed lookup [$patch]" \
+        "readable merge:permit close:permit teardown:confirm release:permit|null|null" \
+        "$(read_s "$GF")|$(jq -c '.grant_check.reasons' "$T/d.json")|$(jq -c '.grant_check.reasons_withheld' "$T/d.json")"
+done
+
 echo "== one reader of niwa's authority =="
 # Only posture-read.sh and state-stored-set.sh run `niwa authority` under
 # skills/coordinate/ (comments, tests and eval prompts aside), and nothing
