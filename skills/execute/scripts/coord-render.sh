@@ -309,6 +309,11 @@ case $? in
 esac
 pb_strip "$WORK/body.md" || stale "the rendered body could not be stripped of tool content"
 
+# A held coordination PR keeps the line that closes its issue, whatever its
+# Part 1 says now: the line is what holds the issue until the merge.
+"$BASH" "$COORD_SELF_DIR/held/held-body.sh" keep --pr "$HOME_REPO#$C_NUM" --session "$SESSION" --body "$WORK/body.md" </dev/null >&2 \
+    || stale "the held pull request's closing line could not be kept"
+
 # 7. The validator, on what would be posted.
 "${SHIRABE_BIN:-shirabe}" validate --coordination-body "$WORK/body.md" </dev/null >&2 \
     || stale "shirabe validate --coordination-body refused the rendered body"

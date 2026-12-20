@@ -222,7 +222,9 @@ without finishing.
 - **R10.** The early pull request carries only ordinary content: a title taken
   from the unit's issue title, a body saying it closes that issue and that the
   description is written when there is work to show, and a branch whose only
-  commit beyond the default branch is one empty commit.
+  commit beyond the default branch is one empty commit. Whatever later rewrites
+  that body, the line closing the issue stays until the pull request merges or
+  is released: without it the unit would read as free.
 - **R11.** Releasing a unit closes its held pull request without merging and
   marks it released in the record. A held pull request that merges is marked
   merged. Neither stays held.
@@ -359,6 +361,9 @@ One pull request for a unit's life:
   moment it's taken: it closes the unit's issue, it is the only open pull
   request of the run in its repository at setup, the plan's other pull
   requests don't close the issue, and it merges after both.
+- [ ] After every step that rewrites a held pull request's body, up to the
+  merge, the body still closes the unit's issue and another fleet still reads
+  the unit as held.
 - [ ] A plan worked by independent sessions has one pull request per issue and
   none closing the plan's own issue.
 

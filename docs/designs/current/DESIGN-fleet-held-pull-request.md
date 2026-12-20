@@ -755,6 +755,15 @@ side.
   `publish-scoping-pr.sh`, `coord-render.sh` and work-on's `pr_creation` write
   plain bodies: a description a person would write, the closing line when the
   pull request is held, and nothing else.
+- **`held-body.sh keep|check`** keeps that closing line through a rewrite. The
+  line is what holds the unit on GitHub, so a writer that replaces a body
+  whole would otherwise free the unit mid-run and leave its issue open after
+  the merge. `keep` takes the new text as a file and adds the line when the
+  text doesn't close the issue, which it reads from the record, not from the
+  old body. `/execute`'s finalization and `coord-render.sh` run it before they
+  post; `publish-scoping-pr.sh` writes the line itself. `check` reads the live
+  body, and the finalization's `held_closing_line` gate holds the run until it
+  passes, so an edit made some other way is caught too.
 
 ### Key Interfaces
 
@@ -771,6 +780,8 @@ what a person does.
 | `held-withdraw.sh --pr R#n --to R#m` | `state=withdrawn`, `yielded_to=` | 4; 2 close failed |
 | `held-release.sh --pr R#n` | `state=released` | 0; 2 write failed; 3 not ours |
 | `held-mark.sh --pr R#n --state merged` | `state=merged` | 0; 2 write failed; 3 not ours |
+| `held-body.sh keep --pr R#n --body F` | `line=added\|kept\|none` | 0; 2 read or write failed |
+| `held-body.sh check --pr R#n` (or `--repo R --head B`) | `closes=<issue>\|none` | 0; 1 the body doesn't close it; 2 read failed |
 | `held-own.sh --repo R --head B [--state S]` | the URL, or nothing when none | 0; 2 read failed; 3 several; 5 can't tell |
 | `held-adopt.sh --repo R --head B` | `adopted=<url>\|none` | 0; 2 read failed |
 | `held-plan.sh add --pr R#n --node R#m` | `nodes=<count>` | 0; 2 write failed |

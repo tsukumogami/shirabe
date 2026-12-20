@@ -105,6 +105,7 @@ skills/execute/scripts/held/held-own_test.sh
 skills/execute/scripts/held/held-record_test.sh
 skills/execute/scripts/held/held-adopt_test.sh
 skills/execute/scripts/held/held-mark_test.sh
+skills/execute/scripts/held/held-body_test.sh
 skills/execute/scripts/held/held-plan_test.sh
 skills/execute/scripts/held/held-branch_test.sh
 skills/execute/scripts/held/no-tool-content_test.sh

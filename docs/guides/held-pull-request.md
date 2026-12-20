@@ -98,6 +98,14 @@ its own, can't tell that the pull request is yours, and stops with
 `scripts/fleet-id.sh get scope-<topic>` from the shirabe plugin to print the
 id, then run `/execute` again with it. Nothing on GitHub needs changing.
 
+## The line that holds the unit
+
+The pull request holds its unit because its body closes the unit's issue
+(`Closes #<n>.`). The skills keep that line whenever they rewrite the body. If
+you edit the body yourself, keep it too: without it every fleet reads the unit
+as free, and the merge leaves the issue open. `/execute` checks for it before it
+finishes the pull request, and stops with the line to add when it's gone.
+
 ## Taking a unit that was handed back
 
 Handing a unit back closes its pull request and leaves the branch on GitHub.

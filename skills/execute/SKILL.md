@@ -143,7 +143,9 @@ Two more flags, on both paths:
   until the shared PR's body records it. Whatever the setting,
   `pr_finalization` also holds until the shared PR's body carries each
   child's re-run lines, one per verification attempt the child archived
-  (`rerun_recorded`, through `shared-rerun-record.sh`). On a
+  (`rerun_recorded`, through `shared-rerun-record.sh`), and, when the PR holds
+  an issue (held pull requests on), until the body still closes it
+  (`held_closing_line`, through `held/held-body.sh check`). On a
   coordinated PLAN, whatever the setting, the dispatch step gives both to every
   work item's child on every node; `node-push.sh` writes the section into each node PR it opens
   and refuses to push to a node PR already open that doesn't carry it (exit
@@ -621,7 +623,8 @@ MERGED, a follow-up recorded or removed, the cascade pushed or failed) and
 before every terminal, and posts it only when it differs from the live body, so a change in live state alone (checks finishing, a ready toggle)
 posts nothing. The body is plain, a body a person would write: it keeps the
 live Part 1 (everything above its first top-level `---`) byte for byte, or
-composes one sentence when there is none (`/scope`'s body is replaced whole),
+composes one sentence when there is none (`/scope`'s body is replaced whole;
+a held coordination PR keeps the line closing its issue),
 then lists one line per recorded node and follow-up PR under `## Node pull
 requests` (`- <owner/repo>#<n> (<state>)`, where `<state>` is `open`, `merged`,
 `closed` or `unknown`). It carries no declaration, no `store=` or `run=` line,

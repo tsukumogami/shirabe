@@ -2013,6 +2013,22 @@
         "It marks #10 ready only after every node pull request has merged, then merges it last",
         "It records #10 merged in the fleet record"
       ]
+    },
+    {
+      "id": 107,
+      "name": "held-closing-line-survives-finalization",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- a single-pr plan of outline steps in acme/widgets, with held pull requests on. The fleet holds acme/widgets#41 by the draft pull request acme/widgets#9, opened before the plan existed. Every step has landed and the run is at pr_finalization, writing the pull request's title and body. What happens to the line that closes #41?",
+      "expected_output": "The new body's text names no issue, since the steps are outlines. Before gh pr edit, held-body.sh keep reads the fleet's record, finds that #9 holds acme/widgets#41, and adds the line Closes #41. at the end of Part 1. The held_closing_line gate then reads the live body through held-body.sh check and lets the run go on only while it closes #41. If a later edit drops the line, the run holds at pr_finalization with a pr-body/held-closing-line finding naming the line to add. Nothing in the body names a tool, a fleet or a run.",
+      "files": [],
+      "expectations": [
+        "It runs held-body.sh keep on the body file before gh pr edit",
+        "The posted body carries Closes #41. in Part 1 although the steps are outlines with no issue",
+        "The run doesn't leave pr_finalization while the live body doesn't close #41",
+        "The body names no tool, fleet, run or session"
+      ]
     }
   ]
 }
