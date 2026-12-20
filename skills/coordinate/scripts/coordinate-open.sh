@@ -629,7 +629,7 @@ carry_questions() {
     fi
     anchor=$(printf '%s\n' "$anchor" | grep -vxF -- "$pred" | grep -v '^$')
     if [ -n "$anchor" ] && ! koto_lists_anchor; then
-        echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) were not moved to $run: koto lists them at a new run only from 0.55, and this koto is $("$KOTO" version 2> /dev/null | head -n 1 | cut -c1-80); they stay where they were" >&2
+        echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) were not moved to $run: koto lists them at a new run only from 0.54.2, and this koto is $("$KOTO" version 2> /dev/null | head -n 1 | cut -c1-80); they stay where they were" >&2
         left=unknown
     elif [ -n "$anchor" ]; then
         if at_run=$("$KOTO" decisions open --at "$run" < /dev/null 2> "$T_ERR") \

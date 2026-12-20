@@ -220,7 +220,7 @@ lane_carried() {
         # Older koto can't list the anchor's questions at the new run: the
         # opener says the question stayed behind instead of carrying it.
         eq "$1: with koto 0.54.1 or older the lane's question isn't carried, and the start says so" "0 unknown" "$(line questions_carried) $(line questions_left)"
-        grep -q "were not moved to $SB: koto lists them at a new run only from 0.55" "$T/open.err" \
+        grep -q "were not moved to $SB: koto lists them at a new run only from 0.54.2" "$T/open.err" \
             && ok "$1: ... naming the anchor's questions and the koto they need" || bad "$1: ... naming the anchor's questions and the koto they need" "$(cat "$T/open.err")"
         echo "left out $1: shirabe question pending at the successor (koto 0.54.1 and older carry no question from the old run's anchor)"; return
     fi
