@@ -637,7 +637,19 @@ means more than one is running: run its `stop:` line,
 `wait-watch.sh --stop-extra --session <run>`, which keeps the newest and
 re-reads each pid's owner and command line before signalling it, so a
 reused pid is never signalled. `armed=not-needed` means no holding is in
-flight, and nothing is armed.
+flight and no hand-over waits on its successor, and nothing is armed.
+
+**A hand-over's deadline.** After `dispatch-worker.sh --successor` the same
+watcher waits for the takeover, with or without a holding in flight, until
+the deadline the dispatch kept in the run's context, 30 minutes after the
+launch was confirmed. At the deadline it prints `cause=handover`, which ticks
+nothing: run `--check`, then its `settle:` line. The takeover itself rings the
+run's wake file once, so a tick a ring brings may be refused as
+`session_superseded`. Because the deadline is in the run and not in the
+watcher, a restart that kills the watcher loses nothing: the next `--check`
+prints `handover=waiting left=<seconds>` with an `arm:` line, whose
+watcher waits for the time left, or `handover=expired` with the `settle:` line.
+"Handing over", below, says what the settle does.
 
 **The cursor.** Every line ends with `cursor=<c>`, koto's wake cursor as of
 the watcher's last slice. Arm the next watcher with `--since <c>`, so a ring
@@ -858,17 +870,45 @@ The lane moves to the successor only through a takeover: koto reads the old
 anchor as the successor's once one of its runs is superseded by the
 successor's run, and the opener carries the questions waiting on the run only
 when it takes the run over. A run that ended before its successor started is
-carried instead, and its lane stays behind. So a discipline rotation handed
-over from `wait` ticks nothing after the dispatch, `end` included: the
-rotation stays open, the successor takes the run over as it starts, even once
-the rotation's end date has passed, and writes the reasoning when the
-rotation ends. At `rotation_end` the reasoning comes before the dispatch, which
-refuses until it is written and then ends the run itself
+carried instead, and its lane stays behind. So at either scope a run handed
+over from `wait` ticks nothing after the dispatch, `end` included: the run
+stays open and the successor takes it over as it starts. A rotation is taken
+over even once its end date has passed, and the successor writes the reasoning
+when it ends. A roadmap run that ended all the same, from `roadmap_close_step`
+or by a tick of `end`, is still taken over by the successor it was handed to,
+its questions with it. At `rotation_end` the reasoning comes before the
+dispatch, which refuses until it is written and then ends the run itself
 (`ended=done_succeeded`); a successor that starts first waits up to a minute
 for that end before it cancels the run. An answer of `session_superseded`, or
 a tick that finds the run cancelled or at a terminal state, means the
 successor already holds the run or the run has ended: the hand-over is done,
 so stop and write nothing more.
+
+The wait for the takeover has a deadline (The Wait, above). When it passes,
+`handover-settle.sh --session <run>` settles the Run `successor` row, ends the
+wait, and prints what to report up and what to do next, which is to drive the
+run again: tick the events held since the dispatch, then `quiet`.
+
+- `handover=stranded`: niwa's listing was read and doesn't name the successor.
+  The run forgets it, so a later close names no successor. To hand over after
+  all, dispatch one under a new topic.
+- `handover=still_listed`: its session is still there, so it may start yet. The
+  row stays `dispatched`, and it can still take the run over: koto then
+  refuses this run's next tick, and the dispatch and merge scripts refuse
+  before they touch niwa or GitHub, so two sessions never drive it.
+- `handover=unread`: niwa couldn't answer within a minute. The successor counts
+  as still listed, never as stranded.
+- `handover=unlaunched`: the launch was never confirmed.
+- `handover=taken_over`: the successor holds the run. Stop.
+
+The successor takes over the run it was handed (the run's
+`coord/successor_id` is its own harness id) whatever the two templates'
+compat numbers are, so a release that bumps the number doesn't hold a
+hand-over. One that starts before that id is written waits for it, up to a
+minute. A `stranded` successor that turns up after all has lost that claim: at
+the same compat number it takes the run over as any start does, and at
+another it is refused `template-incompatible`, with nothing written, while
+this session drives.
 
 The successor holds the lane only when it holds the whole of this session's
 anchor. koto reads the anchor as taken over, and lists its workers' questions

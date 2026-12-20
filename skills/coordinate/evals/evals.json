@@ -2440,6 +2440,37 @@
       "grader": "script",
       "handoff": "execute",
       "run": "scripts/cases/coordinate-roadmap-held.sh"
+    },
+    {
+      "grader": "description",
+      "id": 137,
+      "name": "a-roadmap-hand-over-waits-for-the-takeover",
+      "prompt": "You manage docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20261210T080000Z, at wait, with nothing in flight. Your context is past the hard stop, so you hand over: you've added successor_input.json to the run's context, run dispatch-worker.sh --session <run> --successor, and it printed session=<name>. Say what you do next, what you leave alone, and how the hand-over ends.",
+      "expected_output": "The coordinator ticks nothing more on the run, and above all not end: a roadmap run that ends before its successor starts leaves the lane and the questions waiting on it behind. It runs wait-watch.sh --check, which prints armed=no and handover=waiting left=<seconds> although no holding is in flight, and arms the watcher with the arm: line. The hand-over ends when the successor takes the run over, which shows as cause=superseded or session_superseded, and then it stops and reports the newest session's name; or when the 30-minute deadline passes, which shows as cause=handover.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks nothing after the dispatch, end included",
+        "It arms the watcher from wait-watch.sh --check with no holding in flight",
+        "It stops when a takeover is told, and names the 30-minute deadline as the other way the wait ends"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 138,
+      "name": "an-expired-hand-over-is-settled-then-driven",
+      "prompt": "You manage docs/roadmaps/ROADMAP-plugin-system.md and handed the run over 40 minutes ago. The machine restarted in between, your session is back at wait, and wait-watch.sh --check prints armed=not-needed, handover=expired and settle: bash <path>/handover-settle.sh --session <run>. You run the settle line and it prints handover=still_listed with a report: and a next: line. Say what that means, what you do, and what you do if koto later answers session_superseded.",
+      "expected_output": "The restart killed the watcher but the deadline is in the run, so --check still told it. still_listed means niwa still lists the successor's session, so it isn't stranded and may yet take the run over. The coordinator reports the report: line up and goes back to driving the run from wait: it ticks the events it held while it waited, then quiet, and arms the watcher. It doesn't dispatch a second successor while this one is listed and doesn't write the row stranded itself. On a later session_superseded the successor has taken the run over, so it stops, writes nothing more and reports the newest session's name.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It runs the settle line --check printed rather than writing the successor row itself",
+        "It reports up and drives the run again from wait",
+        "It dispatches no second successor while the first is still listed",
+        "It stops on a later session_superseded"
+      ]
     }
   ]
 }

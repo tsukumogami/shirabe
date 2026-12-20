@@ -367,6 +367,17 @@ The successor also checks, before supersede, that the predecessor's current
 state name exists in its own template; a mismatch with equal compat is a
 defect in the fingerprint and refuses the same way.
 
+One run is taken over whatever its compat number or state: one its own
+coordinator handed to this session with `dispatch-worker.sh --successor`,
+which kept the session's id in `coord/successor_id`
+(tsukumogami/shirabe#2841, tsukumogami/shirabe#2844). That coordinator waits
+for this takeover, so a refusal would leave both stopped, and a carry would
+leave the lane and its waiting questions behind. It is safe because the
+successor starts at its own template's first state and reconciles the carried
+record, never entering the predecessor's state. The predecessor's variables
+are fitted to the shipped template before the fence, and a required one with
+no value refuses `variables-incompatible` with nothing written.
+
 #### Alternatives Considered
 
 **Structural diff at runtime, no declared number.** Continue when the two

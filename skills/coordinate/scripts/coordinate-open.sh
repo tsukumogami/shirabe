@@ -1286,6 +1286,33 @@ pred_of() {
     h=$("$KOTO" session hierarchy "$1" < /dev/null 2> /dev/null)
     sed -n '/^continues: /{s///p;q;}' <<< "$h"
 }
+# handed_here <run>: <run> dispatched this Claude session as its successor
+# (dispatch-worker.sh --successor kept the session's id in coord/successor_id),
+# so its coordinator has handed it over, whatever that coordinator's own
+# session is still doing. The key is dropped when the hand-over is given up
+# (dispatch-common.sh, dc_successor_unkeep).
+handed_here() {
+    [ -n "$CALLER" ] || return 1
+    [ "$("$KOTO" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$CALLER" ]
+}
+# await_handed <run>: the predecessor keeps its successor's id only once `niwa
+# dispatch` has returned, and the successor may start before that. While
+# <run>'s successor row, set by <run>, still reads `dispatching`, wait for the
+# id, up to SHIRABE_HANDOVER_WAIT_SECS (default 60). Returns 0 when it waited,
+# so the caller reads the candidate again; 1 when there was nothing to wait for.
+await_handed() {
+    local waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60} began=0
+    [ -n "$CALLER" ] || return 1
+    while ! handed_here "$1"; do
+        bash "$HERE/state-read.sh" --session "$1" --run 2> /dev/null \
+            | jq -e --arg r "$1" 'any(.[]; .key == "successor" and .set_by == $r and (.value | startswith("dispatching ")))' > /dev/null 2>&1 \
+            || break
+        began=1
+        [ "$waited" -lt "$limit" ] || { echo "coordinate-open: $1 is still confirming its successor's dispatch after ${limit}s, so this start goes on without knowing whether it is that successor" >&2; break; }
+        sleep 2; waited=$((waited + 2))
+    done
+    [ "$began" = 1 ] || handed_here "$1"
+}
 # koto_takeover_missing: the init flags a takeover needs that this koto lacks,
 # "" when it has them all (requires.tsv's mode:takeover record).
 koto_takeover_missing() {
@@ -1517,9 +1544,37 @@ finish_takeover() {
 # again under that name, and koto creates or carries whatever is missing.
 # Before anything is written it refuses `koto-too-old` on a koto without the
 # fence's flags, and `template-incompatible` when the predecessor sits in a
-# state the shipped template doesn't have (Decision 2).
+# state the shipped template doesn't have (Decision 2). A run handed to this
+# session (HANDED, handed_here) skips that last refusal: its coordinator
+# waits for this takeover, and the new run starts at the shipped template's
+# first state, never at the predecessor's. Its variables are fitted to the
+# shipped template before the fence (fit_vars), since koto checks them only
+# after it has fenced the predecessor.
+HANDED=0
+# fit_vars <predecessor's vars, a JSON object> <dir>: the new run's, as koto's
+# vars file: each of them the shipped template declares, and a variable that
+# template requires and the predecessor has none of, from this start's own
+# arguments. One the template no longer declares is left out, and said in
+# $d/dropped. Returns 1, with why in $d/why, when a required one has no value.
+fit_vars() {
+    local fit why
+    fit=$(jq -nc --argjson p "$1" --arg r "$PLUGIN_ROOT" --arg scope "$SCOPE" --argjson extra "$EXTRA" --argjson m "$MAPPED" --slurpfile c "$COMPILED" '
+        (($m.pairs + $extra + [["SCOPE", $scope]]) | map({key: .[0], value: .[1]}) | from_entries) as $own
+        | ($c[0].variables // {}) as $decl
+        | [$decl | to_entries[] | select(.value.required == true) | .key] as $req
+        | ((($own | with_entries(select(.key as $k | $req | index($k) != null))) + $p + {PLUGIN_ROOT: $r})
+            | with_entries(select(.key as $k | $decl | has($k)))) as $vars
+        | {vars: ($vars | to_entries | map([.key, (.value | tostring)])),
+           dropped: ($p | keys - ($decl | keys)),
+           missing: [$req[] | select(. as $k | $vars | has($k) | not)]}') \
+        || { echo "its variables couldn't be read against this plugin's template" > "$2/why"; return 1; }
+    jq -r '.dropped | join(", ")' <<< "$fit" > "$2/dropped"
+    why=$(jq -r '.missing | join(", ")' <<< "$fit")
+    [ -z "$why" ] || { echo "this plugin's template requires $why, which neither it nor this start sets" > "$2/why"; return 1; }
+    jq -c '.vars' <<< "$fit"
+}
 takeover() {
-    local pred=$1 given=${2:-} pd pa state stopped succ out rc code tries=0 d why missing
+    local pred=$1 given=${2:-} pv pd pa state stopped succ out rc code tries=0 d why missing
     missing=$(koto_takeover_missing)
     [ -z "$missing" ] || refuse_takeover koto-too-old \
         "this koto ($("$KOTO" version < /dev/null 2> /dev/null | head -1)) lacks koto init $missing; the fence a takeover of $pred makes shipped in koto 0.28.0, so it runs on koto 0.28.0 and later; nothing was written and $pred still drives"
@@ -1531,7 +1586,7 @@ takeover() {
         out=$("$KOTO" status "$pred" < /dev/null 2> "$T_ERR")
         state=$(jq -r '.current_state // empty' <<< "$out" 2> /dev/null)
         [ -n "$state" ] || { printf '%s\n' "$out" >> "$T_ERR"; read_failed "$pred's state couldn't be read" "$T_ERR"; }
-        [ -n "$given" ] || jq -e --arg s "$state" '.states | has($s)' "$COMPILED" > /dev/null 2>&1 \
+        [ -n "$given" ] || [ "$HANDED" = 1 ] || jq -e --arg s "$state" '.states | has($s)' "$COMPILED" > /dev/null 2>&1 \
             || compat_refusal "$pred" "$pred is at $state, a state this plugin's coordinate.md doesn't have"
         if dc_session_live "$pred" "$pd" "$pa" > "$T_ERR" 2>&1; then stopped=yes; else stopped=no; fi
         if [ -n "$given" ]; then succ=$given
@@ -1545,9 +1600,12 @@ takeover() {
         # own role, refused before the fence like every other.
         if [ -n "$ROLE_FROM" ] && [ "$CHANGE_BY" = "$succ" ]; then role_refuse role-change-refused role_change_self; fi
         d=$(bash "$KOTO_OPEN" --alloc-dir) || usage "could not allocate a vars directory"
-        bash "$HERE/coord-log.sh" vars --session "$pred" 2> "$T_ERR" \
-            | jq -c --arg r "$PLUGIN_ROOT" '. + {PLUGIN_ROOT: $r} | to_entries | map([.key, (.value | tostring)])' > "$d/vars.json" \
+        pv=$(bash "$HERE/coord-log.sh" vars --session "$pred" 2> "$T_ERR") && jq -e 'type == "object"' <<< "$pv" > /dev/null 2>&1 \
             || { rm -rf "$d"; read_failed "$pred's variables couldn't be read" "$T_ERR"; }
+        fit_vars "$pv" "$d" > "$d/vars.json" \
+            || { why=$(cat "$d/why" 2> /dev/null); rm -rf "$d"; refuse_takeover variables-incompatible "$pred can't be taken over: ${why:-its variables do not fit}; nothing was written and $pred still drives"; }
+        why=$(cat "$d/dropped")
+        [ -z "$why" ] || echo "coordinate-open: $pred sets $why, which this plugin's template doesn't declare, so $succ opens without it" >&2
         # The fence. koto 0.28.0 through 0.31.0 refuse init --supersede on
         # their cloud backend (cloud_unsupported), so a takeover there ends
         # here, refused with koto's code and nothing written. The carry is
@@ -1572,11 +1630,12 @@ takeover() {
         # koto's words, or, when it printed no JSON refusal, what it did print.
         [ -n "$why" ] || why=$(printf '%s\n' "$out" | cat - "$T_ERR" 2> /dev/null | tr -s '\t\n' '  ')
         why=${why:0:400}
-        # Exit 2 is a refusal that wrote nothing. Any other failure, once the
-        # fence names this session's successor, came after the fence (the
-        # create, the carry, a bucket read on a re-run): the takeover is
-        # unfinished, never refused, whatever code koto gave.
-        if [ $rc -ne 2 ] && fenced_for "$pred" "$succ" "$given"; then
+        # Once the fence names this session's successor, the failure came
+        # after the fence (the create, the carry, a bucket read on a re-run):
+        # the takeover is unfinished, never refused, whatever code koto gave.
+        # Exit 2 included: koto checks the template and its variables when
+        # it creates the successor, which is after the fence.
+        if fenced_for "$pred" "$succ" "$given"; then
             takeover_unfinished "$pred" "$succ" "$rc" "$code" "$why"
         fi
         case "$rc:$code" in
@@ -1620,6 +1679,12 @@ takeover() {
 #     still runs (driver_stopped); once it doesn't, the run is carried. A
 #     run carried for another reason (finished, cancelled, provenance, a
 #     directed transition) is carried as before.
+#   - a run that would be carried, but was handed to this session
+#     (handed_here), is taken over instead, its driver running or not: a
+#     carry would leave its lane and its questions behind, and refusing it
+#     while its driver waits for this very session would stop both. That
+#     covers a run on a template this plugin can't drive, and one that ended
+#     handed over before this session started.
 takeover_check() {
     local run=$1 action=$2 code=$3 p stopped rd rt
     fence_of "$run"
@@ -1656,6 +1721,7 @@ takeover_check() {
         return 0
     fi
     driven_by_another "$run" || return 0
+    if [ "$action" = carry ] && [ "$code" != several-live ] && handed_here "$run"; then HANDED=1; takeover "$run"; fi
     case "$action:$code" in
         resume:*) takeover "$run" ;;
         carry:several-live) refuse_takeover ambiguous-scope \
@@ -1889,16 +1955,22 @@ role_lines() {
     guide role-changed
     [ "$CARRIED_ROTATION" = 0 ] || printf 'role_change_by=%s\nrole_change_source=%s\n' "$CHANGE_BY" "$CHANGE_SOURCE"
 }
-# takes_over <run> <action>: the start takes the candidate over (takeover_check's
+# takes_over <run> <action> <code>: the start takes the candidate over (takeover_check's
 # branches, read without writing): it is fenced by this session's own
-# takeover, cut short, or it would be resumed and another session drives it.
+# takeover, cut short, or another session drives it and it would be resumed,
+# or carried though it was handed to this session (handed_here).
 # A run continuing a predecessor this session fenced is this session's own
 # takeover, finished or finishing, so it isn't taken over.
 takes_over() {
     local p
     fence_of "$1"
     if [ -n "$FENCE" ]; then [ -n "$CALLER" ] && [ "$FENCE_ACTOR" = "$CALLER" ]; return; fi
-    [ -n "$CALLER" ] && [ "$2" = resume ] || return 1
+    [ -n "$CALLER" ] || return 1
+    case "$2" in
+        resume) ;;
+        carry) [ "${3:-}" != several-live ] && handed_here "$1" || return 1 ;;
+        *) return 1 ;;
+    esac
     p=$(pred_of "$1")
     if [ -n "$p" ]; then
         fence_of "$p"
@@ -2192,6 +2264,17 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     [ "$(printf '%s' "$CAND" | jq -r '.session // empty')" = "" ] && FRESH=1
     ACTION=$(printf '%s' "$CAND" | jq -r '.action')
     OLD=$(printf '%s' "$CAND" | jq -r '.session // empty')
+    # The successor OLD is dispatching right now may be this session, started
+    # before OLD kept its id. A resume takes OLD over without the id; any
+    # other action turns on it, so it is waited for and the candidate read
+    # again.
+    if [ -n "$OLD" ] && [ "$ACTION" != resume ] && [ "$ACTION" != unreadable ] \
+        && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] && await_handed "$OLD"; then
+        CAND=$(bash "$HERE/state-read.sh" --candidate --scope "$SCOPE" --name "$NAME" --hash "$SHIPPED" 2>/dev/null) \
+            || { echo "failed=resume_candidate"; echo "coordinate-open: could not read this host's runs of $SLUG; nothing was opened" >&2; exit 1; }
+        ACTION=$(printf '%s' "$CAND" | jq -r '.action')
+        OLD=$(printf '%s' "$CAND" | jq -r '.session // empty')
+    fi
     # A run of the scope koto wouldn't list keys of, newer than every holder:
     # it may hold the record, so a start never opens an empty run past it.
     if [ "$ACTION" = unreadable ]; then
@@ -2218,7 +2301,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     # be its own dispatcher. A dispatcher naming the new run is refused on
     # every path (not_self below and in takeover).
     if [ -n "$OLD" ] && [ "$ACTION" != none ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] \
-        && ! takes_over "$OLD" "$ACTION"; then
+        && ! takes_over "$OLD" "$ACTION" "$(printf '%s' "$CAND" | jq -r '.code // empty')"; then
         guide dispatched-self
         usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry joins the new run to $OLD itself)"
     fi

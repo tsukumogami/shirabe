@@ -484,6 +484,15 @@
 #      the run over (coord-log.sh fence names it) is a success: the mode
 #      prints `session=<name>` and `taken_over=<successor run>` and exits 0.
 #      Refused with no fence, it exits 8.
+#      The run then waits for its successor to take it over, no longer than
+#      the deadline kept in its context (coord/handover_by, dispatch-common.sh
+#      dc_handover_arm): written before the launch, so none runs without one
+#      (a write that fails exits 2 with the row `dispatch-failed`), again at
+#      the confirm, and dropped when the launch fails. One stderr line
+#      names the time and the wait-watch.sh --check that says whether a
+#      watcher is needed. A run dispatching from a state that closes it
+#      (rotation_end, roadmap_close_step) ends instead of waiting and keeps
+#      no deadline; its successor takes the ended run over.
 #
 # No Holdings row, leg or leg key is written for a successor, and no
 # dispatched event is sent.
@@ -1387,10 +1396,30 @@ rot_end_finish() {
 # successor_confirm <name>: the launch confirmed.
 successor_confirm() {
     successor_keep
+    # The deadline written before the launch stands if this write fails.
+    [ "${CLOSING:-0}" = 1 ] || dc_handover_arm "$SESSION" || :
     successor_write dispatched "$1"
     printf 'session=%s\n' "$1"
+    handover_line
     rot_end_finish
     exit 0
+}
+
+# handover_line: on stderr, the deadline of a hand-over that waits on its
+# successor, and the command that says whether its watcher is armed. Nothing
+# when none waits.
+handover_line() {
+    local by
+    by=$(dc_handover_by "$SESSION") && [ -n "$by" ] || return 0
+    printf '%s: %s waits for its successor to take it over until %s: tick nothing, and arm the watcher as this says: bash %s/wait-watch.sh --check --session %s\n' \
+        "$PROG" "$SESSION" "$(jq -rn --argjson t "$by" '$t | todate')" "$HERE" "$SESSION" >&2
+}
+
+# successor_failed: the launch never ran or failed: the row says so and
+# nothing is waited for.
+successor_failed() {
+    successor_write dispatch-failed
+    "${KOTO:-koto}" context remove "$SESSION" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1 || :
 }
 
 if [ "$SUCCESSOR" = 1 ]; then
@@ -1437,6 +1466,7 @@ if [ "$SUCCESSOR" = 1 ]; then
                 # re-run after a cut that came between the launch and the end
                 # of a rotation_end run ends it now (rot_end_finish).
                 printf 'session=%s\n' "$SLISTED"
+                handover_line
                 if [ "$(run_state)" = rotation_end ] &&
                     bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1; then
                     ROT_END=1 rot_end_finish
@@ -1466,9 +1496,9 @@ if [ "$SUCCESSOR" = 1 ]; then
     # A rotation at rotation_end writes its reasoning before its successor
     # exists: the write closes the rotation, so the successor opens the next
     # one instead of taking this run over, whose fence would refuse the write.
-    ROT_END=0
-    if [ "$(run_state)" = rotation_end ]; then
-        ROT_END=1
+    ROT_END=0 CLOSING=0
+    case "$(run_state)" in rotation_end) ROT_END=1 CLOSING=1 ;; roadmap_close_step) CLOSING=1 ;; esac
+    if [ "$ROT_END" = 1 ]; then
         bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1 ||
             die 14 "$SESSION is at rotation_end with no reasoning written: write it with state-stored-set.sh --session $SESSION --reasoning-file <file> first, then run the dispatch again"
     fi
@@ -1485,9 +1515,13 @@ if [ "$SUCCESSOR" = 1 ]; then
         *) die 2 "rendering the brief failed" ;;
     esac
     [ "$RELAUNCH" = 1 ] || successor_write dispatching
+    if [ "$CLOSING" = 0 ] && ! dc_handover_arm "$SESSION"; then
+        successor_failed
+        die 2 "the hand-over's deadline couldn't be kept in $SESSION's context, so the successor $TOPIC isn't launched; the row says dispatch-failed"
+    fi
     BRIEF=$(bash "$HERE/render-brief.sh" --input "$INPUT" --workspace-root "$ROOT" --return-path message --targets-checked)
     if [ "$?" != 0 ]; then
-        successor_write dispatch-failed
+        successor_failed
         die 2 "rendering the successor's brief failed; the row says dispatch-failed"
     fi
     INVOCATION=$(dc_invocation "$INPUT" message) || die 2 "building the invocation failed"
@@ -1506,7 +1540,7 @@ if [ "$SUCCESSOR" = 1 ]; then
     case "$?" in
         0) successor_confirm "$NAME" ;;
         1)
-            successor_write dispatch-failed
+            successor_failed
             if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
                 die 11 "niwa refused the successor $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
             fi

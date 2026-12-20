@@ -114,6 +114,24 @@
 #       nothing written; 2 the row can't be read, printing nothing; and the
 #       writer's own code when it refuses a write, the row printed as read.
 #
+#       A row it strands, or finds stranded, also goes through
+#       dc_successor_unkeep.
+#
+#   dc_successor_unkeep <session>
+#       Drops what the run's context keeps about its successor
+#       (coord/successor_id, coord/successor and the hand-over's deadline,
+#       DC_HANDOVER_KEY), so a later close doesn't name a successor that is
+#       gone. Returns 1 when a key couldn't be dropped.
+#
+#   dc_handover_arm <session>
+#   dc_handover_by <session>
+#       The hand-over's deadline, in the run's own context so that it
+#       outlives the session's processes: arm writes it, DC_HANDOVER_SECS
+#       (SHIRABE_HANDOVER_BOUND_SECS, default 1800) from now in epoch seconds,
+#       and returns 2 when koto refuses the write; by prints it, or nothing
+#       when none is set, and returns 2 when it can't be read. wait-watch.sh
+#       ends its wait at the deadline and handover-settle.sh acts on it.
+#
 #   dc_successor_pending_msg <run> <row> <listed|unlisted|unread> [<session>]
 #       Prints the one sentence that says what a pending Run `successor` row
 #       means and what to run: dispatch-worker.sh --successor's exit 12
@@ -416,6 +434,9 @@ DC_RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 # is this script's own, since the cost capture applies none), and niwa's dispatch id from its listing row. A value
 # that doesn't match is kept as absent.
 DC_RE_HARNESS_ID='^[0-9a-f][0-9a-f-]{7,63}$'
+DC_HANDOVER_KEY=coord/handover_by
+DC_HANDOVER_SECS=${SHIRABE_HANDOVER_BOUND_SECS:-1800}
+[[ $DC_HANDOVER_SECS =~ ^[1-9][0-9]{0,8}$ ]] || DC_HANDOVER_SECS=1800
 DC_RE_DISPATCH_ID='^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
 # A coordinator run's session name, its scope slug captured.
 DC_RE_COORD_SLUG='^coordinate-([a-z0-9-]+)-[0-9]{8}T[0-9]{6}Z$'
@@ -564,7 +585,7 @@ dc_opener_takes_dispatcher() {
 
 dc_find_session() {
     local list name path
-    list=$(cd "$1" && "${NIWA:-niwa}" list --json) || return 2
+    list=$(cd "$1" && dc_with_deadline "${DC_LIST_SECS:-60}" "${NIWA:-niwa}" list --json) || return 2
     printf '%s' "$list" | jq -e 'type == "array"' >/dev/null || return 2
     while IFS='	' read -r name path; do
         [ -n "$name" ] || continue
@@ -582,6 +603,28 @@ EOF
     return 1
 }
 
+dc_handover_arm() {
+    printf '%s' "$(($(date +%s) + DC_HANDOVER_SECS))" | "${KOTO:-koto}" context add "$1" "$DC_HANDOVER_KEY" >/dev/null 2>&1 || return 2
+}
+
+dc_handover_by() {
+    local v
+    "${KOTO:-koto}" context exists "$1" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1
+    case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
+    v=$("${KOTO:-koto}" context get "$1" "$DC_HANDOVER_KEY" </dev/null 2>/dev/null) || return 2
+    [[ $v =~ ^[1-9][0-9]{0,11}$ ]] || return 2
+    printf '%s\n' "$v"
+}
+
+dc_successor_unkeep() {
+    local k n=${KOTO:-koto} rc=0
+    for k in coord/successor_id coord/successor "$DC_HANDOVER_KEY"; do
+        "$n" context exists "$1" "$k" </dev/null >/dev/null 2>&1 || continue
+        "$n" context remove "$1" "$k" </dev/null >/dev/null 2>&1 || rc=1
+    done
+    return $rc
+}
+
 dc_successor_settle() {
     local state row status topic found name="" to="" rc err
     state=$(bash "$DC_RECORD_STATE" --list --session "$1" 2>/dev/null) || return 2
@@ -591,6 +634,8 @@ dc_successor_settle() {
     topic=${topic%% *}
     case "$status" in
         dispatching | dispatched) ;;
+        # Again for a row an earlier settle stranded and then couldn't finish.
+        stranded) dc_successor_unkeep "$1"; printf '%s\t\n' "$row"; return 0 ;;
         *) printf '%s\t\n' "$row"; return 0 ;;
     esac
     found=$(dc_find_session "$2" "$topic")
@@ -615,6 +660,8 @@ dc_successor_settle() {
         state=$(bash "$DC_RECORD_STATE" --list --session "$1" 2>/dev/null) &&
             state=$(printf '%s' "$state" | jq -r '[(.run // [])[] | select(.key == "successor") | .value][0] // "" | strings') &&
             [ -n "$state" ] && row=$state || row="$to $topic $(date -u +%Y-%m-%d)"
+        [ "$to" != stranded ] || dc_successor_unkeep "$1" ||
+            printf 'the stranded successor is still named in the run'"'"'s context; the next settle drops it\n' >&2
     fi
     printf '%s\t%s\n' "$row" "$name"
 }

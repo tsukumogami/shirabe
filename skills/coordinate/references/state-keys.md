@@ -429,7 +429,12 @@ listing that can't be read writes nothing. Reconcile settles the row too:
 the pass runs `reconcile-settle.sh --successor` when the record read finds
 it `dispatching` or `dispatched`, under the run's successor lock, with the
 same rule, and the report names a row still pending on its
-`Successor pending:` line. `--successor clear --by <who>`
+`Successor pending:` line. While a run handed over from `wait` waits for its
+successor, its context key `coord/handover_by` holds the deadline in epoch
+seconds (30 minutes after the launch was confirmed): `dispatch-worker.sh
+--successor` writes it, `wait-watch.sh` ends its wait then, and
+`handover-settle.sh` settles the row and drops it. A row written `stranded`
+also drops `coord/successor` and `coord/successor_id`. `--successor clear --by <who>`
 removes the row; the successor's opener runs it when it takes the run over
 with `--dispatched-by` naming the run in the row's Set by, and any other
 takeover keeps the row, carried with the rest of the record.

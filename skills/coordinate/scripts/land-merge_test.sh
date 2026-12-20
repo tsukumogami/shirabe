@@ -7,7 +7,8 @@
 # called when the posture re-read denies or asks for confirmation, when
 # land's capture is stale (land entered again since it was sealed), absent,
 # not permit, or unsealed, when provenance fails (another plugin root, an
-# edited template), when the run has a directed transition, when a hold in
+# edited template), when the run has a directed transition, when another
+# session has taken the run over, when a hold in
 # the record stands on the pull request now, when a pause holds its unit (exit
 # 12), or when its title and Part 1 don't build a message; and it must be
 # called with the repository, the pull request and the verified sha
@@ -97,6 +98,9 @@ at_land; bt_enter "$S" land; bt_capture "$S" LAND "permit 12 $H"
 never "land's capture is unsealed" 10
 at_land; bt_enter "$S" land; bt_sealed "$S" land_merge LAND "permit 12 $H"
 never "land's capture is sealed at another state" 10
+at_land; bt_append "$S" session_superseded '{"by":"coordinate-demo-20260926T115900Z"}'
+never "another session took the run over since the land check: no merge" 10
+case "$(cat "$T/err")" in *"coordinate-demo-20260926T115900Z has taken the run over"*) ok "  ... naming the run that holds it" ;; *) bad "  ... naming the run that holds it" "$(cat "$T/err")" ;; esac
 at_land; bt_append "$S" directed_transition '{"from":"verify","to":"land"}'
 never "the run has a directed transition" 10
 at_land; jq -c '.template_hash = "0000"' "$(bt_logf "$S")" | head -1 > "$T/h"; { cat "$T/h"; tail -n +2 "$(bt_logf "$S")"; } > "$T/l"; mv "$T/l" "$(bt_logf "$S")"

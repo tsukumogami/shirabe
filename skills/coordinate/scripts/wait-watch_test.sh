@@ -24,7 +24,9 @@
 # while the watcher runs read at the next re-read; a cursor that fails its
 # pattern a non-zero exit with no line; a koto failure exit 2; --check's four
 # answers from a fixture process listing, counting only this user's watchers
-# on this exact session and a watcher's subshell once; --stop-extra on real
+# on this exact session and a watcher's subshell once; a hand-over's deadline
+# ending the wait, told again by --check once it has passed, and giving way to
+# a takeover that landed or a settle that came first; --stop-extra on real
 # processes leaving the newest, and re-reading a pid before signalling it.
 #
 # Usage: bash skills/coordinate/scripts/wait-watch_test.sh
@@ -360,8 +362,46 @@ WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 15
 wait
 eq "a pull request linked while the watcher runs is read at the next re-read" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 
+echo "== a hand-over's deadline =="
+# handover_in <seconds>: the run's hand-over deadline, that far from now.
+handover_in() { printf '%s' "$(($(date +%s) + $1))" | koto context add "$S" coord/handover_by > /dev/null; }
+fresh '[]'; handover_in 3
+watch --bound-secs 20
+eq "a hand-over nobody takes up ends the wait at its deadline, no holding in flight" "0 cause=handover cursor=w1:0:" "$RC $OUT"
+[ "$EL" -ge 2 ] && [ "$EL" -le 12 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "took ${EL}s"
+fresh '[]'; handover_in -60
+watch --bound-secs 20
+eq "a watcher armed past the deadline, as after a restart, says so" "0 cause=handover cursor=w1:0:" "$RC $OUT"
+fresh '[]'; handover_in -60; : > "$WW/superseded"
+watch --bound-secs 20
+eq "a takeover that has landed is what's told, deadline passed or not" "0 superseded" "$RC $(printf '%s' "$OUT" | sed -n 's/^cause=\([a-z]*\) .*/\1/p')"
+fresh '[]'; handover_in 600
+watch --bound-secs 2
+eq "a deadline past the bound leaves the bound as it was" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+fresh '[]'; handover_in 5
+( sleep 2; koto context remove "$S" coord/handover_by > /dev/null ) &
+WAIT_WATCH_REREAD_SECS=60 watch --bound-secs 9
+wait
+eq "a hand-over settled while the watcher runs doesn't end its wait" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+fresh '[]'; printf 'soon' | koto context add "$S" coord/handover_by > /dev/null
+watch --bound-secs 3
+eq "a deadline that can't be read is exit 2, with no line" "2 " "$RC $OUT"
+
 echo "== --check =="
 P="$T/psbin:$PATH"
+fresh '[]'; handover_in 600; : > "$WW/ps.txt"
+OUT=$(PATH=$P bash "$WWS" --check --session "$S")
+eq "a hand-over waiting wants a watcher with no holding in flight" "armed=no" "$(printf '%s\n' "$OUT" | sed -n 1p)"
+eq "  ... with the arming command" "arm: bash $WWS --session $S" "$(printf '%s\n' "$OUT" | sed -n 2p)"
+LEFT=$(printf '%s\n' "$OUT" | sed -n 's/^handover=waiting left=\([0-9]*\)$/\1/p')
+[ "${LEFT:-0}" -gt 540 ] && [ "$LEFT" -le 600 ] && ok "  ... and the time left" || bad "  ... and the time left" "$OUT"
+fresh '[]'; handover_in -60
+eq "an expired one wants no watcher and names the settle" \
+    "armed=not-needed|handover=expired|settle: bash $HERE/handover-settle.sh --session $S|" \
+    "$(PATH=$P bash "$WWS" --check --session "$S" | tr '\n' '|')"
+fresh "$ONE"; handover_in -60; : > "$WW/ps.txt"
+eq "  ... and with a holding in flight still says whether one is armed" "armed=no handover=expired" \
+    "$(PATH=$P bash "$WWS" --check --session "$S" | grep -E '^(armed|handover)=' | tr '\n' ' ' | sed 's/ $//')"
 fresh '[]'
 eq "no holding in flight: not needed" "armed=not-needed" "$(PATH=$P bash "$WWS" --check --session "$S")"
 fresh "$ONE"

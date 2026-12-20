@@ -32,7 +32,10 @@
 #   5. the squash message: scripts/lib/squash-message.sh over the pull
 #      request's live title and body (gh pr view --json title,body) must
 #      build, so the commit carries Part 1 and never the reviewer context
-#      below it.
+#      below it;
+#   6. the run's fence, last: a run another session has taken over
+#      (coord-log.sh fence) merges nothing. A successor that takes over
+#      between the land check and this script has the merge to make or not.
 # Then it runs merge-exec.sh <repo> <pr> <sha> <message-file>, which
 # recomputes its own verdict and merges with --match-head-commit <sha>, so
 # GitHub refuses a head that moved after the check, and with the message as
@@ -167,6 +170,12 @@ EOF
     bash "$EMIT" event --scope unit-cost --kind landed ${f[@]+"${f[@]}"} </dev/null >/dev/null 2>&1 || :
 }
 
+FENCE=$(bash "$HERE/coord-log.sh" fence --session "$SESSION" 2>/dev/null)
+case $? in
+    1) ;;
+    0) refuse "$(jq -r '.by' <<<"$FENCE") has taken the run over; stop, and merge nothing" ;;
+    *) refuse "whether another session has taken the run over couldn't be read" ;;
+esac
 OUT=$(bash "$HERE/../../execute/scripts/merge-exec.sh" "$REPO" "$PR" "$SHA" "$MS.msg")
 RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
