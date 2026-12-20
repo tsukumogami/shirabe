@@ -952,11 +952,12 @@ authority_read() {
 # authority entries), unless the topic's holding reads `dispatching` or
 # `dispatched`: an earlier run may have launched the worker and been cut
 # before it finished, and finishing passes no authority on. Such a run goes
-# on holding no authority: it makes its scratch and briefs directories, takes
-# the topic's own lock (its exit releases it) and reads the holding again
-# (under "read the holding"). When the cut run's worker is found launched, it
-# finishes what that run owed, writing the row, its identity and the
-# dispatched event, and exits 0 (grant_finishes says so on stderr).
+# on holding no authority: it makes the briefs directory, takes the topic's
+# own lock (its exit releases it) and reads the holding again (under "read
+# the holding"). When the cut run's worker is found launched, it finishes
+# what that run owed, writing the row, the dispatched event and the rest of
+# what after_dispatched or confirm writes, and exits 0; grant_finishes says
+# on stderr that the owed work is done and nothing is launched.
 # Otherwise it ends, exit 1 (grant_ok), with nothing written to the holding,
 # at the first point that would launch a worker, send a scoping worker its
 # execution or find nothing owed.
