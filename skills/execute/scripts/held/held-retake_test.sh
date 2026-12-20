@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# held-retake_test.sh -- a unit handed back, or lost in a race, can be taken
+# again although its branch is still on origin.
+#
+# The real held-open.sh, held-release.sh and held-take.sh run over a local
+# bare origin, through both ways held-open.sh writes: a checkout of the
+# issue's repository, and GitHub's git data API (testdata/gh reads and writes
+# the same bare repository). The koto stand-in holds two fleets' records. No
+# case touches GitHub.
+#
+# Covered:
+#   released      a released roadmap and milestone is taken by another fleet
+#                 with an empty record, and by the same fleet, on the same
+#                 branch name; the old tip stays in the new branch's history
+#   withdrawn     a branch left by a lost race is taken the same way
+#   real commits  a leftover with commits is never written: --next-name opens
+#                 on <branch>-2, then -3; without it the take stops with the
+#                 steps to go on, and goes on once HEAD contains the commits
+#   not proven    a branch no closed pull request ends at, or with an open
+#                 one, stays contested and untouched, and next= says exactly
+#                 what to do
+#   races         two takes of one leftover: one wins, the other yields
+#   recovery      a take that died after its pending entry finishes
+#   a short #n    held-take.sh reads #n as this checkout's repository
+#
+# Usage: held-retake_test.sh
+# Exit codes: 0 all pass, 1 a failure. Needs jq and git. bash 3.2.
+
+set -uo pipefail
+. "$(dirname "$0")/../../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+. "$HERE/held-testlib.sh"
+
+PASS=0
+FAIL=0
+check() { # check <name> <condition>
+    if eval "$2"; then
+        PASS=$((PASS + 1)); printf 'PASS: %s\n' "$1"
+    else
+        FAIL=$((FAIL + 1)); printf 'FAIL: %s\n      out=[%s] rc=%s err=[%s]\n' "$1" "$OUT" "$RC" "$(tr '\n' ' ' <"$CASE/err")"
+    fi
+}
+has() { grep -qxF -- "$1" <<<"$OUT"; }
+one_next() { [ "$(grep -c '^next=' <<<"$OUT")" -eq 1 ]; }
+
+command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
+command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/held-retake-test.XXXXXX") || exit 1
+ktg_on_exit 'rm -rf "$WORK"'
+BIN="$WORK/bin"
+mkdir -p "$BIN"
+held_koto_stub "$BIN"
+export PATH="$HERE/testdata:$BIN:$PATH"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export GIT_CONFIG_NOSYSTEM=1 HELD_RETRY_DELAY=0 SHIRABE_HELD_PR=on
+A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+export HELD_NOW=1767225600 # 2026-01-01T00:00:00Z
+
+# new_case <name> <local|api> -- a bare origin, a clone of it, and issue
+# o/r#5. `here` decides which way held-open.sh writes.
+new_case() {
+    CASE="$WORK/$1" OUT="" RC=0
+    mkdir -p "$CASE"
+    export KST="$CASE/koto" GH_DB="$CASE/db.json"
+    : >"$GH_DB.calls"; : >"$GH_DB.writes"; : >"$CASE/err"
+    git init -q --bare -b main "$CASE/origin.git"
+    git init -q -b main "$CASE/clone"
+    echo base >"$CASE/clone/base"
+    git -C "$CASE/clone" add base
+    git -C "$CASE/clone" commit -q -m initial
+    git -C "$CASE/clone" remote add origin "$CASE/origin.git"
+    git -C "$CASE/clone" push -q origin main
+    jq -n --arg o "$CASE/origin.git" --arg h "$2" '{login: "octo", now: "2026-01-01T00:00:00Z",
+        here: (if $h == "local" then "o/r" else null end), next_pr: 20, origins: {"o/r": $o},
+        repos: {"o/r": {default_branch: "main"}},
+        issues: {"o/r#5": {title: "Roadmap", assignees: [], parent: null}},
+        prs: [], branches: {}, commits: {}, race: [], fail: []}' >"$GH_DB"
+}
+db() { jq "$@" "$GH_DB" >"$GH_DB.n" && mv "$GH_DB.n" "$GH_DB"; }
+run() { # run <script> <args...> -- from the case's clone
+    local s="$1"; shift
+    RC=0
+    OUT=$(cd "$CASE/clone" && bash "$HERE/$s" "$@" 2>"$CASE/err") || RC=$?
+}
+open() { run held-open.sh --issue o/r#5 --branch "$BR" "$@"; }
+tip() { git -C "$CASE/origin.git" rev-parse -q --verify "refs/heads/$1"; }
+in_history() { git -C "$CASE/origin.git" merge-base --is-ancestor "$1" "refs/heads/$2"; }
+state_of() { jq -r .state "$KST/sessions/fleet-$1/ctx/held/o/r/$2.json" 2>/dev/null; }
+creates() { grep -c '^pr create' "$GH_DB.calls"; }
+# add_commit <branch> <file> -- one real commit pushed to origin's branch
+add_commit() {
+    git -C "$CASE/clone" fetch -q origin "refs/heads/$1"
+    git -C "$CASE/clone" worktree add -q --detach "$CASE/wt-$2" FETCH_HEAD
+    echo "$2" >"$CASE/wt-$2/$2"
+    git -C "$CASE/wt-$2" add "$2"
+    git -C "$CASE/wt-$2" commit -q -m "docs: add $2"
+    git -C "$CASE/wt-$2" push -q origin "HEAD:refs/heads/$1"
+}
+forced() { grep -qE -- '--force|force=true' "$GH_DB.calls"; }
+
+# --- released, then taken again -------------------------------------------
+
+for way in local api; do
+    for unit in roadmap milestone; do
+        BR="docs/$unit-5"
+        new_case "release-$way-$unit" "$way"
+        open --fleet "$A"
+        check "$way $unit: the first take opens on $BR" '[ "$RC" = 0 ] && has "pr=o/r#20"'
+        OLD=$(tip "$BR")
+        run held-release.sh --pr o/r#20 --fleet "$A"
+        check "$way $unit: the hand-back closes it and leaves the branch" '[ "$RC" = 0 ] && has state=released && [ "$(tip "$BR")" = "$OLD" ]'
+        open --fleet "$B"
+        check "$way $unit: another fleet with an empty record takes it" '[ "$RC" = 0 ] && has "pr=o/r#21" && has state=held && [ "$(state_of "$B" 21)" = held ]'
+        check "$way $unit: on the same branch, whose old tip stays in its history" '[ "$(tip "$BR")" != "$OLD" ] && in_history "$OLD" "$BR"'
+        check "$way $unit: the branch changes no file against main" 'git -C "$CASE/origin.git" diff --quiet main "refs/heads/$BR"'
+        check "$way $unit: nothing was forced" '! forced'
+        run held-release.sh --pr o/r#21 --fleet "$B"
+        open --fleet "$B"
+        check "$way $unit: the same fleet takes it again after its own hand-back" '[ "$RC" = 0 ] && has "pr=o/r#22" && [ "$(state_of "$B" 22)" = held ]'
+        open --fleet "$A"
+        check "$way $unit: while it is held, the first fleet is refused" '[ "$RC" = 3 ] && one_next'
+    done
+done
+
+# main moved on between the hand-back and the next take.
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "moved-$way" "$way"
+    open --fleet "$A"; OLD=$(tip "$BR")
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    add_commit main later
+    open --fleet "$B"
+    check "$way: a leftover behind main is taken, and undoes nothing on main" '[ "$RC" = 0 ] && in_history "$OLD" "$BR" &&
+        [ -z "$(git -C "$CASE/origin.git" diff --name-only "main...refs/heads/$BR")" ]'
+done
+
+# --- a lost race leaves its branch -----------------------------------------
+
+for way in local api; do
+    BR=docs/milestone-5
+    new_case "withdrawn-$way" "$way"
+    db '.race = [{repo: "o/r", number: 19, state: "OPEN", author: "octo", baseRefName: "main", headRefName: "feature/19", closes: ["o/r#5"]}]'
+    open --fleet "$A"
+    check "$way: the loser withdraws" '[ "$RC" = 4 ] && has state=withdrawn && has "yielded_to=o/r#19"'
+    db '.prs |= map(if .number == 19 then .state = "CLOSED" else . end)'
+    open --fleet "$B"
+    check "$way: once the winner is closed, another fleet takes the unit on the loser's branch name" '[ "$RC" = 0 ] && has "pr=o/r#21" && [ -n "$(tip "$BR")" ]'
+done
+
+# --- a leftover with real commits ------------------------------------------
+
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "work-$way" "$way"
+    open --fleet "$A"
+    add_commit "$BR" notes
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    OLD=$(tip "$BR")
+    open --fleet "$B"
+    check "$way: without --next-name a leftover with commits stops the take" '[ "$RC" = 3 ] && has "contested=$BR" && one_next && [ "$(creates)" = 1 ]'
+    check "$way: and next= names the closed pull request and the steps" 'grep -q "^next=.*o/r#20.*git merge FETCH_HEAD" <<<"$OUT"'
+    open --fleet "$B" --next-name
+    check "$way: with --next-name the take opens on $BR-2" '[ "$RC" = 0 ] && has "pr=o/r#21" && [ -n "$(tip "$BR-2")" ]'
+    check "$way: the branch with commits is untouched" '[ "$(tip "$BR")" = "$OLD" ]'
+    add_commit "$BR-2" more
+    run held-release.sh --pr o/r#21 --fleet "$B"
+    open --fleet "$A" --next-name
+    check "$way: the next take opens on $BR-3" '[ "$RC" = 0 ] && [ -n "$(tip "$BR-3")" ] && [ "$(tip "$BR")" = "$OLD" ]'
+    check "$way: nothing was forced" '! forced'
+done
+
+BR=feature/5-export
+new_case work-continue local
+git -C "$CASE/clone" checkout -q -b "$BR"
+open --fleet "$A"
+add_commit "$BR" notes
+run held-release.sh --pr o/r#20 --fleet "$A"
+OLD=$(tip "$BR")
+git -C "$CASE/clone" fetch -q origin "refs/heads/$BR"
+git -C "$CASE/clone" merge -q --no-edit FETCH_HEAD
+open --fleet "$B"
+check "continue: once HEAD holds the leftover's commits the take goes on from them" '[ "$RC" = 0 ] && has "pr=o/r#21" && in_history "$OLD" "$BR" && [ "$(git -C "$CASE/origin.git" show "$BR:notes")" = notes ]'
+check "continue: the checkout is clean" '[ -z "$(git -C "$CASE/clone" status --porcelain)" ]'
+
+# A session's own unpushed work goes onto an empty leftover.
+new_case own-work local
+open --fleet "$A"
+run held-release.sh --pr o/r#20 --fleet "$A"
+OLD=$(tip "$BR")
+git -C "$CASE/clone" checkout -q -b session/mine main
+echo mine >"$CASE/clone/mine"; git -C "$CASE/clone" add mine; git -C "$CASE/clone" commit -q -m "feat: mine"
+open --fleet "$B"
+check "own work: the session's commits are pushed onto the empty leftover" '[ "$RC" = 0 ] && in_history "$OLD" "$BR" && [ "$(git -C "$CASE/origin.git" show "$BR:mine")" = mine ]'
+check "own work: the checkout stays clean on its branch" '[ -z "$(git -C "$CASE/clone" status --porcelain)" ] && [ "$(git -C "$CASE/clone" symbolic-ref --short HEAD)" = session/mine ]'
+
+# --- a branch that isn't proven to be a leftover ----------------------------
+
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "moved-tip-$way" "$way"
+    open --fleet "$A"
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    add_commit "$BR" after
+    OLD=$(tip "$BR")
+    open --fleet "$B" --next-name
+    check "$way: a branch pushed to after its pull request closed stays contested" '[ "$RC" = 3 ] && has "contested=$BR" && one_next && [ "$(tip "$BR")" = "$OLD" ] && [ -z "$(tip "$BR-2")" ]'
+    check "$way: next= says to run the take again, and how a person clears the branch" 'grep -q "^next=.*run the take again.*git push origin --delete $BR" <<<"$OUT"'
+    db --arg b "$BR" '.prs += [{repo: "o/r", number: 30, state: "OPEN", author: "octo", baseRefName: "main", headRefName: $b, closes: []}]'
+    open --fleet "$B" --next-name
+    check "$way: a branch a live pull request uses stays contested, and next= names it" '[ "$RC" = 3 ] && one_next && grep -q "^next=.*o/r#30" <<<"$OUT" && ! grep -q "delete" <<<"$OUT" && [ "$(tip "$BR")" = "$OLD" ]'
+done
+
+# --- two takes of one leftover ----------------------------------------------
+
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "race-$way" "$way"
+    open --fleet "$A"
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    # The other take's pull request appears on the same branch while this one
+    # is about to create its own: GitHub refuses the second.
+    db --arg b "$BR" '.race = [{repo: "o/r", number: 19, state: "OPEN", author: "octo", baseRefName: "main", headRefName: $b, closes: ["o/r#5"]}]'
+    open --fleet "$B"
+    check "$way race: the second take yields to the first's pull request" '[ "$RC" = 4 ] && has "yielded_to=o/r#19" && one_next'
+    check "$way race: and leaves no pending entry that would adopt it later" '! [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
+done
+
+# --- recovery ----------------------------------------------------------------
+
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "recover-$way" "$way"
+    open --fleet "$A"
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    db '.fail = [{match: "pr create", rc: 1, stderr: "HTTP 502", once: true}]'
+    open --fleet "$B" --next-name
+    check "$way recovery: a failed create exits 2 and keeps the pending entry" '[ "$RC" = 2 ] && [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
+    open --fleet "$B" --next-name
+    check "$way recovery: the next run finishes the take" '[ "$RC" = 0 ] && has "pr=o/r#21" && [ "$(state_of "$B" 21)" = held ]'
+done
+
+# --- held-take.sh with a short issue reference -------------------------------
+
+new_case short local
+git -C "$CASE/clone" checkout -q -b feature/5-x
+mkdir -p "$KST/sessions/issue_5/ctx"
+held_seed issue_5 fleet_id "$A"
+run held-take.sh --session issue_5 --issue "#5"
+check "short: #5 is this checkout's issue, on the current branch" '[ "$RC" = 0 ] && has held=ready && has "pr=o/r#20" && [ -n "$(tip feature/5-x)" ]'
+SHIRABE_HELD_PR=off
+run held-take.sh --session issue_5 --issue "#5"
+check "short: with the setting off it reads off" '[ "$RC" = 0 ] && [ "$OUT" = held=off ]'
+run held-take.sh --session issue_5 --issue "5x"
+check "short: anything else is still a usage error" '[ "$RC" = 64 ] && one_next'
+SHIRABE_HELD_PR=on
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
