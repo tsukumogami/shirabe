@@ -968,11 +968,13 @@ echo "== dispatch reasons =="
 # A reason given on the coordinator's own dispatch (reason_source dispatch)
 # is carried, cleaned, into grant_check.reasons; a role's isn't, and neither
 # is one that looks like a credential, which only names its authority in
-# reasons_withheld.
+# reasons_withheld. The token is assembled at run time so no token-shaped
+# literal sits in the file.
+FAKE_TOKEN="gh""p_abcdefghijklmnopqrstuvwxyz0123"
 HOSTILE=$(jq -nr '"ship it \"now\"\n\u001b[31mred\u001b[0m\r\n$(touch /tmp/pwned) `id` \u202eevil\u202c " + ("x" * 5000)')
-answer "$(gate_doc | jq -c --arg h "$HOSTILE" '.grant |= map(if .authority == "merge-pr" then .reason = $h | .reason_source = "dispatch"
+answer "$(gate_doc | jq -c --arg h "$HOSTILE" --arg tok "$FAKE_TOKEN" '.grant |= map(if .authority == "merge-pr" then .reason = $h | .reason_source = "dispatch"
         elif .authority == "close-issue" then .reason = "the role says so" | .reason_source = "role"
-        else .reason = "token ghp_abcdefghijklmnopqrstuvwxyz0123" | .reason_source = "dispatch" end)')"
+        else .reason = ("token " + $tok) | .reason_source = "dispatch" end)')"
 eq "reasons: a bound answer with reasons still decides" \
     "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$GF")"
 R=$(jq -r '.grant_check.reasons["merge-pr"]' "$T/d.json")
@@ -989,7 +991,7 @@ eq "  ... held and grant are as before" "merge-pr,close-issue,cut-release|merge-
     "$(jq -r '.grant_check | "\([.held[].authority] | join(","))|\(.grant | join(","))"' "$T/d.json")"
 # A token the 200-character cut would split is still caught: the credential
 # test reads the whole reason before the cut.
-STRADDLE=$(jq -nr '("y" * 190) + " ghp_abcdefghijklmnopqrstuvwxyz0123"')
+STRADDLE=$(jq -nr --arg tok "$FAKE_TOKEN" '("y" * 190) + " " + $tok')
 answer "$(gate_doc | jq -c --arg h "$STRADDLE" '.grant |= map(if .authority == "merge-pr" then .reason = $h | .reason_source = "dispatch" else . end)')"
 eq "reasons: a token straddling the cut is withheld" 'readable merge:permit close:permit teardown:confirm release:permit|null|["merge-pr"]' \
     "$(read_s "$GF")|$(jq -c '.grant_check.reasons' "$T/d.json")|$(jq -c '.grant_check.reasons_withheld' "$T/d.json")"

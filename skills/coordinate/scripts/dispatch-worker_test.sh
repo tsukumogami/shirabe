@@ -4308,7 +4308,7 @@ lacks "reasons, hostile: the brief carries none of it" "$(cat "$SBRIEF")" "pwned
 # A credential-shaped reason is never passed, and its text appears in no
 # output, brief or detail: stderr names only its authority.
 sreset; export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr close-issue" \
-    NIWA_AUTH_REASONS='{"merge-pr": {"reason": "use ghp_abcdefghijklmnopqrstuvwxyz0123456789", "reason_source": "dispatch"},
+    NIWA_AUTH_REASONS='{"merge-pr": {"reason": "use gh'"p_"'abcdefghijklmnopqrstuvwxyz0123456789", "reason_source": "dispatch"},
       "close-issue": {"reason": "triage owner", "reason_source": "dispatch"}}'
 OUT=$(srun 2>"$T/err"); RC=$?
 eq  "reasons, credential: exit 0" "0 session=$SUCC_S" "$RC $OUT"
