@@ -945,8 +945,9 @@ compat numbers are, so a release that bumps the number doesn't hold a
 hand-over. One that starts before that id is written waits for it, up to a
 minute. A dispatch killed before it kept the id leaves the run naming nobody:
 the successor still takes a live run over at the same compat number, but at
-another one it is refused, and once the run has ended it is taken for any
-other start. A `stranded` successor that turns up after all has lost that claim: at
+another one it is refused while the run is live. Once the run has finished it
+is refused `run-finished`, as long as it starts with the `--dispatched-by` its
+brief gives it. A `stranded` successor that turns up after all has lost that claim: at
 the same compat number it takes the run over as any start does, and at
 another it is refused `template-incompatible`, with nothing written, while
 this session drives.

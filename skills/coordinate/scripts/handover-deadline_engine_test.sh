@@ -60,7 +60,8 @@
 #      run-finished, with nothing written;
 #  14. a dispatch killed during the launch, its lock left behind: the settle
 #      after the deadline takes the lock over and ends the wait, and the
-#      successor, whose id was never kept, still takes the live run over;
+#      successor, whose id was never kept, still takes the live run over; and
+#      one that comes after the run has finished is refused run-finished;
 #  15. the dispatch run again after the deadline passed with the successor
 #      still listed: it launches nothing and sets a new deadline, which the
 #      check counts down.
@@ -632,6 +633,18 @@ if wanted 14 && hrun killed; then
     opener_from killed "$B_ID" --dispatched-by "$A"
     eq "14: the successor whose id was never kept still takes the live run over" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
     lane_carried 14
+fi
+if wanted 14 && hrun cut; then
+    A=$S
+    successor cut-successor-1
+    # As a dispatch killed before it kept the id leaves it.
+    koto context remove "$A" coord/successor_id; koto context remove "$A" coord/successor
+    expire "$A"; settle "$A" > /dev/null
+    at --with-data '{"event":"end"}' > /dev/null
+    BEFORE=$(runs_of cut)
+    opener_from cut "$B_ID" --dispatched-by "$A"
+    eq "14: a successor with no id kept is refused once the run has finished" "stopped 1 run-finished" "$(kctx "$A" outcome) $((ORC != 0)) $(line reason)"
+    eq "14: ... with no run opened" "$BEFORE" "$(runs_of cut)"
 fi
 
 # ---- 15. the dispatch run again after the deadline -------------------------------------------

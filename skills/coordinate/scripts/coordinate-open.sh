@@ -1355,13 +1355,25 @@ mine_to_finish() {
 # finished_without <run>: this session is <run>'s late successor and <run> has
 # ended by its own coordinator's close, so a start here would begin a finished
 # scope again. A run cancelled instead has no outcome, and is carried as any
-# cancelled run is.
+# cancelled run is. A dispatch cut off before it kept the successor's id
+# leaves no key to compare: there, a start whose --dispatched-by names the run,
+# while the run's own successor row is still open and no id is kept, is taken
+# for that successor. The claim only ever refuses a start, so it needs no
+# proof; a takeover does (handed_here).
 finished_without() {
+    local rows
     [ -n "$CALLER" ] || return 1
     run_key "$1" coord/successor_late
-    [ "$RK" = "$CALLER" ] || return 1
+    if [ "$RK" != "$CALLER" ]; then
+        [ -z "$RK" ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$1" ] || return 1
+        run_key "$1" coord/successor_id
+        [ -z "$RK" ] || return 1
+        rows=$(bash "$HERE/state-read.sh" --session "$1" --run 2> "$T_ERR") \
+            || read_failed "$1's run rows couldn't be read, so whether it finished without this session, its successor, isn't known" "$T_ERR"
+        jq -e --arg r "$1" 'any(.[]; .key == "successor" and .set_by == $r and (.value | test("^dispatch(ing|ed) ")))' <<< "$rows" > /dev/null 2>&1 || return 1
+    fi
     run_key "$1" outcome
-    [ -n "$RK" ] && ! run_live "$1"
+    [ -n "$RK" ] && [ "$RK" != handed_over ] && ! run_live "$1"
 }
 refuse_finished() {
     run_key "$1" outcome

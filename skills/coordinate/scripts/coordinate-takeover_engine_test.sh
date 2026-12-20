@@ -454,7 +454,7 @@ if to_reconciled unread "$(two_holdings unread)"; then
         RS_RUN=$A3 RS_ARM=$arm PATH="$T/rshim:$PATH" opener unread "$T/work2"
         eq "8 $arm: a refused read stops the start: failed=takeover_read, exit 1" "1 takeover_read" "$ORC $(line failed)"
         eq "8 $arm:   ... neither resumed nor taken over: no outcome=, no session=" "" "$(line outcome)$(line session)"
-        case $arm in status) what="$A3's state couldn't be read" ;; *) what="$A3's driver" ;; esac
+        case $arm in status) what="$A3's state couldn't be read" ;; meta) what="$A3's coord/successor_id couldn't be read" ;; *) what="$A3's driver" ;; esac
         grep -qF "$what" "$T/open.err" && grep -q 'no copy on this host' "$T/open.err" && grep -q 0123456789abcdef "$T/open.err" \
             && ok "8 $arm:   ... the message names the read and carries koto's reason and location" \
             || bad "8 $arm:   ... the message names the read and carries koto's reason and location" "$(cat "$T/open.err")"
