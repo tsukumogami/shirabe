@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Every command in the coordinate template runs inside `koto next`, and all
   but three of its 99 run under a 30-second limit: an ordinary action can't be
@@ -9,14 +9,31 @@ problem: |
   "fix it" text, and a tick that chains several action-and-gate states has no
   time ceiling at all, so on a loaded host steps fail or ticks outlast the
   agent shell's 120-second limit.
+decision: |
+  A new shell runner, `step-run.sh`, starts each coordinate script detached,
+  waits a bounded share of the tick, and prints either the script's own result or
+  a token naming the read that is still out; the state's gate reports that token
+  as pending, and the next tick attaches to the same run. Stand-ins for `gh`,
+  `niwa`, `koto`, `claude` and `git` bound each read at 90 seconds, after which
+  the run is held and tried again when a tick arrives, never killed. The budgets
+  that existed only to fit 30 seconds go, repeated reads are dropped, and the
+  scripts the manager runs itself use the same runner. koto doesn't change.
+rationale: |
+  It meets every requirement on the koto shirabe already asks for, and it is the
+  only option that names the read on the first tick, costs no extra turn on a
+  quiet host and goes on from the line where a read stopped. koto's background
+  runs are better supervised, but they cover default actions only, and dispatch,
+  merge and removal run in the manager's shell, so a shell runner is needed under
+  every option and koto's would be a second mechanism beside it.
 upstream: docs/prds/PRD-cf4-steps-survive-load.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Coordinate steps survive a loaded host
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -163,12 +180,11 @@ One script, `step-run.sh`, goes in front of the real script in a default
 action, in a gate that reads, and in the commands the manager runs. It starts
 the real script detached, once per visit to the state, waits a bounded share of
 the tick, and prints either the script's own result or an unfinished token that
-names the
-outstanding read. In front of an action it always exits 0. The state's gate
-reports an unfinished token as pending through `poll:`, so koto tells the manager to wait,
-and the next evidence-free tick attaches to the same run. Thin stand-ins for
-`gh`, `niwa`, `koto`, `claude` and `git`, first on PATH inside a run, bound each
-read at 90 seconds. Past that the run is marked held, and a later tick makes it
+names the outstanding read. In front of an action it always exits 0. The state's
+gate reports an unfinished token as pending through `poll:`, so koto tells the
+manager to wait, and the next evidence-free tick attaches to the same run. Thin
+stand-ins for `gh`, `niwa`, `koto`, `claude` and `git`, first on PATH inside a
+run, bound each read at 90 seconds. Past that the run is marked held, and a later tick makes it
 try again. The script is never unwound, and a write is never cut or repeated.
 
 It is the only option that meets every requirement without a koto release. It
@@ -189,7 +205,7 @@ alternatives would carry koto's background runs as well.
 What the shell supervisor costs, and how each case is settled:
 
 - **A lost run** (a reboot, a kill) is found by its process id and start time,
-    and started again from the top. The scripts that can't be repeated today are
+  and started again from the top. The scripts that can't be repeated today are
   reordered so that they can, with one exception: a worker removal cut between
   the removal and its result still needs a person, as it does now.
 - **Two ticks at once** are settled by an atomic directory claim. One starts the
