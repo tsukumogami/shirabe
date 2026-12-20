@@ -292,6 +292,26 @@ eq "  ... nothing was merged" "" "$(merges)"
 again
 eq "  ... and run again: one gh pr merge over both runs, landed, one event" "0 merge-called:squash:$H 1 1" "$rc $OUT $(merges) $(landed)"
 
+# The posture read's entries are written before the merge, under the record's
+# lock: a run killed there leaves the lock behind, and the next one reads the
+# posture again and merges. Cut between the entries and their baseline, it
+# writes the entries again, as authority-refresh.sh says it may.
+for when in before after; do
+    at_cut
+    printf '%s\n' '{"grant_check":{"lookup":"answered","state":"bound","level":"autonomous","grant":["merge-pr"],
+        "held":[{"authority":"merge-pr","since":"2026-09-26T08:00:00Z"}],"level_since":"2026-09-26T07:00:00Z"}}' > "$BT_STATE/posture.json"
+    cut_run "$when" 'koto context add * record/authority.jsonl*' bash "$LM" --session "$S" --repo acme/widgets
+    cut_hit && ok "cut just $when the authority entries' write" || bad "cut just $when the authority entries' write" "$(cat "$T/cut/err")"
+    eq "  ... nothing was merged" "" "$(merges)"
+    rm -f "$BT_STATE/posture.calls"
+    again
+    eq "  ... and run again: one gh pr merge over both runs, landed, one event" "0 merge-called:squash:$H 1 1" "$rc $OUT $(merges) $(landed)"
+    eq "  ... after one fresh posture read" 1 "$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
+    eq "  ... whose entries are in the record" "merge-pr" \
+        "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r '.authority // empty' | sort -u)"
+done
+rm -f "$BT_STATE/posture.json"
+
 at_cut
 cut_run after 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
 cut_hit && ok "cut just after gh pr merge" || bad "cut just after gh pr merge" "$(cat "$T/cut/err")"

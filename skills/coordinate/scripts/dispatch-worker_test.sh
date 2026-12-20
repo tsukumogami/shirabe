@@ -3194,6 +3194,13 @@ done
 reset "$INPUT_DELIVER"
 export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID RECORD_WORK='[{"item": "Feature 2", "kind": "rework", "next": "redo"}]'
 mkdir -p "$ST/requests"
+# held_cut: the dispatch, killed there.
+held_cut() {
+    local real=$DC_RECORD_HOLDING
+    export HOLDING_REAL=$real DC_RECORD_HOLDING="$T/holding-cut.sh"
+    cut_dispatch before 'koto cut-here'
+    export DC_RECORD_HOLDING=$real
+}
 cat >"$T/holding-cut.sh" <<'EOF'
 #!/usr/bin/env bash
 bash "$HOLDING_REAL" "$@" || exit
@@ -3201,10 +3208,7 @@ case " $* " in
     *" --row-file "*) [ "$(cat "$ST"/rows/plugin-api.json | jq -r .dispatch_status)" != dispatched ] || exec koto cut-here ;;
 esac
 EOF
-export HOLDING_REAL=$DC_RECORD_HOLDING
-export DC_RECORD_HOLDING="$T/holding-cut.sh"
-cut_dispatch before 'koto cut-here'
-export DC_RECORD_HOLDING=$HOLDING_REAL
+held_cut
 cut_hit && ok "cut: the run is killed once its holding reads dispatched" || bad "cut: the run is killed once its holding reads dispatched" "$(cat "$T/cut/err")"
 eq "  ... the row reads dispatched, and its leg key holds no id yet" "dispatched null null" "$(row dispatch_status) $(ids)"
 eq "  ... so leg-origin.sh can't check it" "origin=unchecked" "$(origin)"
@@ -3228,6 +3232,55 @@ eq "cut: a third run sends and launches nothing" "0 already-dispatched|1|0" \
 jq -c '.owed = true | .return_path = "leg req_0:deliver"' "$ST/ctx/coord/dispatch_owed/plugin-api.json" >"$T/k" && mv "$T/k" "$ST/ctx/coord/dispatch_owed/plugin-api.json"
 OUT=$(crun 2>"$T/err"); RC=$?
 eq "cut: a marker for another leg is left alone" "0 already-dispatched|1" "$RC $OUT|$(grep -c '^dispatched$' "$ST/emit.calls")"
+# A dispatch that passed a grant, cut around its launch. The run after it reads
+# the coordinator's authority again. Finishing passes nothing on, so a worker
+# already launched is finished whatever that read says, the refusal printed; a
+# run that would launch is refused as a first one is.
+for at in row marker launch; do
+    for again in held lost failed; do
+        reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+        export NIWA_HELP=grant NIWA_HID=$JHID NIWA_DID=$JDID
+        mkdir -p "$ST/requests"
+        # What finishing prints, and the harness id it can know: before the
+        # marker, niwa's output is lost with the run and the listing names none.
+        case "$at" in
+            row) held_cut; WANT="0 already-dispatched" WANT_IDS="$JHID $JDID" ;;
+            marker) cut_dispatch after "koto context add $CS coord/dispatch_owed/* *"
+                WANT="0 session=$NIWA_NAME" WANT_IDS="$JHID $JDID" ;;
+            launch) cut_dispatch after 'niwa dispatch Y*'
+                WANT="0 session=$NIWA_NAME" WANT_IDS="null $JDID" ;;
+        esac
+        L="cut at the $at, grant then $again"
+        cut_hit && ok "$L: the worker was launched" || bad "$L: the worker was launched" "$(cat "$T/cut/err")"
+        rm -f "$ST/authority.calls"
+        case "$again" in
+            lost) export NIWA_AUTH_GRANT=close-issue ;;
+            failed) export NIWA_AUTH=hang NIWA_LOOKUP_SECONDS=1 ;;
+        esac
+        OUT=$(crun 2>"$T/err"); RC=$?
+        eq "$L: run again, it finishes" "$WANT dispatched" "$RC $OUT $(row dispatch_status)"
+        eq "  ... after one fresh authority read" 1 "$(auth_calls)"
+        eq "  ... with the ids kept, one event and one launch" "$WANT_IDS 1 1" "$(ids) $(grep -c '^dispatched$' "$ST/emit.calls") $(launches)"
+        [ "$again" != held ] || continue
+        has "  ... saying the grant is refused" "$(cat "$T/err")" "refused: grant: the coordinator's fresh authority read"
+        OUT=$(crun 2>"$T/err"); RC=$?
+        eq "  ... and with nothing owed the refusal stands" "1 " "$RC $OUT"
+    done
+done
+for again in lost failed; do
+    reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+    export NIWA_HELP=grant NIWA_HID=$JHID NIWA_DID=$JDID
+    mkdir -p "$ST/requests"
+    cut_dispatch before 'niwa dispatch Y*'
+    cut_hit && ok "cut before the launch, grant then $again: no worker" || bad "cut before the launch, grant then $again: no worker" "$(cat "$T/cut/err")"
+    case "$again" in
+        lost) export NIWA_AUTH_GRANT=close-issue ;;
+        failed) export NIWA_AUTH=hang NIWA_LOOKUP_SECONDS=1 ;;
+    esac
+    OUT=$(crun 2>"$T/err"); RC=$?
+    eq "  ... run again, it is refused and launches nothing" "1  dispatching 0" "$RC $OUT $(row dispatch_status) $(launches)"
+    eq "  ... and sends no event" "" "$(emits)"
+done
 # A marker that can't be written changes nothing a run prints or does.
 reset "$INPUT_DELIVER"
 export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
