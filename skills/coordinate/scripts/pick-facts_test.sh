@@ -48,6 +48,8 @@
 # coordinate.pick.choice fixture's input is a slice, and some carry a long
 # done list. The record is the run's session's; no record issue or pull request
 # is read.
+# A visit with a replaced pull request, cut after each write it makes to the
+# record and run again, leaves the drift's entry once and the row written.
 # A holding whose worker's Claude jobs here are all finished is stopped and
 # holds no slot, draft or waiting on its merge; a live one counts.
 # A holding whose worker a good niwa listing no longer shows is gone and holds
@@ -897,6 +899,26 @@ db '.prs += [range(1000) | {repo: "acme/widgets", number: (2000 + .), title: "w"
     isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a list of a thousand may be cut short: stale" "true" "$(hf lnk .stale)"
+
+echo "== roadmap: a drift cut at each write to the record and run again =="
+. "$HERE/testdata/test_cut.sh"
+drift_texts() { bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.kind == "entry") | .text'; }
+DRIFT_ENTRY="Holding rep (unit #42): Pull request $(link 42) -> $(link 43); the linked pull request closed without a merge and this is the one open pull request from its branch feat/rep."
+n=0
+while :; do
+    n=$((n + 1))
+    seed "$(record_json roadmap plugin-system | jq -c --argjson h "[$(rh rep '#42' feat/rep "$(link 42)")]" '.holdings = $h')"
+    pr_on 42 CLOSED feat/rep; pr_on 43 OPEN feat/rep
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    only_live "$S"
+    CUT_NTH=$n cut_run after 'koto context add * record/*' bash "$PF" --session "$S"
+    cut_hit || break
+    bash "$PF" --session "$S" >/dev/null 2>"$T/err"; rc=$?
+    eq "cut after record write $n and run again: the entry once, and the row" "0 $DRIFT_ENTRY $(link 43)" "$rc $(drift_texts) $(stored rep pull_request)"
+done
+[ "$n" -gt 2 ] && ok "the cuts covered the entry's and the row's writes" || bad "the cuts covered the entry's and the row's writes" "$((n - 1)) cut: $(cat "$T/cut/err")"
+eq "a visit that isn't cut: the entry once, and the row" "0 $DRIFT_ENTRY $(link 43)" "$CUT_RC $(drift_texts) $(stored rep pull_request)"
 
 echo "== discipline =="
 # dseed [end]: the labelled issues, and the rotation's record and window,
