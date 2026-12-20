@@ -325,10 +325,17 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
   read of `MERGED` comes first, then `held-mark.sh --state merged`, and
   `held=merged`. Without the grant, when merge-exec.sh refuses, or when the
   pull request doesn't read merged after the call, it exits 10
-  (`held=ready-waiting`) with `next=` naming why. Each check failing on the
+  (`held=ready-waiting`) with `next=` naming why. A refusal that is only a
+  wait, a pending verdict because a check is still running, exits 11 instead,
+  and the next close-out merges: writing the title and body starts new runs
+  of any workflow that listens for edits, so a check is often still running
+  when the close-out first asks. Each check failing on the
   pull request is printed first as a `failing=` line and named in `next=`,
   since no person can merge past a required one (`pr-checks.sh`; a read that
-  fails adds nothing). A
+  fails adds nothing). A cancelled run that a newer run of the same workflow
+  and check replaced is neither failing nor a refusal, here or in the merge
+  verdict: the newest run is the check's answer
+  (`skills/work-on/scripts/checks-superseded.jq`). A
   pull request already merged with the roadmap reading Done on the default
   branch is the merge a person made: it is marked merged and reads
   `held=merged`.
@@ -346,8 +353,8 @@ value didn't check, nothing written; 3 declined; 4 refused, each blocker
 listed, or a state a person must restore; 5 a write failed part way, run it
 again to finish; 6 the held pull request was closed; 7 it was merged before
 close-out; 8 it no longer closes the roadmap's issue; 9 the setting changed;
-10 ready and waiting for whoever merges roadmap changes; 11 refresh still
-pending; 64 usage. Every non-zero exit prints `next=`. Close-out can exit
+10 ready and waiting for whoever merges roadmap changes; 11 the refresh,
+the new head or the checks still pending; 64 usage. Every non-zero exit prints `next=`. Close-out can exit
 3: its reads are `check`'s, so a withdrawn claim declines it, and the
 template routes that verdict from `roadmap_held_close` to
 `release_roadmap_declined`.

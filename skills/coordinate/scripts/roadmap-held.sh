@@ -87,7 +87,11 @@
 #              grant, with merge-exec's refusal, or with the pull request
 #              not yet reading merged, it exits 10 (held=ready-waiting) with
 #              next= naming why, and one failing= line for each check that
-#              is failing on it. A pull request already merged with the
+#              is failing on it. A refusal that is only a wait (a pending
+#              verdict: a check still running) exits 11
+#              (held=refresh-pending) instead, and the next close-out merges.
+#              A cancelled run a newer run of its check replaced is neither
+#              failing nor a refusal (work-on's checks-superseded.jq). A pull request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).
@@ -134,7 +138,8 @@
 # write failed part way, run it again to finish; 6 the held pull request was
 # closed; 7 it was merged before close-out; 8 it no longer closes the
 # roadmap's issue; 9 the setting changed; 10 ready and waiting for whoever
-# merges roadmap changes; 11 the refresh is still pending; 64 usage. With
+# merges roadmap changes; 11 the refresh, the pull request's head or its
+# checks are still pending, so the close-out runs again; 64 usage. With
 # --seal, 3, 4 and 6 to 11 print their token and exit 0; 2, 5 and 64 stay as
 # they are, so the state's fallback names the failure.
 #
@@ -165,6 +170,7 @@ POSTURE=${ROADMAP_HELD_POSTURE_BIN:-"$HERE/posture-read.sh"}
 MERGE_EXEC="$HERE/../../execute/scripts/merge-exec.sh"
 HELD_BODY="$HERE/../../execute/scripts/held/held-body.sh"
 PR_CHECKS="$HERE/../../work-on/scripts/pr-checks.sh"
+SUPERSEDED="$HERE/../../work-on/scripts/checks-superseded.jq"
 WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
@@ -592,9 +598,12 @@ describe_pr() {
 # on it is named first, since no person can merge past a required one.
 ready_waiting() {
     local failing
-    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket \
-        --jq '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
-        > "$T/checks" 2> /dev/null < /dev/null
+    # A cancelled run a newer run of its check replaced isn't failing, as in
+    # the merge verdict: checks-superseded.jq drops it first.
+    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket,startedAt,workflow \
+        2> /dev/null < /dev/null | jq -c -f "$SUPERSEDED" \
+        | jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
+        > "$T/checks"
     lib_scrub < "$T/checks" | awk 'NR <= 10 { print "failing=" substr($0, 1, 120) }' >> "$T/out"
     failing=$(sed -n 's/^failing=//p' "$T/out" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
     finish held-ready-waiting 10 "${failing:+these checks fail on $PR_URL: $failing. Fix what each one names first. }$1"
@@ -714,6 +723,11 @@ do_close() {
             elif grep -Eiq 'protected|required|review' "$T/merge.err"; then why="a branch rule on $DEFAULT_BRANCH holds the merge"
             fi
             ready_waiting "$why; a person who merges roadmap changes merges $PR_URL"
+            ;;
+        0:merge-refused:pending:*)
+            # A check still running, or GitHub still computing the merge
+            # state, is a wait: the close-out runs again and merges then.
+            finish held-refresh-pending 11 "the merge verdict reads ${mline#merge-refused:}: $PR_URL's checks are still running; the close-out runs again and merges once they finish"
             ;;
         0:merge-refused:*)
             ready_waiting "the merge verdict reads ${mline#merge-refused:}; a person who merges roadmap changes merges $PR_URL"

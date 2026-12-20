@@ -469,6 +469,14 @@ run close-out
 eq "merge-exec's verdict refusing: 10" "10 ready-waiting OPEN" "$RC $(out held) $(pr200 .state)"
 case "$(out next)" in *"merge verdict reads not-mergeable:checks-pending"*) ok "  ... next= names the verdict" ;; *) bad "  ... next= names the verdict" "$(cat "$T/out")" ;; esac
 eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
+# A pending verdict is a wait, not a person's merge: 11, and the close-out
+# runs again. The live sequence: an edit's new run still going.
+closing
+echo "merge-refused:pending:checks" > "$MX/merge-exec.out"
+run close-out
+eq "merge-exec's verdict pending: 11, a wait, never ready-waiting" "11 refresh-pending OPEN" "$RC $(out held) $(pr200 .state)"
+case "$(out next)" in *"checks are still running; the close-out runs again"*) ok "  ... next= says the close-out runs again" ;; *) bad "  ... next= says the close-out runs again" "$(cat "$T/out")" ;; esac
+eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
 # merge-called with the pull request not reading merged: 10, nothing marked.
 closing
 echo "merge-called:squash:$SHA_HEAD" > "$MX/merge-exec.out"
@@ -511,6 +519,17 @@ db '.pr_checks = {"acme/widgets#200": [{name: "title-lint", bucket: "fail"}, {na
 run close-out
 eq "ready and waiting with a failing check: 10, the check named" "10 title-lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
 case "$(out next)" in "these checks fail on https://github.com/acme/widgets/pull/200: title-lint."*"merges https://github.com/acme/widgets/pull/200") ok "  ... next= names it first, then who merges" ;; *) bad "  ... next= names it first, then who merges" "$(cat "$T/out")" ;; esac
+# Two runs of pr-body cancelled by the edits that replaced them, the third
+# still running: none of them is failing. A cancelled run with nothing newer
+# still is.
+closing confirm
+db '.pr_checks = {"acme/widgets#200": [
+    {name: "pr-body", workflow: "PR body", bucket: "cancel", startedAt: "2026-12-20T21:20:01Z"},
+    {name: "pr-body", workflow: "PR body", bucket: "cancel", startedAt: "2026-12-20T21:21:30Z"},
+    {name: "pr-body", workflow: "PR body", bucket: "pending", startedAt: "2026-12-20T21:23:00Z"},
+    {name: "lint", workflow: "CI", bucket: "cancel", startedAt: "2026-12-20T21:19:00Z"}]}'
+run close-out
+eq "cancelled runs a newer run replaced aren't failing; the lone cancelled run is" "10 lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
 
 # GitHub shows the pull request's new head some reads after the commit.
 export ROADMAP_HELD_WAIT_SECONDS=3 ROADMAP_HELD_POLL_SECONDS=1
