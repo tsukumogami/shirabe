@@ -798,7 +798,8 @@ calls to `koto`, `gh` or `shirabe` in a directive aren't covered.
 
 Deliverables:
 
-- the manual acceptance run in the sandbox, with its log
+- the manual acceptance run in the sandbox, with its log, its load and the koto and
+  shirabe versions it ran on
 
 ### The loaded sandbox
 

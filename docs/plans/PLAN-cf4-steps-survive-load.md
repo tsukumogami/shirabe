@@ -158,11 +158,18 @@ of seconds, because seconds depend on the host.
 
 **Goal**: The choice of a shell runner rests on one number: how long its launcher
 takes, apart from its wait, when the host is loaded. This issue gets that number in
-the sandbox, before anything is built on it. It makes the sandbox and the
-launcher part of `step-run.sh`, run by koto on a template of its own.
+the sandbox, before anything is built on it. It makes the launcher part of
+`step-run.sh` and what times it, which need no sandbox, and then takes the figure in
+one. koto runs the launcher on a template of its own.
 
 **Acceptance Criteria**:
 
+- [ ] Before any sandbox is used, a suite shows the launcher right on an ordinary
+  host: one run for two launchers at once, a run that outlives its killed launcher,
+  and a wait that ends on time. The timing script has gone through ten launches there,
+  whose figures count for nothing
+- [ ] The timing needs a guest with bash, `jq`, git, koto, this branch and a load tool,
+  and nothing else: no niwa, no niwa instance, no Claude Code, no `gh`, no sign-in
 - [ ] The sandbox is the capped guest the DESIGN describes, its own one-minute load
   average held at 25 or more; the shared host is neither loaded nor measured, and a host
   that happens to be busy doesn't count
@@ -412,8 +419,9 @@ seconds.
   holdings record, and raise no question
 - [ ] After access is back, one prompt carries the run on, with no override, evidence
   or record edit
-- [ ] The pull request gives the load samples' lowest and highest value, the CPU count,
-  the longest tick, the longest manager command, and what the sandbox can't show
+- [ ] The pull request gives the load samples' lowest and highest value and, beside
+  them, the koto and shirabe versions the run used, then the CPU count, the longest
+  tick, the longest manager command, and what the sandbox can't show
 - [ ] Every load sample of the run lies between 25 and 35; a run with one outside is
   done again, not counted
 
@@ -471,8 +479,14 @@ graph TD
 ### Order
 
 Issue 1, then 2, in the first pull request. In the second: 3, 4, 5, 6, then 7 and 8,
-then 9. Issues 7 and 8 don't need each other, and everything else is the critical
-path. Issues 6 and 7 must reach main together: with the budgets gone and a state
+then 9. Only two points need the sandbox: the second half of 3, and 9. Issue 3 starts
+with what doesn't, the launcher, its suite and the timing script, so that the sandbox
+is asked for once there is something to time. Nothing else moves ahead of the figure:
+the stand-ins, the template and the hand-over are all built on the runner, and the
+figure can end the work. Issues 4 to 8 run on stubs and need no sandbox.
+
+Issues 7 and 8 don't need each other, and everything else is the critical path. Issues 6
+and 7 must reach main together: with the budgets gone and a state
 still inside the tick, a step that used to give up would be killed.
 
 ### What the first pull request does for each killed step
@@ -495,7 +509,9 @@ Nothing of the second is built meanwhile. Its branch is cut from main once the f
 is merged, because it needs the scripts of issue 1. `/execute` run without `--merge`
 from this worktree opens the first pull request and the coordination one, then ends
 at `paused-awaiting-merges` and prints the command that resumes it. Whoever merges
-runs that command afterwards. The sandbox can be got ready in that time.
+runs that command afterwards. The first pull request needs no sandbox and no niwa
+instance: its checks are suites with stubs, run where the repository's other suites
+run.
 
 ### The sandbox
 
@@ -504,18 +520,24 @@ one on purpose. Both run in the capped guest the DESIGN describes: macOS, 4 CPUs
 GB, its own load raised inside it. A machine nobody else is using is the better place
 for it. On a shared one it takes at most those 4 CPUs, at a quiet hour.
 
-For issue 3 it needs:
+For issue 3 it needs little:
 
 - a tool that runs a capped guest, installed on the machine with its owner's
   agreement
-- koto, the second pull request's branch, and a stress tool with CPU workers and one
-  small disk worker, adjusted to hold the load
+- bash, `jq`, git and koto in the guest, and a checkout of the second pull request's
+  branch, which holds the launcher, its template and the timing script
+- a stress tool with CPU workers and one small disk worker, adjusted to hold the load
 - the load average written to a log every 30 seconds
+
+It needs no niwa and no niwa instance. The template only runs the launcher on a script
+that sleeps, so nothing in it reads GitHub, niwa or Claude Code, and nobody signs in.
 
 For issue 9 it needs as well:
 
 - niwa, Claude Code and `gh`, with sign-ins a person makes inside the guest; no
   credential is copied in or logged
+- a niwa workspace inside the guest, where the manager and its five workers get their
+  instances; none is made on the machine that runs the guest
 - a repository to practise on, where the manager may merge, and five small units
 - a firewall rule in the guest that drops GitHub's traffic instead of refusing it, so
   that a read hangs
