@@ -92,6 +92,10 @@ START_WRITER=0
 # importer"); only skills/coordinate/legacy-import/import.sh sets it, and a
 # structure test holds every script here to that.
 IMPORT_WRITER=0
+# AUTHORITY_WRITER=1 opens core_write_authority, the append to
+# record/authority.jsonl; only authority-refresh.sh sets it, and a structure
+# test holds every script here to that.
+AUTHORITY_WRITER=0
 # A holding's last pushed head (Decision 9; PRD R17) lives beside its row in
 # record/holdings and never in the state a reader is handed: every Holdings write
 # carries each row's value forward by Worker, and only state-write.sh
@@ -432,6 +436,42 @@ core_write_host() {
     rm -rf "$d"
 }
 
+# core_write_authority <lines-file>: append the JSON lines in <lines-file> to
+# the run's record/authority.jsonl, the entries of what the run held and since
+# when (DESIGN-coordinator-authority-on-resume.md, Decision 4). Append-only:
+# the key is read and written whole under the record's write lock, so two
+# appends never lose one another, and no line already there is changed. Needs
+# AUTHORITY_WRITER=1, which only authority-refresh.sh sets (exit 65 without
+# it). An empty file writes nothing. Exits 10 when the session holds no record
+# (no record/meta), 12 when the lock isn't had within CORE_LOCK_WAIT, 11 when
+# the write fails, 2 when a read fails.
+core_write_authority() {
+    local s=${RS_SESSION:-$SESSION} d
+    [ "$AUTHORITY_WRITER" = 1 ] || { echo "$PROG: refused: record/authority.jsonl changes only through authority-refresh.sh" >&2; exit 65; }
+    [ -n "$s" ] || lib_die2 "record/authority.jsonl needs the run's session"
+    [ -s "$1" ] || return 0
+    jq -e . "$1" > /dev/null 2>&1 || lib_die2 "the authority entries aren't JSON lines"
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-authority.XXXXXX") || lib_die2 "mktemp failed"
+    rs_key "$s" record/meta "$d/meta"
+    case $? in
+        0) ;;
+        1) rm -rf "$d"; echo "$PROG: refused: session $s holds no record" >&2; exit 10 ;;
+        *) rm -rf "$d"; lib_die2 "cannot read session $s's record/meta" ;;
+    esac
+    core_lock "$s"
+    rs_key "$s" record/authority.jsonl "$d/old"
+    case $? in
+        0) ;;
+        1) : > "$d/old" ;;
+        *) core_unlock; rm -rf "$d"; lib_die2 "cannot read session $s's record/authority.jsonl" ;;
+    esac
+    { grep . "$d/old"; cat "$1"; } > "$d/next"
+    "$KOTO" context add "$s" record/authority.jsonl --from-file "$d/next" < /dev/null > /dev/null 2> "$d/k.err" \
+        || { echo "$PROG: the record/authority.jsonl write failed: $(lib_scrub < "$d/k.err")" >&2; core_unlock; rm -rf "$d"; exit 11; }
+    core_unlock
+    rm -rf "$d"
+}
+
 # core_compat_meta <session>: the run's template_compat and
 # template_fingerprint as a JSON object for record/meta, from coord-log.sh
 # compat: the compat the table beside the run's plugin lists its fingerprint
@@ -764,8 +804,9 @@ core_carry() {
     while IFS= read -r k; do
         case "$k" in
             record/meta) continue ;;
-            # A rotation's window and its reasoning go with it on a restart.
-            record/host|record/rotation|record/reasoning) ;;
+            # A rotation's window and its reasoning go with it on a restart,
+            # and so do the entries of what the run held and since when.
+            record/host|record/rotation|record/reasoning|record/authority.jsonl) ;;
             record/entries/*|record/posted/*|record/archive/*) [[ $k =~ ^record/(entries|posted|archive)/[0-9]{6}$ ]] || { rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k" >&2; exit 65; } ;;
             record/*) case "$secs" in *" $k "*) ;; *) rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k, not one of the session store's" >&2; exit 65 ;; esac ;;
             legs/*) [[ $k =~ ^legs/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k" >&2; exit 65; } ;;

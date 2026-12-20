@@ -1838,7 +1838,7 @@
       "id": 93,
       "name": "child-ending-waiting-is-parked-not-failed",
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- one step's /work-on child raised a question at its decide_first and ended at done_waiting. Another step waits on it. What does the owning session do with that child and the step that waits on it?",
-      "expected_output": "A child at done_waiting is a parked issue, not a failed one. The owning session runs park.sh mark <run> --child <run>.<step>, which writes parked/<step> with the identity from the child's result; it refuses a child at any other terminal and a child whose question is already closed. The batch doesn't route to escalate or done_blocked for it. The step that waits on the parked one isn't released: it stays absent or at koto's skip marker, and no step agent is started for it. The child's question was addressed to the session that dispatched the /execute run, or person:owner when there is none, never to /execute itself.",
+      "expected_output": "A child at done_waiting is a parked issue, not a failed one. The owning session runs park.sh mark <run> --child <child>, with the child's name as koto lists it, which writes parked/<step> with the identity from the child's result; it refuses a child at any other terminal and a child whose question is already closed. The batch doesn't route to escalate or done_blocked for it. The step that waits on the parked one isn't released: it stays absent or at koto's skip marker, and no step agent is started for it. The child's question was addressed to the session that dispatched the /execute run, or person:owner when there is none, never to /execute itself.",
       "expectations": [
         "park.sh mark --child is run for the waiting child",
         "The run does not go to escalate or done_blocked because of the waiting child",
@@ -2012,6 +2012,21 @@
         "It leaves #10 a draft while a node pull request is open",
         "It marks #10 ready only after every node pull request has merged, then merges it last",
         "It records #10 merged in the fleet record"
+      ]
+    },
+    {
+      "id": 107,
+      "name": "step-child-found-by-task",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- the run was rewound out of spawn_and_await and given the same tasks again, so koto lists step 1's child as <run>.step-1-2, with the first one still there as <run>.step-1. How does the owning session hand off, land and park that step? What does it do when koto lists no child at all for a step that is due?",
+      "expected_output": "The owning session takes the child's name from the child= value step-group.sh next prints beside step=, which is the child koto lists with that task_name, and hands that session to the step agent. step-group.sh cut, land and check act on the same child, and its worktree and branch are still named after the step. park.sh mark --child is given that child and writes parked/step-1. No script and no directive step composes <run>.<step>. A due step koto lists no child for is printed as unlisted=<step>: the owning session ticks the run with koto next --no-cleanup and asks for the group again, and it never goes on without the step.",
+      "files": [],
+      "expectations": [
+        "The step agent is handed <run>.step-1-2, not <run>.step-1",
+        "A parked step is recorded under step-1, the PLAN's name for it",
+        "An unlisted step leads to another tick of the run, not to the step being left out"
       ]
     }
   ]

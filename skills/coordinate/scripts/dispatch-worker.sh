@@ -52,10 +52,20 @@
 #                      names no stranded holding of the unit exits 1 with
 #                      nothing written; a resumed `dispatching` run never
 #                      refuses it and takes what it finds
-#   coord/posture.json the coordinator's own `niwa authority check` answer,
-#                      as posture-read.sh stored it under grant_check: `own`
-#                      is its grant when its state is bound, and none
-#                      otherwise, or when the key can't be read
+#   the authority read one fresh read of the coordinator's own grant,
+#                      `posture-read.sh --no-seal --detail`, made before a
+#                      dispatch whose `grant` is a non-empty list or `own`
+#                      (when niwa takes --grant) and recorded with
+#                      `authority-refresh.sh --from-detail`; a dispatch with
+#                      no grant reads nothing. `own` is that read's grant
+#                      when its state is bound, and none when the answer is
+#                      well formed and not bound or niwa isn't found. Under a
+#                      bound read, a list naming an authority the read
+#                      doesn't show exits 1 naming it; a read that failed,
+#                      timed out (DISPATCH_POSTURE_SECONDS, 15) or was
+#                      skipped with niwa present exits 1 naming the read, for
+#                      a list and for `own`; either way nothing is written
+#                      but the read's record, and nothing is launched
 #   the record's Run   its `coordinator` address (DC_RECORD_STATE --list),
 #                      written into the input as reports_to, the address
 #                      every brief tells its worker to report to; none
@@ -511,7 +521,9 @@
 # Exit codes:
 #   0  dispatched, confirmed, already dispatched, re-briefed, a leg
 #      replaced (--releg), or an execution sent
-#   1  brief refused, a role_change refused, a coordinate brief on the
+#   1  brief refused, a grant the fresh authority read doesn't show or
+#      a grant passed on a failed authority read (names the authority or the
+#      read), a role_change refused, a coordinate brief on the
 #      worker path naming this run's own scope, as coord-log.sh run-facts
 #      reports it (the message names --successor, the one route to a
 #      successor), a --successor input refused, whose run records no role
@@ -887,18 +899,18 @@ successor_inputs() {
 }
 
 # resolve_grant: what the worker is dispatched holding, settled before any
-# brief renders. The coordinator's own grant is the answer posture-read.sh
-# stored, never a second lookup. The input's `grant` is replaced by the grant
-# the launch asks for, so the brief's authority line names exactly that: none
-# when niwa can't take --grant. So a worker asking for a grant has the help
-# read here, before its brief renders; any other dispatch reads it only at the
-# launch (launch_flags), as before, and a run that launches nothing (a refusal,
-# a re-brief, a re-leg, a sent execution) makes no niwa call for it. A
-# re-brief, a re-leg and a sent execution resolve the grant the same way, from
-# the input, the stored posture and the help as they read now. niwa never
-# changes a running session's grant, so keep the input's `grant` as it was at
-# the dispatch: the line is then what the worker holds unless niwa or the
-# posture changed since. --releg-imported renders no brief, so it skips this.
+# brief renders. A grant that is a non-empty list or `own` is checked against
+# one fresh read of the coordinator's own grant (authority_read), never the
+# start read stored in context: niwa changes a running session's grant in
+# place, so only a read made now shows what the coordinator can pass on. The
+# input's `grant` is replaced by the grant the launch asks for, so the brief's
+# authority line names exactly that: none when niwa can't take --grant, in
+# which case nothing is read either. So a worker asking for a grant has the
+# help read here, before its brief renders; any other dispatch reads it only
+# at the launch (launch_flags), as before, and a dispatch with no grant makes
+# no niwa call for it. A re-brief, a re-leg and a sent execution resolve the
+# grant the same way, from the input, a fresh read and the help as they read
+# now. --releg-imported renders no brief, so it skips this.
 HELP=""
 PROBED=0
 GRANT='[]'
@@ -910,32 +922,68 @@ probe_help() {
     HELP=$(dc_with_deadline 30 "$NIWA" dispatch --help 2>/dev/null) || HELP=""
     PROBED=1
 }
+# authority_read: one read of the coordinator's own grant, its detail in
+# $WORK/authority.json, recorded on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the dispatch. Prints the read's outcome:
+# `bound <grant JSON>`, `answered` (well formed, not bound), `absent` (no
+# niwa found) or `failed <why>` (a failed or skipped lookup, a read past its
+# bound, or no detail).
+authority_read() {
+    local d="$WORK/authority.json"
+    rm -f "$d"
+    dc_with_deadline "${DISPATCH_POSTURE_SECONDS:-15}" dc_tree bash "$HERE/posture-read.sh" \
+        --no-seal --detail "$d" </dev/null >/dev/null 2>"$WORK/authority.err"
+    bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$d" </dev/null >/dev/null 2>&1 || :
+    jq -r '(.grant_check | objects) // {} | if .lookup == "answered" and .state == "bound" then
+            "bound " + ([(.grant // [])[] | strings | select(IN("merge-pr", "close-issue", "cut-release"))] | unique | tojson)
+        elif .lookup == "answered" then "answered"
+        elif .niwa == "absent" then "absent"
+        else "failed " + ((.why // "the read gave no answer") | tostring) end' "$d" 2>/dev/null ||
+        echo "failed the read failed or ran past its bound and left no detail"
+}
+
 resolve_grant() {
-    local req
+    local req own=0 got held lacking
     req=$(jq -c '.grant // []' "$INPUT") || die 2 "jq failed"
     if [ "$req" = '"own"' ]; then
         if [ "$(jq -r '.entry_point // "" | strings' "$INPUT")" != coordinate ]; then
             printf '%s: refused: grant: own is only for a successor coordinator (entry point coordinate)\n' "$PROG" >&2
             exit 1
         fi
-        # A missing or unreadable key leaves koto's or jq's own message on
-        # stderr, then the line below.
-        req=$(ctx coord/posture.json | jq -c '((.grant_check | objects) // {}) as $g
-            | if $g.state == "bound" then [($g.grant // [])[] | select(IN("merge-pr", "close-issue", "cut-release"))] | unique
-              else [] end') || req=""
-        if [ -z "$req" ]; then
-            printf '%s: coord/posture.json can'\''t be read, so the successor is dispatched holding no named authority\n' "$PROG" >&2
-            req='[]'
-        fi
-    fi
-    if ! jq -e 'type == "array" and all(.[]; IN("merge-pr", "close-issue", "cut-release")) and length == (unique | length)' <<<"$req" >/dev/null; then
+        own=1
+        req='[]'
+    elif ! jq -e 'type == "array" and all(.[]; IN("merge-pr", "close-issue", "cut-release")) and length == (unique | length)' <<<"$req" >/dev/null; then
         printf '%s: refused: grant: a list of distinct authorities from merge-pr, close-issue and cut-release, or own\n' "$PROG" >&2
         exit 1
     fi
-    if [ "$req" != '[]' ]; then
+    if [ "$own" = 1 ] || [ "$req" != '[]' ]; then
         probe_help
         case "$HELP" in
-            *--grant*) ;;
+            *--grant*)
+                got=$(authority_read)
+                case "$got" in
+                    bound\ *)
+                        held=${got#bound }
+                        if [ "$own" = 1 ]; then
+                            req=$held
+                        else
+                            lacking=$(jq -nr --argjson r "$req" --argjson h "$held" '$r - $h | join(", ")')
+                            if [ -n "$lacking" ]; then
+                                printf "%s: refused: grant: the coordinator's fresh authority read doesn't hold %s, so the worker can't be dispatched holding it; drop it from the grant, or hand that step back to the coordinator\n" "$PROG" "$lacking" >&2
+                                exit 1
+                            fi
+                        fi
+                        ;;
+                    answered|absent)
+                        [ "$own" = 1 ] && printf "%s: the coordinator's fresh authority read shows no bound grant, so the successor is dispatched holding no named authority\n" "$PROG" >&2
+                        ;;
+                    *)
+                        printf "%s: refused: grant: the coordinator's fresh authority read failed (%s), so no authority is passed on; dispatch again at the next pass\n" "$PROG" "${got#failed }" >&2
+                        exit 1
+                        ;;
+                esac
+                ;;
             *)
                 printf '%s: this niwa dispatch takes no --grant, so the worker is dispatched holding no named authority\n' "$PROG" >&2
                 req='[]'

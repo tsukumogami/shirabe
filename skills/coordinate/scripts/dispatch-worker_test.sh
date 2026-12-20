@@ -59,6 +59,13 @@
 # --no-profile, nor --profile named in another flag's text); a name outside
 # niwa's profile-name grammar is refused before anything is written or
 # launched.
+# The worker's grant comes from one fresh `niwa authority check` made before
+# a dispatch that passes authority (none for one that passes none): a
+# successor's `own` carries a grant the double gained and drops one it lost
+# while coord/posture.json says otherwise, and the launched worker's own check
+# shows what it was passed; a named authority a bound read lacks, and any
+# authority on a read that times out, is refused before launch with nothing
+# written, the read handed to authority-refresh.sh either way.
 # The role on a coordinator's brief: the worker path reads no Run role row.
 # A coordinate brief naming this run's own scope, as coord-log.sh run-facts
 # reports it and never the session name (the roadmap, with a director row
@@ -151,6 +158,20 @@ fi
 printf '%s\n' "${DN_LINE:-none}"
 EOF
 chmod +x "$DW/skills/coordinate/scripts/decision-next.sh"
+# The copied skill's authority-refresh.sh is a stand-in too: it logs its
+# arguments to $ST/refresh.log and keeps the detail it was given as
+# $ST/recorded.json (authority-refresh_test.sh covers what the real one
+# writes from it). posture-read.sh is the real one, asking the niwa stand-in
+# below about CLAUDE_CODE_SESSION_ID.
+cat >"$DW/skills/coordinate/scripts/authority-refresh.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$ST/refresh.log"
+[ "${3-}" = --from-detail ] && { cp "$4" "$ST/recorded.json" 2>/dev/null || echo none >"$ST/recorded.json"; }
+exit 0
+EOF
+chmod +x "$DW/skills/coordinate/scripts/authority-refresh.sh"
+export CLAUDE_CODE_SESSION_ID=coord-under-test
+unset KOTO_ANCHOR NIWA_BIN
 
 PASS=0
 FAIL=0
@@ -248,6 +269,33 @@ case "$1" in
         [ "${NIWA_LIST_FAIL:-}" = 1 ] && exit 1
         cat "$ST/sessions.json"
         ;;
+    authority)
+        # `niwa authority check`, logged to $ST/authority.calls. The
+        # coordinator's own answer (CLAUDE_CODE_SESSION_ID's) is NIWA_AUTH:
+        # `bound` (default) holding NIWA_AUTH_GRANT (default all three),
+        # `root` a well-formed answer that isn't bound, `hang` past every
+        # bound. A worker's answer (the session id its launch printed) holds
+        # what its launch passed as --grant.
+        echo "niwa $*" >>"$ST/authority.calls"
+        sid=; prev=
+        for a in "$@"; do [ "$prev" = --session ] && sid=$a; prev=$a; done
+        held=${NIWA_AUTH_GRANT-merge-pr close-issue cut-release}
+        mode=${NIWA_AUTH:-bound}
+        if [ "$sid" != "$CLAUDE_CODE_SESSION_ID" ]; then
+            [ -f "$ST/worker-grant.$sid" ] || exit 1
+            held=$(cat "$ST/worker-grant.$sid"); mode=bound
+        fi
+        case "$mode" in
+            hang) sleep 8; exit 1 ;;
+            root) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
+            bound)
+                jq -nc --arg h "$held" '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping",
+                    dispatch_id: "dispatch-under-test", parent: {instance: "ws+root-coord"},
+                    grant: [$h | splits(" ") | select(. != "") | {authority: ., since: "2026-09-26T05:00:00Z", sources: ["dispatch"]}],
+                    level: "autonomous",
+                    points: [("merge-pr", "close-issue", "cut-release") | {point: ., decider: "session", author_exclusion: "off"}]}' ;;
+        esac
+        ;;
     dispatch)
         # NIWA_HELP picks the niwa being stood in for: `lineage` lists
         # --brief and --skill, `old` predates them, `fail` can't print help.
@@ -299,6 +347,23 @@ case "$1" in
                 fi
                 prev=$a
             done
+        fi
+        # niwa's own never-wider check against the coordinator's grant as the
+        # authority stand-in holds it now, then the launched worker's grant
+        # kept for its own `authority check`.
+        if [ "$mode" = ok ]; then
+            wg=; prev=
+            for a in "$@"; do
+                if [ "$prev" = --grant ]; then
+                    case " ${NIWA_AUTH_GRANT-merge-pr close-issue cut-release} " in
+                        *" $a "*) ;;
+                        *) echo "niwa: error: authority $a (requested by --grant) is wider than the dispatcher's grant: the dispatcher holds ${NIWA_AUTH_GRANT-merge-pr close-issue cut-release} (dispatch d1)" >&2; exit 1 ;;
+                    esac
+                    wg="$wg $a"
+                fi
+                prev=$a
+            done
+            printf '%s\n' "${wg# }" >"$ST/worker-grant.${NIWA_HID:-0}"
         fi
         case "$mode" in
             # NIWA_HID is the harness id the `Dispatched session` line names
@@ -481,7 +546,10 @@ reset() {
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
     unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID RECORD_IDENTITY_MODE
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
+    unset NIWA_AUTH NIWA_AUTH_GRANT NIWA_LOOKUP_SECONDS DISPATCH_POSTURE_SECONDS
 }
+# auth_calls: how many `niwa authority check` calls the run made.
+auth_calls() { if [ -f "$ST/authority.calls" ]; then wc -l <"$ST/authority.calls" | tr -d ' '; else echo 0; fi; }
 # The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
 # from CL_SCOPE, CL_NAME and CL_REPO (roadmap, plugin-system and acme/widgets
 # unless a case sets one), or exits CL_FACTS_RC when a case sets it non-zero;
@@ -740,32 +808,102 @@ fi
 
 if section "" "the worker's grant: a successor coordinator"; then
 # A successor (entry point coordinate, grant `own`) gets this coordinator's
-# own grant as niwa authority check reported it to posture-read.sh.
+# own grant as one fresh niwa authority check reads it now, never the start
+# read stored in coord/posture.json, which here is stale either way.
 INPUT_SUCCESSOR=$(jq -c '.entry_point = "coordinate" | .entry_args = ["plugin-api"] | .run_mode = "" | .grant = "own"' <<<"$INPUT_DELIVER")
+STALE_CLOSE='{"grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["close-issue"],"parent":{"instance":"ws+root-coord"}}}'
+STALE_BOTH='{"grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["merge-pr","close-issue"],"parent":{"instance":"ws+root-coord"}}}'
+# Gained: the double holds merge-pr now, the start read didn't.
 reset "$INPUT_SUCCESSOR"
-export NIWA_HELP=grant
-printf '%s' '{"token":"readable merge:permit close:permit teardown:confirm release:confirm","grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["merge-pr","close-issue"],"parent":{"instance":"ws+root-coord"}}}' >"$ST/ctx/coord/posture.json"
+export NIWA_HELP=grant NIWA_AUTH_GRANT="close-issue merge-pr"
+printf '%s' "$STALE_CLOSE" >"$ST/ctx/coord/posture.json"
 run >/dev/null 2>&1; RC=$?
-eq  "successor: exit 0" 0 "$RC"
+eq  "successor, gained: exit 0" 0 "$RC"
 LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
-has "successor: --grant close-issue" "$LAUNCHED" "[--grant] [close-issue]"
-has "successor: --grant merge-pr" "$LAUNCHED" "[--grant] [merge-pr]"
-lacks "successor: nothing it doesn't hold" "$LAUNCHED" "[cut-release]"
-has "successor: the brief names its grant" "$(named)" "Named authority: you hold close-issue, merge-pr and nothing else."
-# A coordinator niwa didn't dispatch holds nothing to pass on.
+echo "     launched: $(grep -o '\[--grant\] \[[a-z-]*\]' <<<"$LAUNCHED" | tr '\n' ' ')"
+has "successor, gained: --grant merge-pr, which coord/posture.json lacks" "$LAUNCHED" "[--grant] [merge-pr]"
+has "successor, gained: --grant close-issue" "$LAUNCHED" "[--grant] [close-issue]"
+lacks "successor, gained: nothing it doesn't hold" "$LAUNCHED" "[cut-release]"
+eq  "successor, gained: coord/posture.json still lacks merge-pr" '["close-issue"]' "$(jq -c .grant_check.grant "$ST/ctx/coord/posture.json")"
+eq  "successor, gained: one niwa authority check" 1 "$(auth_calls)"
+has "successor, gained: the read is recorded from its detail" "$(cat "$ST/refresh.log")" "--session coord --from-detail"
+eq  "successor, gained: ... the detail niwa's bound answer" "answered bound" "$(jq -r '.grant_check | "\(.lookup) \(.state)"' "$ST/recorded.json")"
+has "successor, gained: the brief names its grant" "$(named)" "Named authority: you hold close-issue, merge-pr and nothing else."
+WCHECK=$(niwa authority check --json --session 0 -C "$W/inst" --point merge-pr)
+eq  "successor, gained: the worker's own check in the double shows merge-pr held" "bound merge-pr" \
+    "$(jq -r '"\(.state) \([.grant[].authority | select(. == "merge-pr")] | join(","))"' <<<"$WCHECK")"
+# Lost: the double dropped merge-pr since the start read, which still holds it.
 reset "$INPUT_SUCCESSOR"
-export NIWA_HELP=grant
-printf '%s' '{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}' >"$ST/ctx/coord/posture.json"
+export NIWA_HELP=grant NIWA_AUTH_GRANT="close-issue"
+printf '%s' "$STALE_BOTH" >"$ST/ctx/coord/posture.json"
 run >/dev/null 2>&1; RC=$?
+eq  "successor, lost: exit 0, not niwa's exit 11" 0 "$RC"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+lacks "successor, lost: no --grant merge-pr" "$LAUNCHED" "[merge-pr]"
+has "successor, lost: --grant close-issue" "$LAUNCHED" "[--grant] [close-issue]"
+has "successor, lost: the brief names what it holds now" "$(named)" "Named authority: you hold close-issue and nothing else."
+# A coordinator niwa didn't dispatch holds nothing to pass on, whatever the
+# start read said.
+reset "$INPUT_SUCCESSOR"
+export NIWA_HELP=grant NIWA_AUTH=root
+printf '%s' "$STALE_BOTH" >"$ST/ctx/coord/posture.json"
+run >/dev/null 2>"$T/err"; RC=$?
 eq  "successor, root: exit 0" 0 "$RC"
 lacks "successor, root: no --grant" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant]"
 has "successor, root: the brief says it holds none" "$(named)" "Named authority: you hold no named authority."
+has "successor, root: says why" "$(cat "$T/err")" "shows no bound grant"
+# A read that times out refuses `own` before launch, naming the failed read,
+# and the read is recorded as a failed lookup (authority-refresh.sh appends
+# `unreadable` for it).
 reset "$INPUT_SUCCESSOR"
-export NIWA_HELP=grant
+export NIWA_HELP=grant NIWA_AUTH=hang NIWA_LOOKUP_SECONDS=1
+printf '%s' "$STALE_BOTH" >"$ST/ctx/coord/posture.json"
 run >/dev/null 2>"$T/err"; RC=$?
-eq  "successor, no posture: exit 0" 0 "$RC"
-lacks "successor, no posture: no --grant" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant]"
-has "successor, no posture: says why" "$(cat "$T/err")" "coord/posture.json can't be read"
+eq  "successor, failed read: exit 1" 1 "$RC"
+has "successor, failed read: names the failed read" "$(cat "$T/err")" "fresh authority read failed (niwa authority check exited non-zero or ran past its bound)"
+eq  "successor, failed read: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+eq  "successor, failed read: recorded as a failed lookup" failed "$(jq -r .grant_check.lookup "$ST/recorded.json")"
+# The script reads no stored posture and keeps no claim that niwa leaves a
+# running session's grant alone.
+lacks "the script reads no coord/posture.json" "$(cat "$HERE/dispatch-worker.sh")" "coord/posture.json"
+lacks "the script's never-changes comment is gone" "$(cat "$HERE/dispatch-worker.sh")" "never changes a running session's grant"
+fi
+
+if section "deliver" "the worker's grant: the fresh read"; then
+# A named grant under a bound read that doesn't hold it is refused before
+# launch, naming the authority, with nothing written.
+reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+export NIWA_HELP=grant NIWA_AUTH_GRANT="close-issue"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "named, not held: exit 1" 1 "$RC"
+has "named, not held: names merge-pr" "$(cat "$T/err")" "fresh authority read doesn't hold merge-pr"
+eq  "named, not held: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+eq  "named, not held: one niwa authority check" 1 "$(auth_calls)"
+# A named grant on a read that times out: refused before launch, naming the
+# failed read.
+reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+export NIWA_HELP=grant NIWA_AUTH=hang NIWA_LOOKUP_SECONDS=1
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "named, failed read: exit 1" 1 "$RC"
+has "named, failed read: names the failed read" "$(cat "$T/err")" "fresh authority read failed"
+eq  "named, failed read: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+eq  "named, failed read: recorded as a failed lookup" failed "$(jq -r .grant_check.lookup "$ST/recorded.json")"
+# A named grant the read holds: launched with it, after exactly one read.
+reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+export NIWA_HELP=grant
+run >/dev/null 2>&1; RC=$?
+eq  "named, held: exit 0" 0 "$RC"
+has "named, held: --grant merge-pr" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant] [merge-pr]"
+eq  "named, held: one niwa authority check" 1 "$(auth_calls)"
+# No authority, absent or empty: no read at all.
+for g in absent empty; do
+    if [ "$g" = absent ]; then reset "$INPUT_DELIVER"; else reset "$(jq -c '.grant = []' <<<"$INPUT_DELIVER")"; fi
+    export NIWA_HELP=grant
+    run >/dev/null 2>&1; RC=$?
+    eq  "no grant ($g): exit 0" 0 "$RC"
+    eq  "no grant ($g): no niwa authority check" 0 "$(auth_calls)"
+    eq  "no grant ($g): nothing recorded" no "$( [ -f "$ST/refresh.log" ] && echo yes || echo no)"
+done
 fi
 
 if section "deliver" "the worker's grant: refused and wider grants"; then

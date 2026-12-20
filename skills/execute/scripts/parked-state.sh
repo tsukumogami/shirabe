@@ -111,7 +111,8 @@ $PARKED
 EOF
 for step in $WAITING_CHILDREN; do
     case " $open_steps $closed_steps " in *" $step "*) continue ;; esac
-    q=$(pk_child_question "$RUN.$step") || unreadable "could not read the result of $RUN.$step"
+    child=$(printf '%s\n' "$CHILDREN" | awk -v s="$step" '$1 == s { print $5; exit }')
+    q=$(pk_child_question "$child") || unreadable "could not read the result of $child"
     classify "$step" "$q"
 done
 

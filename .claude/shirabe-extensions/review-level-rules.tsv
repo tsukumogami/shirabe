@@ -17,6 +17,7 @@ class	engine	scripts/lib/tmp-input.sh
 class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh
+class	engine	skills/coordinate/scripts/authority-refresh.sh
 class	engine	skills/coordinate/scripts/board-record.sh
 class	engine	skills/coordinate/scripts/checks-facts.sh
 class	engine	skills/coordinate/scripts/checks-read.sh
@@ -55,6 +56,7 @@ class	engine	skills/coordinate/scripts/report-facts.sh
 class	engine	skills/coordinate/scripts/report-pr.sh
 class	engine	skills/coordinate/scripts/report-questions.sh
 class	engine	skills/coordinate/scripts/report-source.sh
+class	engine	skills/coordinate/scripts/resume-route.sh
 class	engine	skills/coordinate/scripts/start-check.sh
 class	engine	skills/coordinate/scripts/teardown-act.sh
 class	engine	skills/coordinate/scripts/teardown-ask.sh
@@ -93,6 +95,7 @@ class	engine	skills/execute/scripts/record-write-set.sh
 class	engine	skills/execute/scripts/run-id.sh
 class	engine	skills/execute/scripts/shared-deferral-record.sh
 class	engine	skills/execute/scripts/shared-rerun-record.sh
+class	engine	skills/execute/scripts/step-child.sh
 class	engine	skills/execute/scripts/step-group.sh
 class	engine	skills/execute/scripts/worktree-isolation.sh
 class	engine	skills/scope/scripts/check-hop-document.sh
