@@ -65,7 +65,10 @@
 #                      timed out (DISPATCH_POSTURE_SECONDS, 15) or was
 #                      skipped with niwa present exits 1 naming the read, for
 #                      a list and for `own`; either way nothing is written
-#                      but the read's record, and nothing is launched
+#                      but the read's record, and nothing is launched. A run
+#                      that only finishes a dispatch cut after its launch
+#                      (step 7) passes no authority on: it says the refusal
+#                      and finishes
 #   the record's Run   its `coordinator` address (DC_RECORD_STATE --list),
 #                      written into the input as reports_to, the address
 #                      every brief tells its worker to report to; none
@@ -943,6 +946,23 @@ authority_read() {
         echo "failed the read failed or ran past its bound and left no detail"
 }
 
+# grant_refused: the fresh read doesn't allow the grant, and the reason is on
+# stderr. The run ends here, before it takes a lock or writes anything, unless
+# the topic's holding reads `dispatching` or `dispatched`: an earlier run may
+# have launched the worker and been cut before it finished, and finishing
+# passes no authority on. Such a run goes on holding no authority, and ends,
+# exit 1, at the first point that would launch, re-brief or find nothing owed.
+GRANT_REFUSED=0
+grant_refused() {
+    local row
+    if [ "$SUCCESSOR$REBRIEF$RELEG" = 000 ] && row=$(dc_record_read "$SESSION" "$TOPIC"); then
+        case "$(jq -r '.dispatch_status // "" | strings' <<<"$row")" in
+            dispatching|dispatched) GRANT_REFUSED=1; return 0 ;;
+        esac
+    fi
+    exit 1
+}
+
 resolve_grant() {
     local req own=0 got held lacking
     req=$(jq -c '.grant // []' "$INPUT") || die 2 "jq failed"
@@ -971,7 +991,8 @@ resolve_grant() {
                             lacking=$(jq -nr --argjson r "$req" --argjson h "$held" '$r - $h | join(", ")')
                             if [ -n "$lacking" ]; then
                                 printf "%s: refused: grant: the coordinator's fresh authority read doesn't hold %s, so the worker can't be dispatched holding it; drop it from the grant, or hand that step back to the coordinator\n" "$PROG" "$lacking" >&2
-                                exit 1
+                                grant_refused
+                                req='[]'
                             fi
                         fi
                         ;;
@@ -980,7 +1001,8 @@ resolve_grant() {
                         ;;
                     *)
                         printf "%s: refused: grant: the coordinator's fresh authority read failed (%s), so no authority is passed on; dispatch again at the next pass\n" "$PROG" "${got#failed }" >&2
-                        exit 1
+                        grant_refused
+                        req='[]'
                         ;;
                 esac
                 ;;
@@ -2482,8 +2504,7 @@ owed_keep() {
 # owed_load [<session name>]: take what the marker holds as this run's own
 # launch reported it. 1 when nothing is owed for this row (and this session).
 owed_load() {
-    "$KOTO" context exists "$SESSION" "$OWED_KEY" </dev/null >/dev/null 2>&1 || return 1
-    ctx "$OWED_KEY" >"$WORK/owed.json" || return 1
+    "$KOTO" context get "$SESSION" "$OWED_KEY" </dev/null >"$WORK/owed.json" 2>/dev/null || return 1
     jq -e --argjson row "$ROW" --arg n "${1:-}" '.owed == true and .return_path == ($row.return_path // "")
         and ($n == "" or .name == $n)' "$WORK/owed.json" >/dev/null || return 1
     OWED_NAME=$(jq -r '.name' "$WORK/owed.json")
@@ -2509,10 +2530,19 @@ owed_paid() {
         printf '%s: could not mark the dispatch of %s as done\n' "$PROG" "$TOPIC" >&2
 }
 
+# grant_ok: ends a run whose grant was refused (grant_refused) where there is
+# no launched worker left to finish.
+grant_ok() { [ "$GRANT_REFUSED" = 0 ] || exit 1; }
+grant_finishes() {
+    [ "$GRANT_REFUSED" = 0 ] ||
+        printf '%s: %s was launched by a run cut before it finished: what that run owed is done now, and nothing is launched or passed on\n' "$PROG" "$TOPIC" >&2
+}
+[ -n "$STATUS" ] || grant_ok
 case "$STATUS" in
     dispatched)
         PHASE=$(printf '%s' "$ROW" | jq -r '.phase // "" | strings')
         if [ "$PHASE" = scoping-ahead ] && pick_sends_execution; then
+            grant_ok
             # The execution's brief input, never the scoping's again.
             [ "$(jq -r '.phase // "" | strings' "$INPUT")" = executing ] ||
                 { printf '%s: send_execution for %s: brief_input.json must be the execution'"'"'s (phase executing)\n' "$PROG" "$TOPIC" >&2; exit 1; }
@@ -2537,7 +2567,9 @@ case "$STATUS" in
         # still owed is done below, once the stranded row it replaces is read.
         if owed_load; then
             FINISH=1
+            grant_finishes
         else
+            grant_ok
             printf 'already-dispatched\n'
             exit 0
         fi
@@ -2879,8 +2911,10 @@ if [ "$STATUS" = dispatching ]; then
         # The marker, when the run that launched it got that far, still holds
         # the ids niwa printed; the listing alone names no harness id.
         0) owed_load "$NAME" || :
+           grant_finishes
            confirm "$NAME" ;;
-        1) RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
+        1) grant_ok
+           RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
         3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;
     esac
